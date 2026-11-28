@@ -414,7 +414,12 @@ when its page is full, at the end of the table, or after 10,000 rows; so a page 
 at the end of the table, where it carries no `nextPageToken`, or at that bound, where it
 carries one even if it holds few jobs or none. The page token resumes after the last job or
 row the page read; a job submitted between pages appears on a later page if its id sorts
-after the token, and no job is listed twice.
+after the token, and no job is listed twice. A listing whose `states` are all states of a job
+that has not ended (`QUEUED`, `PLACED`, `STARTING`, `RUNNING`) reads the index of the jobs that
+have not ended in place of the table, so its cost grows with those jobs and not with the ended
+jobs kept for their retention window. It lists the same jobs in the same order with tokens of
+the same form (its 10,000-row bound counts index entries, so it cuts a page later than the
+scan), and a job that ends between two pages is on no later page.
 
 ### Serving the submit and cancel calls
 

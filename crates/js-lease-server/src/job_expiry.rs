@@ -118,12 +118,11 @@ impl JobLimits {
 }
 
 /// The `silence_limit` of a server that sets none: ten minutes. An agent cut off from the
-/// server stops its jobs once it has not been answered for its `--silence-stop` (300 s by
-/// default) and their stop grace has passed (10 s by default, 120 s in the packaged crun unit);
-/// a restarted agent is back within its unit's 30 s restart delay and a hello: about 7.5
-/// minutes in all. Ten minutes is above that with room for a slow stop. An agent whose
-/// `--silence-stop` is raised past the limit may still run a job the server has lost; the job
-/// is never placed again and its room stays booked until the host confirms it stopped.
+/// server starts nothing new once it has not been answered for its `--silence-stop` (300 s by
+/// default), well inside the limit, and keeps running the jobs it had started; a restarted
+/// agent is back within its unit's 30 s restart delay and a hello. A job such an agent still
+/// runs when the limit passes is lost here: it is never placed again, its room stays booked
+/// until the host confirms it stopped, and the host is told to stop it when it is heard.
 pub(crate) const DEFAULT_SILENCE_LIMIT: Duration = Duration::from_secs(600);
 
 impl Default for JobLimits {

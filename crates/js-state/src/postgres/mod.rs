@@ -102,7 +102,7 @@ use postgres::types::ToSql;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::PostgresBackend;
-pub use conn::Conn;
+pub use conn::{Conn, sent_on_this_thread};
 #[cfg(feature = "test-database")]
 pub use database::{TestDatabase, test_database, test_database_with};
 pub use extension::{ExtensionPool, Loan, store_error};

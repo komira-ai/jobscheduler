@@ -38,7 +38,7 @@ js-types = { path = "../js-types" }
 # status and last line, the state directory and its record, the unit manager, the release link.
 js-update-hook = { path = "../js-update-hook" }
 js-usage = { path = "../js-usage" }
-axum = { workspace = true, features = ["http1", "json", "tokio"] }
+axum = { workspace = true, features = ["http1", "json", "matched-path", "tokio"] }
 clap.workspace = true
 # The lease and agent listeners speak HTTP/1.1; the job service's speaks HTTP/1.1 and HTTP/2
 # on one port (src/listener.rs, `serve_both`).
