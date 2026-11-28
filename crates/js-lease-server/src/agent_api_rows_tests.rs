@@ -30,6 +30,9 @@ mod beat;
 #[path = "agent_api_rows_binding_tests.rs"]
 mod binding;
 
+#[path = "agent_api_rows_swap_tests.rs"]
+mod swap;
+
 #[path = "agent_api_rows_version_tests.rs"]
 mod version;
 
@@ -402,6 +405,7 @@ async fn a_hello_takes_the_epoch_the_store_numbers() {
         phase: js_agent_wire::Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
     };
     world.jobs.hello_node(&id("host-a"), &hello).unwrap();
     world.jobs.hello_node(&id("host-a"), &hello).unwrap();
@@ -634,6 +638,7 @@ async fn each_judgement_of_a_beat_is_answered_as_the_row_says() {
         phase: js_agent_wire::Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
     };
     world.jobs.hello_node(&id("host-a"), &next).unwrap();
     let refused = server

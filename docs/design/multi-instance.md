@@ -131,6 +131,14 @@ its ack or with its job's end, so a redelivery comes within one `claim_until` of
 - *A paused placer.* A placement transaction whose instance stalls is cut by the store's own timeouts
   (`js-state/src/postgres/timeouts.rs`) and rolls back.
 
+- *Two placers judging one host from their own pictures.* The store holds a placement to the host's capacity, but a host whose
+  CPU is booked by curve (`placement-profiles-live.md`) is held to no CPU there, and the curve table each server judges it by
+  is its own. During the overlap both could fill one slot's room. Each placement therefore carries the host's live allocations
+  its pass decided on (`js_jobs::Placement::seen`), and the placing transaction refuses it (`HostMoved`) when the host holds
+  another, so the second server's job stays queued and its next pass judges the host with the first's job in. This needs no row
+  and no lease: it is the placement's own transaction, on the allocations it already reads, and it holds for every axis a pass
+  judges and the store does not.
+
 None of these starts a job twice, books a host past its room or loses a job, so none needs a fence. If a race is found that does,
 the row is added then (B20).
 

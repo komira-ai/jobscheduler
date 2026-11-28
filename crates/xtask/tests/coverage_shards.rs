@@ -83,7 +83,14 @@ fn check(workflow: &str, plan_shards: usize) -> Vec<String> {
     if !(shard.contains(merged) && shard.contains(uploaded)) {
         errors.push("the shard does not upload the profile it merged".to_owned());
     }
-    if value(report, "needs") != Some("coverage-shard") {
+    // `needs:` is one job or a flow list of them (`[queue-run, coverage-shard]`).
+    let needs = value(report, "needs").unwrap_or_default();
+    if !needs
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .any(|need| need.trim() == "coverage-shard")
+    {
         errors.push("coverage does not need coverage-shard".to_owned());
     }
     let mut downloaded = Vec::new();
@@ -283,8 +290,18 @@ fn each_broken_link_between_the_jobs_is_refused() {
         "the shard does not upload the profile it merged",
     );
     one(
-        "needs: coverage-shard\n",
-        "needs: lint\n",
+        "needs: [queue-run, coverage-shard]\n",
+        "needs: [queue-run, lint]\n",
+        "coverage does not need coverage-shard",
+    );
+    one(
+        "needs: [queue-run, coverage-shard]\n",
+        "needs: [queue-run, coverage-shards]\n",
+        "coverage does not need coverage-shard",
+    );
+    one(
+        "needs: [queue-run, coverage-shard]\n",
+        "needs: coverage-shard-x\n",
         "coverage does not need coverage-shard",
     );
     let renamed = ci.replacen("name: coverage-profile-1\n", "name: something-else\n", 1);

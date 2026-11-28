@@ -327,7 +327,7 @@ fn reason_of(job: &JobRecord) -> EndReason {
         JobState::Succeeded | JobState::Failed => {
             match job.result.as_ref().map(|result| result.reason) {
                 Some(ResultReason::WallLimit) => EndReason::WallLimit,
-                Some(ResultReason::Memory) => EndReason::Memory,
+                Some(ResultReason::Memory | ResultReason::HostMemory) => EndReason::Memory,
                 Some(ResultReason::Cancelled) => EndReason::Cancelled,
                 Some(ResultReason::Exit | ResultReason::InputFailed) | None => EndReason::Exited,
             }

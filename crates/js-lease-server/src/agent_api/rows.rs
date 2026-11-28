@@ -98,6 +98,7 @@ pub(crate) async fn refresh(agents: &Arc<Agents>, host: &HostId) -> io::Result<(
             phase: record.state.phase,
             agent_process: record.agent_process,
             agent_version: record.agent_version,
+            swap_bytes: record.swap_bytes,
             silent_for: now.since(record.heard_at),
             binding: binding.map(|binding| binding.with_taint(None).with_cordon(None)),
         };
@@ -240,6 +241,7 @@ pub(crate) fn record_hello(
         phase: hello.phase,
         agent_process: hello.agent_process.clone(),
         agent_version: Some(hello.agent_version.clone()),
+        swap_bytes: hello.swap_bytes,
     };
     let cap = agents.registry.pool_cap(&hello.pool).unwrap_or(usize::MAX);
     // The registry admitted the hello into its pool, so it serves the pool and has its grace.

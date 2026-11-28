@@ -95,6 +95,7 @@ impl Rig {
             host_id: "a".into(),
             pool: "builders".into(),
             agent_version: "0.1.0".into(),
+            swap_bytes: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 8000,

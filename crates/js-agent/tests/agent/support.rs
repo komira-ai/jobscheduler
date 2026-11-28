@@ -659,6 +659,7 @@ pub fn hello(host: &str) -> Hello {
         host_id: host.to_owned(),
         pool: POOL.to_owned(),
         agent_version: "0.1.0".to_owned(),
+        swap_bytes: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 8000,

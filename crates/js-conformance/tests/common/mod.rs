@@ -14,6 +14,7 @@ pub fn hello(host: &str, shape: &Shape) -> Hello {
         host_id: host.into(),
         pool: "pool".into(),
         agent_version: "0.1.0".into(),
+        swap_bytes: None,
         instance: None,
         shape: WireShape {
             cpu_millis: resources.cpu_millis(),
