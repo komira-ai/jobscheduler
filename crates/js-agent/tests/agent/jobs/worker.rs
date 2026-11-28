@@ -234,9 +234,9 @@ fn stop_all_stops_every_run() {
     assert_eq!(outcomes, [Outcome::Killed, Outcome::Killed]);
     let details: Vec<Option<String>> = worker
         .snapshot()
-        .results
+        .jobs
         .iter()
-        .map(|r| r.detail.clone())
+        .filter_map(|j| j.result.as_ref().map(|r| r.detail.clone()))
         .collect();
     let host_stop = Some(detail::HOST_STOP.to_owned());
     assert_eq!(details, [host_stop.clone(), host_stop]);
