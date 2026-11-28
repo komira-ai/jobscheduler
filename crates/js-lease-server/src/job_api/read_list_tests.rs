@@ -3,14 +3,20 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::Duration;
 
 use js_jobs::{JobEnd, JobId, Output, StartFailure};
 use js_proto::v1::{self, ListJobsRequest, ListJobsResponse};
+use js_state::Store;
+use js_state::fake::{Fake, Flaw};
+use js_state::recording::{Read, RecordingStore};
 use tonic::Code;
 
 use super::read;
-use super::read_tests::{Rig, clock, over_fake, place, queue, run, running, spec, start, times_of};
+use super::read_tests::{
+    Rig, clock, over_fake, place, queue, run, running, spec, start, tables, times_of,
+};
 use crate::job_store::ServerJobs;
 
 /// The ids of a page's jobs.
@@ -30,10 +36,11 @@ fn filtered(states: &[v1::JobState], labels: &[(&str, &str)]) -> ListJobsRequest
     }
 }
 
-/// The ids of every job `request` lists, page by page, with the ids of each page.
+/// The ids of every job `request` lists, page by page from its page token, with the ids of
+/// each page.
 async fn walk(rig: &Rig, request: ListJobsRequest) -> Vec<Vec<String>> {
     let mut pages = Vec::new();
-    let mut token = String::new();
+    let mut token = request.page_token.clone();
     loop {
         let page = ListJobsRequest {
             page_token: token,
@@ -361,4 +368,150 @@ async fn a_page_full_inside_a_read_resumes_after_its_last_job() {
     };
     let page = rig.list(first).await.expect("a page");
     assert_eq!(page.next_page_token, "job/a-2");
+}
+
+/// The states of a job that has not ended.
+const LIVE: [v1::JobState; 4] = [
+    v1::JobState::Queued,
+    v1::JobState::Placed,
+    v1::JobState::Starting,
+    v1::JobState::Running,
+];
+
+/// The service over job tables whose store records every read, with the recording.
+async fn recorded() -> (Rig, Arc<RecordingStore>) {
+    let clock = clock();
+    let fake: Arc<dyn Store> = Arc::new(Fake::with_flaw(Arc::clone(&clock), Flaw::None));
+    let recording = Arc::new(RecordingStore::new(fake));
+    let rig = Rig::over(tables(recording.clone()), clock).await;
+    (rig, recording)
+}
+
+/// The answer of `ListJobs` to `request` over gRPC alone, with what it read of the store.
+async fn listed(
+    rig: &Rig,
+    recording: &RecordingStore,
+    request: ListJobsRequest,
+) -> (ListJobsResponse, Vec<Read>) {
+    recording.clear();
+    let page = rig.grpc("ListJobs", request).await.expect("a page");
+    (page, recording.reads())
+}
+
+/// Asserts that a listing of the live states, alone or one of them, over 2,000 ended jobs and
+/// three live ones (queued, placed, running), answers the live jobs that pass its filters in
+/// one page with no token, having read one page of the active-job index, one of the index of
+/// rows this build cannot read, and the rows of the live jobs, three keys in one read: no scan
+/// of the job table and no ended row. Catches a live-state listing that scans the table, whose
+/// cost grows with the ended jobs kept (three windows of the table here).
+#[tokio::test]
+async fn a_live_state_listing_reads_the_index_and_no_ended_row() {
+    let (rig, recording) = recorded().await;
+    for n in 0..2000 {
+        let ended = queue(&rig.jobs, &format!("e-{n:04}"), spec(&[]));
+        rig.jobs
+            .request_cancel(&ended)
+            .expect("the job is cancelled");
+    }
+    queue(&rig.jobs, "l-1", spec(&[("team", "ml")]));
+    let placed = queue(&rig.jobs, "l-2", spec(&[]));
+    place(&rig.jobs, &placed);
+    running(&rig.jobs, "l-3");
+    let indexed = |rows: &[&str]| {
+        vec![
+            Read::ScanRange("idx/job/active/".to_owned()),
+            Read::ScanRange("idx/job/unread/".to_owned()),
+            Read::GetMany(rows.iter().map(|row| (*row).to_owned()).collect()),
+        ]
+    };
+
+    let (page, reads) = listed(&rig, &recording, filtered(&LIVE, &[])).await;
+    assert_eq!(
+        (ids(&page), page.next_page_token.as_str()),
+        (vec!["l-1", "l-2", "l-3"], "")
+    );
+    assert_eq!(reads, indexed(&["job/l-1", "job/l-2", "job/l-3"]));
+
+    let running_only = filtered(&[v1::JobState::Running], &[]);
+    let (page, reads) = listed(&rig, &recording, running_only).await;
+    assert_eq!(ids(&page), ["l-3"]);
+    assert_eq!(reads, indexed(&["job/l-1", "job/l-2", "job/l-3"]));
+
+    let ml = filtered(
+        &[v1::JobState::Queued, v1::JobState::Running],
+        &[("team", "ml")],
+    );
+    let (page, reads) = listed(&rig, &recording, ml).await;
+    assert_eq!(ids(&page), ["l-1"]);
+    assert_eq!(reads, indexed(&["job/l-1", "job/l-2", "job/l-3"]));
+}
+
+/// Asserts that a listing with no state, one with an ended state beside a live one, one with
+/// an ended state alone, and one with a state this server does not know beside a live one
+/// read the job table (its first read is a scan of `job/`) and never the active-job index,
+/// and answer as before. Catches a listing that would miss ended jobs, or the jobs a state of
+/// a later build names, because it read only the jobs that have not ended.
+#[tokio::test]
+async fn a_listing_naming_no_state_or_another_reads_the_table() {
+    let (rig, recording) = recorded().await;
+    running(&rig.jobs, "t-1");
+    let ended = running(&rig.jobs, "t-2");
+    end(&rig.jobs, &ended, exited(0));
+    let newer = ListJobsRequest {
+        states: vec![i32::from(v1::JobState::Running), 42],
+        ..ListJobsRequest::default()
+    };
+    let cases = [
+        (ListJobsRequest::default(), vec!["t-1", "t-2"]),
+        (
+            filtered(&[v1::JobState::Running, v1::JobState::Succeeded], &[]),
+            vec!["t-1", "t-2"],
+        ),
+        (filtered(&[v1::JobState::Succeeded], &[]), vec!["t-2"]),
+        (newer, vec!["t-1"]),
+    ];
+    for (request, expected) in cases {
+        let states = request.states.clone();
+        let (page, reads) = listed(&rig, &recording, request).await;
+        assert_eq!(ids(&page), expected, "{states:?}");
+        assert_eq!(
+            reads.first(),
+            Some(&Read::ScanRange("job/".to_owned())),
+            "{states:?}"
+        );
+        let indexed = reads
+            .iter()
+            .any(|read| matches!(read, Read::ScanRange(prefix) if prefix.starts_with("idx/")));
+        assert!(!indexed, "{states:?}: {reads:?}");
+    }
+}
+
+/// Asserts that a live-state listing walked a job at a time follows the jobs between pages:
+/// over running jobs `a-1`, `a-2` and `a-3`, after the first page (`a-1`) `a-2` ends and `a-4`
+/// is queued, and the next pages are `a-3` and then `a-4`, the last with no token. Catches a
+/// job that ended still listed from a stale index entry, and a job submitted behind the
+/// token's place in the index missed.
+#[tokio::test]
+async fn a_job_that_ends_between_pages_is_on_no_later_page() {
+    let clock = clock();
+    let rig = Rig::over(over_fake(&clock), clock).await;
+    for text in ["a-1", "a-2", "a-3"] {
+        running(&rig.jobs, text);
+    }
+    let request = ListJobsRequest {
+        page_size: 1,
+        ..filtered(&LIVE, &[])
+    };
+    let first = rig.list(request.clone()).await.expect("a page");
+    assert_eq!(
+        (ids(&first), first.next_page_token.as_str()),
+        (vec!["a-1"], "job/a-1")
+    );
+    end(&rig.jobs, &JobId::parse("a-2").expect("an id"), exited(0));
+    queue(&rig.jobs, "a-4", spec(&[]));
+    let rest = ListJobsRequest {
+        page_token: first.next_page_token,
+        ..request
+    };
+    assert_eq!(walk(&rig, rest).await, [vec!["a-3"], vec!["a-4"]]);
 }

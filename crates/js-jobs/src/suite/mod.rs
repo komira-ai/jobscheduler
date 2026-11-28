@@ -52,6 +52,7 @@ mod hosts;
 mod idempotency;
 mod indexes;
 mod lifecycle;
+mod live_list;
 mod logs;
 mod marks;
 mod nodes;
@@ -94,6 +95,7 @@ pub use hosts::*;
 pub use idempotency::*;
 pub use indexes::*;
 pub use lifecycle::*;
+pub use live_list::*;
 pub use logs::*;
 pub use marks::*;
 pub use nodes::*;
@@ -198,6 +200,9 @@ where
     list_jobs_walks_past_pages_with_nothing_to_show(backend);
     list_jobs_is_capped_at_max_page(backend);
     list_jobs_follows_rows_that_change_between_pages(backend);
+    list_live_jobs_judges_the_row_not_the_entry(backend);
+    list_live_jobs_pages_as_the_table_filtered_to_live_jobs(backend);
+    list_live_jobs_reads_no_ended_row(backend);
     a_result_is_readable_until_the_retention_end_and_not_after(backend);
     restart_keeps_results(backend);
     a_result_survives_the_end_of_its_allocation(backend);
@@ -300,6 +305,7 @@ where
     forget_silent_nodes_keeps_a_row_that_moved_and_refuses_an_unreadable_binding(backend);
     retire_node_deletes_a_lost_row_so_a_full_pool_admits_a_new_id(backend);
     retire_node_keeps_the_row_of_a_host_that_holds_or_is_owed_work(backend);
+    retire_node_gives_up_the_unconfirmed_stops_of_ended_jobs(backend);
     retire_node_judges_again_a_row_that_moved_or_went_and_deletes_nothing_on_a_failure(backend);
     two_servers_claiming_one_host_at_once_hand_out_each_message_once(backend);
     a_message_whose_claim_lapses_is_handed_out_again_by_the_store_clock(backend);
@@ -429,6 +435,9 @@ macro_rules! job_store_tests {
             list_jobs_walks_past_pages_with_nothing_to_show,
             list_jobs_is_capped_at_max_page,
             list_jobs_follows_rows_that_change_between_pages,
+            list_live_jobs_judges_the_row_not_the_entry,
+            list_live_jobs_pages_as_the_table_filtered_to_live_jobs,
+            list_live_jobs_reads_no_ended_row,
             a_result_is_readable_until_the_retention_end_and_not_after,
             restart_keeps_results,
             a_result_survives_the_end_of_its_allocation,
@@ -531,6 +540,7 @@ macro_rules! job_store_tests {
             forget_silent_nodes_keeps_a_row_that_moved_and_refuses_an_unreadable_binding,
             retire_node_deletes_a_lost_row_so_a_full_pool_admits_a_new_id,
             retire_node_keeps_the_row_of_a_host_that_holds_or_is_owed_work,
+            retire_node_gives_up_the_unconfirmed_stops_of_ended_jobs,
             retire_node_judges_again_a_row_that_moved_or_went_and_deletes_nothing_on_a_failure,
             two_servers_claiming_one_host_at_once_hand_out_each_message_once,
             a_message_whose_claim_lapses_is_handed_out_again_by_the_store_clock,
