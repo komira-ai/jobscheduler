@@ -445,7 +445,8 @@ The live mode books today's memory figure, so its fallback is today's:
 - **A run that reached its booking** is a held sample, sized with the same margin. Its class books a step above the
   booking next time, and keeps stepping while its runs reach it (komira-ai/jobscheduler#1024). The placer judges
   whether a run reached its booking (`limit_hits` from `reached`, `sizes.rs:649-653`).
-- **A run killed for its own limit** raises its class's floor to twice the booking it died at (`sizes.rs:86-89`).
+- **A run killed for its own limit** raises its class's floor to twice the larger of the booking it died at and the most it held
+  (`sizes.rs`, `run_of`), and the job service runs the job again with that much (`js_jobs::memory_retry`).
 - **For a later memory step (question 4):** booking memory below today's figure would need, per class, no run over
   64 runs whose peak exceeded the profile's booking. It would also need a farm signal for host OOM kills. Neither
   `/metrics` nor any class sees those today (`spec.rs:225-241`).

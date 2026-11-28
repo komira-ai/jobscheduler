@@ -94,6 +94,33 @@ fn a_confirmation_frees_with_the_reason_of_the_jobs_end() {
     }
 }
 
+/// The allocation of an attempt the kernel killed at its own memory limit, which the job service
+/// ran again with more memory, is freed for memory, as the allocation of a job that ended so is,
+/// not as a refused start. It catches the attempt's kill recorded in the usage history as a start
+/// that failed.
+#[test]
+fn an_attempt_run_again_for_memory_frees_for_memory() {
+    let (_store, jobs) = tables();
+    let (job, _) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+    jobs.transition(&job.id, JobState::Placed, JobState::Starting)
+        .unwrap();
+    jobs.transition(&job.id, JobState::Starting, JobState::Running)
+        .unwrap();
+    let killed = AttemptRecord::of_end(&JobEnd::Memory {
+        exit_code: Some(137),
+        output: Output::default(),
+    });
+    let queued = jobs
+        .retry_for_memory(&job.id, killed, 1 << 30, 2 << 30)
+        .unwrap();
+    assert_eq!(queued.state, JobState::Queued);
+    assert_eq!(reason_of(&queued), EndReason::Memory);
+    assert_eq!(
+        ended_reason(Some(reason_of(&queued))),
+        EndedReason::Released
+    );
+}
+
 /// A job whose input failed while it ran ends failed with reason input-failed, and its
 /// allocation is freed as exited: its process ran and stopped, the failure being the host's
 /// input's, not a stop by the server. One whose input was unavailable at the start is freed as

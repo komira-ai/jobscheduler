@@ -878,6 +878,7 @@ fn queued_record(
         carried: Carried::default(),
         start_failure_detail: None,
         lost_cause: None,
+        retry_memory_bytes: None,
     }
 }
 

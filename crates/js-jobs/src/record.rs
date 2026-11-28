@@ -461,6 +461,12 @@ pub struct JobRecord {
     pub queue: QueueTrail,
     /// Its current attempt, the attempts that ended and when the next may be placed.
     pub attempt: AttemptTrail,
+    /// The least memory, in bytes, each later attempt of the job books while the history sizes
+    /// its memory: set by [`crate::JobStore::retry_for_memory`] when the kernel killed an attempt
+    /// at its own memory limit (twice the larger of what that attempt booked and held,
+    /// [`crate::after_kill`]). `None` for a job never retried for memory, and on every row an
+    /// older build wrote.
+    pub retry_memory_bytes: Option<u64>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }

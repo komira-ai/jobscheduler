@@ -824,6 +824,10 @@ mod job_cases;
 mod log_tests;
 
 #[cfg(test)]
+#[path = "agent_api_memory_retry_tests.rs"]
+mod memory_retry_tests;
+
+#[cfg(test)]
 #[path = "agent_api_log_life_tests.rs"]
 mod log_life_tests;
 

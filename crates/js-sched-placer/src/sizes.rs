@@ -62,12 +62,11 @@
 //!   (`docs/design/sizing.md`, 7.11): the pack limit spreads a burst of its jobs.
 //!
 //! [`JobSizes::sized_from`] says which of these sized a job, and each placement of a job the
-//! history sized is logged with it.
-//!
-//! A dimension the job names is booked as named, and the history never changes it. The size is
-//! decided at each pass, not stored on the job: the job's own needs stay as submitted, so a
-//! retried submit with the same id is still the same job, and a queued job is booked by the
-//! history as it stands when it is placed. Its allocation records what it was booked.
+//! history sized is logged with it. A dimension the job names is booked as named, and the history
+//! never changes it; a memory the history sizes is at least what a kill at the job's own limit
+//! asked for (the module `retried`). The size is decided at each pass, not stored on the job: its
+//! needs stay as submitted, so a retried submit with the same id is still the same job, and a
+//! queued job is booked by the history as it stands when it is placed, as its allocation records.
 //!
 //! The memory booking is what placement counts, not a limit (a contained job has no
 //! `memory.max`): a job that needs more runs on what its host has, and its run raises its
@@ -92,11 +91,10 @@
 //!
 //! A run is one sample of [`js_sizing::Run`]:
 //!
-//! - its outcome is its result's: an exit with code 0 is a success, any other exit, a wall
-//!   limit or a failed input a failure (which teaches the memory nothing), a cancel a cancel,
-//!   and a stop for memory (an agent from before the booking stopped being a limit, which held
-//!   a job at its booking) a kill at its booking, which raises the class's floor to twice the
-//!   booking it died at;
+//! - its outcome is its result's, or that of an attempt the job service ran again for memory:
+//!   an exit with code 0 is a success, any other exit, a wall limit or a failed input a failure
+//!   (which teaches the memory nothing), a cancel a cancel, and a kill at the job's own memory
+//!   limit a kill, which raises its class's floor to [`js_jobs::after_kill`] of its booking;
 //! - its peak memory is the peak of the non-file memory series its host reported in the job's
 //!   result (`memory_series`: what the job held that the kernel cannot drop, sampled about once
 //!   a second, so no page cache of the files it read), and, for a run with no whole series, the
@@ -186,6 +184,8 @@ pub use teach::{BRIDGE_PAGES, Teaching};
 pub(crate) mod curve_rig;
 #[path = "sizes_profile.rs"]
 mod profile;
+#[path = "sizes_retried.rs"]
+mod retried;
 #[path = "sizes_teach.rs"]
 mod teach;
 
@@ -367,7 +367,7 @@ impl Held {
     /// while no bounds are known, once they are ([`JobSizes::set_bounds`]), as the history
     /// holds such a run. A job that teaches the history nothing teaches it nothing.
     fn learn(&mut self, job: &JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        let Some((run, day, _)) = run_of(job, booked) else {
+        let Some((run, day, _)) = retried::run_or_kill_of(job, booked) else {
             return;
         };
         for key in keys_of_run(job, &run) {
@@ -484,7 +484,7 @@ impl JobSizes {
         if (cpu != 0) & (memory != 0) {
             return job.clone();
         }
-        let (sized_cpu, sized_memory, _) = self.size_of(job, day, bounds);
+        let (sized_cpu, sized_memory) = self.floored(job, day, bounds);
         let cpu = if cpu == 0 { sized_cpu } else { cpu };
         let memory = if memory == 0 { sized_memory } else { memory };
         let mut sized = job.clone();
@@ -630,7 +630,7 @@ impl JobSizes {
     /// [`JobSizes::observe`], which also logs the check of the run against its class's profile
     /// when `log` is set (a run freed while serving, not one read from the history).
     fn observe_logged(&mut self, job: &JobRecord, booked: Booked, log: bool) -> bool {
-        let Some((run, day, booked_cpu_millis)) = run_of(job, booked) else {
+        let Some((run, day, booked_cpu_millis)) = retried::run_or_kill_of(job, booked) else {
             return false;
         };
         if log {
@@ -768,7 +768,7 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
         // A run's peak is a measurement whatever its booking, unless the run reached its
         // booking (below); a kill keeps its booking, which its floor is raised from.
         booked_memory_bytes: memory_bytes,
-        raised_memory_bytes: killed.then(|| memory_bytes.saturating_mul(2)),
+        raised_memory_bytes: killed.then(|| retried::raised(result, memory_bytes)),
         limit_hits: u64::from(
             result
                 .usage
