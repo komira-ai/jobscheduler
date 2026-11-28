@@ -36,7 +36,9 @@
 //!   `JobStop` for a held job ends it as a `Stop` does (`killed`, once however often it
 //!   comes); for a job the agent does not hold it retires the id and lists it in
 //!   `retired_jobs` (the newest [`RETIRED_LISTED`]) in every heartbeat until a reply's
-//!   `retired_acks` names it, the answer that the job is stopped and gone. A container a
+//!   `retired_acks` names it, the answer that the job is stopped and gone. A stop's optional
+//!   `reason` is reported once ([`Event::StopReasoned`]) and a reply's `unknown_jobs` when it
+//!   changes ([`Event::UnknownToServer`]); neither changes what is stopped. A container a
 //!   job start made is labelled ([`label::KEYING`]), so a restart that adopts it
 //!   lists it as a job again.
 //! - **A job start whose fence is retired runs never.** The fence is the job id with the
@@ -57,9 +59,10 @@
 //!   its fence is retired and its result is `failed_to_start` with the detail
 //!   `silence-stop`, once for each silence; every start that comes while the silence lasts
 //!   is refused with the same code. A job whose container runs is left to run to its own
-//!   limits, and its result is held until the server acknowledges it: no rule of the server
-//!   ends or re-places a running job for its host's silence, while the start timeout of a
-//!   job that has not started may. A contact ends the silence, and starts that follow are
+//!   limits, and its result is held until the server acknowledges it: the server never
+//!   places a job again for its host's silence (past its `silence_limit` it ends the job
+//!   `lost` with its room still booked and stops it when the host is heard again), while the
+//!   start timeout of a job that has not started may end that attempt sooner. A contact ends the silence, and starts that follow are
 //!   judged as above.
 //! - **A start that must be refused creates nothing** and is answered with a result of
 //!   outcome `failed_to_start` and the refusal code as its detail, held like any other
@@ -102,7 +105,8 @@
 //!   for each provider's `Mount` answer, the directory being held to the agent's mount
 //!   roots as a host path is, for at most
 //!   `--mount-provider-wait` from its admission (`input-unavailable`; a provider that refuses
-//!   the ref fails it `provider-refused`). Each source is then a host path, and the start goes
+//!   the request as wrong in itself fails it `provider-refused`, one that cannot serve it in
+//!   its present state `provider-failed`). Each source is then a host path, and the start goes
 //!   on as above. When the run's file system is taken apart, on every end path, each source is
 //!   released; a release that fails is asked again for a minute, after a wait that grows with
 //!   each failure (`machine::pace`, one `provider-backoff` line at each), and then left to the
@@ -365,7 +369,7 @@ pub use run_files::{DEFAULT_ROOT as DEFAULT_RUN_FILES_ROOT, FilesRoot};
 pub use runtime::{
     Body, Created, Exit, Found, FsPrepared, HostSource, JobFs, NativeRefusal, OutputsReport,
     Prepared, Removal, ResolvedMount, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket,
-    Whereabouts, check_run_env, label,
+    UnreadLease, Whereabouts, check_run_env, label,
 };
 pub use scratch::{DirLayout, ScratchRoot};
 pub use settle::{DEFAULT_SETTLE, MAX_SETTLE_MS, settle};

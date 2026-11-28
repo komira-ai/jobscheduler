@@ -264,7 +264,8 @@ use crate::cli_runtime::container_name;
 use crate::host_ports::Forwarder;
 use crate::lifecycle::{
     Created, Exit, FilesRoot, Found, FsPrepared, JobFs, LookupStamps, Prefetcher, Prepared,
-    Removal, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket, Wake, Whereabouts,
+    Removal, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket, UnreadLease, Wake,
+    Whereabouts,
 };
 use crate::logs::{LiveLogs, RunLogs};
 use ledger::{Entry, Ledger};
@@ -279,13 +280,10 @@ pub const PULL_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// single worker. The stop goes on to the lease cgroup's kill.
 pub const CALL_LIMIT: Duration = Duration::from_secs(120);
 
-/// How long a run is waited for after its cgroup was killed. A process in an
-/// uninterruptible sleep outlasts it; the stop then fails and is tried again.
+/// How long a run is waited for after its cgroup was killed, and how long a removal waits for a
+/// supervisor it then ended by force ([`Hooks::force_wait`]). A process in an uninterruptible
+/// sleep outlasts it; the stop or the removal then fails and is tried again.
 pub const KILL_WAIT: Duration = Duration::from_secs(60);
-
-/// The least a removal waits for a supervisor it ended by force: a process that was sent
-/// SIGKILL is a zombie a moment later, so a wait of none would fail a removal that works.
-const FORCE_FLOOR: Duration = Duration::from_millis(500);
 
 /// The directory of the image configs that the image source keeps and the runtime reads,
 /// for a runtime whose store is `scratch`.
@@ -662,6 +660,11 @@ fn cpu_usec_of(cgroup: &LeaseCgroup) -> Option<u64> {
 impl Runtime for CrunRuntime {
     fn prepare(&mut self, image: &str, waited: Option<Ticket>) -> Prepared {
         self.pulls.prepare(image, waited)
+    }
+
+    /// The leases of this agent whose sidecars the start-up pass could not read.
+    fn unread_leases(&self) -> Vec<UnreadLease> {
+        adopt::unread_leases(&self.swept.left, &self.host_id)
     }
 
     fn set_wake(&mut self, wake: Wake) {

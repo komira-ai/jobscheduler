@@ -5,8 +5,8 @@
 //! Contact is any answer the server wrote to a hello or a heartbeat: a body that is a JSON
 //! object, whatever the status. A server that answers 503 because its store fails is there,
 //! and is heard. Past the bound the agent ends the jobs that wait to start and refuses new
-//! starts, and its running jobs run on to their own limits; no rule of the server ends or
-//! re-places a running job for its host's silence.
+//! starts, and its running jobs run on to their own limits; the server never places a job
+//! again for its host's silence.
 //!
 //! # Why 300 seconds
 //!
@@ -15,7 +15,7 @@
 //! server restart silences a well agent
 //! for at most: the heartbeat interval before the last reply it heard (5 s by default), the
 //! server's downtime, then the wait before the agent's next hello, which a `Retry-After`
-//! raises to at most [`RETRY_AFTER_CAP`] (120 s; the agent's own backoff is at most 60 s),
+//! raises to at most [`RETRY_AFTER_CAP`] (120 s; the agent's own backoff is at most 4 s),
 //! and a refusal of that hello while the old session is still within its grace (15 s by
 //! default) before the hello is taken. That is 140 s and the downtime, so the default of
 //! 300 s ([`DEFAULT_SILENCE_STOP`]) lets a server restart take up to 160 s without ending a

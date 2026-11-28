@@ -123,6 +123,7 @@ fn a_stopped_job_retires_its_fence_so_a_late_start_never_runs() {
     let (mut h, contact) = fenced("fence-stopped");
     h.apply(vec![Command::JobStop {
         job_id: "j1".to_owned(),
+        reason: None,
     }]);
     assert_eq!(
         names(&h.apply(vec![job_start("j1", "a1")])),
@@ -134,6 +135,7 @@ fn a_stopped_job_retires_its_fence_so_a_late_start_never_runs() {
     h.apply(vec![job_start("j2", "a2")]);
     h.apply(vec![Command::JobStop {
         job_id: "j2".to_owned(),
+        reason: None,
     }]);
     assert_eq!(
         retired_list(&h),
@@ -177,6 +179,7 @@ fn retired_fences_survive_an_agent_restart() {
     h.apply(vec![job_start("j2", "a2"), waiting_job_start("j3", "a3")]);
     h.apply(vec![Command::JobStop {
         job_id: "j2".to_owned(),
+        reason: None,
     }]);
     h.clock.advance(BOUND_MS);
     h.life.step();
@@ -235,6 +238,7 @@ fn a_job_cancelled_during_a_silence_ends_when_the_server_is_heard() {
     contact.heard(h.clock.now_ms());
     h.apply(vec![Command::JobStop {
         job_id: "ja".to_owned(),
+        reason: None,
     }]);
     h.life.step();
     assert!(!h.fake.running("ja"), "A's write fails once it is stopped");

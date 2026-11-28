@@ -27,7 +27,7 @@ pub enum Scenario {
     LateStartIsDropped,
     /// Silence of the scheduler, for twice the agent's fence window (or a day, for an agent
     /// with none) after the last contact, leaves a running lease running and not fenced:
-    /// no rule of the scheduler gives a running lease away for its host's silence. The job's
+    /// the scheduler never places a lease again for its host's silence. The job's
     /// own end during the silence is reported once the connection is back.
     SilenceKeepsRunningLeases,
     /// A result the scheduler has not acknowledged is sent again in every heartbeat,

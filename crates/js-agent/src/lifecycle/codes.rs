@@ -27,8 +27,12 @@ pub mod detail {
     /// The detail of a `failed_to_start` result when the agent did not start the job because
     /// it had not heard from the server for its silence bound (`--silence-stop`): the job
     /// waited to start when the bound was reached, or its start came while the silence
-    /// lasted. Nothing of the job ran. A running job is never ended for a silence.
-    pub const SILENCE_STOP: &str = "silence-stop";
+    /// lasted. Nothing of the job ran, and the agent never ends a running job for a silence:
+    /// [`js_agent_wire::refusal::SILENCE_STOP`].
+    pub const SILENCE_STOP: &str = js_agent_wire::refusal::SILENCE_STOP;
+    /// The detail of a `killed` result when the agent stopped the job for its own end (a
+    /// drain past its wait, a wind-down): [`js_agent_wire::refusal::HOST_STOP`].
+    pub const HOST_STOP: &str = js_agent_wire::refusal::HOST_STOP;
 }
 
 /// The codes of a [`Finding`](super::Finding).
@@ -133,13 +137,18 @@ pub mod code {
     /// job, which waited to start (its result says
     /// [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
     pub const SILENCE_STOP: &str = "silence-stop";
+    /// The agent stopped the job for its own end and not because the server asked: a drain
+    /// past its wait, or a wind-down (its result says
+    /// [`detail::HOST_STOP`](super::detail::HOST_STOP)).
+    pub const HOST_STOP: &str = "host-stop";
     /// A run the agent adopted after a restart could not be offered its host ports again,
     /// and the agent stopped it (its result's `input_failure` says
     /// [`refusal::HOST_PORT_LOST`](js_agent_wire::refusal::HOST_PORT_LOST)).
     pub const HOST_PORT_LOST: &str = "host-port-lost";
     /// A mount provider did not answer the release of a run's sources within a minute after
-    /// the run ended: the sources named are left to the provider's own collection. The host
-    /// is not tainted and the run's slot is free.
+    /// the run ended, or the same run was admitted again before it did (the release of the
+    /// earlier attempt is then no longer asked): the sources named are left to the provider's
+    /// own collection. The host is not tainted and the run's slot is free.
     pub const PROVIDER_RELEASE_FAILED: &str = "provider-release-failed";
     /// A mount provider has not answered the sweep the agent asks of it when it starts; it is
     /// asked again every ten seconds, and a start that names it waits meanwhile. Reported once
@@ -158,4 +167,11 @@ pub mod code {
     /// read, or named a provider this agent was not given (either is removed, its sources left
     /// to the provider's own collection), or the directory of records could not be listed.
     pub const PROVIDER_RECORD_FAILED: &str = "provider-record-failed";
+    /// When the agent started, the runtime left a lease of this agent alone because it cannot
+    /// read the lease's ledger file (a version this agent does not read, as after a rollback
+    /// to an older agent, or a broken file): its job, if it still runs, is neither taken over
+    /// nor stopped, so nothing bounds it, and the sources its providers made for it are kept,
+    /// never released by this process. One for each such lease, naming the lease, its job and
+    /// the file's version.
+    pub const LEASE_UNREADABLE: &str = "lease-unreadable";
 }
