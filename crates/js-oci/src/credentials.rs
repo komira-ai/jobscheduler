@@ -53,6 +53,24 @@ impl Credentials {
         }
     }
 
+    /// The credentials whose header value is `header` ([`Credentials::header`]), checked
+    /// as [`Credentials::new`] checks the user and password it holds.
+    ///
+    /// # Errors
+    /// [`Error::Credentials`] when `header` is not `Basic ` and the base64 of `user:password`,
+    /// or what it holds breaks a rule of [`Credentials::new`]; the error holds none of it.
+    pub(crate) fn from_header(header: &str) -> Result<Self, Error> {
+        let not_basic =
+            || Error::Credentials("the header is not basic auth of a user and password");
+        let pair = header
+            .strip_prefix("Basic ")
+            .and_then(|pair| base64::engine::general_purpose::STANDARD.decode(pair).ok())
+            .and_then(|pair| String::from_utf8(pair).ok())
+            .ok_or_else(not_basic)?;
+        let (user, password) = pair.split_once(':').ok_or_else(not_basic)?;
+        Self::new(user, password)
+    }
+
     /// The `Authorization` header value.
     pub(crate) fn header(&self) -> &str {
         &self.header

@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 
 mod config;
+mod fetch;
 mod loopback;
 mod private;
 mod pull;
