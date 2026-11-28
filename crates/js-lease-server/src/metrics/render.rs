@@ -12,38 +12,26 @@ use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
 use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
 
-use super::placement;
 use super::{
     AGENT_ROUTES, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
     SUBMIT_PHASES, TABLES_FROM,
 };
+use super::{placement, requests};
 use crate::hosts::mark_text;
 
-/// The job states, in the order they are written. A job that failed to start is counted under
-/// `failed-to-start` whatever its code; `js_job_start_failures_total` has the codes.
-const STATES: [&str; 9] = [
-    "queued",
-    "placed",
-    "starting",
-    "running",
-    "succeeded",
-    "failed",
-    "cancelled",
-    "lost",
-    "failed-to-start",
-];
+/// The states of jobs that have not ended, in the order they are written. A scrape reads no
+/// ended job (what that would cost grows with the history the store keeps), so no ended state
+/// is written.
+const STATES: [&str; 4] = ["queued", "placed", "starting", "running"];
 
-fn state_slot(state: JobState) -> usize {
+/// The slot of `state` in [`STATES`]; `None` for an ended state.
+fn state_slot(state: JobState) -> Option<usize> {
     match state {
-        JobState::Queued => 0,
-        JobState::Placed => 1,
-        JobState::Starting => 2,
-        JobState::Running => 3,
-        JobState::Succeeded => 4,
-        JobState::Failed => 5,
-        JobState::Cancelled => 6,
-        JobState::Lost => 7,
-        JobState::FailedToStart(_) => 8,
+        JobState::Queued => Some(0),
+        JobState::Placed => Some(1),
+        JobState::Starting => Some(2),
+        JobState::Running => Some(3),
+        _ => None,
     }
 }
 
@@ -53,16 +41,19 @@ fn state_slot(state: JobState) -> usize {
 /// the oldest has been listed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct JobsSeen {
-    by_state: [u64; 9],
+    by_state: [u64; 4],
     oldest_queued: Duration,
     callbacks_pending: u64,
     orphans: Vec<(String, u64, Duration)>,
 }
 
 impl JobsSeen {
-    /// Counts a job in `state`, submitted `waited` ago.
+    /// Counts a job in `state`, submitted `waited` ago; a job that ended is not counted.
     pub(crate) fn count(&mut self, state: JobState, waited: Duration) {
-        self.by_state[state_slot(state)] += 1;
+        let Some(slot) = state_slot(state) else {
+            return;
+        };
+        self.by_state[slot] += 1;
         if state == JobState::Queued {
             self.oldest_queued = self.oldest_queued.max(waited);
         }
@@ -163,27 +154,12 @@ fn histogram(out: &mut String, name: &str, help: &str, histogram: &Histogram) {
     let _ = writeln!(out, "{name}_count {count}");
 }
 
-/// The series of `histogram` under the label `phase="{phase}"`, with no family lines.
-fn phase_series(out: &mut String, name: &str, phase: &str, histogram: &Histogram) {
-    let (below, count, sum_micros) = histogram.read();
-    for (le, seen) in below {
-        let _ = writeln!(out, "{name}_bucket{{phase=\"{phase}\",le=\"{le}\"}} {seen}");
-    }
-    let sum = Duration::from_micros(sum_micros);
-    let _ = writeln!(
-        out,
-        "{name}_bucket{{phase=\"{phase}\",le=\"+Inf\"}} {count}"
-    );
-    let _ = writeln!(out, "{name}_sum{{phase=\"{phase}\"}} {}", seconds(sum));
-    let _ = writeln!(out, "{name}_count{{phase=\"{phase}\"}} {count}");
-}
-
 fn submit_phases(out: &mut String, recorder: &Recorder) {
     let name = "js_submit_phase_seconds";
     let help = "How long each phase of each SubmitJob call took, by phase: validation (the checks of the job), get (the read of its id, for a job with one), admission (for a job not yet held), insert-checkout (of the insert, getting connections of the store's pool), insert-transaction (the rest of the insert) or note-inserted (the placer told of the job, never waiting for a pass). A call is timed in each phase it reaches, whatever the answer.";
     family(out, name, "histogram", help);
     for (phase, histogram) in SUBMIT_PHASES.iter().zip(&recorder.submit_phases) {
-        phase_series(out, name, phase, histogram);
+        requests::series(out, name, ("phase", phase), histogram);
     }
 }
 
@@ -200,7 +176,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             &mut out,
             "js_jobs",
             "gauge",
-            "Jobs in the job tables, by state.",
+            "Jobs in the job tables that have not ended, by state: queued, placed, starting or running.",
         );
         for (state, count) in STATES.iter().zip(jobs.by_state) {
             let _ = writeln!(out, "js_jobs{{state=\"{state}\"}} {count}");
@@ -274,6 +250,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     bodies_too_large(&mut out, recorder);
     unknown(&mut out, recorder);
     acquires(&mut out, recorder);
+    requests::write(&mut out, &recorder.requests);
     hosts(&mut out, seen);
     placement::write(&mut out, seen);
     if let Some(view) = &seen.curves {
