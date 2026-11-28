@@ -82,15 +82,13 @@ impl JobDrop {
     }
 
     /// Makes `command` start as the job user: `setgroups([])`, then the gid, then the uid
-    /// (the order in which each call is still allowed), all three real, effective and saved.
-    /// The backend applies it to every `crun` and the keeper; a caller applies it to a
-    /// program of its own that must run as the job user (the agent's image fetch).
-    pub fn apply(&self, command: &mut std::process::Command) {
+    /// (the order in which each call is still allowed), all three real, effective and saved;
+    /// from `/`, with [`Self::environment`] alone.
+    pub(crate) fn apply(&self, command: &mut std::process::Command) {
         use std::os::unix::process::CommandExt as _;
         command
             .env_clear()
-            .env("PATH", &self.path)
-            .env("HOME", "/")
+            .envs(self.environment())
             .current_dir("/");
         // SAFETY: `drop_ids` makes three system calls and nothing else (no allocation, no
         // lock) in the forked child before it execs.
@@ -98,11 +96,24 @@ impl JobDrop {
             command.pre_exec(self.in_child());
         }
     }
+
+    /// The whole environment a program started with the drop gets: `PATH` (where it finds
+    /// `newuidmap` and `newgidmap`) and `HOME=/`. A caller that starts a program of its own
+    /// with [`Self::in_child`] clears the environment and sets this, from `/`, as the
+    /// backend does for every `crun`.
+    #[must_use]
+    pub fn environment(&self) -> [(&'static str, &std::ffi::OsStr); 2] {
+        [("PATH", self.path.as_os_str()), ("HOME", "/".as_ref())]
+    }
 }
 
 impl JobDrop {
-    /// The function run in the forked child before the exec.
-    fn in_child(&self) -> impl FnMut() -> std::io::Result<()> + Send + Sync + 'static {
+    /// The function the forked child runs before the exec: `setgroups([])`, then the gid,
+    /// then the uid, each real, effective and saved. It makes those three system calls and
+    /// nothing else (no allocation, no lock), so it may run between `fork` and `exec` of a
+    /// process with other threads. For a caller that starts a program of its own as the job
+    /// user, with [`Self::environment`] (the agent's image fetch).
+    pub fn in_child(&self) -> impl FnMut() -> std::io::Result<()> + Send + Sync + 'static {
         let (uid, gid) = (self.uid, self.gid);
         move || drop_ids(uid, gid, clear_groups)
     }

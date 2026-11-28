@@ -156,7 +156,9 @@ async fn a_source_that_keeps_no_configs_reads_none() {
 #[tokio::test]
 async fn the_request_goes_on_standard_input_and_never_on_the_command_line() {
     let cell = Cell::new("fetch-request");
-    let credentials = Credentials::new("puller", "secret-1").expect("credentials");
+    // Made when the test runs: a password is never a literal here.
+    let password = format!("run-{}", std::process::id());
+    let credentials = Credentials::new("puller", &password).expect("credentials");
     let allow = vec![
         Allow::parse("registry.example/team")
             .expect("entry")

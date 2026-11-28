@@ -16,16 +16,20 @@
 //!   job, and is removed once the native runtime proves an account's life cycle itself.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
 /// Answers the hidden verb `args` names (the program name first, the verb second): its exit
-/// status, or `None` when `args` names none of them and the caller goes on.
+/// status, or `None` when `args` names none of them and the caller goes on. `input` is the
+/// standard input, which only `__image-fetch` reads.
 pub(crate) fn dispatch(
     args: &[OsString],
+    input: &mut dyn Read,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Option<ExitCode> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = input;
     let verb = args.get(1).and_then(|verb| verb.to_str())?;
     if verb == crate::mac_supervisor::VERB {
         return Some(crate::mac_supervisor::run(args, out, err));
@@ -38,8 +42,7 @@ pub(crate) fn dispatch(
     #[cfg(target_os = "linux")]
     if verb == crate::image::fetch::VERB {
         let client = |allow| js_oci::Client::new(js_oci::Policy::new(allow));
-        let mut input = std::io::stdin().lock();
-        return Some(crate::image::fetch::run(&mut input, out, err, &client));
+        return Some(crate::image::fetch::run(input, out, err, &client));
     }
     if verb == crate::mac_accounts::cycle::VERB {
         return Some(crate::mac_accounts::cycle::run(args, out, err));
@@ -63,7 +66,12 @@ mod tests {
         use crate::mac_accounts::cycle::{VERB, status};
 
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = dispatch(&words(&["js-agent", VERB]), &mut out, &mut err);
+        let code = dispatch(
+            &words(&["js-agent", VERB]),
+            &mut &b""[..],
+            &mut out,
+            &mut err,
+        );
         assert_eq!(code, Some(ExitCode::from(status::USAGE)));
         assert!(
             String::from_utf8(err)
@@ -79,7 +87,11 @@ mod tests {
             &[][..],
         ] {
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            assert_eq!(dispatch(&words(args), &mut out, &mut err), None, "{args:?}");
+            assert_eq!(
+                dispatch(&words(args), &mut &b""[..], &mut out, &mut err),
+                None,
+                "{args:?}"
+            );
             assert_eq!((out, err), (Vec::new(), Vec::new()), "{args:?}");
         }
     }
@@ -100,7 +112,7 @@ mod tests {
             &["js-agent", VERB, "--spec", absent][..],
         ] {
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = dispatch(&words(args), &mut out, &mut err);
+            let code = dispatch(&words(args), &mut &b""[..], &mut out, &mut err);
             assert_eq!(code, Some(ExitCode::from(status::USAGE)), "{args:?}");
             let err = String::from_utf8(err).unwrap();
             assert!(err.starts_with(&format!("js-agent: {VERB}: ")), "{err}");
@@ -120,10 +132,38 @@ mod tests {
     fn image_pull_is_answered_here_on_linux() {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let args = words(&["js-agent", crate::image::pull::VERB]);
-        let code = dispatch(&args, &mut out, &mut err);
+        let code = dispatch(&args, &mut &b""[..], &mut out, &mut err);
         assert!(code.is_some_and(|code| code != ExitCode::SUCCESS));
         let err = String::from_utf8(err).unwrap();
         assert!(err.starts_with("js-agent image-pull: "), "{err}");
+        assert!(out.is_empty());
+    }
+
+    /// Asserts that on Linux `__image-fetch` is answered here and reads its request from
+    /// the input it is given, pulling with the system's client: an image the request's
+    /// allow-list does not admit is refused by the pull (status 1, its reason on the error
+    /// output), with no registry asked and nothing printed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn image_fetch_is_answered_here_on_linux_from_its_input() {
+        let allow = js_oci::Allow::parse("registry.example/other").unwrap();
+        let digest = format!("sha256:{}", "1".repeat(64));
+        let request = serde_json::json!({
+            "reference": format!("registry.example/team/app@{digest}"),
+            "digest": digest,
+            "blobs": "never-made",
+            "allow": [allow],
+        });
+        let request = serde_json::to_vec(&request).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = words(&["js-agent", crate::image::fetch::VERB]);
+        let code = dispatch(&args, &mut &request[..], &mut out, &mut err);
+        assert_eq!(code, Some(ExitCode::from(1)));
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "js-agent __image-fetch: registry.example:443/team/app is not on the registry \
+             allow-list\n"
+        );
         assert!(out.is_empty());
     }
 }

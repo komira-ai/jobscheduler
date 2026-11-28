@@ -77,6 +77,10 @@ pub fn oci_config(user: (u32, u32), crun: Option<PathBuf>) -> OciConfig {
     config
 }
 
+/// What makes the image source of the store, for an allow-list and the runtime's
+/// configuration.
+pub type MakeSource<'a> = dyn Fn(Vec<Allow>, &OciConfig) -> Arc<dyn ImageSource> + 'a;
+
 /// What the verb takes from the machine it runs on.
 pub struct Host<'a> {
     /// The effective user id of the process.
@@ -86,7 +90,7 @@ pub struct Host<'a> {
     pub client: &'a dyn Fn(Vec<Allow>) -> Client,
     /// The image source of the store, for an allow-list and the runtime's configuration:
     /// the fetch as the job user ([`JobFetch`]) on this machine.
-    pub source: &'a dyn Fn(Vec<Allow>, &OciConfig) -> Arc<dyn ImageSource>,
+    pub source: &'a MakeSource<'a>,
     /// Adjusts the runtime's configuration, when the machine needs it to (a test does).
     pub configure: Option<&'a dyn Fn(&mut OciConfig)>,
 }

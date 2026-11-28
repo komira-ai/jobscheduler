@@ -79,7 +79,9 @@ mod tests {
     /// back equal.
     #[test]
     fn every_part_of_an_entry_comes_back_equal() {
-        let credentials = Credentials::new("puller", "tok:en").expect("credentials");
+        // Made when the test runs, with a colon in it: a password is never a literal here.
+        let password = format!("tok:{}", std::process::id());
+        let credentials = Credentials::new("puller", &password).expect("credentials");
         let entries = [
             Allow::parse("ghcr.io/komira-ai/").expect("entry"),
             Allow::parse("Registry.Example:5000/team/app").expect("entry"),
@@ -141,15 +143,14 @@ mod tests {
     /// entry read back from a form prints them redacted, as one made by the builders.
     #[test]
     fn an_entry_read_from_a_form_prints_no_credentials() {
-        let credentials = Credentials::new("puller", "secret-1").expect("credentials");
+        let password = format!("run-{}", std::process::id());
+        let credentials = Credentials::new("puller", &password).expect("credentials");
         let allow = Allow::parse("ghcr.io/team")
             .expect("entry")
             .with_credentials(credentials);
         let shown = format!("{:?}", round_trip(&allow));
         assert!(shown.contains("Credentials(<redacted>)"), "{shown}");
-        assert!(
-            !shown.contains("secret-1") && !shown.contains("Basic"),
-            "{shown}"
-        );
+        assert!(!shown.contains(&password), "{shown}");
+        assert!(!shown.contains("Basic"), "{shown}");
     }
 }

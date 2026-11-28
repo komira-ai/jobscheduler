@@ -41,10 +41,14 @@ use std::process::{ExitCode, ExitStatus, Stdio};
 use async_trait::async_trait;
 use js_contain::oci::image::{FetchError, ImageSource, PinnedImage};
 use js_contain::oci::{JobDrop, OciConfig};
+use js_mac_session::disclaim::Program;
 use js_oci::{Allow, Client};
 use rustix::fs::{FileType, Mode, OFlags};
+use rustix::process::{Pid, PidfdFlags, Signal};
 use serde::{Deserialize, Serialize};
+use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use super::RegistryImages;
 use super::config::{CONFIG_LIMIT_BYTES, config_path};
@@ -340,28 +344,80 @@ struct Ran {
     err: Vec<u8>,
 }
 
-/// Starts `command` (with `drop` when there is one), writes `request` to its standard
-/// input and closes it, and waits for it. The verb is killed if this is dropped (a pull
-/// past its time limit).
+/// A started verb, killed and reaped when dropped: killed through its pidfd, which names
+/// no other process even once the verb is reaped, so the kill reaches a verb still running
+/// (its pull was dropped, past the pull's time limit) and nothing else.
+struct Started {
+    child: std::process::Child,
+    pidfd: AsyncFd<OwnedFd>,
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        // For a verb that ended the signal is refused (no such process) and the wait gives
+        // the status it already gave.
+        let _ = rustix::process::pidfd_send_signal(self.pidfd.get_ref(), Signal::KILL);
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts `command` through the agent's one spawner (`js_mac_session::disclaim`), with
+/// `job_drop`'s steps and environment from `/` when there is one, writes `request` to its
+/// standard input and closes it, and waits for it to end (its pidfd readable). The verb is
+/// killed if this is dropped.
 async fn start(
     command: &FetchCommand,
-    drop: Option<&JobDrop>,
+    job_drop: Option<&JobDrop>,
     request: &[u8],
 ) -> Result<Ran, FetchError> {
-    let mut std = std::process::Command::new(&command.program);
-    std.args(&command.leading)
+    let mut program = match job_drop {
+        Some(job_drop) => {
+            // SAFETY: the drop's steps make three system calls (`setgroups`, `setresgid`,
+            // `setresuid`) and nothing else, no allocation and no lock, as `with_steps`
+            // requires of what runs between `fork` and `exec`.
+            let mut program = unsafe {
+                Program::with_steps(&command.program, &command.leading, job_drop.in_child())
+            };
+            program
+                .env_clear()
+                .envs(job_drop.environment())
+                .current_dir("/");
+            program
+        }
+        None => Program::new(&command.program, &command.leading),
+    };
+    program
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(drop) = drop {
-        drop.apply(&mut std);
-    }
-    // js-contain enables tokio's `process` feature, which this Linux code builds with.
-    let mut child = tokio::process::Command::from(std)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| failed(format!("starting {}: {e}", command.program.display())))?;
-    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let starting =
+        |e: std::io::Error| failed(format!("starting {}: {e}", command.program.display()));
+    let mut child = program.spawn().map_err(starting)?;
+    // Neither can fail on a kernel that runs the agent (5.3 and later) with a runtime that
+    // has I/O: the verb would then read an empty request once `child` is dropped, and end.
+    let pidfd = rustix::process::pidfd_open(Pid::from_child(&child), PidfdFlags::empty())
+        .map_err(std::io::Error::from)
+        .and_then(AsyncFd::new)
+        .map_err(failed)?;
+    let stdin = child
+        .stdin
+        .take()
+        .map(ChildStdin::from_std)
+        .transpose()
+        .map_err(failed)?;
+    let stdout = child
+        .stdout
+        .take()
+        .map(ChildStdout::from_std)
+        .transpose()
+        .map_err(failed)?;
+    let stderr = child
+        .stderr
+        .take()
+        .map(ChildStderr::from_std)
+        .transpose()
+        .map_err(failed)?;
+    let mut started = Started { child, pidfd };
     let write = async move {
         // Dropped after the write, which closes it. A verb that ends without reading its
         // request is judged by how it ended, so a failed write is not a failure here.
@@ -369,13 +425,16 @@ async fn start(
             let _ = stdin.write_all(request).await;
         }
     };
-    let (status, (), out, err) = tokio::join!(
-        child.wait(),
+    let ended = async { started.pidfd.readable().await.map(|_ready| ()) };
+    let (ended, (), out, err) = tokio::join!(
+        ended,
         write,
         bounded(stdout, OUTPUT_LIMIT),
         bounded(stderr, REASON_LIMIT)
     );
-    let status = status.map_err(failed)?;
+    ended.map_err(failed)?;
+    // The verb has ended: the wait reaps it without blocking.
+    let status = started.child.wait().map_err(failed)?;
     Ok(Ran { status, out, err })
 }
 
@@ -438,10 +497,13 @@ fn take_file(path: &Path, daemon: Option<((u32, u32), Chown)>) -> Result<OwnedFd
     if stat.st_nlink != 1 {
         return Err(at(format!("has {} names, not one", stat.st_nlink)));
     }
-    if let Some(((uid, gid), chown)) = daemon {
-        chown(&fd, uid, gid).map_err(|e| at(e.to_string()))?;
-    }
-    rustix::fs::fchmod(&fd, Mode::from_raw_mode(0o644)).map_err(|e| at(e.to_string()))?;
+    let given = match daemon {
+        Some(((uid, gid), chown)) => chown(&fd, uid, gid),
+        None => Ok(()),
+    };
+    given
+        .and_then(|()| Ok(rustix::fs::fchmod(&fd, Mode::from_raw_mode(0o644))?))
+        .map_err(|e| at(e.to_string()))?;
     Ok(fd)
 }
 

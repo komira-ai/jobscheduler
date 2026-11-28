@@ -24,7 +24,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use js_agent::image::fetch::FetchCommand;
-use js_agent::image::pull::{Host, run};
+use js_agent::image::pull::{Host, MakeSource, run};
 use js_agent::image::{JobFetch, RegistryImages};
 use js_contain::oci::OciConfig;
 use js_contain::oci::image::{ImageSource, published_root};
@@ -190,12 +190,7 @@ fn fixture_client(fx: &Fixture, allow: Vec<Allow>) -> Client {
 }
 
 /// [`pull`] with the image source `source`.
-fn pull_with(
-    fx: &Fixture,
-    cell: &Cell,
-    artifact: &Artifact,
-    source: &dyn Fn(Vec<Allow>, &OciConfig) -> Arc<dyn ImageSource>,
-) -> Ran {
+fn pull_with(fx: &Fixture, cell: &Cell, artifact: &Artifact, source: &MakeSource<'_>) -> Ran {
     let client = |allow: Vec<Allow>| fixture_client(fx, allow);
     let configure = |config: &mut OciConfig| {
         config.daemon = PathBuf::from(env!("CARGO_BIN_EXE_js-agent"));
