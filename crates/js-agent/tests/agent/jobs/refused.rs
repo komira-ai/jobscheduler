@@ -146,8 +146,8 @@ fn a_404_then_an_invalid_heartbeat_leaves_the_running_job_running() {
     );
     for (_, beat) in &sent[1..] {
         assert_eq!(beat["epoch"], 1, "{beat}");
-        assert_eq!(beat["held"][0]["run_id"], "r1", "{beat}");
-        assert_eq!(beat["held"][0]["state"], "running", "{beat}");
+        assert_eq!(beat["jobs"][0]["job_id"], "r1", "{beat}");
+        assert_eq!(beat["jobs"][0]["state"], "running", "{beat}");
     }
     assert!(
         log.contains("js-agent: heartbeat failed: status 404 (not-found); next in 500ms\n"),
@@ -209,21 +209,23 @@ fn a_refusal_for_good_leaves_the_job_running_for_the_next_process_to_adopt() {
             log.contains("js-agent: handed over: every run is left as it is to the next process"),
             "{name}: {log}"
         );
-        assert_eq!(sent[0].1["held"][0]["run_id"], "r1", "{name}");
+        // This release's hello lists no run; the job is the next process's to adopt below.
+        assert_eq!(sent[0].1["held"], serde_json::json!([]), "{name}");
 
         let next = next_process(&dir, &machine, worker);
-        let held = next.snapshot().held;
+        let held = next.snapshot().jobs;
         let states: Vec<(&str, HeldState)> = held
             .iter()
-            .map(|run| (run.run_id.as_str(), run.state))
+            .map(|job| (job.job_id.as_str(), job.state))
             .collect();
         assert_eq!(states, [("r1", HeldState::Running)], "{name}");
         machine.world.exit("r1", 4);
         assert!(next.handle().settle());
-        let results = next.snapshot().results;
-        let ends: Vec<(&str, Option<i32>)> = results
+        let jobs = next.snapshot().jobs;
+        let ends: Vec<(&str, Option<i32>)> = jobs
             .iter()
-            .map(|result| (result.run_id.as_str(), result.exit_code))
+            .filter_map(|job| job.result.as_ref())
+            .map(|result| (result.job_id.as_str(), result.exit_code))
             .collect();
         assert_eq!(ends, [("r1", Some(4))], "{name}");
         assert_eq!(
