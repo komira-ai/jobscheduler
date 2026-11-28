@@ -106,7 +106,7 @@ pub(super) fn live(
 
 /// A reading numbered `seq` of a host that has used `used` millicore-windows since its agent
 /// started (the difference of two readings is the cores busy over their window, in millicores).
-fn reading(seq: u64, used: u64) -> NodeLoad {
+pub(super) fn reading(seq: u64, used: u64) -> NodeLoad {
     NodeLoad {
         seq,
         mono_usec: seq * 5_000_000,
@@ -137,14 +137,18 @@ pub(super) fn walk(
 
 /// The refusal of `kind` the last walk booked for `on`: the job, what the host counted, what the
 /// job added and the limit.
-fn refusal(engine: &mut Engine, on: &str, kind: RefusalKind) -> Option<(String, u64, u64, u64)> {
+pub(super) fn refusal(
+    engine: &mut Engine,
+    on: &str,
+    kind: RefusalKind,
+) -> Option<(String, u64, u64, u64)> {
     let refused = engine.take_refused();
     let (job, figures) = refused.latest(&host(on), kind)?;
     Some((job.to_string(), figures.counted, figures.new, figures.limit))
 }
 
-/// Each host of `names`, with three jobs of 20 000 m with no class (60 000 m) and a job of `early`
-/// a second old; `early` and `late` taught. A job of either, flat, is 1000 m.
+/// Each host of `names`, with three running jobs of 20 000 m with no class (60 000 m) and a job
+/// of `early` a second old; `early` and `late` taught. A job of either, flat, is 1000 m.
 fn bursts(settings: Settings, curve: CurveSettings, names: &[&str], tables: &Tables) -> Engine {
     let mut engine = engine_in(settings, curve, names);
     teach_bursts(&mut engine, tables);
@@ -152,7 +156,7 @@ fn bursts(settings: Settings, curve: CurveSettings, names: &[&str], tables: &Tab
     for name in names {
         for at in 0..3 {
             let fill = (&format!("{name}-fill-{at}")[..], 20_000);
-            live(&mut engine, name, fill, (None, None));
+            live(&mut engine, name, fill, (None, Some(60_000)));
         }
         let running = (&format!("{name}-running")[..], 1_000);
         live(&mut engine, name, running, (Some(&early), Some(1_000)));
@@ -210,7 +214,7 @@ fn a_host_refuses_a_second_job_whose_burst_would_meet_the_first_and_takes_one_wh
 }
 
 /// The same walk in each mode: the host named by `engine`'s `curves` places the jobs of a queue
-/// over three hosts (live jobs, readings above and below their bookings, a class of 10 runs that
+/// over three hosts (running jobs, readings above and below their bookings, a class of 10 runs that
 /// has not passed its checks, a cold class, jobs that name their CPU), and the jobs that wait.
 fn farm(curves: Curves) -> (BTreeMap<JobId, HostId>, Vec<(JobId, bool)>) {
     let tables = Tables::new();
@@ -228,7 +232,7 @@ fn farm(curves: Curves) -> (BTreeMap<JobId, HostId>, Vec<(JobId, bool)>) {
         ("c", "c-0", 40_000),
         ("c", "c-1", 40_000),
     ] {
-        live(&mut engine, on, (name, flat), (None, None));
+        live(&mut engine, on, (name, flat), (None, Some(60_000)));
     }
     for (on, seq, used) in [("a", 1, 0), ("a", 2, 50_000), ("c", 1, 0), ("c", 2, 85_000)] {
         let at_ms = NOW_MS - 5_000 * (2 - (seq - 1));
@@ -498,12 +502,12 @@ fn the_residual_is_the_larger_of_what_the_scheduler_and_the_reading_show_beyond_
     );
 }
 
-/// A host `a` holding 1000 m of one job, a reading of `used` busy cores (millicores) over its
+/// A host `a` holding 1000 m of one running job, a reading of `used` busy cores (millicores) over its
 /// last window and one before it that saw none, and the class `early` taught.
 fn read_at(used: u64, tables: &Tables) -> Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     teach_bursts(&mut engine, tables);
-    live(&mut engine, "a", ("held", 1_000), (None, None));
+    live(&mut engine, "a", ("held", 1_000), (None, Some(60_000)));
     engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
     engine.heard(&host("a"), Some(&reading(2, used)), at(NOW_MS));
     engine
@@ -560,12 +564,12 @@ fn a_reading_below_the_charges_adds_nothing() {
     );
 }
 
-/// A host `a` holding 1000 m of one job, a window of 87 000 m busy (87 of its 88 cores) in which
+/// A host `a` holding 1000 m of one running job, a window of 87 000 m busy (87 of its 88 cores) in which
 /// some task waited for a CPU `waited` microseconds of the 5 s, and a queued job that names
 /// 2000 m, so it books 2000 m at every slot.
 fn saturated(waited: u64, tables: &Tables) -> (Engine, JobRecord) {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
-    live(&mut engine, "a", ("held", 1_000), (None, None));
+    live(&mut engine, "a", ("held", 1_000), (None, Some(60_000)));
     let pressed = |seq, used, pressure| NodeLoad {
         cpu_pressure_some_total_usec: pressure,
         ..reading(seq, used)

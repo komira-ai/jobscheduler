@@ -196,11 +196,20 @@ impl Engine {
         }
     }
 
-    /// Tells the scheduler that it does not judge the memory of `operation` on the hosts of `only`
-    /// whose memory the walk judges by remaining maximum: the room did ([`Engine::room_fits`]).
-    pub(super) fn tell_memory_judged(&mut self, operation: OperationId, only: &BTreeSet<WorkerId>) {
-        let judged: BTreeSet<WorkerId> =
-            only.intersection(&self.remaining.judged).cloned().collect();
+    /// Tells the scheduler what the walk judges itself of `operation`: the CPU of the curve hosts
+    /// of `cpu` ([`Engine::judge_cpu`]), and the memory of the hosts of `offered` (the hosts of
+    /// both of its tries) whose memory the walk judges by remaining maximum: the room did
+    /// ([`Engine::room_fits`]).
+    pub(super) fn judge_round(
+        &mut self,
+        operation: OperationId,
+        cpu: BTreeMap<WorkerId, u64>,
+        offered: [&BTreeSet<WorkerId>; 2],
+    ) {
+        self.judge_cpu(operation, cpu);
+        let judged = offered.into_iter().flatten();
+        let judged = judged.filter(|worker| self.remaining.judged.contains(*worker));
+        let judged: BTreeSet<WorkerId> = judged.cloned().collect();
         if !judged.is_empty() {
             self.sched.set_memory_judged(operation, judged);
         }

@@ -20,11 +20,17 @@
 //! with the walk's placements added at their flat booking, is held to that capacity, which is the
 //! store's own test of the same capacity ([`Room::capacity`]): `H` plus the walk's placements plus
 //! the new booking within the schedulable memory.
+//!
+//! Each placement also carries the live allocations of its host the pass decided on
+//! (`Pictured`), and the store refuses it when the host holds another: another server placed
+//! there since the pass read the job tables (an update runs two servers at once), so a room
+//! judged by this server alone, the CPU of a host booked by curve among it, is never booked
+//! twice.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::NetworkCeiling;
-use js_jobs::{AllocationRecord, AllocationStep, Booked, Capacity, HostBooking};
+use js_jobs::{AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, HostBooking};
 use js_sched::{ProviderRank, Refusal, RefusalKind};
 use js_types::HostId;
 
@@ -270,6 +276,38 @@ fn over(kind: RefusalKind, counted: u64, new: u64, limit: u64) -> Option<Refusal
         limit,
         measured_cpu_millis: None,
     })
+}
+
+/// The live allocations of each host as a pass decided from them: those of the job tables the
+/// pass read, and each one its own commits added since. A placement carries its host's to the
+/// store ([`js_jobs::Placement::seen`]), which refuses it as
+/// [`js_jobs::JobStoreError::HostMoved`] when the host holds an allocation not among them.
+#[derive(Debug, Default)]
+pub(crate) struct Pictured {
+    /// Each host's live allocations.
+    hosts: BTreeMap<HostId, BTreeSet<AllocationId>>,
+}
+
+impl Pictured {
+    /// The picture of `live`, the live allocations of the job tables a pass read.
+    #[must_use]
+    pub(crate) fn of(live: &[AllocationRecord]) -> Self {
+        let mut pictured = Self::default();
+        live.iter().for_each(|allocation| pictured.add(allocation));
+        pictured
+    }
+
+    /// The live allocations of `host` in the picture: none for a host it holds none of.
+    #[must_use]
+    pub(crate) fn on(&self, host: &HostId) -> BTreeSet<AllocationId> {
+        self.hosts.get(host).cloned().unwrap_or_default()
+    }
+
+    /// Adds `allocation`, which the pass committed, to its host's.
+    pub(crate) fn add(&mut self, allocation: &AllocationRecord) {
+        let held = self.hosts.entry(allocation.host.clone()).or_default();
+        held.insert(allocation.allocation_id);
+    }
 }
 
 /// `booking` with `booked` added (a count that would overflow stays at the top).

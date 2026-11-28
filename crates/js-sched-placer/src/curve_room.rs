@@ -21,9 +21,18 @@
 //! placement round by them only to log the jobs the curve rule would place
 //! differently ([`shadow`]); nothing it places, books, commits or refuses reads them.
 //!
-//! A job allocated and not yet started is age 0. The engine learns each live job's class and
-//! start from the job table once a pass ([`SchedPlacer::read_live_curves`]); a job whose record
-//! cannot be read is charged its flat number. A curve exists only here: the booking a job is
+//! A job allocated and not yet started is age 0, and no reading can hold its use yet, so the
+//! residual nets only the started jobs' charges from the readings ([`residual`]): a job placed
+//! and not started stays booked at its whole charge however far the running jobs are above
+//! their curves. The engine learns each live job's class and start from the job table once a
+//! pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
+//! flat number and, its start unknown, is netted from no reading.
+//!
+//! The store holds a placement on a curve host to every axis but its CPU
+//! ([`Engine::commit_capacity`]), which it cannot judge by curve; what keeps two servers (an
+//! update's overlap) from both booking a slot's room is that each placement carries the
+//! host's live allocations it was decided on, and the store refuses it when the host holds
+//! another ([`js_jobs::Placement::seen`]). A curve exists only here: the booking a job is
 //! stored and committed with, and its agent's `cpu.weight`, are its flat number in every mode.
 //!
 //! A job of a curve class that no curve host fits for [`crate::curves::CurveSettings::max_wait`] is tested
@@ -178,15 +187,17 @@ fn charges_of(curve: Option<&Curve>, age_ms: u64, flat_millis: u64) -> Vec<u64> 
 }
 
 /// The residual of a host: what its readings and its scheduler charge show beyond its jobs'
-/// charges, `max(0, left - flat_sum, measured + vm - charged)`, all saturating. `left` is the
+/// charges, `max(0, left - flat_sum, measured + vm - started)`, all saturating. `left` is the
 /// scheduler's charge at slot 0 (every lease at its flat cost, the readings and the VMs in),
 /// `flat_sum` what the host's live jobs book, `measured` the cores its readings show demanded,
 /// busy and waiting for a CPU ([`LoadView::measured_cpu_millis`]; 0 with no usable reading),
-/// `vm` the VMs' CPU and `charged` the jobs' charges at slot 0. With every job charged flat the
-/// host's slot 0 is the scheduler's own.
-fn residual(left: u64, flat_sum: u64, (measured, vm): (u64, u64), charged: u64) -> u64 {
+/// `vm` the VMs' CPU and `started` the charges at slot 0 of the jobs that started: a job not
+/// started uses nothing a reading shows, so netting its charge from the readings would let the
+/// excess of the running jobs swallow it. With every job charged flat the host's slot 0 is the
+/// scheduler's own.
+fn residual(left: u64, flat_sum: u64, (measured, vm): (u64, u64), started: u64) -> u64 {
     let booked = left.saturating_sub(flat_sum);
-    let beyond = measured.saturating_add(vm).saturating_sub(charged);
+    let beyond = measured.saturating_add(vm).saturating_sub(started);
     booked.max(beyond)
 }
 
@@ -259,9 +270,11 @@ impl Engine {
     }
 
     /// The capacity the store holds a placement on `host` to, which `capacity` is: the CPU
-    /// lifted off a host that books by curve (rule 1 judged it), the memory of a host whose
-    /// memory the walk judges by remaining maximum held to what the room holds it to
-    /// ([`crate::room::Room::judge_memory`]), the rest as it is.
+    /// lifted off a host that books by curve (rule 1 judged it, on a table of every live
+    /// allocation the store holds there, which the placement's [`js_jobs::Placement::seen`]
+    /// holds the store to), the memory of a host whose memory the walk judges by remaining
+    /// maximum held to what the room holds it to ([`crate::room::Room::judge_memory`]), the rest
+    /// as it is.
     pub(super) fn commit_capacity(
         &self,
         host: &HostId,
@@ -411,20 +424,21 @@ impl Engine {
             residual: 0,
             limit: self.limit_of(&worker),
         };
-        let mut flat_sum = 0u64;
+        let (mut flat_sum, mut started) = (0u64, 0u64);
         for held in self.book.live.values().filter(|held| held.host == *host) {
-            let age = held
-                .started_ms
-                .map_or(0, |at| now.as_millis().saturating_sub(at));
+            let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
             let curve = held.key.as_ref();
             let curve = curve.and_then(|key| self.sizes.curve_of(key, held.flat_millis, now));
-            table.add(&charges_of(curve.as_ref(), age, held.flat_millis));
+            let charges = charges_of(curve.as_ref(), age.unwrap_or(0), held.flat_millis);
+            if age.is_some() {
+                let first = charges.first().copied().unwrap_or(0);
+                started = started.saturating_add(first);
+            }
+            table.add(&charges);
             flat_sum = flat_sum.saturating_add(held.flat_millis);
         }
         let view = self.sched.load_view(&worker);
-        table.residual = view.map_or(0, |view| {
-            residual_of(&view, flat_sum, table.charges.first().copied().unwrap_or(0))
-        });
+        table.residual = view.map_or(0, |view| residual_of(&view, flat_sum, started));
         table
     }
 
@@ -607,15 +621,16 @@ impl Engine {
     }
 }
 
-/// [`residual`] of the host the scheduler's `view` shows.
-fn residual_of(view: &LoadView, flat_sum: u64, charged: u64) -> u64 {
+/// [`residual`] of the host the scheduler's `view` shows, `started` the slot-0 charges of its
+/// jobs that started.
+fn residual_of(view: &LoadView, flat_sum: u64, started: u64) -> u64 {
     let measured = view.measured_cpu_millis.filter(|_| !view.fallback);
     let measured = measured.map_or(0, u64::from);
     residual(
         view.left_cpu_millis,
         flat_sum,
         (measured, view.vm_cpu_millis),
-        charged,
+        started,
     )
 }
 
@@ -674,3 +689,7 @@ mod pass_tests;
 #[cfg(test)]
 #[path = "curve_canary_tests.rs"]
 mod canary_tests;
+
+#[cfg(test)]
+#[path = "curve_two_servers_tests.rs"]
+mod two_servers_tests;
