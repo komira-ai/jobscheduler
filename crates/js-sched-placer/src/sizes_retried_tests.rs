@@ -118,7 +118,8 @@ fn a_kill_run_again_for_memory_raises_the_next_job_of_its_class() {
 }
 
 /// Asserts that a job's record teaches no kill when it holds no attempt run again for memory as
-/// its current one: an attempt retried for a start that timed out, a job run again for memory and
+/// its current one: an attempt retried for a start that timed out, a kill for memory retried
+/// without the least memory a retry for memory keeps, a job run again for memory and
 /// placed again since (its current attempt is the next one; the kill's free was taught before the
 /// placement), an attempt that never ran, and an attempt that booked the whole host. Catches a
 /// kill taught twice, another retry taught as a kill, and a kill with no run time taught.
@@ -130,7 +131,7 @@ fn only_the_current_attempt_run_again_for_memory_that_ran_teaches_a_kill() {
     let timed_out = placed(&tables, "timed-out", "c", booking, true);
     let mut spec = timed_out.spec.clone();
     spec.retry = Some(js_types::RetryPolicy {
-        max_attempts: 2,
+        max_attempts: 3,
         initial_backoff: None,
         max_backoff: None,
     });
@@ -150,11 +151,31 @@ fn only_the_current_attempt_run_again_for_memory_that_ran_teaches_a_kill() {
         .retry_txn(&policy, start_failed, not_before)
         .unwrap();
     assert!(!sizes.observe(&retried, booking), "a start that timed out");
+    // A kill for memory the policy retried (as no server does) carries no least memory to teach.
+    tables.jobs.free(&policy, EndReason::StartTimeout).unwrap();
+    tables.jobs.place(&policy, host("a"), booking).unwrap();
+    tables
+        .jobs
+        .transition(&policy, JobState::Placed, JobState::Starting)
+        .unwrap();
+    tables
+        .jobs
+        .transition(&policy, JobState::Starting, JobState::Running)
+        .unwrap();
+    let by_policy = tables
+        .jobs
+        .retry_txn(&policy, killed(), not_before)
+        .unwrap();
+    assert_eq!(by_policy.retry_memory_bytes, None);
+    assert!(
+        !sizes.observe(&by_policy, booking),
+        "a kill with no least memory"
+    );
 
     let moved = placed(&tables, "moved", "c", booking, true);
     tables
         .jobs
-        .retry_for_memory(&moved.id, killed(), 2 * GIB, 4 * GIB)
+        .retry_for_memory(&moved.id, killed(), 2 * GIB, 6 * GIB)
         .unwrap();
     tables.jobs.free(&moved.id, EndReason::Memory).unwrap();
     let (again, _) = tables.jobs.place(&moved.id, host("a"), booking).unwrap();
@@ -163,7 +184,7 @@ fn only_the_current_attempt_run_again_for_memory_that_ran_teaches_a_kill() {
     let unstarted = placed(&tables, "unstarted", "c", booking, false);
     let unstarted = tables
         .jobs
-        .retry_for_memory(&unstarted.id, killed(), 2 * GIB, 4 * GIB)
+        .retry_for_memory(&unstarted.id, killed(), 2 * GIB, 6 * GIB)
         .unwrap();
     assert!(
         !sizes.observe(&unstarted, booking),
@@ -173,11 +194,15 @@ fn only_the_current_attempt_run_again_for_memory_that_ran_teaches_a_kill() {
     let whole = placed(&tables, "whole", "c", booking, true);
     let whole = tables
         .jobs
-        .retry_for_memory(&whole.id, killed(), 2 * GIB, 4 * GIB)
+        .retry_for_memory(&whole.id, killed(), 2 * GIB, 6 * GIB)
         .unwrap();
     assert!(!sizes.observe(&whole, Booked::WholeHost), "a whole host");
     let next = placed(&tables, "next", "c", booking, false);
-    assert_eq!(size(&sizes, &next), (2000, 4 * GIB), "a kill was taught");
+    assert_eq!(
+        size(&sizes, &next),
+        (2000, 4 * GIB),
+        "no kill was taught: a taught one books 6 GiB"
+    );
 }
 
 /// Asserts that a kill that ends the job raises its class to twice the larger of its booking and

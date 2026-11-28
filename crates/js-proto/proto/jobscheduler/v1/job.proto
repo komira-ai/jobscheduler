@@ -323,7 +323,8 @@ enum QueueStatusCode {
   // A machine was launched for the job, and the job waits for it to join.
   QUEUE_STATUS_CODE_WAITING_FOR_MACHINE = 6;
   // An attempt of the job ended and its retry policy asks for another: the job waits out its
-  // backoff, until Job.retry_not_before_ms.
+  // backoff, until Job.retry_not_before_ms. Also an attempt killed at its own memory limit that
+  // the service runs again with more memory, which may be placed at once.
   QUEUE_STATUS_CODE_WAITING_FOR_RETRY = 7;
 }
 

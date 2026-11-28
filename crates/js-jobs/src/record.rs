@@ -193,9 +193,8 @@ impl JobFiles {
     }
 }
 
-/// A job as it was submitted: everything the idempotency check compares (design section
-/// 5.3, step 2). The priority is not here, because a resubmit may change it and still be
-/// the same job.
+/// A job as it was submitted: everything the idempotency check compares (design section 5.3, step
+/// 2). The priority is not here, because a resubmit may change it and still be the same job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobSpec {
     /// The image, pinned by digest. `None` only for a job whose root is its [`Self::layers`] alone.
@@ -456,16 +455,11 @@ pub struct JobRecord {
     /// `no-capacity`) and that sent the job back to the queue, in order: appended by
     /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
     pub capacity_refusals: Vec<HostId>,
-    /// Why the job waits, its placement attempts and its newest events
-    /// (`docs/design/queue-status.md`).
+    /// Why it waits, its placement attempts and its newest events (`docs/design/queue-status.md`).
     pub queue: QueueTrail,
     /// Its current attempt, the attempts that ended and when the next may be placed.
     pub attempt: AttemptTrail,
-    /// The least memory, in bytes, each later attempt of the job books while the history sizes
-    /// its memory: set by [`crate::JobStore::retry_for_memory`] when the kernel killed an attempt
-    /// at its own memory limit (twice the larger of what that attempt booked and held,
-    /// [`crate::after_kill`]). `None` for a job never retried for memory, and on every row an
-    /// older build wrote.
+    /// The least memory later attempts book after a kill at its own limit ([`crate::after_kill`]).
     pub retry_memory_bytes: Option<u64>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,

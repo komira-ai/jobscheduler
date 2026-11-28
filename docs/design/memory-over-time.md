@@ -179,8 +179,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
        kill below it hit a limit the job set itself, which no booking moves) and the attempt was booked at least what
        the kill before it asked for. So each retry books at least twice the one before, none books more than the
        largest host, and a job is run again for memory at most one more time than the doublings from its first
-       booking to that host's memory: from 1 GiB, the least a class books, to 256 GiB, 9. The attempt that books all
-       of the largest host and is killed ends the job `FAILED`, reason `MEMORY`. Each retry's `RETRY_SCHEDULED` event
+       booking to that host's memory: from 1 GiB, the least a class books, to 256 GiB, 9. The booking that first
+       reaches the largest host runs once more at that size (the rule does not know the hosts), and that attempt's kill,
+       booked less than it asked for, ends the job `FAILED`, reason `MEMORY`. Each retry's `RETRY_SCHEDULED` event
        says what the attempt booked and what the next books, in MiB.
      - **Taught.** The retry clears the attempt's result, so the kill teaches its class from the job's attempt
        history when the attempt's allocation is freed (`crates/js-sched-placer/src/sizes_retried.rs`): a kill at its
@@ -188,10 +189,10 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
        holds (`js_sizing::kill_floor`). A kill that ends a job raises its class by the same rule (it was twice the
        booking alone). A server that starts after the retry does not teach that kill again: it reads the ended jobs'
        results, and the job's own later run teaches its class when it ends.
-     - **Shared with 1a and 1b.** The two kills, one for the job's own limit and one for the host's, take one branch
-       before the policy's decision, one count of the attempts outside the policy and one store retry
-       (`JobStore::retry_txn`'s commit, which `retry_for_memory` shares), each with a case per cause. When 1b keeps an
-       attempt's usage on its record, a kill run again for memory gives its class its peak from it too.
+     - **Shared with 1a and 1b, when they land.** 1a's host-memory kill is to take the same branch before the policy's
+       decision, the same count of the attempts outside the policy (`AttemptTrail::policy_number`) and the same store
+       commit (`JobStore::retry_txn`'s, which `retry_for_memory` shares), each with a case per cause. Once 1b keeps an
+       attempt's usage on its record, a kill run again for memory is to give its class its peak from it too.
      - **The same pull request amends** [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md):
        its decision 3, the row of the table of what retries, and its sections on backoff, host bars, metrics,
        compatibility and kbf.

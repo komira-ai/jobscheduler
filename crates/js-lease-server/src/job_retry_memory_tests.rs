@@ -202,8 +202,9 @@ fn a_job_killed_at_every_booking_ends_once_its_booking_stops_growing() {
     assert_eq!(metrics.exhausted(), 0);
 }
 
-/// Asserts that a kill reported again after the job was run again (its record now queued) is
-/// refused as the job's state taking no end, changing nothing and counting nothing, and that a
+/// Asserts that a kill reported again after the job was run again (its record now queued), and a
+/// kill of a record that holds no allocation, are refused as the job's state taking no end,
+/// changing nothing and counting nothing, and that a
 /// read of the allocation and a commit that fail are the caller's errors, the job left running and
 /// nothing counted. Catches a late report that queues a second attempt or ends the queued job,
 /// and a retry counted before its commit.
@@ -221,6 +222,24 @@ fn a_late_report_and_a_failing_store_change_and_count_nothing() {
         "{err:?}"
     );
     assert_eq!(reread(&jobs, &job.id), queued);
+
+    // A record read as running whose job never held an allocation (no row): nothing is run again,
+    // and the end is the store's to refuse.
+    let id = JobId::parse("job-unplaced").unwrap();
+    let new = js_jobs::NewJob {
+        id: Some(id.clone()),
+        spec: sized(None),
+        priority: 0,
+        client: None,
+    };
+    let mut unplaced = jobs.insert_queued(new).unwrap().record;
+    unplaced.state = JobState::Running;
+    let err = end_or_retry(&jobs, &unplaced, killed(GIB), &metrics).unwrap_err();
+    assert!(
+        matches!(err, JobStoreError::IllegalTransition { .. }),
+        "{err:?}"
+    );
+    assert_eq!(reread(&jobs, &id).state, JobState::Queued);
 
     for (index, fail) in [0, 1].into_iter().enumerate() {
         let job = running_at(&jobs, &format!("job-fail-{index}"), sized(None), GIB);

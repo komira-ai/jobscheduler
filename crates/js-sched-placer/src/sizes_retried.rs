@@ -53,9 +53,9 @@ pub(super) fn run_or_kill_of(job: &JobRecord, booked: Booked) -> Option<(Run, Da
 /// with the day it ended and the CPU it booked: a kill at its booking (its peak unknown: the
 /// result that held it was cleared by the retry) raised to what the retry asked for
 /// ([`js_jobs::JobRecord::retry_memory_bytes`], which counted the most it held). `None` unless
-/// the job holds no result, its last ended attempt is such a kill and is still its current one
-/// (the allocation freed is that attempt's: the next placement waits for the free), the attempt
-/// ran, and it booked a share of its host.
+/// the job holds no result and a least memory for its later attempts, its last ended attempt is
+/// such a kill and is still its current one (the allocation freed is that attempt's: the next
+/// placement waits for the free), the attempt ran, and it booked a share of its host.
 pub(super) fn retried_kill_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
     let Booked::Shape {
         cpu_millis,
@@ -72,9 +72,7 @@ pub(super) fn retried_kill_of(job: &JobRecord, booked: Booked) -> Option<(Run, D
         return None;
     }
     let started = attempt.started_at?;
-    let raise = job
-        .retry_memory_bytes
-        .unwrap_or_else(|| js_jobs::after_kill(memory_bytes, None));
+    let raise = job.retry_memory_bytes?;
     let run = Run {
         outcome: Outcome::OwnLimitKill,
         wall_us: micros(attempt.ended_at.since(started)).max(MIN_WALL_US),

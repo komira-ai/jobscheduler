@@ -23,9 +23,11 @@
 //!   was booked at least what the kill before it asked for (else no host could book more). Each
 //!   retry therefore books at least twice the one before, and none books more than the largest
 //!   host: a job's retries for memory number at most one more than the doublings from its first
-//!   booking to that host's memory (from 1 GiB, the least a class books, to 256 GiB: 9). The
-//!   attempt killed while it booked all of the largest host, or less than it asked for, ends the
-//!   job `Failed` with the reason `Memory` ([`MemoryEnd`]).
+//!   booking to that host's memory (from 1 GiB, the least a class books, to 256 GiB: 9). This
+//!   crate does not know the hosts, so the booking that reaches the largest host runs once more
+//!   at the same size (its step past the host books all of it again), and that attempt, booked
+//!   less than its kill asked for, ends the job `Failed` with the reason `Memory`
+//!   ([`MemoryEnd`]).
 //!
 //! A job that names its memory, or books the whole host, is booked as its client asked: the
 //! service changes no booking a client gave, and such a job ends at its first kill, as before.
@@ -73,7 +75,7 @@ pub enum MemoryEnd {
         held: u64,
     },
     /// The attempt was booked less than the kill before it asked for: no host has that much
-    /// memory to book, and the attempt that booked all the largest host has was killed too.
+    /// memory to book, so the attempt booked all the largest host has, and was killed there.
     NoLargerHost {
         /// What the attempt booked, in bytes.
         booked: u64,

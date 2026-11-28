@@ -248,7 +248,8 @@ own memory limit, which the job service runs again outside the policy by a rule 
   - The kill came at or above the attempt's booking (the most it held, by its group's `memory.peak` or its series, when its host
     reported either). A kill below the booking hit a limit the job set itself, which no booking moves: the job ends.
   - The attempt was booked at least what the kill before it asked for. Otherwise no host has that much memory to book, and the
-    attempt that booked all the largest host has was killed too: the job ends `FAILED`, reason `MEMORY`.
+    attempt booked all the largest host has and was killed there: the job ends `FAILED`, reason `MEMORY`. The rule does not know
+    the hosts, so the booking that first reaches the largest host's memory runs once more at that size before this ends it.
   - The next attempt is queued at once (no backoff), on any host (no bar: the kill was the booking's, not the host's; the host takes
     it again only if its agent reports `start-fence`, section 3.5), and books at least twice the larger of the attempt's booking and
     the most it held, held at the most memory a host has. The job keeps that least (`retry_memory_bytes`, store tag 77) for every
