@@ -661,3 +661,33 @@ fn equal_misses_name_the_first_slot_and_the_first_second() {
         (20, 50, 30)
     );
 }
+
+/// A curve job's host projection adds the job's curve only when its host booked it by its
+/// curve, and its flat number otherwise: what the host judged it to book.
+#[test]
+fn a_host_adds_the_curve_only_of_a_job_it_booked_by_its_curve() {
+    let job = |name: &str, host: &str, by_curve: bool| {
+        let mut cpu = cpu_curve(1000, &[4000; 65]);
+        cpu["bookedByCurve"] = json!(by_curve);
+        let mut job = record(
+            name,
+            host,
+            &json!({
+                "startedAtMs": "10000",
+                "cpuSeries": series(1, &[80; 2], 2_000_000),
+                "prediction": prediction(cpu, memory_flat(1)),
+            }),
+        );
+        job["prediction"]["hostCpu"] = projection(slot_values(0, &[]), 0);
+        job
+    };
+    let report = said(&[job("flat", "g", false), job("curve", "h", true)]);
+    assert!(
+        report.contains("| flat | 1 | g | 10000 | 0 | 1.00 | 5.00 | 4.00 |\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("| curve | 1 | h | 10000 | 0 | 4.00 | 5.00 | 1.00 |\n"),
+        "{report}"
+    );
+}

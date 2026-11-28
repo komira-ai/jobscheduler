@@ -328,7 +328,7 @@ fn a_freed_job_allocation_writes_one_usage_row() {
             class: Some(js_sched_placer::sizes::class_name(&job)),
             attempt: None,
             memory_series: None,
-            started_ms: None,
+            started_ms: Some(ms(job.started_at.unwrap().as_duration())),
             prediction: None,
         };
         assert_eq!(history_rows(&store), [row], "{freed:?}");

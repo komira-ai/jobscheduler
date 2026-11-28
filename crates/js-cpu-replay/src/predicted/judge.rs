@@ -257,6 +257,17 @@ pub struct Row<'a> {
     pub host_memory: Option<Judged>,
 }
 
+/// What the placed job's host judged it to book at `slot`: its curve's value when it was booked
+/// by its curve, else its flat number (under `shadow`, after its wait bound, or on a host the
+/// settings do not name).
+fn judged_cpu(prediction: &Prediction, slot: usize) -> u64 {
+    if prediction.cpu.booked_by_curve {
+        prediction.cpu_at(slot)
+    } else {
+        prediction.cpu.flat_millis
+    }
+}
+
 /// The rows of the runs with a prediction, in file order.
 pub fn analyse(input: &Input) -> Vec<Row<'_>> {
     let cpu_lines = timelines(&input.runs, |run| run.cpu.as_deref());
@@ -273,7 +284,7 @@ pub fn analyse(input: &Input) -> Vec<Row<'_>> {
                 let near = line.overlapping(prediction.at_ms);
                 Some(judge(
                     projection,
-                    |slot| prediction.cpu_at(slot),
+                    |slot| judged_cpu(prediction, slot),
                     |slot| {
                         let from = prediction.at_ms.saturating_add(SLOT_MS * slot as u64);
                         (line.sum_at(near, from) + line.sum_at(near, from.saturating_add(1000))) / 2

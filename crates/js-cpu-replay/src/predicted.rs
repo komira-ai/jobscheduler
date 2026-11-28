@@ -8,8 +8,8 @@
 //! - a header of how the records were counted;
 //! - **per host**: the placements on the host, the 2 s slots of the host's projection that were
 //!   judged against what the host's jobs used, how many were short (used more than the
-//!   projection, which is the host's charges, its residual and the placed job's own
-//!   prediction), by how much in all and at the worst, for CPU and for memory;
+//!   projection, which is the host's charges, its residual and what the host judged the placed
+//!   job to book: its curve when it was booked by its curve, else its flat number), by how much in all and at the worst, for CPU and for memory;
 //! - **per class**: the runs, how many were booked by their curve, their CPU predictions by
 //!   basis, the CPU the runs used and was predicted for them (per second of the runs with a
 //!   series), the core-seconds they used above their prediction (short) and the prediction
@@ -34,8 +34,9 @@
 //! the same host that have a start time and a series: the mean of the two seconds' sums for CPU,
 //! the larger of the two for memory. That counts only the jobs in the input with a series, so it
 //! is a lower bound of the host's use and leaves out what no job owns, which the projection's
-//! residual holds. A placement whose window reaches past the host's last record is still
-//! judged. The last slot (64) is not judged.
+//! residual holds. The placed job is charged from the placement's time, as the placer charged it,
+//! while its own use starts at its start. A placement whose window reaches past the host's last
+//! record is still judged. The last slot (64) is not judged.
 
 use thiserror::Error;
 
