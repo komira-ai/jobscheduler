@@ -100,12 +100,12 @@ fn a_kill_of_a_history_sized_job_runs_it_again_at_once_with_more_memory_whatever
         assert_eq!(reread(&jobs, &job.id), queued, "{retry:?}");
         assert_eq!(queued.state, JobState::Queued, "{retry:?}");
         assert_eq!(queued.retry_memory_bytes, Some(6 * GIB), "{retry:?}");
+        let attempt = queued.attempt.history().last().unwrap();
         assert_eq!(
             queued.attempt.retry_not_before(),
-            Some(jobs.now().unwrap()),
+            Some(attempt.ended_at),
             "{retry:?}: a wait before the next attempt"
         );
-        let attempt = queued.attempt.history().last().unwrap();
         assert_eq!(
             (attempt.end.reason, attempt.retried),
             (Some(ResultReason::Memory), true),

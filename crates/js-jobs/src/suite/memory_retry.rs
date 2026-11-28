@@ -123,7 +123,7 @@ pub fn a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking<
     assert_eq!(allocation.step, AllocationStep::Releasing, "{name}");
     let queue = rig.jobs.dispatch_queue(&host("host-a")).expect("reads");
     assert!(
-        queue.iter().all(|message| message.job != id),
+        queue.is_empty(),
         "{name}: a stop was queued for an end its host reported: {queue:?}"
     );
     rig.jobs
