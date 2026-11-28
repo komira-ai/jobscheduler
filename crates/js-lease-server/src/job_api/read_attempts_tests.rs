@@ -60,6 +60,7 @@ fn exited_with_seven() -> AttemptRecord {
         reason: Some(ResultReason::Exit),
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     }
 }
 
@@ -71,6 +72,7 @@ fn lost_host() -> AttemptRecord {
         reason: None,
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     }
 }
 
@@ -280,6 +282,7 @@ async fn the_next_placement_counts_the_next_attempt_and_hides_the_wait() {
         reason: None,
         start_failure: Some(StartFailure::AgentRefused),
         start_failure_detail: Some("disk-full".to_owned()),
+        usage: None,
     };
     let not_before = rig.clock.now().saturating_add(Duration::from_secs(5));
     jobs.retry_txn(&job, refused, not_before).expect("retries");
@@ -337,6 +340,7 @@ fn mapped() -> Vec<Mapped> {
             reason,
             start_failure,
             start_failure_detail: detail.map(str::to_owned),
+            usage: None,
         };
         let attempt = v1::Attempt {
             outcome: shown.into(),

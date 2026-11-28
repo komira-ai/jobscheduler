@@ -21,7 +21,9 @@
 //! miss the run's start), the series agrees with the run's exact CPU time, and the run was not
 //! slowed by contention or held at a ceiling, or was and used more than the class's level (a
 //! slowed run may only raise its class). It teaches the memory profile when it succeeded and
-//! its memory series is whole. A class's profiles are kept for at most [`MAX_PROFILES`] classes.
+//! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
+//! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
+//! no memory curve for the class. A class's profiles are kept for at most [`MAX_PROFILES`] classes.
 //! A restart rebuilds them from the job records the store keeps; the runs freed while it reads
 //! them are held, and once the ended jobs are taught one line says the checks start
 //! ([`JobSizes::log_checks_start`]), before the held runs' checks. Every line of this module is
@@ -31,13 +33,14 @@ use std::collections::BTreeMap;
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checked, Checks, Clamp, Curve, Key, MEMORY_UNIT,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checked, Checks, Clamp, Curve, HeldOut, Key, MEMORY_UNIT,
     MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow, series_agrees,
 };
 use js_types::sched::FarmTime;
 use tracing::info;
 
-use super::{CPU_STEP, JobSizes, class_name, host_share, micros, millis};
+use super::kill::Kill;
+use super::{CPU_STEP, JobSizes, class_name, day_of_millis, host_share, micros, millis};
 use crate::telemetry::CurveChecks;
 
 /// The most classes whose profiles are kept: a class that starts beyond it evicts the class
@@ -96,6 +99,9 @@ pub(super) struct ClassProfile {
     series: SeriesWindow,
     /// The memory profile, in MiB.
     memory: Profile,
+    /// Whether each of the class's last scored runs held more memory than it was charged
+    /// (check 3 of `docs/design/memory-over-time.md`, section 4).
+    held_out: HeldOut,
     /// The end of the latest run taught or checked, in milliseconds since the epoch.
     last_ended_ms: u64,
 }
@@ -107,6 +113,7 @@ impl ClassProfile {
             cpu: Profile::new(CPU_UNIT),
             series: SeriesWindow::default(),
             memory: Profile::new(MEMORY_UNIT),
+            held_out: HeldOut::default(),
             last_ended_ms: 0,
         }
     }
@@ -315,12 +322,51 @@ impl Profiles {
             memory_agrees,
         );
         class.series.push(usable(cpu.status));
+        // A run its class booked flat that ran to its end passes check 3: memory is booked flat.
+        if memory.checked.is_some() {
+            class.held_out.push(false);
+        }
         (cpu, memory)
+    }
+
+    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3: a miss when
+    /// it held more up to the kill than it was charged, its booking ([`Kill::held`]). A kill with
+    /// neither a series nor an exact peak is not scored. Logs the score when `log` is set.
+    pub(super) fn kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
+        let Some(held) = kill.held() else {
+            return;
+        };
+        let class = self.class_mut(JobSizes::key_of(job), kill.ended_ms);
+        let charge = kill.run.booked_memory_bytes;
+        let missed = held > charge;
+        class.held_out.push(missed);
+        if log {
+            info!(
+                job = %job.id,
+                class = %class_name(job),
+                held_bytes = held,
+                charge_bytes = charge,
+                missed,
+                misses = class.held_out.misses(),
+                "a run its host's memory ended was scored against what its class charged it"
+            );
+        }
     }
 
     /// Checks and learns the run of `job` that `result` records, `run` as the estimator takes
     /// it; logs the check when `log` is set.
     fn feed(&mut self, job: &JobRecord, result: &JobResult, run: &Run, log: bool) {
+        if run.outcome == Outcome::NodePressureKill {
+            let ended_ms = millis(result.timing.ended_at.as_duration());
+            let kill = Kill {
+                run: *run,
+                day: day_of_millis(ended_ms),
+                ended_ms,
+                series: result.memory_series.as_ref(),
+                exact_peak: result.usage.map(|usage| usage.peak_memory_bytes),
+            };
+            self.kill(job, &kill, log);
+        }
         let (cpu, memory) = if run.outcome == Outcome::Success {
             self.check(job, result, run)
         } else {
@@ -390,8 +436,10 @@ impl JobSizes {
     /// The memory curve `key`'s class would hold for a job whose flat memory booking is
     /// `flat_bytes`, at `now` ([`MemoryCurve::of`]): `Some` while profiles are kept (under
     /// [`Curves::Shadow`] and [`Curves::On`]) for a class whose memory profile has scored enough
-    /// runs. Nothing books it: only the memory shadow reads it (`crate::engine`'s
-    /// `memory_shadow`). `key` is the job's own class, never its fallback or its client's.
+    /// runs and none of whose last scored runs held more than it was charged (check 3: a run its
+    /// host's memory ended above its booking keeps its class flat for the next 16). Nothing
+    /// books it: only the memory shadow reads it (`crate::engine`'s `memory_shadow`). `key` is
+    /// the job's own class, never its fallback or its client's.
     pub(crate) fn memory_curve_of(
         &self,
         key: &Key,
@@ -399,6 +447,7 @@ impl JobSizes {
         now: FarmTime,
     ) -> Option<MemoryCurve> {
         let class = self.profiles.as_ref()?.classes.get(key)?;
+        let class = Some(class).filter(|class| class.held_out.pass())?;
         MemoryCurve::of(&class.memory, flat_bytes, now.as_millis())
     }
 
@@ -415,6 +464,14 @@ impl JobSizes {
             .count();
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         (count(passing), count(classes.count() - passing))
+    }
+
+    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3, when
+    /// profiles are kept; logs the score when `log` is set.
+    pub(super) fn profile_kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
+        if let Some(profiles) = self.profiles.as_mut() {
+            profiles.kill(job, kill, log);
+        }
     }
 
     /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles and
