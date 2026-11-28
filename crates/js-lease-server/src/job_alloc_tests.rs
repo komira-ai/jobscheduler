@@ -94,6 +94,38 @@ fn a_confirmation_frees_with_the_reason_of_the_jobs_end() {
     }
 }
 
+/// The allocation of an attempt the kernel ended for its host's memory is freed as exited,
+/// whether a retry followed it (the job is queued again, its last attempt marked retried) or the
+/// job ended failed with that reason: its process ran and the kernel ended it, which an agent
+/// from before the reason reported as an exit. It catches a host-memory retry freed as a
+/// refused start, the reason a retry that is no start failure or loss would otherwise get.
+#[test]
+fn a_host_memory_end_frees_its_allocation_as_exited() {
+    let (_store, jobs) = tables();
+    let killed = JobEnd::HostMemory {
+        exit_code: Some(137),
+        output: Output::default(),
+    };
+    let run = |id: &str| {
+        let (job, _) = placed(&jobs, id, "host-a", spec(), BOOKED);
+        jobs.transition(&job.id, JobState::Placed, JobState::Starting)
+            .unwrap();
+        jobs.transition(&job.id, JobState::Starting, JobState::Running)
+            .unwrap()
+    };
+    let retried = run("job-retried");
+    let now = jobs.now().unwrap();
+    let queued = jobs
+        .retry_txn(&retried.id, AttemptRecord::of_end(&killed), now)
+        .unwrap();
+    assert_eq!(queued.state, JobState::Queued);
+    assert_eq!(reason_of(&queued), EndReason::Exited);
+    let ended = run("job-ended");
+    let failed = jobs.end_job(&ended.id, killed).unwrap();
+    assert_eq!(failed.state, JobState::Failed);
+    assert_eq!(reason_of(&failed), EndReason::Exited);
+}
+
 /// A job whose input failed while it ran ends failed with reason input-failed, and its
 /// allocation is freed as exited: its process ran and stopped, the failure being the host's
 /// input's, not a stop by the server. One whose input was unavailable at the start is freed as

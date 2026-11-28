@@ -70,8 +70,8 @@ async fn run_on(rig: &Rig, agent: &mut FakeAgent, id: &JobId) {
 
 /// Asserts that a running job with no retry policy whose host's agent reports a kill for its
 /// host's memory is queued again at once, its attempt shown failed with the host-memory reason
-/// and exit status 137 and marked retried, its allocation freed as an exit once the host lists
-/// it no more, and placed again on another host with no wait; that this repeats
+/// and exit status 137 and marked retried, and, once the host lists it no more, placed again
+/// in that same beat under a new allocation on another host, with no wait; that this repeats
 /// [`MAX_HOST_MEMORY_RETRIES`] times, each attempt on a host none of the earlier ones held; and
 /// that the next such kill ends the job failed, its result's reason host memory and its exit
 /// status 137, after one attempt more than its bound, its allocation freed as an exit. Catches
@@ -122,13 +122,13 @@ async fn a_host_memory_kill_runs_the_job_again_elsewhere_until_its_bound() {
             "attempt {attempt}: no wait"
         );
 
+        // The host lists the job no more: its allocation is freed, and the job, which waits
+        // for nothing, is placed again in the same beat, under an allocation of its own.
+        let before = rig.allocation(&id).allocation_id;
         beat(&rig, &mut agents[at]).await;
-        let freed = rig.allocation(&id);
-        assert_eq!(
-            (freed.step, freed.end_reason),
-            (AllocationStep::Freed, Some(EndReason::Exited)),
-            "attempt {attempt}"
-        );
+        let next = rig.allocation(&id);
+        assert_ne!(next.allocation_id, before, "attempt {attempt}");
+        assert_eq!(next.step, AllocationStep::Booked, "attempt {attempt}");
         round(&rig, &mut agents).await;
         let again = rig.job(&id);
         assert!(
