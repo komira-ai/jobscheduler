@@ -169,6 +169,9 @@ fn remove(rig: &Rig, host: &str) {
     registry.drain(&host).unwrap();
     registry.release_host(&host).unwrap();
     registry.remove(&host).unwrap();
+    // The scaler's removal deletes the host's row too: what the job pass reads absent.
+    let row = rig.jobs.read_node(&host).unwrap().unwrap();
+    assert_eq!(rig.jobs.forget_node(&host, row.version), Ok(true));
 }
 
 /// A running job of `host`'s, as its agent `agent` lists it.
@@ -309,5 +312,36 @@ fn a_pass_counts_each_queue_status_it_writes_and_none_when_it_writes_none() {
     assert!(
         text.contains("\njs_queue_status_writes_total 2\n"),
         "{text}"
+    );
+}
+
+/// Asserts that each placement pass is timed under its kind, from its read of the hosts to its
+/// end: the tick's pass under `always`, a heartbeat's under `if-changed` whether it then ran or
+/// was skipped, each 7 ms by the meter's clock. It catches a pass left untimed, one timed under
+/// the other kind, and a skipped pass that is not counted.
+#[test]
+fn each_placement_pass_is_timed_under_its_kind() {
+    let mut rig = clocked_rig("metrics_placement_passes", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    rig.agents.place_jobs();
+    rig.agents.place_jobs_after_beat();
+    rig.agents.place_jobs_after_beat();
+    let text = rendered(&recorder);
+    let name = "js_placement_pass_duration_seconds";
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            line.starts_with(&format!("{name}_sum")) || line.starts_with(&format!("{name}_count"))
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "js_placement_pass_duration_seconds_sum{pass=\"always\"} 0.007",
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_sum{pass=\"if-changed\"} 0.014",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 2",
+        ]
     );
 }

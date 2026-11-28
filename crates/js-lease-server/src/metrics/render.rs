@@ -12,55 +12,52 @@ use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
 use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
 
-use super::placement;
 use super::{
     AGENT_ROUTES, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
     SUBMIT_PHASES, TABLES_FROM,
 };
+use super::{placement, requests};
 use crate::hosts::mark_text;
 
-/// The job states, in the order they are written. A job that failed to start is counted under
-/// `failed-to-start` whatever its code; `js_job_start_failures_total` has the codes.
-const STATES: [&str; 9] = [
-    "queued",
-    "placed",
-    "starting",
-    "running",
-    "succeeded",
-    "failed",
-    "cancelled",
-    "lost",
-    "failed-to-start",
-];
+/// The states of jobs that have not ended, in the order they are written. A scrape reads no
+/// ended job (what that would cost grows with the history the store keeps), so no ended state
+/// is written.
+const STATES: [&str; 4] = ["queued", "placed", "starting", "running"];
 
-fn state_slot(state: JobState) -> usize {
+/// The slot of `state` in [`STATES`]; `None` for an ended state.
+fn state_slot(state: JobState) -> Option<usize> {
     match state {
-        JobState::Queued => 0,
-        JobState::Placed => 1,
-        JobState::Starting => 2,
-        JobState::Running => 3,
-        JobState::Succeeded => 4,
-        JobState::Failed => 5,
-        JobState::Cancelled => 6,
-        JobState::Lost => 7,
-        JobState::FailedToStart(_) => 8,
+        JobState::Queued => Some(0),
+        JobState::Placed => Some(1),
+        JobState::Starting => Some(2),
+        JobState::Running => Some(3),
+        JobState::Succeeded
+        | JobState::Failed
+        | JobState::Cancelled
+        | JobState::Lost
+        | JobState::FailedToStart(_) => None,
     }
 }
 
 /// What a scrape read of the job tables: how many jobs are in each state, how long the
-/// oldest queued job has waited (zero with none queued), and how many completion callbacks are
-/// pending.
+/// oldest queued job has waited (zero with none queued), how many completion callbacks are
+/// pending, and each host that holds orphans ([`crate::orphans`]) with how many and how long
+/// the oldest has been listed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct JobsSeen {
-    by_state: [u64; 9],
+    by_state: [u64; 4],
     oldest_queued: Duration,
     callbacks_pending: u64,
+    orphans: Vec<(String, u64, Duration)>,
 }
 
 impl JobsSeen {
-    /// Counts a job in `state`, submitted `waited` ago.
+    /// Counts a job in `state`, submitted `waited` ago; a job that ended is not counted.
     pub(crate) fn count(&mut self, state: JobState, waited: Duration) {
-        self.by_state[state_slot(state)] += 1;
+        let Some(slot) = state_slot(state) else {
+            return;
+        };
+        self.by_state[slot] += 1;
         if state == JobState::Queued {
             self.oldest_queued = self.oldest_queued.max(waited);
         }
@@ -69,6 +66,11 @@ impl JobsSeen {
     /// Records that `pending` completion callbacks are pending.
     pub(crate) fn callbacks_pending(&mut self, pending: u64) {
         self.callbacks_pending = pending;
+    }
+
+    /// Records that `host` holds `count` orphans, the oldest listed for `oldest`.
+    pub(crate) fn orphans(&mut self, host: &str, count: u64, oldest: Duration) {
+        self.orphans.push((host.to_owned(), count, oldest));
     }
 }
 
@@ -156,27 +158,12 @@ fn histogram(out: &mut String, name: &str, help: &str, histogram: &Histogram) {
     let _ = writeln!(out, "{name}_count {count}");
 }
 
-/// The series of `histogram` under the label `phase="{phase}"`, with no family lines.
-fn phase_series(out: &mut String, name: &str, phase: &str, histogram: &Histogram) {
-    let (below, count, sum_micros) = histogram.read();
-    for (le, seen) in below {
-        let _ = writeln!(out, "{name}_bucket{{phase=\"{phase}\",le=\"{le}\"}} {seen}");
-    }
-    let sum = Duration::from_micros(sum_micros);
-    let _ = writeln!(
-        out,
-        "{name}_bucket{{phase=\"{phase}\",le=\"+Inf\"}} {count}"
-    );
-    let _ = writeln!(out, "{name}_sum{{phase=\"{phase}\"}} {}", seconds(sum));
-    let _ = writeln!(out, "{name}_count{{phase=\"{phase}\"}} {count}");
-}
-
 fn submit_phases(out: &mut String, recorder: &Recorder) {
     let name = "js_submit_phase_seconds";
     let help = "How long each phase of each SubmitJob call took, by phase: validation (the checks of the job), get (the read of its id, for a job with one), admission (for a job not yet held), insert-checkout (of the insert, getting connections of the store's pool), insert-transaction (the rest of the insert) or note-inserted (the placer told of the job, never waiting for a pass). A call is timed in each phase it reaches, whatever the answer.";
     family(out, name, "histogram", help);
     for (phase, histogram) in SUBMIT_PHASES.iter().zip(&recorder.submit_phases) {
-        phase_series(out, name, phase, histogram);
+        requests::series(out, name, ("phase", phase), histogram);
     }
 }
 
@@ -193,7 +180,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             &mut out,
             "js_jobs",
             "gauge",
-            "Jobs in the job tables, by state.",
+            "Jobs in the job tables that have not ended, by state: queued, placed, starting or running.",
         );
         for (state, count) in STATES.iter().zip(jobs.by_state) {
             let _ = writeln!(out, "js_jobs{{state=\"{state}\"}} {count}");
@@ -207,6 +194,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         let help = "Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.";
         family(&mut out, pending, "gauge", help);
         let _ = writeln!(out, "{pending} {}", jobs.callbacks_pending);
+        orphans(&mut out, &jobs.orphans);
     }
     let placed = recorder.placed.load(Ordering::Relaxed);
     let help = "Queued jobs placed on a host.";
@@ -264,7 +252,9 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     counter(&mut out, "js_curve_wait_expiries_total", help, expired);
     start_refusals(&mut out, recorder);
     bodies_too_large(&mut out, recorder);
+    unknown(&mut out, recorder);
     acquires(&mut out, recorder);
+    requests::write(&mut out, &recorder.requests);
     hosts(&mut out, seen);
     placement::write(&mut out, seen);
     if let Some(view) = &seen.curves {
@@ -313,6 +303,47 @@ fn bodies_too_large(out: &mut String, recorder: &Recorder) {
     for (route, count) in AGENT_ROUTES.iter().zip(&recorder.bodies_too_large) {
         let count = count.load(Ordering::Relaxed);
         let _ = writeln!(out, "{name}{{route=\"{route}\"}} {count}");
+    }
+}
+
+/// The hosts that hold orphans now, each with how many and how long the oldest has been
+/// listed: a host is written only while it holds one, so either gauge above 0 is a host that
+/// takes no new job.
+fn orphans(out: &mut String, held: &[(String, u64, Duration)]) {
+    let count = "js_host_orphans";
+    let help = "Jobs a host lists that the job store holds no record of (its orphans), by host, written only for a host that holds one. While it does, the host takes no new job: see docs/runbooks/orphan-jobs.md.";
+    family(out, count, "gauge", help);
+    for (host, held, _) in held {
+        let _ = writeln!(out, "{count}{{host=\"{}\"}} {held}", label(host));
+    }
+    let age = "js_host_oldest_orphan_age_seconds";
+    let help = "How long the oldest orphan of a host has been listed, by the store's clock, by host, written only for a host that holds one.";
+    family(out, age, "gauge", help);
+    for (host, _, oldest) in held {
+        let _ = writeln!(
+            out,
+            "{age}{{host=\"{}\"}} {}",
+            label(host),
+            seconds(*oldest)
+        );
+    }
+}
+
+fn unknown(out: &mut String, recorder: &Recorder) {
+    let (found, guarded) = recorder.unknown();
+    let name = "js_unknown_jobs_found_total";
+    let help = "Jobs a host's heartbeat listed that the store holds no record of, by host, each counted once, at the beat that first listed it. They are kept running as orphans of the host, which takes no job while it lists one.";
+    family(out, name, "counter", help);
+    for (host, count) in found {
+        let host = label(&host);
+        let _ = writeln!(out, "{name}{{host=\"{host}\"}} {count}");
+    }
+    let name = "js_unknown_listing_guarded_total";
+    let help = "Heartbeats whose listing was more than half jobs the store holds no record of, by host: the reply told the host to stop nothing but the orphans an operator ended (a stop already in its dispatch queue is still handed out). Any rise means the store may have lost or rolled back its tables.";
+    family(out, name, "counter", help);
+    for (host, count) in guarded {
+        let host = label(&host);
+        let _ = writeln!(out, "{name}{{host=\"{host}\"}} {count}");
     }
 }
 

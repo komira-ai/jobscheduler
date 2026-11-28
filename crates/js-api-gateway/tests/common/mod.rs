@@ -539,6 +539,7 @@ pub fn job() -> Job {
             deadline_at_ms: Some(BIG + 9000),
         }),
         dropped_attempts: 1,
+        lost_cause: 0,
     }
 }
 
@@ -593,6 +594,7 @@ pub fn host(id: &str) -> Host {
         cordon_expires_at_ms: Some(BIG),
         taint_reason: "post-job-check-failed".to_owned(),
         agent_version: "0.1.0".to_owned(),
+        orphans: 2,
     }
 }
 
