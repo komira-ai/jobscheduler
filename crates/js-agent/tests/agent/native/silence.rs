@@ -32,13 +32,16 @@ fn a_silence_keeps_native_runs_and_refuses_a_new_one() {
     for step in [300_000, 3_000_000] {
         h.clock.advance(step);
         h.life.step();
-        assert!(h.life.results().is_empty(), "nothing is stopped");
+        assert!(
+            crate::lifecycle::results(&h.life).is_empty(),
+            "nothing is stopped"
+        );
         assert_eq!(h.life.busy_slots().len(), 2);
     }
     assert!(homes.iter().all(|home| home.is_dir()), "both accounts kept");
 
     assert_eq!(h.start(sleeper("r3")), ["refused r3 silence-stop"]);
-    let results = h.life.results();
+    let results = crate::lifecycle::results(&h.life);
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].outcome, Outcome::FailedToStart);
     assert_eq!(results[0].detail.as_deref(), Some(detail::SILENCE_STOP));

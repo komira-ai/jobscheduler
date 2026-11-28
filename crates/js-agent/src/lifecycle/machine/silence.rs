@@ -2,7 +2,7 @@
 //! nothing for the bound it stops starting work and keeps the work that runs.
 //!
 //! - Every job it holds that waits to start (it took the start; no container runs yet) is
-//!   ended as a `Stop` ends one that waits: nothing is made, its fence is retired, and its
+//!   ended as a `JobStop` ends one that waits: nothing is made, its fence is retired, and its
 //!   result says `failed_to_start` with the detail
 //!   [`detail::SILENCE_STOP`](crate::lifecycle::detail::SILENCE_STOP). Such a job is the one
 //!   kind a server can end while the host lives: the start timeout of a placed or starting job
@@ -86,7 +86,7 @@ impl Lifecycle {
     /// At every step, before the jobs are watched: when the server has been silent for the
     /// bound, every job that waits to start is asked to end for the silence (a cause already
     /// set stays), once for this silence, its fence is retired, and a finding says so. The
-    /// end itself is made when the same step then advances the job, as for a `Stop`. A job
+    /// end itself is made when the same step then advances the job, as for a `JobStop`. A job
     /// whose container runs, or whose create is under way, is not touched.
     pub(super) fn watch_silence(&mut self, events: &mut Vec<Event>) {
         let now = self.clock.now_ms();
@@ -110,7 +110,7 @@ impl Lifecycle {
         });
         // Every job taken here waits to start, so the stop is always asked of a live job.
         for job in waiting {
-            job.request_stop_for(Cause::Silenced, false);
+            job.request_stop_for(Cause::Silenced);
             retired.insert_with(&job.run_id, Some(&job.lease_id));
             let message = format!(
                 "the server was not heard for {silent} ms: the job, which had not started, is \
@@ -130,7 +130,7 @@ impl Lifecycle {
         let mut events = Vec::new();
         for job in &mut self.jobs {
             let asked = job.cause.is_some();
-            if job.request_stop_for(Cause::Withdrawn, false) && !asked {
+            if job.request_stop_for(Cause::Withdrawn) && !asked {
                 let message = "the agent is ending (a drain past its wait, or a wind-down): \
                                the job is stopped"
                     .to_owned();

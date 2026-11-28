@@ -9,12 +9,11 @@
 use std::time::Duration;
 
 use js_agent::{Delivery, Drain, Note, QUEUE, Session, Step, Worker};
-use js_agent_wire::{Heartbeat, HeldState, Outcome, RunResult};
+use js_agent_wire::{Heartbeat, HeldState, JobResult, Outcome};
 use serde_json::Value;
 
 use super::fake::FakeMachine;
-use super::{STEP_NEVER, plan, start_answer};
-use crate::lifecycle::silence::long_run;
+use super::{STEP_NEVER, job_start, plan, start_answer};
 use crate::support::{
     Reply, Scratch, Script, Sent, beat_ok, hello, lowest, refused, reply, welcome, welcome_with,
 };
@@ -34,11 +33,15 @@ const DRAIN: Drain = Drain {
 /// The detail of a start the agent did not make for a silence.
 const SILENCE_STOP: &str = "silence-stop";
 
-/// A reply that starts these runs, each with a wall limit of a day, which no test reaches.
+/// A reply that starts these jobs, each with a wall limit of a day, which no test reaches.
 fn starts(runs: &[&str]) -> js_agent_wire::HeartbeatReply {
     let commands = runs
         .iter()
-        .map(|run| js_agent_wire::Command::Start(Box::new(long_run(run))))
+        .map(|run| {
+            let mut spec = job_start(run);
+            spec.wall_ms = 86_400_000;
+            js_agent_wire::Command::JobStart(Box::new(spec))
+        })
         .collect();
     js_agent_wire::HeartbeatReply {
         commands,
@@ -82,8 +85,11 @@ fn tick(session: &mut Session<'_>) -> Option<Note> {
 fn takes_a_start(worker: &Worker, run: &str) -> bool {
     assert_eq!(worker.try_deliver(starts(&[run])), Delivery::Delivered);
     assert!(worker.handle().settle());
-    let results = worker.snapshot().results;
-    let refused = results.iter().find(|result| result.run_id == run);
+    let jobs = worker.snapshot().jobs;
+    let refused = jobs
+        .iter()
+        .filter_map(|job| job.result.as_ref())
+        .find(|result| result.job_id == run);
     match refused {
         None => true,
         Some(result) => {
@@ -108,9 +114,10 @@ fn last_beat(sent: &Sent) -> Heartbeat {
     serde_json::from_value(body.clone()).expect("a heartbeat")
 }
 
-/// The results the last heartbeat sent carried.
-fn last_results(sent: &Sent) -> Vec<RunResult> {
-    last_beat(sent).results
+/// The results the last heartbeat sent carried, inside its jobs.
+fn last_results(sent: &Sent) -> Vec<JobResult> {
+    let jobs = last_beat(sent).jobs.into_iter();
+    jobs.filter_map(|job| job.result).collect()
 }
 
 /// Ticks the session once per `every_ms` for `answers` ticks, settling the worker after
@@ -188,7 +195,7 @@ fn a_server_answering_503_for_longer_than_the_bound_keeps_the_job() {
     assert!(worker.handle().settle());
     tick_through(&mut session, &machine, &worker, 1, 5_000);
     let results = last_results(&sent);
-    let r1: Vec<_> = results.iter().filter(|r| r.run_id == "r1").collect();
+    let r1: Vec<_> = results.iter().filter(|r| r.job_id == "r1").collect();
     assert_eq!(r1.len(), 1, "{results:?}");
     assert_eq!(
         (r1[0].outcome, r1[0].exit_code, r1[0].detail.as_deref()),
@@ -229,7 +236,7 @@ fn replies_later_than_the_limit_for_longer_than_the_bound_keep_the_job() {
         .iter()
         .map(|r| {
             (
-                r.run_id.as_str(),
+                r.job_id.as_str(),
                 r.outcome,
                 r.exit_code,
                 r.detail.as_deref(),
@@ -278,17 +285,17 @@ fn true_silence_refuses_new_starts_and_keeps_the_running_jobs() {
     let results = last_results(&sent);
     let r1 = results
         .iter()
-        .find(|r| r.run_id == "r1")
+        .find(|r| r.job_id == "r1")
         .expect("r1's result");
     assert_eq!(
         (r1.outcome, r1.exit_code, r1.detail.as_deref()),
         (Outcome::Succeeded, Some(0), None)
     );
     let running: Vec<String> = last_beat(&sent)
-        .held
+        .jobs
         .into_iter()
-        .filter(|run| run.state == HeldState::Running)
-        .map(|run| run.run_id)
+        .filter(|job| job.state == HeldState::Running)
+        .map(|job| job.job_id)
         .collect();
     assert_eq!(running, ["r2", "p1"]);
 }
