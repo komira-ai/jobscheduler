@@ -284,6 +284,48 @@ async fn a_layer_that_is_not_a_regular_file_is_refused() {
     }
 }
 
+/// A layer with a second name is refused: the job user could keep writing to it through
+/// the other name, or have named a file that is not its own.
+#[tokio::test]
+async fn a_layer_with_a_second_name_is_refused() {
+    let cell = Cell::new("fetch-hard-link");
+    let body = r#"printf 'x' > "$blobs/0.tar"; ln "$blobs/0.tar" "$blobs/other"; echo 0.tar"#;
+    let refused = cell
+        .source(cell.standin(body))
+        .fetch(&pinned(), cell.blobs())
+        .await;
+    let layer = cell.blobs().join("0.tar");
+    assert_eq!(
+        failed_text(refused),
+        format!("{}: has 2 names, not one", layer.display())
+    );
+}
+
+/// Whatever modes the verb gave the blobs directory and the layers, they come back as the
+/// image store made them: the directory `0755` and each layer `0644`, so no other user
+/// (the job user, once the directory is the daemon's again) may write in or to them.
+#[tokio::test]
+async fn the_modes_the_verb_chose_are_taken_back() {
+    let cell = Cell::new("fetch-modes");
+    let body = format!(
+        r#"{}
+chmod 666 "$blobs/0.tar" "$blobs/1.tar.gz"; chmod 777 "$blobs""#,
+        pulled_body()
+    );
+    let source = cell
+        .source(cell.standin(&body))
+        .as_job_user(None, (7001, 7002), (0, 0))
+        .with_chown(recording);
+    source
+        .fetch(&pinned(), cell.blobs())
+        .await
+        .expect("fetched");
+    let mode = |path: &Path| std::fs::metadata(path).expect("mode").mode() & 0o777;
+    assert_eq!(mode(cell.blobs()), 0o755);
+    assert_eq!(mode(&cell.blobs().join("0.tar")), 0o644);
+    assert_eq!(mode(&cell.blobs().join("1.tar.gz")), 0o644);
+}
+
 /// The kept config must be there, a regular file, and no longer than the config limit.
 #[tokio::test]
 async fn a_config_that_is_missing_or_too_long_is_refused() {
@@ -524,8 +566,8 @@ async fn the_verb_of_js_agent_answers_on_its_standard_input() {
         .with_command(command);
     assert_eq!(
         failed_text(source.fetch(&pinned(), cell.blobs()).await),
-        "the fetch as the job user exit status: 1: registry.example/team/app is not on the \
-         registry allow-list"
+        "the fetch as the job user exit status: 1: registry.example:443/team/app is not \
+         on the registry allow-list"
     );
 }
 

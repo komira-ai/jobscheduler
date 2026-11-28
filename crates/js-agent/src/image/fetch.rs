@@ -130,9 +130,8 @@ fn pull(
             ),
         )
     })?;
-    let fails = |why: String| (exit::FAILED, why);
     let source = RegistryImages::new(client(request.allow), std::env::consts::ARCH)
-        .map_err(|e| fails(e.to_string()))?
+        .map_err(fails)?
         .keeping_configs(request.blobs.clone());
     let image = PinnedImage {
         reference: request.reference,
@@ -141,13 +140,18 @@ fn pull(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| fails(e.to_string()))?;
+        .map_err(fails)?;
     runtime
         .block_on(source.fetch(&image, &request.blobs))
         .map_err(|e| match e {
             FetchError::Index => (INDEX, format!("{image} names an image index")),
             FetchError::Failed(why) => fails(why),
         })
+}
+
+/// The exit status and reason of a pull that failed.
+fn fails(why: impl std::fmt::Display) -> (u8, String) {
+    (exit::FAILED, why.to_string())
 }
 
 /// The program [`JobFetch`] starts and its arguments: this program's [`VERB`] unless a
@@ -371,7 +375,7 @@ async fn start(
         bounded(stdout, OUTPUT_LIMIT),
         bounded(stderr, REASON_LIMIT)
     );
-    let status = status.map_err(|e| failed(format!("waiting for the fetch: {e}")))?;
+    let status = status.map_err(failed)?;
     Ok(Ran { status, out, err })
 }
 
@@ -418,20 +422,26 @@ fn layer_names(ran: Ran) -> Result<Vec<String>, FetchError> {
         .collect()
 }
 
-/// Opens `path` without following a link or blocking (a FIFO), as a regular file, and
-/// gives it to the daemon when `daemon` names it.
+/// Opens `path` without following a link or blocking (a FIFO), as a regular file with no
+/// other name, gives it to the daemon when `daemon` names it, and makes it `0644` (by its
+/// descriptor): writable by its owner alone, whatever mode the verb gave it.
 fn take_file(path: &Path, daemon: Option<((u32, u32), Chown)>) -> Result<OwnedFd, FetchError> {
     let at = |why: String| failed(format!("{}: {why}", path.display()));
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-    let fd = rustix::fs::open(path, flags, Mode::empty()).map_err(|e| at(e.to_string()))?;
-    let stat = rustix::fs::fstat(&fd).map_err(|e| at(e.to_string()))?;
+    let (fd, stat) = rustix::fs::open(path, flags, Mode::empty())
+        .and_then(|fd| rustix::fs::fstat(&fd).map(|stat| (fd, stat)))
+        .map_err(|e| at(e.to_string()))?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err(at("not a regular file".to_owned()));
+    }
+    if stat.st_nlink != 1 {
+        return Err(at(format!("has {} names, not one", stat.st_nlink)));
     }
     if let Some(((uid, gid), chown)) = daemon {
         chown(&fd, uid, gid).map_err(|e| at(e.to_string()))?;
     }
+    rustix::fs::fchmod(&fd, Mode::from_raw_mode(0o644)).map_err(|e| at(e.to_string()))?;
     Ok(fd)
 }
 
@@ -443,7 +453,7 @@ fn read_config(path: &Path, daemon: Option<((u32, u32), Chown)>) -> Result<Vec<u
     let limit = CONFIG_LIMIT_BYTES;
     file.take(limit + 1)
         .read_to_end(&mut config)
-        .map_err(|e| failed(format!("{}: {e}", path.display())))?;
+        .map_err(failed)?;
     if config.len() as u64 > limit {
         return Err(failed(format!(
             "{}: longer than {limit} bytes",
@@ -453,12 +463,17 @@ fn read_config(path: &Path, daemon: Option<((u32, u32), Chown)>) -> Result<Vec<u
     Ok(config)
 }
 
-/// Gives the directory `dir` (not following a link) to `ids`.
+/// Gives the directory `dir` (not following a link) to `ids` and makes it `0755` (by its
+/// descriptor), the mode the image store made it: given back to the daemon, no other user
+/// may write in it, whatever mode the verb gave it.
 fn give_dir(dir: &Path, ids: (u32, u32), chown: Chown) -> Result<(), FetchError> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     rustix::fs::open(dir, flags, Mode::empty())
         .map_err(std::io::Error::from)
-        .and_then(|fd| chown(&fd, ids.0, ids.1))
+        .and_then(|fd| {
+            chown(&fd, ids.0, ids.1)?;
+            Ok(rustix::fs::fchmod(&fd, Mode::from_raw_mode(0o755))?)
+        })
         .map_err(|e| {
             failed(format!(
                 "giving {} to {}:{}: {e}",
