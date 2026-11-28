@@ -5,8 +5,9 @@
 //! placer's are the test's, both at [`NOW_MS`] when a pass runs.
 //!
 //! The class `fall` holds 2000 MiB for its first 20 s and 500 MiB until its 60th second, and is
-//! taught 24 runs, so it passes its six memory checks. A job of it books `FLAT` (2000 MiB, the
-//! margin of the flat memory booking: 2528 MiB) and, once 20 s old, is charged `LOW` (500 MiB with
+//! taught 24 runs, so it passes its six memory checks. A running job of it is booked `FLAT`
+//! (2000 MiB with the margin of the flat memory booking: 2528 MiB), a queued one `QUEUED` (that
+//! rounded up to 256 MiB: 2560 MiB); once 20 s old, a job is charged `LOW` (500 MiB with
 //! the margin: 728 MiB) as its remaining maximum. Host `a` runs two jobs of it, each 30 s old
 //! (`F` = 2 x `FLAT` = 5056 MiB of flat bookings, `S` = 2 x `LOW` = 1456 MiB), and its reading
 //! shows 2000 MiB in use, so `R` = 544 MiB and `H` = `S` + `R` = 2000 MiB.
@@ -38,6 +39,9 @@ const GIB: u64 = 1 << 30;
 
 /// What a job of `fall` books: its 2000 MiB with the margin of the flat memory booking.
 const FLAT: u64 = 2_528 * MIB;
+
+/// What a queued job of `fall` books: its sized booking of 2528 MiB, rounded up to 256 MiB.
+const QUEUED: u64 = 2_560 * MIB;
 
 /// What a job of `fall` 20 s old or more is charged as its remaining maximum: 500 MiB with the
 /// margin.
@@ -272,8 +276,8 @@ fn the_class_of_these_tests_is_charged_by_remaining_maximum() {
 
 /// Asserts the commit capacity of a named host that has a fresh reading: with 6000 MiB bookable,
 /// two running jobs that book 5056 MiB flat and a charge `H` of 2000 MiB, a queued job booking
-/// 2528 MiB is placed although the flat bookings (7584 MiB) are above 6000 MiB; its allocation
-/// books [`FLAT`], it is committed under a memory capacity of `(6000 + 5056) - 2000` = 9056 MiB
+/// 2560 MiB is placed although the flat bookings (7616 MiB) are above 6000 MiB; its allocation
+/// books [`QUEUED`], it is committed under a memory capacity of `(6000 + 5056) - 2000` = 9056 MiB
 /// with the CPU lifted as on any curve host, and no write failed and no host refused.
 /// Catches a commit held to the store's own memory (which would refuse the job), a capacity
 /// that forgets the flat bookings `F` it adds back, and a charge that is not taken off.
@@ -286,7 +290,7 @@ fn a_judged_host_commits_under_the_capacity_its_charge_leaves() {
     assert_eq!(done, jobs(&["next-1"]));
     assert_eq!(state(&tables, "next-1"), JobState::Placed);
     let booked = allocation(&tables, "next-1").unwrap().booked;
-    assert_eq!(memory_of(booked), FLAT);
+    assert_eq!(memory_of(booked), QUEUED);
     let capacity = handed(&placer, 6_000);
     assert_eq!(capacity.memory_bytes, 9_056 * MIB);
     assert_eq!(capacity.cpu_millis, u64::MAX);
@@ -296,16 +300,16 @@ fn a_judged_host_commits_under_the_capacity_its_charge_leaves() {
 
 /// Asserts that a second placement of one pass on a judged host is tested at the first's flat
 /// booking, by the room and the store alike: with `H` of 2000 MiB, 5056 MiB booked flat and two
-/// jobs of 2528 MiB queued, a host of 7056 MiB takes both (2000 + 2528 + 2528 is exactly 7056)
-/// and one of 7055 MiB takes the first only. The second stays queued with no allocation, the
-/// host is refused as `memory-curve` with the figures `counted 4528MiB + new 2528MiB > limit
-/// 7055MiB` (H plus the first placement, the new booking and the host's own memory), and no write
+/// jobs of 2560 MiB queued, a host of 7120 MiB takes both (2000 + 2560 + 2560 is exactly 7120)
+/// and one of 7119 MiB takes the first only. The second stays queued with no allocation, the
+/// host is refused as `memory-curve` with the figures `counted 4560MiB + new 2560MiB > limit
+/// 7119MiB` (H plus the first placement, the new booking and the host's own memory), and no write
 /// failed: the engine never chose it, so the store never refused it.
 /// Catches a second placement tested without the first's booking, tested by the flat sum alone,
 /// or chosen and then refused by the store.
 #[test]
 fn a_second_placement_in_a_pass_is_tested_at_the_first_flat_booking() {
-    for (memory_mib, placed) in [(7_056, 2), (7_055, 1)] {
+    for (memory_mib, placed) in [(7_120, 2), (7_119, 1)] {
         let (placer, _, tables) = crowded(named(&["a"]), 2);
         let (lines, _guard) = capture_targets();
         let told = Told::default();
@@ -325,15 +329,15 @@ fn a_second_placement_in_a_pass_is_tested_at_the_first_flat_booking() {
         assert!(allocation(&tables, "next-2").is_none());
         assert_eq!(told.refusals(), vec![(host("a"), "memory-curve")]);
         let said = lines.taken().join("\n");
-        let figures = "counted 4528MiB + new 2528MiB > limit 7055MiB";
+        let figures = "counted 4560MiB + new 2560MiB > limit 7119MiB";
         assert!(said.contains(figures), "{said}");
     }
 }
 
 /// Asserts that a job another instance committed after the pass read the store makes the
-/// store's test stricter than the engine's: on a host of 7056 MiB the engine places both queued
+/// store's test stricter than the engine's: on a host of 7120 MiB the engine places both queued
 /// jobs, but a third job booking 2528 MiB lands on the host between the two commits, so the
-/// second is refused by the store (10112 MiB of capacity against 12640 MiB of bookings): the pass
+/// second is refused by the store (10176 MiB of capacity against 12704 MiB of bookings): the pass
 /// places the first, counts one failed write, tells no refusal (the engine chose the second), and
 /// leaves it queued with no allocation, while the other job's allocation stands.
 /// Catches a store capacity that is not the host's room, and a refused commit that is not left
@@ -348,7 +352,7 @@ fn a_job_committed_by_another_instance_after_the_read_makes_the_store_refuse_the
     };
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&between, &told);
-    let done = pass((&placer, &tables), (offering(7_056), Some(2_000)), sinks);
+    let done = pass((&placer, &tables), (offering(7_120), Some(2_000)), sinks);
     assert_eq!(done, jobs(&["next-1"]));
     assert_eq!(state(&tables, "next-1"), JobState::Placed);
     assert_eq!(state(&tables, "next-2"), JobState::Queued);
@@ -362,7 +366,7 @@ fn a_job_committed_by_another_instance_after_the_read_makes_the_store_refuse_the
 }
 
 /// Asserts that a job that ended after the pass read the store makes the store's test looser,
-/// never stricter: on a host of 7056 MiB, with `run-1` ended and freed between the two commits,
+/// never stricter: on a host of 7120 MiB, with `run-1` ended and freed between the two commits,
 /// both queued jobs are committed (the store's bookings are then 2528 MiB lower than the room
 /// held) and no write failed.
 /// Catches a placement refused for the booking of a job that is gone, and a capacity that counts
@@ -387,7 +391,7 @@ fn a_job_that_ended_after_the_read_leaves_the_store_looser() {
     };
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&between, &told);
-    let done = pass((&placer, &tables), (offering(7_056), Some(2_000)), sinks);
+    let done = pass((&placer, &tables), (offering(7_120), Some(2_000)), sinks);
     assert_eq!(done, jobs(&["next-1", "next-2"]));
     assert_eq!(state(&tables, "next-1"), JobState::Placed);
     assert_eq!(state(&tables, "next-2"), JobState::Placed);
@@ -414,7 +418,7 @@ fn a_host_whose_charge_is_above_the_sum_gets_a_capacity_of_zero_and_takes_nothin
         assert!(allocation(&tables, "next-1").is_none());
         assert_eq!(told.refusals(), vec![(host("a"), "memory-curve")]);
         let said = lines.taken().join("\n");
-        let figures = format!("counted {charge}MiB + new 2528MiB > limit 6000MiB");
+        let figures = format!("counted {charge}MiB + new 2560MiB > limit 6000MiB");
         assert!(said.contains(&figures), "{said}");
         assert_eq!(handed(&placer, 6_000).memory_bytes, 0, "{charge}");
         assert_eq!(told.failed.get(), 0);
@@ -423,7 +427,7 @@ fn a_host_whose_charge_is_above_the_sum_gets_a_capacity_of_zero_and_takes_nothin
 
 /// Asserts that a host the settings do not name commits with its own capacity, its CPU lifted as
 /// on any curve host, though it has a fresh reading: with `a` unnamed (`z` named), 8000 MiB
-/// bookable, the job is placed by the flat sum (5056 + 2528 = 7584 MiB) and the capacity handed is
+/// bookable, the job is placed by the flat sum (5056 + 2560 = 7616 MiB) and the capacity handed is
 /// 8000 MiB; with 6000 MiB the flat sum refuses it as `booked-memory` and the job stays queued.
 /// Catches a charge judged on a host not named, and a lift of the CPU lost with it.
 #[test]

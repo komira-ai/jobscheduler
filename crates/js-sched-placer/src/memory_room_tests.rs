@@ -240,9 +240,12 @@ fn charge(engine: &Engine, on: &str) -> Option<HostCharge> {
     engine.remaining.charges.get(&host(on)).copied()
 }
 
+/// A refusal as the job refused, what the host counted, what the job added and the limit.
+type Figures = (String, u64, u64, u64);
+
 /// The `memory-curve` refusal the walks since the last call booked for `on`: the job, what the
 /// host counted, what the job added and the limit.
-fn memory_refusal(engine: &mut Engine, on: &str) -> Option<(String, u64, u64, u64)> {
+fn memory_refusal(engine: &mut Engine, on: &str) -> Option<Figures> {
     let refused = engine.take_refused();
     let (job, figures) = refused.latest(&host(on), RefusalKind::MemoryCurve)?;
     Some((job.to_string(), figures.counted, figures.new, figures.limit))
@@ -324,8 +327,8 @@ fn the_shaped_classes_are_charged_their_remaining_maximum_and_the_flat_class_is_
 /// and 12.25 GiB) queues it under `shadow`. The host's charge is then the running job's 1 GiB and
 /// the placed job's peak with the margin; a second queued job is refused as `memory-curve` by the
 /// charge plus the first placement's flat booking (1 GiB with the margin and 12.25 GiB counted,
-/// 12.25 GiB new, 20 GiB the limit), while `shadow` refuses both by the flat bookings (12.25 GiB
-/// counted). Catches a running job held at its flat booking to its end, a placement booked by
+/// 12.25 GiB new, 20 GiB the limit), while `shadow` refuses the first by the flat bookings
+/// (12.25 GiB counted), which closes the host to the job behind it. Catches a running job held at its flat booking to its end, a placement booked by
 /// its curve, and a walk whose placements are counted by their charge in the room.
 #[test]
 fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it() {
@@ -354,12 +357,12 @@ fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it
     ];
     assert!(shadow.walk(&queued, NOW_MS).is_empty());
     let refused = shadow.engine.take_refused();
-    assert_eq!(refused.count(&host("a"), RefusalKind::BookedMemory), 2);
+    assert_eq!(refused.count(&host("a"), RefusalKind::BookedMemory), 1);
     assert_eq!(refused.count(&host("a"), RefusalKind::MemoryCurve), 0);
     let (job, figures) = refused
         .latest(&host("a"), RefusalKind::BookedMemory)
         .unwrap();
-    assert_eq!(job.to_string(), "c-2");
+    assert_eq!(job.to_string(), "c-1");
     assert_eq!(
         (figures.counted, figures.new, figures.limit),
         (flat, flat, ROOM)
@@ -394,13 +397,7 @@ fn a_job_before_its_peak_is_charged_its_peak() {
 /// 45 s old (its class peaks at 20 to 30 s, but the job runs at half its speed, so its own peak
 /// is coming at 40 to 60 s) and whose last reading shows `used`:
 /// the placements, the host's charge and the refusal of the queued job.
-fn slow(
-    used: u64,
-) -> (
-    Vec<String>,
-    Option<HostCharge>,
-    Option<(String, u64, u64, u64)>,
-) {
+fn slow(used: u64) -> (Vec<String>, Option<HostCharge>, Option<Figures>) {
     let mut scene = Scene::new(Curves::On, ("spike", 45_000), used);
     let queued = [scene.queue("s-1", "spike")];
     let placed = scene.walk(&queued, NOW_MS);
@@ -698,8 +695,9 @@ fn a_named_host_with_no_capacity_has_no_charge() {
     assert_eq!(placed, ["c-1@a", "c-2@a"]);
 }
 
-/// The walk of a queue of five jobs of four classes over hosts `a` and `b`, each running a job
-/// (of `compile` and of `link`) and heard to show 1 GiB with the margin, under `on` with `curve`:
+/// The walk of a queue of five jobs of four classes over hosts `a` and `b`, each held to 40 GiB
+/// and running a job (of `compile` and of `link`) and heard to show 1 GiB with the margin, under
+/// `on` with `curve`:
 /// each placement as job, host and flat memory.
 fn queue_under(curve: CurveSettings) -> Vec<(String, String, u64)> {
     let (mut engine, tables) = world((Curves::On, curve), &["a", "b"], BIG);
@@ -714,7 +712,7 @@ fn queue_under(curve: CurveSettings) -> Vec<(String, String, u64)> {
         booked.push((name, held));
         hear(&mut engine, name, (1, low()), NOW_MS - 1_000);
     }
-    let open = open_of(&[("a", Some(ROOM)), ("b", Some(ROOM))]);
+    let open = open_of(&[("a", Some(2 * ROOM)), ("b", Some(2 * ROOM))]);
     let queued = [
         queued_of(&tables, "c-1", "compile"),
         queued_of(&tables, "l-1", "link"),

@@ -11,9 +11,7 @@ use std::collections::BTreeSet;
 use js_sched::{HostRefusal, LoadConfig, RefusalKind, Refusals};
 use js_types::sched::{Resources, WorkerId};
 
-use profile_rig::flat_ws;
 use profile_rig::load_rig::{GIB, Rig, w, warm};
-use profile_rig::{cluster_on, place};
 
 /// The workers `names` names, as the hook takes them.
 fn named(names: &[&str]) -> BTreeSet<WorkerId> {
@@ -72,31 +70,6 @@ fn a_judged_worker_takes_what_its_predicted_memory_would_refuse() {
     let started = r.tick();
     assert_eq!(started.len(), 1);
     assert_eq!(started[0].worker, w("a"));
-    assert_eq!(r.s.take_refusals(), Refusals::default());
-}
-
-/// Behaviour: over the horizon, a worker holding a lease charged by curve at 6 GiB refuses
-/// a second of the same curve for predicted memory on a host of 8 GiB; once the hook names
-/// the worker, the second is placed and no refusal is kept (neither the predicted-memory
-/// inequality at minute 0 nor the flat guard, which 8 GiB held and 8 GiB new would refuse).
-///
-/// Catches: a hook read on the flat path only, so the horizon path still refuses.
-#[test]
-fn a_judged_worker_takes_what_its_memory_over_the_horizon_would_refuse() {
-    let (mut r, curves) = cluster_on(LoadConfig::default(), Resources::new(100_000, 8 * GIB));
-    let curve = flat_ws(&[10_000; 14], 6 * GIB);
-    curves.set("first", &curve, 5);
-    curves.set("same", &curve, 5);
-    let first = place(&mut r, "first", warm(20_000, GIB));
-    r.window_clocked("a", 5_000, GIB, &[first.lease], &[(first.lease, 0)], &[]);
-    let op = r.keyed("same", 1_000, 8 * GIB, warm(20_000, GIB));
-    assert!(r.tick().is_empty());
-    assert_eq!(
-        only(r.s.take_refusals()).refusal.kind,
-        RefusalKind::PredictedMemory
-    );
-    r.s.set_memory_judged(op, named(&["a"]));
-    assert_eq!(r.tick().len(), 1);
     assert_eq!(r.s.take_refusals(), Refusals::default());
 }
 

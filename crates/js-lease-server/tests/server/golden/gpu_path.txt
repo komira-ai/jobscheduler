@@ -35,6 +35,7 @@
 --max-connections default=256 required=false
 --max-job-wall default=none required=false
 --max-requests default=100 required=false
+--memory-curve-hosts default=none required=false
 --metrics-listen default=none required=false
 --pack-limit default=none required=false
 --placement default=none required=false values=registry|js-sched
