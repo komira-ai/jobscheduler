@@ -131,7 +131,7 @@ fn a_concurrency_key_a_merge_group_shares_or_a_cancelled_group_is_refused() {
 const NEEDS: &str = "    needs: [queue-run, lint, test, state-postgres, live-podman, agent-privilege, crun-rootless, crun-root, agent-egress, deny, coverage-shard, coverage]\n";
 
 /// The jobs of `ci.yml` other than `queue-run` and the aggregate, in order.
-const CHECKED: [&str; 11] = [
+const CHECKED: &[&str] = &[
     "lint",
     "test",
     "state-postgres",
@@ -153,7 +153,7 @@ fn an_aggregate_that_may_pass_without_every_job_is_refused() {
     let no_if = format!(
         "{AGGREGATE}: its if is `missing`, not `{ALWAYS}`: skipped after a failed job, and a skipped required check counts as passed"
     );
-    let fail_if = fail_if(&CHECKED);
+    let fail_if = fail_if(CHECKED);
     let step = format!(
         "{AGGREGATE}: its steps are not the one step `if: {fail_if}` `run: exit 1`, so it may pass when a job it needs did not"
     );
@@ -211,14 +211,19 @@ fn an_aggregate_that_may_pass_without_every_job_is_refused() {
             &[&step],
         ),
     ]);
-    // Renamed, the context the ruleset requires is gone, and the job is an ordinary one whose
-    // condition is not the one every job has.
+    // Renamed, the context the ruleset requires is gone, the job is an ordinary one whose
+    // condition is not the one every job has, and the lookup no longer asks for every job.
+    let asked: Vec<&str> = CHECKED.iter().copied().chain(["all-passed"]).collect();
+    let want: Vec<&str> = CHECKED.iter().copied().chain(["all-green"]).collect();
     assert_eq!(
         edited(File::Ci, "  all-passed:\n", "  all-green:\n"),
         [
             "jobs: no job all-passed, the check main's ruleset requires".to_owned(),
             format!(
                 "all-green: its if is `{ALWAYS}`; only `{NOT_REUSED}` keeps no job off a merge group"
+            ),
+            format!(
+                "queue-run: its lookup asks the merge group's run for {asked:?}, not {want:?}, every job a push runs"
             ),
         ]
     );

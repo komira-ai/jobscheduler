@@ -107,7 +107,11 @@ jobs:
   # be read) answers `reused=false`, and every job runs as before. It runs on a push alone: a
   # pull request and a merge group skip it, its answer is empty there, and every job runs. xtask
   # is built in a step of its own, without the token; the step that holds it (`actions: read`,
-  # to read the runs and their jobs) runs that binary and builds nothing.
+  # to read the runs and their jobs) runs that binary and builds nothing. A record it cannot
+  # read is `reused=false`, not a failure; the job fails only when its checkout, toolchain or
+  # build does, and then every other job still runs (`!cancelled()`) while `all-passed` shows
+  # the failure. A cache entry of an unchanged key that GitHub evicted is saved again only by a
+  # push that runs its job: a re-run of the push's run, which is never reused, saves it.
   queue-run:
     runs-on: ubuntu-latest
     timeout-minutes: 10

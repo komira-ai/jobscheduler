@@ -283,7 +283,7 @@ jobs:
   # feature `slow-families` that `test` leaves out (not its `--ignored` live steps, and not the
   # privileged, live and coverage jobs of `ci`, which do not gate the release), under
   # cargo-nextest in four shards on four runners, beside the build. It starts once `queue-run`
-  # has answered (a minute or two), without waiting for `plan`, so it is
+  # has answered (a checkout and a build of xtask), without waiting for `plan`, so it is
   # not after the build on the clock; `turn`, and so `publish`, needs every shard to pass. Like
   # `test` it has a Postgres service (js-state's tests fail without it). It restores no Cargo
   # cache and saves none (its one cache is the pinned nextest tarball): when `ci`'s `test` job

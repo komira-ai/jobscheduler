@@ -14,7 +14,9 @@ skipped, `all-passed` passes, and the lookup's log names the run and the tree. I
 changes a file the jobs' caches are keyed on (`Cargo.lock`, `rust-toolchain.toml`, `ci.yml`: only
 a push to `main` saves those caches), and whenever no such run is found or its record cannot be
 read: a direct push, another tree, a run or a job that did not pass, a job missing from it. The
-release's `unit-tests` takes the same answer for its shards (`docs/release.md`, step 3).
+release's `unit-tests` takes the same answer for its shards (`docs/release.md`, step 3). A cache
+entry of an unchanged key that GitHub evicted is saved again only by a push that runs its job;
+re-running the push's run (never reused) saves it.
 
 ## The merge queue
 

@@ -17,8 +17,8 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    looks up the merge group's run of the pushed tree for `unit-tests` (step 3). `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (step 6a). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
 3. `plan` (`cargo xtask release plan`) decides at once whether to release and as which version
    (below). When there is nothing to release, the run builds, publishes and deploys nothing
-   (`unit-tests`, which starts beside `plan`, still runs).
-   Beside it, from the push on, `unit-tests` runs the workspace's tests (those `ci`'s `test` job
+   (`queue-run` and `unit-tests`, which start beside `plan`, still run).
+   Beside it, once `queue-run` has answered, `unit-tests` runs the workspace's tests (those `ci`'s `test` job
    runs with `cargo nextest run --workspace`; not its `--ignored` live steps and not doctests), and
    with them the four longest test binaries of `js-sim-cell` (`faults`, `smoke`, `replay` and
    `whole_host_prepare`, built with `--features js-sim-cell/slow-families`) that `test` leaves out,
@@ -26,7 +26,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    building from nothing: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
    profile in five shards, where this run builds the `test` profile, whose opt-level overrides
    for the simulator and the server crates `ci` does not pay for).
-   It starts once `queue-run` (`cargo xtask queue-run`, a minute or two) has answered whether the
+   It starts once `queue-run` (`cargo xtask queue-run`, a checkout and a build of xtask) has answered whether the
    merge queue already tested this tree: when a run of `ci.yml` from a merge group of `main` has
    the pushed commit's tree, completed with success and passed its jobs `test` and
    `coverage-shard` (which between them run every test the shards run, `slow-families`

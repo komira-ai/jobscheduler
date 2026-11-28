@@ -26,7 +26,7 @@ pub const NOT_REUSED: &str = "${{ !cancelled() && needs.queue-run.outputs.reused
 
 /// The files the jobs' caches are keyed on (`hashFiles` of the Cargo caches, and this workflow,
 /// which pins the tools): a push that changes one runs every job, so the new entries are saved.
-pub const KEY_INPUTS: [&str; 3] = [
+pub const KEY_INPUTS: &[&str] = &[
     "Cargo.lock",
     "rust-toolchain.toml",
     ".github/workflows/ci.yml",
