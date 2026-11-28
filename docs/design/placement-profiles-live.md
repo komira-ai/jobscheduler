@@ -339,12 +339,12 @@ A job `n` fits host `h` when both hold:
   do not see. Carrying it costs at most a wait, bounded in section 4. Section 9 records the change.
 - **Ages.** A job's age is the time since its agent reported it started. A job allocated but not yet started is age
   0. The table is rebuilt for each host at every reading the scheduler accepts, and each placement adds its job's
-  charges.
+  charges. This is the rhythm of js-sched's per-minute lanes (`crates/js-sched/src/admission/profile.rs:1-25`).
   - The start is the store's time when the server records `running`, so from the container's start until then the
     job is charged at age 0 and its burst sits in the table late by that delay. MEASURED in `start-latency.md`
     (agent 0.1.267, 343 jobs): the server heard `running` 1.4 s at the median after the container ran. That is
     under one 2 s slot, and a burst of the farm's classes spans several, so it is left as it is. The agent's own
-    start time on the wire would close it, if a later measurement shows a tail that matters. This is the rhythm of js-sched's per-minute lanes (`crates/js-sched/src/admission/profile.rs:1-25`).
+    start time on the wire would close it, if a later measurement shows a tail that matters.
 - **Why not js-sched's minute lanes.** js-sched already charges leases over a 30-minute horizon of 1-minute slots
   (`HORIZON`, `crates/js-sched/src/load.rs:127`). The job placer feeds them nothing (`life_minutes: 1`,
   `crates/js-sched-placer/src/jobs.rs:532`). Most jobs end within 128 s, so a minute slot would hold a job's whole

@@ -22,7 +22,7 @@
 //! and not started stays booked at its whole charge however far the running jobs are above
 //! their curves. The engine learns each live job's class and start from the job table once a
 //! pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
-//! flat number.
+//! flat number and, its start unknown, is netted from no reading.
 //!
 //! The store holds a placement on a curve host to every axis but its CPU
 //! ([`Engine::commit_capacity`]), which it cannot judge by curve; what keeps two servers (an
