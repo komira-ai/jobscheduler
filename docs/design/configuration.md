@@ -219,7 +219,7 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 
 | family | kind | labels | what |
 |---|---|---|---|
-| `js_jobs` | gauge | `state` | the jobs in the job tables, by state (`queued`, `placed`, `starting`, `running`, `succeeded`, `failed`, `cancelled`, `lost`, `failed-to-start`); only with the job service on |
+| `js_jobs` | gauge | `state` | the jobs in the job tables that have not ended, by state (`queued`, `placed`, `starting`, `running`), read through the store's index of such jobs, so a scrape reads no ended job and costs what the work in hand costs, not the history the store keeps; only with the job service on |
 | `js_queue_oldest_age_seconds` | gauge | | how long the oldest queued job has waited since its submit, 0 with none queued; only with the job service on |
 | `js_callback_pending` | gauge | | the completion callbacks of ended jobs not yet delivered, abandoned or expired, claimed or not, read from the store's due entries; one past its deadline counts until a try finds it expired; only with the job service on |
 | `js_job_placements_total` | counter | | the queued jobs placed on a host |
@@ -243,6 +243,11 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 | `js_host_orphans`, `js_host_oldest_orphan_age_seconds` | gauge | `host` | how many orphans a host holds now, and how long its oldest has been listed by the store's clock, written only for a host that holds one. While either is written the host takes no new job (`js host list` shows its `orphans` too) |
 | `js_acquires_total` | counter | `pool` | the launches the scaler ran, whatever their answer (a launch refused before the provider is called, such as one for an architecture with no pinned agent, included) |
 | `js_acquire_failovers_total` | counter | `pool` | those refused for capacity or quota, after which the scaler tries another offer |
+| `js_requests_total` | counter | `route` | the requests the server answered, by route: an HTTP route's path template (`/v1/agent/heartbeat`, `/v1/agent/dispatch`, `/v1/hosts`, ...) or a job service call's name (`GetJob`, `SubmitJob`, ..., over gRPC and the HTTP/JSON gateway alike); a request no route matched is not counted, nor one whose client went away before its answer, and `/metrics` itself is not |
+| `js_request_duration_seconds` | histogram | `route` | how long each request took to answer, by route; a held heartbeat or dispatch poll includes its hold |
+| `js_request_statements_total` | counter | `route` | the store statements the requests of each route sent, counted by the rule of `js_store_statements_total` (over a Postgres store, a new connection's setup included; 0 over SQLite); its rate over the rate of `js_requests_total` is what one request of the route costs the store. A placement pass a request pokes runs as a task of its own and is not counted here |
+| `js_request_blocking_tasks_total` | counter | `route` | the tasks the requests of each route ran on the runtime's pool for blocking calls, counted by the rule of `js_blocking_tasks_total` |
+| `js_placement_pass_duration_seconds` | histogram | `pass` | how long each placement pass took, from its read of the hosts to its last commit, by pass: `always` (the tick's and a submit's, run whatever changed) or `if-changed` (a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed) |
 | `js_host_cpu_booked_millicores`, `js_host_cpu_free_millicores` | gauge | `host` | each host's CPU booked (its leases and its jobs' live allocations; one that books the host whole counts as its shape) and free (its shape less that, and never below 0) |
 | `js_host_memory_booked_bytes`, `js_host_memory_free_bytes` | gauge | `host` | the same of memory, of the bookable memory (`memory_schedulable_percent`) |
 | `js_curve_classes` | gauge | `state` | the job classes with a profile, `curve` (passing all four checks, booked by their CPU curve under `"on"`) and `flat` (failing a check, booked their flat number); written under `placement_curves = "shadow"` and `"on"` |
