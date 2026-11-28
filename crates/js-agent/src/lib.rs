@@ -524,7 +524,7 @@ pub fn main_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    if let Some(code) = hidden_verbs::dispatch(&args, out, err) {
+    if let Some(code) = hidden_verbs::dispatch(&args, &mut std::io::stdin().lock(), out, err) {
         return code;
     }
     // An operator's clear of the taint stops and starts the agent's unit itself: it runs no

@@ -13,8 +13,12 @@
 //! number at every slot. This replaces the CPU axis of the store's capacity check and the
 //! scheduler's CPU test on that host; memory, disk, GPUs and the rest stay as they are. A host
 //! the settings do not book, and every host under [`Curves::Off`] and [`Curves::Shadow`], is
-//! judged as ever. Under [`Curves::Shadow`] the engine keeps the same live jobs and tables, and
-//! judges each flat placement round by them only to log the jobs the curve rule would place
+//! judged as ever. A job whose curve fits a curve host is offered the curve hosts it fits
+//! first, and the other hosts only when none of those takes it ([`Curved::rest`]): elsewhere
+//! it books its flat number, which a host fills more slowly than its curve's burst, so without
+//! that a host the settings do not name would take the jobs the curve hosts are named to pack.
+//! Under [`Curves::Shadow`] the engine keeps the same live jobs and tables, and judges each flat
+//! placement round by them only to log the jobs the curve rule would place
 //! differently ([`shadow`]); nothing it places, books, commits or refuses reads them.
 //!
 //! A job allocated and not yet started is age 0, and no reading can hold its use yet, so the
@@ -223,11 +227,19 @@ pub(super) fn leaves_memory(job: &JobRecord) -> bool {
 /// The hosts of a round that the curve rule leaves, and the booked CPU the pack limit reads
 /// on each curve host among them.
 pub(super) struct Curved<'a> {
-    /// The hosts to place on: the plain hosts and the curve hosts the job fits.
+    /// The hosts to place on first: the plain hosts and the curve hosts the job fits; only the
+    /// curve hosts its curve fits when it books one and its curve fits one.
     pub(super) hosts: Vec<&'a HostId>,
+    /// The plain hosts held back from [`Curved::hosts`] because the job's curve fits a curve
+    /// host: tried with them when none of those takes the job ([`Engine::or_on_the_rest`]).
+    /// Empty when nothing was held back.
+    pub(super) rest: Vec<&'a HostId>,
     /// For each curve host of `hosts`, the fullest slot of its booked curve with the job added.
     pub(super) judged: BTreeMap<WorkerId, u64>,
 }
+
+/// A lease the scheduler granted, and the worker it is on.
+pub(super) type Granted = (js_types::sched::LeaseId, WorkerId);
 
 /// The curve hosts of a round the job fits, with the refusals of those it does not.
 struct Fitted<'a> {
@@ -458,15 +470,17 @@ impl Engine {
         if curved.is_empty() {
             return Curved {
                 hosts,
+                rest: Vec::new(),
                 judged: BTreeMap::new(),
             };
         }
         let flat = walker.request.resources.cpu_millis;
         let own = walker.curve.as_ref();
         let mut fitted = self.fit_tables(&curved, &booking_of(own.map(|own| &own.curve), flat));
+        let by_own_curve = own.is_some() & !fitted.hosts.is_empty();
         // A round in which the curve fits a host ends the wait: the bound counts the time no
         // host fitted the curve, not the time since the first such round.
-        if own.is_some() & !fitted.hosts.is_empty() {
+        if by_own_curve {
             self.book.waits.remove(&walker.job);
         }
         if own.is_some() & fitted.hosts.is_empty() && self.wait_over(walker, now) {
@@ -475,6 +489,14 @@ impl Engine {
         for (host, refusal) in fitted.refused {
             self.book_refusal(&walker.job, map::worker(host), refusal);
         }
+        // A job its curve fits a curve host is offered those first: a plain host books it its
+        // flat number, which looks emptier than the curve's burst to the pack limit, and would
+        // take it from the hosts named to pack it by curve.
+        let rest = if by_own_curve {
+            std::mem::take(&mut hosts)
+        } else {
+            Vec::new()
+        };
         hosts.extend(fitted.hosts.iter().map(|(host, _)| *host));
         let judged = fitted
             .hosts
@@ -482,8 +504,32 @@ impl Engine {
             .map(|(host, fullest)| (map::worker(host), fullest));
         Curved {
             hosts,
+            rest,
             judged: judged.collect(),
         }
+    }
+
+    /// The placement of a round's `operation`: `granted`, the first try's on `only`, unless it
+    /// placed nothing while `rest` (the plain hosts [`Engine::by_curve`] held back) is not empty;
+    /// then the operation is placed again at `now` on `only` and `rest` together, so that a
+    /// curve host the job's curve fits but the scheduler refuses for something else (its memory,
+    /// say) never keeps it off a plain host. Answers the placement and the hosts the round
+    /// offered in the end.
+    pub(super) fn or_on_the_rest(
+        &mut self,
+        (operation, granted): (js_types::sched::OperationId, Option<Granted>),
+        (only, rest): (BTreeSet<WorkerId>, BTreeSet<WorkerId>),
+        now: FarmTime,
+    ) -> (Option<Granted>, BTreeSet<WorkerId>) {
+        if granted.is_some() | rest.is_empty() {
+            return (granted, only);
+        }
+        let all: BTreeSet<WorkerId> = only.union(&rest).cloned().collect();
+        // The second try asks the curve hosts again, and they refuse again: the first try's
+        // refusals are dropped, so each host's refusal of the job is counted once.
+        let _ = self.sched.take_refusals();
+        let granted = self.place_again(operation, all.clone(), now);
+        (granted, all)
     }
 
     /// The hosts of `curved` whose table `booking` fits at every slot, each with the fullest slot
@@ -630,6 +676,10 @@ mod tests;
 #[cfg(test)]
 #[path = "curve_pass_tests.rs"]
 mod pass_tests;
+
+#[cfg(test)]
+#[path = "curve_canary_tests.rs"]
+mod canary_tests;
 
 #[cfg(test)]
 #[path = "curve_two_servers_tests.rs"]
