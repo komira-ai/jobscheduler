@@ -1,8 +1,6 @@
 //! The families of the placement by load in a scrape: each written from a telemetry built by
 //! hand, and the read of the placer's telemetry by a scrape.
 
-use std::num::NonZeroUsize;
-
 use js_registry::HostMark;
 use js_sched::{LoadCounters, LoadView};
 use js_sched_placer::telemetry::{
@@ -325,13 +323,13 @@ async fn a_scrape_reads_the_telemetry_of_the_placer() {
     let mut bare = crate::agent_api::job_rig::rig("metrics_telemetry_none", false);
     bare.register("host-a", true);
     let shared = shared_over(&bare);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.telemetry, None);
     let mut rig = clocked_rig("metrics_telemetry_read", true, JobLimits::default());
     rig.register("host-a", true);
     let placer = rig.agents.placer.clone().unwrap();
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.telemetry, Some(placer.telemetry()));
     assert_eq!(seen.telemetry.map(|seen| seen.counters.admitted), Some(0));
 }

@@ -52,7 +52,8 @@
 //!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
 //!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
-//!    within the slack instead of the CPU of both: `Engine::by_curve`; under `shadow` the
+//!    within the slack instead of the CPU of both, and a job whose curve fits such a host
+//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
 //!    section 5.6),
@@ -493,6 +494,7 @@ impl Engine {
         }
         let curved = self.by_curve(walker, free, now);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
+        let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
         if only.is_empty() {
             let round = ShadowRound::new(&open, &only, None, &[]);
             self.judge_in_shadow(walker, &round);
@@ -511,6 +513,7 @@ impl Engine {
         let request = (operation, walker.request.clone());
         self.judge_cpu(operation, curved.judged);
         let granted = self.place_one(request, (walker.wall, walker.charge), only.clone(), now);
+        let (granted, only) = self.or_on_the_rest((operation, granted), (only, rest), now);
         let refused = self.book_refusals(&walker.job);
         // A placement held below changes the scheduler; a round that placed nothing ticked it
         // at `now` and changed nothing after.
@@ -668,8 +671,8 @@ impl SchedPlacer {
     /// long its job waited since its submit, and each write that did not commit, are told to
     /// `metrics`.
     ///
-    /// The marks of the whole-host jobs wait for their hosts to say hello until the server's
-    /// start plus the pool's `regain_grace` (design section 6.7, step 3). A job that needs the
+    /// A stored mark of a whole-host job waits for its host to say hello until the time the mark
+    /// stores, on the store's clock (design section 6.7, step 3). A job that needs the
     /// whole host is committed with the pool's `prepare_timeout` as its allocation's prepare
     /// deadline.
     ///
@@ -717,7 +720,6 @@ impl SchedPlacer {
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
-        let grace = hosts.whole.map_or(0, |whole| whole.regain_grace_ms);
         let open: BTreeSet<HostId> = hosts.open.keys().cloned().collect();
         // The whole-host engine marks and commits only contained jobs: it does not yet hold a
         // job to the hosts that run host jobs or report `layered-rootfs`, so a whole-host job
@@ -739,7 +741,7 @@ impl SchedPlacer {
             open: &open,
             tainted: hosts.tainted,
             settings: hosts.whole,
-            claim_by: self.boot().saturating_add(Duration::from_millis(grace)),
+            store_now: jobs.now().ok(),
         };
         let steps = {
             let mut engine = self.engine();
@@ -768,7 +770,7 @@ impl SchedPlacer {
                     drop(emptying.insert(mark.job.clone(), mark.host.clone()))
                 }
                 WholeJobStep::Unmark(job) => drop(emptying.remove(job)),
-                WholeJobStep::Commit { .. } => {}
+                WholeJobStep::Commit { .. } | WholeJobStep::WaitForHello { .. } => {}
             }
             let sinks = (starts, metrics);
             match self.write_step(jobs, (&step, hosts), sinks, &mut noted) {
@@ -845,13 +847,10 @@ impl SchedPlacer {
     ) -> Result<Option<JobId>, JobStoreError> {
         let settings = hosts.whole;
         match step {
-            WholeJobStep::Mark(mark) => {
-                jobs.put_mark(mark.clone())?;
-                Ok(None)
-            }
-            WholeJobStep::Unmark(job) => {
-                jobs.delete_mark(job)?;
-                Ok(None)
+            WholeJobStep::Mark(mark) => jobs.put_mark(mark.clone()).map(|_| None),
+            WholeJobStep::Unmark(job) => jobs.delete_mark(job).map(|_| None),
+            WholeJobStep::WaitForHello { job, host, by } => {
+                jobs.wait_for_hello(job, host, *by).map(|_| None)
             }
             WholeJobStep::Commit { job, host } => {
                 let prepare_timeout =

@@ -1,6 +1,7 @@
 //! What the placement engine reads of the tables on a pass (design sections 5.3, step 5,
 //! and 6.2): the queued jobs in queue order ([`JobStore::queued`]), and every live
-//! allocation ([`JobStore::live_allocations`]).
+//! allocation ([`JobStore::live_allocations`]); and every job that has not ended
+//! ([`JobStore::unended`]), which the server's metrics count by state.
 
 use std::cmp::Ordering;
 
@@ -33,19 +34,42 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// # Errors
     /// [`JobStoreError::Corrupt`] when a row it reads does not parse; [`JobStoreError::Store`].
     pub fn queued(&self) -> Result<Vec<JobRecord>, JobStoreError> {
-        let mut queued = Vec::new();
-        let spans = [Span::all(keys::QUEUED), Span::all(keys::UNREAD_JOB)];
+        let mut queued = self.jobs_under(keys::QUEUED, |state| state == JobState::Queued)?;
+        queued.sort_by(queue_order);
+        Ok(queued)
+    }
+
+    /// Every job that has not ended (queued, placed, starting or running), in job id order. It
+    /// reads the rows of those jobs, through their `active` entries, and the rows this build
+    /// cannot read, and no row of an ended job: what it costs grows with the work in hand, not
+    /// with the history the store keeps. The row is judged, not the entry, and a row a later
+    /// build wrote is left out and logged, as for [`JobStore::queued`].
+    ///
+    /// # Errors
+    /// [`JobStoreError::Corrupt`] when a row it reads does not parse; [`JobStoreError::Store`].
+    pub fn unended(&self) -> Result<Vec<JobRecord>, JobStoreError> {
+        self.jobs_under(keys::ACTIVE, |state| !state.is_ended())
+    }
+
+    /// The jobs whose rows the entries under `space` and the rows this build cannot read point
+    /// at, in the order of their entries, each kept when `keep` holds of its state.
+    fn jobs_under(
+        &self,
+        space: &str,
+        keep: fn(JobState) -> bool,
+    ) -> Result<Vec<JobRecord>, JobStoreError> {
+        let mut jobs = Vec::new();
+        let spans = [Span::all(space), Span::all(keys::UNREAD_JOB)];
         for (key, row) in self.indexed_rows(&spans)? {
             match decode_job(&row.value).and_then(|job| same_key(&key, keys::job(&job.id), job)) {
-                Ok(job) => queued.extend((job.state == JobState::Queued).then_some(job)),
+                Ok(job) => jobs.extend(keep(job.state).then_some(job)),
                 Err(DecodeError::Newer) => {
-                    tracing::warn!(%key, "a job row a later build wrote is left out of the queue");
+                    tracing::warn!(%key, space, "a job row a later build wrote is left out of the read");
                 }
                 Err(why) => return Err(JobStoreError::Corrupt { key, why }),
             }
         }
-        queued.sort_by(queue_order);
-        Ok(queued)
+        Ok(jobs)
     }
 
     /// Every live (booked or releasing) allocation, of every host, in job id order. It reads

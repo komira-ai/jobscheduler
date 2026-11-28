@@ -350,7 +350,11 @@ fn a_job_goes_through_the_agent_and_its_result_comes_back() {
         )
     );
     assert!(
-        rig.worker.snapshot().results.is_empty(),
+        rig.worker
+            .snapshot()
+            .jobs
+            .iter()
+            .all(|j| j.result.is_none()),
         "the ack was taken"
     );
     assert_eq!(rig.machine.world.alive(), 0);
@@ -690,9 +694,11 @@ fn sigterm_lets_the_job_finish_and_reports_it_before_the_agent_leaves() {
 }
 
 /// Asserts that a job still running when the drain's wait is over is stopped and its killed
-/// result reaches the server before the agent ends (`--drain-wait 0`: no wait). It catches a
-/// drain that leaves a job running when the agent exits, and one that exits before the
-/// result of the job it stopped is acknowledged.
+/// result reaches the server before the agent ends (`--drain-wait 0`: no wait), and that the
+/// server ends the job lost (the result says `host-stop`: the agent's own stop, which a
+/// retry policy retries on another host), not failed. It catches a drain that leaves a job
+/// running when the agent exits, one that exits before the result of the job it stopped is
+/// acknowledged, and a drain's stop ended as the job's own failure.
 #[test]
 fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     let rig = rig("jobs_e2e_term_now", &["--drain-wait", "0"]);
@@ -704,7 +710,7 @@ fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
-    assert_eq!(rig.view(&run).0, "JOB_STATE_FAILED");
+    assert_eq!(rig.view(&run).0, "JOB_STATE_LOST");
     assert!(rig.worker.settle());
     rig.agent.elapse();
 
@@ -821,7 +827,11 @@ fn an_update_hands_the_running_jobs_to_the_next_agent_and_each_result_reaches_th
         )
     );
     assert!(
-        rig.worker.snapshot().results.is_empty(),
+        rig.worker
+            .snapshot()
+            .jobs
+            .iter()
+            .all(|j| j.result.is_none()),
         "both acknowledged"
     );
     assert_eq!(

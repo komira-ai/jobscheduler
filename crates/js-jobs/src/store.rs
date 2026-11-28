@@ -33,6 +33,7 @@ mod held;
 mod host_rows;
 mod hosts;
 mod index;
+mod live;
 mod marks;
 mod nodes;
 mod queue;
@@ -225,6 +226,15 @@ fn sum_booking(
 /// rows of the host's on-host entries and the allocation rows this build cannot read, which a
 /// booking cannot be counted without.
 fn booked_in(read: &mut dyn TxnRead, host: &HostId) -> Result<HostBooking, JobStoreError> {
+    sum_booking(host, live_rows_in(read, host)?)
+}
+
+/// The allocation rows (key and value) `read` shows live on `host`: the rows of the host's
+/// on-host entries and the allocation rows this build cannot read.
+fn live_rows_in(
+    read: &mut dyn TxnRead,
+    host: &HostId,
+) -> Result<Vec<(String, Vec<u8>)>, JobStoreError> {
     let mut entries = read.scan_prefix(&keys::on_host_prefix(host))?;
     entries.extend(read.scan_prefix(keys::UNREAD_ALLOCATION)?);
     let rows: BTreeSet<String> = entries
@@ -237,7 +247,7 @@ fn booked_in(read: &mut dyn TxnRead, host: &HostId) -> Result<HostBooking, JobSt
             found.push((key, row.value));
         }
     }
-    sum_booking(host, found)
+    Ok(found)
 }
 
 /// The allocation the row `key` holds.
@@ -512,6 +522,18 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         expected: JobState,
         next: JobState,
     ) -> Result<JobRecord, JobStoreError> {
+        let (txn, moved) = self.transition_txn(id, expected, next)?;
+        self.commit(id, txn)?;
+        Ok(moved)
+    }
+
+    /// The transaction of [`JobStore::transition`] and the job as it writes it, not committed.
+    pub(super) fn transition_txn(
+        &self,
+        id: &JobId,
+        expected: JobState,
+        next: JobState,
+    ) -> Result<(Txn, JobRecord), JobStoreError> {
         let (job, job_version) = self.job_row(id)?;
         ensure(
             job.state == expected,
@@ -538,8 +560,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             ..job.clone()
         };
         let txn = index::put_job(Txn::new(), Some(&job), &moved, Cond::Version(job_version))?;
-        self.commit(id, self.start_on_move(txn, &job, next, now)?)?;
-        Ok(moved)
+        Ok((self.start_on_move(txn, &job, next, now)?, moved))
     }
 
     /// The requeue after a failed prepare (design section 5.4): a placed whole-host job goes
@@ -856,6 +877,7 @@ fn queued_record(
         attempt: AttemptTrail::default(),
         carried: Carried::default(),
         start_failure_detail: None,
+        lost_cause: None,
     }
 }
 
