@@ -814,6 +814,7 @@ mod client_verifier;
 mod clock;
 mod config;
 mod cordon;
+mod cost;
 mod cutover;
 mod dispatch_state;
 mod drain;

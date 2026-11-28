@@ -52,7 +52,8 @@
 //!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
 //!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
-//!    within the slack instead of the CPU of both: `Engine::by_curve`; under `shadow` the
+//!    within the slack instead of the CPU of both, and a job whose curve fits such a host
+//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
 //!    section 5.6),
@@ -493,6 +494,7 @@ impl Engine {
         }
         let curved = self.by_curve(walker, free, now);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
+        let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
         if only.is_empty() {
             let round = ShadowRound::new(&open, &only, None, &[]);
             self.judge_in_shadow(walker, &round);
@@ -512,6 +514,7 @@ impl Engine {
         self.judge_cpu(operation, curved.judged);
         self.tell_memory_judged(operation, &only);
         let granted = self.place_one(request, (walker.wall, walker.charge), only.clone(), now);
+        let (granted, only) = self.or_on_the_rest((operation, granted), (only, rest), now);
         let refused = self.book_refusals(&walker.job);
         // A placement held below changes the scheduler; a round that placed nothing ticked it
         // at `now` and changed nothing after.

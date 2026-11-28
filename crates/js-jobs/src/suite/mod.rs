@@ -52,6 +52,7 @@ mod hosts;
 mod idempotency;
 mod indexes;
 mod lifecycle;
+mod live_list;
 mod logs;
 mod marks;
 mod nodes;
@@ -94,6 +95,7 @@ pub use hosts::*;
 pub use idempotency::*;
 pub use indexes::*;
 pub use lifecycle::*;
+pub use live_list::*;
 pub use logs::*;
 pub use marks::*;
 pub use nodes::*;
@@ -198,6 +200,9 @@ where
     list_jobs_walks_past_pages_with_nothing_to_show(backend);
     list_jobs_is_capped_at_max_page(backend);
     list_jobs_follows_rows_that_change_between_pages(backend);
+    list_live_jobs_judges_the_row_not_the_entry(backend);
+    list_live_jobs_pages_as_the_table_filtered_to_live_jobs(backend);
+    list_live_jobs_reads_no_ended_row(backend);
     a_result_is_readable_until_the_retention_end_and_not_after(backend);
     restart_keeps_results(backend);
     a_result_survives_the_end_of_its_allocation(backend);
@@ -319,6 +324,7 @@ where
     a_resubmit_with_another_policy_conflicts(backend);
     a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred(backend);
     a_retry_keeps_files_and_sets_no_retention_end(backend);
+    a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result(backend);
     a_retry_stops_its_start_only_where_the_server_decided_its_end(backend);
     a_placement_after_a_retry_counts_the_next_attempt_and_a_requeue_does_not(backend);
     cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt(backend);
@@ -430,6 +436,9 @@ macro_rules! job_store_tests {
             list_jobs_walks_past_pages_with_nothing_to_show,
             list_jobs_is_capped_at_max_page,
             list_jobs_follows_rows_that_change_between_pages,
+            list_live_jobs_judges_the_row_not_the_entry,
+            list_live_jobs_pages_as_the_table_filtered_to_live_jobs,
+            list_live_jobs_reads_no_ended_row,
             a_result_is_readable_until_the_retention_end_and_not_after,
             restart_keeps_results,
             a_result_survives_the_end_of_its_allocation,
@@ -551,6 +560,7 @@ macro_rules! job_store_tests {
             a_resubmit_with_another_policy_conflicts,
             a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred,
             a_retry_keeps_files_and_sets_no_retention_end,
+            a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result,
             a_retry_stops_its_start_only_where_the_server_decided_its_end,
             a_placement_after_a_retry_counts_the_next_attempt_and_a_requeue_does_not,
             cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt,
@@ -841,6 +851,7 @@ pub(crate) fn attempt_end(
         reason,
         start_failure,
         start_failure_detail: None,
+        usage: None,
     }
 }
 

@@ -430,6 +430,24 @@ impl Engine {
         self.sched.set_cost(operation, charge);
         self.sched.place_only_on(operation, only);
         self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// Places `operation`, submitted by [`Engine::place_one`] at `now` and placed nowhere, again
+    /// at `now`, held to `only` now: the lease the scheduler granted and the worker it is on.
+    pub(crate) fn place_again(
+        &mut self,
+        operation: OperationId,
+        only: BTreeSet<js_types::sched::WorkerId>,
+        now: FarmTime,
+    ) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
+        self.sched.place_only_on(operation, only);
+        self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// The lease `operation` holds and the worker it is on, once the scheduler granted one.
+    fn leased(&self, operation: OperationId) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
         match self.sched.state(operation) {
             Some(OpState::Leased { lease, worker, .. }) => Some((*lease, worker.clone())),
             _ => None,

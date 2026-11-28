@@ -45,14 +45,14 @@ pub fn fenced(name: &str) -> (Harness, Contact) {
     (h, contact)
 }
 
-/// A run start for `run_id` with a wall limit of a day.
+/// A start of a spec (`Lifecycle::start_spec`) for `run_id` with a wall limit of a day.
 pub fn long_run(run_id: &str) -> JobSpec {
     let mut spec = job(run_id);
     spec.limits.wall_ms = DAY_MS;
     spec
 }
 
-/// A run start for `run_id` of [`SLOW_IMAGE`]: it waits while the test holds that pull
+/// A start of a spec for `run_id` of [`SLOW_IMAGE`]: it waits while the test holds that pull
 /// open ([`hold_pull`]).
 fn waiting_run(run_id: &str) -> JobSpec {
     let mut spec = long_run(run_id);
@@ -108,37 +108,31 @@ fn job_start_of(job_id: &str, allocation: &str, image: &str) -> Command {
     }))
 }
 
-/// The outcome and detail of the result of the run or job `id`, which must be held.
+/// The outcome and detail of the result of the job `id`, which must be held.
 pub fn result_of(h: &Harness, id: &str) -> (Outcome, Option<String>) {
-    let run = h.life.results().into_iter().find(|r| r.run_id == id);
-    let run = run.map(|r| (r.outcome, r.detail));
     let jobs = h.life.held_jobs().into_iter().filter_map(|j| j.result);
     let job = jobs
         .filter(|r| r.job_id == id)
         .map(|r| (r.outcome, r.detail))
         .next();
-    run.or(job).expect("the result is held")
+    job.expect("the result is held")
 }
 
-/// The exit code the result of the run or job `id` carries.
+/// The exit code the result of the job `id` carries.
 fn exit_of(h: &Harness, id: &str) -> Option<i32> {
-    let run = h.life.results().into_iter().find(|r| r.run_id == id);
     let jobs = h.life.held_jobs().into_iter().filter_map(|j| j.result);
-    let job = jobs.filter(|r| r.job_id == id).map(|r| r.exit_code).next();
-    run.map(|r| r.exit_code).or(job).flatten()
+    jobs.filter(|r| r.job_id == id)
+        .map(|r| r.exit_code)
+        .next()
+        .flatten()
 }
 
-/// The ids of the runs and jobs listed as running.
+/// The ids of the jobs listed as running.
 fn running(h: &Harness) -> Vec<String> {
     use js_agent_wire::HeldState::Running;
-    let runs = h.life.held().into_iter().filter(|r| r.state == Running);
-    let jobs = h
-        .life
-        .held_jobs()
-        .into_iter()
-        .filter(|j| j.state == Running);
-    runs.map(|r| r.run_id)
-        .chain(jobs.map(|j| j.job_id))
+    let jobs = h.life.held_jobs().into_iter();
+    jobs.filter(|j| j.state == Running)
+        .map(|j| j.job_id)
         .collect()
 }
 
@@ -280,36 +274,32 @@ fn before_any_contact_the_count_starts_with_the_watch() {
 }
 
 /// Asserts that a waiting job the server already stopped keeps the server's reason
-/// (`killed`, no detail), that a cancelled waiting job stays silent (no result), and that a
-/// running job the server stopped keeps its own stop (`killed`, no detail) through the
-/// silence. It catches a silence that rewrites the reason of a stop the server asked for,
-/// and a cancel that reports.
+/// (`killed`, no detail), and that a running job the server stopped keeps its own stop
+/// (`killed`, no detail) through the silence. It catches a silence that rewrites the reason
+/// of a stop the server asked for.
 #[test]
 fn a_silence_keeps_the_reason_of_a_stop_already_asked() {
     let (mut h, contact) = fenced("silence-kinds");
     contact.heard(h.clock.now_ms());
     hold_pull(&h);
     h.start(waiting_run("r1"));
-    h.start(waiting_run("r3"));
     h.start(long_run("r2"));
     h.fake.fail("stop", 1);
     h.stop("r2");
     h.life.step();
     h.stop("r1");
-    h.cancel("r3");
     h.clock.advance(BOUND_MS);
     h.life.step();
     assert_eq!(result_of(&h, "r1"), (Outcome::Killed, None));
     assert_eq!(result_of(&h, "r2"), (Outcome::Killed, None));
-    assert!(h.life.results().iter().all(|r| r.run_id != "r3"));
     let created: Vec<String> = h.fake.created().into_iter().map(|c| c.run_id).collect();
     assert_eq!(created, ["r2"], "the waiting jobs made no container");
 }
 
 /// Asserts that the end of a silence is written down before it is reported: in the step
 /// that makes the `silence-stop` results of a waiting run and a waiting job, the retired
-/// list in the state root already names each fence (the run with its lease, the job with
-/// its allocation), and a job that runs is not in it. It catches a fence written after the
+/// list in the state root already names each fence (the spec's with its lease id, the job
+/// start's with its allocation), and a job that runs is not in it. It catches a fence written after the
 /// result went out, which a restart in between would forget, and one retired for a job the
 /// silence left running.
 #[test]
@@ -321,7 +311,7 @@ fn the_fences_of_a_silence_are_on_disk_before_the_results() {
     h.apply(vec![waiting_job_start("j1", "a1")]);
     h.clock.advance(BOUND_MS);
     h.life.step();
-    assert_eq!(h.life.results().len(), 1);
+    assert_eq!(super::results(&h.life).len(), 2);
     let path = h.dir.path("state").join("retired.json");
     let list: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -334,10 +324,12 @@ fn the_fences_of_a_silence_are_on_disk_before_the_results() {
     );
     // The reply that acknowledges both drops the results and adds nothing to the list.
     h.life.apply(&reply_json(&json!({
-        "result_acks": [{ "run_id": "r1", "ack": "ACCEPTED" }],
-        "job_acks": [{ "job_id": "j1", "ack": "ACCEPTED" }],
+        "job_acks": [
+            { "job_id": "r1", "ack": "ACCEPTED" },
+            { "job_id": "j1", "ack": "ACCEPTED" },
+        ],
     })));
-    assert!(h.life.results().is_empty());
+    assert!(super::results(&h.life).is_empty());
     assert_eq!(running(&h), ["j0"]);
 }
 
@@ -362,7 +354,7 @@ fn a_create_under_way_at_the_bound_runs() {
     assert_eq!(events, ["started r1"]);
     assert_eq!(running(&h), ["r1"]);
     assert!(h.fake.stops().is_empty());
-    assert!(h.life.results().is_empty());
+    assert!(super::results(&h.life).is_empty());
 }
 
 /// Asserts that the agent's stop for its own end (`Lifecycle::stop_for_host`, then the

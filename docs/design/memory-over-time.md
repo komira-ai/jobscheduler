@@ -2,7 +2,8 @@
 
 Status: design for review. Built: step 2, the memory shadow (komira-ai/jobscheduler#1254), and
 step 3, the remaining maximum on the hosts `--memory-curve-hosts` names with its checks and its own
-shadow counts. No host is named yet, and the agents report no swap in use yet (step 1c), so `R`
+shadow counts; its check 3 also scores the runs a host's memory ended (step 1b,
+komira-ai/jobscheduler#1317). No host is named yet, and the agents report no swap in use yet (step 1c), so `R`
 reads the non-file memory alone. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
 question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The

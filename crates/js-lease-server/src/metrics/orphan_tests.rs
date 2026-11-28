@@ -133,8 +133,7 @@ async fn a_scrape_of_a_server_shows_the_host_its_orphan_closes() {
         .unwrap();
     rig.advance(Duration::from_secs(90));
     let shared = super::tests::shared_over(&rig);
-    let page = std::num::NonZeroUsize::MIN;
-    let seen = super::scrape::snapshot(&shared, page).await.unwrap();
+    let seen = super::scrape::snapshot(&shared).await.unwrap();
     let text = render(&seen, &Recorder::default());
     assert!(
         text.contains("\njs_host_orphans{host=\"host-a\"} 1\n"),
