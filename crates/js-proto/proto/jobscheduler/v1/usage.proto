@@ -180,8 +180,9 @@ message CpuPrediction {
   // The checks the class's curve failed: scored, shaped, calibrated or usable. Only with the
   // basis GATED.
   repeated string failed_checks = 4;
-  // The placer booked the job's CPU by its curve, not its flat number.
-  bool booked_by_curve = 5;
+  // The job's host judged its CPU by its curve, not its flat number: under the on mode, on a
+  // host the settings name for curves, before its wait bound ran out.
+  bool judged_by_curve = 5;
   // The job waited past the time a curve may keep it queued, so it was placed on its flat
   // number.
   bool wait_expired = 6;

@@ -41,7 +41,7 @@ fn record() -> UsageRecord {
                 basis: PredictionBasis::Curve as i32,
                 curve_millis: vec![100; 65],
                 failed_checks: vec!["usable".to_owned()],
-                booked_by_curve: true,
+                judged_by_curve: true,
                 wait_expired: true,
             }),
             memory: Some(MemoryPrediction {

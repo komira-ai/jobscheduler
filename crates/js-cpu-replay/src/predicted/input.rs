@@ -176,7 +176,7 @@ fn prediction(value: &Value) -> Option<Prediction> {
             flat_millis: number(cpu, "flatMillis").unwrap_or(0),
             basis: cpu_basis,
             booked_by_curve: cpu
-                .get("bookedByCurve")
+                .get("judgedByCurve")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             wait_expired: cpu

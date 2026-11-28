@@ -37,7 +37,7 @@ pub(super) fn wire_of(prediction: &Prediction) -> wire::PlacementPrediction {
             basis: i32::from(cpu_basis),
             curve_millis: cpu_curve,
             failed_checks: failed,
-            booked_by_curve: prediction.cpu.booked_by_curve,
+            judged_by_curve: prediction.cpu.booked_by_curve,
             wait_expired: prediction.cpu.wait_expired,
         }),
         memory: Some(wire::MemoryPrediction {

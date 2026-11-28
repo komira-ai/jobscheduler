@@ -72,7 +72,7 @@ fn cpu_curve(flat: u64, curve: &[u64]) -> Value {
         "flatMillis": flat.to_string(),
         "basis": "PREDICTION_BASIS_CURVE",
         "curveMillis": curve,
-        "bookedByCurve": true,
+        "judgedByCurve": true,
     })
 }
 
@@ -674,7 +674,7 @@ fn equal_misses_name_the_first_slot_and_the_first_second() {
 fn a_host_adds_the_curve_only_of_a_job_it_booked_by_its_curve() {
     let job = |name: &str, host: &str, by_curve: bool| {
         let mut cpu = cpu_curve(1000, &[4000; 65]);
-        cpu["bookedByCurve"] = json!(by_curve);
+        cpu["judgedByCurve"] = json!(by_curve);
         let mut job = record(
             name,
             host,
