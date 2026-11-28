@@ -12,7 +12,7 @@ use crate::callback::JobCallback;
 use crate::codec::Carried;
 use crate::ids::{AllocationId, ClientName, JobId};
 use crate::queue::QueueTrail;
-use crate::result::JobResult;
+use crate::result::{JobResult, LostCause};
 
 /// What a job needs of the host it runs on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,8 +198,7 @@ impl JobFiles {
 /// the same job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobSpec {
-    /// The image, pinned by digest. `None` only for a job whose root is its [`Self::layers`]
-    /// alone.
+    /// The image, pinned by digest. `None` only for a job whose root is its [`Self::layers`] alone.
     pub image: Option<ImageDigestRef>,
     /// The command.
     pub command: Vec<String>,
@@ -349,7 +348,8 @@ pub enum JobState {
     Failed,
     /// The client cancelled it.
     Cancelled,
-    /// Its container is gone and no result exists.
+    /// Its host was read absent, did not list it after a hello, or was silent past the server's
+    /// `silence_limit` ([`JobRecord::lost_cause`]): no result exists.
     Lost,
     /// It did not get to run.
     FailedToStart(StartFailure),
@@ -413,8 +413,7 @@ pub struct JobRecord {
     /// The host it is placed on, once placed.
     pub host: Option<HostId>,
     /// Whether the client asked to cancel it. Kept after the job ends, however it ends; the job
-    /// service's `Job.cancel_requested` shows it only until the end, and on a job that ended
-    /// lost.
+    /// service's `Job.cancel_requested` shows it only until the end, and on a job that ended lost.
     pub cancel_requested: bool,
     /// When the client first asked to cancel it.
     pub cancel_requested_at: Option<StoreTime>,
@@ -424,6 +423,8 @@ pub struct JobRecord {
     /// The agent's code for a start it refused ([`crate::JobEnd::Refused`]), set when the job
     /// ends so; `None` otherwise.
     pub start_failure_detail: Option<String>,
+    /// Why the job was lost, when its end recorded a cause ([`LostCause`]); `None` otherwise.
+    pub lost_cause: Option<LostCause>,
     /// When the job's record may be deleted: set when it ends, to the end plus the store's
     /// retention window, and raised at boot ([`crate::JobStore::raise_deadlines_at_boot`]);
     /// `None` until it ends.
@@ -516,8 +517,7 @@ pub enum AllocationStep {
     Booked,
     /// The job ended or a cancel was sent, and the host has not confirmed the container gone.
     Releasing,
-    /// The container is gone (or was never made). The row is kept as history and books
-    /// nothing.
+    /// The container is gone (or was never made). The row is kept as history and books nothing.
     Freed,
 }
 
@@ -671,9 +671,8 @@ impl HostBooking {
 /// kinds of js-sched's `Bar`, with its ends on the store's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exclusion {
-    /// A back-off until the instant given (exclusive): the job marks no host under it, and
-    /// takes it when quiet only if no other host could run it. No hold is given up any
-    /// more, so only a caller's bar or an older row sets one.
+    /// A back-off until the instant given (exclusive): the job marks no host under it, and takes
+    /// it when quiet only if no other host could run it (only a caller's bar or an older row).
     Backoff(StoreTime),
     /// A hard exclusion until the instant given (exclusive).
     Until(StoreTime),
@@ -682,10 +681,8 @@ pub enum Exclusion {
 }
 
 /// The mark of a queued whole-host job (design section 5.4): the host it holds while that host
-/// drains, when the mark was made, its deadline, the end of the host's tail when it was made,
-/// and the hosts the job is kept off, each with its end. It is the row `mark/<id>`, one per
-/// job, written with [`crate::JobStore::put_mark`]. The failed-prepare count of a job is not
-/// here: it belongs to the job's row.
+/// drains, and what the fields say. It is the row `mark/<id>`, one per job, written with
+/// [`crate::JobStore::put_mark`]; the failed-prepare count belongs to the job's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkRecord {
     /// The job that holds the mark; the row's key is the job's.
@@ -702,13 +699,15 @@ pub struct MarkRecord {
     pub tail_end: Option<StoreTime>,
     /// The hosts the job may not mark, each with what keeps it off and until when.
     pub exclusions: BTreeMap<HostId, Exclusion>,
+    /// Until when the mark waits for its host's hello, on the store's clock, written once
+    /// ([`crate::JobStore::wait_for_hello`]); `None`: no pass waited (an earlier build's row).
+    pub hello_by: Option<StoreTime>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }
 
 impl MarkRecord {
-    /// The mark of `job` on `host`, made at `made`, with its deadline at `deadline`, no tail end
-    /// known and no exclusions.
+    /// The mark of `job` on `host`, made at `made`, due at `deadline`, with nothing else set.
     #[must_use]
     pub fn new(job: JobId, host: HostId, made: StoreTime, deadline: StoreTime) -> MarkRecord {
         MarkRecord {
@@ -718,6 +717,7 @@ impl MarkRecord {
             deadline,
             tail_end: None,
             exclusions: BTreeMap::new(),
+            hello_by: None,
             carried: Carried::default(),
         }
     }

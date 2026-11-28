@@ -137,11 +137,12 @@ fn a_job_that_ends_during_the_drain_is_reported_before_the_agent_leaves() {
     assert!(!log.contains("a run or a result is left"), "{log}");
 }
 
-/// Asserts that a job still running when the wait is over is stopped, its result (killed) is
-/// sent and acknowledged, and the agent then ends: the first two heartbeats of the drain
-/// list the run running and the third, after the stop, carries the result. It catches a
-/// drain that waits for ever for a job that does not end, and one that stops a job before
-/// its wait is over.
+/// Asserts that a job still running when the wait is over is stopped, its result (killed,
+/// with the detail `host-stop`: the agent's own stop, which the server retries) is sent and
+/// acknowledged, and the agent then ends: the first two heartbeats of the drain list the run
+/// running and the third, after the stop, carries the result. It catches a drain that waits
+/// for ever for a job that does not end, one that stops a job before its wait is over, and
+/// a drain's stop sent as one the server asked for.
 #[test]
 fn a_job_still_running_after_the_wait_is_stopped_and_reported() {
     let dir = Scratch::new("jobs-drain-stop");
@@ -167,6 +168,7 @@ fn a_job_still_running_after_the_wait_is_stopped_and_reported() {
     assert_eq!(exit, Exit::Stopped);
     assert_eq!(sent[1].1["jobs"][0]["state"], "running");
     assert_eq!(sent[3].1["jobs"][0]["result"]["outcome"], "killed");
+    assert_eq!(sent[3].1["jobs"][0]["result"]["detail"], "host-stop");
     assert!(sent[4].1.get("jobs").is_none(), "{}", sent[4].1);
     assert_eq!(
         *before_stop.borrow(),
@@ -322,10 +324,11 @@ fn a_reply_that_finds_the_queue_gone_during_the_drain_ends_it_as_failed() {
     assert_eq!(phases(&sent), ["serving", "draining"]);
 }
 
-/// Asserts that a server that refuses the host for good while it drains ends the drain
-/// with the refusal and has the running job stopped before the agent leaves: the stop
-/// request comes with a job running, the first drain heartbeat is refused, and the job is
-/// stopped through the worker. It catches a drain that leaves a container running when the
+/// Asserts that a server that refuses the host for good while a session given no state root
+/// to hand over in drains ends the drain with the refusal and has the running job stopped
+/// before the agent leaves (no next process could adopt it): the stop request comes with a
+/// job running, the first drain heartbeat is refused, and the job is stopped through the
+/// worker. It catches a drain that leaves a container nobody can adopt running when the
 /// token is revoked during it.
 #[test]
 fn a_refusal_during_the_drain_stops_the_runs_and_keeps_its_status() {
