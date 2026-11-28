@@ -203,6 +203,9 @@ pub(super) enum Cause {
     TimedOut,
     /// The server was not heard for the silence bound (see `silence`).
     Silenced,
+    /// The agent stopped every job for its own end, not because the server asked: a drain
+    /// past its wait, a wind-down (see `silence`).
+    Withdrawn,
     /// A run adopted after a restart could not be offered its host ports again
     /// (`Runtime::host_port_lost`): its result's `input_failure` says `host-port-lost`.
     HostPortLost,
@@ -232,9 +235,13 @@ pub(super) fn input_failure(
 }
 
 /// The detail of the result of a job that `cause` ended: [`detail::SILENCE_STOP`] for a
-/// silence, none otherwise.
+/// silence, [`detail::HOST_STOP`] for the agent's own end, none otherwise.
 pub(super) fn cause_detail(cause: Option<Cause>) -> Option<&'static str> {
-    (cause == Some(Cause::Silenced)).then_some(detail::SILENCE_STOP)
+    match cause? {
+        Cause::Silenced => Some(detail::SILENCE_STOP),
+        Cause::Withdrawn => Some(detail::HOST_STOP),
+        Cause::Stopped | Cause::TimedOut | Cause::HostPortLost => None,
+    }
 }
 
 /// What a job is keyed by on the wire, which decides where it is listed: a run (the lease
@@ -479,14 +486,20 @@ impl Job {
         }
     }
 
-    /// Ends a job that was stopped before its container was made: killed, and silent (no
-    /// result) when it was cancelled. No container was made: the cleanup that follows
-    /// discards what the runtime prepared of its file system, removes the directories made
+    /// Ends a job that was stopped before its container was made: killed (`failed_to_start`
+    /// when a silence of the server ended it), and silent (no result) when it was cancelled.
+    /// No container was made: the cleanup that follows discards what the runtime prepared of its file system, removes the directories made
     /// for its assembly, if any, and gives the slot back.
     pub(super) fn end_unstarted(&mut self, events: &mut Vec<Event>) {
         if !self.silent {
             let detail = cause_detail(self.cause);
-            self.result = Some(self.report(Outcome::Killed, None, detail));
+            // A start the agent gave up on for a silence of the server never ran: it failed
+            // to start, for a cause of the host's, which the server may retry elsewhere.
+            let how = match self.cause {
+                Some(Cause::Silenced) => Outcome::FailedToStart,
+                _ => Outcome::Killed,
+            };
+            self.result = Some(self.report(how, None, detail));
             events.push(Event::ResultReady {
                 run_id: self.run_id.clone(),
                 booked: self.booked(),
@@ -549,7 +562,7 @@ impl Job {
 pub(super) fn outcome(cause: Option<Cause>, exit: Option<Exit>) -> (Outcome, Option<i32>) {
     match (cause, exit) {
         (Some(Cause::TimedOut), _) => (Outcome::TimedOut, None),
-        (Some(Cause::Stopped | Cause::Silenced | Cause::HostPortLost), _) => {
+        (Some(Cause::Stopped | Cause::Silenced | Cause::Withdrawn | Cause::HostPortLost), _) => {
             (Outcome::Killed, None)
         }
         (

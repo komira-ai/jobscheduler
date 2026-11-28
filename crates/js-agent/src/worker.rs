@@ -30,11 +30,12 @@
 //!   threads for the cleanup ([`Plan::cleanup_threads`]), a reply in the queue does not wait
 //!   for those removals.
 //! - **The session says when it heard the server.** [`Worker::heard`] stamps a [`Contact`]
-//!   on the lifecycle's clock without waiting, at every welcome and every accepted reply,
-//!   whether or not the queue had room for it; the lifecycle reads it at every step and
-//!   stops every job once the server has been silent for the plan's bound
-//!   ([`Lifecycle::stop_on_silence`]). The session refuses a welcome whose grace that
-//!   bound does not outlast ([`Worker::check_grace`]).
+//!   on the lifecycle's clock without waiting, at every answer the server wrote (a body that
+//!   is a JSON object, whatever its status), whether or not the queue had room for it; the
+//!   lifecycle reads it at every step and, once the server has been silent for the plan's
+//!   bound, stops starting work and keeps its running jobs
+//!   ([`Lifecycle::stop_on_silence`]). The session refuses a welcome whose grace that bound
+//!   does not outlast ([`Worker::check_grace`]).
 //! - **The runtime is made on the worker thread**, by the [`Machine`] of the plan, so it
 //!   needs no `Send` bound. The lifecycle is built (and the containers the previous
 //!   process left are adopted) before [`Worker::start`] returns, so the first hello can
@@ -75,11 +76,16 @@
 //!
 //! The thread is never joined, so a worker that is stuck cannot keep the process from
 //! ending. An agent that ends for a reason other than a stop request must still not leave a
-//! container with nobody to enforce its wall limit:
+//! container with nobody to enforce its wall limit. After a refusal for good the agent parks
+//! the worker ([`Worker::park`]) and leaves the runs to its next process, which the
+//! supervisor starts and which adopts them and enforces their limits (see `crate::run`).
+//! Only a session with no state root to hand over in, which no next process can take the
+//! runs from, stops them, and so does every agent after the worker's end:
 //!
-//! - After a refusal for good the worker is alive: [`Worker::wind_down`] closes it, asks it
-//!   to stop every run and waits until none is running or the worker has ended, for at
-//!   most the stop grace plus [`WIND_DOWN_MARGIN`] (and never past the [`Rescue`] bound).
+//! - After a refusal for good in such a session the worker is alive: [`Worker::wind_down`]
+//!   closes it, asks it to stop every run and waits until none is running or the worker has
+//!   ended, for at most the stop grace plus [`WIND_DOWN_MARGIN`] (and never past the
+//!   [`Rescue`] bound).
 //!   What is still running then is stopped by the [`Rescue`] below. The results of the
 //!   stopped runs are not sent: the server no longer takes them, and they may be lost.
 //! - After the worker's end the worker cannot be asked. [`Worker::rescue`] closes the
@@ -198,8 +204,8 @@ pub struct Plan {
     /// The readiness hook the worker runs for a whole-node lease whose host it found quiet;
     /// none when the operator gave no `--readiness-hook`.
     pub readiness: Option<WorkerHook>,
-    /// How long the server may be silent before every job is stopped (`--silence-stop`);
-    /// none for a worker that never stops a job for silence, which the agent never builds.
+    /// How long the server may be silent before the agent stops starting work
+    /// (`--silence-stop`); none for a worker that never does, which the agent never builds.
     pub silence_stop: Option<Duration>,
     /// The VM backend (`--vm-driver`, `--vm-store`); none when it is off.
     pub vm: Option<VmSettings>,
@@ -580,7 +586,8 @@ pub struct Worker {
     rescue: Rescue,
     /// When the server was last heard, which the lifecycle reads.
     contact: Contact,
-    /// The silence bound and the stop grace, when the lifecycle stops jobs for silence.
+    /// The silence bound and the stop grace, when the lifecycle watches for a silence (it
+    /// then ends the jobs that wait to start and refuses new starts).
     silence: Option<(Duration, Duration)>,
 }
 
@@ -694,16 +701,16 @@ impl Worker {
         }
     }
 
-    /// Says that the server was heard now, on the lifecycle's clock: a welcome, or a
-    /// heartbeat reply the session accepted, whether or not [`Worker::try_deliver`] found
-    /// room for it. The silence after which the lifecycle stops every job counts from the
-    /// last of these. It never waits.
+    /// Says that the server was heard now, on the lifecycle's clock: an answer the server
+    /// wrote to a hello or a heartbeat, whatever its status, whether or not
+    /// [`Worker::try_deliver`] found room for it. The silence after which the lifecycle stops
+    /// starting work counts from the last of these. It never waits.
     pub fn heard(&self) {
         self.contact.heard(self.clock.now_ms());
     }
 
     /// Whether the silence bound outlasts the grace a welcome names (`grace_ms`) plus the
-    /// stop grace; always for a worker that stops no job for silence.
+    /// stop grace; always for a worker that watches no silence.
     ///
     /// # Errors
     ///
@@ -729,11 +736,11 @@ impl Worker {
         let _ = self.handle.orders.try_send(Order::Nudge);
     }
 
-    /// The end after a refusal for good: closes the worker, asks it to stop every run and
-    /// waits until none is running or the worker has ended, for at most the stop grace and
-    /// [`WIND_DOWN_MARGIN`] (and the [`Rescue`] bound, when that is shorter); a worker that
-    /// ended, or runs that still run then, are stopped by [`Worker::rescue`]. The lines say
-    /// what could not be stopped.
+    /// The end after a refusal for good with no state root to hand over in: closes the
+    /// worker, asks it to stop every run and waits until none is running or the worker has
+    /// ended, for at most the stop grace and [`WIND_DOWN_MARGIN`] (and the [`Rescue`] bound,
+    /// when that is shorter); a worker that ended, or runs that still run then, are stopped
+    /// by [`Worker::rescue`]. The lines say what could not be stopped.
     pub fn wind_down(&self) -> Vec<String> {
         self.close();
         self.stop_all();
@@ -919,6 +926,10 @@ fn work(
             }
             Ok(Order::Settle(done)) => settle = Some(done),
             Ok(Order::Park(done)) => {
+                // A park follows a step: a process that adopted runs and is refused at its
+                // first hello parks within the first wait, and its step stops a run past its
+                // wall limit, which then holds the park until it is stopped.
+                lines.extend(describe(&life.step()));
                 if park::park(&life, shared, &done, inbox) {
                     return;
                 }
@@ -947,6 +958,8 @@ fn work(
             Err(RecvTimeoutError::Disconnected) => return,
         }
         if shared.stop_all.swap(false, Ordering::SeqCst) {
+            // The agent's own stop, not the server's: each result says so (`host-stop`).
+            lines.extend(describe(&life.stop_for_host()));
             lines.extend(describe(&life.apply(&stops(&life))));
         }
         lines.extend(describe(&life.step()));
