@@ -34,9 +34,10 @@
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus, Stdio};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use js_contain::oci::image::{FetchError, ImageSource, PinnedImage};
@@ -44,9 +45,8 @@ use js_contain::oci::{JobDrop, OciConfig};
 use js_mac_session::disclaim::Program;
 use js_oci::{Allow, Client};
 use rustix::fs::{FileType, Mode, OFlags};
-use rustix::process::{Pid, PidfdFlags, Signal};
+use rustix::process::{Pid, PidfdFlags, Signal, WaitId, WaitIdOptions};
 use serde::{Deserialize, Serialize};
-use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
@@ -349,22 +349,23 @@ struct Ran {
 /// (its pull was dropped, past the pull's time limit) and nothing else.
 struct Started {
     child: std::process::Child,
-    pidfd: AsyncFd<OwnedFd>,
+    pidfd: Arc<OwnedFd>,
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
         // For a verb that ended the signal is refused (no such process) and the wait gives
         // the status it already gave.
-        let _ = rustix::process::pidfd_send_signal(self.pidfd.get_ref(), Signal::KILL);
+        let _ = rustix::process::pidfd_send_signal(&*self.pidfd, Signal::KILL);
         let _ = self.child.wait();
     }
 }
 
 /// Starts `command` through the agent's one spawner (`js_mac_session::disclaim`), with
 /// `job_drop`'s steps and environment from `/` when there is one, writes `request` to its
-/// standard input and closes it, and waits for it to end (its pidfd readable). The verb is
-/// killed if this is dropped.
+/// standard input and closes it, and waits for it to end (`waitid` on its pidfd, which
+/// leaves it to be reaped, on a thread that may block). The verb is killed if this is
+/// dropped, which also ends that thread's wait.
 async fn start(
     command: &FetchCommand,
     job_drop: Option<&JobDrop>,
@@ -393,11 +394,10 @@ async fn start(
     let starting =
         |e: std::io::Error| failed(format!("starting {}: {e}", command.program.display()));
     let mut child = program.spawn().map_err(starting)?;
-    // Neither can fail on a kernel that runs the agent (5.3 and later) with a runtime that
-    // has I/O: the verb would then read an empty request once `child` is dropped, and end.
+    // It cannot fail on a kernel that runs the agent (5.3 and later): the verb would then
+    // read an empty request once `child` is dropped, and end.
     let pidfd = rustix::process::pidfd_open(Pid::from_child(&child), PidfdFlags::empty())
-        .map_err(std::io::Error::from)
-        .and_then(AsyncFd::new)
+        .map(Arc::new)
         .map_err(failed)?;
     let stdin = child
         .stdin
@@ -417,6 +417,7 @@ async fn start(
         .map(ChildStderr::from_std)
         .transpose()
         .map_err(failed)?;
+    let waited = Arc::clone(&pidfd);
     let mut started = Started { child, pidfd };
     let write = async move {
         // Dropped after the write, which closes it. A verb that ends without reading its
@@ -425,14 +426,17 @@ async fn start(
             let _ = stdin.write_all(request).await;
         }
     };
-    let ended = async { started.pidfd.readable().await.map(|_ready| ()) };
+    let ended = tokio::task::spawn_blocking(move || {
+        let exited = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        rustix::process::waitid(WaitId::PidFd(waited.as_fd()), exited).map(drop)
+    });
     let (ended, (), out, err) = tokio::join!(
         ended,
         write,
         bounded(stdout, OUTPUT_LIMIT),
         bounded(stderr, REASON_LIMIT)
     );
-    ended.map_err(failed)?;
+    ended.map_err(failed)?.map_err(failed)?;
     // The verb has ended: the wait reaps it without blocking.
     let status = started.child.wait().map_err(failed)?;
     Ok(Ran { status, out, err })
