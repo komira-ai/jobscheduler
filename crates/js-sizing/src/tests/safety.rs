@@ -47,17 +47,19 @@ fn a_short_kill_still_sets_the_floor() {
     assert_eq!(floor(&s, &k), 16 * GIB);
 }
 
-/// Rule 3.4.3: a node-pressure kill never touches the floor or the samples.
+/// Rule 3.4.3: a node-pressure kill never touches the floor: it is a held sample of what it
+/// held (memory-over-time build step 1b), not a kill at a limit of its own.
 #[test]
-fn a_node_pressure_kill_is_ignored() {
+fn a_node_pressure_kill_sets_no_floor() {
     let mut s = Summaries::default();
     let k = linux(1);
     let mut run = heavy_kill();
     run.outcome = Outcome::NodePressureKill;
     let seen = s.observe(&k, &run, DAY, &Bounds::default());
-    assert_eq!(seen.memory, Err(Discard::NotASample));
-    assert_eq!(s.get(&k).unwrap().samples(), 0);
+    assert_eq!(seen.memory, Ok(()));
+    assert_eq!(s.get(&k).unwrap().samples(), 1);
     assert_eq!(floor(&s, &k), 0);
+    assert!(!s.get(&k).unwrap().raise_only(DAY), "no kill event");
 }
 
 /// S1: kills are counted as events. A burst of concurrent operations of one key, all

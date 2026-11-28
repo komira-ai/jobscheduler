@@ -7,6 +7,8 @@
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and is in
 //! bytes. All arithmetic is integer, so every architecture agrees.
 
+use std::collections::VecDeque;
+
 use crate::MIB;
 use crate::curve::{CURVE_SLOTS, TAIL_SLOT, age_slot};
 use crate::profile::{CHECK_RUNS, MIN_SLOT_RUNS, Profile};
@@ -85,5 +87,39 @@ impl MemoryCurve {
         } else {
             self.booking(slot)
         }
+    }
+}
+
+/// Check 3's window of a class's memory (`docs/design/memory-over-time.md`, section 4): whether
+/// each of its last [`CHECK_RUNS`] scored runs held more memory than its class charged it before
+/// it. A class whose window holds a miss books its memory flat. The caller judges each run: one
+/// its class booked flat that ran to its end passes, and one its host's memory ended misses when
+/// it held more than its charge up to the end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldOut {
+    missed: VecDeque<bool>,
+}
+
+impl HeldOut {
+    /// Records one scored run, `missed` when it held more than its charge; the window keeps the
+    /// last [`CHECK_RUNS`].
+    pub fn push(&mut self, missed: bool) {
+        self.missed.push_back(missed);
+        if self.missed.len() > CHECK_RUNS {
+            self.missed.pop_front();
+        }
+    }
+
+    /// Runs in the window that held more than their charge.
+    #[must_use]
+    pub fn misses(&self) -> usize {
+        self.missed.iter().filter(|&&missed| missed).count()
+    }
+
+    /// Whether the check holds: no run in the window held more than its charge. A memory overrun
+    /// is a kill risk, so no miss is allowed.
+    #[must_use]
+    pub fn pass(&self) -> bool {
+        self.misses() == 0
     }
 }

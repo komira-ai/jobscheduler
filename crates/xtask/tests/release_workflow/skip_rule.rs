@@ -483,6 +483,68 @@ fn a_normal_release_runs_the_gate_and_tells_the_farm() {
     );
 }
 
+/// Asserts that a push whose tree the merge queue's run of `ci` passed (`queue-run` answered
+/// `reused=true`) still runs `unit-tests`, whose shards skip only their test steps, and so `turn`,
+/// `publish`, the gate, the control-plane deploy, `desired`, `deployed` and `release-green`: no
+/// job below `unit-tests` is skipped for the reuse.
+#[test]
+fn a_reused_tree_still_releases_and_tells_the_farm() {
+    let text = workflow();
+    let mut outputs = NORMAL.to_vec();
+    outputs.push(("queue-run", "reused", "true"));
+    let reused = Scenario {
+        fails: &[],
+        outputs: &outputs,
+        vars: &VARS,
+    };
+    let told = [
+        "queue-run",
+        "unit-tests",
+        "turn",
+        "publish",
+        "check-apt",
+        "deployed",
+        "release-green",
+    ]
+    .into_iter()
+    .chain(FARM)
+    .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes(&text, reused, &told),
+        each(&told, Outcome::Success)
+    );
+    assert_eq!(
+        outcomes(&text, reused, &["release-red"]),
+        each(&["release-red"], Outcome::Skipped)
+    );
+}
+
+/// Asserts that a `queue-run` that fails holds the release back as a failed shard does: no unit
+/// test runs, nothing is published and the farm is told nothing, and `release-red` reports it.
+#[test]
+fn a_failed_queue_run_holds_the_release_and_reports_red() {
+    let text = workflow();
+    let held = ["unit-tests", "turn", "publish"]
+        .into_iter()
+        .chain(FARM)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes(&text, normal(&["queue-run"]), &held),
+        each(&held, Outcome::Skipped)
+    );
+    assert_eq!(
+        outcomes(
+            &text,
+            normal(&["queue-run"]),
+            &["release-red", "release-green"]
+        ),
+        [
+            ("release-red".to_owned(), Outcome::Success),
+            ("release-green".to_owned(), Outcome::Skipped)
+        ]
+    );
+}
+
 /// Asserts that an apt conflict that the second slot (or the third) resolves still runs the
 /// gate, the control-plane deploy and `desired`, through the slot that wrote; and that a stable
 /// conflict that its second slot resolves still runs `desired`.

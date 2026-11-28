@@ -26,6 +26,28 @@ pub(super) fn attempt_trail() -> impl Strategy<Value = crate::AttemptTrail> {
         O::StartFailed,
         O::Cancelled,
     ]);
+    // What an attempt used: each part given or not; one with none of them is no usage.
+    let usage = (
+        proptest::option::of(any::<u64>()),
+        proptest::option::of(any::<u64>()),
+        proptest::option::of((
+            0u32..16,
+            vec(any::<u32>(), 0..=128),
+            any::<u64>(),
+            any::<bool>(),
+        )),
+    )
+        .prop_map(|(peak_memory_bytes, peak_swap_bytes, series)| {
+            let memory_series = series.and_then(|(g, points, run_usec, partial)| {
+                js_types::MemorySeries::new(1 << g, points, run_usec, partial)
+            });
+            let usage = crate::AttemptUsage {
+                peak_memory_bytes,
+                peak_swap_bytes,
+                memory_series,
+            };
+            (usage != crate::AttemptUsage::default()).then_some(usage)
+        });
     let attempt = (
         1..=u32::MAX,
         host_id(),
@@ -33,24 +55,28 @@ pub(super) fn attempt_trail() -> impl Strategy<Value = crate::AttemptTrail> {
         outcome,
         proptest::option::of(any::<i32>()),
         any::<bool>(),
+        usage,
     )
-        .prop_map(|(number, host, at, outcome, exit_code, retried)| Attempt {
-            number,
-            host,
-            queued_at: at,
-            placed_at: at,
-            started_at: Some(at),
-            ended_at: at,
-            retried,
-            carried: Carried::default(),
-            end: AttemptRecord {
-                outcome,
-                exit_code,
-                reason: Some(ResultReason::Exit),
-                start_failure: None,
-                start_failure_detail: None,
+        .prop_map(
+            |(number, host, at, outcome, exit_code, retried, usage)| Attempt {
+                number,
+                host,
+                queued_at: at,
+                placed_at: at,
+                started_at: Some(at),
+                ended_at: at,
+                retried,
+                carried: Carried::default(),
+                end: AttemptRecord {
+                    outcome,
+                    exit_code,
+                    reason: Some(ResultReason::Exit),
+                    start_failure: None,
+                    start_failure_detail: None,
+                    usage,
+                },
             },
-        });
+        );
     (
         1..=u32::MAX,
         vec(attempt, 0..3),
