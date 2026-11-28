@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use js_sched::{HostRefusal, LoadConfig, RefusalKind, Refusals};
 use js_types::sched::{Resources, WorkerId};
 
+use profile_rig::holding_busy_at;
 use profile_rig::load_rig::{GIB, Rig, w, warm};
 
 /// The workers `names` names, as the hook takes them.
@@ -70,6 +71,28 @@ fn a_judged_worker_takes_what_its_predicted_memory_would_refuse() {
     let started = r.tick();
     assert_eq!(started.len(), 1);
     assert_eq!(started[0].worker, w("a"));
+    assert_eq!(r.s.take_refusals(), Refusals::default());
+}
+
+/// Behaviour: over the horizon (the worker holds a lease charged by its curve), a lease
+/// predicted at the worker's whole 64 GiB is refused at minute 0 for predicted memory (64 GiB
+/// new, limit 64 GiB) while CPU fits at every minute; once the hook names the worker it is
+/// placed and no refusal is kept.
+///
+/// Catches: a hook read on the flat path only, so that the horizon's memory test still
+/// refuses.
+#[test]
+fn the_horizon_memory_test_is_skipped_on_a_judged_worker() {
+    let (mut r, _curves) = holding_busy_at(5, 14);
+    let op = r.keyed("big", 1_000, 8 * GIB, warm(1_000, 64 * GIB));
+    assert!(r.tick().is_empty());
+    let refused = only(r.s.take_refusals()).refusal;
+    assert_eq!(
+        (refused.kind, refused.new, refused.limit),
+        (RefusalKind::PredictedMemory, 64 * GIB, 64 * GIB)
+    );
+    r.s.set_memory_judged(op, named(&["a"]));
+    assert_eq!(r.tick().len(), 1);
     assert_eq!(r.s.take_refusals(), Refusals::default());
 }
 
