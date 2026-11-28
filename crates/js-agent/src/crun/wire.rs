@@ -13,7 +13,6 @@ use js_contain::delegate::{self, PROC_SELF_CGROUP};
 use js_contain::job_fs::MountCalls;
 use js_contain::oci::RESOLV_CONF;
 use js_contain::subids::IdFiles;
-use js_oci::{Client, Policy};
 
 use super::adopt::report_lines;
 use super::dirs::cgroup_dir;
@@ -25,7 +24,7 @@ use super::{
 use crate::cli_runtime::{CGROUP_ROOT, CrunPlan, Mapping};
 use crate::crun_host::CrunHost;
 use crate::egress::{Config, Egress};
-use crate::image::RegistryImages;
+use crate::image::JobFetch;
 
 /// The directories `crun`, run as the job user, finds `newuidmap` and `newgidmap` in.
 pub const ID_TOOL_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -215,9 +214,6 @@ pub enum WireError {
     /// The agent's cgroups could not be set up.
     #[error("the cgroups: {0}")]
     Cgroups(#[from] CgroupError),
-    /// The image source could not be made.
-    #[error("the image source: {0}")]
-    Images(#[from] js_oci::Error),
     /// The runtime could not open.
     #[error(transparent)]
     Open(#[from] CrunError),
@@ -239,9 +235,6 @@ pub fn open(
     // takes, not from its name below the mount.
     let actions_dir = cgroup_dir(&cgroups.mount, &cgroups.actions);
     plan.delegated(&actions_dir.to_string_lossy());
-    let policy = Policy::new(plan.image_allow.clone());
-    let images = RegistryImages::new(Client::new(policy), std::env::consts::ARCH)?
-        .keeping_configs(config_dir(&plan.store));
     // The egress was started once, when the agent started (`start_egress`): every
     // runtime opened from the plan (the rescue's too) shares it.
     let none = Config::none();
@@ -254,6 +247,14 @@ pub fn open(
     // A lease's `/work` and home are made beside the run's directory in the scratch root, so
     // the run's disk quota bounds them with `/scratch`.
     oci.leases_in = Some(plan.scratch_root.clone());
+    // The registry fetch runs as the job user, dropped as `crun` is (the module
+    // `image::fetch`); the root process parses nothing a registry sent.
+    let daemon = (
+        rustix::process::geteuid().as_raw(),
+        rustix::process::getegid().as_raw(),
+    );
+    let images = JobFetch::for_daemon(plan.image_allow.clone(), &oci, daemon)
+        .keeping_configs(config_dir(&plan.store));
     let settings = CrunSettings {
         oci,
         scratch: plan.store.clone(),

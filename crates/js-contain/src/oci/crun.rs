@@ -83,7 +83,9 @@ impl JobDrop {
 
     /// Makes `command` start as the job user: `setgroups([])`, then the gid, then the uid
     /// (the order in which each call is still allowed), all three real, effective and saved.
-    pub(crate) fn apply(&self, command: &mut std::process::Command) {
+    /// The backend applies it to every `crun` and the keeper; a caller applies it to a
+    /// program of its own that must run as the job user (the agent's image fetch).
+    pub fn apply(&self, command: &mut std::process::Command) {
         use std::os::unix::process::CommandExt as _;
         command
             .env_clear()

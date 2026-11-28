@@ -8,6 +8,9 @@
 //!   ([`crate::mac_supervisor`]). The native runtime starts it for every native job and for
 //!   its self-test ([`crate::native`]).
 //! - `image-pull` (Linux): pulls an image into the image store ([`crate::image::pull`]).
+//! - `__image-fetch` (Linux): the registry fetch of one image, which the image store of the
+//!   crun runtime and of `image-pull` starts as the job user ([`crate::image::fetch`]). It
+//!   reads its request on standard input.
 //! - `__account-cycle`: a development verb that runs the life cycle of one account of the
 //!   Mac account pool once, to prove it on a Mac ([`crate::mac_accounts::cycle`]). It runs no
 //!   job, and is removed once the native runtime proves an account's life cycle itself.
@@ -31,6 +34,12 @@ pub(crate) fn dispatch(
     if verb == crate::image::pull::VERB {
         let host = crate::image::pull::Host::system();
         return Some(crate::image::pull::run(args, out, err, &host));
+    }
+    #[cfg(target_os = "linux")]
+    if verb == crate::image::fetch::VERB {
+        let client = |allow| js_oci::Client::new(js_oci::Policy::new(allow));
+        let mut input = std::io::stdin().lock();
+        return Some(crate::image::fetch::run(&mut input, out, err, &client));
     }
     if verb == crate::mac_accounts::cycle::VERB {
         return Some(crate::mac_accounts::cycle::run(args, out, err));

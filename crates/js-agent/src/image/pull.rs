@@ -7,11 +7,13 @@
 //!
 //! The verb does what the runtime does for a job's first use of an image, without a job:
 //! js-contain's image store fetches the layers with js-oci (the allow-list and the digest
-//! of the manifest and of every layer are js-oci's), unpacks them in a helper container
-//! that runs as the job user, and renames the finished directory to
-//! `<scratch-root>/oci-images/<hex>/rootfs`. No container tool other than `crun` takes
-//! part. It runs as root, because the helpers give files to the job user's subordinate
-//! ids; every check that needs no privilege is made first.
+//! of the manifest and of every layer are js-oci's) in a process of this program that runs
+//! as the job user ([`super::fetch`]), unpacks them in a helper container that runs as the
+//! job user, and renames the finished directory to `<scratch-root>/oci-images/<hex>/rootfs`.
+//! No container tool other than `crun` takes part. It runs as root, because the store gives
+//! the stage to the job user's subordinate ids and the helpers run as the job user; every
+//! check that needs no privilege is made first, and the root process itself asks no
+//! registry anything.
 //!
 //! One line on standard output says what happened:
 //!
@@ -42,12 +44,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
-use js_contain::oci::image::{PinnedImage, published_root};
+use js_contain::oci::image::{ImageSource, PinnedImage, published_root};
 use js_contain::oci::lock;
 use js_contain::oci::{Oci, OciConfig, OciError};
 use js_oci::{Allow, Client, Location, Policy};
 
-use super::RegistryImages;
+use super::JobFetch;
 use crate::exit;
 use crate::lifecycle::{DirLayout, ScratchRoot};
 
@@ -79,14 +81,27 @@ pub fn oci_config(user: (u32, u32), crun: Option<PathBuf>) -> OciConfig {
 pub struct Host<'a> {
     /// The effective user id of the process.
     pub euid: u32,
-    /// The registry client for an allow-list.
+    /// The registry client for an allow-list: what says whether the allow-list admits the
+    /// image. It asks no registry anything.
     pub client: &'a dyn Fn(Vec<Allow>) -> Client,
+    /// The image source of the store, for an allow-list and the runtime's configuration:
+    /// the fetch as the job user ([`JobFetch`]) on this machine.
+    pub source: &'a dyn Fn(Vec<Allow>, &OciConfig) -> Arc<dyn ImageSource>,
     /// Adjusts the runtime's configuration, when the machine needs it to (a test does).
     pub configure: Option<&'a dyn Fn(&mut OciConfig)>,
 }
 
 fn system_client(allow: Vec<Allow>) -> Client {
     Client::new(Policy::new(allow))
+}
+
+/// The fetch as the job user of the runtime `config`, for this process's ids.
+fn system_source(allow: Vec<Allow>, config: &OciConfig) -> Arc<dyn ImageSource> {
+    let daemon = (
+        rustix::process::geteuid().as_raw(),
+        rustix::process::getegid().as_raw(),
+    );
+    Arc::new(JobFetch::for_daemon(allow, config, daemon))
 }
 
 impl Host<'static> {
@@ -96,6 +111,7 @@ impl Host<'static> {
         Self {
             euid: rustix::process::geteuid().as_raw(),
             client: &system_client,
+            source: &system_source,
             configure: None,
         }
     }
@@ -195,7 +211,7 @@ fn pull(args: &[OsString], host: &Host<'_>) -> Result<String, Failure> {
         .iter()
         .map(|entry| Allow::parse(entry).map_err(|e| Failure::Usage(format!("--image-allow: {e}"))))
         .collect::<Result<Vec<_>, _>>()?;
-    let client = (host.client)(allow);
+    let client = (host.client)(allow.clone());
     admitted(&client, &image, location)?;
     if host.euid != 0 {
         return Err(Failure::Usage(
@@ -220,14 +236,12 @@ fn pull(args: &[OsString], host: &Host<'_>) -> Result<String, Failure> {
     host.configure
         .iter()
         .for_each(|configure| configure(&mut config));
-    let source = RegistryImages::new(client, std::env::consts::ARCH).map_err(failed)?;
-    let oci = Oci::new(&config, Arc::new(source), root.path(), &args.cgroup_parent).map_err(
-        |e| match e {
-            // A live agent (or a pull that does not take the pull lock) owns the root.
-            OciError::Locked { .. } => Failure::Usage(e.to_string()),
-            other => failed(other),
-        },
-    )?;
+    let source = (host.source)(allow, &config);
+    let oci = Oci::new(&config, source, root.path(), &args.cgroup_parent).map_err(|e| match e {
+        // A live agent (or a pull that does not take the pull lock) owns the root.
+        OciError::Locked { .. } => Failure::Usage(e.to_string()),
+        other => failed(other),
+    })?;
     // Another pull of this image may have finished while this one set up.
     if published.is_dir() {
         return Ok(done("already-published"));
