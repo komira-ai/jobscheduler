@@ -856,6 +856,10 @@ mod events_tests;
 mod retry_tests;
 
 #[cfg(test)]
+#[path = "metrics/swap_tests.rs"]
+mod swap_tests;
+
+#[cfg(test)]
 #[path = "metrics/telemetry_tests.rs"]
 mod telemetry_tests;
 
