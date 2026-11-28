@@ -78,9 +78,10 @@
 //! ([`js_jobs::JobStore::list_live_jobs`]): its windows are of the active-job index and of the
 //! job rows this build cannot read, and it reads only the rows those entries point at, so its
 //! cost grows with the jobs that have not ended, not with the ended jobs the table keeps until
-//! they are swept. Its filters, order, page sizes, bound and tokens are the table's, so a page
-//! it fills, or the last, holds the jobs the scan's would, and a token of either read resumes
-//! the other. A job that ends between two pages leaves the index and is on no later page. A
+//! they are swept. Its filters, order, page sizes and tokens are the table's, so a page it
+//! fills, or the last, holds the jobs the scan's would, and a token of either read resumes the
+//! other. Its bound counts index entries, not rows of the table, so it cuts a page later than
+//! the scan would, and a page the scan cut short at the bound may come back fuller. A job that ends between two pages leaves the index and is on no later page. A
 //! listing that names no state, an ended state, or a state this server does not know reads
 //! the table.
 //!
