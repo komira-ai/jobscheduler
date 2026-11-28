@@ -37,6 +37,9 @@ pub(super) struct Walker {
     /// Its class's name, for the curve mode's lines, under `--placement-curves shadow` and
     /// `on`; `None` under `off`.
     pub(super) class: Option<String>,
+    /// What the job's CPU is predicted from ([`super::Engine::shaped`]), for the prediction its
+    /// placement keeps; meaningful under `--placement-curves shadow` and `on` only.
+    pub(super) cpu_basis: js_types::CpuBasis,
 }
 
 /// The queued `job` as a pass offers it to the engine at `now`; `None` for a job that books the
@@ -73,5 +76,6 @@ pub(super) fn walker(job: &JobRecord, now: FarmTime) -> Option<Walker> {
         charge,
         curve: None,
         class: None,
+        cpu_basis: js_types::CpuBasis::NoProfile,
     })
 }

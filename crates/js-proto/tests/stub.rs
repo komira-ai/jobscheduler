@@ -540,6 +540,9 @@ mod answers {
                 cpu_series: None,
                 attempt: Some(2),
                 memory_series: None,
+                prediction: None,
+                started_at_ms: None,
+                class_name: None,
             }],
             next_page_token: "usage-page-3".to_owned(),
         }

@@ -13,12 +13,15 @@
 //! placement's own wall limit ([`alloc_whole_tag::WALL_LIMIT_SECS`], a `u64`), each written when
 //! set. An allocation row also gains which history sized the job
 //! ([`alloc_whole_tag::SIZED_FROM`], one byte per [`SizedFrom`]), written when set; a byte this
-//! build does not know reads as none, so a later build's value never fails an older reader.
+//! build does not know reads as none, so a later build's value never fails an older reader. It
+//! gains what placement predicted of the job and its host ([`alloc_whole_tag::PREDICTION`], the
+//! bytes of [`Prediction::encode`]), written when set; bytes [`Prediction::decode`] cannot read
+//! are none and the row still reads.
 
 use std::collections::BTreeMap;
 
 use js_state::StoreTime;
-use js_types::HostId;
+use js_types::{HostId, Prediction};
 
 use super::mark_fields::{exclusions_of, exclusions_value};
 use super::{DecodeError, Fields, Writer, host_of, texts, time, time_of, u64_of};
@@ -47,6 +50,8 @@ pub(crate) mod alloc_whole_tag {
     pub const WALL_LIMIT_SECS: u16 = 15;
     /// Which history sized the job (u8: 1 class, 2 fallback, 3 cold, 4 over-cap).
     pub const SIZED_FROM: u16 = 16;
+    /// What placement predicted of the job and its host (the bytes of `Prediction::encode`).
+    pub const PREDICTION: u16 = 17;
 }
 
 /// A `u32`.
@@ -134,6 +139,10 @@ pub(super) fn put_allocation(row: &mut Writer, allocation: &AllocationRecord) {
         t::SIZED_FROM,
         allocation.sized_from.map(|from| vec![sized_code(from)]),
     );
+    row.put_opt(
+        t::PREDICTION,
+        allocation.prediction.as_ref().map(Prediction::encode),
+    );
 }
 
 /// The byte of `from`.
@@ -158,18 +167,30 @@ fn sized_of(_tag: u16, value: Vec<u8>) -> Result<Option<SizedFrom>, DecodeError>
     })
 }
 
-/// What [`take_alloc`] reads of an allocation row: its prepare deadline, its wall limit and
-/// the history that sized it.
-pub(super) type WholeOfAllocation = (Option<StoreTime>, Option<u64>, Option<SizedFrom>);
+/// The prediction a value holds; bytes [`Prediction::decode`] cannot read are none, never an
+/// error.
+fn prediction_of(_tag: u16, value: Vec<u8>) -> Result<Option<Prediction>, DecodeError> {
+    Ok(Prediction::decode(&value))
+}
 
-/// The prepare deadline, the wall limit and the sizing history of an allocation row: none when
-/// it has none of them.
+/// What [`take_alloc`] reads of an allocation row: its prepare deadline, its wall limit, the
+/// history that sized it and what placement predicted.
+pub(super) type WholeOfAllocation = (
+    Option<StoreTime>,
+    Option<u64>,
+    Option<SizedFrom>,
+    Option<Prediction>,
+);
+
+/// The prepare deadline, the wall limit, the sizing history and the prediction of an allocation
+/// row: none when it has none of them.
 pub(super) fn take_alloc(fields: &mut Fields) -> Result<WholeOfAllocation, DecodeError> {
     use alloc_whole_tag as t;
     Ok((
         fields.opt(t::PREPARE_DEADLINE, time_of)?,
         fields.opt(t::WALL_LIMIT_SECS, u64_of)?,
         fields.opt(t::SIZED_FROM, sized_of)?.flatten(),
+        fields.opt(t::PREDICTION, prediction_of)?.flatten(),
     ))
 }
 
@@ -184,3 +205,7 @@ mod held_tests;
 #[cfg(test)]
 #[path = "sizing_fields_tests.rs"]
 mod sizing_tests;
+
+#[cfg(test)]
+#[path = "prediction_fields_tests.rs"]
+mod prediction_tests;

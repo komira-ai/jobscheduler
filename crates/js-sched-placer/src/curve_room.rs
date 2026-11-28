@@ -19,11 +19,12 @@
 //! that a host the settings do not name would take the jobs the curve hosts are named to pack.
 //! Under [`Curves::Shadow`] the engine keeps the same live jobs and tables, and judges each flat
 //! placement round by them only to log the jobs the curve rule would place
-//! differently ([`shadow`]); nothing it places, books, commits or refuses reads them.
+//! differently ([`shadow`]); nothing it places, books or refuses reads them, and a placement's
+//! commit keeps the projection of its host as a record of what the placer saw ([`predict`]).
 //!
 //! A job allocated and not yet started is age 0. The engine learns each live job's class and
 //! start from the job table once a pass ([`SchedPlacer::read_live_curves`]); a job whose record
-//! cannot be read is charged its flat number. A curve exists only here: the booking a job is
+//! cannot be read is charged its flat number. A curve is booked only here: the booking a job is
 //! stored and committed with, and its agent's `cpu.weight`, are its flat number in every mode.
 //!
 //! A job of a curve class that no curve host fits for [`crate::curves::CurveSettings::max_wait`] is tested
@@ -38,8 +39,8 @@ use js_jobs::{
 };
 use js_sched::{LoadView, Refusal, RefusalKind};
 use js_sizing::{CURVE_SLOTS, Curve, Key};
-use js_types::HostId;
 use js_types::sched::{FarmTime, WorkerId};
+use js_types::{CpuBasis, HostId};
 use tracing::{info, warn};
 
 use super::jobs::JobHosts;
@@ -100,6 +101,9 @@ pub(super) struct CurveBook {
     /// placement placed them nowhere: logged once while they wait, until placed or gone from the
     /// queue ([`shadow`]).
     shadowed: BTreeSet<JobId>,
+    /// What each job placed in the walk under way was predicted, kept until the walk hands the
+    /// placements to their commits ([`predict`]).
+    predictions: BTreeMap<JobId, js_types::Prediction>,
 }
 
 /// A curve host's booked CPU at each slot.
@@ -378,6 +382,7 @@ impl Engine {
         self.book.waits.retain(|job, _| ids.contains(job));
         self.book.expired.retain(|job| ids.contains(job));
         self.book.shadowed.retain(|job| ids.contains(job));
+        self.book.predictions.clear();
         let curved = hosts.into_iter().filter(|host| self.judges_by_curve(host));
         let tables = curved.map(|host| (host.clone(), self.table_of(host, now)));
         self.book.tables = tables.collect();
@@ -424,15 +429,26 @@ impl Engine {
     /// passes its four checks and the job's wait bound has not run out; and with its class's name
     /// unless the mode is off.
     pub(super) fn shaped(&self, walker: Walker, job: &JobRecord, now: FarmTime) -> Walker {
-        let own = leaves_cpu(job) & !self.book.expired.contains(&walker.job);
+        let leaves = leaves_cpu(job);
         let flat = walker.request.resources.cpu_millis;
         let key = JobSizes::key_of(job);
-        let curve = own.then(|| self.sizes.curve_of(&key, flat, now)).flatten();
-        let curve = curve.map(|curve| Shaped { curve });
+        let booked = leaves
+            .then(|| self.sizes.curve_of(&key, flat, now))
+            .flatten();
+        // The basis keeps the class's curve when the wait bound has run out: the job is judged
+        // flat, and its prediction says why.
+        let cpu_basis = match (self.curves, leaves) {
+            (Curves::Off, _) => CpuBasis::NoProfile,
+            (_, false) => CpuBasis::Named,
+            (_, true) => self.sizes.cpu_basis(&key, booked.as_ref()),
+        };
+        let expired = self.book.expired.contains(&walker.job);
+        let curve = booked.filter(|_| !expired).map(|curve| Shaped { curve });
         let class = (self.curves != Curves::Off).then(|| class_name(job));
         Walker {
             curve,
             class,
+            cpu_basis,
             ..walker
         }
     }
@@ -570,10 +586,12 @@ impl Engine {
         }
     }
 
-    /// Adds `walker`, placed on `host`, to its table, charged at age 0 (under [`Curves::Shadow`]
-    /// too, where the table follows the flat placements), and forgets its wait and whether the
-    /// shadow logged it while it waited.
-    pub(super) fn placed_by_curve(&mut self, walker: &Walker, host: &HostId) {
+    /// Keeps the prediction of `walker`'s placement on `host` at `now` ([`predict`]), then adds
+    /// `walker` to the host's table, charged at age 0 (under [`Curves::Shadow`] too, where the
+    /// table follows the flat placements), and forgets its wait and whether the shadow logged it
+    /// while it waited.
+    pub(super) fn placed_by_curve(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
+        self.predict(walker, host, now);
         self.book.waits.remove(&walker.job);
         self.book.expired.remove(&walker.job);
         self.book.shadowed.remove(&walker.job);
@@ -653,6 +671,13 @@ impl SchedPlacer {
 
 #[path = "curve_shadow.rs"]
 pub(super) mod shadow;
+
+#[path = "predict.rs"]
+mod predict;
+
+#[cfg(test)]
+#[path = "predict_tests.rs"]
+mod predict_tests;
 
 #[cfg(test)]
 #[path = "curve_room_tests.rs"]

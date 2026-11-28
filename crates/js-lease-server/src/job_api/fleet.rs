@@ -92,6 +92,8 @@ use crate::util::blocking;
 #[path = "fleet_tests.rs"]
 mod tests;
 
+#[path = "fleet_prediction.rs"]
+mod prediction;
 #[path = "fleet_usage.rs"]
 mod usage;
 
@@ -808,6 +810,9 @@ fn record(row: EndedRow) -> wire::UsageRecord {
             run_usec: series.run_usec,
             partial: series.partial,
         }),
+        prediction: row.prediction.as_ref().map(prediction::wire_of),
+        started_at_ms: row.started_ms,
+        class_name: row.class,
     }
 }
 

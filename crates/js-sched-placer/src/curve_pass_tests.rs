@@ -513,3 +513,43 @@ fn a_live_job_that_cannot_be_read_is_charged_its_flat_number() {
             .all(|held| held.key.is_none() & held.started_ms.is_none())
     );
 }
+
+/// Asserts that a pass commits the prediction with the allocation: under `on`, a job of a class
+/// that passes its checks placed on a curve host that holds a live job is stored with a
+/// prediction made at the pass's time, in mode `on`, with the class's curve as its CPU basis,
+/// booked by curve, and the host's CPU table; under `off` the stored allocation has none.
+/// Catches a prediction dropped between the walk and the commit, and one made under `off`.
+#[test]
+fn a_pass_commits_the_prediction_with_the_allocation() {
+    for curves in [Curves::Off, Curves::On] {
+        let tables = Tables::new();
+        let (placer, _) = placer_in(curves, naming(&["a"], 30_000));
+        teach(
+            placer.engine().sizes(),
+            &tables,
+            ("steady", 24),
+            &busy_until(100, 64, 140),
+        );
+        tables.set_ms(NOW_MS - 110_000);
+        running(&tables, ("old", "steady"), (3_000, true));
+        tables.set_ms(NOW_MS);
+        queued_of(&tables, "next", "steady");
+        let done = pass(&placer, &tables, offering(96_800), &Counting::default());
+        assert_eq!(done, vec![JobId::parse("next").unwrap()]);
+        let row = tables
+            .jobs
+            .get_allocation(&JobId::parse("next").unwrap())
+            .unwrap()
+            .unwrap();
+        let Some(prediction) = row.prediction else {
+            assert_eq!(curves, Curves::Off);
+            continue;
+        };
+        assert_eq!(curves, Curves::On);
+        assert_eq!(prediction.at_ms, NOW_MS);
+        assert_eq!(prediction.mode, js_types::CurveMode::On);
+        assert!(matches!(prediction.cpu.basis, js_types::CpuBasis::Curve(_)));
+        assert!(prediction.cpu.booked_by_curve);
+        assert!(prediction.host_cpu.is_some());
+    }
+}

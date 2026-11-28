@@ -564,19 +564,19 @@ pub struct AllocationRecord {
     pub freed_at: Option<StoreTime>,
     /// Why it was freed.
     pub end_reason: Option<EndReason>,
-    /// For a placement that books the whole host: when the agent must have reported the host
-    /// ready (design section 5.4), as [`crate::Placement::prepare_timeout`] after the placement
-    /// and, after a hello, as [`crate::JobStore::restart_prepare`] sets it. `None`: no deadline
-    /// (a share of a host, and a row written before this field).
+    /// For a whole-host placement: when the agent must have reported the host ready (design
+    /// section 5.4), as [`crate::Placement::prepare_timeout`] after the placement and, after a
+    /// hello, as [`crate::JobStore::restart_prepare`] sets it. `None`: no deadline.
     pub prepare_deadline: Option<StoreTime>,
-    /// The placement's wall limit in seconds when it is shorter than the job's own
-    /// ([`JobSpec::wall_limit_secs`]), as [`crate::Placement::wall_limit_secs`] gives it. `None`:
-    /// the job's own.
+    /// The placement's wall limit in seconds when shorter than the job's own, as
+    /// [`crate::Placement::wall_limit_secs`] gives it. `None`: the job's own.
     pub wall_limit_secs: Option<u64>,
-    /// Which history sized the job's booking, as [`crate::Placement::sized_from`] gives it, when
-    /// the history sized it. `None`: the job named both its CPU and its memory, or the row was
-    /// written before the field.
+    /// Which history sized the job's booking ([`crate::Placement::sized_from`]). `None`: the job
+    /// named both its CPU and its memory, or the row predates the field.
     pub sized_from: Option<SizedFrom>,
+    /// What placement predicted of the job and its host ([`crate::Placement::prediction`]).
+    /// `None`: the placer predicted nothing, or the row predates the field.
+    pub prediction: Option<js_types::Prediction>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }

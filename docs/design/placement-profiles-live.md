@@ -4,7 +4,8 @@ Status: built behind `--placement-curves on`, off by default: the four checks, t
 on the curve hosts, the pack limit's fullest slot, the wait bound, `server.curve_hosts` and
 `server.curve_max_wait_seconds` with their flags `--curve-hosts` and `--curve-max-wait-seconds`, the metrics of section 5,
 the `shadow` table's three columns, a curve arm of the replay that learns from the series the trace carries, the replay
-on held-out days (`js-cpu-replay run --learn-days`), and under `shadow` and `on` the memory shadow of section 2
+on held-out days (`js-cpu-replay run --learn-days`), under `shadow` and `on` the record of what each placement predicted and its
+report (`js-cpu-replay predicted`, section 5, "Predicted against used"), and under `shadow` and `on` the memory shadow of section 2
 ("Memory over time, in shadow"). The decide-in-shadow line of section 4 for CPU is built under
 `--placement-curves shadow` (`crates/js-sched-placer/src/curve_shadow.rs`). Not yet run: the replay on the farm's
 recorded days.
@@ -514,6 +515,55 @@ The live mode books today's memory figure, so its fallback is today's:
   - the hosts' CPU pressure series, which the curves aim to cut (`crates/js-lease-server/src/hosts.rs`).
 - **The success measure** is total time (wait plus run) per build, against the flat step over matching working
   days, read from the job records.
+
+### Predicted against used: the record of each placement and its report
+The owner asked that what the algorithm said would happen be stored beside what then happened, so that its misses can be
+found afterwards, and fixed where they are, rather than tuned around.
+
+**What the server stored before this record (READ).**
+- Per job attempt, at its end: the flat booking (`AllocationRecord.booked`), which history sized its memory
+  (`sized_from`: class, fallback, cold or over-cap), the job's per-second CPU and memory series as its agent recorded them
+  (`JobResult.cpu_series`, `memory_series`), and its peak and CPU time. The ended booking (`usage/ended/` rows, kept 90 days
+  by `--history-retention-days`) copies the booking, the series, the class name and the attempt, and `GetUsage` serves
+  them.
+- Per host: one minute of busy CPU and the largest working set (`usage/node/`, 14 days); the per-second host lists of
+  the heartbeat are kept in memory only, the newest beat's.
+- Per class: nothing. The learned profiles are in memory and taught again from the ended jobs at each start.
+
+**What was missing.** Nothing kept what placement predicted. A job's curve, whether it was booked by it, why a class booked
+flat (no profile, which of the four checks failed, the wait bound), the class's memory curve, and the host's projected CPU
+and memory as the placer saw them were computed in each pass and dropped. The check line `a run was checked against its
+class's profile` logs a level and a peak per run, not the slots, and nothing of the host. So a host that thrashed could not
+be laid against what its placements expected.
+
+**The record.** Under `shadow` and `on`, each placement the walk makes keeps a `Prediction`
+(`crates/js-types/src/prediction.rs`) in its commit, on the allocation row (`AllocationRecord.prediction`, tag 17), so it
+costs no row and no write of its own:
+- the walk's time and the mode;
+- the job's CPU: its flat number, and its curve (65 slots, 2 s each then one from 128 s on) when its class passes the four
+  checks, else why it is flat (`named`, `no profile`, `gated` with the checks that failed), whether its host judged it by
+  its curve, and whether its wait bound ran out;
+- the job's memory: its flat booking, and its class's memory curve when it has one, else why not (`named`, `no profile`,
+  `unscored`);
+- the host's CPU table as the placer saw it before the job was added (each slot's charges, the residual, the limit), on a
+  host it keeps a table of, and the memory shadow's table of the host likewise.
+
+Memory is in MiB rounded up and CPU in millicores; each slot is written as the difference from the one before, so a
+record is a few hundred bytes. Under `off` nothing is recorded. When the allocation is freed, the ended booking copies the
+record and the attempt's start, so the record is kept as long as the ended bookings, 90 days by default, and is bounded by
+them: one record per attempt, of fixed slots. `GetUsage` serves it (`UsageRecord.prediction`, `started_at_ms`,
+`class_name`), so `js usage --json` prints it.
+
+**The report.** `js-cpu-replay predicted <records>` reads what `js usage --json` printed and, for each attempt, lays the
+prediction against the series:
+- per job, the CPU each second used past its predicted slot (core-seconds short) and under it (spare), and the most memory
+  above its predicted slot;
+- per placement, each 2 s slot of the host's projection with the job added against the CPU and memory the host's jobs in
+  the input recorded at that moment. That sum counts only jobs whose series are in the input, so it is a lower bound of
+  the host's use and leaves out what is no job's, which the projection's residual holds;
+- per host and per class, the totals, and the largest misses of each kind.
+
+It reads only the records it is given and changes nothing.
 
 ### Rollback
 - **Set `server.placement_curves` to `shadow`** and restart. Every class books flat at the next pass. The profiles

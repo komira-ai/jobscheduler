@@ -40,6 +40,8 @@ pub(crate) fn row(end: u64) -> EndedRow {
         class: Default::default(),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
     }
 }
 
@@ -63,6 +65,8 @@ fn bare(end: u64, id: &str) -> EndedRow {
         class: Default::default(),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
     }
 }
 

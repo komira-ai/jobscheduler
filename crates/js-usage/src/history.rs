@@ -38,7 +38,7 @@ use std::num::NonZeroUsize;
 use std::ops::Bound;
 
 use js_state::{Cond, ResumeToken, ScanRange, Store, Txn, Versioned};
-use js_types::{CpuSeries, HostId, LeaseId, MemorySeries};
+use js_types::{CpuSeries, HostId, LeaseId, MemorySeries, Prediction};
 
 use crate::error::UsageError;
 use crate::key::ProfileKey;
@@ -291,6 +291,16 @@ pub struct EndedRow {
     /// ([`MemorySeries::is_well_formed`]); `None` otherwise. Stored after the attempt and
     /// written only when present, so a row without one is the bytes it was before the field.
     pub memory_series: Option<MemorySeries>,
+    /// When the attempt started, in milliseconds since the epoch, when it did; `None`
+    /// otherwise. Stored after the memory series and written only when present or when the
+    /// row has a prediction, so a row without either is the bytes it was before the field.
+    pub started_ms: Option<u64>,
+    /// What the placer predicted when it placed the allocation (the job's own CPU and memory
+    /// and its host's projection over the next 128 seconds), when it recorded one; `None`
+    /// otherwise, and when the stored bytes are not a prediction this build reads. Stored
+    /// after `started_ms` and written only when present, so a row without one is the bytes it
+    /// was before the field.
+    pub prediction: Option<Prediction>,
 }
 
 /// The key of the row of allocation `id`, which ended at `ended_at_ms`.
@@ -472,6 +482,8 @@ mod attempt_tests;
 mod class_tests;
 #[cfg(test)]
 mod memory_series_tests;
+#[cfg(test)]
+mod prediction_tests;
 #[cfg(test)]
 mod series_tests;
 #[cfg(test)]

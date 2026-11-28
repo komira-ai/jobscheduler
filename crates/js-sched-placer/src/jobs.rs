@@ -446,7 +446,7 @@ impl Engine {
         for ((walker, host), capable) in decided {
             match host {
                 Some(host) => {
-                    placements.push((walker.job, host, walker.booked, Placement::default()));
+                    placements.push(self.decided(walker, host));
                 }
                 None => waiting.push((walker.job, !capable.is_empty())),
             }
@@ -529,7 +529,7 @@ impl Engine {
                 let placed = Placed { lease, operation };
                 self.hold_job(&walker.job, &host, walker.host_ports.clone(), placed);
                 self.room.add(&host, walker.booked);
-                self.placed_by_curve(walker, &host);
+                self.placed_by_curve(walker, &host, now);
                 self.sizes.placed(&walker.job, walker.booked);
                 Some(host)
             }

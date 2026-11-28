@@ -372,6 +372,14 @@ accepts. What corrects is the next placement:
   the server logs `placement curves: the shadow checks start, the profiles learned from the ended jobs` with
   `classes`, `ended_jobs` and `took_secs`, then the held runs' checks in one burst, then each run as a pass frees
   it.
+- `js-cpu-replay predicted <records>` reads the usage records `js usage --json` prints (one `GetUsage` page or one record
+  per line, `.gz` allowed) of jobs placed under `--placement-curves shadow` or `on`, and lays each placement's stored
+  prediction (the job's own CPU and memory by its curve or its flat number, and the host's projected CPU and memory
+  over the next 128 s) against the per-second CPU and memory series the agents recorded. It prints, per host, the
+  2 s slots of the projection that the host's jobs used more than; per class, the CPU used above and below the
+  prediction and the memory peak against the prediction; and the `--top N` (default 20) largest misses of job CPU, job
+  memory, host CPU and host memory. `--hide-classes` numbers the classes. A host's use counts only the jobs in the
+  input with a series, so it is a lower bound of the host's use.
 - **Step 2 on the farm** (MEASURED, 4 h 10 min of normal builds, releases 0.1.379 to 0.1.383 under `shadow`):
   29,256 check lines over 5,335 classes, 330 of them with at least 16 lines. Of those 330, 28 (8.4%) were shaped by
   CPU and 38 (11.5%) by memory. Over their scored runs the curve's CPU error was 95.4% of the flat line's: it removed
