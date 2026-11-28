@@ -223,7 +223,7 @@ async fn scraped_as_served(fixture: &Fixture) -> String {
 /// CPU, so none free; `host-c` booked whole by a job; `host-b` and `host-d` free), `host-d`'s `draining`
 /// mark, and
 /// every event the recorder was told, histograms cumulative, and the placement families of a
-/// fixed telemetry (the hosts told no load, so no pressure and no OOM series, and `host-b`
+/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series, and `host-b`
 /// the one host kept empty). It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.

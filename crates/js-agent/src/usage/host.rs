@@ -4,6 +4,7 @@
 //! non-file memory ([`host_nonfile`]) and swap in use ([`parse_meminfo_swap_used_bytes`]), from
 //! `/proc/meminfo`.
 
+use crate::Platform;
 use crate::facts::FileReader;
 
 use super::cgroup::parse_pressure_some_total;
@@ -90,6 +91,21 @@ pub fn parse_meminfo_swap_used_bytes(text: &str) -> Option<u64> {
     let total = meminfo_kib(text, "SwapTotal:")?;
     let free = meminfo_kib(text, "SwapFree:")?;
     Some(total.saturating_sub(free).saturating_mul(1024))
+}
+
+/// The host's swap size, in bytes, 0 for a host with none: `SwapTotal` of `/proc/meminfo`, the
+/// host's and not lowered by a container's limit. `None` when the file cannot be read or has no
+/// such line, and on a Mac, whose swap grows and shrinks as it runs and whose size is not read.
+/// Never an error: a host without the figure still joins.
+pub fn host_swap_bytes(platform: &Platform, files: &dyn FileReader) -> Option<u64> {
+    match platform.is_macos() {
+        true => None,
+        false => files
+            .read(PROC_MEMINFO)
+            .ok()
+            .as_deref()
+            .and_then(parse_meminfo_swap_total_bytes),
+    }
 }
 
 /// The host's swap size from the text of `/proc/meminfo`, in bytes: its `SwapTotal`, in
