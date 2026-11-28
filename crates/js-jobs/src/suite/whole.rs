@@ -46,6 +46,7 @@ pub(super) fn engine_placement() -> Placement {
         sized_from: None,
         queue: Vec::new(),
         start: None,
+        seen: None,
     }
 }
 
@@ -106,6 +107,7 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         sized_from: None,
         queue: Vec::new(),
         start: None,
+        seen: None,
     };
     let commits = rig.store.commit_stats().txns;
     let (job, allocation) = rig
