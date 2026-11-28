@@ -1,6 +1,7 @@
 //! Container images for the crun runtime: where an image's layers come from
 //! ([`RegistryImages`], an [`ImageSource`](js_contain::oci::image::ImageSource) over
-//! js-oci's verified pulls) and what the image says about how to run it
+//! js-oci's verified pulls, which the runtime runs as the job user in a process of its own
+//! through [`JobFetch`], the module [`fetch`]) and what the image says about how to run it
 //! ([`ImageConfig`]).
 //!
 //! Both halves read the registry's answer and nothing else of the image:
@@ -19,8 +20,10 @@
 //!   image names, so an image cannot choose to run as root or as another job's id.
 
 mod config;
+pub mod fetch;
 pub mod pull;
 mod source;
 
 pub use config::{CONFIG_LIMIT_BYTES, ConfigError, DEFAULT_PATH, ImageConfig, config_path};
+pub use fetch::JobFetch;
 pub use source::RegistryImages;

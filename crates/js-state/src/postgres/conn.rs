@@ -25,6 +25,7 @@
 //! ([`super::tls`]) and network limits, and, for the store's own sessions, its server limits
 //! ([`super::timeouts`]).
 
+use std::cell::Cell;
 use std::error::Error as _;
 use std::io;
 use std::panic::resume_unwind;
@@ -64,6 +65,21 @@ pub(super) fn off_runtime<R: Send>(moved: &AtomicU64, f: impl FnOnce() -> R + Se
 }
 
 type Params<'a> = &'a [&'a (dyn ToSql + Sync)];
+
+thread_local! {
+    /// The messages carrying statements the connections of every store sent from this thread.
+    static SENT_HERE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many messages carrying statements the connections of every Postgres store of the
+/// process have sent from the calling thread since it started, each a round trip, counted as
+/// [`super::PostgresStore::statements`] counts them. A call's statements are counted on the
+/// thread that made the call, even when the client ran it on a thread of its own. Read before
+/// and after a piece of work on one thread, the difference is what that work sent.
+#[must_use]
+pub fn sent_on_this_thread() -> u64 {
+    SENT_HERE.with(Cell::get)
+}
 
 /// How to make a connection: the client's settings with the network limits and the TLS mode
 /// in them, the TLS settings, the statements a new session runs first, the count every
@@ -168,9 +184,11 @@ impl Conn {
         (client, &self.moved)
     }
 
-    /// The client, for a call that sends statements: the call is counted.
+    /// The client, for a call that sends statements: the call is counted, with the store's
+    /// connections and with the calling thread's ([`sent_on_this_thread`]).
     fn sending(&mut self) -> (&mut Client, &AtomicU64) {
         self.sent.fetch_add(1, Ordering::Relaxed);
+        SENT_HERE.with(|sent| sent.set(sent.get().wrapping_add(1)));
         self.client()
     }
 

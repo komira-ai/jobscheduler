@@ -86,8 +86,10 @@
 //! must be pinned by a sha256 digest. [`Runtime::create_and_start`] asks the store again
 //! (one `stat` for an image that is there, a pull otherwise: single flight with the
 //! prefetcher's), and reads the image's config from the file the image source kept
-//! ([`RegistryImages::keeping_configs`](crate::image::RegistryImages::keeping_configs),
-//! [`config_dir`]). With an image budget ([`CrunSettings::image_budget`]) both pulls count
+//! ([`JobFetch::keeping_configs`](crate::image::JobFetch::keeping_configs),
+//! [`config_dir`]). The agent's image source ([`JobFetch`](crate::image::JobFetch), made by
+//! `open`) fetches each image in a process of its own that runs as the job user, so the
+//! root agent asks no registry anything (the module `image::fetch`). With an image budget ([`CrunSettings::image_budget`]) both pulls count
 //! the image against it and evict the images used least recently to fit; a run's lease
 //! holds its image against eviction until the run is removed (the module `budget`).
 //!
