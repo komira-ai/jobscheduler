@@ -3,8 +3,8 @@
 //! (`server.curve_hosts`), which of them book memory by each job's remaining maximum
 //! (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), how long a job waits for
 //! its curve to fit before it is tested with its flat number (`server.curve_max_wait_seconds`),
-//! and what `/metrics` reads of it and of the memory shadow, which runs under `shadow` and `on`
-//! and books nothing.
+//! and what `/metrics` reads of it and of the memory shadow. The memory shadow runs under `shadow`
+//! and `on` and books nothing; the remaining maximum books memory on the named hosts under `on`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

@@ -443,7 +443,8 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
 /// and `on`): how each placement compared with a booking that follows the classes' memory
 /// curves and with one that charges each job its remaining maximum, and each host's projected
-/// memory and remaining-maximum charge against its readings. Nothing in them is booked.
+/// memory and remaining-maximum charge against its readings. They count; the booking by remaining
+/// maximum on the named hosts under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_curve_placements_total";
     let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";

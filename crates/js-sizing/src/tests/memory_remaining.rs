@@ -62,7 +62,7 @@ fn a_job_past_its_peak_is_charged_less_than_flat() {
 /// Asserts the sparse end: the first 24 runs end at 20 s and two last to 30 s holding 1500 MiB
 /// there, so slots 10 to 14 are reached by two runs. A job at 24 s is charged those runs' own
 /// value with the margin (1628 MiB), not flat, while the booking there stays flat; a run that
-/// held 3500 MiB is charged flat, never above it; and `reach` reads 2 there, 24 at slot 0, and
+/// held 3500 MiB is charged flat, never above it; and `reach` reads 2 there, 26 at slot 0, and
 /// the tail slot for a slot past it. Catches a sparse slot charged flat, one charged above flat,
 /// and a reach that reads past the tail.
 #[test]
