@@ -10,7 +10,14 @@
 //! counted. Statements are counted as the Postgres store counts them
 //! ([`js_state::postgres::sent_on_this_thread`]); a SQLite store counts none. Work a request
 //! starts as a task of its own (a poke of the placement poller, a wake of a held beat) is not
-//! the request's: it is the server's background work.
+//! the request's: it is the server's background work. A statement is counted by the same rule
+//! as [`js_state::postgres::PostgresStore::statements`], over every Postgres store of the
+//! process, so a request that dials a new connection is billed that connection's setup.
+//!
+//! A request is counted once it is answered: one whose future is dropped first (its client went
+//! away, or its deadline passed) is not counted. A request is never served inside another's
+//! count: the route layer is on the HTTP routers and the job service's calls are counted on the
+//! job service's port, so no request is both.
 
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};

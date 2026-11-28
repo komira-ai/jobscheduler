@@ -159,7 +159,7 @@ pub(super) fn write(out: &mut String, requests: &Requests) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let name = "js_requests_total";
-    let help = "Requests the server answered, by route: an HTTP route's path template or a job service call's name (over gRPC and the HTTP/JSON gateway alike). A request no route matched is not counted.";
+    let help = "Requests the server answered, by route (one whose client went away before its answer is not counted): an HTTP route's path template or a job service call's name (over gRPC and the HTTP/JSON gateway alike). A request no route matched is not counted.";
     family(out, name, "counter", help);
     for (route, seen) in routes.iter() {
         let count = seen.took.read().1;
@@ -172,14 +172,14 @@ pub(super) fn write(out: &mut String, requests: &Requests) {
         series(out, name, ("route", &label(route)), &seen.took);
     }
     let name = "js_request_statements_total";
-    let help = "Store statements the requests of each route sent, each a round trip, as js_store_statements_total counts them; over the requests of the route, the statements a request costs. Work a request hands to a task of its own (a placement pass it pokes) is not counted here.";
+    let help = "Store statements the requests of each route sent, each a round trip, counted by the rule of js_store_statements_total; over the requests of the route, the statements a request costs. Work a request hands to a task of its own (a placement pass it pokes) is not counted here.";
     family(out, name, "counter", help);
     for (route, seen) in routes.iter() {
         let count = seen.statements;
         let _ = writeln!(out, "{name}{{route=\"{}\"}} {count}", label(route));
     }
     let name = "js_request_blocking_tasks_total";
-    let help = "Tasks the requests of each route ran on the runtime's pool for blocking calls, each a hand-off to a thread of that pool and back, as js_blocking_tasks_total counts them.";
+    let help = "Tasks the requests of each route ran on the runtime's pool for blocking calls, each a hand-off to a thread of that pool and back, counted by the rule of js_blocking_tasks_total.";
     family(out, name, "counter", help);
     for (route, seen) in routes.iter() {
         let count = seen.hand_offs;

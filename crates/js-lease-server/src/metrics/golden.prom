@@ -196,7 +196,7 @@ js_acquires_total{pool="gpu"} 3
 # HELP js_acquire_failovers_total Launches refused for capacity or quota, after which the scaler tries another offer, by pool.
 # TYPE js_acquire_failovers_total counter
 js_acquire_failovers_total{pool="gpu"} 1
-# HELP js_requests_total Requests the server answered, by route: an HTTP route's path template or a job service call's name (over gRPC and the HTTP/JSON gateway alike). A request no route matched is not counted.
+# HELP js_requests_total Requests the server answered, by route (one whose client went away before its answer is not counted): an HTTP route's path template or a job service call's name (over gRPC and the HTTP/JSON gateway alike). A request no route matched is not counted.
 # TYPE js_requests_total counter
 js_requests_total{route="/v1/agent/heartbeat"} 2
 js_requests_total{route="GetJob"} 1
@@ -234,11 +234,11 @@ js_request_duration_seconds_bucket{route="GetJob",le="10"} 1
 js_request_duration_seconds_bucket{route="GetJob",le="+Inf"} 1
 js_request_duration_seconds_sum{route="GetJob"} 0.002
 js_request_duration_seconds_count{route="GetJob"} 1
-# HELP js_request_statements_total Store statements the requests of each route sent, each a round trip, as js_store_statements_total counts them; over the requests of the route, the statements a request costs. Work a request hands to a task of its own (a placement pass it pokes) is not counted here.
+# HELP js_request_statements_total Store statements the requests of each route sent, each a round trip, counted by the rule of js_store_statements_total; over the requests of the route, the statements a request costs. Work a request hands to a task of its own (a placement pass it pokes) is not counted here.
 # TYPE js_request_statements_total counter
 js_request_statements_total{route="/v1/agent/heartbeat"} 58
 js_request_statements_total{route="GetJob"} 1
-# HELP js_request_blocking_tasks_total Tasks the requests of each route ran on the runtime's pool for blocking calls, each a hand-off to a thread of that pool and back, as js_blocking_tasks_total counts them.
+# HELP js_request_blocking_tasks_total Tasks the requests of each route ran on the runtime's pool for blocking calls, each a hand-off to a thread of that pool and back, counted by the rule of js_blocking_tasks_total.
 # TYPE js_request_blocking_tasks_total counter
 js_request_blocking_tasks_total{route="/v1/agent/heartbeat"} 7
 js_request_blocking_tasks_total{route="GetJob"} 1

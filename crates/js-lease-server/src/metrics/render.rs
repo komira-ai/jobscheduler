@@ -31,7 +31,11 @@ fn state_slot(state: JobState) -> Option<usize> {
         JobState::Placed => Some(1),
         JobState::Starting => Some(2),
         JobState::Running => Some(3),
-        _ => None,
+        JobState::Succeeded
+        | JobState::Failed
+        | JobState::Cancelled
+        | JobState::Lost
+        | JobState::FailedToStart(_) => None,
     }
 }
 
