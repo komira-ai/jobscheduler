@@ -43,10 +43,12 @@
 //!    while it lists it, [`crate::per_job::stops_for`], and a stop is queued for a host that
 //!    polls), the provider reads the host absent (the first way), or the operator retires the
 //!    host ([`crate::agents::Agents::retire`]). No job runs twice for it: the server places
-//!    nothing new for the job, a host that comes back is told to stop it and never to start
-//!    it, and an agent cut off from the server stops its own jobs once it has not been
-//!    answered for its `--silence-stop` (300 s by default), far inside the limit. A client
-//!    that wants the work done again submits a new job.
+//!    nothing new for the job, and a host that comes back is told to stop it and never to
+//!    start it. An agent cut off from the server keeps running the jobs it had started and
+//!    starts nothing new once it has not been answered for its `--silence-stop` (300 s by
+//!    default), far inside the limit; a job it still runs when the limit passes is stopped
+//!    when the host is heard again, and its result is dropped. A client that wants the work
+//!    done again submits a new job.
 //!
 //! Lost is terminal: a host that later lists a lost job is told to stop it and the job is never
 //! revived ([`crate::per_job::stops_for`]); a result it reports for it is acknowledged and
