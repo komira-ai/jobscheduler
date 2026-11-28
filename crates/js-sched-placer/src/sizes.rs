@@ -93,8 +93,10 @@
 //!
 //! - its outcome is its result's, or that of an attempt the job service ran again for memory:
 //!   an exit with code 0 is a success, any other exit, a wall limit or a failed input a failure
-//!   (which teaches the memory nothing), a cancel a cancel, and a kill at the job's own memory
-//!   limit a kill, which raises its class's floor to [`js_jobs::after_kill`] of its booking;
+//!   (which teaches the memory nothing), a cancel a cancel, a kill at the job's own memory limit a
+//!   kill, which raises its class's floor to [`js_jobs::after_kill`] of its booking, and a stop for
+//!   its host's memory a held sample of its peak plus its swap peak (`sizes_kill`, which also
+//!   teaches the attempts the job service retried for it);
 //! - its peak memory is the peak of the non-file memory series its host reported in the job's
 //!   result (`memory_series`: what the job held that the kernel cannot drop, sampled about once
 //!   a second, so no page cache of the files it read), and, for a run with no whole series, the
@@ -156,7 +158,7 @@
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
 //! the job (`Engine::judge_in_shadow`), and places by the sized number.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use js_jobs::{
@@ -174,6 +176,8 @@ use tracing::{info, warn};
 
 use crate::place::SchedPlacer;
 use crate::telemetry::{CurveChecks, RunFit};
+use kill::Kills;
+use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
 pub use profile::Curves;
@@ -182,6 +186,8 @@ pub use teach::{BRIDGE_PAGES, Teaching};
 #[cfg(test)]
 #[path = "sizes_curve_rig.rs"]
 pub(crate) mod curve_rig;
+#[path = "sizes_kill.rs"]
+mod kill;
 #[path = "sizes_profile.rs"]
 mod profile;
 #[path = "sizes_retried.rs"]
@@ -333,52 +339,6 @@ pub struct JobSizes {
     profiles: Option<profile::Profiles>,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).
     fit: RunFit,
-}
-
-/// The freed jobs a teaching of the ended jobs holds until it is taught ([`Teaching`]).
-#[derive(Debug, Default)]
-struct Held {
-    /// Each job a pass freed, with what it booked, in the order the passes freed them: taught
-    /// after the ended jobs.
-    runs: Vec<(JobRecord, Booked)>,
-    /// Every job [`JobSizes::freed`] named since the teaching began, its run held or not yet:
-    /// the passes teach them, so the teaching leaves them out of the ended jobs it read.
-    named: BTreeSet<JobId>,
-    /// What the passes size from until the teaching is taught: the history as it stood when the
-    /// teaching began, taught the runs of the newest freed allocations the begin read and each
-    /// held run as a pass frees it. Dropped once the teaching is taught, which teaches the ended
-    /// jobs and the held runs to the history, so it never changes the history that is kept.
-    interim: Summaries,
-    /// The runs the interim history is taught once bounds are known, in the order they came:
-    /// those learned before any host was known.
-    pending: Vec<(Key, Run, Day)>,
-}
-
-impl Held {
-    /// Holds the run of `job`, freed booked as `booked`, and teaches it to the interim history
-    /// ([`Held::learn`]).
-    fn hold(&mut self, job: JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        self.learn(&job, booked, bounds);
-        self.runs.push((job, booked));
-    }
-
-    /// Teaches the interim history the run of `job`, booked as `booked`, to the keys
-    /// [`JobSizes::observe`] teaches it to, in the same order: at once against `bounds`, or,
-    /// while no bounds are known, once they are ([`JobSizes::set_bounds`]), as the history
-    /// holds such a run. A job that teaches the history nothing teaches it nothing.
-    fn learn(&mut self, job: &JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        let Some((run, day, _)) = retried::run_or_kill_of(job, booked) else {
-            return;
-        };
-        for key in keys_of_run(job, &run) {
-            match bounds {
-                Some(bounds) => {
-                    let _ = self.interim.observe(&key, &run, day, &bounds);
-                }
-                None => self.pending.push((key, run, day)),
-            }
-        }
-    }
 }
 
 impl JobSizes {
@@ -630,6 +590,7 @@ impl JobSizes {
     /// [`JobSizes::observe`], which also logs the check of the run against its class's profile
     /// when `log` is set (a run freed while serving, not one read from the history).
     fn observe_logged(&mut self, job: &JobRecord, booked: Booked, log: bool) -> bool {
+        self.teach_kills(job, booked, Kills::of(log), log);
         let Some((run, day, booked_cpu_millis)) = retried::run_or_kill_of(job, booked) else {
             return false;
         };
@@ -745,6 +706,7 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
         ResultReason::Exit if result.exit_code == Some(0) => Outcome::Success,
         ResultReason::Exit | ResultReason::WallLimit | ResultReason::InputFailed => Outcome::Failed,
         ResultReason::Memory => Outcome::OwnLimitKill,
+        ResultReason::HostMemory => Outcome::NodePressureKill,
         ResultReason::Cancelled => Outcome::Cancelled,
     };
     let killed = outcome == Outcome::OwnLimitKill;

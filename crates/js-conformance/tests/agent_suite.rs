@@ -52,11 +52,6 @@ fn the_fence_window_is_the_agents_own() {
 }
 
 #[test]
-fn running_a_late_start_fails_late_start_is_dropped() {
-    only_fails(Defect::RunsLateStart, Scenario::LateStartIsDropped);
-}
-
-#[test]
 fn stopping_running_leases_on_silence_fails_silence_keeps_running_leases() {
     only_fails(
         Defect::StopsRunningOnSilence,
@@ -101,7 +96,7 @@ fn messages_on_a_dropped_connection_are_lost_and_change_nothing() {
     let mut agent = FakeAgent::default();
     assert_eq!(agent.fence_window(), Some(FENCE_WINDOW));
     agent.disconnect();
-    assert_eq!(agent.start("a", 10, 0), Delivery::Lost);
+    assert_eq!(agent.start("a"), Delivery::Lost);
     assert_eq!(agent.ack("a"), Delivery::Lost);
     assert_eq!(agent.start_fenced("a", "first"), Delivery::Lost);
     assert_eq!(agent.cancel("a"), Delivery::Lost);
@@ -118,7 +113,7 @@ fn messages_on_a_dropped_connection_are_lost_and_change_nothing() {
 #[test]
 fn a_result_finished_while_disconnected_is_sent_on_reconnect() {
     let mut agent = FakeAgent::new();
-    agent.start("a", 10, 0);
+    agent.start("a");
     agent.disconnect();
     agent.complete("a");
     assert!(agent.observed().results_sent.is_empty());
@@ -134,7 +129,7 @@ fn a_result_finished_while_disconnected_is_sent_on_reconnect() {
 fn readiness_needs_a_hold_and_a_restart_reconnects() {
     let mut agent = FakeAgent::new();
     assert!(!agent.whole_ready());
-    agent.start("a", 0, 0);
+    agent.start("a");
     agent.complete("a");
     agent.disconnect();
     agent.restart();
@@ -311,8 +306,8 @@ fn running_beside_a_whole_node_lease_fails_whole_node_waits_for_quiet() {
 #[test]
 fn a_check_finding_holds_only_its_own_run() {
     let mut agent = FakeAgent::new();
-    agent.start("clean", 0, 0);
-    agent.start("dirty", 0, 0);
+    agent.start("clean");
+    agent.start("dirty");
     agent.check_finds("dirty", HostCheck::LeftoverProcess);
     agent.complete("clean");
     agent.complete("dirty");

@@ -57,7 +57,10 @@ use crate::own_host::{
 use crate::{CredentialFile, Login};
 
 use super::ports::{Facts, NoGate, Ports, StateView, SystemClock, SystemLink};
-use super::step::{self, Env, FSTAB_LEFTOVER, LookFn, MaintainEnv, PathFacts, TokenFacts, TokenFn};
+use super::step::{
+    self, Env, FSTAB_LEFTOVER, LookFn, MaintainEnv, PathFacts, RETIRED_HELPER_PLIST, TokenFacts,
+    TokenFn,
+};
 use super::{
     ConnectParams, DirStat, Done, DrainParams, FLAGS_FILE_KEY, Invocation, MaintainInvocation,
     MaintenanceStep, Manager, Outcome, Params, PlatformUnits, PortError, Reason, Report,
@@ -88,6 +91,8 @@ pub struct Machine<'a> {
     /// The copy of the file system table an earlier release's host setup of a Mac left beside
     /// it, which the host setup removes.
     pub fstab_leftover: &'a Path,
+    /// The plist of the retired root helper job, which a Mac's cutover removes.
+    pub retired_helper_plist: &'a Path,
 }
 
 fn system_stat(_: &Path, fd: BorrowedFd<'_>) -> io::Result<DirStat> {
@@ -146,6 +151,7 @@ impl Machine<'static> {
             euid: rustix::process::geteuid().as_raw(),
             look: &system_look,
             fstab_leftover: Path::new(FSTAB_LEFTOVER),
+            retired_helper_plist: Path::new(RETIRED_HELPER_PLIST),
         }
     }
 }
@@ -338,6 +344,13 @@ fn read_flags(flags_file: &Path, machine: &Machine<'_>) -> Result<Cli, String> {
     ];
     parse_agent_flags(args, machine.euid, machine.flags)
         .map_err(|why| format!("{FLAGS_FILE_KEY}: {why}"))
+}
+
+/// The first refusal of the agent's start among the paths and users of the host's neighbours
+/// that the flags `cli` name ([`crate::platform::neighbours`]), `None` when the start would take
+/// them all.
+fn neighbours_problem(cli: &Cli) -> Option<String> {
+    crate::platform::neighbours(cli).err()
 }
 
 /// Whether the flags set an egress ceiling above `none` (`--egress allow-list` or `open`): an
@@ -599,6 +612,13 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
     // A flags file that cannot be read names no host certificate: a first install then goes by
     // the join token as before, and a step that asks the lease server ends with the reason.
     let flags = read_flags(&params.flags_file, machine);
+    // Before `prepare` looks at anything else: a path or user of the host's neighbours that the
+    // agent's start would refuse defers the update with nothing changed (see `prepare`).
+    if invocation.step == Step::Prepare
+        && let Some(problem) = flags.as_ref().ok().and_then(neighbours_problem)
+    {
+        return step::neighbours_missing(params, &problem);
+    }
     let host_identity = flags.as_ref().ok().and_then(identity_of);
     // A flags file that cannot be read says nothing of the egress: it counts as one, and the
     // update hands over only between agents that both keep egress wiring.
@@ -635,6 +655,7 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
         stat: machine.stat,
         look: machine.look,
         fstab_leftover: machine.fstab_leftover,
+        retired_helper_plist: machine.retired_helper_plist,
     };
     match invocation.step {
         Step::Prepare => step::prepare(&env, params),

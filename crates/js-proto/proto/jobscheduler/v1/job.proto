@@ -544,6 +544,9 @@ enum ResultReason {
   // succeed: the failure is the host's, not the job's. The state is failed; the exit code is
   // kept, and input_failure names the failure.
   RESULT_REASON_INPUT_FAILED = 5;
+  // The kernel ended the job because its host ran short of memory, not for the job's own
+  // limit: the fault is the host's. The state is failed.
+  RESULT_REASON_HOST_MEMORY = 6;
 }
 
 // The resources a job used, as the host's agent reported them.

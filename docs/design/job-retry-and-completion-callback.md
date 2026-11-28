@@ -386,7 +386,9 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   result are the current attempt's. When the job is queued for a retry, they are cleared, as a failed prepare clears host and placement
   today, and the attempt's values move into `attempt_history`. `times.queued_at_ms` stays the first submit. An earlier attempt's tails
   are not kept, because none of the attempts that retry has a result. Its exit code and reason are in its `Attempt`, its usage in its
-  `UsageRecord`, and its logs in the log store (section 3.8).
+  `UsageRecord`, and its logs in the log store (section 3.8). An attempt retried with what its host reported it used (a job the
+  kernel ended for its host's memory) also keeps that memory in its `Attempt`, tags 13 to 15 of its entry: its peak, its swap peak
+  and its memory series up to the kill, which sizing teaches its class ([memory-over-time.md](memory-over-time.md), build step 1b).
 - **Usage.** Each attempt's booking is already its own `UsageRecord`. It gains `attempt`. Sizing reads usage records as today. A lost
   attempt has no result and teaches the class nothing. An attempt run again for memory teaches its class the kill when its allocation
   is freed, from the job's attempt history ([memory-over-time.md](memory-over-time.md), build step 1d).

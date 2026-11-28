@@ -190,7 +190,13 @@ the estimator takes a run whose swap peak is above 0 as a held sample of its pea
 the same moment, so the most it can have held at once, which errs toward booking more; with its booking as a floor
 when it also reached its booking), kept below the host like any held sample (`js_sizing::Run::swap_peak_bytes`). A run with no
 swap peak reported (an agent from before the field, a kernel that does not count a group's swap, every run recorded before it)
-counts as having swapped nothing. A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
+counts as having swapped nothing.
+A run the kernel ended because its host ran short of memory, not for its own limit, is a held sample of its peak plus its swap peak
+in the same way, whatever its wall time, and sets no floor: what it held until the kill is a lower bound of its need
+(`js_sizing::Outcome::NodePressureKill`, [memory-over-time.md](memory-over-time.md) build step 1b). The job service retries such an
+attempt and keeps what it used up to the kill on the attempt (its peak, its swap peak and its memory series); the placer teaches it
+once, when a pass frees the attempt or when a start reads the job's history, and teaches a job's last such end from its result.
+A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
 group's `memory.peak`, exact whatever the run's length) and no CPU sample: the placer hands the estimator a one-second wall and no CPU time for it. A run's CPU sample is its mean: its CPU time over its wall time, which every run
 reports. The most cores its group used over any five seconds of the run, which the agent measures from the group's `cpu.stat` every
 second and reports beside the CPU time (`cpu_peak`), is reported with the run's usage and is not the sample: the placer does not teach it to the estimator, so it books no class (7.11). A run's sample is a measurement only when its own contention is low and nothing held it: its

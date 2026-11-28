@@ -303,6 +303,7 @@ fn job_result() -> impl Strategy<Value = JobResult> {
                 ResultReason::Memory,
                 ResultReason::Cancelled,
                 ResultReason::InputFailed,
+                ResultReason::HostMemory,
             ]),
             any_text(),
             any_text(),
