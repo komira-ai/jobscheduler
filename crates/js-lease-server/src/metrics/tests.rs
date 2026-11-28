@@ -458,6 +458,8 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
     let view = CurveView {
         curve_classes: 3,
         flat_classes: 5,
+        memory_curve_classes: 7,
+        memory_flat_classes: 11,
         host_peaks: BTreeMap::from([
             (HostId::new("host-b").unwrap(), 0),
             (HostId::new("host-a").unwrap(), 12_250),
@@ -475,6 +477,10 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
         js_curve_classes{state=\"curve\"} 3\n\
         js_curve_classes{state=\"flat\"} 5\n";
     assert!(text.contains(classes), "{text}");
+    let memory = "# TYPE js_memory_curve_classes gauge\n\
+        js_memory_curve_classes{state=\"curve\"} 7\n\
+        js_memory_curve_classes{state=\"flat\"} 11\n";
+    assert!(text.contains(memory), "{text}");
     let peaks = "# TYPE js_host_cpu_booked_peak_millicores gauge\n\
         js_host_cpu_booked_peak_millicores{host=\"host-a\"} 12250\n\
         js_host_cpu_booked_peak_millicores{host=\"host-b\"} 0\n";
@@ -513,6 +519,12 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
         text.contains("js_curve_classes{state=\"curve\"} 0\njs_curve_classes{state=\"flat\"} 0\n")
     );
     assert!(
+        text.contains(
+            "js_memory_curve_classes{state=\"curve\"} 0\njs_memory_curve_classes{state=\"flat\"} 0\n"
+        ),
+        "{text}"
+    );
+    assert!(
         text.contains("# TYPE js_host_cpu_booked_peak_millicores gauge\n"),
         "{text}"
     );
@@ -525,7 +537,8 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
 /// Asserts the memory shadow's families of a scrape that read its view: the placements by
 /// verdict (2, 3 and 1, so a swap shows), the milliseconds the sooner ones would have gained,
 /// and for each host in host order its projected memory, its last reading (left out for a host
-/// with none), its comparisons, and those too low and by how much; and that a scrape with no view writes none of them. Catches a verdict given another's count, a
+/// with none), its comparisons, and those too low and by how much; the same for the remaining
+/// maximum (verdicts 5, 8 and 4, 9000 ms, the host's charge, checks, low and short); and that a scrape with no view writes none of them. Catches a verdict given another's count, a
 /// reading written for a host that has none, and a family written while the shadow is off.
 #[test]
 fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
@@ -535,12 +548,20 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
         checks: 4,
         too_low: 1,
         short_bytes: 1 << 30,
+        remaining_bytes: Some(2 << 30),
+        remaining_checks: 6,
+        remaining_too_low: 2,
+        remaining_short_bytes: 1 << 20,
     };
     let view = MemoryShadowView {
         same: 2,
         sooner: 3,
         later: 1,
         sooner_ms: 45_000,
+        remaining_same: 5,
+        remaining_sooner: 8,
+        remaining_later: 4,
+        remaining_sooner_ms: 9_000,
         hosts: BTreeMap::from([
             (HostId::new("host-b").unwrap(), HostMemoryShadow::default()),
             (HostId::new("host-a").unwrap(), seen),
@@ -556,6 +577,8 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
     let text = render(&none, &Recorder::default());
     assert!(!text.contains("js_memory_curve"), "{text}");
     assert!(!text.contains("js_host_memory_projected_bytes"), "{text}");
+    assert!(!text.contains("js_memory_remaining_max"), "{text}");
+    assert!(!text.contains("js_host_memory_remaining_max"), "{text}");
     let seen = super::render::Snapshot {
         memory: Some(view),
         ..none
@@ -582,6 +605,23 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
         "# TYPE js_host_memory_projection_short_bytes_total counter\n\
             js_host_memory_projection_short_bytes_total{host=\"host-a\"} 1073741824\n\
             js_host_memory_projection_short_bytes_total{host=\"host-b\"} 0\n",
+        "# TYPE js_memory_remaining_max_placements_total counter\n\
+            js_memory_remaining_max_placements_total{verdict=\"same\"} 5\n\
+            js_memory_remaining_max_placements_total{verdict=\"sooner\"} 8\n\
+            js_memory_remaining_max_placements_total{verdict=\"later\"} 4\n",
+        "# TYPE js_memory_remaining_max_sooner_milliseconds_total counter\n\
+            js_memory_remaining_max_sooner_milliseconds_total 9000\n",
+        "# TYPE js_host_memory_remaining_max_bytes gauge\n\
+            js_host_memory_remaining_max_bytes{host=\"host-a\"} 2147483648\n# HELP",
+        "# TYPE js_host_memory_remaining_max_checks_total counter\n\
+            js_host_memory_remaining_max_checks_total{host=\"host-a\"} 6\n\
+            js_host_memory_remaining_max_checks_total{host=\"host-b\"} 0\n",
+        "# TYPE js_host_memory_remaining_max_low_total counter\n\
+            js_host_memory_remaining_max_low_total{host=\"host-a\"} 2\n\
+            js_host_memory_remaining_max_low_total{host=\"host-b\"} 0\n",
+        "# TYPE js_host_memory_remaining_max_short_bytes_total counter\n\
+            js_host_memory_remaining_max_short_bytes_total{host=\"host-a\"} 1048576\n\
+            js_host_memory_remaining_max_short_bytes_total{host=\"host-b\"} 0\n",
     ];
     for part in wanted {
         assert!(text.contains(part), "{part}\n{text}");

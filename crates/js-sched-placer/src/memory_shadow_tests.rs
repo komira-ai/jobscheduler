@@ -265,6 +265,7 @@ fn a_job_that_exceeds_its_profile_is_recorded_as_a_projection_too_low_and_carrie
         checks: 2,
         too_low: 1,
         short_bytes: 6 * GIB - margined(2048),
+        ..HostMemoryShadow::default()
     };
     assert_eq!(seen, expected);
     assert_eq!(

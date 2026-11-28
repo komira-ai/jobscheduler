@@ -556,7 +556,9 @@ impl Admission {
         let c = &mut self.counters;
         match refusal.kind {
             RefusalKind::Cpu | RefusalKind::CpuCurve => c.refused_cpu += 1,
-            RefusalKind::PredictedMemory => c.refused_predicted_memory += 1,
+            RefusalKind::PredictedMemory | RefusalKind::MemoryCurve => {
+                c.refused_predicted_memory += 1
+            }
             RefusalKind::BookedMemory => c.refused_booked_memory += 1,
             RefusalKind::ColdCap => c.refused_cold_cap += 1,
         }

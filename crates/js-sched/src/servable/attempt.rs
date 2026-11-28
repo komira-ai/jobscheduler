@@ -34,6 +34,9 @@ pub(crate) struct Attempt<'a> {
     /// The workers whose CPU the caller judges for it, each with the booked CPU in
     /// millicores the pack limit reads there ([`crate::Scheduler::set_cpu_judged`]).
     pub(crate) judged: Option<&'a BTreeMap<WorkerId, u64>>,
+    /// The workers whose memory the caller judges for it
+    /// ([`crate::Scheduler::set_memory_judged`]).
+    pub(crate) memory_judged: Option<&'a BTreeSet<WorkerId>>,
     /// What it is charged if placed now (before the clamp to a worker's capacity).
     pub(crate) cost: LeaseCost,
     /// How it is charged over time, if it is (see [`Admission::profile_of`]).
@@ -49,6 +52,11 @@ impl Attempt<'_> {
     /// The booked CPU the caller gives for `worker`, if it judges the request's CPU there.
     pub(super) fn judged_on(&self, worker: &WorkerId) -> Option<u64> {
         self.judged.and_then(|judged| judged.get(worker)).copied()
+    }
+
+    /// Whether the caller judges the request's memory on `worker`.
+    pub(super) fn memory_judged_on(&self, worker: &WorkerId) -> bool {
+        self.memory_judged.is_some_and(|set| set.contains(worker))
     }
 
     /// Whether the request may go on `worker` at `now`: one of the workers it is held to,

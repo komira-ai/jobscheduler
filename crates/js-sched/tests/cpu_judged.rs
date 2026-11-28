@@ -266,10 +266,11 @@ fn the_pack_limit_follows_the_figures_given() {
     assert_eq!(r.tick()[0].worker, w("b"));
 }
 
-/// Behaviour: the kind the caller reports is named `cpu-curve` and is the fifth of `ALL`.
+/// Behaviour: the kind the caller reports is named `cpu-curve` and is the fifth of the six kinds
+/// of `ALL`.
 #[test]
 fn the_cpu_curve_kind_has_its_name() {
     assert_eq!(RefusalKind::CpuCurve.as_str(), "cpu-curve");
-    assert_eq!(RefusalKind::ALL.len(), 5);
+    assert_eq!(RefusalKind::ALL.len(), 6);
     assert_eq!(RefusalKind::ALL[4], RefusalKind::CpuCurve);
 }

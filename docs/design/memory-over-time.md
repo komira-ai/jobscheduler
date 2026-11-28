@@ -1,7 +1,9 @@
 # Booking memory from the learned profiles, without killing a job on a wrong estimate
 
-Status: design for review. Nothing on this page is built except its step 2, the memory shadow
-(komira-ai/jobscheduler#1254). It follows [placement-profiles-live.md](placement-profiles-live.md), whose
+Status: design for review. Built: step 2, the memory shadow (komira-ai/jobscheduler#1254), and
+step 3, the remaining maximum on the hosts `--memory-curve-hosts` names with its checks and its own
+shadow counts. No host is named yet, and the agents report no swap in use yet (step 1c), so `R`
+reads the non-file memory alone. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
 question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The
 owner has since asked that placement use the memory profiles too. This page says how, and what keeps a host safe
@@ -161,7 +163,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 3. **The remaining maximum on named hosts,** behind `--memory-curve-hosts`, with the checks of section 4 and the tests
    of section 7. Under `shadow` it adds the remaining maximum's own `sooner` and too-low counts beside the per-slot
    ones, so the two can be compared on the same days. It runs under `shadow` for at least two working days before
-   step 4.
+   step 4. Built; no host is named yet.
 4. **Host preparation, then the canary.** Swap on the named host and `memory_schedulable_percent` at 95. Then one
    host for a working day, three hosts, all six.
 
@@ -490,7 +492,7 @@ The minimum, in the repository's simulator and unit tests:
   only if its memory then rose.
 - **The rise:** a class whose longest runs are its heaviest gives a charge that does not rise with age. A job that
   outlives every kept run, including one that reaches 128 s where no kept run did, is charged flat, and that run
-  counts as a miss.
+  counts as a miss when its memory then rose (check 3).
 - **The remaining maximum's own counts:** under `shadow` its `sooner`, too-low and check counts are written beside
   the shadow's.
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses

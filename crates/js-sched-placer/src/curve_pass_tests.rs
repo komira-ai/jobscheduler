@@ -163,6 +163,7 @@ fn naming(named: &[&str], max_wait_ms: u64) -> CurveSettings {
     CurveSettings {
         hosts: CurveHosts::new(named.iter().map(|name| host(name)).collect()),
         max_wait: Duration::from_millis(max_wait_ms),
+        ..CurveSettings::default()
     }
 }
 

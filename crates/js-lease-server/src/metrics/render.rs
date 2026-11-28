@@ -297,7 +297,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard) or cold-cap. A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard) or cold-cap. A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);
@@ -442,7 +442,8 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
 /// and `on`): how each placement compared with a booking that follows the classes' memory
-/// curves, and each host's projected memory against its readings. Nothing in them is booked.
+/// curves and with one that charges each job its remaining maximum, and each host's projected
+/// memory and remaining-maximum charge against its readings. Nothing in them is booked.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_curve_placements_total";
     let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";
@@ -462,8 +463,26 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
         help,
         view.sooner_ms,
     );
+    let name = "js_memory_remaining_max_placements_total";
+    let help = "Placements of queued jobs by how a booking of each running job's remaining maximum memory would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the remaining maximum would not have fitted the host the flat booking chose).";
+    family(out, name, "counter", help);
+    let verdicts = [
+        ("same", view.remaining_same),
+        ("sooner", view.remaining_sooner),
+        ("later", view.remaining_later),
+    ];
+    for (verdict, count) in verdicts {
+        let _ = writeln!(out, "{name}{{verdict=\"{verdict}\"}} {count}");
+    }
+    let help = "The time, summed over the placements counted sooner by the remaining maximum, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
+    counter(
+        out,
+        "js_memory_remaining_max_sooner_milliseconds_total",
+        help,
+        view.remaining_sooner_ms,
+    );
     type Of = fn(&HostMemoryShadow) -> Option<u64>;
-    let per_host: [(&str, &str, &str, Of); 5] = [
+    let per_host: &[(&str, &str, &str, Of)] = &[
         (
             "js_host_memory_projected_bytes",
             "gauge",
@@ -494,8 +513,32 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             "What each host's readings showed beyond the projection, summed over the readings counted in js_host_memory_projection_low_total, in bytes.",
             |seen| Some(seen.short_bytes),
         ),
+        (
+            "js_host_memory_remaining_max_bytes",
+            "gauge",
+            "What each host's live jobs are charged now by their remaining maximum memory (the host's remaining maximum charge), as the last placement walk ended, in bytes; a host with no fresh reading has no line, as it books flat then.",
+            |seen| seen.remaining_bytes,
+        ),
+        (
+            "js_host_memory_remaining_max_checks_total",
+            "counter",
+            "Readings of each host compared with the charge by remaining maximum the walk before them made.",
+            |seen| Some(seen.remaining_checks),
+        ),
+        (
+            "js_host_memory_remaining_max_low_total",
+            "counter",
+            "Readings of each host that showed more memory in use than the charge by remaining maximum the walk before them made.",
+            |seen| Some(seen.remaining_too_low),
+        ),
+        (
+            "js_host_memory_remaining_max_short_bytes_total",
+            "counter",
+            "What each host's readings showed beyond the charge by remaining maximum, summed over the readings counted in js_host_memory_remaining_max_low_total, in bytes.",
+            |seen| Some(seen.remaining_short_bytes),
+        ),
     ];
-    for (name, kind, help, of) in per_host {
+    for &(name, kind, help, of) in per_host {
         family(out, name, kind, help);
         for (host, seen) in &view.hosts {
             if let Some(value) = of(seen) {
@@ -514,6 +557,15 @@ fn curves(out: &mut String, view: &CurveView) {
     family(out, name, "gauge", help);
     let _ = writeln!(out, "{name}{{state=\"curve\"}} {}", view.curve_classes);
     let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.flat_classes);
+    let name = "js_memory_curve_classes";
+    let help = "Job classes with a profile, by whether they pass all six memory checks: curve (charged their remaining maximum on the hosts --memory-curve-hosts names under `on`) or flat (failing a check, charged their flat memory booking).";
+    family(out, name, "gauge", help);
+    let _ = writeln!(
+        out,
+        "{name}{{state=\"curve\"}} {}",
+        view.memory_curve_classes
+    );
+    let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.memory_flat_classes);
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
     family(out, name, "gauge", help);

@@ -164,7 +164,9 @@ impl Refused {
 fn figures(refusal: &Refusal) -> String {
     let (unit, scale) = match refusal.kind {
         RefusalKind::Cpu | RefusalKind::CpuCurve => ("m", 1),
-        RefusalKind::PredictedMemory | RefusalKind::BookedMemory => ("MiB", 1 << 20),
+        RefusalKind::PredictedMemory | RefusalKind::BookedMemory | RefusalKind::MemoryCurve => {
+            ("MiB", 1 << 20)
+        }
         RefusalKind::ColdCap => ("cold", 1),
     };
     let (counted, new, limit) = (

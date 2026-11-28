@@ -1,15 +1,17 @@
 //! The memory curve of a class: what a job of the class would hold at each 2 s slot of its age,
 //! with the usual memory margin, and what a running job of the class is still projected to hold
-//! at each slot ahead of it. Nothing books it: the job service reads it in shadow, to say where a
-//! booking that follows it would have placed a job differently from the flat memory booking
-//! (`docs/design/placement-profiles-live.md`, "Memory over time, in shadow").
+//! at each slot ahead of it. The job service books the remaining maximum
+//! ([`MemoryCurve::remaining_max`]) of a class that passes the six memory checks on the hosts
+//! `--memory-curve-hosts` names, and reads the same figures in shadow elsewhere
+//! (`docs/design/memory-over-time.md`). Where one to three kept runs reached a slot, the figure
+//! is their own largest value with the margin rather than the flat booking, and never above it.
 //!
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and is in
 //! bytes. All arithmetic is integer, so every architecture agrees.
 
 use crate::MIB;
 use crate::curve::{CURVE_SLOTS, TAIL_SLOT, age_slot};
-use crate::profile::{CHECK_RUNS, MIN_SLOT_RUNS, Profile};
+use crate::profile::{CHECK_RUNS, MEMORY_UNIT, MIN_SLOT_RUNS, Profile, RunSeries, slot_values};
 use crate::summary::sized;
 
 /// What a class would hold at each slot of a job's age, and how many kept runs reached each slot.
@@ -17,6 +19,7 @@ use crate::summary::sized;
 pub struct MemoryCurve {
     booking: Vec<u64>,
     reach: Vec<usize>,
+    top: Vec<u64>,
     flat_bytes: u64,
 }
 
@@ -27,7 +30,9 @@ impl MemoryCurve {
     /// of its runs' largest second ([`Profile::slot_p90`]) and [`TAIL_SLOT`] that of their peaks
     /// after 128 s ([`Profile::tail_p90`]), each with the margin of the flat memory booking
     /// (`1.2 x p90 + 128 MiB`), while at least [`MIN_SLOT_RUNS`] kept runs reached it; else, and
-    /// never above, `flat_bytes`.
+    /// never above, `flat_bytes`. Its `top` holds, at a slot that at least one kept run reached,
+    /// the largest value of those runs (unweighted) with the same margin and never above
+    /// `flat_bytes`, and `flat_bytes` where none did.
     #[must_use]
     pub fn of(profile: &Profile, flat_bytes: u64, at_ms: u64) -> Option<Self> {
         if profile.window().runs < CHECK_RUNS {
@@ -39,19 +44,28 @@ impl MemoryCurve {
                 sized(u64::from(mib) * MIB).min(flat_bytes)
             })
         };
+        let top_of = |own: Option<u32>| {
+            own.map_or(flat_bytes, |mib| {
+                sized(u64::from(mib) * MIB).min(flat_bytes)
+            })
+        };
         let mut booking = Vec::with_capacity(CURVE_SLOTS);
         let mut reach = Vec::with_capacity(CURVE_SLOTS);
+        let mut top = Vec::with_capacity(CURVE_SLOTS);
         for (slot, own) in profile.slot_p90s(at_ms).into_iter().enumerate() {
             let runs = profile.slot_runs(slot);
             booking.push(held(own, runs));
             reach.push(runs);
+            top.push(top_of(profile.slot_max(slot)));
         }
         let runs = profile.tail_runs();
         booking.push(held(profile.tail_p90(at_ms), runs));
         reach.push(runs);
+        top.push(top_of(profile.tail_max()));
         Some(Self {
             booking,
             reach,
+            top,
             flat_bytes,
         })
     }
@@ -85,5 +99,92 @@ impl MemoryCurve {
         } else {
             self.booking(slot)
         }
+    }
+
+    /// Kept runs that reached `slot` (for [`TAIL_SLOT`], that lasted past 128 s); a slot past
+    /// it reads [`TAIL_SLOT`].
+    #[must_use]
+    pub fn reach(&self, slot: usize) -> usize {
+        self.reach[slot.min(TAIL_SLOT)]
+    }
+
+    /// The figure at `slot`: the booking where at least [`MIN_SLOT_RUNS`] kept runs reached it,
+    /// the largest of those runs with the margin where one to three did, and the flat booking
+    /// where none did.
+    fn figure(&self, slot: usize) -> u64 {
+        if self.reach[slot] >= MIN_SLOT_RUNS {
+            self.booking[slot]
+        } else {
+            self.top[slot]
+        }
+    }
+
+    /// What a job `age_ms` old holds now, in bytes: the figure at its own slot (the booking
+    /// where at least [`MIN_SLOT_RUNS`] kept runs reached it, the largest of the one to three
+    /// that did with the margin, never above flat), and the flat booking when none did (the job
+    /// has outlived every kept run).
+    #[must_use]
+    pub fn present(&self, age_ms: u64) -> u64 {
+        self.figure(age_slot(age_ms))
+    }
+
+    /// The most a job `age_ms` old is still projected to hold from now on, in bytes: the
+    /// largest figure over its own slot and every later slot up to [`TAIL_SLOT`] that at least
+    /// one kept run reached; the flat booking when no kept run reached its own slot. Never above
+    /// the flat booking.
+    #[must_use]
+    pub fn remaining_max(&self, age_ms: u64) -> u64 {
+        let own = age_slot(age_ms);
+        if self.reach[own] == 0 {
+            return self.flat_bytes;
+        }
+        (own..CURVE_SLOTS)
+            .filter(|&slot| self.reach[slot] > 0)
+            .map(|slot| self.figure(slot))
+            .max()
+            .unwrap_or(self.flat_bytes)
+    }
+
+    /// The remaining maximum of a job just started.
+    #[must_use]
+    pub fn age0(&self) -> u64 {
+        self.remaining_max(0)
+    }
+
+    /// Whether `run`, a finished run of the class, held more at some age than this curve (the
+    /// class's curve before it learned the run) had charged it from there on. Its slots are
+    /// walked in age order (its start slots, then [`TAIL_SLOT`] with its peak after 128 s when
+    /// it lasted past it); the charge is the smallest remaining maximum over the slots walked
+    /// so far, where a slot no kept run reached leaves the charge as it was (the run outlived
+    /// every kept run, and only memory that then rose above what it was charged counts). The run
+    /// misses when its value, in bytes, is above the charge at some slot. A series with no
+    /// point never misses.
+    #[must_use]
+    pub fn misses(&self, run: RunSeries<'_>) -> bool {
+        let Some((slots, tail)) = slot_values(MEMORY_UNIT, run) else {
+            return false;
+        };
+        let mut ahead = vec![0u64; CURVE_SLOTS];
+        let mut most = 0;
+        for slot in (0..CURVE_SLOTS).rev() {
+            if self.reach[slot] > 0 {
+                most = most.max(self.figure(slot));
+            }
+            ahead[slot] = most;
+        }
+        let walked = slots
+            .into_iter()
+            .enumerate()
+            .chain(tail.map(|peak| (TAIL_SLOT, peak)));
+        let mut charge = self.flat_bytes;
+        for (slot, value) in walked {
+            if self.reach[slot] > 0 {
+                charge = charge.min(ahead[slot]);
+            }
+            if u64::from(value) * MIB > charge {
+                return true;
+            }
+        }
+        false
     }
 }

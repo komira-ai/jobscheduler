@@ -510,6 +510,7 @@ impl Engine {
         }
         let request = (operation, walker.request.clone());
         self.judge_cpu(operation, curved.judged);
+        self.tell_memory_judged(operation, &only);
         let granted = self.place_one(request, (walker.wall, walker.charge), only.clone(), now);
         let refused = self.book_refusals(&walker.job);
         // A placement held below changes the scheduler; a round that placed nothing ticked it

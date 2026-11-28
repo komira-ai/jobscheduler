@@ -247,22 +247,28 @@ impl Engine {
     }
 
     /// The capacity the store holds a placement on `host` to, which `capacity` is: the CPU
-    /// lifted off a host that books by curve (rule 1 judged it), the rest as it is.
+    /// lifted off a host that books by curve (rule 1 judged it), the memory of a host whose
+    /// memory the walk judges by remaining maximum held to what the room holds it to
+    /// ([`crate::room::Room::judge_memory`]), the rest as it is.
     pub(super) fn commit_capacity(
         &self,
         host: &HostId,
         capacity: Option<&Capacity>,
     ) -> Option<Capacity> {
-        let lifted = |capacity: &Capacity| Capacity {
-            cpu_millis: u64::MAX,
-            ..*capacity
-        };
-        capacity.map(|capacity| {
+        let held = self.room.capacity(host);
+        let memory_bytes =
+            |capacity: &Capacity| held.map_or(capacity.memory_bytes, |held| held.memory_bytes);
+        let cpu_millis = |capacity: &Capacity| {
             if self.books_by_curve(host) {
-                lifted(capacity)
+                u64::MAX
             } else {
-                *capacity
+                capacity.cpu_millis
             }
+        };
+        capacity.map(|capacity| Capacity {
+            cpu_millis: cpu_millis(capacity),
+            memory_bytes: memory_bytes(capacity),
+            ..*capacity
         })
     }
 
@@ -271,6 +277,7 @@ impl Engine {
     /// curve, so no host has a peak), and `None` under [`Curves::Off`].
     pub(super) fn curve_view_of(&self) -> Option<CurveView> {
         let (curve_classes, flat_classes) = self.sizes.curve_counts();
+        let (memory_curve_classes, memory_flat_classes) = self.sizes.memory_curve_counts();
         let host_peaks = match self.curves {
             Curves::On => self.book.peaks.clone(),
             Curves::Shadow | Curves::Off => BTreeMap::new(),
@@ -279,6 +286,8 @@ impl Engine {
             curve_classes,
             flat_classes,
             host_peaks,
+            memory_curve_classes,
+            memory_flat_classes,
         };
         (self.curves != Curves::Off).then_some(view)
     }

@@ -13,7 +13,7 @@
 //!   provider is called included) and each that failed over (a `capacity` or `quota` refusal,
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
-//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`), and each job whose wait for
+//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `memory-curve`), and each job whose wait for
 //!   its CPU curve ran out so that it was tested flat, and each job start a host's agent refused,
 //!   by host and refusal code, each try of a job's completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
