@@ -1,28 +1,23 @@
-//! What the black-box tests of the released js-agent and js-server judge by.
+//! What the black-box test of the released js-agent judges by.
 //!
-//! The tests (tests/released.rs) take the released artifacts as the farm takes them: the js-agent
-//! `.deb` of the release, installed with apt from the suite `testing` and started under systemd
-//! with flags of the farm's shape ([`AGENT_FLAGS`]), and the js-server image of the release (the
-//! js-lease-server OCI image, a file of the GitHub release), loaded into Docker and started with
-//! the control host's command line ([`SERVER_ARGS`]), their neighbours faked. They drive both only
-//! from outside: the job service's API, the agent's health route, the files the package installs,
-//! the jobs the agent runs. This crate is the part of them that decides: the pass conditions as
-//! numbers (the constants below), the wait that measures them on an injected clock
-//! ([`Watch`]: the black-box test's is the system's, and it waits for real; the judge's tests move
-//! a clock of their own), the readers of the job service's answers ([`host`], [`job`], [`result`]) and of
-//! the programs the tests run ([`loaded_image`], [`previous_version`]), and the farm's shapes with
-//! the values a test fills in ([`render`]).
+//! The test is the Buck2 target `//crates/js-blackbox:released_blackbox`, a `blackbox_test` of
+//! buildrules (its `rules/blackbox`): the released js-agent `.deb` is unpacked onto the build
+//! farm's base image, and the driver (tests/bin/driver.rs) starts it, with the flags of the farm's
+//! shape ([`AGENT_FLAGS`]), against this repository's js-lease-server, which the driver runs with
+//! the control host's command line ([`SERVER_ARGS`]). It drives both only from outside: the job
+//! service's API, the agent's health route, the files the package ships. This crate is the part of
+//! it that decides: the pass conditions as numbers (the constants below), the wait that measures
+//! them on an injected clock ([`Watch`]: the driver's is the system's, and it waits for real; the
+//! judge's tests move a clock of their own), the reader of the job service's host list
+//! ([`host`]), and the farm's shapes with the values a test fills in ([`render`]).
 //!
 //! # The pass conditions
 //!
-//! | test | passes when |
+//! | scenario | passes when |
 //! |---|---|
-//! | J6, the released server image | `/readyz` answers 200 within [`READY_WITHIN`] of the container's start, and a job run through the released agent ends with exit code 0 |
-//! | J1, the released `.deb` with the farm's flags | the host is in a session (listed live by the server, its health route 200) within [`SESSION_WITHIN`] of the unit's start, and a job that mounts a tree from the mount provider ends with exit code 0 |
-//! | the server's name not found for [`OUTAGE`] after the first contact | the host is listed live and its health route answers 200 at every probe of the outage, and a job submitted in it ends with exit code 0 |
-//! | the server unreachable for [`OUTAGE`] | the job keeps running through the outage, the agent is back in a session within [`BACK_WITHIN`] of the server's return, and the job ends with exit code 0 |
-//! | the server restarted while a job runs | at least one listing of the hosts is read after the restart and none shows the host lost, the job never shows its host silent or itself lost, and it ends with exit code 0 in its first attempt |
-//! | the agent updated while a job runs | the agent of the previous release is updated to the released one: the host lists the new version within [`SESSION_WITHIN`], the job is still running then, on its host and in its attempt (handed over, not drained), and it ends with exit code 0 in its first attempt |
+//! | J1, the released agent with the farm's flags | the host is in a session (listed live by the server with the package's version, its health route 200) within [`SESSION_WITHIN`] of the agent's start |
+//! | the server unreachable for [`OUTAGE`] | the agent is back in a session within [`BACK_WITHIN`] of the server's return |
+//! | the server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within [`SESSION_WITHIN`]) |
 
 mod read;
 mod render;
@@ -30,23 +25,18 @@ mod watch;
 
 use std::time::Duration;
 
-pub use read::{
-    HostSeen, JobSeen, ResultSeen, Version, host, job, loaded_image, previous_version, result,
-};
+pub use read::{HostSeen, host};
 pub use render::{arguments, render};
 pub use watch::{Held, Seen, Waited, Watch};
 
-/// J6: how long after the server's container starts its readiness route must answer 200.
-pub const READY_WITHIN: Duration = Duration::from_secs(60);
-
-/// J1: how long after the agent's unit starts the host must be in a session; also how long an
-/// updated agent has to list its new version.
+/// J1: how long after the agent starts the host must be in a session; also how long a restarted
+/// server has to list the host in a session again.
 pub const SESSION_WITHIN: Duration = Duration::from_secs(60);
 
 /// How long after the server is reachable again the agent must be back in a session.
 pub const BACK_WITHIN: Duration = Duration::from_secs(30);
 
-/// How long the server is unreachable, and how long its name is not found.
+/// How long the server is unreachable.
 pub const OUTAGE: Duration = Duration::from_secs(60);
 
 /// How often a wait or a hold probes.
@@ -58,19 +48,16 @@ pub const LIVE: &str = "HOST_STATE_LIVE";
 /// The job service's word for a host it has not heard within its grace.
 pub const LOST: &str = "HOST_STATE_LOST";
 
-/// The job service's word for a running job.
-pub const RUNNING: &str = "JOB_STATE_RUNNING";
-
-/// The job service's word for a job that ended with exit code 0.
-pub const SUCCEEDED: &str = "JOB_STATE_SUCCEEDED";
-
-/// The shape of the flags file of the farm's Linux hosts (`/etc/js-agent/flags`, which the
-/// packaged `js-agent-crun.service` reads with `--flags-file`), with placeholders for what is the
-/// farm's own. The file's header says what it mirrors.
+/// The shape of the connection and identity flags of the farm's Linux hosts' flags file, which
+/// the driver passes. The file's header says what it mirrors.
 pub const AGENT_FLAGS: &str = include_str!("../farm/js-agent.flags");
 
+/// The shape of the rest of the farm's flags file: the job runtime's flags, which an agent that
+/// runs no job refuses, so the driver does not pass them yet. The file's header says why.
+pub const AGENT_JOB_FLAGS: &str = include_str!("../farm/js-agent-jobs.flags");
+
 /// The shape of the control host's js-server command line, one argument a line, with
-/// placeholders for the addresses. The file's header says what it mirrors.
+/// placeholders for the addresses and directories. The file's header says what it mirrors.
 pub const SERVER_ARGS: &str = include_str!("../farm/js-server.args");
 
 /// The shape of the farm's Linux pool file, which the server's first `--agent-pool-config`

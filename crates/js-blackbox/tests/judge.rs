@@ -1,5 +1,5 @@
-//! The judge of the black-box tests, on its own: the wait and the hold on a clock the test
-//! moves, the readers on answers written out here, and the farm's shapes rendered. Nothing here
+//! The judge of the black-box test, on its own: the wait and the hold on a clock the test moves,
+//! the reader of the host list on answers written out here, and the farm's shapes rendered. Nothing here
 //! waits, starts a program or opens a socket.
 
 use std::collections::BTreeMap;
@@ -7,9 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use js_blackbox::{
-    AGENT_FLAGS, BACK_WITHIN, FARM_POOL, Held, HostSeen, JobSeen, MAC_POOL, OUTAGE, PROBE_EVERY,
-    READY_WITHIN, ResultSeen, SERVER_ARGS, SESSION_WITHIN, Seen, Version, Waited, Watch, arguments,
-    host, job, loaded_image, previous_version, render, result,
+    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, FARM_POOL, Held, HostSeen, MAC_POOL, OUTAGE,
+    PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, Waited, Watch, arguments, host, render,
 };
 use js_types::Monotonic;
 use serde_json::json;
@@ -41,8 +40,7 @@ fn with_watch<R>(clock: &Hand, body: impl FnOnce(&mut Watch<'_>) -> R) -> R {
 }
 
 #[test]
-fn the_pass_conditions_are_60_60_30_and_60_seconds() {
-    assert_eq!(READY_WITHIN, Duration::from_secs(60));
+fn the_pass_conditions_are_60_30_and_60_seconds() {
     assert_eq!(SESSION_WITHIN, Duration::from_secs(60));
     assert_eq!(BACK_WITHIN, Duration::from_secs(30));
     assert_eq!(OUTAGE, Duration::from_secs(60));
@@ -245,130 +243,6 @@ fn a_host_is_read_from_the_list_by_its_id() {
     assert_eq!(host(&json!({"hosts": {}}), "blackbox-node"), None);
 }
 
-#[test]
-fn a_job_and_its_result_are_read_from_the_gateways_answers() {
-    let running = json!({"job": {
-        "id": "j", "state": "JOB_STATE_RUNNING", "hostId": "blackbox-node", "attempt": 1
-    }});
-    let seen = job(&running).expect("a job");
-    assert_eq!(
-        seen,
-        JobSeen {
-            state: "JOB_STATE_RUNNING".to_owned(),
-            host_id: "blackbox-node".to_owned(),
-            attempt: 1,
-            host_silent: false,
-        }
-    );
-    assert!(!seen.ended());
-    let silent =
-        json!({"job": {"state": "JOB_STATE_RUNNING", "hostSilentSinceMs": "1800000000000"}});
-    let seen = job(&silent).expect("a job");
-    assert!(seen.host_silent);
-    assert_eq!(seen.host_id, "");
-    assert_eq!(seen.attempt, 0);
-    for state in [
-        "JOB_STATE_SUCCEEDED",
-        "JOB_STATE_FAILED",
-        "JOB_STATE_CANCELLED",
-        "JOB_STATE_LOST",
-        "JOB_STATE_FAILED_TO_START",
-    ] {
-        assert!(
-            job(&json!({"job": {"state": state}})).expect(state).ended(),
-            "{state}"
-        );
-    }
-    assert_eq!(job(&json!({})), Err("no job in {}".to_owned()));
-    assert_eq!(
-        job(&json!({"job": 3})),
-        Err("no job in {\"job\":3}".to_owned())
-    );
-    assert_eq!(
-        job(&json!({"job": {"id": "j"}})),
-        Err("a job with no state: {\"id\":\"j\"}".to_owned())
-    );
-
-    let zero = json!({"result": {"state": "JOB_STATE_SUCCEEDED", "exitCode": 0, "attempt": 1}});
-    assert_eq!(
-        result(&zero),
-        Ok(ResultSeen {
-            state: "JOB_STATE_SUCCEEDED".to_owned(),
-            exit_code: Some(0),
-            attempt: 1,
-        })
-    );
-    let no_exit = json!({"result": {"state": "JOB_STATE_LOST"}});
-    assert_eq!(
-        result(&no_exit),
-        Ok(ResultSeen {
-            state: "JOB_STATE_LOST".to_owned(),
-            exit_code: None,
-            attempt: 0,
-        })
-    );
-    assert_eq!(result(&json!([])), Err("no result in []".to_owned()));
-    assert_eq!(
-        result(&json!({"result": {}})),
-        Err("a result with no state: {}".to_owned())
-    );
-}
-
-#[test]
-fn the_image_docker_loaded_is_read_from_what_it_printed() {
-    let id = format!("sha256:{}", "ab".repeat(32));
-    assert_eq!(
-        loaded_image(&format!("Loaded image ID: {id}\n")),
-        Some(id.clone())
-    );
-    assert_eq!(
-        loaded_image(&format!("something first\nLoaded image: {id}  \n")),
-        Some(id.clone())
-    );
-    // A name, a short or an upper-case digest, and nothing loaded are not an image id.
-    assert_eq!(loaded_image("Loaded image: js-lease-server:latest\n"), None);
-    assert_eq!(loaded_image("Loaded image ID: sha256:abc\n"), None);
-    assert_eq!(
-        loaded_image(&format!("Loaded image ID: sha256:{}\n", "AB".repeat(32))),
-        None
-    );
-    assert_eq!(loaded_image(""), None);
-}
-
-#[test]
-fn versions_parse_order_and_print() {
-    assert_eq!(Version::parse("0.1.430"), Some(Version(0, 1, 430)));
-    assert_eq!(Version(0, 1, 430).to_string(), "0.1.430");
-    assert!(Version(0, 1, 99) < Version(0, 1, 100));
-    assert!(Version(0, 2, 0) > Version(0, 1, 999));
-    for bad in [
-        "",
-        "0.1",
-        "0.1.2.3",
-        "0.1.x",
-        "0..1",
-        "0.1.-1",
-        "0.1.99999999999999999999",
-    ] {
-        assert_eq!(Version::parse(bad), None, "{bad:?}");
-    }
-}
-
-#[test]
-fn the_previous_version_is_the_newest_below_the_release() {
-    let madison = "  js-agent | 0.1.431 | https://packages.example/apt testing/main amd64 Packages\n\
-                   \x20 js-agent | 0.1.430 | https://packages.example/apt testing/main amd64 Packages\n\
-                   \x20 js-agent | 0.1.428 | https://packages.example/apt testing/main amd64 Packages\n\
-                   \x20 js-agent | 0.1.429 | https://packages.example/apt testing/main amd64 Packages\n\
-                   a line of no version\n";
-    assert_eq!(
-        previous_version(madison, Version(0, 1, 430)),
-        Some(Version(0, 1, 429))
-    );
-    assert_eq!(previous_version(madison, Version(0, 1, 428)), None);
-    assert_eq!(previous_version("", Version(0, 1, 430)), None);
-}
-
 fn values(pairs: &[(&'static str, &str)]) -> BTreeMap<&'static str, String> {
     pairs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect()
 }
@@ -414,25 +288,26 @@ fn an_argument_shape_is_its_lines_without_comments() {
 }
 
 #[test]
-fn the_farm_shapes_render_with_the_values_the_black_box_test_gives() {
-    // The test fills exactly these; a shape that gains or loses a placeholder fails here before
-    // it fails on a runner.
+fn the_farm_shapes_render_with_the_values_the_black_box_driver_gives() {
+    // The driver fills exactly these; a shape that gains or loses a placeholder fails here before
+    // it fails on the build farm.
     let flags = render(
         AGENT_FLAGS,
         &values(&[
             ("server_name", "js.blackbox.test"),
             ("agent_port", "7301"),
             ("pool", "blackbox"),
-            ("registry_port", "5000"),
-            ("egress_endpoint", "192.0.2.5:9300"),
+            ("facts", "/scratch/facts.json"),
+            ("ca_cert", "/scratch/ca.pem"),
+            ("host_cert", "/scratch/host.crt"),
+            ("host_key", "/scratch/host.key"),
         ]),
     )
     .expect("the agent's flags");
     let lines = arguments(&flags);
     assert_eq!(lines[0], "--server=https://js.blackbox.test:7301");
-    assert!(lines.contains(&"--host-cert=/var/lib/hostkeeper/identity/host.crt".to_owned()));
-    assert!(lines.contains(&"--egress-allow=192.0.2.5:9300".to_owned()));
-    // The flags the packaged unit already sets are not repeated.
+    assert!(lines.contains(&"--host-cert=/scratch/host.crt".to_owned()));
+    // The flags the packaged unit sets are not repeated.
     for set in [
         "--token-file",
         "--health-listen",
@@ -442,6 +317,12 @@ fn the_farm_shapes_render_with_the_values_the_black_box_test_gives() {
     ] {
         assert!(!flags.contains(set), "{set}");
     }
+    let jobs = render(
+        AGENT_JOB_FLAGS,
+        &values(&[("egress_endpoint", "192.0.2.5:9300")]),
+    )
+    .expect("the agent's job flags");
+    assert!(arguments(&jobs).contains(&"--egress-allow=192.0.2.5:9300".to_owned()));
 
     let args = render(
         SERVER_ARGS,
@@ -450,6 +331,9 @@ fn the_farm_shapes_render_with_the_values_the_black_box_test_gives() {
             ("job_port", "7302"),
             ("ready_port", "7303"),
             ("metrics_port", "7304"),
+            ("secrets", "/scratch/secrets"),
+            ("etc", "/scratch/etc"),
+            ("state", "/scratch/state"),
         ]),
     )
     .expect("the server's arguments");
@@ -461,7 +345,7 @@ fn the_farm_shapes_render_with_the_values_the_black_box_test_gives() {
     assert!(args.windows(2).any(|w| w == ["--boot", "resume"]));
     assert!(
         args.windows(2)
-            .any(|w| w == ["--store", "/run/secrets/store.url"])
+            .any(|w| w == ["--store", "/scratch/secrets/store.url"])
     );
 
     for pool in [FARM_POOL, MAC_POOL] {

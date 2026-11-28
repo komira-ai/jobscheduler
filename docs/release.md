@@ -105,9 +105,7 @@ next push that ships code. Nothing runs on a timer.
    suite `testing` of the apt repository at `https://packages.komira.ai/apt`; `check-apt` installs
    `js-agent` from that suite in a clean Ubuntu container on an amd64 and an arm64 runner; only when
    both installs passed are the same packages promoted into the suite `stable`
-   ([The apt repository](#the-apt-repository)). Once `check-apt` passed, `blackbox-linux` runs
-   the black-box tests of the released agent and server on Linux beside the promotion; nothing
-   waits for it yet, not even the gate `blackbox` (8a) ([The black-box tests](#the-black-box-tests)).
+   ([The apt repository](#the-apt-repository)).
 8. `gamma` (off until its variables are set, below) sets the release as the desired version of the
    service `js-server` on the update coordinator and waits for it to converge.
 8a. `blackbox`, the gate before the farm: the black-box tests of the release, the published bytes
@@ -464,7 +462,6 @@ of every other product of the repository as they are.
 | `testing-apt-index` | `apt-signing` | checks the two packages against `SHA256SUMS` and their attestation by artifacts.yml at this commit, merges them into the index read (`channels apt index`) and signs `Release` (`InRelease`, `Release.gpg`) with the repository's subkey (`channels apt sign`), which it then removes |
 | `testing-apt-write` | `apt-publish` | checks the packages again, uploads each once to the pool (never over other bytes), writes the signed index with `If-Match` on the ETags read, and invalidates `/apt/dists/*` on the CDN (`channels apt write`) |
 | `check-apt` | none | on an amd64 and an arm64 runner, in a clean Ubuntu container pinned by digest: adds the repository with its keyring, installs `js-agent=X.Y.Z` from `testing`, and checks the version, the files, that the agent's own start check accepts the job user `jsjob` (a system account with no home and no login) and its subordinate uid and gid ranges, that nothing is enabled and that nothing runs (`channels check-apt`) |
-| `blackbox-linux` | none | only when `check-apt` passed: the black-box tests of the released agent and server on Linux (`js-blackbox.yml`, [The black-box tests](#the-black-box-tests)); no job waits for it yet |
 | `stable-apt-read`, `stable-apt-index`, `stable-apt-write` | as above | only when `check-apt` passed on both: read both suites, list in `stable` the entries `testing` holds for this version, held to the digests of `SHA256SUMS` (`channels apt promote`), sign, and write the index alone (`--no-pool`): `stable` serves the very bytes `testing` was checked with |
 
 No job holds both the signing key and the cloud role. A write that loses the race for the shared
@@ -799,58 +796,42 @@ Not proven until the first real run on `main`, and fixed there if it differs:
 - the draft and asset calls of `publish` (listing drafts, uploading to a draft, reading an asset
   back to compare it).
 
-## The black-box tests
+## The black-box test of the released agent
 
-`blackbox-linux` (after `check-apt` passed) calls `js-blackbox.yml`, which runs the program `released`
-of `crates/js-blackbox` (no libtest harness) as root on a hosted `ubuntu-24.04` runner. It is two
-parts. The wrapper, `released rig --version X.Y.Z`, installs and wires; it is the part another
-runner (an image of its own) would replace. The test itself, `released scenarios`, is given as
-flags what was installed and where each fake listens, starts the services under test, runs the
-scenarios and holds each to its pass condition, printing `PASS`, `FAIL` or `NOT RUN` for each.
+`//crates/js-blackbox:released_blackbox` is a `blackbox_test` of buildrules (its `rules/blackbox`):
+`buck2 test` runs it on the build farm, where the js-agent `.deb` is unpacked onto the farm's base
+image (no root, no install script, no systemd, loopback only) and the driver, the binary
+`js-blackbox-driver` of `crates/js-blackbox` (`tests/bin/driver.rs`), runs in it with the root as its one argument; the test is the
+driver's exit status. The package is pinned to a release (`crates/js-blackbox/BUCK`); a release
+passes the package it is about to publish in its place with
+`-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`.
 
-The released artifacts, taken as the farm takes them and driven only from outside:
+The driver runs the agent the package ships with the connection and identity flags of the farm's
+flags file (`crates/js-blackbox/farm/js-agent.flags`: the server by name over TLS, hostkeeper's facts
+file, its host certificate and key) and `--no-jobs`, against this repository's js-lease-server, the
+same release, which it runs in its own process with the control host's command line
+(`crates/js-blackbox/farm/js-server.args`: TLS on every listener, hosts admitted by their certificates,
+the store a SQLite file in place of Postgres; the test's own arguments are the SQLite store's and
+a pool of its own, which the agent joins, since an agent that runs no job reports none of the
+capabilities the farm's pools ask for), behind a TCP switch it can cut. It reads the job service's host list and the agent's health route, and says
+`PASS`, `FAIL` or `NOT RUN` for each scenario:
 
-- the js-agent `.deb` of the release, installed with apt from the suite `testing` (as `check-apt`
-  installs it), on a host made ready as a farm host is (a scratch disk with project quota,
-  hostkeeper's identity and facts files, tierstore's account and roots), with a flags file of the
-  farm's shape (`crates/js-blackbox/farm/js-agent.flags`), and run by the package's own
-  `js-agent-crun.service`;
-- the js-lease-server image of the release, downloaded from the GitHub release and checked against
-  its `SHA256SUMS`, loaded into Docker and started with the control host's command line
-  (`crates/js-blackbox/farm/js-server.args`: its user, a read-only root, no capability, TLS on every
-  listener, hosts admitted by their certificates).
-
-Their neighbours are fakes, each a process of its own speaking the real protocol, and no other
-service's package is installed:
-
-- the job image is served by a registry on the loopback (`released fake-registry`): the runner's own
-  `sleep`, which the agent reaches through its `--image-allow-loopback` entry;
-- tierstore's mount provider is `released fake-provider`, serving `jobscheduler.provider.v1` on the
-  socket the farm's flags name; it answers `Prepare` one way, chosen when it starts (`success`,
-  `refuse`, `unavailable`, `full` or `hold`), and the scenarios use `success` (J1's job mounts a tree
-  from it);
-- the server's Postgres store is the server's own SQLite store in its state directory (`--store`
-  naming `sqlite:...`, with `--allow-sqlite-store`, the one argument of `js-server.args` that is the
-  test's own).
-
-The `farm/` files keep the shape of the flags and the command line the farm commits (the same flags
-and kinds of value), with placeholders for the farm's names, addresses and ports; a change to the
-farm's flags is made to them in the same way.
-
-| Test | Passes when |
+| Scenario | Passes when |
 |---|---|
-| J6, the released server image | `/readyz` answers 200 within 60 s of the container's start, and a job run through the released agent ends with exit code 0 |
-| J1, the released `.deb` with the farm's flags | the host is listed live and the agent's health route answers 200 within 60 s of the unit's start, and a job that mounts a tree from the fake mount provider ends with exit code 0 |
-| The server's name not found for 60 s after the first contact | the host is listed live and the agent's health route answers 200 at every probe of the 60 s, and a job submitted in it ends with exit code 0 |
-| The server unreachable for 60 s | the job keeps running, the agent is back in a session within 30 s of the server's return, and the job ends with exit code 0 |
-| The server restarted while a job runs | at least one listing of the hosts is read after the restart and none shows the host lost, the job never shows its host silent or itself lost, and it ends with exit code 0 in its first attempt |
-| The agent updated while a job runs | from the previous release in `testing` to this one (the package installed with dpkg, the handover file written, the unit restarted): the host lists the new version within 60 s, the job is still running then (handed over, not drained), and it ends with exit code 0 in its first attempt |
+| J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
+| The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
+| The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
 
-A manual run of `js-blackbox.yml` (`gh workflow run js-blackbox.yml --ref <branch> -f
-version=X.Y.Z`) runs a branch's test against a release that is in `testing`. Nothing waits for
-`blackbox-linux` yet: it is not among the jobs the gate `blackbox` needs, so its failure makes the
-run red and holds back neither `stable`, the control-plane deploy nor `desired`, and `release-red`
-does not count it. Making it one of the gate's tests is a change of its own.
+What the farm's job cannot hold yet: the server's name not found after the first contact (the
+job's /etc/hosts and /etc/resolv.conf are read-only mounts and the released agent, a static program,
+reads nothing else, so the driver names the server `localhost` and cannot take the name away), a
+job of the agent (its crun runtime needs root, so the agent
+runs no job and refuses the farm's job runtime flags, kept in
+`crates/js-blackbox/farm/js-agent-jobs.flags`), an update of the agent from one package to the next
+(the runner puts one package at each path), and the server's image (no container runtime).
+
+The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
+build of that suite (`buck2 build`) runs no `blackbox_test`.
 
 ## The smoke bundle
 
@@ -1028,7 +1009,6 @@ whose upload did not finish is deleted before it is uploaded again.
 | `plan`, `build`, `sums`, `attest` or `verify` failed | No tag, no release | Re-run failed jobs. After `verify` failed nothing was published; fix the cause (a change to the workflow is a new push) or re-run. |
 | An apt job of `testing` failed, or all three attempts lost the race | The release is published; the suite holds this version or not | Re-run failed jobs: a re-run of a read job reads again, and a write never puts other bytes in the pool under a name it holds. A package already in the pool is accepted when its bytes are equal. |
 | `check-apt` failed | The release and `testing` hold the version; `stable` does not | Nothing is promoted, and `blackbox` is skipped, so neither `desired` nor the control-plane deploy runs: hosts and the control plane keep their version. Fix forward: the next release supersedes it in `testing`. |
-| `blackbox-linux` failed | Nothing waits for it yet: the release is published, promoted and deployed as if it had passed; the run is red | Read which scenario failed and what it saw (each failure names its pass condition and the agent's journal or the server's log). Fix forward with a new push. |
 | `beta-macos-pkg`, `beta-macos-first-install` or another black-box test failed, or `blackbox` itself (its build on the build farm) did | The release is published (and in `stable` when `check-apt` passed), but not deployed: the farm and the control plane keep their version; RELEASE-RED is open | Fix forward with a new push, or re-run the failed jobs (once the build farm answers, when it was the cause): `blackbox` runs again, and `desired` and the control-plane deploy follow when it passes. |
 | Another beta job or `promote-macos` failed | The release is published and deployed; RELEASE-RED is open | Fix forward with a new push; its green release run closes the issue. Re-running the failed jobs adds the macOS archives when the four beta jobs `promote-macos` needs pass. |
 | A run that `turn` gave the turn failed after it, and a newer release has been published since | The failed run is older than what is deployed | Do not re-run its failed jobs: a re-run keeps its `turn`, and its `gamma` or control-plane deploy would move those back to the older version (`desired` checks and starts nothing for an older release, so hostkeeper is not moved). Fix forward. |

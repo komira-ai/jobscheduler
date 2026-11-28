@@ -1246,21 +1246,15 @@ dependencies = [
 name = "js-blackbox"
 version = "0.1.0"
 dependencies = [
- "clap",
- "flate2",
  "hex",
  "js-client",
- "js-proto",
+ "js-lease-server",
  "js-system-clock",
  "js-testkit",
  "js-types",
  "rcgen",
- "rustix",
  "serde_json",
- "sha2",
- "tar",
  "tokio",
- "tonic",
 ]
 
 [[package]]
