@@ -24,8 +24,11 @@
 //! does not know is kept with the attempt and written back, as a job row's is, so a build one
 //! release back rewrites a later build's history without losing its fields.
 //!
-//! An attempt whose reason is host memory stores its reason as an exit (0) with tag 13 beside
-//! it (`host_memory_fields`), which a build from before the tag keeps with the attempt.
+//! An attempt that was retried keeps what its host reported it used up to its end, in tags 13 to
+//! 15 of its item ([`attempt_tag::PEAK_MEMORY`], [`attempt_tag::SWAP_PEAK`] and
+//! [`attempt_tag::MEMORY_SERIES`], each written when the attempt has it). An attempt without
+//! them, as every one written before them, reads with no usage, and a build from before them
+//! keeps them as fields it does not know and writes them back unchanged.
 //!
 //! The row of one attempt, `attempt/<job id>/<n>`, is a format byte and the fields of
 //! [`attempt_row_tag`]: the job and the attempt's number, which its key repeats and a read
@@ -37,13 +40,14 @@ use std::time::Duration;
 use js_state::StoreTime;
 use js_types::{HostId, RetryPolicy};
 
-use super::host_memory_fields::{self, attempt_host_memory_tag::HOST_MEMORY};
 use super::{
     Carried, DecodeError, Fields, Writer, bool_of, byte_of, host_of, i32_of, items_of, job_id_of,
-    list, result_fields, state_code, state_of, text, text_of, texts, time, time_of,
+    list, result_fields, state_code, state_of, text, text_of, texts, time, time_of, u64_of,
     whole_fields::u32_of,
 };
-use crate::attempt::{Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail};
+use crate::attempt::{
+    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage,
+};
 use crate::error::JobStoreError;
 use crate::ids::JobId;
 use crate::record::{JobState, StartFailure};
@@ -91,6 +95,13 @@ pub(crate) mod attempt_tag {
     pub const START_FAILURE_DETAIL: u16 = 11;
     /// Whether another attempt was queued after it (u8, 0 or 1).
     pub const RETRIED: u16 = 12;
+    /// The most memory its group held, in bytes (u64), when its host reported a usage.
+    pub const PEAK_MEMORY: u16 = 13;
+    /// The most swap its group held at once, in bytes (u64), when its host reported it.
+    pub const SWAP_PEAK: u16 = 14;
+    /// Its non-file memory series up to its end (a memory series value, as a result's), when
+    /// its host reported a well-formed one.
+    pub const MEMORY_SERIES: u16 = 15;
 }
 
 /// The tags of the row of one attempt, `attempt/<job id>/<n>`.
@@ -261,7 +272,6 @@ fn attempt_value(attempt: &Attempt) -> Result<Vec<u8>, JobStoreError> {
         end.reason
             .map(|reason| vec![result_fields::reason_code(reason)]),
     );
-    row.put_opt(HOST_MEMORY, end.reason.and_then(host_memory_fields::value));
     row.put_opt(
         t::START_FAILURE,
         end.start_failure
@@ -272,6 +282,20 @@ fn attempt_value(attempt: &Attempt) -> Result<Vec<u8>, JobStoreError> {
         end.start_failure_detail.as_deref().map(text),
     );
     row.put(t::RETRIED, [u8::from(attempt.retried)]);
+    let usage = end.usage.as_ref();
+    let bytes = |value: Option<u64>| value.map(|bytes| bytes.to_be_bytes().to_vec());
+    row.put_opt(
+        t::PEAK_MEMORY,
+        bytes(usage.and_then(|usage| usage.peak_memory_bytes)),
+    );
+    row.put_opt(
+        t::SWAP_PEAK,
+        bytes(usage.and_then(|usage| usage.peak_swap_bytes)),
+    );
+    row.put_opt(
+        t::MEMORY_SERIES,
+        result_fields::memory_series_value(usage.and_then(|usage| usage.memory_series.as_ref())),
+    );
     row.finish(&attempt.carried)
 }
 
@@ -284,14 +308,13 @@ fn history_of(tag: u16, value: Vec<u8>) -> Result<Vec<Attempt>, DecodeError> {
 fn attempt_of(item: &[u8]) -> Result<Attempt, DecodeError> {
     use attempt_tag as t;
     let mut fields = Fields::of(item)?;
-    let reason = fields.opt(t::REASON, result_fields::reason_of)?;
-    let reason = reason.map(|reason| host_memory_fields::refined(&mut fields, HOST_MEMORY, reason));
     let end = AttemptRecord {
         outcome: fields.need(t::OUTCOME, outcome_of)?,
         exit_code: fields.opt(t::EXIT_CODE, i32_of)?,
-        reason,
+        reason: fields.opt(t::REASON, result_fields::reason_of)?,
         start_failure: fields.opt(t::START_FAILURE, start_failure_of)?,
         start_failure_detail: fields.opt(t::START_FAILURE_DETAIL, text_of)?,
+        usage: usage_of(&mut fields)?,
     };
     Ok(Attempt {
         number: fields.need(t::NUMBER, number_of)?,
@@ -304,6 +327,17 @@ fn attempt_of(item: &[u8]) -> Result<Attempt, DecodeError> {
         retried: fields.opt(t::RETRIED, bool_of)?.unwrap_or(false),
         carried: fields.carried(),
     })
+}
+
+/// What an attempt's item holds of what it used: `None` when it holds none of tags 13 to 15.
+fn usage_of(fields: &mut Fields) -> Result<Option<AttemptUsage>, DecodeError> {
+    use attempt_tag as t;
+    let usage = AttemptUsage {
+        peak_memory_bytes: fields.opt(t::PEAK_MEMORY, u64_of)?,
+        peak_swap_bytes: fields.opt(t::SWAP_PEAK, u64_of)?,
+        memory_series: fields.opt(t::MEMORY_SERIES, result_fields::memory_series_of)?,
+    };
+    Ok((usage != AttemptUsage::default()).then_some(usage))
 }
 
 /// The row of the ended attempt `attempt` of the job `job`.

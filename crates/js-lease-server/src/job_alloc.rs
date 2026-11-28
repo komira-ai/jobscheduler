@@ -327,12 +327,9 @@ fn reason_of(job: &JobRecord) -> EndReason {
         JobState::Succeeded | JobState::Failed => {
             match job.result.as_ref().map(|result| result.reason) {
                 Some(ResultReason::WallLimit) => EndReason::WallLimit,
-                Some(ResultReason::Memory) => EndReason::Memory,
+                Some(ResultReason::Memory | ResultReason::HostMemory) => EndReason::Memory,
                 Some(ResultReason::Cancelled) => EndReason::Cancelled,
-                // The kernel ended the process for its host's memory: it exited, as an agent
-                // from before the flag reports it.
-                Some(ResultReason::Exit | ResultReason::InputFailed | ResultReason::HostMemory)
-                | None => EndReason::Exited,
+                Some(ResultReason::Exit | ResultReason::InputFailed) | None => EndReason::Exited,
             }
         }
         // Queued again: a retry ended the attempt the allocation held, as its history's last
@@ -350,10 +347,11 @@ fn reason_of(job: &JobRecord) -> EndReason {
 
 /// Why the allocation of an attempt that `end` says ended, and that a retry followed, is
 /// freed: its host lost, its start timed out, its process ended by the kernel for its host's
-/// memory (it exited), or its start refused (a retry follows nothing else).
+/// memory (for memory, as a job that ended so is), or its start refused (a retry follows
+/// nothing else).
 fn retried_reason(end: &AttemptRecord) -> EndReason {
     if end.reason == Some(ResultReason::HostMemory) {
-        return EndReason::Exited;
+        return EndReason::Memory;
     }
     match (end.outcome, end.start_failure) {
         (AttemptOutcome::HostLost, _) => EndReason::HostAbsent,

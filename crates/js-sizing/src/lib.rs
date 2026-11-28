@@ -21,8 +21,10 @@
 //! * **Samples.** A success with a non-zero measured peak (zero is not a measurement)
 //!   and a wall time of at least one second, or an own-limit memory kill. A kill is a
 //!   sample of at least its booking, the limit it died at (a host that kills a job for
-//!   memory holds it at its booking). Failed non-OOM runs, lost or
-//!   cancelled runs and node-pressure kills are not samples. A success that reached its
+//!   memory holds it at its booking). Failed non-OOM runs and lost or
+//!   cancelled runs are not samples. A node-pressure kill (its host ran short of memory, not
+//!   its own limit) is a held sample of its peak plus its swap peak, whatever its wall time:
+//!   what it held until the kill is a lower bound of its need, and it sets no floor. A success that reached its
 //!   booking ([`Run::limit_hits`] above zero: the caller judges it) needed at least the
 //!   booking: it is a held sample of `max(peak, booked)`, so its key books a step above the
 //!   booking next, and steps again while its runs keep reaching it. A success that swapped
@@ -181,7 +183,7 @@ pub use curve::{
     age_slot,
 };
 pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
-pub use memory_curve::MemoryCurve;
+pub use memory_curve::{HeldOut, MemoryCurve};
 pub use profile::{
     BUCKETS, CHECK_RUNS, CPU_UNIT, Checked, Combine, FIT_PERMILLE, HALF_LIFE_MS, MAX_RUNS,
     MEMORY_UNIT, MIN_RUNS, MIN_SLOT_RUNS, OVERRUN_PERMILLE, Profile, RunSeries, SLOT_SECS,

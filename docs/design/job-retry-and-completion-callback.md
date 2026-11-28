@@ -368,7 +368,9 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   result are the current attempt's. When the job is queued for a retry, they are cleared, as a failed prepare clears host and placement
   today, and the attempt's values move into `attempt_history`. `times.queued_at_ms` stays the first submit. An earlier attempt's tails
   are not kept, because none of the attempts that retry has a result. Its exit code and reason are in its `Attempt`, its usage in its
-  `UsageRecord`, and its logs in the log store (section 3.8).
+  `UsageRecord`, and its logs in the log store (section 3.8). An attempt retried with what its host reported it used (a job the
+  kernel ended for its host's memory) also keeps that memory in its `Attempt`, tags 13 to 15 of its entry: its peak, its swap peak
+  and its memory series up to the kill, which sizing teaches its class ([memory-over-time.md](memory-over-time.md), build step 1b).
 - **Usage.** Each attempt's booking is already its own `UsageRecord`. It gains `attempt`. Sizing reads usage records as today. A lost
   attempt has no result and teaches the class nothing.
 - **Store.** The job record gains tags 67 (`retry`, in the spec), 68 (`callback`, in the spec, with its key replaced by the key's
@@ -665,9 +667,9 @@ renumbered, and no shipped field takes another meaning.
   from before it sends none, so its kills stay plain failures. A retry is a new placement with a new allocation id. It reaches a host that ran the
   job before only if that host's agent reports `start-fence` (section 3.5). The attempt's log prefix is built by the server and passes
   every agent's check (section 3.8).
-- **Stored rows.** Older builds carry the new job tags (`Carried`). A host-memory reason is stored as an exit beside a tag of its own
-  (`crates/js-jobs/src/codec/host_memory_fields.rs`), so an older build reads such a job, queued or failed, as a plain exit and still
-  places it. The `callback/` rows, the `idx/callback/` entries and the `attempt/`
+- **Stored rows.** Older builds carry the new job tags (`Carried`). A host-memory reason is the reason byte 5, which the release that
+  first taught a class from such an attempt (komira-ai/jobscheduler#1317) reads; a build before that one reads a job row holding it as
+  a later build's and leaves it alone. The `callback/` rows, the `idx/callback/` entries and the `attempt/`
   rows are new key prefixes, which an older build neither reads nor deletes.
 - **Instances of two versions over one store** (multi-instance.md, section 7). During a rolling update, an older instance could end a
   job that has a policy without retrying it, or end a job with a callback without making its row due. So each feature lands in two

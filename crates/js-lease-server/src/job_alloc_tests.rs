@@ -81,6 +81,10 @@ fn a_confirmation_frees_with_the_reason_of_the_jobs_end() {
             EndReason::Memory,
         ),
         (
+            with(JobState::Failed, Some(ResultReason::HostMemory)),
+            EndReason::Memory,
+        ),
+        (
             with(JobState::Failed, Some(ResultReason::Cancelled)),
             EndReason::Cancelled,
         ),
@@ -94,13 +98,13 @@ fn a_confirmation_frees_with_the_reason_of_the_jobs_end() {
     }
 }
 
-/// The allocation of an attempt the kernel ended for its host's memory is freed as exited,
+/// The allocation of an attempt the kernel ended for its host's memory is freed for memory,
 /// whether a retry followed it (the job is queued again, its last attempt marked retried) or the
-/// job ended failed with that reason: its process ran and the kernel ended it, which an agent
-/// from before the reason reported as an exit. It catches a host-memory retry freed as a
-/// refused start, the reason a retry that is no start failure or loss would otherwise get.
+/// job ended failed with that reason. It catches a host-memory retry freed as a refused start,
+/// the reason a retry that is no start failure or loss would otherwise get, and a retried
+/// attempt freed for another reason than a job that ended so.
 #[test]
-fn a_host_memory_end_frees_its_allocation_as_exited() {
+fn a_host_memory_end_frees_its_allocation_for_memory() {
     let (_store, jobs) = tables();
     let killed = JobEnd::HostMemory {
         exit_code: Some(137),
@@ -119,11 +123,11 @@ fn a_host_memory_end_frees_its_allocation_as_exited() {
         .retry_txn(&retried.id, AttemptRecord::of_end(&killed), now)
         .unwrap();
     assert_eq!(queued.state, JobState::Queued);
-    assert_eq!(reason_of(&queued), EndReason::Exited);
+    assert_eq!(reason_of(&queued), EndReason::Memory);
     let ended = run("job-ended");
     let failed = jobs.end_job(&ended.id, killed).unwrap();
     assert_eq!(failed.state, JobState::Failed);
-    assert_eq!(reason_of(&failed), EndReason::Exited);
+    assert_eq!(reason_of(&failed), EndReason::Memory);
 }
 
 /// A job whose input failed while it ran ends failed with reason input-failed, and its
@@ -822,6 +826,7 @@ fn each_attempt_of_a_retried_job_writes_its_own_usage_row() {
         reason: None,
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     };
     let not_before = jobs.now().unwrap().saturating_add(Duration::from_secs(1));
     let queued = jobs.retry_txn(&job.id, lost, not_before).unwrap();

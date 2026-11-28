@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use js_types::MemorySeries;
+
 use super::super::tests::bare_job;
 use super::*;
 use crate::codec::{LATER_FORMAT, decode_job, encode_job, field_of, rearranged, set_field};
@@ -85,6 +87,7 @@ fn first_attempt() -> Attempt {
             reason: Some(ResultReason::WallLimit),
             start_failure: Some(StartFailure::AgentRefused),
             start_failure_detail: Some("no-gpu".to_owned()),
+            usage: None,
         },
         retried: true,
         carried: Carried::default(),
@@ -106,6 +109,7 @@ fn second_attempt() -> Attempt {
             reason: None,
             start_failure: None,
             start_failure_detail: None,
+            usage: None,
         },
         retried: false,
         carried: Carried::default(),
@@ -392,6 +396,120 @@ fn every_outcome_failure_reason_and_policy_reads_back() {
     }
 }
 
+/// An attempt that keeps what it used writes it as tags 13 (its peak, a u64), 14 (its swap peak,
+/// a u64) and 15 (its memory series: the granularity as a u16, the run length as a u64, the
+/// partial flag, then each point as a u32), after its other fields, and reads back as written;
+/// an attempt with only one of them writes only that one and reads back with only it.
+///
+/// Catches a changed tag, width or order, a usage dropped on the way to the row or back, one
+/// part of it read as another, and a part written that the attempt does not have.
+#[test]
+fn an_attempts_usage_has_these_bytes() {
+    let name = "an_attempts_usage_has_these_bytes";
+    let series = MemorySeries::new(1, vec![256, 6144], 1_500_000, true).expect("a series");
+    let used = AttemptUsage {
+        peak_memory_bytes: Some(6 << 30),
+        peak_swap_bytes: Some(1 << 20),
+        memory_series: Some(series.clone()),
+    };
+    let job_with = |usage: AttemptUsage| {
+        let mut attempt = second_attempt();
+        attempt.end.usage = Some(usage);
+        let mut job = bare_job();
+        job.attempt =
+            AttemptTrail::from_parts(2, vec![attempt], 0, None, BTreeSet::from([host("host-b")]));
+        job
+    };
+    let mut series_bytes = vec![0, 1];
+    series_bytes.extend_from_slice(&1_500_000u64.to_be_bytes());
+    series_bytes.push(1);
+    series_bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0, 0x18, 0]);
+    let head = [
+        fld(1, &[0, 0, 0, 2]),
+        fld(2, b"host-b"),
+        fld(3, &[0]),
+        fld(4, &tm(20, 0)),
+        fld(5, &tm(21, 0)),
+        fld(7, &tm(22, 0)),
+        fld(12, &[0]),
+    ];
+    let peak = fld(13, &(6u64 << 30).to_be_bytes());
+    let swap = fld(14, &(1u64 << 20).to_be_bytes());
+    let points = fld(15, &series_bytes);
+    let cases = [
+        (
+            "every part",
+            used,
+            vec![peak.clone(), swap.clone(), points.clone()],
+        ),
+        (
+            "its peak",
+            AttemptUsage {
+                peak_memory_bytes: Some(6 << 30),
+                ..AttemptUsage::default()
+            },
+            vec![peak],
+        ),
+        (
+            "its swap peak",
+            AttemptUsage {
+                peak_swap_bytes: Some(1 << 20),
+                ..AttemptUsage::default()
+            },
+            vec![swap],
+        ),
+        (
+            "its series",
+            AttemptUsage {
+                memory_series: Some(series),
+                ..AttemptUsage::default()
+            },
+            vec![points],
+        ),
+    ];
+    for (case, usage, tail) in cases {
+        let job = job_with(usage);
+        let row = encode_job(&job).expect("encodes");
+        let entry = row_of(&[&head[..], &tail[..]].concat());
+        assert_eq!(field_of(&row, 70), Some(items(&[&entry])), "{name}: {case}");
+        assert_eq!(decode_job(&row), Ok(job), "{name}: {case} read back");
+    }
+}
+
+/// An attempt whose series is not well formed (a granularity that is no power of two) keeps
+/// its peak and writes no series, so its row still reads.
+///
+/// Catches a series written that no build could read back, which would make the job's whole
+/// row unreadable.
+#[test]
+fn an_attempts_series_that_is_not_well_formed_is_not_written() {
+    let name = "an_attempts_series_that_is_not_well_formed_is_not_written";
+    let mut attempt = second_attempt();
+    let malformed = MemorySeries {
+        granularity_secs: 3,
+        points: vec![1, 2],
+        run_usec: 2_000_000,
+        partial: false,
+    };
+    attempt.end.usage = Some(AttemptUsage {
+        peak_memory_bytes: Some(7),
+        peak_swap_bytes: None,
+        memory_series: Some(malformed),
+    });
+    let mut job = bare_job();
+    job.attempt = AttemptTrail::from_parts(2, vec![attempt], 0, None, BTreeSet::new());
+    let read = decode_job(&encode_job(&job).expect("encodes")).expect("reads");
+    let expected = AttemptUsage {
+        peak_memory_bytes: Some(7),
+        ..AttemptUsage::default()
+    };
+    assert_eq!(
+        read.attempt.history()[0].end.usage,
+        Some(expected),
+        "{name}: the usage read back"
+    );
+}
+
 /// A policy's value is three items: the attempts, then each wait as a time or empty.
 ///
 /// Catches a policy written with an empty wait as a zero time (a policy that then has no
@@ -584,12 +702,25 @@ fn a_bad_entry_value_is_refused() {
         (3, vec![5], DecodeError::Newer),
         (3, vec![0, 0], DecodeError::BadLength { tag: 3 }),
         (8, vec![0; 3], DecodeError::BadLength { tag: 8 }),
-        (9, vec![5], DecodeError::Newer),
+        (9, vec![6], DecodeError::Newer),
         (10, vec![4], DecodeError::BadValue { tag: 10 }),
         (10, vec![0], DecodeError::BadValue { tag: 10 }),
         (10, vec![13], DecodeError::Newer),
         (11, vec![0xff], DecodeError::NotUtf8 { tag: 11 }),
         (12, vec![2], DecodeError::BadValue { tag: 12 }),
+        (13, vec![0; 7], DecodeError::BadLength { tag: 13 }),
+        (14, vec![0; 9], DecodeError::BadLength { tag: 14 }),
+        (15, vec![0; 10], DecodeError::BadLength { tag: 15 }),
+        (
+            15,
+            [vec![0; 11], vec![0; 3]].concat(),
+            DecodeError::BadLength { tag: 15 },
+        ),
+        (
+            15,
+            [vec![0, 3], vec![0; 9]].concat(),
+            DecodeError::BadValue { tag: 15 },
+        ),
     ];
     for (tag, value, error) in cases {
         let fields = with(&base, tag, &value);

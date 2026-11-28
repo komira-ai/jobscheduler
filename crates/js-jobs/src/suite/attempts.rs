@@ -31,6 +31,7 @@ fn timed_out() -> AttemptRecord {
         reason: None,
         start_failure: Some(StartFailure::StartTimeout),
         start_failure_detail: Some("start-timeout".to_owned()),
+        usage: None,
     }
 }
 
@@ -234,6 +235,7 @@ fn host_memory() -> AttemptRecord {
         reason: Some(ResultReason::HostMemory),
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     }
 }
 

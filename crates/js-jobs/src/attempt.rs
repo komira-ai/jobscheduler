@@ -24,11 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use js_state::StoreTime;
-use js_types::{HostId, JobEventKind, QueueCode, QueueNote};
+use js_types::{HostId, JobEventKind, MemorySeries, QueueCode, QueueNote};
 
 use crate::codec::Carried;
 use crate::record::{Exclusion, JobRecord, JobState, StartFailure};
-use crate::result::{JobEnd, ResultReason};
+use crate::result::{JobEnd, Output, ResultReason};
 
 /// The most ended attempts a job's record keeps: appending past it drops the oldest, which
 /// [`AttemptTrail::dropped`] counts. Each attempt keeps its row ([`AttemptRow`]) whatever the
@@ -128,13 +128,48 @@ pub struct AttemptRecord {
     pub start_failure: Option<StartFailure>,
     /// The agent's own code or text for a start failure, when it gave one.
     pub start_failure_detail: Option<String>,
+    /// What the attempt used up to its end, when its host reported it: kept on an attempt that
+    /// was retried (a job the kernel ended for its host's memory, which job sizing then
+    /// teaches its class, `docs/design/memory-over-time.md`, build step 1b). `None` on the
+    /// attempt that ended the job, whose result keeps what it used, and on one that ended
+    /// without a report.
+    pub usage: Option<AttemptUsage>,
+}
+
+/// What one attempt used up to its end, as its host reported it: the memory a class is taught
+/// from, as a job's result keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttemptUsage {
+    /// The most memory its group held (`memory.peak`), in bytes, when the host reported a
+    /// usage.
+    pub peak_memory_bytes: Option<u64>,
+    /// The most swap its group held at once (`memory.swap.peak`), in bytes, when the host
+    /// reported it.
+    pub peak_swap_bytes: Option<u64>,
+    /// Its non-file memory second by second up to its end, when the host reported a
+    /// well-formed series.
+    pub memory_series: Option<MemorySeries>,
+}
+
+impl AttemptUsage {
+    /// What `output` reports of the memory its job used; `None` when it reports none of it.
+    #[must_use]
+    pub fn of(output: &Output) -> Option<AttemptUsage> {
+        let usage = AttemptUsage {
+            peak_memory_bytes: output.usage.map(|usage| usage.peak_memory_bytes),
+            peak_swap_bytes: output.usage.and_then(|usage| usage.peak_swap_bytes),
+            memory_series: output.memory_series.clone(),
+        };
+        (usage != AttemptUsage::default()).then_some(usage)
+    }
 }
 
 impl AttemptRecord {
     /// How the attempt that `end` ends the job with ended: its outcome by the state `end`
-    /// gives the job, its exit code and reason as its result has them, its start failure and
-    /// the agent's code of a refused start. What [`crate::JobStore::retry_txn`] is told of an
-    /// attempt that retries, as an end of the job records it.
+    /// gives the job, its exit code and reason as its result has them, its start failure, the
+    /// agent's code of a refused start and what the host reported it used
+    /// ([`AttemptUsage::of`]). What [`crate::JobStore::retry_txn`] is told of an attempt that
+    /// retries; an end of the job records it without the usage, which its result keeps.
     #[must_use]
     pub fn of_end(end: &JobEnd) -> AttemptRecord {
         let (exit_code, reason) = match end {
@@ -166,6 +201,7 @@ impl AttemptRecord {
             reason,
             start_failure,
             start_failure_detail,
+            usage: end.output().and_then(AttemptUsage::of),
         }
     }
 

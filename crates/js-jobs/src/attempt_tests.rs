@@ -23,6 +23,7 @@ fn record(
         reason,
         start_failure,
         start_failure_detail: detail.map(str::to_string),
+        usage: None,
     }
 }
 
@@ -79,25 +80,35 @@ fn simple_end() -> AttemptRecord {
     )
 }
 
-/// Asserts `of_end` of each variant with an exit code or none, carrying the reason.
+/// Asserts `of_end` of each variant with an exit code or none, carrying the reason and the
+/// memory its output reports.
 ///
-/// Catches an exit code or reason taken from the wrong variant, or an exit code dropped.
+/// Catches an exit code or reason taken from the wrong variant, an exit code dropped, and an
+/// end whose output's memory is not kept.
 #[test]
 fn of_end_exited_and_stopped_variants() {
     let name = "of_end_exited_and_stopped_variants";
     let o = output();
+    let kept = |record: AttemptRecord| AttemptRecord {
+        usage: Some(AttemptUsage {
+            peak_memory_bytes: Some(64 << 20),
+            peak_swap_bytes: None,
+            memory_series: None,
+        }),
+        ..record
+    };
     assert_eq!(
         AttemptRecord::of_end(&JobEnd::Exited {
             exit_code: 0,
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Succeeded,
             Some(0),
             Some(ResultReason::Exit),
             None,
             None
-        ),
+        )),
         "{name}: exit 0"
     );
     assert_eq!(
@@ -105,13 +116,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: 1,
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             Some(1),
             Some(ResultReason::Exit),
             None,
             None
-        ),
+        )),
         "{name}: exit 1"
     );
     assert_eq!(
@@ -119,13 +130,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: Some(137),
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             Some(137),
             Some(ResultReason::WallLimit),
             None,
             None
-        ),
+        )),
         "{name}: wall limit with exit"
     );
     assert_eq!(
@@ -133,13 +144,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: None,
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             None,
             Some(ResultReason::WallLimit),
             None,
             None
-        ),
+        )),
         "{name}: wall limit without exit"
     );
     assert_eq!(
@@ -147,13 +158,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: Some(9),
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             Some(9),
             Some(ResultReason::Memory),
             None,
             None
-        ),
+        )),
         "{name}: memory with exit"
     );
     assert_eq!(
@@ -161,13 +172,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: None,
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             None,
             Some(ResultReason::Memory),
             None,
             None
-        ),
+        )),
         "{name}: memory without exit"
     );
     assert_eq!(
@@ -175,13 +186,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: Some(143),
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Cancelled,
             Some(143),
             Some(ResultReason::Cancelled),
             None,
             None
-        ),
+        )),
         "{name}: cancelled with exit"
     );
     assert_eq!(
@@ -189,13 +200,13 @@ fn of_end_exited_and_stopped_variants() {
             exit_code: None,
             output: o.clone()
         }),
-        record(
+        kept(record(
             AttemptOutcome::Cancelled,
             None,
             Some(ResultReason::Cancelled),
             None,
             None
-        ),
+        )),
         "{name}: cancelled without exit"
     );
     assert_eq!(
@@ -204,13 +215,13 @@ fn of_end_exited_and_stopped_variants() {
             input_failure: "input-unavailable".to_string(),
             output: o.clone(),
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             Some(2),
             Some(ResultReason::InputFailed),
             None,
             None
-        ),
+        )),
         "{name}: input failed with exit"
     );
     assert_eq!(
@@ -219,15 +230,78 @@ fn of_end_exited_and_stopped_variants() {
             input_failure: "x".to_string(),
             output: o,
         }),
-        record(
+        kept(record(
             AttemptOutcome::Failed,
             None,
             Some(ResultReason::InputFailed),
             None,
             None
-        ),
+        )),
         "{name}: input failed without exit"
     );
+}
+
+/// Asserts what [`AttemptUsage::of`] keeps of an output: its usage's peak and swap peak and its
+/// memory series, each when the output has it, and nothing for an output that reports none of
+/// them (a CPU series alone says nothing of memory).
+///
+/// Catches a peak, a swap peak or a series dropped or taken from another field, and an empty
+/// usage kept for an output that reported no memory.
+#[test]
+fn an_attempts_usage_is_the_memory_its_output_reports() {
+    let name = "an_attempts_usage_is_the_memory_its_output_reports";
+    let series = MemorySeries::new(2, vec![10, 30], 3_000_000, false).expect("a series");
+    let swapped = Output {
+        usage: output().usage.map(|usage| crate::ResourceUsage {
+            peak_swap_bytes: Some(2 << 20),
+            ..usage
+        }),
+        memory_series: Some(series.clone()),
+        ..output()
+    };
+    let cases = [
+        ("nothing", Output::default(), None),
+        (
+            "a CPU series alone",
+            Output {
+                usage: None,
+                ..output()
+            },
+            None,
+        ),
+        (
+            "a usage without swap",
+            output(),
+            Some(AttemptUsage {
+                peak_memory_bytes: Some(64 << 20),
+                peak_swap_bytes: None,
+                memory_series: None,
+            }),
+        ),
+        (
+            "a usage with swap and a series",
+            swapped,
+            Some(AttemptUsage {
+                peak_memory_bytes: Some(64 << 20),
+                peak_swap_bytes: Some(2 << 20),
+                memory_series: Some(series.clone()),
+            }),
+        ),
+        (
+            "a series alone",
+            Output {
+                memory_series: Some(series.clone()),
+                ..Output::default()
+            },
+            Some(AttemptUsage {
+                memory_series: Some(series),
+                ..AttemptUsage::default()
+            }),
+        ),
+    ];
+    for (case, output, expected) in cases {
+        assert_eq!(AttemptUsage::of(&output), expected, "{name}: {case}");
+    }
 }
 
 /// Asserts `of_end` of a lost job, every start failure and both refusals.
@@ -642,28 +716,35 @@ fn ended_for(number: u32, reason: Option<ResultReason>) -> Attempt {
     }
 }
 
-/// Asserts that a host-memory end is a failed attempt with its exit code and the host-memory
-/// reason, told by its host (so no stop is queued for it), and that its retry note says the
-/// kernel ended it for its host's memory, whatever its outcome byte.
+/// Asserts that a host-memory end is a failed attempt with its exit code, the host-memory
+/// reason and what its host reported it used (which sizing teaches its class), told by its
+/// host (so no stop is queued for it), and that its retry note says the kernel ended it for
+/// its host's memory, whatever its outcome byte.
 ///
 /// Catches a host-memory kill recorded as the job's own memory stop or a plain exit (it would
 /// count against the policy and could never be told apart), and one that queues a stop for a
 /// container the kernel already ended.
 #[test]
 fn a_host_memory_end_is_a_failed_attempt_told_by_its_host() {
+    let reported = output();
     let end = AttemptRecord::of_end(&JobEnd::HostMemory {
         exit_code: Some(137),
-        output: output(),
+        output: reported.clone(),
     });
+    let kept = AttemptUsage::of(&reported);
+    assert!(kept.is_some(), "the host reported a usage");
     assert_eq!(
         end,
-        record(
-            AttemptOutcome::Failed,
-            Some(137),
-            Some(ResultReason::HostMemory),
-            None,
-            None
-        )
+        AttemptRecord {
+            usage: kept,
+            ..record(
+                AttemptOutcome::Failed,
+                Some(137),
+                Some(ResultReason::HostMemory),
+                None,
+                None
+            )
+        }
     );
     assert!(end.told_by_host());
     assert_eq!(

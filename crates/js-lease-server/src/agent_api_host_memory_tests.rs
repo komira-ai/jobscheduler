@@ -74,7 +74,7 @@ async fn run_on(rig: &Rig, agent: &mut FakeAgent, id: &JobId) {
 /// in that same beat under a new allocation on another host, with no wait; that this repeats
 /// [`MAX_HOST_MEMORY_RETRIES`] times, each attempt on a host none of the earlier ones held; and
 /// that the next such kill ends the job failed, its result's reason host memory and its exit
-/// status 137, after one attempt more than its bound, its allocation freed as an exit. Catches
+/// status 137, after one attempt more than its bound, its allocation freed for memory. Catches
 /// a host-memory kill that fails a job with no policy, one run again on the host that ran
 /// short, one held back by a backoff, one shown as the job's own memory stop or a plain exit,
 /// and one that loops without end.
@@ -160,7 +160,7 @@ async fn a_host_memory_kill_runs_the_job_again_elsewhere_until_its_bound() {
     let freed = rig.allocation(&id);
     assert_eq!(
         (freed.step, freed.end_reason),
-        (AllocationStep::Freed, Some(EndReason::Exited))
+        (AllocationStep::Freed, Some(EndReason::Memory))
     );
 }
 

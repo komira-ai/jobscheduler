@@ -60,10 +60,12 @@ pub enum ResultReason {
     /// A host path or host port it named failed while it ran, and it did not succeed: the
     /// failure is the host's ([`JobResult::input_failure`] names it).
     InputFailed,
-    /// The kernel ended it because its host ran short of memory, not for a limit of its own
-    /// ([`JobEnd::HostMemory`]): the reason of an attempt the job service ran again on
-    /// another host, and of a job it failed once [`crate::MAX_HOST_MEMORY_RETRIES`] such
-    /// attempts were run again.
+    /// The kernel ended it because its host ran short of memory, not for its own limit
+    /// ([`JobEnd::HostMemory`]): the fault is the host's (`docs/design/memory-over-time.md`,
+    /// build step 1). It is the reason of an attempt the job service ran again on another
+    /// host, and of a job it failed once [`crate::MAX_HOST_MEMORY_RETRIES`] such attempts were
+    /// run again. Job sizing takes what it held until then as a lower bound of what its class
+    /// needs.
     HostMemory,
 }
 
@@ -287,6 +289,23 @@ impl JobEnd {
         }
     }
 
+    /// What the host reported of the stopped job, for an end that has a result; `None` for
+    /// every other end.
+    pub(crate) fn output(&self) -> Option<&Output> {
+        match self {
+            JobEnd::Exited { output, .. }
+            | JobEnd::WallLimit { output, .. }
+            | JobEnd::Memory { output, .. }
+            | JobEnd::HostMemory { output, .. }
+            | JobEnd::Cancelled { output, .. }
+            | JobEnd::InputFailed { output, .. } => Some(output),
+            JobEnd::Lost
+            | JobEnd::HostSilent
+            | JobEnd::FailedToStart(_)
+            | JobEnd::Refused { .. } => None,
+        }
+    }
+
     /// The agent's code a refused start keeps; `None` for every other end.
     fn detail(&self) -> Option<String> {
         match self {
@@ -428,7 +447,12 @@ pub(crate) fn ended(
     };
     let start_failure_detail = end.detail();
     let lost_cause = end.lost_cause();
-    let attempt = AttemptTrail::closed(&job, AttemptRecord::of_end(&end), now, false);
+    // The attempt that ends the job leaves what it used to the job's result.
+    let record = AttemptRecord {
+        usage: None,
+        ..AttemptRecord::of_end(&end)
+    };
+    let attempt = AttemptTrail::closed(&job, record, now, false);
     let result = end
         .report()
         .map(|(reason, exit_code, output, input_failure)| {
