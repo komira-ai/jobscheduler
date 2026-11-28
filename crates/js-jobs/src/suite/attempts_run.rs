@@ -141,6 +141,9 @@ pub fn a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result
         vec![Some(used.clone())],
         "{name}: the retried attempt"
     );
+    rig.jobs
+        .free(&id, EndReason::StartTimeout)
+        .expect("frees the allocation");
     rig.tick();
     place_and_run(&rig, &id);
     let ended = rig.jobs.end_job(&id, exited(0)).expect("the exit ends");

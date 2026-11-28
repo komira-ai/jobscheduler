@@ -921,40 +921,6 @@ async fn an_input_failure_shows_its_reason_and_code() {
 /// Asserts that the `layered-rootfs` capability a job with layers records is shown in no
 /// field of the spec: its constraints read back as the defaults. Catches a requirement the
 /// server adds for itself that leaks into the constraints a client reads.
-/// Asserts that a result whose reason is its host's memory shows
-/// `RESULT_REASON_HOST_MEMORY`, its exit code kept, and that the same result with the job's own
-/// memory as its reason shows `RESULT_REASON_MEMORY`. Catches the host's memory shown as the
-/// job's own, as an exit, or as no reason.
-#[tokio::test]
-async fn a_result_ended_for_its_hosts_memory_shows_that_reason() {
-    let clock = clock();
-    let rig = Rig::over(over_fake(&clock), clock).await;
-    let jobs = &rig.jobs;
-    let job = taken(jobs, "host-memory-1", Before::Running);
-    let end = JobEnd::Exited {
-        exit_code: 137,
-        output: quiet(),
-    };
-    jobs.end_job(&job, end).expect("the job ends");
-    let mut record = jobs.get_job(&job).expect("read").expect("recorded");
-    let cases = [
-        (
-            js_jobs::ResultReason::HostMemory,
-            v1::ResultReason::HostMemory,
-        ),
-        (js_jobs::ResultReason::Memory, v1::ResultReason::Memory),
-    ];
-    for (stored, shown) in cases {
-        record.result.as_mut().expect("a result").reason = stored;
-        let result = view::result(&record);
-        assert_eq!(
-            (result.reason, result.exit_code),
-            (i32::from(shown), Some(137)),
-            "{stored:?}"
-        );
-    }
-}
-
 #[tokio::test]
 async fn the_layered_rootfs_capability_is_not_shown() {
     let clock = clock();

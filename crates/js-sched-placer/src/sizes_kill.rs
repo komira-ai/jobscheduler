@@ -12,8 +12,9 @@
 //!   or by its exact peak (`memory.peak`), whichever is larger, was above what it was charged,
 //!   which is its booking while memory is booked flat. A class with a miss among its last 16
 //!   scored runs books its memory flat. The profile does not learn the run (its series ends at
-//!   the kill, not where the run would have ended), and the run counts toward no window of
-//!   whether a run's series was whole.
+//!   the kill, not where the run would have ended). A retried attempt counts toward no window of
+//!   whether a run's series was whole; a job's last such end, a failed job end, counts in the CPU
+//!   window as every failed end does.
 //!
 //! Each such attempt teaches once. A reading of the history (the ended jobs a start's teaching
 //! reads, [`Kills::Every`]) teaches every one the job's record holds, before the job's result. A
