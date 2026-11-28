@@ -21,8 +21,8 @@ pub struct Finding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skip {
     /// The fence of this start (its job id with its allocation id) is retired: the job
-    /// ended, was stopped, was stopped for a silence of the server, or a stop that named no
-    /// allocation retired every fence of the job. Nothing is made or booked.
+    /// ended, was stopped or cancelled, was not started for a silence of the server, or a stop
+    /// that named no allocation retired every fence of the job. Nothing is made or booked.
     /// The same job under another allocation is another fence.
     FenceRetired,
     /// The agent already holds as many jobs as a heartbeat can list, so it took on no
