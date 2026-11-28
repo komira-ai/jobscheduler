@@ -36,10 +36,11 @@ fn filtered(states: &[v1::JobState], labels: &[(&str, &str)]) -> ListJobsRequest
     }
 }
 
-/// The ids of every job `request` lists, page by page, with the ids of each page.
+/// The ids of every job `request` lists, page by page from its page token, with the ids of
+/// each page.
 async fn walk(rig: &Rig, request: ListJobsRequest) -> Vec<Vec<String>> {
     let mut pages = Vec::new();
-    let mut token = String::new();
+    let mut token = request.page_token.clone();
     loop {
         let page = ListJobsRequest {
             page_token: token,

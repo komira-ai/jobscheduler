@@ -434,21 +434,27 @@ impl Filter {
     }
 
     /// The one state the table's scan can filter by: the states ask for exactly one, and it
-    /// is one state of the table (failed to start is one per start failure there).
+    /// is one ended state of the table (failed to start is one per start failure there). A
+    /// state of a job that has not ended, asked for alone, is read through the index instead
+    /// ([`Filter::source`]), so it never reaches the scan.
     fn scan_state(&self) -> Option<JobState> {
         let [one] = self.states.as_slice() else {
             return None;
         };
         match v1::JobState::try_from(*one) {
-            Ok(v1::JobState::Queued) => Some(JobState::Queued),
-            Ok(v1::JobState::Placed) => Some(JobState::Placed),
-            Ok(v1::JobState::Starting) => Some(JobState::Starting),
-            Ok(v1::JobState::Running) => Some(JobState::Running),
             Ok(v1::JobState::Succeeded) => Some(JobState::Succeeded),
             Ok(v1::JobState::Failed) => Some(JobState::Failed),
             Ok(v1::JobState::Cancelled) => Some(JobState::Cancelled),
             Ok(v1::JobState::Lost) => Some(JobState::Lost),
-            Ok(v1::JobState::FailedToStart | v1::JobState::Unspecified) | Err(_) => None,
+            Ok(
+                v1::JobState::Queued
+                | v1::JobState::Placed
+                | v1::JobState::Starting
+                | v1::JobState::Running
+                | v1::JobState::FailedToStart
+                | v1::JobState::Unspecified,
+            )
+            | Err(_) => None,
         }
     }
 }
