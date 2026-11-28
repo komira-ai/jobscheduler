@@ -18,6 +18,7 @@ use js_types::{MemorySeries, RetryPolicy};
 use super::super::curve_rig::{memory_run, teach_memory};
 use super::super::kill::{Kills, kills_of};
 use super::super::profile::tests::capture;
+use super::super::teach::Held;
 use super::super::{Curves, JobSizes};
 use super::{GIB, MIB, MODULE_COLD, booked, bounds, exited, needs, of_class, queued, ran, size};
 use crate::engine::rig::{Tables, at, host};
@@ -190,6 +191,32 @@ fn a_freed_attempt_its_hosts_memory_ended_books_its_class_at_least_its_peak() {
     assert_eq!(placed.attempt.number(), 2, "the next attempt");
     sizes.freed_run(placed, four());
     assert_eq!(samples(&sizes), 6, "taught once");
+}
+
+/// Asserts that while a start's teaching is begun and not taught, a pass that frees the attempt
+/// a host's memory ended (6 GiB, 1 GiB of swap) teaches the interim history the passes size from,
+/// so the next job books 8960 MiB at once, and holds the run for the teaching; the history that
+/// is kept is not taught it until the teaching is. Catches a kill freed during a start's teaching
+/// that the interim history never learns, so its class books what its host could not hold until
+/// the teaching ends.
+#[test]
+fn a_kill_freed_while_a_start_teaches_sizes_its_class_from_the_interim_history() {
+    let tables = Tables::new();
+    let mut sizes = light(Curves::Off);
+    sizes.held = Some(Held {
+        interim: sizes.summaries.clone(),
+        ..Held::default()
+    });
+    let job = retried(&tables, "big", killed(used(6 * GIB, Some(GIB))), true);
+    sizes.freed_run(job, four());
+    assert_eq!(next(&sizes), 8960 * MIB, "sized from the interim history");
+    let held = sizes.held.as_ref().unwrap();
+    assert_eq!(held.runs.len(), 1, "the run is held for the teaching");
+    assert_eq!(
+        samples(&sizes),
+        5,
+        "the kept history waits for the teaching"
+    );
 }
 
 /// Asserts that a start's reading of a job that ended after two attempts its host's memory ended
