@@ -1,23 +1,24 @@
-//! The LaunchDaemons of the js-agent package: the agent ([`Daemon::agent`]) and the daemon
-//! that keeps the pool's pf anchor loaded ([`pf_pool_plist`]).
+//! The LaunchDaemons of the js-agent package: the agent and the daemon that keeps the pool's pf
+//! anchor loaded ([`pf_pool_plist`]).
 //!
 //! The agent is described by flags and nothing else: no environment variable; its plist names a
 //! flags file ([`FLAGS_FILE`]), which holds only more flags. It does not run at load.
-//! `KeepAlive` holds it while [`GATE`], the host's flags file, exists, which is launchd's form
-//! of the unit's `ConditionPathExists`. The gate is the flags file and not the join token
-//! ([`TOKEN_FILE`]): a Mac joins by hostkeeper's host certificate, which the flags file names,
-//! and has no token; every host has its flags, which name its server and pool. The package
-//! runs no install script: the update hook bootstraps the plists, and the agent starts once
-//! the host has its flags. launchd then starts it again after every exit, a clean one included
-//! (the agent exits 0 after it has drained), at most once in [`THROTTLE_SECS`]. The program is
-//! the package's own file under [`BIN_DIR`]; the agent's host-specific flags (server, pool,
-//! network mode) are read from [`FLAGS_FILE`], which a per-group configuration package installs.
+//! `KeepAlive` holds it while [`GATE`], the host's flags file, exists, which is
+//! launchd's form of the unit's `ConditionPathExists`. The gate is the flags file and not the
+//! join token ([`TOKEN_FILE`]): a Mac joins by hostkeeper's host certificate, which the flags
+//! file names, and has no token; every host has its flags, which name its server and pool. The
+//! package runs no install script: the update hook bootstraps the plists, and the agent starts
+//! once the host has its flags. launchd then starts it again after every exit, a clean
+//! one included (the agent exits 0 after it has drained), at most once in
+//! [`THROTTLE_SECS`]. The programs are the package's own files under [`BIN_DIR`]; the
+//! agent's host-specific flags (server, pool, network mode) are read from [`FLAGS_FILE`],
+//! which a per-group configuration package installs.
 //!
-//! It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
-//! `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256: the
-//! agent serves many runs at once, each with pipes, log streams, lease files and connections.
-//! The kernel holds the limit to its own per-process cap (`kern.maxfilesperproc`) where that is
-//! lower.
+//! The agent starts with 65536 open files, soft and hard (`SoftResourceLimits` and
+//! `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256: it
+//! serves many runs at once, each with pipes, log streams, lease files and connections, and the
+//! jobs it starts inherit its limit. The kernel holds the limit to its own per-process
+//! cap (`kern.maxfilesperproc`) where that is lower.
 //!
 //! The pf daemon is of another kind: it runs at load and every [`PF_POOL_INTERVAL_SECS`]
 //! seconds, as root, and each run is `js-agent` [`PF_ANCHOR_VERB`] `--flags-file`

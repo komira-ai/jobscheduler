@@ -41,9 +41,8 @@ pub struct Settings {
     pub unit: String,
     /// The launchd job that keeps the pool's pf anchor loaded (`js-agent.pf-pool` on a Mac), when
     /// the package has one. `cutover` boots it out, loads the anchor of the host's flags file with
-    /// the staged release's `js-agent __pf-anchor`, and bootstraps it from the staged release,
-    /// before the agent starts; `rollback` boots it out and bootstraps the previous release's.
-    /// Only a launchd host has one.
+    /// the staged release's `js-agent __pf-anchor`, and bootstraps it from the staged release, before
+    /// the agent starts. Only a launchd host has one.
     pub pf_unit: Option<String>,
     /// The runtime the unit's agent must have (`crun`, `docker` or `native`): the staged agent
     /// must list it, and the agent that says hello after the cutover runs jobs the way it

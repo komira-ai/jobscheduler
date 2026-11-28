@@ -16,7 +16,7 @@ use js_agent::update_hook::{
     Step, VERB, agent_in, run,
 };
 
-use super::step_rig::{MAC_HELPER, MAC_UNIT, Rig, Spy};
+use super::step_rig::{MAC_RETIRED, MAC_UNIT, Rig, Spy};
 use super::steps_handover::NO_NATIVE_LEAVE;
 
 /// What a Mac agent of this release prints to `--version`.
@@ -44,10 +44,10 @@ fn start() -> String {
     format!("units.start({MAC_UNIT})")
 }
 
-/// The boot-out of an earlier release's helper job, which every Mac cutover makes before the
-/// agent's start (`step/retired.rs`).
+/// The cutover's boot-out of the retired helper job, which a launchd cutover runs before the
+/// agent's start whatever the hand-over.
 fn retire() -> String {
-    format!("units.stop({MAC_HELPER})")
+    format!("units.stop({MAC_RETIRED})")
 }
 
 /// The handover file of the agent's state root.

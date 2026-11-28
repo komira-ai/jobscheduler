@@ -1,8 +1,8 @@
 //! The workflow that builds the macOS package (`.github/workflows/js-agent-macos-pkg.yml`)
 //! read as it is in the repository. Three jobs: `build` runs in the release's beta stage and by hand
 //! (never on a pull request), holds no secret and signs nothing, and builds a hostkeeper
-//! `macos-pkg` package (no script, the file `js-agent-<version>-macos-arm64.pkg`, its two plists
-//! rendered by `pkg stage-macos`); `sign` runs in the release's call that
+//! `macos-pkg` package (no script, the file `js-agent-<version>-macos-arm64.pkg`, the one
+//! program `js-agent` and the two plists `pkg stage-macos` renders, and no root helper); `sign` runs in the release's call that
 //! asks for it and in a signing run (signing_run.rs), in the environment `pkg-signing`, takes
 //! the checked unsigned package from `build` without rebuilding, and is the only place a secret
 //! is named, on the step that signs and nowhere else. Nothing is notarized. `first-install` calls
@@ -752,8 +752,9 @@ fn no_command_expands_an_expression() {
 
 /// One line per way the workflow `text` is not the build of a hostkeeper `macos-pkg` package that
 /// is then signed with `productsign` alone: the package has no script and the file name of the
-/// design, the two plists are the ones `pkg stage-macos` renders and are linted where they are
-/// staged, no cdhash is read, the signing is one `productsign --timestamp` with the identity found
+/// design, the package carries no root helper (no helper plist, no cdhash pin) and no
+/// `js-mac-provision`, the two plists are the ones `pkg stage-macos` renders and are linted where
+/// they are staged, the signing is one `productsign --timestamp` with the identity found
 /// in the temporary keychain, nothing is notarized, and the artifacts are the two the release
 /// reads.
 fn package_problems(text: &str, action: &str) -> Vec<String> {
@@ -785,7 +786,6 @@ fn package_problems(text: &str, action: &str) -> Vec<String> {
     want(
         build.contains("cargo xtask pkg stage-macos --version \"$VERSION\" --bin-dir target/release --license LICENSE --out stage")
             && !body.contains("--agent-plist")
-            && !body.contains("--session-plist")
             && !body.contains("--pf-pool-plist")
             && !body.contains("js-mac-provision")
             && !body.contains("inputs/"),
@@ -796,8 +796,11 @@ fn package_problems(text: &str, action: &str) -> Vec<String> {
         "the staged plists are not linted",
     );
     want(
-        !body.contains("cdhash") && !body.contains("CDHash"),
-        "a cdhash is read, which no plist names any more",
+        !body.contains("js-mac-session")
+            && !body.contains("session-plist")
+            && !body.contains("session.plist")
+            && !body.contains("cdhash"),
+        "the package builds a root helper, its plist or a cdhash pin",
     );
     want(
         !body.contains("notarytool") && !body.contains("stapler") && !body.contains("xcrun"),
@@ -868,14 +871,24 @@ fn each_way_of_leaving_the_hostkeeper_package_shape_is_named() {
             "the plists are not the ones pkg stage-macos renders",
         ),
         (
+            "cargo build --locked --release -p js-agent --bin js-agent\n",
+            "cargo build --locked --release -p js-agent --bin js-agent\n        cargo build --locked --release -p js-mac-provision --bin js-mac-provision\n",
+            "the plists are not the ones pkg stage-macos renders",
+        ),
+        (
             "plutil -lint stage/root/Library/LaunchDaemons/js-agent.plist stage/root/Library/LaunchDaemons/js-agent.pf-pool.plist",
             "plutil -lint stage/root/Library/LaunchDaemons/js-agent.plist",
             "the staged plists are not linted",
         ),
         (
-            "if: ${{ inputs.programs == '' }}\n      shell: bash\n      run: |\n        set -euo pipefail\n",
-            "if: ${{ inputs.programs == '' }}\n      shell: bash\n      run: |\n        set -euo pipefail\n        cdhash=\"$(/usr/bin/codesign --display --verbose=4 target/release/js-agent)\"\n",
-            "a cdhash is read",
+            "cargo build --locked --release -p js-agent --bin js-agent\n",
+            "cargo build --locked --release -p js-agent --bin js-agent\n        cargo build --locked --release -p js-mac-session --bin js-mac-session\n",
+            "the package builds a root helper, its plist or a cdhash pin",
+        ),
+        (
+            "cargo xtask pkg stage-macos",
+            "cdhash=\"$(/usr/bin/codesign --display --verbose=4 target/release/js-agent 2>&1)\"\n        cargo xtask pkg stage-macos",
+            "the package builds a root helper, its plist or a cdhash pin",
         ),
         (
             "/usr/bin/productsign --timestamp --sign",

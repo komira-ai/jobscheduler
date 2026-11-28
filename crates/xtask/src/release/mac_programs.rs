@@ -1,6 +1,6 @@
 //! The signing table of the macOS programs of js-agent: the one program the installer
 //! package lays down, the identifier it is signed under, the identity and team that sign
-//! them, and the designated requirement each then has.
+//! it, and the designated requirement it then has.
 //!
 //! The release signs each program with the Developer ID Application identity of the team
 //! ([`APPLICATION_IDENTITY`]) in the workflow `js-agent-macos-pkg.yml`, and

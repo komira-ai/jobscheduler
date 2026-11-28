@@ -593,25 +593,20 @@ fn the_verify_deadline_covers_the_verify_bound_and_the_rollback_bound() {
     );
 }
 
-/// A table of an older manifest, which still names the helper job and its socket group, reads as
-/// one that does not, and its two keys are ignored like any other scalar key (a Mac's hook that
-/// rolls back across the change reads such a table of the previous release).
+/// Asserts that a table of an earlier release, which names `helper_unit` and `socket_group` (the
+/// retired root helper's job and its socket group), is read as the same table without them, even
+/// with values the earlier rules refused: the keys are ignored like any other the hook does not
+/// read.
 #[test]
-fn a_table_that_still_names_helper_unit_and_socket_group_reads_and_ignores_them() {
-    let older = good_but(
-        "unit",
-        "unit = \"js-agent\"\nhelper_unit = \"js-agent.session\"\nsocket_group = \"_jsagent\"",
-    );
-    let params = Params::parse(&older).unwrap();
-    let plain = good_but("unit", "unit = \"js-agent\"");
-    assert_eq!(params, Params::parse(&plain).unwrap());
-    // Whatever the two keys hold, they are not read: a value that was no file name or no text
-    // is no error.
-    let odd = good_but(
-        "unit",
-        "unit = \"js-agent\"\nhelper_unit = \"a/b\"\nsocket_group = 7",
-    );
-    assert_eq!(Params::parse(&odd).unwrap(), params);
+fn a_table_that_still_names_the_helper_unit_and_the_socket_group_is_read_without_them() {
+    let without = Params::parse(&good_but("unit", "unit = \"js-agent\"")).unwrap();
+    for named in [
+        "helper_unit = \"js-agent.session\"\nsocket_group = \"_jsagent\"",
+        "helper_unit = \"a/b\"\nsocket_group = 7",
+    ] {
+        let text = good_but("unit", &format!("unit = \"js-agent\"\n{named}"));
+        assert_eq!(Params::parse(&text).unwrap(), without, "{named}");
+    }
 }
 
 #[test]
@@ -626,7 +621,7 @@ fn the_pf_unit_is_optional_and_read_as_given() {
 }
 
 /// Catches a pf job's label that would put its plist outside the release tree's
-/// `Library/LaunchDaemons`: the rule is a plain file name.
+/// `Library/LaunchDaemons`.
 #[test]
 fn a_pf_unit_that_is_not_a_plain_file_name_or_not_text_is_refused() {
     for name in ["", ".", "..", "a/b", "/js-agent.pf-pool", "../js-agent"] {
@@ -643,7 +638,7 @@ fn a_pf_unit_that_is_not_a_plain_file_name_or_not_text_is_refused() {
     assert!(matches!(refused(&text), ParamsError::NotText(key) if key == "pf_unit"));
 }
 
-/// `good()` with the Mac's host setup keys `extra` (whole lines) added.
+/// `good()` with the Mac's host setup key `extra` (whole lines) added.
 fn with_setup(extra: &str) -> String {
     format!("{}{extra}\n", good())
 }

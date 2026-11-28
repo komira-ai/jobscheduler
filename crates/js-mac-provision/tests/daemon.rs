@@ -1,5 +1,5 @@
-//! The property lists of the package's two LaunchDaemons, against golden files, and the rules
-//! they keep.
+//! The property lists of the package's two LaunchDaemons, against golden files, and the
+//! rules every one of them keeps.
 
 use js_mac_provision::daemon::{
     AGENT_LABEL, BIN_DIR, Daemon, FLAGS_FILE, GATE, LOG_DIR, PF_ANCHOR_VERB, PF_POOL_INTERVAL_SECS,
@@ -23,8 +23,8 @@ fn the_pf_daemons_plist_is_the_golden_file() {
     assert_eq!(pf_pool_plist(), PF_POOL_GOLDEN);
 }
 
-/// The pf daemon runs the agent's `__pf-anchor --flags-file` with the agent's own flags file, at load and every 30
-/// seconds, and its label is one of the js-agent service's (`js-agent.` and more), which hostkeeper
+/// The pf daemon runs the agent's `__pf-anchor --flags-file` with the agent's own flags file, at
+/// load and every 30 seconds, and its label is one of the js-agent service's (`js-agent.` and more), which hostkeeper
 /// requires of a label a package runs. Catches a plist that writes a policy of its own, so that the
 /// anchor loaded and the anchor the agent checks could differ, or a label hostkeeper refuses.
 #[test]
@@ -114,7 +114,7 @@ fn the_gate_is_the_flags_file_not_the_join_token() {
 }
 
 #[test]
-fn the_agents_logs_are_in_the_package_log_directory() {
+fn the_logs_are_in_the_package_log_directory() {
     let text = agent().render();
     assert!(text.contains(&format!("<string>{LOG_DIR}/js-agent.log</string>")));
     assert!(text.contains(&format!("<string>{LOG_DIR}/js-agent.err.log</string>")));
@@ -148,8 +148,8 @@ fn number_of_files(text: &str, key: &str) -> Option<u64> {
 
 /// The agent starts with 65536 open files, soft and hard, and not with launchd's default soft
 /// limit of 256: it serves many runs at once, each with pipes, log streams, lease files and
-/// connections. Catches a plist that
-/// sets no `SoftResourceLimits`, or a soft limit above its hard one, which launchd refuses.
+/// connections, and the jobs it starts inherit its limit. Catches a plist that sets no
+/// `SoftResourceLimits`, or a soft limit above its hard one, which launchd refuses.
 #[test]
 fn the_agent_starts_with_65536_open_files_soft_and_hard() {
     let text = agent().render();

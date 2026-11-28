@@ -4,17 +4,17 @@
 //! is a scalar and writes the table to a file. The file is TOML, a flat table of scalars. The
 //! updater adds reserved keys ([`PROMOTION_CEILING_KEY`], the staged and previous release, the
 //! versions and [`ARTIFACT_DIGEST_KEY`]). The keys the manifest gives are [`KEYS`]; every one is
-//! required, and any other scalar key is ignored (so a table of an older manifest that still
-//! names `helper_unit` or `socket_group`, which no step reads any more, parses as it did):
+//! required, and any other scalar key is ignored (so a table of an earlier release that still
+//! names `helper_unit` or `socket_group`, the retired root helper's job and socket group, is
+//! read as it is without them):
 //!
 //! - `unit`, `state_dir`, `runtime` and the five `*_timeout_secs` and `verify_deadline_secs`:
 //!   the [`Settings`] (the unit the hook manages, its record's directory, the runtime the agent
 //!   must have, and the updater's bound on each step);
 //! - `pf_unit` (optional, launchd only): the label of the job that keeps the pool's pf anchor
 //!   loaded, carried as `tree/Library/LaunchDaemons/<pf_unit>.plist`; `cutover` boots it out,
-//!   loads the anchor of the host's flags file with the staged release's `js-agent __pf-anchor`
-//!   and bootstraps it again before the agent starts, and `rollback` replaces it with the
-//!   previous release's (a file name: no `/`);
+//!   loads the anchor of the host's flags file with the staged release's `js-agent __pf-anchor` and
+//!   bootstraps it again before the agent starts (a file name: no `/`);
 //! - `scratch_root` (optional, launchd only): the agent's `--scratch-root`, which `prepare` makes
 //!   on a volume of its own, mounted on the scratch root's parent when that shares the state
 //!   root's file system (an absolute path of plain components with no white space, that is not

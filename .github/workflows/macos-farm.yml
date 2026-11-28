@@ -5,7 +5,7 @@
 # pinned Rust toolchain as the action's inputs, prints the command's output and fetches the files
 # it was told to make.
 #
-# `what: release` builds the four Apple silicon binaries with `cargo xtask release macos-leg`
+# `what: release` builds the three Apple silicon binaries with `cargo xtask release macos-leg`
 # (the same command as artifacts.yml's `build-macos`), packs the archives with `cargo xtask release pack` and uploads them as
 # `dist-aarch64-apple-darwin`, which artifacts.yml's `sums` downloads with the other legs.
 # `what: pkg` builds the installer package of the version (job `pkg`) and of the next patch
@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The four binaries for Apple silicon, built on a farm Mac and archived here as artifacts.yml's
+  # The three binaries for Apple silicon, built on a farm Mac and archived here as artifacts.yml's
   # `build-macos` archives them.
   release:
     needs: [xtask]
@@ -113,8 +113,8 @@ jobs:
       TARGET: aarch64-apple-darwin
       # `<package>:<bin>` of each binary, and the binaries: the files the verb fetches and the
       # archives made of them.
-      BUILDS: js-cli:js js-agent:js-agent js-bundle-cli:js-bundle js-mac-session:js-mac-session
-      BINS: js js-agent js-bundle js-mac-session
+      BUILDS: js-cli:js js-agent:js-agent js-bundle-cli:js-bundle
+      BINS: js js-agent js-bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,7 +148,7 @@ jobs:
           FARM_INSTANCE: ${{ vars.FARM_INSTANCE }}
           FARM_TLS: ${{ vars.FARM_TLS || 'false' }}
           FARM_PROPERTIES: ${{ vars.FARM_DARWIN_ARM64_PROPERTIES }}
-        run: tools/xtask mac-farm --address "$FARM_ADDRESS" --instance "$FARM_INSTANCE" --tls "$FARM_TLS" --properties "$FARM_PROPERTIES" --scratch "$RUNNER_TEMP/mac-farm" --env MACOSX_DEPLOYMENT_TARGET=11.0 --output target/aarch64-apple-darwin/release/js --output target/aarch64-apple-darwin/release/js-agent --output target/aarch64-apple-darwin/release/js-bundle --output target/aarch64-apple-darwin/release/js-mac-session -- xtask release macos-leg --target "$TARGET" --builds "$BUILDS" --min-macos 11.0 --out target/macos-leg
+        run: tools/xtask mac-farm --address "$FARM_ADDRESS" --instance "$FARM_INSTANCE" --tls "$FARM_TLS" --properties "$FARM_PROPERTIES" --scratch "$RUNNER_TEMP/mac-farm" --env MACOSX_DEPLOYMENT_TARGET=11.0 --output target/aarch64-apple-darwin/release/js --output target/aarch64-apple-darwin/release/js-agent --output target/aarch64-apple-darwin/release/js-bundle -- xtask release macos-leg --target "$TARGET" --builds "$BUILDS" --min-macos 11.0 --out target/macos-leg
       # Archives that depend only on the commit and the binaries: sorted names, the commit's time
       # as the modification time, numeric owner 0/0, no name or time in the gzip header.
       - name: Pack the archives

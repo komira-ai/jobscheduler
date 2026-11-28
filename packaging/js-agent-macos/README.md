@@ -1,18 +1,15 @@
 # js-agent on a Mac
 
 A signed installer package (`js-agent-<version>-macos-arm64.pkg`, identifier
-`com.komira.js-agent`) that lays down one program, `js-agent`, and the plists of the two
-LaunchDaemons that run it (`js-agent` and `js-agent.pf-pool`). It is a hostkeeper `macos-pkg`
+`com.komira.js-agent`) that lays down the agent, the one program of the package,
+and the plists of the two LaunchDaemons that run it. It is a hostkeeper `macos-pkg`
 service: hostkeeper downloads it from the release's desired state, checks its digest, and
 installs it. The package runs no script (no preinstall, no postinstall), so installing it
 changes nothing but its files.
 
 It is built by `.github/workflows/js-agent-macos-pkg.yml` and read back by
 `cargo xtask pkg check-macos`; `cargo xtask pkg stage-macos` is the one place that lists
-what the package holds (`crates/xtask/src/macpkg.rs`), and it renders the two plists itself from
-`js_mac_provision::daemon`. `check-macos` refuses any entry that list does not name, so a
-package that still carries `bin/js-mac-session`, `bin/js-mac-provision` or
-`js-agent.session.plist` is refused.
+what the package holds (`crates/xtask/src/macpkg.rs`).
 
 ## What is installed
 
@@ -32,12 +29,14 @@ the update hook's `release_link` names.
 
 ## The daemons
 
-`js-agent` is described by flags only (`Daemon::agent()` in `crates/js-mac-provision/src/daemon.rs`;
-the goldens are in `crates/js-mac-provision/tests/golden`). Its plist is complete as shipped:
-nothing in it is a placeholder. The second daemon, `js-agent.pf-pool` (`pf_pool_plist()`), is
-described below. An earlier package also laid down a root helper (`js-mac-session`, the job
-`js-agent.session`) and a provisioning program (`js-mac-provision`); neither is in the package
-any more, and the update hook retires the helper's job (see "What hostkeeper does").
+`js-agent` is described by flags only (`cargo xtask pkg stage-macos` renders its plist from
+`js_mac_provision::daemon`; the golden is in `crates/js-mac-provision/tests/golden`). Its plist is
+complete as shipped: nothing in it is a placeholder. The second daemon, `js-agent.pf-pool`, is
+described below. No program of the package prints a plist: `js-mac-provision` is a library of the
+agent and has no program. The package ships no root helper: the agent makes and deletes the accounts
+native jobs run as, kills their processes and starts each job through its own supervisor
+(`docs/design/mac-one-program.md`), so there is no helper program, no socket, no group for a
+socket and no pin of the agent's code hash.
 
 - The agent's plist names `--flags-file /etc/js-agent/flags` and `--token-file
   /etc/js-agent/token`, and the fixed state root and scratch root. The host's
@@ -72,24 +71,26 @@ The file must be a regular file owned by root, not writable by group or others.
 `--host-id-from-facts` makes the host's id the `host_id` of hostkeeper's facts file, the name the
 coordinator enrolled the Mac under, so one file serves every Mac of the group.
 
-The agent's daemon does not run at load. `KeepAlive` holds it while the flags file
-`/etc/js-agent/flags` exists, so it starts when the host has its flags, and launchd starts it
-again after every exit, at most once in 30 seconds (`ThrottleInterval`). A refusal is read from
+The agent does not run at load. `KeepAlive` holds it while the flags file `/etc/js-agent/flags`
+exists, so the daemon starts when the host has its flags, and launchd starts it again after
+every exit, at most once in 30 seconds (`ThrottleInterval`). A refusal is read from
 `/Library/Application Support/js-agent/log/js-agent.err.log`.
 It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
-`HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256.
+`HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256, and the
+supervisors and jobs it starts inherit the limit.
 
 `js-agent.pf-pool` keeps the pool's pf anchor loaded, which the agent checks at its start and
 before every job with the network `on` (see Network). Its plist is fixed too
-(`pf_pool_plist()`, golden `crates/js-mac-provision/tests/golden/pf-pool.plist`): as root, at
-load and every 30 seconds (`RunAtLoad`, `StartInterval`), it runs the agent's hidden verb
-`js-agent __pf-anchor --flags-file /etc/js-agent/flags` (the agent loads no pf anchor itself,
-`docs/design/mac-one-program.md`), which reads the anchor from the
+(`pf_pool_plist()`, golden `crates/js-mac-provision/tests/golden/pf-pool.plist`):
+as root, at load and every 30 seconds (`RunAtLoad`, `StartInterval`), it runs
+`/Library/Application Support/js-agent/bin/js-agent __pf-anchor --flags-file /etc/js-agent/flags`
+(a hidden verb of the agent, `crates/js-agent/src/hidden_verbs/pf_anchor.rs`), which reads the anchor from the
 agent's own `--native-network` and `--native-pf-*` flags, loads it unless it is in force already,
 and does nothing while the flags file is absent or sets no `--native-network=on`. So the anchor
 comes back within 30 seconds of anything that drops it (a reboot, an OS update that reloads
 `/etc/pf.conf`), and a config package that changes the pf flags changes the anchor with them. Its
-errors go to `/var/log/js-agent.pf-pool.log`.
+errors go to `/var/log/js-agent.pf-pool.log`. The agent loads no anchor itself: the job is the only
+thing that does.
 
 ## What hostkeeper does
 
@@ -99,8 +100,10 @@ installer and points its `current` link at the release, then runs the hook's `cu
 and `cleanup` (`/Library/Application Support/js-agent/bin/js-agent update-hook`), with the
 params of the manifest: the unit
 `js-agent`, the pf job `js-agent.pf-pool`, the state directory above, the release link
-under `/var/lib/hostkeeper/packages/js-agent`, the flags and token files, the state root and the
-scratch root (the last two name the host setup `prepare` makes, see "Not done yet").
+under `/var/lib/hostkeeper/packages/js-agent`, the flags and token files, the state root and
+the scratch root (the last names the host setup `prepare` makes, see "Not done yet"). A params
+table of an earlier release that still names `helper_unit` or `socket_group` is accepted and
+those keys are ignored.
 On a first install `prepare` finds no state directory and none of the directories above it
 (the package is not installed yet), and makes them: `js-agent` mode 0755 and `update` mode 0700,
 root's. A Mac joins by hostkeeper's host certificate: the flags file names it (`--host-cert`,
@@ -110,30 +113,42 @@ print `native-handover` on the `stops:` line of `js-agent --version`, the agent'
 change and the flags file does not turn the VM backend on (`--vm-driver`): then it places no
 cordon and waits for no job, and the cutover writes the file `handover` in the agent's state root
 before it boots the agent out, so that the agent leaves its native jobs running under their
-supervisors and the new agent adopts them (the rollback does the same the other way). On a Mac
-the cutover, and the rollback, then replace
-the agent's daemon from the release tree with `launchctl` while the agent is stopped. Every
-cutover first retires the job of an earlier release's root helper: it boots `js-agent.session`
-out (nothing happens when it is not loaded) and removes `/Library/LaunchDaemons/js-agent.session.plist`;
-it leaves the stale `bin/js-mac-session` and `bin/js-mac-provision` files in place, since a rollback's
-previous plists name them. Then the cutover boots the pf job out, runs the staged release's
-`js-agent __pf-anchor --flags-file /etc/js-agent/flags` to its end (so the anchor is in force
-before the agent's start checks it, rather than racing the job's first run), and bootstraps the
-pf job from the staged release. A rollback puts the previous release's helper job back when that
-release's tree carries its plist, and replaces the pf job from the previous tree (booting it out
-and bootstrapping the previous plist, with no anchor install: the anchor in force stays loaded
-through a bootout, and the previous release's own program runs at load), since a pf job that
-runs the agent's hidden verb must not stay loaded under a previous release's `js-agent` that has
-no such verb.
-hostkeeper lists the two labels in the manifest's `run` and enables them, and launchd loads
+supervisors and the new agent adopts them (the rollback does the same the other way).
+On a Mac the cutover then, while the agent is
+stopped and before it starts the agent, boots out the job `js-agent.session` if launchd has it
+loaded and removes its plist `/Library/LaunchDaemons/js-agent.session.plist`: the job is the root
+helper of the releases before this one, and this release ships no program for it, so a reboot must
+not start it. A Mac that never had it loses nothing: a job that is not loaded is not booted out
+and a plist that is not there is not an error. The cutover also
+boots the pf job out, runs
+the staged release's `js-agent __pf-anchor --flags-file /etc/js-agent/flags` to its end (so
+the anchor is in force before the agent's start checks it, rather than racing the job's first
+run), and bootstraps the pf job from the staged release. The rollback, when the previous
+release's tree holds `Library/LaunchDaemons/js-agent.session.plist` (a release that ships the
+helper), bootstraps that job from the tree before it starts the previous agent, so that agent
+has its helper again, and when the tree holds none it does nothing for the helper. Then, when
+the previous tree holds the pf job's plist, it boots the pf job out and bootstraps that plist, so
+the loaded job runs the previous release's own program (a job whose program is the agent's
+`__pf-anchor` would otherwise stay loaded under a previous agent that has no such verb); it
+installs no anchor, since the anchor in force stays loaded through a boot-out. When the previous
+tree holds no pf plist, it leaves the job as it is. hostkeeper lists the two labels in the manifest's `run` and enables them, and launchd loads
 them at every boot. A rollback restores the previous release if the agent does not
 come back. Nothing in the package does any of this at install time.
+
+Each native job runs as an account the agent makes for it (hidden, `kbf-acct-<n>`, on one of the
+slots its flags give) and deletes after it, shown gone before the slot is used again
+(`crates/js-agent/src/mac_accounts`). The package leaves a Mac's accounts alone: removing it deletes
+none, and the accounts (`kbf-lease-pool-<n>`, uids 600-699) that the releases with the root helper
+reused are not touched by the agent, which asks that its slots do not overlap their uids.
 
 A job writes only in its run directory, `<home>/exec`: the profile grants nothing else in the
 account's home, and the job's `HOME` and `CFFIXED_USER_HOME` are `<home>/exec/.home` and its `TMPDIR`
 is `<home>/exec/.tmp`, so a tool that keeps preferences or caches writes there and the account's
-real home stays empty (no `~/Library` is made in it). The pool users an earlier release's helper
-made (`kbf-lease-pool-<n>`, hidden) stay on the Mac; removing the package leaves them.
+real home stays empty (no `~/Library` is made in it). The runtime puts these names in the job's
+environment itself and refuses a job that sets one. This matters because macOS guards
+`~/Library/Preferences` of an account's real home even against root without Full Disk Access (the
+profile below grants it to the agent), so a folder a job made there would be one more thing the
+account's deletion had to remove.
 
 ## Signing
 
@@ -153,22 +168,22 @@ the agent and updates the agent to the package `build-update` made (the release 
 beta job, `beta-macos-first-install`). Three more jobs run in the release's call (on a push to
 main) and in a signing run, in this order. A signing run is a manual run with `sign` set, on a
 branch of this repository (`gh workflow run js-agent-macos-pkg.yml --ref <branch> -f version=X -f
-sign=true`): it signs and checks the programs and the package exactly as the release does and
+sign=true`): it signs and checks the program and the package exactly as the release does and
 publishes nothing (the signed files stay artifacts of the run), so a change to the signing is
 proved before it merges. On a tag or in a fork's copy it fails by name at the first step of
 `build`. A manual run without `sign` signs nothing.
 `sign-code` runs in the environment `pkg-signing`: it takes the program from `build`,
-checks it against `build`'s sums, imports the application certificate into a temporary
+checks them against `build`'s sums, imports the application certificate into a temporary
 keychain for `/usr/bin/codesign` alone, imports Apple's Developer ID G2 intermediate (fetched
 over HTTPS and held to its SHA-256; a hosted runner that holds it already makes `security import`
 answer `The specified item already exists in the keychain.`, and that answer alone, exactly,
 passes), finds the identity `Developer ID Application: Komira AI, Inc. (U7RTX4XD3X)` among the
 keychain's valid code-signing identities (`find-identity -v` lists it only when its chain builds
-to Apple's root), fails when it expires within 30 days, and signs it with
+to Apple's root), fails when it expires within 30 days, and signs the program with
 `codesign --options runtime --timestamp` under the identifier of the table in
-`crates/xtask/src/release/mac_programs.rs` (`com.komira.js-agent`, the table's only entry). It runs nothing built from the repository, and it fails,
+`crates/xtask/src/release/mac_programs.rs` (`com.komira.js-agent`). It runs nothing built from the repository, and it fails,
 naming the secret, when one is not set. `package` has no secret: it makes the package with the
-local action from the signed programs instead of building them, checking each staged program
+local action from the signed programs instead of building them, checking the staged program
 first with `cargo xtask release check-code-signature <binary> --program <name>`, which runs
 `codesign --verify --strict` and reads the signature back (an ad hoc signature, another
 identifier or team, an authority chain other than the team's Developer ID chain, no timestamp,
@@ -246,8 +261,8 @@ device management (see `mdm/README.md`): one entry, for the path
 `/Library/Application Support/js-agent/bin/js-agent` (where the package lays the program and
 updates replace it in place) and the program's designated requirement, which names the identifier
 `com.komira.js-agent`, Apple's Developer ID chain and the team and no hash, so every release of
-the program meets it. That is why the release signs the programs (see Signing), and `cargo test -p
-xtask` holds the profile to the table the signing uses. The package carries no other program, so nothing else needs a grant. A native job and its supervisor are started without the
+the program meets it. That is why the release signs the program (see Signing), and `cargo test -p
+xtask` holds the profile to the table the signing uses. A native job and its supervisor are started without the
 disclaim: they keep the responsibility, so they answer for `js-agent` and hold what `js-agent`
 holds, Full Disk Access included. macOS lets a process use the grants of its *responsible*
 process, which is whoever started it, unless the starter disclaims that responsibility as it
@@ -258,7 +273,7 @@ job started disclaimed is judged by its own code signature and is refused every 
 mount, Apple's own tools (`ls`, `cat`, `python3`, compilers) included. Measured on a Mac
 (macOS 27): disclaimed, the reads fail with `Operation not permitted` and the system log shows
 the network-volumes privacy service denied; started as ordinary children of the signed,
-profile-granted `js-agent`, the same reads as the same pool user succeed.
+profile-granted `js-agent`, the same reads as the same account succeed.
 
 What keeps a job from using the rest of the grant is the slot user it runs as (Unix
 permissions) and the Seatbelt profile applied in the job's child before its program runs.
@@ -274,13 +289,11 @@ volume is not built (`docs/design/spawn-disclaim.md`, "The fence, as built"). Th
 test `native_fence` (`cargo xtask mac-root-tests`, komira-ai/jobscheduler#1020) checks it.
 
 Every other program `js-agent` starts stays disclaimed, which is the default of
-`js_mac_session::disclaim::Program` (`crates/js-mac-session/src/disclaim.rs`; the design is in
-`docs/design/spawn-disclaim.md`): its probes (`sw_vers`, `sysctl`), `pfctl`, `launchctl`,
+`js_mac_session::disclaim::Program` (`crates/js-mac-session/src/disclaim.rs`, in the library crate
+`js-mac-session`, which holds the disclaim and the Full Disk Access judgement and ships no
+program; the design is in `docs/design/spawn-disclaim.md`): its probes (`sw_vers`, `sysctl`), `pfctl`, `launchctl`,
 `ioreg`, and the agent re-executing itself in place.
-Not decided: the VM launcher (`js-vmm lease`), which stays disclaimed for now, and the
-graphical-session start (`launchctl asuser`), which launchd starts in the user's session and
-which is not measured and stays disclaimed. After an unattended restart a Mac has no logged-in
-user, so a start that needs a user's graphical session cannot happen until someone logs in.
+Not decided: the VM launcher (`js-vmm lease`), which stays disclaimed for now.
 
 The agent starts every native job through its supervisor, whose starts keep the
 responsibility (`js-agent __supervise-native`, `crates/js-agent/src/mac_supervisor`), so the
@@ -292,14 +305,12 @@ job).
 
 The hosted CI runner has no grant to give, so CI checks the starts and not a refused read: on
 the macOS runner the agent's tests read back the responsible process of the processes the
-helper's `run` and the agent start, and see that each disclaimed one is the process itself.
+agent and a native job's supervisor start, and see that each disclaimed one is the process itself.
 To see by hand whose grants a process uses, run a native job and run `sudo launchctl procinfo
-<pid>` on its process. Today the helper starts the job disclaimed, so the `responsible pid`
-equals the job's own pid. Once the supervisor starts jobs, the `responsible pid` is the agent's
-pid. To see the effect, run a native job whose program is `/bin/ls` with the argument
-`/Library/Application Support/com.apple.TCC`: it fails with `Operation not permitted` today,
-and once the supervisor starts jobs the Seatbelt profile refuses the read (the prototype's
-profile, measured, did not).
+<pid>` on its process: the `responsible pid` is the agent's pid, because the supervisor and the
+job keep the responsibility, and a probe the agent started disclaimed shows its own pid. To see
+the effect, run a native job whose program is `/bin/ls` with the argument
+`/Library/Application Support/com.apple.TCC`: the Seatbelt profile refuses the read.
 
 ## Network
 
@@ -362,7 +373,7 @@ Known limits:
   start (`--native-network: on needs the pf anchor of the pool in force`) until launchd starts it
   again.
 - The package carries no host setup. The update hook's `prepare` makes it on the Mac, as
-  root, from its params (`scratch_root`): the agent's state root `/var/db/js-agent/state` and a scratch root
+  root, from its param `scratch_root`: the agent's state root `/var/db/js-agent/state` and a scratch root
   `/var/db/js-agent/scratch/runs` on an APFS volume of its own (`js-agent-scratch`), as the agent
   requires. The volume is mounted on `/var/db/js-agent/scratch` (root's, 0711), the scratch root's
   parent, so that the bundle store `/var/db/js-agent/scratch/bundles` (made by the agent at its

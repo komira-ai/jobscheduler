@@ -60,8 +60,8 @@ fn prepare_by_verb(rig: &Rig, spy: &Spy<'_>) -> Ran {
 }
 
 /// Asserts that a first install run by the verb on a params file naming the scratch root makes
-/// the scratch volume, its mount and its ownership, writes no
-/// file system table, writes the record, and exits 0 with a last line that names no reason.
+/// the scratch volume, its mount and its ownership, writes no file system table, writes the
+/// record, and exits 0 with a last line that names no reason.
 #[test]
 fn prepare_by_the_verb_sets_up_the_mac_its_params_file_names() {
     let rig = mac_rig("hook-setup-verb", false);
@@ -87,15 +87,15 @@ fn prepare_by_the_verb_sets_up_the_mac_its_params_file_names() {
 /// `host_setup_missing`, the environment class, the retry hint and the detail, tells a person
 /// the same reason and detail, and writes no record.
 #[test]
-fn prepare_by_the_verb_defers_host_setup_missing_when_the_volume_cannot_be_made() {
+fn prepare_by_the_verb_defers_host_setup_missing_when_the_scratch_volume_cannot_be_made() {
     let rig = mac_rig("hook-setup-verb-deferred", false);
     let mac = FakeMac::new();
     let create =
         format!("{DISKUTIL} apfs addVolume disk3 APFS {SCRATCH_VOLUME} -quota {QUOTA} -nomount");
-    mac.answer(&create, Err("eDSPermissionError"));
+    mac.answer(&create, Err("exit status: 1"));
     let spy = spy_on(&rig, &mac);
     let ran = prepare_by_verb(&rig, &spy);
-    let detail = format!("{create}: eDSPermissionError");
+    let detail = format!("{create}: exit status: 1");
     let report = Report {
         class: Class::Environment,
         reason: Some(Reason::HostSetupMissing),

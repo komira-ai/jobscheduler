@@ -366,17 +366,17 @@ fn each_way_a_signature_differs_from_the_releases_is_refused_and_named() {
     ));
     wrong_requirement(format!(
         "designated => {}\n",
-        want.replace("com.komira.js-agent", "com.komira.js-agent.session")
+        want.replace("com.komira.js-agent", "com.komira.js-agent.provision")
     ));
     wrong_requirement(format!("designated => {want} and cdhash H\"0123\"\n"));
     wrong_requirement("designated => cdhash H\"0123456789\"\n".to_owned());
     wrong_requirement(format!("{want}\n"));
     wrong_requirement(format!("designated => {want}\ndesignated => {want}\n"));
-    // The requirement of another program (here the helper an earlier package signed) is not
-    // this one's.
+    // The requirement of another program (here the provisioning program an earlier package
+    // signed) is not this one's.
     wrong_requirement(requirements_of(&mac_programs::Program {
-        name: "js-mac-session",
-        identifier: "com.komira.js-agent.session",
+        name: "js-mac-provision",
+        identifier: "com.komira.js-agent.provision",
     }));
 }
 
@@ -402,11 +402,11 @@ fn a_refusal_names_the_binary_the_program_and_every_problem() {
 #[test]
 fn a_program_signed_under_another_programs_identifier_is_refused() {
     let mut fake = Fake::signed(&PROGRAMS[0]);
-    fake.display = Ok(display_of("com.komira.js-agent.session"));
+    fake.display = Ok(display_of("com.komira.js-agent.provision"));
     refused_with(
         &fake,
         "js-agent",
-        "the identifier is com.komira.js-agent.session, not com.komira.js-agent",
+        "the identifier is com.komira.js-agent.provision, not com.komira.js-agent",
     );
 }
 
@@ -570,6 +570,8 @@ fn the_profile_grants_full_disk_access_to_the_agent_alone() {
     assert!(text.contains("<string>identifier \"com.komira.js-agent\" and anchor apple generic"));
     assert!(!text.contains("js-agent.session"));
     assert!(!text.contains("bin/js-mac-session"));
+    assert!(!text.contains("js-agent.provision"));
+    assert!(!text.contains("bin/js-mac-provision"));
     assert!(text.contains("<key>IdentifierType</key>\n\t\t\t\t\t\t<string>path</string>"));
     assert!(text.contains("<key>Authorization</key>\n\t\t\t\t\t\t<string>Allow</string>"));
     assert!(text.contains("<key>StaticCode</key>\n\t\t\t\t\t\t<false/>"));
@@ -601,9 +603,9 @@ fn each_way_a_profile_differs_is_named() {
         (
             text.replace(
                 "identifier \"com.komira.js-agent\"",
-                "identifier \"com.komira.js-agent.session\"",
+                "identifier \"com.komira.js-agent.provision\"",
             ),
-            "com.komira.js-agent.session\\\" and anchor",
+            "com.komira.js-agent.provision\\\" and anchor",
         ),
         (
             text.replace(" and anchor apple generic", " and cdhash H\"0123456789012345678901234567890123456789\" and anchor apple generic"),
@@ -614,8 +616,8 @@ fn each_way_a_profile_differs_is_named() {
             "/tmp/js-agent",
         ),
         (
-            text.replace(&holder.install_path(), "/Library/Application Support/js-agent/bin/js-mac-session"),
-            "bin/js-mac-session<",
+            text.replace(&holder.install_path(), "/Library/Application Support/js-agent/bin/js-mac-provision"),
+            "bin/js-mac-provision<",
         ),
         (
             text.replace("SystemPolicyAllFiles", "SystemPolicyDesktopFolder"),

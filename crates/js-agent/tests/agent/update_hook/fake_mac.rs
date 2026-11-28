@@ -19,13 +19,13 @@ use super::step_rig::{Rig, Spy};
 /// A Mac whose params name a scratch root: a first install (`previous` false) or an update from
 /// 1.3.0, with the state root and the scratch root `db/js-agent/state` and
 /// `db/js-agent/scratch/runs` of the rig's tree (the scratch volume's mount point is
-/// `db/js-agent/scratch`), none there yet. The params are read from the text a params file holds,
-/// with `scratch_root` as a key.
+/// `db/js-agent/scratch`), none there yet. The params are read from the text a params file
+/// holds, with `scratch_root` as one of its keys.
 pub fn mac_rig(name: &str, previous: bool) -> Rig {
     let mut rig = if previous {
-        Rig::mac_with_tree(name)
+        Rig::mac_package(name)
     } else {
-        Rig::mac_first_install_with_tree(name)
+        Rig::mac_first_install_package(name)
     };
     let db = rig.tmp.path().join("db/js-agent");
     let state_root = format!(

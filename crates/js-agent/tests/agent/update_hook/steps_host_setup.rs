@@ -1,9 +1,9 @@
 //! The host setup of a Mac in `prepare` (`scratch_root`): the state root and the scratch root are
 //! made and the scratch root's parent gets a volume of its own, mounted on it (mode 0711, the
-//! scratch root a private directory on it), with no file system table written, and no group made
-//! or looked up; a part that cannot be made defers `host_setup_missing` with nothing written and
+//! scratch root a private directory on it), with no file system table
+//! written; a part that cannot be made defers `host_setup_missing` with nothing written and
 //! nothing cordoned; a rerun after a kill at any point ends as an uninterrupted run; a systemd
-//! host that names a part is refused. The error paths of the volume are in
+//! host that names the scratch root is refused. The error paths of the volume are in
 //! steps_host_setup_volume.rs; a Mac an earlier release's setup left half done, and a call the
 //! system refuses, are in steps_host_setup_adopt.rs.
 
@@ -60,24 +60,6 @@ pub(super) fn assert_missing(done: &Done, detail: &str) {
     assert_eq!(done.report.class, Class::Environment);
     assert_eq!(done.report.retry_after_secs, Some(RETRY_AFTER_SECS));
     assert_eq!(done.report.detail.as_deref(), Some(detail));
-}
-
-/// Asserts that the setup of a first install and of its cutover runs no directory service
-/// command: no group is looked up or made, whatever a release before the one-program package
-/// needed for the socket of its helper.
-#[test]
-fn a_mac_setup_makes_and_looks_up_no_group() {
-    let rig = mac_rig("hook-setup-no-group", false);
-    let mac = FakeMac::new();
-    let spy = spy_on(&rig, &mac);
-    assert_eq!(spy.prepare(&rig).outcome, Outcome::Success);
-    assert_eq!(spy.cutover(&rig).outcome, Outcome::Success);
-    for call in spy.log() {
-        assert!(
-            !call.contains("/usr/bin/dscl") && !call.contains("/usr/sbin/dseditgroup"),
-            "{call}"
-        );
-    }
 }
 
 /// Asserts that a first install on an empty Mac makes the state root (0700), makes the scratch
@@ -152,10 +134,7 @@ fn an_update_whose_setup_defers_leaves_the_host_uncordoned() {
     let rig = mac_rig("hook-setup-update-defers", true);
     rig.world.seed_unit(MAC_UNIT, "active", "running");
     let mac = FakeMac::new();
-    mac.answer(
-        &format!("{DISKUTIL} apfs list -plist disk3"),
-        Err("eDSPermissionError"),
-    );
+    mac.mount_takes.set(false);
     let spy = spy_on(&rig, &mac);
     let done = spy.prepare(&rig);
     assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");

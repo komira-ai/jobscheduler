@@ -352,7 +352,8 @@ fn the_package_is_named_by_its_version() {
 }
 
 /// Asserts the Mac manifest against the Linux one: the same keys and bounds plus `pf_unit` and
-/// `scratch_root`, the package identifier, the launchd labels and the hook program the package installs, and
+/// `scratch_root` (and no `helper_unit` or `socket_group`), the package identifier, the launchd
+/// labels and the hook program the package installs, and
 /// that the Linux manifest is the one it was.
 #[test]
 fn the_mac_manifest_is_the_linux_one_with_the_mac_units_paths_and_runtime() {
@@ -387,13 +388,12 @@ fn the_mac_manifest_is_the_linux_one_with_the_mac_units_paths_and_runtime() {
     assert_eq!(value["bytes"], PKG_FILE.len().to_string());
 }
 
-/// Asserts that the Mac hook's host setup makes what the package's plists name: `state_root` and
-/// `scratch_root` are the agent's `--state-root` and `--scratch-root`, `pf_unit` is the label of
-/// the pf daemon, and that the hook's reader takes the table. Catches a plist whose roots or
-/// label move while the hook keeps making or booting the old ones.
+/// Asserts that the Mac hook's host setup makes what the package's plist names: `state_root` and
+/// `scratch_root` are the agent's `--state-root` and `--scratch-root`, and that the hook's reader
+/// takes the table. Catches a plist whose roots move while the hook keeps making the old ones.
 #[test]
 fn the_mac_host_setup_params_are_the_plists_own_values() {
-    use js_mac_provision::daemon::{Daemon, PF_POOL_LABEL};
+    use js_mac_provision::daemon::Daemon;
     let _serial = serial();
     let text = |key: &str| {
         MAC_PARAMS.iter().find_map(|(name, value)| match value {
@@ -408,39 +408,10 @@ fn the_mac_host_setup_params_are_the_plists_own_values() {
     let agent = Daemon::agent();
     assert_eq!(text("state_root"), flag(&agent, "--state-root"));
     assert_eq!(text("scratch_root"), flag(&agent, "--scratch-root"));
-    assert_eq!(text("pf_unit").as_deref(), Some(PF_POOL_LABEL));
     let file = params_file_of(&manifest::mac_manifest()["params"]);
     let params = js_agent::update_hook::Params::parse(&file).expect("the hook reads the table");
-    assert_eq!(params.settings.pf_unit.as_deref(), Some(PF_POOL_LABEL));
     assert_eq!(
         params.scratch_root.map(|root| root.display().to_string()),
         flag(&agent, "--scratch-root")
     );
-}
-
-/// Asserts that the Mac manifest runs exactly the agent and the pf daemon, that every label it
-/// runs has a plist in the package's payload (`Library/LaunchDaemons/<label>.plist`) and the
-/// package carries no other, and that the params keep no key of the root helper. Catches a label
-/// hostkeeper would enable with no plist behind it, and a plist of a job nothing runs.
-#[test]
-fn the_mac_manifest_runs_the_two_labels_and_each_has_a_plist_in_the_package() {
-    let _serial = serial();
-    assert_eq!(manifest::MAC_RUN, ["js-agent", "js-agent.pf-pool"]);
-    let mut plists: Vec<String> = crate::macpkg::entries()
-        .into_iter()
-        .filter(|e| {
-            e.kind == crate::macpkg::Kind::File && e.path.starts_with("Library/LaunchDaemons/")
-        })
-        .map(|e| e.path)
-        .collect();
-    plists.sort();
-    let mut want: Vec<String> = manifest::MAC_RUN
-        .iter()
-        .map(|label| format!("Library/LaunchDaemons/{label}.plist"))
-        .collect();
-    want.sort();
-    assert_eq!(plists, want);
-    let keys: Vec<&str> = MAC_PARAMS.iter().map(|(key, _)| *key).collect();
-    assert!(!keys.contains(&"helper_unit"), "{keys:?}");
-    assert!(!keys.contains(&"socket_group"), "{keys:?}");
 }

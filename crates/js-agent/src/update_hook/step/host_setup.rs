@@ -1,4 +1,4 @@
-//! The host setup of a Mac, part of `prepare`: what the package's agent needs of the host and no
+//! The host setup of a Mac, part of `prepare`: what the package's daemons need of the host and no
 //! file of a package can carry, made by the hook, which hostkeeper runs as root, for each part
 //! the params name. hostkeeper is the only way onto the Macs, so nothing here is left to an
 //! operator.
@@ -41,6 +41,10 @@
 //! the path and the error, so that the order fails and someone looks. A command (`diskutil`) is
 //! not told apart in that way: the runner reports how it exited, not what it printed. The setup
 //! belongs to the host, not to a release: no step undoes it.
+//!
+//! The setup is a launchd matter: the params of a systemd host that name the scratch root are
+//! refused by every step (`bad_params`) before anything is read or done
+//! ([`refuse_without_launchd`]).
 
 use std::fs::{self, DirBuilder, Permissions};
 use std::io;
@@ -70,8 +74,8 @@ pub const QUOTA_TENTHS: u64 = 9;
 /// `/etc/fstab` and then could not rename over it: the setup removes it.
 pub const FSTAB_LEFTOVER: &str = "/etc/fstab.js-agent";
 
-/// Refuses a params table that names a scratch root on a host that is not under launchd: only a
-/// Mac's setup gives the scratch root a volume.
+/// Refuses a params table that names a part of a Mac's host setup (the scratch root) on a host
+/// that is not under launchd.
 pub(super) fn refuse_without_launchd(env: &Env<'_>, params: &Params) -> Result<(), Done> {
     match (&params.scratch_root, env.manager) {
         (Some(root), Manager::Systemd) => Err(failure(

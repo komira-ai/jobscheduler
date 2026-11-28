@@ -526,7 +526,7 @@ enum PkgVerb {
     /// Refuse a macOS package that is not exactly the js-agent package (a Mac only).
     #[command(name = "check-macos")]
     Check(macpkg::CheckArgs),
-    /// Build the macOS package of the stamped checkout here, on a Mac: programs, plists, stage,
+    /// Build the macOS package of the stamped checkout here, on a Mac: the program, stage,
     /// `pkgbuild`, `productbuild`, the read-back and the sums.
     #[command(name = "build-macos")]
     Build(macpkg::build::BuildArgs),

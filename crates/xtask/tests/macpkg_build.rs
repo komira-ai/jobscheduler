@@ -2,8 +2,7 @@
 //! the stand-in programs, small shell scripts in the scratch directory). Every stand-in appends
 //! its name and arguments to `commands.log` in the checkout, so a test reads the commands in the
 //! order they ran. The stand-in `cargo` copies the stand-in program to `target/release`; the
-//! stand-in `pkgbuild` and
-//! `productbuild` write their last argument; the stand-in `pkgutil` and `lsbom` make and list
+//! stand-in `pkgbuild` and `productbuild` write their last argument; the stand-in `pkgutil` and `lsbom` make and list
 //! the expanded package the test chooses. Nothing is built and the real tools are never started.
 
 use std::fs;

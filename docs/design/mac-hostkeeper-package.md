@@ -2,7 +2,7 @@
 
 How js-agent reaches a Mac of a hostkeeper host group (such as `mac-build`) the way it reaches a Linux build node: a
 release of this repository carries a signed macOS package, hostkeeper's coordinator orders it onto the group's Macs,
-and the agent registers with the lease server and offers native jobs in `sandbox-exec` pool mode. It says what the
+and the agent registers with the lease server and offers native jobs in `sandbox-exec` mode, each as an account the agent makes for it. It says what the
 package holds, what hostkeeper requires, how a release reaches the Macs, and which steps are outside this repository.
 
 ## Where things stand
@@ -85,10 +85,12 @@ as owner), any script, and another identifier or version.
 
 - The labels are `js-agent` and `js-agent.pf-pool` (`crates/js-mac-provision/src/daemon.rs`:
   `AGENT_LABEL`, `PF_POOL_LABEL`; the plist goldens; the update hook's launchd tests). The package holds no
-  program but `js-agent`, and no root helper: `cargo xtask pkg stage-macos` renders the agent's plist and the pf
-  job's from `Daemon::agent()` and `pf_pool_plist()`, so no program of the package prints them, and
-  `cargo xtask pkg check-macos` refuses a package that still carries `bin/js-mac-session`, `bin/js-mac-provision` or
-  `js-agent.session.plist`. `js-mac-provision` is a library of the agent now: it has no program and no archive.
+  program but `js-agent`: `cargo xtask pkg stage-macos` renders the agent's plist and the pf job's from `Daemon::agent()`
+  and `pf_pool_plist()`, so no program of the package prints them. `js-mac-provision` is a library of the agent now: it
+  has no program and no archive.
+  The root helper of the earlier releases (the program `js-mac-session`, its plist and the verb `session-plist`) is not
+  part of the package any more.
+  Its `postinstall` verb is gone, with its link and its tests.
 - The agent plist is fixed text, checked for drift, never edited on a host. Its program arguments are
   `/Library/Application Support/js-agent/bin/js-agent --flags-file /etc/js-agent/flags --token-file
   /etc/js-agent/token --state-root /var/db/js-agent/state --scratch-root /var/db/js-agent/scratch/runs`
@@ -106,9 +108,9 @@ as owner), any script, and another identifier or version.
 - The package's version directory is hostkeeper's, so the package has no versioned directories and no `current` link of
   its own.
 - The pf job's plist is fixed text (`pf_pool_plist()`): as root, at load and every 30 seconds, it runs
-  `/Library/Application Support/js-agent/bin/js-agent __pf-anchor --flags-file /etc/js-agent/flags`, a hidden verb of the agent
-  (`crates/js-agent/src/hidden_verbs/pf_anchor.rs`), which loads the anchor the agent's own `--native-network` and `--native-pf-*`
-  flags name unless it is in force already, and does nothing while the flags file is absent or sets no
+  `/Library/Application Support/js-agent/bin/js-agent __pf-anchor --flags-file /etc/js-agent/flags`, a hidden verb of the
+  agent (`crates/js-agent/src/hidden_verbs/pf_anchor.rs`), which loads the anchor the agent's own `--native-network` and
+  `--native-pf-*` flags name unless it is in force already, and does nothing while the flags file is absent or sets no
   `--native-network=on` (`crates/js-mac-provision/README.md`). Its log is `/var/log/js-agent.pf-pool.log`. Its
   label is a label of the service (`js-agent.` and more), as hostkeeper requires of a `run` label. The agent loads no
   anchor itself: the job is the only thing that does.
@@ -122,21 +124,25 @@ as owner), any script, and another identifier or version.
   `release_link` `/var/lib/hostkeeper/packages/js-agent/current`, `flags_file` `/etc/js-agent/flags`, `token_file`
   `/etc/js-agent/token`, `state_root` `/var/db/js-agent/state`, `scratch_root`
   `/var/db/js-agent/scratch/runs`, `runtime` `native`, and the cordon, drain and step bounds of the Linux manifest.
-  `scratch_root` is the agent plist's `--scratch-root` (a test of xtask holds them equal); it names the host setup the
-  hook makes (below). A params file that still names `helper_unit` or `socket_group` parses: the hook ignores both keys.
-- On a launchd host the hook retires the root helper of an earlier package. Every launchd cutover, before the pf job,
-  stops the launchd job `js-agent.session` (nothing happens when it is not loaded) and removes
-  `/Library/LaunchDaemons/js-agent.session.plist` (a plist that is not there is fine). It leaves
-  `bin/js-mac-session` and `bin/js-mac-provision` where they are, because the previous release's plists name them. A
-  rollback to a release whose tree carries `js-agent.session.plist` puts the plist back and bootstraps the helper
-  before the previous agent starts. `prepare` drains the agent before hostkeeper swaps the files, as on Linux.
+  `scratch_root` is the agent plist's `--scratch-root`; it names the host setup the hook makes (below). The params
+  `helper_unit` and `socket_group` of the releases that shipped the root helper are not in the manifest any more; a
+  table that still names them is read as before and the two keys are ignored.
+- The retired helper job. The label is not a param: the hook knows it, `js-agent.session`
+  (`crates/js-agent/src/update_hook`). On a launchd host the cutover, when the agent is stopped and before it is started, boots
+  the job out if launchd has it loaded and removes its plist, `/Library/LaunchDaemons/js-agent.session.plist`, so a
+  reboot does not start a helper whose program is gone; a failure of either fails the cutover before the agent starts.
+  The rollback bootstraps and brings up `js-agent.session` from the previous release's tree when that tree holds
+  its plist (a release that ships the helper, which needs it), and does nothing for it when the tree holds none. A
+  systemd host does neither. `prepare` drains the agent before hostkeeper swaps the files, as on Linux.
 - `pf_unit` is a launchd-only parameter of the hook too. When it is present the launchd cutover, before the agent
-  starts, boots the pf job out, runs the staged release's `js-agent __pf-anchor --flags-file <flags_file>` to its end,
-  and bootstraps the job's plist from the staged release's tree: the agent checks the anchor at its start, and the
-  job's own first run would race that check. The rollback boots the pf job out and bootstraps the previous release's
-  plist when the previous tree carries one, and installs no anchor: the anchor in force stays loaded through a boot-out,
-  and the previous release's own program runs at load. Without that, a job whose program is the agent's hidden verb
-  would stay loaded under a previous agent that has no such verb. An older hook ignores the key.
+  starts, boots the pf job out, runs the staged release's `js-agent __pf-anchor --flags-file
+  <flags_file>` to its end, and bootstraps the job's plist from the staged release's tree: the agent checks the anchor
+  at its start, and the job's own first run would race that check. The rollback, after it restores the helper and before
+  it starts the previous agent, boots the pf job out and bootstraps the previous release's plist when the previous tree
+  carries one, and installs no anchor: the anchor in force stays loaded through a boot-out, and the previous release's
+  own program runs at load. Without that, a job whose program is the agent's hidden verb would stay loaded under a
+  previous agent that has no such verb. When the previous tree has no pf plist the rollback leaves the job as it is. An
+  older hook ignores the key.
 
 ## Release and desired version
 
@@ -240,7 +246,7 @@ to the host, not to a release.
 
 Not made by the hook:
 
-- the pool's users, which the agent makes in the slot range of its flags file (`--native-account-range`);
+- the accounts native jobs run as, which the agent makes for each job on the slots its flags give and deletes after it;
 - for `--native-network on`, the pool's pf anchor, which the package's daemon `js-agent.pf-pool` loads at boot and
   every 30 seconds (`js-agent __pf-anchor --flags-file /etc/js-agent/flags`).
 
@@ -261,22 +267,22 @@ when the pool names it; every native agent of a release that takes mounts report
 at its hello. The pool may also name a least `os_version`; a host is placed by the version its hello reports. The
 Macs' pool names `os_version = "26"` (`docs/design/mac-runtime.md`, section 5). The Macs must reach its agent listener.
 
-## The pool's users stay for good
+## The accounts of native jobs
 
-The agent makes the pool's users (`kbf-lease-pool-<n>`) once and never deletes one, nor a home, nor a
-per-user folder the system placed: measured on macOS 27.0.1 with System Integrity Protection on, root (from a launchd
-daemon and from an ssh root shell) may not delete a local user record, may not remove an existing account's home, and
-may not remove `/private/var/folders/<xx>/<hash>`, though everything can be emptied. A lease's end resets its user in
-place, and a first install on a Mac that already has the pool's users (an earlier install left them) adopts the ones
-that are the pool's own, so a package can be installed again and again. Uninstalling the package therefore leaves the
-users: a Mac that must lose them is reset by its administrator.
+Measured on macOS 27.0.1 with System Integrity Protection on, root (from a launchd daemon and from an ssh root shell)
+may not delete a local user record, may not remove an existing account's home, and may not remove
+`/private/var/folders/<xx>/<hash>` without the privacy grant Full Disk Access, though everything can be emptied. The
+releases that shipped the root helper (`js-mac-session`) therefore made a fixed set of users
+(`kbf-lease-pool-<n>`) once, reset one in place when a lease ended and never deleted one.
 
-The release signs `js-agent`, and a management profile in the repository (a privacy-policy payload for the agent's
-installed path and its designated requirement, which needs device management) grants `js-agent` Full Disk Access, for
-deleting an account per job in the agent. The agent learns at start whether it holds the grant (it lists the
-privacy database's directory, which only a process with the grant may list) and reports the answer as its capability
-`full-disk-access`. The pool's reset described here is unchanged by the grant; deleting an account per job is the next
-step (`mac-account-per-job.md`).
+The release signs the programs, and a management profile in the repository (a privacy-policy payload for the agent's
+installed path and its designated requirement, which needs device management) grants `js-agent` Full Disk Access.
+The agent learns at start whether it holds the grant (it lists the privacy database's directory, which only a process
+with the grant may list) and reports the answer as its capability `full-disk-access`. With it, the agent itself makes
+an account for each native job and deletes it after the job (`crates/js-agent/src/mac_accounts`,
+`mac-account-per-job.md`); the package ships no helper to do it. The users the earlier helper made stay on a Mac that
+had them, and nothing in the package deletes them: uninstalling the package leaves them, and a Mac that must lose them
+is reset by its administrator.
 
 ## Platform properties
 
@@ -286,7 +292,7 @@ job's `constraints.os_version` (`26`: macOS 26 or newer) is compared with it as 
 ## Order
 
 1. This document.
-2. The package relayout, the new labels, the update hook's steps, the
+2. The package relayout, the new labels, the update hook's params, the
    workflow and its lints, `packaging/js-agent-macos/README.md`, `docs/release.md` and the goldens.
 3. The signing environment and the upload role (operator), then the release jobs and the `macos-arm64` entry.
 4. `host-groups put` and the group's config package (operator), then the first `set-desired` for `mac-build`; the

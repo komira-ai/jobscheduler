@@ -17,19 +17,19 @@
 //!    flags file afresh each time, and launchd loads it again at every boot.
 //!
 //! All three are done again by a rerun that finds the start not issued, and each may be: the
-//! bootout leaves nothing loaded, the install reloads nothing that is in force, and the bootstrap
-//! follows the bootout. Any of them that fails fails the step before the agent is started, class
-//! environment, with the agent's start not issued.
+//! bootout leaves nothing loaded, the anchor load reloads nothing that is in force, and the
+//! bootstrap follows the bootout. Any of them that fails fails the step before the agent is
+//! started, class environment, with the agent's start not issued.
 //!
 //! `rollback` replaces the job with the previous release's when the previous release's tree
-//! carries its plist (`restore`): the job is booted out and the previous tree's plist is
-//! bootstrapped, and no anchor is installed: the anchor in force stays loaded through a bootout,
-//! and the previous release's own program runs at load. Without that, a job loaded from the
-//! staged release would be left running the agent's `__pf-anchor` verb, which the previous
-//! release's agent does not have. A previous release whose tree carries no such plist leaves the
-//! job as it is. A host whose params name no job is untouched. The job is a launchd matter: the
-//! params of a systemd host that name one are refused by every step (`bad_params`) before
-//! anything is read or done.
+//! carries its plist (`restore`), after the retired helper is put back and before the previous
+//! agent is started: the job is booted out and the previous tree's plist is bootstrapped, and no
+//! anchor is loaded: the anchor in force stays loaded through a bootout, and the previous
+//! release's own program runs at load. Without that, a job loaded from the staged release would
+//! be left running the agent's `__pf-anchor` verb, which the previous release's agent does not
+//! have. A previous release whose tree carries no such plist leaves the job as it is. A host
+//! whose params name no job is untouched. The job is a launchd matter: the params of a systemd
+//! host that name one are refused by every step (`bad_params`) before anything is read or done.
 
 use std::path::Path;
 
@@ -103,11 +103,11 @@ fn bootstrap(env: &Env<'_>, job: &str, release: &Path) -> Result<(), Done> {
     env.ports.point();
     env.runner
         .run(LAUNCHCTL, &["bootstrap", "system", &plist_arg])
+        .map(drop)
         .map_err(|why| {
             environment(
                 Reason::StartFailed,
                 format!("cannot bootstrap {job} from {plist_arg}: {why}"),
             )
         })
-        .map(drop)
 }

@@ -59,6 +59,28 @@ fn the_payload_holds_the_agent_the_licence_the_two_plists_and_two_directories() 
     }
 }
 
+/// The package carries no root helper: no `js-mac-session` program and no `js-agent.session`
+/// plist, so a host the package is installed on has no second root job beside the agent and the
+/// pf daemon.
+#[test]
+fn the_payload_holds_no_root_helper_and_no_helper_plist() {
+    for e in entries() {
+        assert!(!e.path.contains("session"), "{}", e.path);
+    }
+    let plists: BTreeSet<String> = entries()
+        .into_iter()
+        .filter(|e| e.path.starts_with("Library/LaunchDaemons/"))
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(
+        plists,
+        BTreeSet::from([
+            "Library/LaunchDaemons/js-agent.pf-pool.plist".to_owned(),
+            "Library/LaunchDaemons/js-agent.plist".to_owned(),
+        ])
+    );
+}
+
 #[test]
 fn the_payload_list_and_the_errors_can_be_copied_compared_and_printed() {
     let all = entries();
@@ -240,7 +262,7 @@ fn staging_lays_down_exactly_the_payload_with_the_sources_bytes_and_the_listed_m
 
 /// The staged payload holds the agent, the licence and the two plists, and no other file.
 ///
-/// Catches a stage that still lays down a program or a plist of an earlier package.
+/// Catches a stage that still lays down a program of an earlier package.
 #[test]
 fn the_staged_payload_holds_exactly_the_agent_the_licence_and_the_two_plists() {
     let s = sources("macpkg-stage-files");
@@ -403,23 +425,17 @@ fn a_file_missing_from_the_bill_of_materials_is_named() {
     );
 }
 
-/// A package that still carries a program or a plist of an earlier release is refused, each
+/// A package that still carries the provisioning program of an earlier release is refused,
 /// named as not part of the package.
 ///
-/// Catches a check that lets the root helper, the provisioning program or the helper's plist
-/// ride along in the payload.
+/// Catches a check that lets `js-mac-provision` ride along in the payload.
 #[test]
-fn a_package_that_still_carries_the_helper_the_provision_program_or_the_helpers_plist_is_refused() {
-    for path in [
-        "Library/Application Support/js-agent/bin/js-mac-session",
-        "Library/Application Support/js-agent/bin/js-mac-provision",
-        "Library/LaunchDaemons/js-agent.session.plist",
-    ] {
-        let mut p = good();
-        p.bom
-            .push_str(&format!("./{path}\t100755\t0/0\t12\t3456\n"));
-        assert_eq!(refused(&p), [format!("not part of the package: {path}")]);
-    }
+fn a_package_that_still_carries_the_provision_program_is_refused() {
+    let path = "Library/Application Support/js-agent/bin/js-mac-provision";
+    let mut p = good();
+    p.bom
+        .push_str(&format!("./{path}\t100755\t0/0\t12\t3456\n"));
+    assert_eq!(refused(&p), [format!("not part of the package: {path}")]);
 }
 
 #[test]

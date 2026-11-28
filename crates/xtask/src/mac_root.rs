@@ -27,7 +27,7 @@
 //!   `target/mac-root-tests/table.tsv`, after the macOS version and build.
 //!
 //! `--only <key>` (repeatable) runs just the targets of those [`Target::key`]s ([`select`]),
-//! in [`TARGETS`] order, and builds `js-mac-provision` only for its own target; a key that
+//! in [`TARGETS`] order, and builds the `pf_probe` example only for its own target; a key that
 //! is no target's is refused first, on any system. The release's beta stage runs
 //! `--only native_isolation` on a hosted Mac of its own
 //! (`.github/workflows/js-agent-native-isolation.yml`).
@@ -43,8 +43,8 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use crate::test_build::{self, Built, Error};
 
-/// The uids the root helper `js-mac-session` of an earlier release lends to jobs (its default
-/// `--uid-range`): a user with one is a lease user of a farm Mac.
+/// The uids that an earlier release's lease users have (the root helper it ran lent these to
+/// jobs): a user with one is a lease user of a farm Mac.
 pub const PRODUCTION_UIDS: RangeInclusive<i64> = 600..=699;
 /// Every uid the tests use: the account pool of `native_privileged` ([`NATIVE_PRIVILEGED_UIDS`]),
 /// the accounts of `native_isolation`, `native_inbound_pf` and `native_fence`, and the unprivileged uid of

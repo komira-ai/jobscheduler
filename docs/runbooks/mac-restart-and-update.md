@@ -1,6 +1,7 @@
-# Restarting a Mac and updating its macOS (js-agent in pool mode)
+# Restarting a Mac and updating its macOS (js-agent in native mode)
 
-A Mac that runs js-agent in native pool mode (`sandbox-exec`, the pool users 600-699) is built to
+A Mac that runs js-agent in native mode (`sandbox-exec`, an account per job on the slots of the
+agent's flags) is built to
 come back into service after a restart with no step by hand: launchd starts the two daemons of
 the package again, the agent says hello again, and the lease server places on it again. This page
 says why (and which parts have not yet run on a Mac, [below](#what-has-been-checked-on-a-mac)), what a Mac must keep for that to stay true, how to check a Mac after a restart, how to
@@ -29,7 +30,8 @@ restarts) and starts nothing at its own start for a `macos-pkg` service, and the
 (`crates/js-mac-provision/src/daemon.rs`, `crates/js-mac-provision/src/launchd.rs`):
 
 - `js-agent.pf-pool` runs at load and every 30 seconds (`RunAtLoad`, `StartInterval`), and loads
-  the pool's pf anchor from the agent's flags when it is not in force (the job runs `js-agent __pf-anchor --flags-file /etc/js-agent/flags`). A restart drops the anchor
+  the pool's pf anchor from the agent's flags when it is not in force (the job runs
+  `js-agent __pf-anchor --flags-file /etc/js-agent/flags`). A restart drops the anchor
   and resets pf; the first run puts both back.
 - `js-agent`, the agent, does not run at load: it has
   `KeepAlive` with `PathState` on `/etc/js-agent/flags`, so launchd starts it at load when the
@@ -37,19 +39,27 @@ restarts) and starts nothing at its own start for a `macos-pkg` service, and the
   (`ThrottleInterval`). The flags file is the group's configuration package's, and a restart
   keeps it.
 
-The two start together; launchd orders neither. The agent's start
+The two start together; launchd orders neither. A Mac that was updated from a release with the
+root helper has no third daemon: the update's cutover booted `js-agent.session` out and removed its
+plist, so a restart does not start it.
+
+The agent's start
 (`crates/js-agent/src/platform/macos.rs`, `crates/js-agent/src/native/mod.rs`) mounts the scratch
 volume `js-agent-scratch` on `/var/db/js-agent/scratch` (no `/etc/fstab` line names it, so every
-boot needs this mount), resets the pool's users itself, and, with
-`--native-network=on`, checks that the pool's anchor is in force. An agent that starts before the pf job has loaded the anchor ends with the reason in
+boot needs this mount), takes back the native runs whose supervisors outlived it (none after a
+restart of the Mac), opens its account pool (which retires every account a job that is over left),
+and, with `--native-network=on`, checks that the pool's anchor is in force. An agent that starts
+before the pf job has loaded the anchor ends with the reason in
 `/Library/Application Support/js-agent/log/js-agent.err.log`, and launchd starts it again 30
-seconds later. So the first start after a boot may fail and the host says its hello
+seconds later. So the first one or two starts after a boot may fail and the host says its hello
 within about a minute; this is expected and needs nothing.
 
-The agent's boot reset ends every
-lease its ledger holds, resets the pool users a lease left and makes the pool's missing users. A
-job that ran when the Mac stopped has no process after the boot: the agent finds its run gone
-(`crates/js-agent/src/native/adopt.rs`), ends it and tells the server.
+The pool's open (`crates/js-agent/src/mac_accounts`) deletes every account the ledger holds for a
+job that is over, shows each gone, and empties the per-user folders of the slots no account holds.
+A job that ran when the Mac stopped has no process after the boot: the agent finds its run gone
+(`crates/js-agent/src/native/adopt.rs`), ends it and tells the server. The pool opens only when the
+agent holds Full Disk Access (`js host list` shows the capability `full-disk-access`); without it the
+agent refuses every native job `no-full-disk-access`.
 
 The server answers the agent's first hello `host-live` (409) while the session from before the
 restart is still within its grace (15 seconds unless the pool's configuration says otherwise);
@@ -69,12 +79,11 @@ retry policy says.
   whichever of its keep-awake settings differ (`sleep 0`, `disksleep 0`, `autorestart 1`, `womp 1`
   and the rest of its list, with `pmset -a`), unless its configuration turns that off. `pmset -g`
   shows the result.
-- **No auto-login, and no console session needed.** Pool mode runs every job as a pool user that
-  the agent makes and starts; nothing of it needs a user logged in at the console or a GUI
-  session, and the daemons run as root from boot. Do not set auto-login on a Mac of the pool: a
-  Mac that still runs the root helper of an earlier package has it cleared by that helper's boot
-  reset (`crates/js-mac-session/src/helper/switch.rs`, `boot_reset`). A user who is logged in
-  at the console does no harm.
+- **No auto-login, and no console session needed.** Native mode runs every job as an account the
+  agent makes for it; nothing of it needs a user logged in at the console or a GUI session, and the
+  daemons run as root from boot. The root helper of the earlier releases cleared auto-login in its
+  boot reset (the setting `autoLoginUser` and `/etc/kcpassword`); nothing in this release does, so
+  keep auto-login off on a Mac of the pool. A user who is logged in at the console does no harm.
 - **The host setup.** The update hook's `prepare` makes the state root
   `/var/db/js-agent/state` and the volume `js-agent-scratch` (see the design's host setup). A
   restart keeps both. Without one of them the agent ends at every start, and
@@ -96,7 +105,7 @@ tail -n 20 '/Library/Application Support/js-agent/log/js-agent.err.log'
 tail -n 20 /var/log/js-agent.pf-pool.log
 ```
 
-The agent's reasons for ending are in its `err.log` and the pf job's in `js-agent.pf-pool.log`.
+The agent's reasons for ending are in its `err.log`, and the pf job's in `js-agent.pf-pool.log`.
 
 `js-agent` is `state = running`; `js-agent.pf-pool` is `not running`
 between its runs with `last exit code = 0`. A `runs` count above 1 for the agent with a running
@@ -175,7 +184,7 @@ What an update can change, and what puts it right:
 ## A restart while a job is being cleaned up (`check-owed`)
 
 The agent writes `owed-<run>` in its state root before the first step of a job's cleanup (the
-removal of its pool user's lease and its run directories) and removes it once the job's post-job
+retirement of its account and the removal of its run directories) and removes it once the job's post-job
 checks have run (they check nothing on a Mac). A restart between the two leaves the record, and the next start
 taints the host `check-owed`, which the agent never clears itself
 (`crates/js-agent/src/lifecycle/taint.rs`): the host is listed with that `taint_reason` and runs no
@@ -227,7 +236,7 @@ a non-zero exit at its throttle, and does not start it while the path is absent 
 appears: a job of that shape in a user's launchd domain, on macOS 26.4 and 27.0.1.
 
 Not yet run on a Mac: a restart of a Mac with js-agent installed (the drill below), the boot order
-above against a real pf, a macOS update through hostkeeper's maintenance run, and the
+above against a real pf job, a macOS update through hostkeeper's maintenance run, and the
 background item state of the package's daemons after an install and after an update.
 
 ## The restart drill
@@ -239,5 +248,5 @@ On one idle Mac of the pool, once js-agent runs there and says its hello:
 2. Restart it (`shutdown -r now` as root).
 3. Touch nothing. Once the Mac answers again, read the same state. The drill passes when, with no
    step by hand, the host is `HOST_STATE_LIVE` with no taint and no cordon at the same
-   `agent_version`, both gated daemons run, the pf job's last exit is 0, and no background item
+   `agent_version`, the agent runs, the pf job's last exit is 0, and no background item
    is switched off.

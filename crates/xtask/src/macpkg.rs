@@ -2,8 +2,9 @@
 //!
 //! The package is a hostkeeper `macos-pkg` service: it lays its files down and runs no script.
 //! `pkg stage-macos` lays the payload down in a directory from the built `js-agent`, the
-//! licence and the two plists it renders itself (the agent, and the daemon that keeps the pool's
-//! pf anchor loaded, which runs the agent's own `__pf-anchor` verb); the workflow gives that directory to `pkgbuild` without
+//! licence and the two plists it renders itself (the agent, and the daemon that keeps the
+//! pool's pf anchor loaded, which runs the agent's own `__pf-anchor` verb); the workflow gives
+//! that directory to `pkgbuild` without
 //! `--scripts`. `pkg check-macos` reads the package back with Apple's `pkgutil` and `lsbom`
 //! and refuses it unless it holds exactly [`entries`], each with its mode and root as owner,
 //! no script at all, and the identifier and version of the release.

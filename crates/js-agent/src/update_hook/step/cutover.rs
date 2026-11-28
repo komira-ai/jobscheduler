@@ -41,13 +41,12 @@
 //!    behind); a cgroup still busy at the same bound ends `unit_not_empty`, class environment.
 //!    launchd's `bootout` already empties the job;
 //! 5. the record gets `link_moved` (kept under its name: the link was moved by the updater and
-//!    this is the mark that the start is next, and for a first install the commit); then, with the
-//!    start not issued yet on a launchd host, the root helper of the releases before the
-//!    one-program package is retired (`js-agent.session` booted out, its plist removed, see
-//!    `retired`), and then, with a `pf_unit` (the job that keeps the pool's pf anchor loaded, see
-//!    `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
-//!    release's `js-agent __pf-anchor`, and the job is bootstrapped from the staged release's
-//!    tree; then the record gets `start_issued`, and the unit is started and waited for. A start that fails is the
+//!    this is the mark that the start is next, and for a first install the commit); then, with
+//!    the start not issued yet, on a launchd host the retired root helper job is booted out and
+//!    its plist removed (see `helper`), and then, with a `pf_unit` (the job that keeps the pool's
+//!    pf anchor loaded, see `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
+//!    release's `js-agent __pf-anchor`, and the job is bootstrapped from the staged release's tree;
+//!    then the record gets `start_issued`, and the unit is started and waited for. A start that fails is the
 //!    release's fault only if the unit ran and died (`failed`, or `auto-restart` after a crash,
 //!    at any look); a unit still waiting in `start` is not.
 //!
@@ -96,7 +95,7 @@ use crate::update_hook::{
 
 use super::prepare::{ask_secs, busy_detail, idle, owed, place, refuse_host, refuse_taint, renew};
 use super::{Env, failure, lease_failure, open_state, save, success};
-use super::{in_place, pf, retired};
+use super::{helper, in_place, pf};
 
 /// Runs `cutover`.
 pub fn cutover(env: &Env<'_>, params: &Params) -> Done {
@@ -194,12 +193,12 @@ fn go(env: &Env<'_>, params: &Params, held: &Held, record: &mut Record) -> Resul
         }
     }
     mark_link_moved(env, held, record)?;
-    // The helper of an earlier package is gone before the agent starts, and the pf anchor is
-    // loaded before the agent, which checks it at its start; a rerun that finds the start issued
-    // has done this already.
+    // The retired helper job is gone before the agent starts, and the pf anchor is loaded before
+    // the agent, which checks it at its start; a rerun that finds the start issued has done this
+    // already.
     if !record.start_issued {
         let staged = record.update.staged.clone();
-        retired::retire(env)?;
+        helper::retire(env)?;
         pf::replace(env, params, &staged)?;
     }
     start(env, held, record, params)?;
@@ -659,7 +658,7 @@ pub(super) fn bring_up(
     bring_up_unit(env, held, record, params, &unit, suffix)
 }
 
-/// [`bring_up`] for the unit `unit`, which is the agent's or the helper's a rollback restores.
+/// [`bring_up`] for the unit `unit`, which is the agent's or, on a rollback, the helper's.
 pub(super) fn bring_up_unit(
     env: &Env<'_>,
     held: &Held,

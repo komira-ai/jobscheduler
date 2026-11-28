@@ -18,12 +18,12 @@ mod cleanup;
 mod cutover;
 mod drain;
 mod held;
+mod helper;
 mod host_setup;
 mod in_place;
 mod pf;
 mod prepare;
 mod resume;
-mod retired;
 mod rollback;
 mod supersede;
 mod verify;
@@ -45,13 +45,13 @@ pub use cleanup::cleanup;
 pub use cutover::cutover;
 pub(crate) use cutover::{Life, life};
 pub use drain::drain;
+pub use helper::{RETIRED_HELPER, RETIRED_HELPER_PLIST};
 pub use host_setup::{
     DATA_VOLUME, DISKUTIL, FSTAB_LEFTOVER, MOUNT_POINT_MODE, QUOTA_TENTHS, SCRATCH_VOLUME,
 };
 pub(crate) use prepare::neighbours_missing;
 pub use prepare::prepare;
 pub use resume::{RESTART_HELLO_SECS, RESTART_STOP_SECS, resume};
-pub use retired::{HELPER_PLIST, RETIRED_HELPER};
 pub use rollback::rollback;
 pub use verify::verify;
 
@@ -88,8 +88,9 @@ pub struct Env<'a> {
     /// The unit manager, the release link, the lease server, the agent's state root, time and
     /// the kill points.
     pub ports: Ports<'a>,
-    /// Runs the staged agent's `--version`, the staged agent's `__pf-anchor` verb that loads the
-    /// pool's pf anchor on a Mac, `launchctl bootstrap`, and `systemctl` where the unit manager is
+    /// Runs the staged agent's `--version`, the staged `js-agent __pf-anchor` that loads the pool's
+    /// pf anchor on a Mac, `launchctl bootstrap` (the pf job's, on a rollback the previous release's, and the
+    /// retired helper's on a rollback to a release that still had one), and `systemctl` where the unit manager is
     /// systemd.
     pub runner: &'a dyn CommandRunner,
     /// Which unit manager runs the agent, and so which unit file a release carries.
@@ -119,10 +120,9 @@ pub struct Env<'a> {
     /// The copy of the file system table an earlier release's host setup left beside it, which
     /// the host setup removes: [`FSTAB_LEFTOVER`] on a Mac.
     pub fstab_leftover: &'a Path,
-    /// The plist of the root helper job an earlier package laid down (`js-agent.session`), which
-    /// a launchd cutover removes and a launchd rollback to a release that shipped one puts back:
-    /// `/Library/LaunchDaemons/js-agent.session.plist` on a Mac.
-    pub helper_plist: &'a Path,
+    /// The plist of the retired root helper job in the system's launch daemons directory, which
+    /// the cutover of a Mac removes: [`RETIRED_HELPER_PLIST`] on a Mac.
+    pub retired_helper_plist: &'a Path,
 }
 
 /// Everything `drain` and `resume` touch: the lease server's own-host routes, the hold file
