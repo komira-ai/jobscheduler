@@ -81,6 +81,10 @@ fn a_confirmation_frees_with_the_reason_of_the_jobs_end() {
             EndReason::Memory,
         ),
         (
+            with(JobState::Failed, Some(ResultReason::HostMemory)),
+            EndReason::Memory,
+        ),
+        (
             with(JobState::Failed, Some(ResultReason::Cancelled)),
             EndReason::Cancelled,
         ),
@@ -792,6 +796,7 @@ fn each_attempt_of_a_retried_job_writes_its_own_usage_row() {
         reason: None,
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     };
     let not_before = jobs.now().unwrap().saturating_add(Duration::from_secs(1));
     let queued = jobs.retry_txn(&job.id, lost, not_before).unwrap();

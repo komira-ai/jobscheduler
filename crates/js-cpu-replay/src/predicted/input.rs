@@ -161,6 +161,7 @@ fn prediction(value: &Value) -> Option<Prediction> {
         "PREDICTION_BASIS_NAMED" => MemoryBasis::Named,
         "PREDICTION_BASIS_NO_PROFILE" => MemoryBasis::NoProfile,
         "PREDICTION_BASIS_UNSCORED" => MemoryBasis::Unscored,
+        "PREDICTION_BASIS_HELD_OUT" => MemoryBasis::HeldOut,
         _ => return None,
     };
     let mode = if text(value, "mode") == "PREDICTION_MODE_ON" {

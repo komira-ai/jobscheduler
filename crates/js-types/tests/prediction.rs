@@ -76,6 +76,7 @@ fn a_prediction_reads_back_as_written() {
     }
     all.push(flat(CpuBasis::Named, MemoryBasis::Named));
     all.push(flat(CpuBasis::NoProfile, MemoryBasis::NoProfile));
+    all.push(flat(CpuBasis::Named, MemoryBasis::HeldOut));
     let mut cpu_only = full();
     cpu_only.host_memory = None;
     all.push(cpu_only);
@@ -214,7 +215,7 @@ fn bytes_it_cannot_read_are_no_prediction() {
         replace(4, &[1]),
         replace(4, &[4]),
         replace(6, &[0, 0]),
-        replace(8, &[5]),
+        replace(8, &[6]),
         replace(8, &[1]),
         replace(1, &[0x80]),
         replace(1, &[1, 2]),
@@ -285,6 +286,7 @@ fn a_job_is_predicted_its_curve_else_its_flat_number() {
     for (cpu, memory) in [
         (CpuBasis::Named, MemoryBasis::Named),
         (CpuBasis::NoProfile, MemoryBasis::NoProfile),
+        (CpuBasis::Named, MemoryBasis::HeldOut),
         (
             CpuBasis::Gated(CurveChecks {
                 scored: false,

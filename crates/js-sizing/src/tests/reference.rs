@@ -89,6 +89,14 @@ impl Reference {
                     self.kill(run, now, b);
                 }
             }
+            Outcome::NodePressureKill => {
+                if let Some(peak) = run.peak_memory_bytes.filter(|peak| *peak > 0) {
+                    let need = peak
+                        .saturating_add(run.swap_peak_bytes)
+                        .min(b.host_memory.saturating_sub(1));
+                    self.samples.push((need, true, now));
+                }
+            }
             _ => {}
         }
         if run.outcome == Outcome::Success && trusted && run.cpu_usage_us > 0 {

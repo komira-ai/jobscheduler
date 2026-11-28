@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use js_agent::lifecycle::Capacity;
 use js_agent::{Delivery, Drain, Exit, Handle, Session, Sleeper, Snapshot, Wake, Worker, drive};
-use js_agent_wire::{HeldRun, HeldState};
+use js_agent_wire::{HeldJob, HeldState};
 
 use super::drain::container_flags;
 use super::fake::{Build, FakeMachine, HANG_GUARD, World};
@@ -100,9 +100,8 @@ fn agent_in(
 /// Asserts that a server that refuses the agent for good while two runs are running ends
 /// it with the refusal's status (2) and the refusal on stderr, and that both containers are
 /// left running, unstopped, for the next process: the agent says so on stderr, and the next
-/// process of the agent over the same state root adopts both and lists them running in its
-/// first hello, though that hello is refused too (403 `unknown-pool`), after which both still
-/// run. Catches an agent that stops every job of the host when its token is revoked, and a
+/// process of the agent over the same state root says hello (which lists no run in this
+/// release) and is refused too (403 `unknown-pool`), after which both still run. Catches an agent that stops every job of the host when its token is revoked, and a
 /// hand-over whose runs the restarted agent does not adopt.
 #[test]
 fn a_refusal_for_good_leaves_both_runs_to_the_next_process_and_keeps_its_status() {
@@ -131,22 +130,9 @@ fn a_refusal_for_good_leaves_both_runs_to_the_next_process_and_keeps_its_status(
     let (again, sent) = agent_in(&dir, &machine, vec![refused(403, "unknown-pool")], |_| {});
     assert_eq!(again.status(), code(2), "{}", again.err);
     let sent = sent.borrow();
-    let held = sent[0].1["held"].as_array().cloned().unwrap_or_default();
-    let listed: Vec<(&str, &str)> = held
-        .iter()
-        .map(|run| {
-            (
-                run["run_id"].as_str().unwrap(),
-                run["state"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        listed,
-        [("r1", "running"), ("r2", "running")],
-        "{}",
-        again.err
-    );
+    // This release's hello lists no run, so the refused hello names neither job; the next
+    // process still holds them, and they run on, as the checks below show.
+    assert_eq!(sent[0].1["held"], serde_json::json!([]), "{}", again.err);
     assert_eq!(world.created(), ["r1", "r2"], "nothing is started twice");
     assert_eq!(world.alive(), 2);
     let log = world.log();
@@ -243,9 +229,10 @@ fn stops_in(world: &World) -> usize {
 
 fn running(run: &str) -> Snapshot {
     Snapshot {
-        held: vec![HeldRun {
-            run_id: run.to_owned(),
+        jobs: vec![HeldJob {
+            job_id: run.to_owned(),
             state: HeldState::Running,
+            result: None,
         }],
         ..Snapshot::default()
     }

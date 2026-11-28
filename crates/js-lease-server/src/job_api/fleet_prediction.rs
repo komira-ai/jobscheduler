@@ -27,6 +27,7 @@ pub(super) fn wire_of(prediction: &Prediction) -> wire::PlacementPrediction {
         MemoryBasis::Named => (wire::PredictionBasis::Named, Vec::new()),
         MemoryBasis::NoProfile => (wire::PredictionBasis::NoProfile, Vec::new()),
         MemoryBasis::Unscored => (wire::PredictionBasis::Unscored, Vec::new()),
+        MemoryBasis::HeldOut => (wire::PredictionBasis::HeldOut, Vec::new()),
     };
     wire::PlacementPrediction {
         at_ms: prediction.at_ms,

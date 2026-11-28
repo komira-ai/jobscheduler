@@ -47,6 +47,7 @@ fn memory_basis() -> impl Strategy<Value = MemoryBasis> {
         Just(MemoryBasis::Named),
         Just(MemoryBasis::NoProfile),
         Just(MemoryBasis::Unscored),
+        Just(MemoryBasis::HeldOut),
     ]
 }
 

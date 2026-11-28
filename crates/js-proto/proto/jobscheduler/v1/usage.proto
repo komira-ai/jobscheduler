@@ -48,6 +48,10 @@ enum PredictionBasis {
   // The memory of the job's class was not scored, so the flat number is the prediction.
   // CPU never has this basis.
   PREDICTION_BASIS_UNSCORED = 5;
+  // One of the last scored runs of the job's class held more memory than it was charged (its
+  // host's memory ended it), so the class has no memory curve until that run leaves the window
+  // and the flat number is the prediction. CPU never has this basis.
+  PREDICTION_BASIS_HELD_OUT = 6;
 }
 
 // One ended booking: a job's resources on one host, from placement until the host

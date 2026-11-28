@@ -30,6 +30,7 @@ fn timed_out() -> AttemptRecord {
         reason: None,
         start_failure: Some(StartFailure::StartTimeout),
         start_failure_detail: Some("start-timeout".to_owned()),
+        usage: None,
     }
 }
 

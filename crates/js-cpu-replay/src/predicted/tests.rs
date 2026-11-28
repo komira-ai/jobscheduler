@@ -535,6 +535,12 @@ fn every_basis_of_a_prediction_reads_as_itself() {
     };
     assert_eq!(none.cpu.basis, CpuBasis::Gated(all_held));
     assert_eq!(none.memory.basis, MemoryBasis::NoProfile);
+
+    let held_out = read_prediction(&prediction(
+        cpu_flat(1),
+        json!({ "flatMib": "8", "basis": "PREDICTION_BASIS_HELD_OUT" }),
+    ));
+    assert_eq!(held_out.memory.basis, MemoryBasis::HeldOut);
 }
 
 /// A line that is not JSON, or not an object, is an error that names its line.

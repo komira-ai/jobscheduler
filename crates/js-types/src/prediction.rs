@@ -168,6 +168,9 @@ pub enum MemoryBasis {
     NoProfile,
     /// Its class's memory profile has scored fewer than 16 runs: it has no curve yet.
     Unscored,
+    /// One of its class's last scored runs held more memory than it was charged (its host's
+    /// memory ended it): its class reads no curve until that run leaves the window.
+    HeldOut,
 }
 
 /// What placement predicted of a job's memory.
@@ -243,9 +246,10 @@ impl Prediction {
     pub fn memory_at(&self, slot: usize) -> u64 {
         match &self.memory.basis {
             MemoryBasis::Curve(curve) => curve.get(slot),
-            MemoryBasis::Named | MemoryBasis::NoProfile | MemoryBasis::Unscored => {
-                self.memory.flat_mib
-            }
+            MemoryBasis::Named
+            | MemoryBasis::NoProfile
+            | MemoryBasis::Unscored
+            | MemoryBasis::HeldOut => self.memory.flat_mib,
         }
     }
 
@@ -278,6 +282,7 @@ impl Prediction {
             MemoryBasis::Named => (2, None),
             MemoryBasis::NoProfile => (3, None),
             MemoryBasis::Unscored => (4, None),
+            MemoryBasis::HeldOut => (5, None),
         };
         field(&mut out, tag::MEMORY_BASIS, &[basis]);
         if let Some(curve) = curve {
@@ -340,6 +345,7 @@ impl Prediction {
             [2] => MemoryBasis::Named,
             [3] => MemoryBasis::NoProfile,
             [4] => MemoryBasis::Unscored,
+            [5] => MemoryBasis::HeldOut,
             _ => return None,
         };
         let host = |tag: u8| -> Option<Option<HostProjection>> {

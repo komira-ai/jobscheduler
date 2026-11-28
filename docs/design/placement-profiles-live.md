@@ -544,7 +544,7 @@ costs no row and no write of its own:
   checks, else why it is flat (`named`, `no profile`, `gated` with the checks that failed), whether its host judged it by
   its curve, and whether its wait bound ran out;
 - the job's memory: its flat booking, and its class's memory curve when it has one, else why not (`named`, `no profile`,
-  `unscored`);
+  `unscored`, or `held-out` while one of its last scored runs held more than it was charged);
 - the host's CPU table as the placer saw it before the job was added (each slot's charges, the residual, the limit), on a
   host it keeps a table of, and the memory shadow's table of the host likewise.
 

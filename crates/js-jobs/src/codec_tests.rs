@@ -332,6 +332,7 @@ fn every_enum_value_has_its_own_fixed_code() {
         (ResultReason::Memory, 2),
         (ResultReason::Cancelled, 3),
         (ResultReason::InputFailed, 4),
+        (ResultReason::HostMemory, 5),
     ] {
         let mut record = full_job();
         if let Some(result) = record.result.as_mut() {
@@ -355,7 +356,7 @@ fn an_enum_value_this_build_does_not_know_is_newer() {
         (job_tag::STATE, 13),
         (job_tag::EXEC, 2),
         (job_tag::NETWORK, 3),
-        (job_tag::RESULT_REASON, 5),
+        (job_tag::RESULT_REASON, 6),
         (job_host_tag::ISOLATION, 2),
     ] {
         assert_eq!(

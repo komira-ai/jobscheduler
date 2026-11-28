@@ -972,6 +972,16 @@ fn an_ended_booking_is_told_with_its_prediction_its_start_and_its_class() {
     assert_eq!(cpu.basis, i32::from(wire::PredictionBasis::NoProfile));
     assert_eq!(memory.basis, i32::from(wire::PredictionBasis::NoProfile));
 
+    let fifth = told(with(prediction_of(
+        CurveMode::On,
+        CpuBasis::Named,
+        MemoryBasis::HeldOut,
+        false,
+    )));
+    let memory = fifth.prediction.unwrap().memory.unwrap();
+    assert_eq!(memory.basis, i32::from(wire::PredictionBasis::HeldOut));
+    assert!(memory.curve_mib.is_empty());
+
     let none = told(ended("job-n", 9_000));
     assert_eq!(none.prediction, None);
     assert_eq!(none.started_at_ms, None);
