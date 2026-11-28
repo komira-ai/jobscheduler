@@ -25,6 +25,7 @@ fn hello() -> NodeHello {
         phase: Phase::Serving,
         agent_process: Some("proc-1".to_owned()),
         agent_version: None,
+        swap_bytes: None,
     }
 }
 

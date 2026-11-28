@@ -603,11 +603,16 @@ pub struct Detected {
     pub memory_bytes: u64,
     /// The GPUs, none when the probe failed.
     pub gpus: Gpus,
+    /// Bytes of swap, 0 for a host with none: `SwapTotal` of `/proc/meminfo`, the host's and not
+    /// lowered by a container's limit. `None` when the file cannot be read or has no such line,
+    /// and on a Mac, whose swap grows and shrinks as it runs and whose size is not read. Swap is
+    /// never room; the hello reports it as a fact.
+    pub swap_bytes: Option<u64>,
     /// Things worth the operator's attention, such as a failed GPU probe.
     pub warnings: Vec<String>,
 }
 
-/// Detects the CPUs, memory and GPUs.
+/// Detects the CPUs, memory, GPUs and swap.
 ///
 /// # Errors
 ///
@@ -643,6 +648,7 @@ pub fn detect(
             cpu_millis,
             memory_bytes,
             gpus: probed.unwrap_or_else(|_| Gpus::none()),
+            swap_bytes: swap_bytes(platform, files),
             warnings: [cpu_note, cgroup_warning, gpu_warning]
                 .into_iter()
                 .flatten()
@@ -699,6 +705,20 @@ fn memory_bytes(
         false => files
             .read("/proc/meminfo")
             .and_then(|text| meminfo_total(&text)),
+    }
+}
+
+/// The host's swap size (see [`Detected::swap_bytes`]): no figure on a Mac, and none when
+/// `/proc/meminfo` cannot be read or has no `SwapTotal`. Never an error: a host without the
+/// figure still joins.
+fn swap_bytes(platform: &Platform, files: &dyn FileReader) -> Option<u64> {
+    match platform.is_macos() {
+        true => None,
+        false => files
+            .read("/proc/meminfo")
+            .ok()
+            .as_deref()
+            .and_then(crate::usage::parse_meminfo_swap_total_bytes),
     }
 }
 
@@ -765,6 +785,7 @@ fn accepted(gpus: Gpus) -> Result<Gpus, String> {
         host_id: "gpu-check".to_owned(),
         pool: "gpu-check".to_owned(),
         agent_version: "0".to_owned(),
+        swap_bytes: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 0,

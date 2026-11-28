@@ -129,6 +129,13 @@ pub struct HostView {
     /// reading as `load` (a kill at a lease's own limit is not counted): `None` exactly when
     /// `load` is `None` or the agent sent none.
     pub actions_oom_events: Option<u64>,
+    /// The host's swap in use, in bytes, as of the same reading as `load`: `None` exactly when
+    /// `load` is `None` or the agent sent none.
+    pub host_swap_used_bytes: Option<u64>,
+    /// The host's swap size, in bytes, as its last hello reported it (or the hello its row
+    /// holds, for a host adopted from its row); `None` for a host that has not said hello since
+    /// a restart and for an agent that reports none. Swap is never room.
+    pub swap_bytes: Option<u64>,
 }
 
 /// How a host is set aside: for whole-node use, or to be scaled away. The registry sets

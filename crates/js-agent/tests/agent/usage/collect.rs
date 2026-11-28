@@ -601,3 +601,49 @@ fn the_load_carries_the_hosts_nonfile_memory_when_meminfo_reads() {
     // 1000 - 400 - (100 + 300 - 50) = 250 kB.
     assert_eq!(present.host_nonfile_bytes, Some(250 * 1024));
 }
+
+/// Asserts the heartbeat's load carries the host's swap in use, from the same `/proc/meminfo`
+/// text as its non-file memory, in bytes on the wire; 0 for a host whose swap is all free; and
+/// none, with the load and the non-file memory still sent, when the file has no swap lines or
+/// cannot be read. Catches a load held back for a missing swap figure, a zero invented for one,
+/// and a reading dropped on its way to the wire.
+#[test]
+fn the_load_carries_the_hosts_swap_in_use_when_meminfo_has_it() {
+    let mut rig = Rig::windowed();
+    rig.node(0, 100);
+    assert!(rig.run_at(0, &[]).is_empty());
+    assert_eq!(
+        rig.load()
+            .expect("a load without meminfo")
+            .host_swap_used_bytes,
+        None
+    );
+    let memory =
+        "MemTotal: 1000 kB\nMemFree: 400 kB\nBuffers: 100 kB\nCached: 300 kB\nShmem: 50 kB\n";
+    rig.put("/proc/meminfo", memory);
+    assert!(rig.run_at(30, &[]).is_empty());
+    let no_swap_lines = rig.load().expect("a load with meminfo");
+    assert_eq!(
+        (
+            no_swap_lines.host_nonfile_bytes,
+            no_swap_lines.host_swap_used_bytes
+        ),
+        (Some(250 * 1024), None)
+    );
+    rig.put(
+        "/proc/meminfo",
+        &format!("{memory}SwapTotal: 2048 kB\nSwapFree: 512 kB\n"),
+    );
+    assert!(rig.run_at(60, &[]).is_empty());
+    let swapping = rig.load().expect("a load with swap");
+    assert_eq!(
+        (swapping.host_nonfile_bytes, swapping.host_swap_used_bytes),
+        (Some(250 * 1024), Some(1536 * 1024))
+    );
+    rig.put(
+        "/proc/meminfo",
+        &format!("{memory}SwapTotal: 2048 kB\nSwapFree: 2048 kB\n"),
+    );
+    assert!(rig.run_at(90, &[]).is_empty());
+    assert_eq!(rig.load().expect("a load").host_swap_used_bytes, Some(0));
+}

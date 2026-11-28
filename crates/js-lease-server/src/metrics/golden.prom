@@ -297,6 +297,8 @@ js_host_load_fallback{host="host-b"} 1
 # TYPE js_host_cpu_pressure_some_seconds_total counter
 # HELP js_host_actions_oom_events_total How many times the OOM killer ran for the limit of each host's actions control group, as of its newest reading (a kill at a lease's own limit is not counted). No series for a host that reported none.
 # TYPE js_host_actions_oom_events_total counter
+# HELP js_host_swap_used_bytes The swap in use on each host, from the host's /proc/meminfo (SwapTotal less SwapFree), in bytes, as of its newest reading. Swap is never room: nothing books it. No series for a host that reported none.
+# TYPE js_host_swap_used_bytes gauge
 # HELP js_hosts_kept_empty Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.
 # TYPE js_hosts_kept_empty gauge
 js_hosts_kept_empty 0

@@ -35,6 +35,7 @@ fn host(
         live: true,
         cpu_pressure_some_usec,
         actions_oom_events,
+        host_swap_used_bytes: None,
     }
 }
 
@@ -155,15 +156,21 @@ fn section(hosts: Vec<HostSeen>, telemetry: Option<Telemetry>) -> String {
 /// Asserts the whole text of the placement families, by exact equality, for a telemetry built
 /// by hand and five hosts: every family's HELP and TYPE, the counters of admission, the
 /// gauges of the two hosts charged (the measured CPU and the working set only for the one
-/// that has them), the pressure and the OOM count of the hosts that reported them (a
-/// pressure of 0 written as 0), the two ratio histograms with figures and the empty one, the
-/// kills, and every status of both resources. It catches a family missing, renamed or out of
+/// that has them), the pressure, the OOM count and the swap in use of the hosts that reported
+/// them (a pressure and a swap of 0 written as 0), the two ratio histograms with figures and
+/// the empty one, the kills, and every status of both resources. It catches a family missing, renamed or out of
 /// order, a figure read from another field, a bucket not cumulative and a label left out.
 #[test]
 fn a_telemetry_is_written_as_every_placement_family() {
     let hosts = vec![
-        host("host-a", (0, 0), None, (Some(4_500_000), Some(3))),
-        host("host-b", (100, 0), None, (Some(0), Some(0))),
+        HostSeen {
+            host_swap_used_bytes: Some(2 << 30),
+            ..host("host-a", (0, 0), None, (Some(4_500_000), Some(3)))
+        },
+        HostSeen {
+            host_swap_used_bytes: Some(0),
+            ..host("host-b", (100, 0), None, (Some(0), Some(0)))
+        },
         host("host-c", (0, 1), None, (None, None)),
         host("host-d", (0, 0), Some(HostMark::Draining), (None, None)),
         host("host-e", (0, 0), None, (None, None)),
@@ -172,14 +179,14 @@ fn a_telemetry_is_written_as_every_placement_family() {
     assert_eq!(text, include_str!("placement.prom"), "now:\n{text}");
 }
 
-/// Asserts that a scrape with no placer writes each of the 27 placement families as its HELP
+/// Asserts that a scrape with no placer writes each of the 28 placement families as its HELP
 /// and TYPE lines alone, except the count of hosts kept empty, which reads the hosts and is
 /// 0 for none. It catches a family left out or a series written from nothing.
 #[test]
 fn with_no_telemetry_each_placement_family_is_its_header_alone() {
     let text = section(Vec::new(), None);
     let types = text.lines().filter(|line| line.starts_with("# TYPE "));
-    assert_eq!(types.count(), 27, "{text}");
+    assert_eq!(types.count(), 28, "{text}");
     let series: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
     assert_eq!(series, ["js_hosts_kept_empty 0"]);
 }

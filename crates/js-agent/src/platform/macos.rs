@@ -835,6 +835,7 @@ mod tests {
             host_id: "mac-1".into(),
             pool: "macs".into(),
             agent_version: "0.1.0".into(),
+            swap_bytes: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 1000,

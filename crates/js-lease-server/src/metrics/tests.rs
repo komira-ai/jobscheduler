@@ -321,6 +321,7 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         live: true,
         cpu_pressure_some_usec: None,
         actions_oom_events: None,
+        host_swap_used_bytes: None,
     };
     let expected = super::render::Snapshot {
         jobs: None,

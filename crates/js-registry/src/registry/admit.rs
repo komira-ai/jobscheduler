@@ -265,6 +265,7 @@ impl Registry {
                 heard: Some(now),
                 seated: None,
                 agent_version: Some(hello.agent_version.clone()),
+                swap_bytes: hello.swap_bytes,
                 labels: hello.labels.clone(),
                 held,
                 beats: 0,

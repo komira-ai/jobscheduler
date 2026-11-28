@@ -1,7 +1,8 @@
 //! The whole host's CPU ([`host_cpu`]): the busy time of every CPU from `/proc/stat` and the
 //! `some` total of `/proc/pressure/cpu`, read through a [`FileReader`]. One reader, so that every
 //! number the heartbeat gives for the host counts the same CPU time. And the whole host's
-//! non-file memory ([`host_nonfile`]), from `/proc/meminfo`.
+//! non-file memory ([`host_nonfile`]) and swap in use ([`parse_meminfo_swap_used_bytes`]), from
+//! `/proc/meminfo`.
 
 use crate::facts::FileReader;
 
@@ -72,17 +73,7 @@ pub fn host_nonfile(files: &dyn FileReader) -> Option<u64> {
 /// the page cache of files read, which it can, is not in it. `None` when a line is missing or
 /// not a number.
 pub fn parse_meminfo_nonfile_bytes(text: &str) -> Option<u64> {
-    let kib = |key: &str| {
-        text.lines()
-            .find_map(|line| line.strip_prefix(key))
-            .and_then(|rest| {
-                rest.trim()
-                    .trim_end_matches("kB")
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-    };
+    let kib = |key: &str| meminfo_kib(text, key);
     let cache = kib("Buffers:")?
         .saturating_add(kib("Cached:")?)
         .saturating_sub(kib("Shmem:")?);
@@ -90,4 +81,34 @@ pub fn parse_meminfo_nonfile_bytes(text: &str) -> Option<u64> {
         .saturating_sub(kib("MemFree:")?)
         .saturating_sub(cache);
     Some(held.saturating_mul(1024))
+}
+
+/// The whole host's swap in use from the text of `/proc/meminfo`, in bytes: `SwapTotal` less
+/// `SwapFree`, in kibibytes, never below 0; 0 on a host with no swap. `None` when either line is
+/// missing or not a number.
+pub fn parse_meminfo_swap_used_bytes(text: &str) -> Option<u64> {
+    let total = meminfo_kib(text, "SwapTotal:")?;
+    let free = meminfo_kib(text, "SwapFree:")?;
+    Some(total.saturating_sub(free).saturating_mul(1024))
+}
+
+/// The host's swap size from the text of `/proc/meminfo`, in bytes: its `SwapTotal`, in
+/// kibibytes; 0 on a host with no swap. `None` when the line is missing or not a number.
+pub fn parse_meminfo_swap_total_bytes(text: &str) -> Option<u64> {
+    meminfo_kib(text, "SwapTotal:").map(|kib| kib.saturating_mul(1024))
+}
+
+/// The number of kibibytes on the line of `/proc/meminfo`'s text that starts with `key` (the
+/// key with its colon, so `Cached:` is not `SwapCached:`), or `None` when there is no such line
+/// or its value is not a number.
+fn meminfo_kib(text: &str, key: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|line| line.strip_prefix(key))
+        .and_then(|rest| {
+            rest.trim()
+                .trim_end_matches("kB")
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
 }

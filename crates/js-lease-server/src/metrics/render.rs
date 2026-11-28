@@ -113,6 +113,9 @@ pub(crate) struct HostSeen {
     /// How many times the OOM killer ran for the limit of the host's actions control group;
     /// `None` for a host that reported none.
     pub(crate) actions_oom_events: Option<u64>,
+    /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
+    /// reported none.
+    pub(crate) host_swap_used_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
