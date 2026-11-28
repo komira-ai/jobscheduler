@@ -60,6 +60,11 @@ pub enum ResultReason {
     /// A host path or host port it named failed while it ran, and it did not succeed: the
     /// failure is the host's ([`JobResult::input_failure`] names it).
     InputFailed,
+    /// The kernel ended it because its host ran short of memory, not for a limit of its own
+    /// ([`JobEnd::HostMemory`]): the reason of an attempt the job service ran again on
+    /// another host, and of a job it failed once [`crate::MAX_HOST_MEMORY_RETRIES`] such
+    /// attempts were run again.
+    HostMemory,
 }
 
 /// When a job was recorded, placed, started and ended, by the store's clock.
@@ -240,6 +245,17 @@ pub enum JobEnd {
         /// The agent's code, or the wire's when the server refused the start.
         detail: String,
     },
+    /// The kernel's OOM killer ended it because its host ran short of memory, not for a limit
+    /// of its own, as its host's agent reported: failed, its exit status kept. The job service
+    /// ends the attempt so and runs the job again on another host, whatever its retry policy,
+    /// until [`crate::MAX_HOST_MEMORY_RETRIES`] such attempts were run again
+    /// (`docs/design/memory-over-time.md`, build step 1a).
+    HostMemory {
+        /// The exit code, when the killed process gave one.
+        exit_code: Option<i32>,
+        /// What the host reported.
+        output: Output,
+    },
     /// It ran, did not succeed, and an input its host provides failed while it ran: failed,
     /// whatever its process did (`docs/design/job-rootfs.md`, section 8).
     InputFailed {
@@ -261,6 +277,7 @@ impl JobEnd {
             JobEnd::Exited { .. }
             | JobEnd::WallLimit { .. }
             | JobEnd::Memory { .. }
+            | JobEnd::HostMemory { .. }
             | JobEnd::InputFailed { .. } => JobState::Failed,
             JobEnd::Cancelled { .. } => JobState::Cancelled,
             JobEnd::Lost | JobEnd::HostSilent => JobState::Lost,
@@ -298,6 +315,9 @@ impl JobEnd {
             }
             JobEnd::Memory { exit_code, output } => {
                 Some((ResultReason::Memory, exit_code, output, None))
+            }
+            JobEnd::HostMemory { exit_code, output } => {
+                Some((ResultReason::HostMemory, exit_code, output, None))
             }
             JobEnd::Cancelled { exit_code, output } => {
                 Some((ResultReason::Cancelled, exit_code, output, None))
@@ -575,7 +595,8 @@ mod tests {
     }
 
     // Catches an end mapped to the wrong state or reason (a clean exit read as failed, a wall
-    // limit read as an exit, a cancel without its reason), an exit code dropped or invented,
+    // limit read as an exit, a cancel without its reason, a host-memory kill read as the job's
+    // own memory stop or a plain exit), an exit code dropped or invented,
     // the stream lengths or the CPU or memory series the host reported dropped from the result, a
     // result made for a job that was lost or failed to start, and a lost cause kept on an end
     // other than a silent host's, or not kept on that one.
@@ -613,6 +634,14 @@ mod tests {
                 },
                 JobState::Failed,
                 Some((ResultReason::Memory, None)),
+            ),
+            (
+                JobEnd::HostMemory {
+                    exit_code: Some(137),
+                    output: output("ok"),
+                },
+                JobState::Failed,
+                Some((ResultReason::HostMemory, Some(137))),
             ),
             (
                 JobEnd::Cancelled {

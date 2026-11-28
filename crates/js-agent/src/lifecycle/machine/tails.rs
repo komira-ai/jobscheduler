@@ -27,15 +27,7 @@ pub(super) fn len_of<T: serde::Serialize>(value: &T) -> usize {
 pub(super) fn result_len(job: &Job, result: &RunResult) -> usize {
     match job.keyed {
         Keyed::Run => len_of(result),
-        Keyed::Job => {
-            len_of(&per_job::job_result(
-                result,
-                job.logs,
-                job.input_failure.clone(),
-                job.usage,
-                (job.cpu_series.clone(), job.memory_series.clone()),
-            )) + RESULT_KEY_LEN
-        }
+        Keyed::Job => len_of(&per_job::job_result(job, result)) + RESULT_KEY_LEN,
     }
 }
 

@@ -33,24 +33,27 @@ pub(super) fn attempt_trail() -> impl Strategy<Value = crate::AttemptTrail> {
         outcome,
         proptest::option::of(any::<i32>()),
         any::<bool>(),
+        prop::sample::select(vec![ResultReason::Exit, ResultReason::HostMemory]),
     )
-        .prop_map(|(number, host, at, outcome, exit_code, retried)| Attempt {
-            number,
-            host,
-            queued_at: at,
-            placed_at: at,
-            started_at: Some(at),
-            ended_at: at,
-            retried,
-            carried: Carried::default(),
-            end: AttemptRecord {
-                outcome,
-                exit_code,
-                reason: Some(ResultReason::Exit),
-                start_failure: None,
-                start_failure_detail: None,
+        .prop_map(
+            |(number, host, at, outcome, exit_code, retried, reason)| Attempt {
+                number,
+                host,
+                queued_at: at,
+                placed_at: at,
+                started_at: Some(at),
+                ended_at: at,
+                retried,
+                carried: Carried::default(),
+                end: AttemptRecord {
+                    outcome,
+                    exit_code,
+                    reason: Some(reason),
+                    start_failure: None,
+                    start_failure_detail: None,
+                },
             },
-        });
+        );
     (
         1..=u32::MAX,
         vec(attempt, 0..3),

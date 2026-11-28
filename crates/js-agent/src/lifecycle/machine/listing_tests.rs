@@ -20,8 +20,8 @@ fn escaped_text() -> String {
 
 /// Asserts that a job's result without its log tail, at every cap (the longest ids, a
 /// `detail` and an `input_failure` of escaped characters, every number at its longest, full
-/// usage and both series at their most points), weighs at most [`RESULT_RESERVE`] with its
-/// key and comma, and a run's result too. The entries leave that much room, so the oldest
+/// usage, both series at their most points and the host-memory flag set), weighs at most
+/// [`RESULT_RESERVE`] with its key and comma, and a run's result too. The entries leave that much room, so the oldest
 /// result always goes out. It catches a reserve smaller than a real result, with which a
 /// heartbeat would carry no result at all and the agent never report an end.
 #[test]
@@ -66,6 +66,7 @@ fn the_largest_result_without_a_tail_fits_the_reserve() {
             run_usec: u64::MAX,
             partial: true,
         }),
+        host_memory: true,
     };
     let run = RunResult {
         run_id: id('r'),

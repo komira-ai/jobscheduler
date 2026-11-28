@@ -17,8 +17,9 @@
 //!   its CPU curve ran out so that it was tested flat, and each job start a host's agent refused,
 //!   by host and refusal code, each try of a job's completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
-//!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed` or
-//!   `host-lost`), and each job that ended so with no attempt left under its retry policy
+//!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed`,
+//!   `host-lost` or `host-memory`), and each job that ended so with no attempt left under its
+//!   retry policy
 //!   (`js_job_attempts_exhausted_total`) (`docs/design/job-retry-and-completion-callback.md`,
 //!   section 4), and how long each phase of each `SubmitJob` call took
 //!   (`js_submit_phase_seconds`, by `phase`, [`SubmitPhase`]), and each hello or heartbeat
@@ -209,15 +210,19 @@ pub(crate) enum RetryOutcome {
     StartFailed,
     /// The attempt's host was lost.
     HostLost,
+    /// The kernel ended the attempt for its host's memory, which retries outside the job's
+    /// retry policy ([`crate::job_retry`]).
+    HostMemory,
 }
 
 /// The retry outcomes, in the order they are written, as the metric spells them.
-const RETRY_OUTCOMES: [&str; 2] = ["start-failed", "host-lost"];
+const RETRY_OUTCOMES: &[&str] = &["start-failed", "host-lost", "host-memory"];
 
 fn retry_slot(outcome: RetryOutcome) -> usize {
     match outcome {
         RetryOutcome::StartFailed => 0,
         RetryOutcome::HostLost => 1,
+        RetryOutcome::HostMemory => 2,
     }
 }
 
@@ -625,7 +630,7 @@ pub(crate) struct Recorder {
     refusals: Mutex<BTreeMap<(String, &'static str), u64>>,
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
     curve_wait_expiries: AtomicU64,
-    retries: [AtomicU64; 2],
+    retries: [AtomicU64; RETRY_OUTCOMES.len()],
     attempts_exhausted: AtomicU64,
     callbacks: [AtomicU64; 4],
     submit_phases: [Histogram; 6],

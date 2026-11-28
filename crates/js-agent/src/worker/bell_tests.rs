@@ -47,6 +47,7 @@ fn job_result(id: &str) -> JobResult {
         usage: None,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }
 

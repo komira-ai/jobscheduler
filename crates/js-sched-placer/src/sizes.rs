@@ -163,7 +163,7 @@ use std::time::Duration;
 
 use js_jobs::{
     AllocationRecord, Booked, IdSource, JobId, JobRecord, JobStore, Needs, ResourceUsage,
-    ResultReason,
+    ResultReason as R,
 };
 use js_sizing::{
     Basis, Bounds, Day, Instance, Key, MIN_WALL_US, Outcome, PlatformClass, Run, Shape, Summaries,
@@ -742,10 +742,10 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
     let result = job.result.as_ref()?;
     let (started, ended) = (result.timing.started_at?, result.timing.ended_at);
     let outcome = match result.reason {
-        ResultReason::Exit if result.exit_code == Some(0) => Outcome::Success,
-        ResultReason::Exit | ResultReason::WallLimit | ResultReason::InputFailed => Outcome::Failed,
-        ResultReason::Memory => Outcome::OwnLimitKill,
-        ResultReason::Cancelled => Outcome::Cancelled,
+        R::Exit if result.exit_code == Some(0) => Outcome::Success,
+        R::Exit | R::WallLimit | R::InputFailed | R::HostMemory => Outcome::Failed,
+        R::Memory => Outcome::OwnLimitKill,
+        R::Cancelled => Outcome::Cancelled,
     };
     let killed = outcome == Outcome::OwnLimitKill;
     let peak = peak_of(result);

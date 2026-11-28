@@ -168,6 +168,7 @@ fn reason(reason: ResultReason) -> v1::ResultReason {
         ResultReason::Memory => v1::ResultReason::Memory,
         ResultReason::Cancelled => v1::ResultReason::Cancelled,
         ResultReason::InputFailed => v1::ResultReason::InputFailed,
+        ResultReason::HostMemory => v1::ResultReason::HostMemory,
     }
 }
 

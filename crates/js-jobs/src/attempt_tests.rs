@@ -633,3 +633,81 @@ fn a_retry_note_says_how_the_attempt_ended_and_how_long_it_waits() {
         );
     }
 }
+
+/// An attempt numbered `number` that ended for `reason`.
+fn ended_for(number: u32, reason: Option<ResultReason>) -> Attempt {
+    Attempt {
+        end: record(AttemptOutcome::Failed, Some(137), reason, None, None),
+        ..entry(number)
+    }
+}
+
+/// Asserts that a host-memory end is a failed attempt with its exit code and the host-memory
+/// reason, told by its host (so no stop is queued for it), and that its retry note says the
+/// kernel ended it for its host's memory, whatever its outcome byte.
+///
+/// Catches a host-memory kill recorded as the job's own memory stop or a plain exit (it would
+/// count against the policy and could never be told apart), and one that queues a stop for a
+/// container the kernel already ended.
+#[test]
+fn a_host_memory_end_is_a_failed_attempt_told_by_its_host() {
+    let end = AttemptRecord::of_end(&JobEnd::HostMemory {
+        exit_code: Some(137),
+        output: output(),
+    });
+    assert_eq!(
+        end,
+        record(
+            AttemptOutcome::Failed,
+            Some(137),
+            Some(ResultReason::HostMemory),
+            None,
+            None
+        )
+    );
+    assert!(end.told_by_host());
+    assert_eq!(
+        retry_note(&host("host-a"), &end, 2, Duration::ZERO).detail,
+        "attempt 2 on host host-a ended: the kernel ended it for its host's memory; \
+         attempt 3 may be placed in 0 s"
+    );
+}
+
+/// Asserts that the trail counts the attempts of its history the kernel ended for their host's
+/// memory and no other (an exit, the job's own memory stop, a lost host, no reason), and that
+/// the number the retry policy counts is the attempt's number less them, never below 1: 1 for
+/// a first attempt, 5 for attempt 5 with none, 3 for attempt 5 after two, 1 for attempt 3
+/// after two, and 1 for a trail whose host-memory count reaches its number.
+///
+/// Catches a host-memory attempt that counts against `max_attempts` (a later real retry would
+/// lose its budget), an end of another reason left out of the policy's count, and a count that
+/// wraps below 1.
+#[test]
+fn host_memory_attempts_are_counted_and_left_out_of_the_policys_number() {
+    let first = AttemptTrail::default();
+    assert_eq!((first.host_memory(), first.policy_number()), (0, 1));
+    let others = vec![
+        ended_for(1, Some(ResultReason::Exit)),
+        ended_for(2, Some(ResultReason::Memory)),
+        entry(3),
+        ended_for(4, None),
+    ];
+    let trail = AttemptTrail::from_parts(5, others, 0, None, BTreeSet::new());
+    assert_eq!((trail.host_memory(), trail.policy_number()), (0, 5));
+    let mixed = vec![
+        ended_for(1, Some(ResultReason::HostMemory)),
+        entry(2),
+        ended_for(3, Some(ResultReason::HostMemory)),
+        ended_for(4, Some(ResultReason::Exit)),
+    ];
+    let trail = AttemptTrail::from_parts(5, mixed, 0, None, BTreeSet::new());
+    assert_eq!((trail.host_memory(), trail.policy_number()), (2, 3));
+    let two = vec![
+        ended_for(1, Some(ResultReason::HostMemory)),
+        ended_for(2, Some(ResultReason::HostMemory)),
+    ];
+    let trail = AttemptTrail::from_parts(3, two.clone(), 0, None, BTreeSet::new());
+    assert_eq!((trail.host_memory(), trail.policy_number()), (2, 1));
+    let trail = AttemptTrail::from_parts(2, two, 0, None, BTreeSet::new());
+    assert_eq!((trail.host_memory(), trail.policy_number()), (2, 1));
+}

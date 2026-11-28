@@ -24,6 +24,7 @@ mod flags;
 mod handover;
 mod held;
 mod hold;
+mod host_memory;
 mod host_ports;
 mod layout;
 mod lease_dir;

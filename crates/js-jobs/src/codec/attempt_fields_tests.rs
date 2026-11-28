@@ -342,6 +342,7 @@ fn every_outcome_failure_reason_and_policy_reads_back() {
         ResultReason::Memory,
         ResultReason::Cancelled,
         ResultReason::InputFailed,
+        ResultReason::HostMemory,
     ];
     let mut history = Vec::new();
     for (i, outcome) in outcomes.into_iter().enumerate() {
@@ -366,7 +367,7 @@ fn every_outcome_failure_reason_and_policy_reads_back() {
         history.push(attempt);
     }
     let mut job = bare_job();
-    job.attempt = AttemptTrail::from_parts(16, history, 0, None, BTreeSet::new());
+    job.attempt = AttemptTrail::from_parts(17, history, 0, None, BTreeSet::new());
     round_trip(&job);
     let waits = |initial, longest| {
         Some(RetryPolicy {

@@ -434,9 +434,11 @@ fn a_class_whose_runs_reach_the_host_books_all_of_its_memory() {
     assert_eq!(size(&sizes, &next), (1000, 16 * GIB));
 }
 
-/// Asserts that runs that failed, were stopped at their wall limit, failed an input or were
-/// cancelled teach the memory nothing: five of each with a small peak leave the class at the
-/// cold booking. Catches a failed build's early, low peak lowering its class.
+/// Asserts that runs that failed, were stopped at their wall limit, failed an input, were
+/// ended by the kernel for their host's memory (as a plain failure taught before the reason
+/// existed) or were cancelled teach the memory nothing: five of each with a small peak leave
+/// the class at the cold booking. Catches a failed build's early, low peak lowering its class,
+/// and a host-memory end taught as the job's own memory kill.
 #[test]
 fn failed_or_cancelled_runs_teach_the_memory_nothing() {
     let tables = Tables::new();
@@ -451,6 +453,10 @@ fn failed_or_cancelled_runs_teach_the_memory_nothing() {
             exit_code: None,
             output: output(),
         },
+        "host" => JobEnd::HostMemory {
+            exit_code: Some(137),
+            output: output(),
+        },
         _ => JobEnd::InputFailed {
             exit_code: None,
             input_failure: "input-unreadable".to_owned(),
@@ -458,7 +464,7 @@ fn failed_or_cancelled_runs_teach_the_memory_nothing() {
         },
     };
     let next = queued("next", of_class("build", needs(0, 0)));
-    for prefix in ["failed", "wall", "cancelled", "input"] {
+    for prefix in ["failed", "wall", "cancelled", "host", "input"] {
         let end = || end_of(prefix);
         let jobs = runs(&tables, prefix, 5, "build", booked(2000, 4 * GIB), end);
         let mut sizes = JobSizes::with_cold(MODULE_COLD);

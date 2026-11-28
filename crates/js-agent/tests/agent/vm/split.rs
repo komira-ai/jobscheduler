@@ -306,6 +306,9 @@ fn every_host_question_is_the_other_runtimes() {
         Some(PathBuf::from("/mounts/run-1"))
     );
     assert_eq!(with.input_failure(&RunHandle(leaked.clone())), None);
+    assert!(!with.host_memory_kill(&RunHandle(leaked.clone())));
+    fake.kill_for_host_memory("left");
+    assert!(with.host_memory_kill(&RunHandle(leaked.clone())));
     assert_eq!(with.places_in_cgroup(), alone.places_in_cgroup());
     assert_eq!(with.check_vm(), Ok(()));
     assert_eq!(

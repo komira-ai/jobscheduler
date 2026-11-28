@@ -24,6 +24,9 @@
 //! does not know is kept with the attempt and written back, as a job row's is, so a build one
 //! release back rewrites a later build's history without losing its fields.
 //!
+//! An attempt whose reason is host memory stores its reason as an exit (0) with tag 13 beside
+//! it (`host_memory_fields`), which a build from before the tag keeps with the attempt.
+//!
 //! The row of one attempt, `attempt/<job id>/<n>`, is a format byte and the fields of
 //! [`attempt_row_tag`]: the job and the attempt's number, which its key repeats and a read
 //! checks, its host, and when it was placed and ended.
@@ -34,6 +37,7 @@ use std::time::Duration;
 use js_state::StoreTime;
 use js_types::{HostId, RetryPolicy};
 
+use super::host_memory_fields::{self, attempt_host_memory_tag::HOST_MEMORY};
 use super::{
     Carried, DecodeError, Fields, Writer, bool_of, byte_of, host_of, i32_of, items_of, job_id_of,
     list, result_fields, state_code, state_of, text, text_of, texts, time, time_of,
@@ -257,6 +261,7 @@ fn attempt_value(attempt: &Attempt) -> Result<Vec<u8>, JobStoreError> {
         end.reason
             .map(|reason| vec![result_fields::reason_code(reason)]),
     );
+    row.put_opt(HOST_MEMORY, end.reason.and_then(host_memory_fields::value));
     row.put_opt(
         t::START_FAILURE,
         end.start_failure
@@ -279,10 +284,12 @@ fn history_of(tag: u16, value: Vec<u8>) -> Result<Vec<Attempt>, DecodeError> {
 fn attempt_of(item: &[u8]) -> Result<Attempt, DecodeError> {
     use attempt_tag as t;
     let mut fields = Fields::of(item)?;
+    let reason = fields.opt(t::REASON, result_fields::reason_of)?;
+    let reason = reason.map(|reason| host_memory_fields::refined(&mut fields, HOST_MEMORY, reason));
     let end = AttemptRecord {
         outcome: fields.need(t::OUTCOME, outcome_of)?,
         exit_code: fields.opt(t::EXIT_CODE, i32_of)?,
-        reason: fields.opt(t::REASON, result_fields::reason_of)?,
+        reason,
         start_failure: fields.opt(t::START_FAILURE, start_failure_of)?,
         start_failure_detail: fields.opt(t::START_FAILURE_DETAIL, text_of)?,
     };

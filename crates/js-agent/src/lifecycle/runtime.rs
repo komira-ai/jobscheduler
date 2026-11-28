@@ -865,6 +865,17 @@ pub trait Runtime {
         false
     }
 
+    /// Whether the kernel's OOM killer ended the run `id`, which ended
+    /// ([`Status::Exited`]), because its host ran short of memory, and not for a memory limit
+    /// inside its lease, which is [`Exit::oom_killed`]: asked when the result of a job that
+    /// failed by itself is built, whose result then says so
+    /// ([`JobResult::host_memory`](js_agent_wire::JobResult::host_memory)) beside its exit
+    /// status. False from a runtime that cannot tell the two kills apart, and for a run it
+    /// does not hold or that has not ended.
+    fn host_memory_kill(&self, _id: &RunHandle) -> bool {
+        false
+    }
+
     /// Whether the network a native job would get is limited as the agent was told. Called
     /// before every native start, and only for a native start (a container start has
     /// [`Runtime::check_egress`]); a start whose check fails is refused (`egress-unchecked`)

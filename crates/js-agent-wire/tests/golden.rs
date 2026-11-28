@@ -527,6 +527,7 @@ fn job_result_with_input_failure_wire_form() {
         usage: None,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     };
     let wire = json!({
         "job_id": "job-1",

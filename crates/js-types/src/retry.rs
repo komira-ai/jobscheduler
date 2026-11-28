@@ -12,7 +12,10 @@
 //! timeout, an input the host could not read, and an agent's refusal with a code that is not
 //! the job's own fault. A refusal code this crate does not know is the host's. Every other end
 //! (the job's own exit, limit or input failure, the pool's bound on waiting, the whole-host
-//! bound, a cancel) ends the job.
+//! bound, a cancel) ends the job. A job the kernel ended for its host's memory
+//! ([`AttemptEnd::HostMemory`]) is no case of the policy either: the job service requeues it
+//! outside the policy, and gives [`decide`] the attempt's number less those attempts
+//! (`docs/design/memory-over-time.md`, build step 1a).
 //!
 //! The wait before attempt `n + 1` is `min(max, initial × 2^min(n - 1, 12) × (1 + j))`, with
 //! `initial` and `max` the policy's effective waits and the jitter `j` in `[0, 0.1)` taken
@@ -65,6 +68,11 @@ pub enum AttemptEnd {
     WallLimit,
     /// The job was stopped because it passed its memory.
     Memory,
+    /// The kernel ended the job because its host ran short of memory, not for a limit of the
+    /// job's own. The policy never retries it: the job service requeues such an attempt
+    /// outside the policy, a bounded number of times
+    /// (`docs/design/memory-over-time.md`, build step 1a).
+    HostMemory,
     /// A host path or host port the job named failed while it ran.
     InputFailed,
     /// The attempt's host was lost: the provider read it absent, or it did not list the job
@@ -152,6 +160,7 @@ fn retries(end: &AttemptEnd) -> bool {
         | AttemptEnd::Exited
         | AttemptEnd::WallLimit
         | AttemptEnd::Memory
+        | AttemptEnd::HostMemory
         | AttemptEnd::InputFailed
         | AttemptEnd::NoCapacity
         | AttemptEnd::ExclusiveNotReady
@@ -283,6 +292,11 @@ mod tests {
             ("stopped at the wall limit", AttemptEnd::WallLimit, false),
             ("stopped for memory", AttemptEnd::Memory, false),
             (
+                "the kernel ended it for host memory (outside the policy)",
+                AttemptEnd::HostMemory,
+                false,
+            ),
+            (
                 "a host path or port failed while it ran",
                 AttemptEnd::InputFailed,
                 false,
@@ -325,8 +339,10 @@ mod tests {
 
     /// Asserts that a non-zero exit, the wall limit, a memory stop and an input failure while
     /// the job ran end the job at the first attempt, later ones and the last but one, under a
-    /// policy that retries a lost host at each of them. Catches the service retrying a job's
-    /// own failure, which is the client's to judge.
+    /// policy that retries a lost host at each of them, and so does a host-memory end, which
+    /// the job service retries outside the policy. Catches the service retrying a job's own
+    /// failure, which is the client's to judge, and the policy retrying a host-memory end a
+    /// second time on top of the service's own requeue.
     #[test]
     fn a_jobs_own_failure_never_retries() {
         for end in [
@@ -335,6 +351,7 @@ mod tests {
             AttemptEnd::Memory,
             AttemptEnd::InputFailed,
             AttemptEnd::Succeeded,
+            AttemptEnd::HostMemory,
         ] {
             never_retries(&end);
         }

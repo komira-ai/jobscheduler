@@ -5,7 +5,9 @@
 //! The retry is the one move of a live job back to queued after it was placed for a run, an
 //! operation of its own beside [`JobStore::end_job`] and outside the moves a job's state
 //! allows, as the requeues before a run are: nothing else moves a job that ran back to the
-//! queue, and only a job whose retry policy has attempts left can take it. The decision of
+//! queue, and only a job whose retry policy has attempts left can take it, or one whose
+//! attempt the kernel ended for its host's memory, a bounded number of times
+//! ([`MAX_HOST_MEMORY_RETRIES`]) and whatever its policy. The decision of
 //! whether an attempt retries is the caller's (`js_types::decide`); the store carries it out
 //! in one commit, so the job never reads as ended between two attempts.
 
@@ -14,13 +16,15 @@ use js_state::{Cond, Store, StoreTime, Txn};
 use super::index::put_job;
 use super::{JobStore, ensure};
 use crate::attempt::{
-    AttemptRecord, AttemptRow, AttemptTrail, RETRY_HOST_BAR, retry_barred, retry_note,
+    AttemptRecord, AttemptRow, AttemptTrail, MAX_HOST_MEMORY_RETRIES, RETRY_HOST_BAR, retry_barred,
+    retry_note,
 };
 use crate::codec::decode_attempt_row;
 use crate::error::JobStoreError;
 use crate::ids::{IdSource, JobId};
 use crate::keys;
 use crate::record::{JobRecord, JobState};
+use crate::result::ResultReason;
 
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// Ends the current attempt of the job `id` as `end` says and queues its next attempt,
@@ -51,8 +55,12 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::NotFound`] when there is no job `id`;
     /// [`JobStoreError::IllegalTransition`] from the job's state to queued when the job is not
     /// placed, starting or running, a cancel was asked for (a cancel wins: the job never starts
-    /// another attempt), or its retry policy leaves no attempt after the current one (a job
-    /// without a policy has one attempt); [`JobStoreError::Stale`] when the job or its
+    /// another attempt), or no attempt is left after the current one: for an attempt the
+    /// kernel ended for its host's memory ([`ResultReason::HostMemory`]), when
+    /// [`MAX_HOST_MEMORY_RETRIES`] such attempts were already run again, whatever the job's
+    /// retry policy; for any other, when its retry policy leaves none after the current one as
+    /// it counts them ([`AttemptTrail::policy_number`], the host-memory attempts left out; a
+    /// job without a policy has one attempt); [`JobStoreError::Stale`] when the job or its
     /// allocation changed before the commit; as for any read and write.
     pub fn retry_txn(
         &self,
@@ -66,10 +74,15 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             JobState::Placed | JobState::Starting | JobState::Running
         );
         let number = job.attempt.number();
-        let left = job
-            .spec
-            .retry
-            .is_some_and(|policy| policy.max_attempts > number);
+        let left = match end.reason {
+            // Run again outside the policy, a bounded number of times.
+            Some(ResultReason::HostMemory) => job.attempt.host_memory() < MAX_HOST_MEMORY_RETRIES,
+            _ => {
+                let counted = job.attempt.policy_number();
+                let policy = job.spec.retry;
+                policy.is_some_and(|policy| policy.max_attempts > counted)
+            }
+        };
         let retryable = live & left & !job.cancel_requested;
         let Some(host) = job.host.as_ref().filter(|_| retryable) else {
             return Err(JobStoreError::IllegalTransition {

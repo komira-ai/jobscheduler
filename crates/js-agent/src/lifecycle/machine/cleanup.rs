@@ -11,6 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
+use js_agent_wire::Outcome;
+
 use super::Lifecycle;
 use super::job::{
     Cause, Job, Phase, Stage, cause_detail, cgroup_not_found_taint, check_taint, cleanup_taint,
@@ -149,6 +151,9 @@ impl Lifecycle {
                     }
                     job.result = Some(result);
                     job.input_failure = input_failure(job.cause, how, runtime.input_failure(&id));
+                    // A kill its host's memory made is told only of a job that failed by
+                    // itself: a stop the agent made, or a limit's, is what ended the others.
+                    job.host_memory = how == Outcome::Failed && runtime.host_memory_kill(&id);
                     events.push(Event::ResultReady {
                         run_id: job.run_id.clone(),
                         booked: job.booked(),

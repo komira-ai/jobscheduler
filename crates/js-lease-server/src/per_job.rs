@@ -463,7 +463,8 @@ fn report(
 /// already ended is left as it is ([`Ack::Duplicate`]); an end its state cannot take is logged
 /// and changes nothing ([`Ack::Stale`]); an outcome this version does not know is left
 /// unanswered. An end that retries ([`job_retry::end_or_retry`]: a start refused for a cause of
-/// the host, when the job's retry policy leaves another attempt) queues the job's next attempt
+/// the host, when the job's retry policy leaves another attempt, or a kill for its host's
+/// memory, within its bound whatever the policy) queues the job's next attempt
 /// instead of ending it, and is answered [`Ack::Accepted`] too; a result the host resends after
 /// that names the allocation, now releasing, of a job that is queued, whose state takes no end,
 /// and is answered [`Ack::Stale`]. A start failure is told to the metrics when it ends the job.
@@ -499,6 +500,7 @@ fn commit_result(
         JobEnd::Exited { .. }
             | JobEnd::WallLimit { .. }
             | JobEnd::Memory { .. }
+            | JobEnd::HostMemory { .. }
             | JobEnd::InputFailed { .. }
     );
     let job = if ran {
@@ -573,6 +575,14 @@ fn advance(
 /// ran and whose result names an input that failed (`input_failure`) is failed for its input
 /// ([`JobEnd::InputFailed`]), whatever its outcome, with the exit status it reported: the
 /// failure is its host's (`docs/design/job-rootfs.md`, section 8).
+///
+/// A `failed` result whose agent says the kernel ended the job for its host's memory
+/// (`host_memory`) ends the attempt for its host's memory ([`JobEnd::HostMemory`]), with the
+/// exit status it reported, which [`crate::job_retry`] retries on another host
+/// (`docs/design/memory-over-time.md`, build step 1a); before an input that failed, since the
+/// kill is what ended the job. The flag beside any other outcome is not the agent's to set,
+/// and is not read; a result without it, as every result of an agent from before it, is a
+/// plain failure.
 pub(crate) fn end_of(job: &JobRecord, result: &JobResult) -> Option<JobEnd> {
     let tail = result.log_tail.clone().unwrap_or_default();
     let logs = result.logs_report().map(|report| LogLengths {
@@ -625,6 +635,12 @@ pub(crate) fn end_of(job: &JobRecord, result: &JobResult) -> Option<JobEnd> {
     let code = result.exit_code;
     let failed = code.filter(|code| *code != 0).unwrap_or(NO_EXIT_CODE);
     let ran = !matches!(result.outcome, Outcome::FailedToStart | Outcome::Unknown);
+    if result.host_memory && result.outcome == Outcome::Failed {
+        return Some(JobEnd::HostMemory {
+            exit_code: code,
+            output,
+        });
+    }
     if let Some(input_failure) = result.input_failure.clone().filter(|_| ran) {
         return Some(JobEnd::InputFailed {
             exit_code: code,

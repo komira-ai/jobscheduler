@@ -23,6 +23,9 @@
 //! 64 is, and kept the same way by a build from before it. Its value has the same 11-byte head,
 //! then each point (`u32`, MiB), big-endian: 523 bytes for 128 points.
 //!
+//! A result whose reason is host memory stores its reason as an exit (0) with tag 76 beside it
+//! (`host_memory_fields`), which a build from before the tag keeps as a field it does not know.
+//!
 //! Tag 74 is the usage's swap peak (a `u64` of bytes), written and read as tags 60 to 62 are:
 //! only for a usage that has it, and read only beside tag 40. A usage without it, as every one
 //! written before it, reads with `None`; a build from before it keeps it as a field it does not
@@ -35,6 +38,7 @@ use self::job_result_tag::{
     RESULT_CPU_PEAK, RESULT_CPU_PRESSURE_SOME, RESULT_CPU_SERIES, RESULT_CPU_THROTTLE,
     RESULT_MEMORY_SERIES, RESULT_SWAP_PEAK,
 };
+use super::host_memory_fields::{self, job_host_memory_tag::RESULT_HOST_MEMORY};
 use super::rootfs_fields::job_rootfs_tag::RESULT_INPUT_FAILURE as INPUT_FAILURE;
 use super::{
     DecodeError, Fields, Writer, bool_of, byte_of, i32_of, job_tag as t, text, text_of, time,
@@ -87,6 +91,7 @@ pub(super) fn put_result(row: &mut Writer, result: Option<&JobResult>) {
         return;
     };
     row.put(t::RESULT_REASON, [reason_code(result.reason)]);
+    row.put_opt(RESULT_HOST_MEMORY, host_memory_fields::value(result.reason));
     row.put_opt(
         t::RESULT_EXIT_CODE,
         result.exit_code.map(|code| code.to_be_bytes().to_vec()),
@@ -139,6 +144,7 @@ pub(super) fn take_result(fields: &mut Fields) -> Result<Option<JobResult>, Deco
     let Some(reason) = fields.opt(t::RESULT_REASON, reason_of)? else {
         return Ok(None);
     };
+    let reason = host_memory_fields::refined(fields, RESULT_HOST_MEMORY, reason);
     let usage = fields.opt(t::RESULT_USAGE, usage_of)?;
     let cpu_throttle = fields.opt(RESULT_CPU_THROTTLE, throttle_of)?;
     let cpu_peak = fields.opt(RESULT_CPU_PEAK, peak_of)?;
@@ -322,9 +328,11 @@ fn usage_of(tag: u16, value: Vec<u8>) -> Result<ResourceUsage, DecodeError> {
     })
 }
 
+/// The byte a row stores for `reason`. Host memory is stored as an exit, which its own tag
+/// beside it refines (`host_memory_fields`), so [`reason_of`] never reads it from this byte.
 pub(super) fn reason_code(reason: ResultReason) -> u8 {
     match reason {
-        ResultReason::Exit => 0,
+        ResultReason::Exit | ResultReason::HostMemory => 0,
         ResultReason::WallLimit => 1,
         ResultReason::Memory => 2,
         ResultReason::Cancelled => 3,
