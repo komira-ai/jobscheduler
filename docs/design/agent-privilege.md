@@ -383,7 +383,9 @@ hide another run's name. A per-job user or a per-job subordinate range would clo
 Besides these: the pulls (`js-oci`) run as the job user, not in the root process. The image store's
 source in the agent and in `js-agent image-pull` is `JobFetch` (`crates/js-agent/src/image/fetch.rs`):
 for each image it starts the agent's own hidden verb `__image-fetch` with the same `JobDrop`
-(`Oci::job_drop`'s inputs: `OciConfig::job_user` and `id_tool_path`), hands it the request on its
+(`Oci::job_drop`'s inputs: `OciConfig::job_user` and `id_tool_path`; its steps and environment,
+`JobDrop::in_child` and `JobDrop::environment`, through the agent's one spawner,
+`js_mac_session::disclaim::Program::with_steps`), hands it the request on its
 standard input (the allow-list carries registry credentials, which a command line would show every
 user), and gives it the blobs directory by descriptor for the fetch. The network, the registry's
 answers and every digest check run in that process. The root process then takes the directory back
