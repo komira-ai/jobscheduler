@@ -436,10 +436,11 @@ fn queue_run_problems(text: &str) -> Vec<String> {
     if !lines.iter().any(|l| l == run) {
         problems.push("queue-run lookup line".to_owned());
     }
-    // The token is held by the lookup's step alone, which builds nothing.
+    // The token is held by the lookup's step alone, which builds nothing. Comments are left out:
+    // the last step runs to the end of the job, the comment above the next job included.
     for (at, line) in lines.iter().enumerate() {
         if line.starts_with("      - ") {
-            let step = step_at(lines, at).join("\n");
+            let step = code(step_at(lines, at));
             if step.contains("GH_TOKEN") && (step.contains("cargo ") || !step.contains(run)) {
                 problems.push("queue-run builds where it holds the token".to_owned());
             }
