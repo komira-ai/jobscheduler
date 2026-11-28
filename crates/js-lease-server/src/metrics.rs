@@ -110,9 +110,6 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// the code when it is 1 to 64 characters of `a-z`, `0-9` and `-`, and under `other`
     /// otherwise, so an agent's text never makes a label value of its own choosing.
     fn start_refused(&self, _host: &HostId, _code: &str) {}
-    /// A queued job of a curve class waited past the wait bound with no host fitting its
-    /// curve, and is tested with its flat number from then on; by default, nothing is counted.
-    fn curve_wait_expired(&self) {}
     /// A pass wrote the queue status of a job it did not place, in a commit of its own; by
     /// default, nothing is counted.
     fn queue_status_written(&self) {}
@@ -270,10 +267,6 @@ impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
 
     fn refused(&self, host: &HostId, reason: &'static str) {
         self.0.placement_refused(host, reason);
-    }
-
-    fn curve_wait_expired(&self) {
-        self.0.curve_wait_expired();
     }
 
     fn queue_status_written(&self) {
@@ -624,7 +617,6 @@ pub(crate) struct Recorder {
     acquires: Mutex<BTreeMap<String, Acquires>>,
     refusals: Mutex<BTreeMap<(String, &'static str), u64>>,
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
-    curve_wait_expiries: AtomicU64,
     retries: [AtomicU64; 2],
     attempts_exhausted: AtomicU64,
     callbacks: [AtomicU64; 4],
@@ -650,7 +642,6 @@ impl Default for Recorder {
             acquires: Mutex::default(),
             refusals: Mutex::default(),
             start_refusals: Mutex::default(),
-            curve_wait_expiries: AtomicU64::new(0),
             retries: Default::default(),
             attempts_exhausted: AtomicU64::new(0),
             callbacks: Default::default(),
@@ -713,10 +704,6 @@ impl MetricsSink for Recorder {
             .entry((host.as_str().to_owned(), code_label(code).to_owned()))
             .or_default();
         *seen += 1;
-    }
-
-    fn curve_wait_expired(&self) {
-        self.curve_wait_expiries.fetch_add(1, Ordering::Relaxed);
     }
 
     fn queue_status_written(&self) {
