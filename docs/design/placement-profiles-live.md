@@ -295,9 +295,13 @@ curve job otherwise                         (past 128 s already, or past its rec
 - A slot no kept run reached charges 0. The class's runs had all ended by then.
 The host's booked CPU and the residual are then:
 ```
-R_h    = max( 0, L_h(0) - sum_j C_j(0) )       L_h(0) above, with each job charged C_j(0)
+R_h    = max( 0, L_h(0) - sum_j flat_j, measured + V_cpu - sum_{j started} C_j(0) )
 L_h(k) = sum_j C_j(k) + R_h
 ```
+- `L_h(0)` is the scheduler's charge above, every job at its flat number.
+- The reading's term nets only the started jobs' charges. A job placed and not started is in no reading, so netting
+  its charge would let a running job above its curve swallow it: the host would take a new job on top of a start.
+  Like `U_unseen` above, it is added on top in full.
 
 ### The packing rule
 A job `n` fits host `h` when both hold:
@@ -322,6 +326,9 @@ A job `n` fits host `h` when both hold:
   slot. That is today's slot-0 test with the flat numbers. `L_h(0)` is at least the sum of the bookings at the default
   `cpu_floor_permille` of 1000, since `F_covered`, `U_seen` and `U_unseen` count every job once, so the flat sum check adds nothing to it. The build's
   first test asserts this equality: `on` with every class flat places as `shadow` does.
+  - One case departs from it. A job placed and not started, once a reading has been taken in after its placement,
+    is covered by that reading in the slot-0 test (`F_covered`), while `R_h` adds it on top of the reading in full.
+    So until it starts, `on` can refuse a host whose reading is above its started jobs where `shadow` places.
 
 ### Current use: readings plus predicted remaining use
 - **Survival.** `slot_runs(s) / slot_runs(i)` is the share of the class's kept runs that reached age `s`, out of
@@ -335,6 +342,11 @@ A job `n` fits host `h` when both hold:
 - **Ages.** A job's age is the time since its agent reported it started. A job allocated but not yet started is age
   0. The table is rebuilt for each host at every reading the scheduler accepts, and each placement adds its job's
   charges. This is the rhythm of js-sched's per-minute lanes (`crates/js-sched/src/admission/profile.rs:1-25`).
+  - The start is the store's time when the server records `running`, so from the container's start until then the
+    job is charged at age 0 and its burst sits in the table late by that delay. MEASURED in `start-latency.md`
+    (agent 0.1.267, 343 jobs): the server heard `running` 1.4 s at the median after the container ran. That is
+    under one 2 s slot, and a burst of the farm's classes spans several, so it is left as it is. The agent's own
+    start time on the wire would close it, if a later measurement shows a tail that matters.
 - **Why not js-sched's minute lanes.** js-sched already charges leases over a 30-minute horizon of 1-minute slots
   (`HORIZON`, `crates/js-sched/src/load.rs:127`). The job placer feeds them nothing (`life_minutes: 1`,
   `crates/js-sched-placer/src/jobs.rs:532`). Most jobs end within 128 s, so a minute slot would hold a job's whole
@@ -588,7 +600,9 @@ against them, not built in this one.
   runs reaching a slot, asserting the booking and the charge on each side.
 - **The tail.** A class with 3 kept runs past 128 s books its flat number from 128 s on; one with 4 books its tail.
 - **The residual.** A host whose reading exceeds its jobs' bookings keeps the excess at every slot, and `R_h` is
-  never below 0.
+  never below 0. A job placed and not started is never netted from a reading.
+- **Two servers.** Two servers placing on one curve host at once never book it past its CPU room: the placing
+  transaction refuses a placement decided without an allocation the host now holds (`multi-instance.md`, section 0.1).
 - **Past the flat sum.** On a curve host, a job whose curve fits every slot is placed even when the host's flat
   numbers with it pass the cap. On a host not in `curve_hosts`, it is refused.
 - **Each check.** Each of the four checks turns a class flat on its own, at its exact boundary: 15 and 16 scored
