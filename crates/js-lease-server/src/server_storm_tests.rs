@@ -204,6 +204,9 @@ async fn cost(running: &Running, window: impl std::future::Future<Output = ()>) 
 /// thread for any of them, and `/metrics` says so: each call runs on the thread of the pool for
 /// blocking calls that makes it. Catches as well a tick whose statements grow with the queue:
 /// once the queue's statuses stand, a tick sends fewer statements than there are queued jobs.
+/// And catches a request not counted under its route, or counted twice: `/metrics` counts each
+/// hello and each heartbeat once by route, each billed some of the statements its window sent
+/// and never more (the rest are the placement passes their pokes ran).
 #[test]
 fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
     let (_database, url) = database();
@@ -265,6 +268,31 @@ fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
             "served: js_store_statements_total {statements}, js_store_call_threads_total \
              {threads}, js_queue_status_writes_total {writes}"
         );
+        let route =
+            |family: &str, route: &str| served(&text, &format!("{family}{{route=\"{route}\"}}"));
+        let (hello_route, beat_route) = ("/v1/agent/hello", "/v1/agent/heartbeat");
+        let billed = |route_name: &str| {
+            (
+                route("js_requests_total", route_name),
+                route("js_request_statements_total", route_name),
+                route("js_request_blocking_tasks_total", route_name),
+            )
+        };
+        let (hellos_counted, hello_statements, hello_tasks) = billed(hello_route);
+        let (beats_counted, beat_statements, beat_tasks) = billed(beat_route);
+        eprintln!(
+            "by route: {hellos_counted} hellos, {hello_statements} statements, {hello_tasks} \
+             blocking tasks; {beats_counted} heartbeats, {beat_statements} statements, \
+             {beat_tasks} blocking tasks"
+        );
+        // Each request is counted once under its route. What a window cost the store holds the
+        // requests' own statements and the passes their pokes ran, so a route is billed some of
+        // its window's statements and never more.
+        assert_eq!(hellos_counted, u64::try_from(HOSTS).unwrap());
+        assert_eq!(beats_counted, beats_sent);
+        assert!(hello_statements > 0 && hello_statements <= hellos.statements);
+        assert!(beat_statements > 0 && beat_statements <= beaten.statements);
+        assert!(hello_tasks > 0 && beat_tasks > 0);
         assert!(hellos.statements > 0 && beaten.statements > 0);
         let windows = [&hellos, &beaten].into_iter().chain(&stepped);
         assert_eq!(windows.map(|cost| cost.threads).sum::<u64>(), 0);

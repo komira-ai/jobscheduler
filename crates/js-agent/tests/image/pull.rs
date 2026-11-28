@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use js_agent::image::RegistryImages;
 use js_agent::image::pull::{Host, ID_TOOLS, oci_config, run};
-use js_contain::oci::image::published_root;
+use js_contain::oci::image::{ImageSource, published_root};
 use js_contain::oci::{Oci, OciConfig};
 use js_oci::{Allow, Client, Digest};
 use js_testkit::dir::TestDir;
@@ -110,9 +110,15 @@ fn pull_hooked(
         standins(cell.files.path(), config);
         hook(config);
     };
+    // The fetch in this process, from the fixture: what the verb makes of the image store
+    // is the same whichever process fetches (that process is `tests/image/fetch.rs`'s).
+    let source = |allow: Vec<Allow>, _: &OciConfig| -> Arc<dyn ImageSource> {
+        Arc::new(RegistryImages::new(client(allow), std::env::consts::ARCH).expect("a platform"))
+    };
     let host = Host {
         euid,
         client: &client,
+        source: &source,
         configure: Some(&configure),
     };
     let mut argv: Vec<OsString> = vec!["js-agent".into(), "image-pull".into()];
@@ -688,4 +694,20 @@ fn the_verb_looks_for_the_id_tools_in_usr_bin_and_not_on_the_path() {
     let own = oci_config((1000, 1001), Some("/opt/crun".into()));
     assert_eq!(own.runtime, std::path::PathBuf::from("/opt/crun"));
     assert_eq!(own.id_tool_path, config.id_tool_path);
+}
+
+/// The verb on this machine fetches through [`js_agent::image::JobFetch`], run as the job
+/// user when the verb is root: the source it gives the store is that one, here as this
+/// process's user, which is not root.
+#[test]
+fn the_system_host_fetches_through_the_fetch_process() {
+    let host = Host::system();
+    let config = OciConfig {
+        job_user: Some((7001, 7002)),
+        ..OciConfig::default()
+    };
+    let source = (host.source)(vec![], &config);
+    let shown = format!("{source:?}");
+    assert!(shown.starts_with("JobFetch {"), "{shown}");
+    assert!(shown.ends_with("job: None }"), "{shown}");
 }
