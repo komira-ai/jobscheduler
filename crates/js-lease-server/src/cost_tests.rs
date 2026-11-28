@@ -89,7 +89,8 @@ fn a_request_is_billed_what_it_sends_on_its_task_and_on_the_pool() {
 
 /// Asserts that two requests polled by one task in turn are each billed their own statements
 /// and hand-offs and not the other's, and that a hand-off made outside any request is billed to
-/// none, though the store counts its statement. It catches a count left open on a thread past
+/// none, though the store counts its statement: the two bills and that one statement add up to
+/// what the store counted, whichever request dialled a second connection. It catches a count left open on a thread past
 /// the poll that opened it, which would bill one request the other's work, and a hand-off that
 /// takes up the count of whatever ran on its thread before.
 #[test]
@@ -112,17 +113,16 @@ fn a_request_is_billed_its_own_work_and_no_one_elses() {
             second.get("cost/three").unwrap();
         };
         let (((), two), ((), one)) = tokio::join!(metered(two), metered(one));
-        let billed = Bill {
-            statements: 2,
-            hand_offs: 2,
-        };
-        assert_eq!(two, billed);
-        let billed = Bill {
-            statements: 1,
-            hand_offs: 0,
-        };
-        assert_eq!(one, billed);
-        assert_eq!(store.statements() - sent, 4);
+        // A read that finds the one idle connection lent to the other request dials another,
+        // and is billed that connection's setup too, so the bills are read against what the
+        // store counted: with the read made outside any request, they add up to it exactly.
+        assert_eq!((two.hand_offs, one.hand_offs), (2, 0));
+        assert!(
+            two.statements >= 2 && one.statements >= 1,
+            "{two:?} {one:?}"
+        );
+        let counted = store.statements() - sent;
+        assert_eq!(1 + two.statements + one.statements, counted);
     });
 }
 
