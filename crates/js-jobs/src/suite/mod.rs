@@ -324,6 +324,7 @@ where
     a_resubmit_with_another_policy_conflicts(backend);
     a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred(backend);
     a_retry_keeps_files_and_sets_no_retention_end(backend);
+    a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result(backend);
     a_retry_stops_its_start_only_where_the_server_decided_its_end(backend);
     a_placement_after_a_retry_counts_the_next_attempt_and_a_requeue_does_not(backend);
     cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt(backend);
@@ -559,6 +560,7 @@ macro_rules! job_store_tests {
             a_resubmit_with_another_policy_conflicts,
             a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred,
             a_retry_keeps_files_and_sets_no_retention_end,
+            a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result,
             a_retry_stops_its_start_only_where_the_server_decided_its_end,
             a_placement_after_a_retry_counts_the_next_attempt_and_a_requeue_does_not,
             cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt,
@@ -849,6 +851,7 @@ pub(crate) fn attempt_end(
         reason,
         start_failure,
         start_failure_detail: None,
+        usage: None,
     }
 }
 

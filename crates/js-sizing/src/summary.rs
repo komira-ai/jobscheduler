@@ -294,9 +294,20 @@ impl Summary {
                     Ok(())
                 }
             }
-            Outcome::NodePressureKill | Outcome::Failed | Outcome::Lost | Outcome::Cancelled => {
-                Err(Discard::NotASample)
-            }
+            // Ended because its host ran short of memory, not at a limit of its own: what it held
+            // until then is a lower bound of its need, so it is a held sample of its peak plus its
+            // swap peak, as a success that swapped is, whatever its wall time. It sets no floor.
+            Outcome::NodePressureKill => match run.peak_memory_bytes {
+                Some(peak) if peak > 0 => {
+                    let need = peak
+                        .saturating_add(run.swap_peak_bytes)
+                        .min(host.saturating_sub(1));
+                    self.record_memory(need, true, now, minutes_reached(run));
+                    Ok(())
+                }
+                _ => Err(Discard::Untrusted),
+            },
+            Outcome::Failed | Outcome::Lost | Outcome::Cancelled => Err(Discard::NotASample),
         };
         let used = run.cpu_usage_us > 0;
         let cpu = if run.outcome == Outcome::Success && trusted && used {
