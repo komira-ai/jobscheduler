@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use js_registry::PoolConfig;
 use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize};
 use js_types::ProviderId;
 
+use super::backfill::BackfillSetting;
 use super::{
     Cli, ColdOn, Config, CurveSetting, DispatchTimes, LiveClients, LoadSetting, check_pool, listen,
 };
@@ -52,11 +52,14 @@ pub(crate) struct AgentSetup {
     /// and books by them, with `--curve-hosts` and `--curve-max-wait-seconds` (or
     /// `server.curve_hosts` and `server.curve_max_wait_seconds`) for the mode `on`.
     pub(crate) curves: CurveSetting,
-    /// `server.max_lease_wall`: the one up to which the placement engine trusts a wall time
-    /// for backfill.
-    pub(crate) max_lease_wall: Option<Duration>,
-    /// The pool's `max_queue_wait` and `start_timeout`, which the tick's job pass enforces
-    /// (their defaults for a pool that does not set them, and for `--agent-pool-config`).
+    /// `--backfill-bounds-enforced` and `--backfill-margin`, or `server.backfill_bounds_enforced`
+    /// and `server.backfill_margin`, with the most a job's wall limit may be as the ceiling:
+    /// whether the placement engine trusts a wall time for backfill, up to which, and the
+    /// margin it keeps.
+    pub(crate) backfill: BackfillSetting,
+    /// The pool's `max_queue_wait` and `start_timeout`, and the server's `silence_limit`, which
+    /// the tick's job pass enforces (their defaults for a pool or a file that does not set them,
+    /// and for `--agent-pool-config`).
     pub(crate) job_limits: JobLimits,
     /// The job store's setup when the job service is on; the agent side then opens it.
     pub(crate) jobs: Option<JobStoreSetup>,
@@ -111,6 +114,15 @@ pub(crate) fn check_more(
 }
 
 impl Config {
+    /// The same configuration with the job pass ending the jobs of a host silent for `limit`,
+    /// in place of `server.silence_limit` (or its default for a server started on flags): how a
+    /// server run in a simulation keeps a cut-off host's jobs past the default ten minutes.
+    #[must_use]
+    pub fn with_silence_limit(mut self, limit: std::time::Duration) -> Self {
+        self.agents.job_limits = self.agents.job_limits.with_silence_limit(limit);
+        self
+    }
+
     /// The same configuration with the job store (when the job service is on) stamping its
     /// rows with `clock` and minting its ids from `ids`, in place of the system's clock and
     /// random source: how a simulation makes its job and allocation ids, and the times it
@@ -126,6 +138,19 @@ impl Config {
         }
         self.agents.job_sources.clock = clock;
         self.agents.job_sources.ids = ServerIds::new(ids);
+        self
+    }
+
+    /// The same configuration with a store that does not listen to the other servers' notices
+    /// (`docs/design/multi-instance.md`, G16): the server finds what another server wrote at
+    /// its own ticks, rechecks and heartbeats alone, as a server of the release before does. For
+    /// a test whose barriers stand in one server's way and must not be raced by another's wake.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn without_notices(mut self) -> Self {
+        self.store
+            .iter_mut()
+            .for_each(|store| store.notices = false);
         self
     }
 }
@@ -195,7 +220,10 @@ pub(super) fn agents(cli: &Cli, clients: &LiveClients) -> Result<Box<AgentSetup>
         },
         cold_on,
         curves: super::placement_curves::of_flags(cli)?,
-        max_lease_wall: None,
+        backfill: BackfillSetting::of_flags(
+            cli.backfill,
+            super::job_wall::or_default(cli.max_job_wall),
+        ),
         job_limits: JobLimits::default(),
         jobs: listen::job_store(cli),
         job_sources: JobSources::default(),

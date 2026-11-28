@@ -20,11 +20,13 @@
 //! - Each call has a bound ([`CallBounds`]); a provider that does not answer within it is
 //!   answered `Unavailable`, and the lifecycle asks again when it chooses. The client rings the
 //!   lifecycle's wake at once for an answer it goes on from, and for a failed or refused one
-//!   after the pause [`CallBounds::retry`], so a retry does not wait for the worker's next
-//!   step and a provider that fails at once is asked at most once per pause. A `Prepare` that
-//!   is followed by its `Mount` rings nothing of its own; the `Mount`'s answer rings.
-//! - A reply of `INVALID_ARGUMENT` or `FAILED_PRECONDITION` is a refusal; every other failure
-//!   is `Unavailable`.
+//!   after the pause [`CallBounds::retry`]. A failed answer is handed over like any other and
+//!   sends nothing with it: the lifecycle chooses when to send the call again, after a wait
+//!   that grows with each failure in a row. A `Prepare` that is followed by its `Mount` rings
+//!   nothing of its own; the `Mount`'s answer rings.
+//! - A reply of `INVALID_ARGUMENT` is a refusal (`Refused`: the request is wrong in itself),
+//!   one of `FAILED_PRECONDITION` a failure of the provider's state on this host (`Failed`);
+//!   every other failure is `Unavailable`.
 //!
 //! - The messages are the agent's own declarations of the protocol's ([`wire`]), so the
 //!   agent does not link `js-proto`.
@@ -63,8 +65,9 @@ pub struct CallBounds {
     /// `Sweep`.
     pub sweep: Duration,
     /// The pause after a call that was refused or failed (or outlived its bound) before the
-    /// client rings the lifecycle's wake, so the retry does not wait for the worker's next
-    /// step. A call that succeeded rings at once.
+    /// client rings the lifecycle's wake, so the step that takes the failure does not wait for
+    /// the worker's next step. The call is not sent again by the ring: the lifecycle sends it
+    /// when its own wait after the failure has passed. A call that succeeded rings at once.
     pub retry: Duration,
 }
 
@@ -174,15 +177,16 @@ impl ProviderClient {
 
 /// What tells `call` to `provider` apart from every other.
 fn flight_key(provider: &str, call: &ProviderCall) -> Key {
-    let (kind, run, index) = call.key();
-    (provider.to_owned(), kind, run.to_owned(), index)
+    let (kind, run, attempt, index) = call.key();
+    (provider.to_owned(), kind, run.to_owned(), attempt, index)
 }
 
-/// The key of the `Prepare` of the source `index` of `run_id` to `provider`, whatever its ref
-/// and mode (which [`ProviderCall::key`] leaves out).
-fn prepare_key(provider: &str, run_id: &str, index: u32) -> Key {
+/// The key of the `Prepare` of the source `index` of the attempt `attempt` of `run_id` to
+/// `provider`, whatever its ref and mode (which [`ProviderCall::key`] leaves out).
+fn prepare_key(provider: &str, (run_id, attempt): (&str, u64), index: u32) -> Key {
     let call = ProviderCall::Prepare {
         run_id: run_id.to_owned(),
+        attempt,
         index,
         reference: String::new(),
         mode: js_agent_wire::MountMode::ReadOnly,
@@ -190,10 +194,11 @@ fn prepare_key(provider: &str, run_id: &str, index: u32) -> Key {
     flight_key(provider, &call)
 }
 
-/// The `Mount` of the source `index` of `run_id`.
-fn mount_of(run_id: &str, index: u32) -> ProviderCall {
+/// The `Mount` of the source `index` of the attempt `attempt` of `run_id`.
+fn mount_of((run_id, attempt): (&str, u64), index: u32) -> ProviderCall {
     ProviderCall::Mount {
         run_id: run_id.to_owned(),
+        attempt,
         index,
     }
 }
@@ -203,7 +208,12 @@ fn mount_of(run_id: &str, index: u32) -> ProviderCall {
 /// the `Prepare`'s answer is in, so the provider sees the two in that order.
 fn then(call: &ProviderCall) -> Option<ProviderCall> {
     match call {
-        ProviderCall::Prepare { run_id, index, .. } => Some(mount_of(run_id, *index)),
+        ProviderCall::Prepare {
+            run_id,
+            attempt,
+            index,
+            ..
+        } => Some(mount_of((run_id.as_str(), *attempt), *index)),
         ProviderCall::Mount { .. } | ProviderCall::Release { .. } | ProviderCall::Sweep { .. } => {
             None
         }
@@ -226,11 +236,10 @@ impl Carrier {
     /// and so on; then rings the wake once, for the last call's answer.
     ///
     /// An answer the lifecycle goes on from rings at once. A refused or failed call rings
-    /// after the retry pause, once its answer is stored: ringing for it at once would ask a
-    /// provider that fails at once again and again without a pause. The step the ring brings
-    /// is handed the failure and, for an unavailable one, sends the call again in the same
-    /// ask. A call that is followed rings nothing of its own: the lifecycle has nothing to go
-    /// on with until the call that follows it answers.
+    /// after the retry pause: the step the ring brings is handed the failure, and the
+    /// lifecycle sends the call again when its wait after the failure has passed. A call that
+    /// is followed rings nothing of its own: the lifecycle has nothing to go on with until the
+    /// call that follows it answers.
     async fn carry(self, mut key: Key, mut sent: u64, mut call: ProviderCall) {
         loop {
             let bound = self.bounds.of(&call);
@@ -257,7 +266,6 @@ impl Carrier {
                 None => {
                     if !goes_on {
                         tokio::time::sleep(self.bounds.retry).await;
-                        self.flights.rest(&key, sent);
                     }
                     self.wake.wake();
                     return;
@@ -277,26 +285,32 @@ impl Providers for ProviderClient {
         self.clients.keys().cloned().collect()
     }
 
-    /// A `Release` first forgets the source's `Prepare` and `Mount`, so a `Prepare` still out
-    /// is not followed by a `Mount` once the source is given up.
+    /// A `Release` first forgets the source's `Prepare` and `Mount` of the same attempt, so a
+    /// `Prepare` still out is not followed by a `Mount` once the source is given up; another
+    /// attempt's calls are left alone.
     fn ask(&mut self, provider: &str, call: &ProviderCall) -> ProviderAnswer {
         let Some(client) = self.clients.get(provider) else {
             return ProviderAnswer::Unavailable(format!(
                 "this agent was given no mount provider named {provider}"
             ));
         };
-        if let ProviderCall::Release { run_id, index } = call {
+        if let ProviderCall::Release {
+            run_id,
+            attempt,
+            index,
+        } = call
+        {
+            let run = (run_id.as_str(), *attempt);
             let source = [
-                prepare_key(provider, run_id, *index),
-                flight_key(provider, &mount_of(run_id, *index)),
+                prepare_key(provider, run, *index),
+                flight_key(provider, &mount_of(run, *index)),
             ];
             self.flights.forget(&source);
         }
         let key = flight_key(provider, call);
-        let (handed, sent) = match self.flights.begin(key.clone()) {
+        let sent = match self.flights.begin(key.clone()) {
             Begun::Settled(answer) => return answer,
-            Begun::Send(sent) => (ProviderAnswer::Pending, sent),
-            Begun::Retry(failed, sent) => (failed, sent),
+            Begun::Send(sent) => sent,
         };
         let carrier = Carrier {
             channel: client.clone(),
@@ -307,7 +321,7 @@ impl Providers for ProviderClient {
             wake: self.wake.clone(),
         };
         self.handle.spawn(carrier.carry(key, sent, call.clone()));
-        handed
+        ProviderAnswer::Pending
     }
 
     fn set_wake(&mut self, wake: Wake) {

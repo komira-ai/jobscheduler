@@ -24,9 +24,15 @@ pub mod detail {
     /// The job may change the host and the taint marker could not be written, so the job
     /// was not started.
     pub const TAINT_FAILED: &str = "taint-failed";
-    /// The detail of a `killed` result when the agent stopped the job because it had not
-    /// heard from the server for its silence bound (`--silence-stop`).
-    pub const SILENCE_STOP: &str = "silence-stop";
+    /// The detail of a `failed_to_start` result when the agent did not start the job because
+    /// it had not heard from the server for its silence bound (`--silence-stop`): the job
+    /// waited to start when the bound was reached, or its start came while the silence
+    /// lasted. Nothing of the job ran, and the agent never ends a running job for a silence:
+    /// [`js_agent_wire::refusal::SILENCE_STOP`].
+    pub const SILENCE_STOP: &str = js_agent_wire::refusal::SILENCE_STOP;
+    /// The detail of a `killed` result when the agent stopped the job for its own end (a
+    /// drain past its wait, a wind-down): [`js_agent_wire::refusal::HOST_STOP`].
+    pub const HOST_STOP: &str = js_agent_wire::refusal::HOST_STOP;
 }
 
 /// The codes of a [`Finding`](super::Finding).
@@ -34,6 +40,9 @@ pub mod code {
     /// The log tails of the held results did not fit the heartbeat even cut down; the tail
     /// of this run was left out of its result.
     pub const LOG_TAIL_SHED: &str = "log-tail-shed";
+    /// The log tails of the held results did not fit the heartbeat whole; the tail of this
+    /// run was cut down, its end kept and `truncated` set.
+    pub const LOG_TAIL_CUT: &str = "log-tail-cut";
     /// The runtime could not read the log of a job that exited; its result goes without a
     /// tail.
     pub const LOGS_FAILED: &str = "logs-failed";
@@ -124,24 +133,45 @@ pub mod code {
     pub const HELD_FAILED: &str = "held-record-failed";
     /// A held result or the retired list in the state root could not be read at start.
     pub const HELD_UNREADABLE: &str = "held-record-unreadable";
-    /// The agent had not heard from the server for its silence bound and stopped the job
-    /// (its result says [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
+    /// The agent had not heard from the server for its silence bound and did not start the
+    /// job, which waited to start (its result says
+    /// [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
     pub const SILENCE_STOP: &str = "silence-stop";
+    /// The agent stopped the job for its own end and not because the server asked: a drain
+    /// past its wait, or a wind-down (its result says
+    /// [`detail::HOST_STOP`](super::detail::HOST_STOP)).
+    pub const HOST_STOP: &str = "host-stop";
     /// A run the agent adopted after a restart could not be offered its host ports again,
     /// and the agent stopped it (its result's `input_failure` says
     /// [`refusal::HOST_PORT_LOST`](js_agent_wire::refusal::HOST_PORT_LOST)).
     pub const HOST_PORT_LOST: &str = "host-port-lost";
     /// A mount provider did not answer the release of a run's sources within a minute after
-    /// the run ended: the sources named are left to the provider's own collection. The host
-    /// is not tainted and the run's slot is free.
+    /// the run ended, or the same run was admitted again before it did (the release of the
+    /// earlier attempt is then no longer asked): the sources named are left to the provider's
+    /// own collection. The host is not tainted and the run's slot is free.
     pub const PROVIDER_RELEASE_FAILED: &str = "provider-release-failed";
     /// A mount provider has not answered the sweep the agent asks of it when it starts; it is
     /// asked again every ten seconds, and a start that names it waits meanwhile. Reported once
     /// for each provider.
     pub const PROVIDER_SWEEP_FAILED: &str = "provider-sweep-failed";
+    /// A mount provider did not serve a `Prepare`, `Mount` or `Release` of a run's source
+    /// (it answered unavailable or refused it, or did not answer within the call's bound),
+    /// and the call waits before it is sent again. One for each run at each such wait, not one
+    /// for each call: the message names the provider, the call, the source, the failures in a
+    /// row, the provider's reason, the wait in milliseconds, how many more sources of the run
+    /// wait with it, and the agent's counts of the `Prepare`s not served and the calls sent
+    /// again since it started.
+    pub const PROVIDER_BACKOFF: &str = "provider-backoff";
     /// The record of a run's provider sources (`providers/<run>.json` in the state root) could
     /// not be written, so the start failed; or, when the agent started, a record could not be
     /// read, or named a provider this agent was not given (either is removed, its sources left
     /// to the provider's own collection), or the directory of records could not be listed.
     pub const PROVIDER_RECORD_FAILED: &str = "provider-record-failed";
+    /// When the agent started, the runtime left a lease of this agent alone because it cannot
+    /// read the lease's ledger file (a version this agent does not read, as after a rollback
+    /// to an older agent, or a broken file): its job, if it still runs, is neither taken over
+    /// nor stopped, so nothing bounds it, and the sources its providers made for it are kept,
+    /// never released by this process. One for each such lease, naming the lease, its job and
+    /// the file's version.
+    pub const LEASE_UNREADABLE: &str = "lease-unreadable";
 }

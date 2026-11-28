@@ -36,15 +36,13 @@ fn forgetting_retired_ids_fails_cancel_until_absent() {
     only_fails(Defect::ForgetsRetiredIds, Scenario::CancelUntilAbsent);
 }
 
+/// Asserts that an agent with no fence window passes every scenario: it runs its leases
+/// through any silence, which is what the silence scenario asks. It catches a scenario that
+/// fails an agent for having no window.
 #[test]
-fn an_agent_with_no_self_fence_fails_only_the_fence_scenario_and_says_why() {
+fn an_agent_with_no_fence_window_passes_every_scenario() {
     let report = agent::run(|| FakeAgent::with_window(None));
-    assert_eq!(report.failed(), vec![Scenario::SelfFencesAfterSilence]);
-    let reason = report.results.iter().find_map(|(_, v)| match v {
-        Verdict::Failed(text) => Some(text.clone()),
-        _ => None,
-    });
-    assert!(reason.unwrap().contains("no self-fence"));
+    assert!(report.failed().is_empty(), "{:?}", report.failed());
 }
 
 #[test]
@@ -54,13 +52,11 @@ fn the_fence_window_is_the_agents_own() {
 }
 
 #[test]
-fn running_a_late_start_fails_late_start_is_dropped() {
-    only_fails(Defect::RunsLateStart, Scenario::LateStartIsDropped);
-}
-
-#[test]
-fn never_fencing_fails_self_fences_after_silence() {
-    only_fails(Defect::NeverFences, Scenario::SelfFencesAfterSilence);
+fn stopping_running_leases_on_silence_fails_silence_keeps_running_leases() {
+    only_fails(
+        Defect::StopsRunningOnSilence,
+        Scenario::SilenceKeepsRunningLeases,
+    );
 }
 
 #[test]
@@ -86,12 +82,12 @@ fn a_fence_kept_by_the_job_alone_fails_retired_fence_is_refused() {
 
 #[test]
 fn the_failure_text_names_what_was_wrong() {
-    let report = agent::run(|| FakeAgent::broken(Defect::NeverFences));
+    let report = agent::run(|| FakeAgent::broken(Defect::StopsRunningOnSilence));
     let text = report.results.iter().find_map(|(_, v)| match v {
         Verdict::Failed(text) => Some(text.clone()),
         _ => None,
     });
-    assert!(text.unwrap().contains("reported fenced"));
+    assert!(text.unwrap().contains("still runs after twice the window"));
 }
 
 /// The fake itself: the operations the scenarios do not reach on their own.
@@ -100,7 +96,7 @@ fn messages_on_a_dropped_connection_are_lost_and_change_nothing() {
     let mut agent = FakeAgent::default();
     assert_eq!(agent.fence_window(), Some(FENCE_WINDOW));
     agent.disconnect();
-    assert_eq!(agent.start("a", 10, 0), Delivery::Lost);
+    assert_eq!(agent.start("a"), Delivery::Lost);
     assert_eq!(agent.ack("a"), Delivery::Lost);
     assert_eq!(agent.start_fenced("a", "first"), Delivery::Lost);
     assert_eq!(agent.cancel("a"), Delivery::Lost);
@@ -117,7 +113,7 @@ fn messages_on_a_dropped_connection_are_lost_and_change_nothing() {
 #[test]
 fn a_result_finished_while_disconnected_is_sent_on_reconnect() {
     let mut agent = FakeAgent::new();
-    agent.start("a", 10, 0);
+    agent.start("a");
     agent.disconnect();
     agent.complete("a");
     assert!(agent.observed().results_sent.is_empty());
@@ -133,7 +129,7 @@ fn a_result_finished_while_disconnected_is_sent_on_reconnect() {
 fn readiness_needs_a_hold_and_a_restart_reconnects() {
     let mut agent = FakeAgent::new();
     assert!(!agent.whole_ready());
-    agent.start("a", 0, 0);
+    agent.start("a");
     agent.complete("a");
     agent.disconnect();
     agent.restart();
@@ -310,8 +306,8 @@ fn running_beside_a_whole_node_lease_fails_whole_node_waits_for_quiet() {
 #[test]
 fn a_check_finding_holds_only_its_own_run() {
     let mut agent = FakeAgent::new();
-    agent.start("clean", 0, 0);
-    agent.start("dirty", 0, 0);
+    agent.start("clean");
+    agent.start("dirty");
     agent.check_finds("dirty", HostCheck::LeftoverProcess);
     agent.complete("clean");
     agent.complete("dirty");

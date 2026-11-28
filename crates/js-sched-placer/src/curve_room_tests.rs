@@ -24,7 +24,7 @@ use crate::sizes::curve_rig::{
 };
 
 /// The farm time of the walks, in milliseconds.
-const NOW_MS: u64 = 5_000_000;
+pub(super) const NOW_MS: u64 = 5_000_000;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
@@ -41,7 +41,7 @@ fn shape() -> Shape {
 }
 
 /// An engine in mode `curves` that books by curve as `curve` says, over the hosts `names`.
-fn engine_in(settings: Settings, curve: CurveSettings, names: &[&str]) -> Engine {
+pub(super) fn engine_in(settings: Settings, curve: CurveSettings, names: &[&str]) -> Engine {
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(curve);
     for name in names {
         engine.host_up(&host(name), &shape(), at(0));
@@ -50,7 +50,7 @@ fn engine_in(settings: Settings, curve: CurveSettings, names: &[&str]) -> Engine
 }
 
 /// The settings of mode `curves`.
-fn mode(curves: Curves) -> Settings {
+pub(super) fn mode(curves: Curves) -> Settings {
     Settings {
         curves,
         ..Settings::default()
@@ -58,7 +58,7 @@ fn mode(curves: Curves) -> Settings {
 }
 
 /// Teaches the engine's history the classes `early` and `late` (24 runs each).
-fn teach_bursts(engine: &mut Engine, tables: &Tables) {
+pub(super) fn teach_bursts(engine: &mut Engine, tables: &Tables) {
     teach(
         engine.sizes(),
         tables,
@@ -75,7 +75,7 @@ fn teach_bursts(engine: &mut Engine, tables: &Tables) {
 
 /// The live allocation `name` of `flat` millicores on `on`, as the pass holds it: of the class of
 /// `class` (`None`: its record is not read) and `age_ms` old at [`NOW_MS`] (`None`: not started).
-fn live(
+pub(super) fn live(
     engine: &mut Engine,
     on: &str,
     (name, flat): (&str, u64),
@@ -118,7 +118,7 @@ fn reading(seq: u64, used: u64) -> NodeLoad {
 
 /// Walks `queued` over the hosts `names`, all open and each heard from at `now_ms` first: where
 /// each job was placed and the jobs that were not, with whether a host could run them.
-fn walk(
+pub(super) fn walk(
     engine: &mut Engine,
     queued: &[JobRecord],
     (names, now_ms): (&[&str], u64),
@@ -304,7 +304,7 @@ fn only_the_hosts_the_settings_name_are_judged_by_curve() {
 
 /// A class `steady` that uses 4 cores for its first 100 s and a quarter core after, over runs of
 /// 140 s: 3000 m flat, and a quarter core booked once a job is 100 s old.
-fn steady(engine: &mut Engine, tables: &Tables) -> JobRecord {
+pub(super) fn steady(engine: &mut Engine, tables: &Tables) -> JobRecord {
     teach(
         engine.sizes(),
         tables,
@@ -315,7 +315,7 @@ fn steady(engine: &mut Engine, tables: &Tables) -> JobRecord {
 }
 
 /// Thirty-two jobs of `steady` of 3000 m each, 110 s old, on `names`.
-fn old_steady(engine: &mut Engine, names: &[&str], model: &JobRecord) {
+pub(super) fn old_steady(engine: &mut Engine, names: &[&str], model: &JobRecord) {
     for name in names {
         for at in 0..32 {
             let job = (&format!("{name}-old-{at:02}")[..], 3_000);
@@ -833,7 +833,7 @@ fn a_job_leaves_its_cpu_at_0_unless_it_names_it_or_books_the_whole_host() {
 
 /// Asserts the view: the classes that pass their four checks and those that book flat (`early`,
 /// `late` and a class of 3 runs), and the fullest booked slot of each curve host as the last walk
-/// ended; and that it is `None` under `off` and `shadow`. Catches a count that reads the wrong
+/// ended; and that it is `None` under `off`. Catches a count that reads the wrong
 /// side of the checks and a peak that includes the residual.
 #[test]
 fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
@@ -859,10 +859,33 @@ fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
         view.host_peaks.values().copied().collect::<Vec<_>>(),
         [82_000, 82_000]
     );
-    for curves in [Curves::Off, Curves::Shadow] {
-        let engine = engine_in(mode(curves), CurveSettings::default(), &["a"]);
-        assert_eq!(engine.curve_view(), None);
-    }
+    let off = engine_in(mode(Curves::Off), CurveSettings::default(), &["a"]);
+    assert_eq!(off.curve_view(), None);
+}
+
+/// Asserts the view under `shadow`: the same class counts as under `on` for the same history
+/// (`early` and `late` pass their checks, a class of 3 runs does not), and no host peak, as
+/// nothing is booked by curve. Catches a view that is
+/// withheld under shadow, and a peak invented for a host that books flat.
+#[test]
+fn the_view_under_shadow_counts_the_classes_and_names_no_host_peak() {
+    let tables = Tables::new();
+    let mut engine = bursts(
+        mode(Curves::Shadow),
+        CurveSettings::default(),
+        &["a", "b"],
+        &tables,
+    );
+    teach(
+        engine.sizes(),
+        &tables,
+        ("young", 3),
+        &burst_at(20, 352, 140),
+    );
+    walk(&mut engine, &[], (&["a", "b"], NOW_MS));
+    let view = engine.curve_view().unwrap();
+    assert_eq!((view.curve_classes, view.flat_classes), (2, 1));
+    assert!(view.host_peaks.is_empty());
 }
 
 /// Asserts that the pack limit reads the fullest booked slot of a curve host: with the limit at

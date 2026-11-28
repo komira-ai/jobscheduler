@@ -52,8 +52,11 @@
 //!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
 //!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
-//!    within the slack instead of the CPU of both: `Engine::by_curve`), the job goes to
-//!    one of the first provider in the Default platform's order (pass 1 of design section 5.6),
+//!    within the slack instead of the CPU of both, and a job whose curve fits such a host
+//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
+//!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
+//!    job goes to one of the first provider in the Default platform's order (pass 1 of design
+//!    section 5.6),
 //!    and the scheduler's score chooses among that provider's hosts alone; a busy, draining,
 //!    tainted or too small host of an earlier provider never keeps it off a free one of a
 //!    later provider. A host is capable of a job only if it can run it and its
@@ -122,6 +125,7 @@ use js_types::sched::{FarmTime, LeaseId as SchedLeaseId, LeaseKind, OperationId,
 use js_types::{EXEC_KEY, HostId, JobNetwork, QueueCode, QueueNote, Resources};
 use tracing::warn;
 
+use super::curve_room::shadow::ShadowRound;
 use super::jobs_retry::placeable;
 use super::jobs_walker::{Walker, walker};
 use super::whole_jobs::{WholeJobStep, WholeJobs};
@@ -156,6 +160,10 @@ pub trait PassMetrics {
     /// A queued job of a curve class waited past the wait bound with no host fitting its curve,
     /// and is tested with its flat number from now on; by default, nothing is told.
     fn curve_wait_expired(&self) {}
+    /// The queue status of a job the pass did not place was written, its own commit, because
+    /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
+    /// told.
+    fn queue_status_written(&self) {}
 }
 
 /// The term of the leases the engine places for jobs: each is numbered by its operation, so
@@ -298,6 +306,16 @@ impl Engine {
     fn still_held(&self, hold: &JobHold) -> bool {
         let worker = map::worker(&hold.host);
         self.sched.leases_on(&worker).contains(&hold.placed.lease)
+    }
+
+    /// Tells the scheduler the CPU time the allocation of `job` used, `cpu_usage_usec`
+    /// microseconds as its result reported it, for the plausibility check of its host's load
+    /// readings ([`js_sched::Scheduler::lease_cpu_used`]). A job the engine does not hold
+    /// changes nothing.
+    pub(crate) fn job_cpu_used(&mut self, job: &JobId, cpu_usage_usec: u64) {
+        if let Some(hold) = self.jobs.get(job) {
+            self.sched.lease_cpu_used(hold.placed.lease, cpu_usage_usec);
+        }
     }
 
     /// Lets go of the allocation of `job`: its placement was not committed, or the table no
@@ -459,10 +477,14 @@ impl Engine {
         let operation = self.sched.next_operation();
         self.sched
             .recover(JOB_TERM, operation, operation.0, Vec::new());
-        let free = room.iter().filter(|host| capable.contains(host));
-        let free = free.filter(|host| !self.port_held_on(host, &walker.host_ports));
-        let (free, full): (Vec<_>, Vec<_>) =
-            free.partition(|host| self.room_fits(host, walker.booked));
+        let open = room.iter().filter(|host| capable.contains(host));
+        let open: Vec<&HostId> = open
+            .filter(|host| !self.port_held_on(host, &walker.host_ports))
+            .collect();
+        let (free, full): (Vec<_>, Vec<_>) = open
+            .iter()
+            .copied()
+            .partition(|host| self.room_fits(host, walker.booked));
         // A host the bookings fill by memory is refused here, before the scheduler sees it:
         // say so, as the scheduler's refusals are said.
         for host in full {
@@ -472,7 +494,10 @@ impl Engine {
         }
         let curved = self.by_curve(walker, free, now);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
+        let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
         if only.is_empty() {
+            let round = ShadowRound::new(&open, &only, None, &[]);
+            self.judge_in_shadow(walker, &round);
             let next = OperationId(operation.0.saturating_add(1));
             self.sched.recover(JOB_TERM, next, operation.0, Vec::new());
             if !*settled {
@@ -487,8 +512,9 @@ impl Engine {
         }
         let request = (operation, walker.request.clone());
         self.judge_cpu(operation, curved.judged);
-        let granted = self.place_one(request, (walker.wall, walker.charge), only, now);
-        self.book_refusals(&walker.job);
+        let granted = self.place_one(request, (walker.wall, walker.charge), only.clone(), now);
+        let (granted, only) = self.or_on_the_rest((operation, granted), (only, rest), now);
+        let refused = self.book_refusals(&walker.job);
         // A placement held below changes the scheduler; a round that placed nothing ticked it
         // at `now` and changed nothing after.
         *settled = granted.is_none();
@@ -496,6 +522,8 @@ impl Engine {
             let host = room.iter().find(|host| map::worker(host) == worker);
             host.map(|host| (lease, host.clone()))
         });
+        let flat_host = placed.as_ref().map(|(_, host)| host);
+        self.judge_in_shadow(walker, &ShadowRound::new(&open, &only, flat_host, &refused));
         match placed {
             Some((lease, host)) => {
                 let placed = Placed { lease, operation };
@@ -643,8 +671,8 @@ impl SchedPlacer {
     /// long its job waited since its submit, and each write that did not commit, are told to
     /// `metrics`.
     ///
-    /// The marks of the whole-host jobs wait for their hosts to say hello until the server's
-    /// start plus the pool's `regain_grace` (design section 6.7, step 3). A job that needs the
+    /// A stored mark of a whole-host job waits for its host to say hello until the time the mark
+    /// stores, on the store's clock (design section 6.7, step 3). A job that needs the
     /// whole host is committed with the pool's `prepare_timeout` as its allocation's prepare
     /// deadline.
     ///
@@ -692,7 +720,6 @@ impl SchedPlacer {
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
-        let grace = hosts.whole.map_or(0, |whole| whole.regain_grace_ms);
         let open: BTreeSet<HostId> = hosts.open.keys().cloned().collect();
         // The whole-host engine marks and commits only contained jobs: it does not yet hold a
         // job to the hosts that run host jobs or report `layered-rootfs`, so a whole-host job
@@ -714,7 +741,7 @@ impl SchedPlacer {
             open: &open,
             tainted: hosts.tainted,
             settings: hosts.whole,
-            claim_by: self.boot().saturating_add(Duration::from_millis(grace)),
+            store_now: jobs.now().ok(),
         };
         let steps = {
             let mut engine = self.engine();
@@ -743,7 +770,7 @@ impl SchedPlacer {
                     drop(emptying.insert(mark.job.clone(), mark.host.clone()))
                 }
                 WholeJobStep::Unmark(job) => drop(emptying.remove(job)),
-                WholeJobStep::Commit { .. } => {}
+                WholeJobStep::Commit { .. } | WholeJobStep::WaitForHello { .. } => {}
             }
             let sinks = (starts, metrics);
             match self.write_step(jobs, (&step, hosts), sinks, &mut noted) {
@@ -792,11 +819,17 @@ impl SchedPlacer {
             if !job.queue.changed_by(&notes) {
                 continue;
             }
-            if let Err(error) = jobs.note_queue(&job.id, &notes) {
-                warn!(job = %job.id, %error, "a queued job's queue status was not written; the next pass writes it");
-                noted.unwritten(&job.id);
-                self.restore_outcomes(noted.outcomes.remove_entry(&job.id).into_iter().collect());
-                failed_write(metrics);
+            match jobs.note_queue(&job.id, &notes) {
+                // `None`: the job was no longer queued, or the row read changed nothing.
+                Ok(written) => written.iter().for_each(|_| metrics.queue_status_written()),
+                Err(error) => {
+                    warn!(job = %job.id, %error, "a queued job's queue status was not written; the next pass writes it");
+                    noted.unwritten(&job.id);
+                    self.restore_outcomes(
+                        noted.outcomes.remove_entry(&job.id).into_iter().collect(),
+                    );
+                    failed_write(metrics);
+                }
             }
         }
         placed
@@ -814,13 +847,10 @@ impl SchedPlacer {
     ) -> Result<Option<JobId>, JobStoreError> {
         let settings = hosts.whole;
         match step {
-            WholeJobStep::Mark(mark) => {
-                jobs.put_mark(mark.clone())?;
-                Ok(None)
-            }
-            WholeJobStep::Unmark(job) => {
-                jobs.delete_mark(job)?;
-                Ok(None)
+            WholeJobStep::Mark(mark) => jobs.put_mark(mark.clone()).map(|_| None),
+            WholeJobStep::Unmark(job) => jobs.delete_mark(job).map(|_| None),
+            WholeJobStep::WaitForHello { job, host, by } => {
+                jobs.wait_for_hello(job, host, *by).map(|_| None)
             }
             WholeJobStep::Commit { job, host } => {
                 let prepare_timeout =

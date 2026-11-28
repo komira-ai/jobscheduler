@@ -347,12 +347,10 @@ pub(crate) fn open(
 ) -> Result<Start, Failure> {
     let os = &cli.os;
     let usage = |text: String| Failure::Usage(text);
-    let given = os
-        .given()
-        .into_iter()
-        .chain(cli.providers.given())
-        .chain(cli.samples.given())
-        .find_map(|(flag, given)| given.then_some(flag));
+    let given = os.given().into_iter().chain(cli.providers.given());
+    let given = given.chain(cli.host_ports.given());
+    let mut given = given.chain(cli.samples.given());
+    let given = given.find_map(|(flag, given)| given.then_some(flag));
     if cli.no_jobs {
         return match given {
             Some(flag) => Err(usage(format!(
@@ -488,9 +486,8 @@ pub(crate) fn jobs(
 
 /// The uid and the primary group of the user `name` in the directory service, as
 /// [`uid_of_name`] looks it up: the put ingest's node (`--native-put-user`).
-fn node_of_name(name: &str) -> std::io::Result<Option<crate::mac_put::Node>> {
-    use js_mac_session::helper::Host as _;
-    let account = js_mac_session::macos::MacHost.account(name)?;
+pub(super) fn node_of_name(name: &str) -> std::io::Result<Option<crate::mac_put::Node>> {
+    let account = crate::mac_accounts::macos::account(name)?;
     Ok(account.map(|account| crate::mac_put::Node {
         uid: account.uid,
         gid: account.gid,
@@ -501,8 +498,7 @@ fn node_of_name(name: &str) -> std::io::Result<Option<crate::mac_put::Node>> {
 /// accounts, such as a provider's, are not in `/etc/passwd`, and their uids differ from Mac to
 /// Mac.
 fn uid_of_name(name: &str) -> std::io::Result<Option<u32>> {
-    use js_mac_session::helper::Host as _;
-    let account = js_mac_session::macos::MacHost.account(name)?;
+    let account = crate::mac_accounts::macos::account(name)?;
     Ok(account.map(|account| account.uid))
 }
 
@@ -527,9 +523,11 @@ impl Jobs {
         euid: u32,
     ) -> Result<(), String> {
         let journal = state.map_or_else(PathBuf::new, |state| state.path().join(NATIVE_JOURNAL));
+        let host_ports = cli.host_ports.allowed().map_err(|why| why.to_string())?;
         let native = NativeSettings::from_flags(&cli.os.native(), denied, &journal)?
             .map(|native| native.with_mount_roots(self.mounts.clone()))
-            .transpose()?;
+            .transpose()?
+            .map(|native| native.with_host_ports(host_ports));
         let put = &PutFlags {
             native_put_root: cli.os.native_put_root.clone(),
             native_put_user: cli.os.native_put_user.clone(),
@@ -763,8 +761,8 @@ pub(crate) type Checks = (
 );
 
 /// The checks after a native job: none. The account's retirement proves everything of the
-/// run's uid gone ([`crate::mac_accounts`]); a leak scan of the rest of the Mac needs a
-/// baseline nothing records yet. And the sampler of the Mac's load ([`HostSampler`] over
+/// run's uid gone ([`crate::mac_accounts`]); a leak scan of the rest of the Mac
+/// ([`crate::leak_scan`]) has no scan wired in. And the sampler of the Mac's load ([`HostSampler`] over
 /// [`MacHost`]: its CPU load and memory statistics, carried as a Linux host's `/proc`).
 ///
 /// # Errors

@@ -48,6 +48,7 @@ use crate::curves::{CurveSettings, CurveView, MemoryShadowView};
 use crate::map;
 use crate::room::Room;
 use crate::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize, Curves, JobSizes};
+use crate::telemetry::{HostLoad, Telemetry};
 
 #[path = "curve_room.rs"]
 mod curve_room;
@@ -83,7 +84,7 @@ const TERM: u64 = 1;
 /// How the engine is built: the settings of the server's configuration.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// Whether a job may backfill a host set aside, and up to which wall time.
+    /// Whether a job may backfill a host set aside, up to which wall time, and the margin.
     pub backfill: Backfill,
     /// The load settings, CPU slack included (`--cpu-slack`).
     pub load: LoadConfig,
@@ -206,10 +207,38 @@ impl Engine {
         self
     }
 
-    /// What `/metrics` reads of the curve mode; `None` unless it is [`Curves::On`].
+    /// What `/metrics` reads of the curve mode: the class counts under [`Curves::Shadow`] and
+    /// [`Curves::On`] (with no host peak under shadow, which books nothing by curve); `None`
+    /// under [`Curves::Off`].
     #[must_use]
     pub fn curve_view(&self) -> Option<CurveView> {
         self.curve_view_of()
+    }
+
+    /// What `/metrics` reads of the placement: the scheduler's admission counters, how it
+    /// charges each host that is its worker, and the fit and the checks of the runs freed while
+    /// serving ([`Telemetry`]).
+    #[must_use]
+    pub fn telemetry(&self) -> Telemetry {
+        let charged = |host: &HostId| {
+            let worker = map::worker(host);
+            let (capacity, load) = self
+                .sched
+                .capacity(&worker)
+                .zip(self.sched.load_view(&worker))?;
+            let host_load = HostLoad {
+                cpu_capacity_millis: capacity.cpu_millis,
+                memory_capacity_bytes: capacity.memory_bytes,
+                load,
+            };
+            Some((host.clone(), host_load))
+        };
+        Telemetry {
+            counters: self.sched.load_counters(),
+            hosts: self.hosts.keys().filter_map(charged).collect(),
+            fit: self.sizes.fit().clone(),
+            checks: self.sizes.curve_checks(),
+        }
     }
 
     /// What `/metrics` reads of the memory shadow; `None` under [`Curves::Off`].
@@ -393,6 +422,24 @@ impl Engine {
         self.sched.set_cost(operation, charge);
         self.sched.place_only_on(operation, only);
         self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// Places `operation`, submitted by [`Engine::place_one`] at `now` and placed nowhere, again
+    /// at `now`, held to `only` now: the lease the scheduler granted and the worker it is on.
+    pub(crate) fn place_again(
+        &mut self,
+        operation: OperationId,
+        only: BTreeSet<js_types::sched::WorkerId>,
+        now: FarmTime,
+    ) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
+        self.sched.place_only_on(operation, only);
+        self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// The lease `operation` holds and the worker it is on, once the scheduler granted one.
+    fn leased(&self, operation: OperationId) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
         match self.sched.state(operation) {
             Some(OpState::Leased { lease, worker, .. }) => Some((*lease, worker.clone())),
             _ => None,
@@ -793,6 +840,33 @@ mod tests {
         engine.jobs.clear();
         engine.host_gone(&b);
         assert!(engine.at_reading.is_empty());
+    }
+
+    /// A job's CPU time, handed over as its result reports it, reaches the scheduler's
+    /// plausibility check: a host whose counter does not move while a job placed after a
+    /// reading used 60 core-seconds is charged by its jobs' predictions from the next
+    /// reading. The CPU time of a job the engine does not hold changes nothing. Catches the
+    /// job's CPU time never handed to the scheduler, which would believe a stuck reader.
+    #[test]
+    fn a_freed_jobs_cpu_time_reaches_the_plausibility_check() {
+        let mut engine = Engine::build(Settings::default(), at(0));
+        let b = host("b");
+        engine.host_up(&b, &shape(true), at(0));
+        engine.heard(&b, Some(&measured(1, 0, 0)), at(5_000));
+        engine.heard(&b, None, at(6_000));
+        assert!(place(&mut engine, &b, "busy", (4_000, 64 * MIB)));
+        let busy = js_jobs::JobId::parse("busy").unwrap();
+        let stranger = js_jobs::JobId::parse("stranger").unwrap();
+        engine.job_cpu_used(&stranger, 600_000_000);
+        engine.job_cpu_used(&busy, 60_000_000);
+        engine.job_failed(&busy);
+        let view = engine.load_of("b").unwrap();
+        assert!(!view.implausible_lease_cpu);
+        engine.heard(&b, Some(&measured(2, 0, 0)), at(10_000));
+        let view = engine.load_of("b").unwrap();
+        assert!(view.implausible_lease_cpu);
+        assert!(view.fallback);
+        assert_eq!(engine.sched.load_counters().signal_implausible_lease_cpu, 1);
     }
 
     /// Memory is filled to the bookings and not past them (the flat sum of the bookings is

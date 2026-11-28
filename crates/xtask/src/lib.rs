@@ -6,13 +6,15 @@
 //!   HTTPS (or taken from the file the actions cache restored at `--cache`) and refused unless
 //!   its SHA-256 matches, before anything is unpacked or written; `--extract zst` is one
 //!   zstd-compressed file (buck2's release form), decompressed whole.
-//! - `farm-build --buck2 <path> --target <label> --patch <path> --summary <path> --repo
-//!   <owner/name> --run-id <id>` ([`farm`]): the build of the farm lane
-//!   (`.github/workflows/farm.yml`): refused unless buck2 has a worker property set; refused when
-//!   the generated build table is stale, with what `buildrules sync` changed written as a patch to
-//!   `--patch` and the command that applies it to the job summary `--summary`; then
-//!   `buck2 build <label>` with its progress in the log, failed unless its summary says `local: 0`
-//!   (every action ran on the build farm or came from its cache), and buck2's daemon stopped after.
+//! - `farm-workers --buck2 <path>` ([`farm::workers`]): the farm lane's first check
+//!   (`.github/workflows/farm.yml`): refused unless buck2 gives buildrules the farm's worker
+//!   property set.
+//! - `farm-table --buck2 <path> --buildrules <path> --patch <path> --summary <path> --repo
+//!   <owner/name> --run-id <id>` ([`farm::table`]): the farm lane's check of the generated build
+//!   table with the `buildrules` command line the lane built: refused when it is stale, with what
+//!   `buildrules sync` changed written as a patch to `--patch` and the command that applies it to
+//!   the job summary `--summary`. The lane's buck2 builds on the farm run through komira's
+//!   buck2-farm action, not through xtask.
 //! - `mac-farm --address <grpc://host:port> --properties <k=v,...> --scratch <dir> [--output
 //!   <path>]... [--env NAME=VALUE]... -- <cargo arguments>` ([`mac_farm`]): one Cargo command of
 //!   this checkout run on a Mac of the build farm as one REAPI action, with the checkout, the
@@ -68,7 +70,9 @@
 //!   compared with the tree, every byte.
 //! - `merge-profiles --dir <dir> --out <file> [--rustc <program>]` ([`merge_profiles`]): one
 //!   indexed coverage profile from the raw ones a coverage shard wrote at the top of `--dir`,
-//!   merged by the toolchain's llvm-profdata from a list file.
+//!   merged by the toolchain's llvm-profdata from a list file; a raw profile cut short is
+//!   left out by name and counted, and a merge llvm-profdata refuses names each profile it
+//!   refuses alone.
 //! - `coverage-shard --plan <file> --shard <k> --of <n> -- <program> <args>...`
 //!   ([`coverage_shard`]): one coverage shard of `ci.yml`: the program run once for the named
 //!   long tests the plan (`.config/coverage-shards.toml`) gives shard `k`, and once for each
@@ -120,8 +124,8 @@
 //!   payload (it has no script), laid down for `pkgbuild`, and the built package read back with
 //!   `pkgutil` and `lsbom` and refused unless it is exactly that.
 //! - `pkg build-macos --version <X.Y.Z>` ([`macpkg::build`]): the package of a stamped checkout
-//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: the three
-//!   programs, their version lines and the cdhash, the plists, the stage, `pkgbuild` and
+//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: the two
+//!   programs, their version lines, the plists, the stage, `pkgbuild` and
 //!   `productbuild`, the read-back, and the sums of the package and of the programs.
 //! - `site-demo [--out <path>] [--bin-dir <dir>] [--port <n>] [--job-port <n>] [--ready-timeout <s>]` ([`site_demo`]):
 //!   records the demonstration on the landing page of jobscheduler.dev, `site/test/demo.transcript`:
@@ -228,7 +232,7 @@ pub enum Error {
     /// The determinism lint failed, or could not read the tree.
     #[error(transparent)]
     Determinism(#[from] determinism::Error),
-    /// The farm lane's build failed.
+    /// A check of the farm lane failed.
     #[error(transparent)]
     Farm(#[from] farm::Error),
     /// A Cargo command on a build farm Mac failed, or its outputs could not be fetched.
@@ -330,15 +334,22 @@ enum Verb {
         #[arg(long)]
         cache: Option<PathBuf>,
     },
-    /// Build a target with buck2 on the build farm, failing unless the generated build table is
-    /// fresh and every action ran there or came from its cache (the `farm` workflow's build step).
-    FarmBuild {
+    /// Fail unless buck2 gives buildrules the build farm's worker property set (the `farm`
+    /// workflow's first check, before any build).
+    FarmWorkers {
         /// The buck2 program.
         #[arg(long)]
         buck2: PathBuf,
-        /// The label to build, `//:ci` for the lane.
+    },
+    /// Fail unless the generated build table is fresh, handing over a stale table's fix as a
+    /// patch (the `farm` workflow's step between its two builds on the farm).
+    FarmTable {
+        /// The buck2 program, which `buildrules sync` is given.
         #[arg(long)]
-        target: String,
+        buck2: PathBuf,
+        /// The `buildrules` command line, built from the pinned buildrules cell.
+        #[arg(long)]
+        buildrules: PathBuf,
         /// Where a stale table's patch (what `buildrules sync` changed) is written.
         #[arg(long)]
         patch: PathBuf,
@@ -590,9 +601,10 @@ fn run(cli: Cli) -> Result<String, Error> {
                 )),
             }
         }
-        Verb::FarmBuild {
+        Verb::FarmWorkers { buck2 } => Ok(farm::workers(&buck2)?),
+        Verb::FarmTable {
             buck2,
-            target,
+            buildrules,
             patch,
             summary,
             repo,
@@ -604,9 +616,9 @@ fn run(cli: Cli) -> Result<String, Error> {
                 repo,
                 run_id,
             };
-            Ok(farm::build(
+            Ok(farm::table::ensure_fresh(
+                &buildrules,
                 &buck2,
-                &target,
                 &handoff,
                 &mut std::io::stderr(),
             )?)

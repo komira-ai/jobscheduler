@@ -108,8 +108,10 @@ pub(crate) fn engine(hosts: &[(&str, &[u64])]) -> Engine {
     engine_over(&every(hosts))
 }
 
-/// The settings of the passes: a job waits ten seconds before it marks a busy host, and a
-/// mark's deadline is a minute after it is made (reaching it gives nothing up).
+/// The settings of the passes: a mark's deadline is a minute after it is made (reaching it
+/// gives nothing up). `drain_after_ms` is set, to ten seconds, though the key is deprecated
+/// and read by nothing: a job is marked on a busy host in the first pass that sees it, so a
+/// pass within ten seconds of a submit shows the key delays nothing.
 pub(crate) fn settings() -> WholeNodeConfig {
     WholeNodeConfig {
         drain_after_ms: 10_000,
@@ -156,6 +158,12 @@ pub(crate) fn mark(
         store(deadline_ms),
     );
     mark.tail_end = tail_ms.map(store);
+    mark
+}
+
+/// `mark`, waiting for its host's hello until `by_ms` ([`MarkRecord::hello_by`]).
+pub(crate) fn waiting(mut mark: MarkRecord, by_ms: u64) -> MarkRecord {
+    mark.hello_by = Some(store(by_ms));
     mark
 }
 
@@ -246,8 +254,8 @@ pub(crate) fn beat(engine: &mut Engine, names: &[&str], now_ms: u64) {
 }
 
 /// A pass of `engine` at `now_ms` over `queued` and `marks`: the hosts `a` and `b` have said
-/// hello and may take a job, the pool has `settings()`, and a mark waits for its host's hello
-/// until 15 s. The hosts are heard from first, as a pass follows their heartbeats.
+/// hello and may take a job, the pool has `settings()`, and the store's clock reads the pass's
+/// time. The hosts are heard from first, as a pass follows their heartbeats.
 pub(crate) fn run(
     engine: &mut Engine,
     (queued, marks): (&[JobRecord], &[MarkRecord]),
@@ -301,7 +309,7 @@ fn pass_of(
         open,
         tainted,
         settings: Some(&settings),
-        claim_by: at(15_000),
+        store_now: Some(store(now_ms)),
     };
     engine.whole_jobs(&input, at(now_ms))
 }

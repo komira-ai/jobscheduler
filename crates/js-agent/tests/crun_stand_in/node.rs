@@ -15,9 +15,10 @@ use js_agent::image::config_path;
 use js_agent::lifecycle::{
     Body, DirLayout, Event, FilesRoot, Lifecycle, RunHandle, RunSpec, Wake, label,
 };
-use js_agent_wire::{HeartbeatReply, HeldState};
+use js_agent_wire::{HeartbeatReply, HeldState, JobSpec};
 use js_contain::OciConfig;
 use js_contain::oci::image::{FetchError, ImageSource, PinnedImage};
+use js_contain::oci::{SupervisorId, end_supervisor};
 use js_contain::subids::IdFiles;
 use js_testkit::dir::TestDir;
 
@@ -238,31 +239,57 @@ pub struct Node {
     pub digest: String,
 }
 
-/// A test that ends with a run still standing (passed or failed) leaves no process: the node
-/// ends, as it is dropped, the process group of every supervisor its ledger's sidecars name
-/// that is still a process of this node (its command line names the node's directory, so a pid
-/// a process of another test or of the host was given since is never signalled).
+/// A test that ends with a run still standing (passed or failed) leaves no process: the node,
+/// as it is dropped, ends the supervisor of every lease its ledger's sidecars name
+/// ([`Node::end_supervisors`]) and returns once each is gone. One that is only exiting is
+/// waited for too, so its process (in a coverage build, the profile it writes as it exits)
+/// is done before the test is.
 impl Drop for Node {
     fn drop(&mut self) {
-        let Ok(sidecars) = std::fs::read_dir(self.scratch.join("oci-labels")) else {
-            return;
-        };
-        let mine = self.dir.display().to_string();
-        for sidecar in sidecars.flatten() {
-            let pid = std::fs::read_to_string(sidecar.path())
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .and_then(|record| record["supervisor"]["pid"].as_i64())
-                .and_then(|raw| i32::try_from(raw).ok())
-                .and_then(rustix::process::Pid::from_raw);
-            let Some(pid) = pid else {
-                continue;
-            };
-            let line = std::fs::read(format!("/proc/{}/cmdline", pid.as_raw_nonzero()));
-            if line.is_ok_and(|line| String::from_utf8_lossy(&line).contains(&mine)) {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        for id in self.end_supervisors() {
+            while id.alive() {
+                std::thread::yield_now();
             }
         }
+    }
+}
+
+impl Node {
+    /// Ends the supervisor of every lease the ledger's sidecars name that is still a process
+    /// of this node (its command line names the node's directory, so a pid a process of
+    /// another test or of the host was given since is never signalled), as the runtime ends
+    /// one ([`end_supervisor`]): its process group is killed unless its lease holds its exit
+    /// record, which a supervisor writes as its run ends, before it exits. A kill then would
+    /// cut its exit short, and in a coverage build the profile it writes as it exits, which
+    /// then cannot be read and fails the merge of every other. Returns the supervisors it
+    /// named.
+    pub fn end_supervisors(&self) -> Vec<SupervisorId> {
+        let Ok(sidecars) = std::fs::read_dir(self.scratch.join("oci-labels")) else {
+            return Vec::new();
+        };
+        let mine = self.dir.display().to_string();
+        let mut named = Vec::new();
+        for sidecar in sidecars.flatten() {
+            let path = sidecar.path();
+            let record = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            let id = record.and_then(|record| {
+                Some(SupervisorId {
+                    pid: u32::try_from(record["supervisor"]["pid"].as_u64()?).ok()?,
+                    start: record["supervisor"]["start"].as_u64()?,
+                })
+            });
+            let (Some(id), Some(name)) = (id, path.file_stem()) else {
+                continue;
+            };
+            let line = std::fs::read(format!("/proc/{}/cmdline", id.pid));
+            if line.is_ok_and(|line| String::from_utf8_lossy(&line).contains(&mine)) {
+                end_supervisor(id, &self.scratch.join(name));
+                named.push(id);
+            }
+        }
+        named
     }
 }
 
@@ -361,13 +388,17 @@ impl Node {
 
     /// The hooks: nothing is given away, the clock reads 5000, the monotonic clock stands still
     /// (so a run's CPU has no peak: no time passes), the waits are as given, and the `/proc` of
-    /// the node is [`elsewhere`]'s.
+    /// the node is [`elsewhere`]'s. A supervisor a removal ends by force is waited for until it
+    /// is gone (the force wait is [`LONG`]): how long a process sent SIGKILL takes to go is the
+    /// kernel's, and a loaded host takes longer than any short wait a test could pick. Only a
+    /// test of a supervisor the kill cannot end sets a force wait of its own.
     pub fn hooks(kill_wait: Duration, pull_limit: Duration) -> Hooks {
         Hooks {
             chown: note,
             now_ms: clock,
             mono_us: || 7_000_000,
             kill_wait,
+            force_wait: LONG,
             pull_limit,
             call_limit: LONG,
             proc_read: elsewhere,
@@ -527,7 +558,15 @@ impl Ringing {
         events
     }
 
-    /// Steps until no run or job is held as starting, each step after a ring of the
+    /// Starts `spec` through [`Lifecycle::start_spec`] and steps until no start waits for its
+    /// create: the events of all of it, in order.
+    pub fn start_spec_and_create(&mut self, spec: &JobSpec) -> Vec<Event> {
+        let mut events = self.life.start_spec(spec);
+        events.extend(self.until_created());
+        events
+    }
+
+    /// Steps until no job is held as starting, each step after a ring of the
     /// runtime: the events of the steps.
     pub fn until_created(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
@@ -551,9 +590,8 @@ impl Ringing {
     }
 
     fn starting(&self) -> bool {
-        let runs = self.life.held().into_iter().map(|run| run.state);
-        let jobs = self.life.held_jobs().into_iter().map(|job| job.state);
-        runs.chain(jobs).any(|state| state == HeldState::Starting)
+        let jobs = self.life.held_jobs();
+        jobs.iter().any(|job| job.state == HeldState::Starting)
     }
 }
 

@@ -8,31 +8,50 @@ use js_agent_wire::Taint;
 
 use super::held::Records;
 use super::job::{
-    Booking, Job, Retired, Stuck, cleanup_taint, host_taint, host_taint_of, label_id,
+    Booking, Job, Retired, Stuck, cleanup_taint, host_taint, host_taint_of, keyed_by_job, label_id,
     may_change_host, slot_label,
 };
 use super::provided::Attached;
-use super::{Lifecycle, MAX_JOBS, SLOTS, Slots};
+use super::{Lifecycle, SLOTS, Slots};
 use crate::lifecycle::quota::QuotaHealth;
-use crate::lifecycle::runtime::{Found, Runtime, RuntimeError, Status};
+use crate::lifecycle::runtime::{Found, Runtime, RuntimeError, Status, UnreadLease};
 use crate::lifecycle::taint::TaintState;
 use crate::lifecycle::{
     CheckHook, Clock, Config, DEFAULT_SETTLE, DEFAULT_TAINT_RECHECK, Event, Finding, Wake, code,
     label,
 };
 
+/// The `lease-unreadable` finding of the lease `lease`, which the runtime left alone: it names
+/// the lease, its job and the version of its ledger file, and says what nothing does now.
+fn unread_finding(lease: &UnreadLease) -> Event {
+    let version = match lease.version {
+        Some(version) => format!("of version {version}"),
+        None => "of no version this agent can read".to_owned(),
+    };
+    Event::Finding(Finding {
+        run_id: Some(lease.run_id.clone()),
+        code: code::LEASE_UNREADABLE,
+        message: format!(
+            "the lease {} of job {} is left alone: its ledger file, {version}, cannot be read \
+             ({}); its job, if it still runs, is neither taken over nor stopped, and its \
+             provider sources and run directory are kept",
+            lease.lease, lease.run_id, lease.why
+        ),
+    })
+}
+
 impl Lifecycle {
     /// Starts the lifecycle of an agent that has just started, taking over the labelled
     /// containers it finds so that they are held, first, from the very first heartbeat. A
     /// container that no job can stand for is stopped and removed by its own id, and
-    /// recorded as a finding: one that was created and never started, one whose labels do
-    /// not say what it booked, one that repeats
+    /// recorded as a finding: one that was created and never started, one that is not keyed
+    /// by job, one whose labels do not say what it booked, one that repeats
     /// a run id, one whose booking does not fit the machine's offer beside the containers
     /// taken over before it (a GPU not offered, or one already booked), and any beyond the
     /// number of runs a heartbeat can list. One that cannot be removed is not left
     /// unbooked: it holds what its labels say it booked (the whole offer when they do not
     /// say), and the stop and removal are tried again at every [`Lifecycle::step`] until
-    /// the removal succeeds. It is not a held run, and it never costs a running job its
+    /// the removal succeeds. It is not a held job, and it never costs a running job its
     /// place.
     ///
     /// The containers are taken over in the order of their age: those that have exited
@@ -45,6 +64,11 @@ impl Lifecycle {
     /// result of a run taken over is set on it, which then makes no second one when its
     /// container is seen to have exited, and any other is held by a job that owns nothing, so
     /// the next heartbeat lists it again. A file that cannot be read is dropped and reported.
+    ///
+    /// A lease the runtime left alone because it cannot read its ledger file
+    /// ([`Runtime::unread_leases`]) is reported (`lease-unreadable`, naming the lease, its job
+    /// and the file's version), and its run's directories are kept as an adopted run's are:
+    /// its job may still run, and nothing of this agent bounds it.
     ///
     /// The records of checks an earlier process owed are read before any container is taken
     /// over, and the checks they record are run once the containers are taken over and the
@@ -96,6 +120,7 @@ impl Lifecycle {
             quota_health: QuotaHealth::default(),
             parked_reminded_ms: None,
             answered: Vec::new(),
+            unknown_here: Vec::new(),
             silence: None,
             blind_wait: DEFAULT_SETTLE,
             taint_recheck: DEFAULT_TAINT_RECHECK,
@@ -145,10 +170,16 @@ impl Lifecycle {
         }
         this.stuck = stuck;
         this.adopted_leases = this.jobs.iter().map(|job| job.lease_id.clone()).collect();
-        // A container that could not be removed may still use its run's directory.
+        // A container that could not be removed may still use its run's directory, and so
+        // may the job of a lease the runtime left alone.
+        let unread = this.runtime.unread_leases();
+        for lease in &unread {
+            events.push(unread_finding(lease));
+        }
         let kept = this.jobs.iter().map(|job| job.run_id.as_str());
         let held = this.stuck.iter().filter_map(|held| held.run_id.as_deref());
-        let owned: Vec<&str> = kept.chain(held).collect();
+        let left = unread.iter().map(|lease| lease.run_id.as_str());
+        let owned: Vec<&str> = kept.chain(held).chain(left).collect();
         // Leftover directories carry the project ids of runs that no longer exist. Which
         // slots they sit on is read before the sweep, as usage, and their projects are
         // cleared after the trees are gone.
@@ -260,12 +291,17 @@ impl Lifecycle {
     }
 
     /// The job a labelled container stands for, or why it cannot be one: it never started,
-    /// its labels do not say what it booked, its run id is held already, the agent holds as many runs as it
+    /// it is not keyed by job (its keying label is not `job`, as on a container of an older
+    /// release's run start), its labels do not say what it booked, its run id is held
+    /// already, the agent holds as many runs as it
     /// may, or its booking does not fit what the machine offers beside the jobs taken over
     /// before it.
     fn adoptable(&self, found: &Found, now: u64) -> Result<Job, &'static str> {
         if found.never_started {
             return Err("it was created and never started");
+        }
+        if !keyed_by_job(found) {
+            return Err("it is not keyed by job: an older release's run start made it");
         }
         let job = Job::adopted(found, now).ok_or("its labels do not say what it booked")?;
         let used = self.booked();
@@ -279,7 +315,7 @@ impl Lifecycle {
                 "its slot is held already",
             ),
             (
-                self.jobs.len() >= MAX_JOBS,
+                !self.listable(&job.run_id),
                 "the agent holds as many runs as a heartbeat can list",
             ),
             (

@@ -2,9 +2,12 @@
 
 Status: built behind `--placement-curves on`, off by default: the four checks, the curve booking, the packing rule
 on the curve hosts, the pack limit's fullest slot, the wait bound, `server.curve_hosts` and
-`server.curve_max_wait_seconds` with their flags `--curve-hosts` and `--curve-max-wait-seconds`, the metrics of section 5, the `shadow` table's three columns and a curve arm of the
-replay (on synthesised lives: the trace still carries no series), and under `shadow` and `on` the memory shadow of
-section 2 ("Memory over time, in shadow"). Not built: the decide-in-shadow line of section 4 for CPU.
+`server.curve_max_wait_seconds` with their flags `--curve-hosts` and `--curve-max-wait-seconds`, the metrics of section 5,
+the `shadow` table's three columns, a curve arm of the replay that learns from the series the trace carries, the replay
+on held-out days (`js-cpu-replay run --learn-days`), and under `shadow` and `on` the memory shadow of section 2
+("Memory over time, in shadow"). The decide-in-shadow line of section 4 for CPU is built under
+`--placement-curves shadow` (`crates/js-sched-placer/src/curve_shadow.rs`). Not yet run: the replay on the farm's
+recorded days.
 The code references below are to the commit the design was written at. It follows [cpu-over-time.md](cpu-over-time.md), whose steps 1
 (record) and 2 (learn in shadow, komira-ai/jobscheduler#1057) are built, and fixes what its steps 3 (decide in
 shadow) and 4 (enforce) book, gate and roll out. Companions: [sizing.md](sizing.md) (how a class is booked today)
@@ -100,7 +103,7 @@ what it books until then, and how the mode is turned on and back off.
 | `js-sched-placer` | `Curves` gains `On`. `JobSizes` answers, per job, flat or curve with the figures. A per-host table of 65 slots (64 of 2 s, then one from 128 s on). The packing test in `try_job`, in place of the CPU axis of `Room::fits` on a curve host. A first-waited time per queued job, in memory. One log line. |
 | `js-sched` | The pack limit's CPU share can read a per-host figure the placer gives (the largest booked slot) in place of the summed bookings. One read-only accessor for a host's slot-0 CPU charge (`cpu_left`, `crates/js-sched/src/admission/horizon.rs:57`). The minute horizon used for leases is unchanged. |
 | `js-lease-server` | The `on` value, `server.curve_hosts`, `server.curve_max_wait_seconds` and their flags `--curve-hosts` and `--curve-max-wait-seconds`, metrics (section 5). |
-| `js-cpu-replay` | `shadow` prints the four checks per class. The trace carries series, so the replay can run the curve mode (section 4). |
+| `js-cpu-replay` | `shadow` prints the four checks per class. The trace carries series, so the replay can run the curve mode and its held-out-day gate (section 4). |
 | Agent, wire, store | Nothing. A job's stored booking and its `cpu.weight` are its flat number (section 2). |
 
 ### Decisions needed
@@ -114,7 +117,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
 7. After 30 s waiting for its curve to fit, a job is tested with its flat number: yes.
 8. The pack limit reads the largest booked slot: yes.
 9. Gate `on` on a replay that shows no loss against the flat step: yes.
-10. Leave `MAX_PROFILES` at 2048 for now: yes.
+10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour (question 10).
 
 ## 2. What the live mode books
 
@@ -128,7 +131,8 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
     the whole run it gives a decayed mean (`level`, `:259`). CPU slots are means of their seconds (`:65-70`).
   - A class is shaped when its curve's error over its last 16 scored runs is at most 80% of the flat level's
     (`profile.rs:25-27`, `shaped`, `:337`). No run is scored before 8 kept runs (`:21`).
-  - At most 2048 classes are kept (`MAX_PROFILES`, `crates/js-sched-placer/src/sizes_profile.rs:30`). They are
+  - At most 2048 classes are kept (`MAX_PROFILES`, `crates/js-sched-placer/src/sizes_profile.rs:30`; 16,384 since,
+    question 10). They are
     rebuilt from the job records at a start, and records are kept 7 days by default
     (`crates/js-lease-server/src/config/retention.rs:11`).
   - Shadow books nothing. The test `the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow`
@@ -174,7 +178,7 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   - a class that fails any of the four checks, including one with fewer than 16 scored runs, so while a class is
     gated it books flat;
   - a class with fewer than 8 kept profile runs;
-  - a class evicted past 2048;
+  - a class evicted past `MAX_PROFILES` (2048 at that commit, 16,384 since);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
   - every class while the mode is `off` or `shadow`.
@@ -395,14 +399,27 @@ A class books its curve only while all four hold. While any fails, the class is 
    `a job's curve booking would place it differently`, with `job`, `class`, `flat_host`, `curve_host` (absent when no
    host fits) and `slot` (the first slot over the cap).
    - This says how many jobs the curves move or delay, and which classes, before any job is placed by a curve.
+   - Built (`crates/js-sched-placer/src/curve_shadow.rs`, READ). The tables are the ones `on` would build, on the
+     hosts `server.curve_hosts` names, and they follow the flat placements. The flat host is kept, and no line is
+     logged, when the job's curve fits it at every slot. Otherwise `curve_host` is the least full host, at its fullest
+     booked slot, of the round's other open hosts that the curve fits, that have room but for CPU and that the
+     scheduler refused for nothing but its `cpu` test; when the flat placement placed the job, a host the settings do
+     not name, which the round offered and the scheduler did not refuse, may be it too. `slot` is 0 to 63 for the 2 s slots and 64 for the slot from
+     128 s on, and it is absent when `flat_host` is. A job the flat placement leaves waiting is logged once while it
+     waits, until it is placed or leaves the queue.
+   - The line is a bound, not a replay (INFERRED). It does not model the scheduler's ranking among hosts both rules
+     admit, refusals that carry no kind, or the wait bound. A line with no `curve_host` is a delay of at most
+     `server.curve_max_wait_seconds` under `on`.
 3. **The replay.** On recorded days held out from the learning days, the curve mode against the flat step must
    show three things:
    - total time (wait plus run) no worse, by more than the spread between two recorded days;
    - throughput within 2%;
    - fewer core-seconds asked of hosts past their cores, which is what overlapping bursts is for.
    This replaces `cpu-over-time.md` decision 2's 10% pass mark, which compared against peak booking (question 9).
-   The trace must carry each job's series for this. Today it has a mean and a peak, and its shapes are synthesised
-   (`crates/js-cpu-replay/src/trace.rs:52-86`).
+   The trace carries each job's series for this (`crates/js-cpu-replay/src/trace.rs`, header `trace 2`), and
+   `js-cpu-replay run <trace> --learn-days 2` prints the three, with a fourth: at least one held-out job booked by
+   curve, so a trace without series cannot pass on the curve mode's other ranking of hosts alone
+   (`crates/js-cpu-replay/src/gate.rs`).
 
 ### When a CPU curve is wrong
 - **Nothing running is throttled, killed or moved** (the owner's ruling, `cpu-over-time.md` section 7). A host whose
@@ -439,12 +456,19 @@ The live mode books today's memory figure, so its fallback is today's:
 ### The switch
 - **Farm-wide:** `server.placement_curves` (flag `--placement-curves`) gains `on`.
   - `off` and `shadow` keep booking every class flat, and the existing test keeps asserting it.
-  - `on` needs `--agent-pool-config`, as `shadow` does, and learns, logs and checks exactly as `shadow`.
+  - `on` needs `--agent-pool-config`, as `shadow` does, and learns and checks exactly as `shadow`, which alone logs the decide-in-shadow line.
   - The refusal text becomes `placement_curves must be off, shadow or on`. This is the value
     `cpu-over-time.md` section 12 reserved.
 - **Canary:** `server.curve_hosts` (flag `--curve-hosts`, host ids separated by commas), a list of host ids.
   - Given: curves are booked only for jobs placed on the hosts it names. On every other host, every job is
     booked flat.
+  - A job whose curve fits a named host is offered the named hosts its curve fits before any
+    other, and the other hosts only when none of those takes it (the scheduler refuses it there
+    for its memory, say). Without that the canary keeps few of the jobs it is named for: on
+    another host such a job books its flat number, which is emptier to the pack limit than its
+    curve's burst, so those hosts took it first. MEASURED on the farm's first canary hour, with
+    one host named: classes passing the four checks were 2.1% of that host's placements
+    against 6.7% to 9.6% of each other Linux host's.
   - Absent: curves are booked on every host. An empty list is refused at start, as are an empty name, a name twice
     and a name that is not a host id, each refusal naming the key or the flag and quoting the name. The flag and
     the key are read by the same code (`crates/js-lease-server/src/config/placement_curves.rs`), so a server
@@ -472,10 +496,13 @@ The live mode books today's memory figure, so its fallback is today's:
   (`crates/js-lease-server/src/metrics/render.rs:201`). That is an added label value, not a new metric.
 - **`js_curve_wait_expiries_total`:** jobs tested flat after the wait bound. If this rises, curves are booking
   more than hosts can give.
-- **`js_curve_classes{state}`:** a gauge with `state` one of `curve` (passing all four checks) or `flat`. `state` is
+- **`js_curve_classes{state}`:** a gauge with `state` one of `curve` (passing all four checks) or `flat`, written
+  under `shadow` and under `on` (under `shadow` no class is booked by its curve; the counts say which would be). `state` is
   a label name the metrics already use (`js_jobs{state}`); its values here are new.
-- **`js_host_cpu_booked_peak_millicores{host}`:** the fullest slot of each host's booked curve. It sits beside the
-  existing `js_host_cpu_booked_millicores`, which stays the sum of flat numbers.
+- **`js_host_cpu_booked_peak_millicores{host}`:** the fullest slot of each host's booked curve, with a line for a host
+  only under `on`. It sits beside the existing `js_host_cpu_booked_millicores`, which stays the sum of flat numbers.
+- **`js_curve_checks_total{resource,status}` and `js_curve_overruns_total{resource}`:** the runs freed while serving
+  by the status of their check, and those past their predicted peak (`placement-by-load.md`, Telemetry).
 - **Memory shadow, under `shadow` and `on` only** (section 2, "Memory over time, in shadow"):
   `js_memory_curve_placements_total{verdict}` (`same`, `sooner`, `later`), `js_memory_curve_sooner_milliseconds_total`,
   and per host `js_host_memory_projected_bytes`, `js_host_memory_measured_bytes`,
@@ -543,6 +570,7 @@ against them, not built in this one.
   replaces the flat CPU checks.
 - **`MAX_PROFILES`.** It is 2048, against 5,335 classes seen in 4 h. Only 330 of them had 16 lines, and eviction
   takes the earliest last run, so the classes that can pass check 1 are the ones kept (INFERRED). Question 10.
+  The canary measured otherwise, and the cap is now 16,384 (question 10).
 
 ## 8. Open questions for the owner
 1. **A margin per job on the flat number?**
@@ -566,6 +594,8 @@ against them, not built in this one.
    A memory under-prediction kills jobs that are not its own and teaches no class. The memory shadow (section 2)
    gives the first condition's evidence in its own terms, how much sooner the curves would place and how often a
    host's projection is too low; the host-OOM signal is still missing.
+   The owner has since asked for memory placement by profile. [memory-over-time.md](memory-over-time.md) designs
+   it on this shadow, gated on its counts and a signal for host kills, as this answer asked.
 5. **Are the four checks and their thresholds right?** They are 16 runs, 80%, 3 of 16 more than 25% over, and 12 of
    16 usable.
    **Recommend: yes, as starting values to set from the decide-in-shadow days.** Checks 1 and 2 are the profile's
@@ -585,6 +615,11 @@ against them, not built in this one.
     **Recommend: not now.** Eviction removes the classes that run least, which cannot pass check 1 anyway. If the
     longer window shows evicted classes with 16 runs, raise it then, after measuring the server's memory per
     profile.
+    **Since raised to 16,384** (MEASURED, the farm's first canary): the farm ran 2,047 classes in its busiest
+    hour and 5,233 in eight, so at 2048 a class that ran less often than hourly lost its profile before its next
+    run, and compile classes of 64 runs were evicted while serving. The server
+    held 110 MiB in all with 2048 classes. A class's two profiles hold at most 64 kept runs each, about 330 bytes
+    a run, so 16,384 classes are 690 MB at the most (INFERRED; most classes keep one to three runs).
 
 ## 9. Considered and not chosen
 - **Keep today's peak booking and use the curve only to hold jobs back** (this document's first version, and
@@ -600,4 +635,5 @@ against them, not built in this one.
   automatic checks.
 - **Memory curves (remaining maximum)** (question 4). In shadow the projection is per slot, not the remaining
   maximum: a job is projected to hold each slot's 90th percentile, and the margin and the residual carry the risk.
+  Booking by it is designed in [memory-over-time.md](memory-over-time.md).
 - **Throttling or killing on a wrong estimate.** Ruled out by the owner (`cpu-over-time.md` section 7).

@@ -312,7 +312,7 @@ fn a_teaching_logs_the_runs_it_held_and_not_the_ended_jobs_it_read() {
         ManualClock::new(Timestamp::from_millis(0)),
     );
     let mut teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
-    assert!(!teaching.read_page(&tables.jobs).unwrap());
+    assert!(!teaching.read_page(&placer, &tables.jobs).unwrap());
     let held = good(&tables, "h2", "h", &[16; 10]);
     placer.engine().sizes().freed_run(held, bk());
     assert!(lines.checked().is_empty(), "a held run logs when taught");
@@ -350,7 +350,7 @@ fn a_teaching_in_shadow_logs_once_that_the_checks_start_before_the_held_runs() {
     let clock = ManualClock::new(Timestamp::from_millis(1_000));
     let placer = placer_with(Curves::Shadow, &clock);
     let mut teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
-    assert!(!teaching.read_page(&tables.jobs).unwrap());
+    assert!(!teaching.read_page(&placer, &tables.jobs).unwrap());
     let held = good(&tables, "h2", "h", &[16; 10]);
     placer.engine().sizes().freed_run(held, bk());
     assert_eq!(lines.profile_lines(), Vec::<String>::new());
@@ -403,7 +403,7 @@ fn a_teaching_with_the_profiles_off_logs_no_start() {
     let clock = ManualClock::new(Timestamp::from_millis(0));
     let placer = placer_with(Curves::Off, &clock);
     let mut teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
-    assert!(!teaching.read_page(&tables.jobs).unwrap());
+    assert!(!teaching.read_page(&placer, &tables.jobs).unwrap());
     let held = good(&tables, "h1", "h", &[16; 10]);
     placer.engine().sizes().freed_run(held, bk());
     clock.advance(Duration::from_secs(60));
@@ -650,11 +650,11 @@ fn key(n: u64) -> Key {
 /// Asserts the room a class makes: a class already held, or any class while the map is under its
 /// cap, evicts nothing; a new class at the cap evicts the class whose last run ended earliest,
 /// the smallest key of those that tie; a cap of nothing evicts nothing from an empty map; and
-/// the server's cap is 2048 classes. Catches an eviction of the class being fed, one of the
+/// the server's cap is 16,384 classes. Catches an eviction of the class being fed, one of the
 /// newest class, a tie broken by the largest key, and a map that grows without a bound.
 #[test]
 fn a_new_class_at_the_cap_evicts_the_class_whose_last_run_ended_earliest() {
-    assert_eq!(MAX_PROFILES, 2048);
+    assert_eq!(MAX_PROFILES, 16_384);
     let mut classes = BTreeMap::new();
     for (n, ended) in [(5, 10), (1, 10), (7, 20)] {
         let mut class = ClassProfile::new();
@@ -673,6 +673,38 @@ fn a_new_class_at_the_cap_evicts_the_class_whose_last_run_ended_earliest() {
     let mut none = BTreeMap::new();
     evict_for(&mut none, &key(1), 0);
     assert!(none.is_empty());
+}
+
+/// Asserts that a class keeps what it learned while a busy hour's classes run once each after
+/// it: a phased class shaped by its 24 runs, then 4,096 other classes of one run each (twice the
+/// 2,047 classes the farm ran in its busiest hour measured, most of them once), and the phased
+/// class still holds its 24 runs and its shape, with every class kept. Catches a cap that drops
+/// a class within the hour, which is how the farm's compile classes lost their 64 runs.
+#[test]
+fn a_shaped_class_keeps_its_profile_while_an_hours_classes_run_once_after_it() {
+    let tables = Tables::new();
+    let mut sizes = sizes_with(Curves::Shadow);
+    let phased_jobs: Vec<JobRecord> = (0..24)
+        .map(|at| good(&tables, &format!("p{at:02}"), "phased", &phased(32)))
+        .collect();
+    for job in &phased_jobs {
+        sizes.freed_run(job.clone(), bk());
+    }
+    for at in 0..4096 {
+        let once = good(
+            &tables,
+            &format!("o{at:04}"),
+            &format!("once-{at:04}"),
+            &[16; 10],
+        );
+        sizes.freed_run(once, bk());
+    }
+    let profiles = sizes.profiles.as_ref().unwrap();
+    assert_eq!(profiles.classes.len(), 4097);
+    let phased_class = profiles.classes.get(&JobSizes::key_of(&phased_jobs[0]));
+    let phased_class = phased_class.expect("the phased class is kept");
+    assert_eq!(phased_class.cpu.runs(), 24);
+    assert!(phased_class.cpu.shaped());
 }
 
 /// Asserts that the sizes booked are the same with the profiles off, in shadow and on: after the

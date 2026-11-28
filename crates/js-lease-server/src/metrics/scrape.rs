@@ -1,8 +1,13 @@
 //! A scrape: the snapshot read from the state `GET /v1/hosts` reads and from the job tables,
-//! rendered with the recorder's counts, and the router of the metrics listener.
+//! rendered with the recorder's counts and followed by the server's own work
+//! ([`super::work`]), and the router of the metrics listener.
+//!
+//! A scrape reads the jobs that have not ended, the pending callbacks' entries, the node rows
+//! and the live allocations: what it costs grows with the work in hand and the hosts, never
+//! with the ended jobs the store keeps.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
@@ -10,12 +15,16 @@ use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use js_jobs::{AllocationRecord, Booked, JobStoreError, MAX_PAGE};
+use js_jobs::{AllocationRecord, Booked, JobStoreError, NodeRow};
+use js_registry::HostState;
 use js_sched_placer::curves::{CurveView, MemoryShadowView};
+use js_sched_placer::telemetry::Telemetry;
+use js_state::StoreTime;
 use tracing::warn;
 
 use super::Recorder;
 use super::render::{HostSeen, JobsSeen, Snapshot, Split, render};
+use super::work::{self, Work};
 use crate::api::{Peer, Shared, not_found, peer_may_read_status};
 use crate::hosts::{HostEntry, HostList, listing};
 use crate::job_store::ServerJobs;
@@ -44,12 +53,12 @@ async fn metrics(State(scrape): State<Arc<Scrape>>, peer: Peer) -> Response {
     if !peer_may_read_status(&peer) {
         return not_found();
     }
-    match snapshot(&scrape.shared, MAX_PAGE).await {
-        Ok(seen) => (
-            [(CONTENT_TYPE, TEXT_FORMAT)],
-            render(&seen, &scrape.recorder),
-        )
-            .into_response(),
+    match snapshot(&scrape.shared).await {
+        Ok(seen) => {
+            let mut text = render(&seen, &scrape.recorder);
+            work::write(&mut text, &Work::now(&scrape.shared, &scrape.recorder));
+            ([(CONTENT_TYPE, TEXT_FORMAT)], text).into_response()
+        }
         Err(error) => {
             warn!(%error, "a scrape could not read the job tables");
             let text = "the job tables could not be read\n";
@@ -58,57 +67,69 @@ async fn metrics(State(scrape): State<Arc<Scrape>>, peer: Peer) -> Response {
     }
 }
 
-/// What a scrape reads of `shared` now, reading the job tables `page` jobs at a time.
+/// What a scrape reads of `shared` now.
 ///
 /// # Errors
 /// The [`JobStoreError`] of a failed read of the job tables.
-pub(crate) async fn snapshot(
-    shared: &Shared,
-    page: NonZeroUsize,
-) -> Result<Snapshot, JobStoreError> {
+pub(crate) async fn snapshot(shared: &Shared) -> Result<Snapshot, JobStoreError> {
     let list = listing(shared);
     let agents = shared.agents();
     let jobs = match agents.jobs.clone() {
-        Some(jobs) => Some(blocking(move || read_jobs(&jobs, page)).await?),
+        Some(jobs) => Some(blocking(move || read_jobs(&jobs)).await?),
         None => None,
     };
     let views = match agents.placer.clone() {
-        Some(placer) => blocking(move || (placer.curve_view(), placer.memory_shadow_view())).await,
-        None => (None, None),
+        Some(placer) => {
+            let read = move || {
+                let telemetry = Some(placer.telemetry());
+                (placer.curve_view(), placer.memory_shadow_view(), telemetry)
+            };
+            blocking(read).await
+        }
+        None => (None, None, None),
     };
     Ok(combine(list, jobs, views))
 }
 
-/// Every job of `jobs` counted by state at the store's clock now (by which each job's submit
-/// was stamped, so its age is one clock's), `page` at a time, the pending completion callbacks,
-/// and the live allocations.
-fn read_jobs(
-    jobs: &ServerJobs,
-    page: NonZeroUsize,
-) -> Result<(JobsSeen, Vec<AllocationRecord>), JobStoreError> {
+/// Every job of `jobs` that has not ended counted by state, and the oldest queued job's wait, at
+/// the store's clock now (by which each job's submit was stamped, so its age is one clock's),
+/// the pending completion callbacks, the orphans of each host and the live allocations.
+fn read_jobs(jobs: &ServerJobs) -> Result<(JobsSeen, Vec<AllocationRecord>), JobStoreError> {
     let now = jobs.now()?;
     let mut seen = JobsSeen::default();
-    let mut resume = None;
-    loop {
-        let read = jobs.list_jobs(None, resume.as_ref(), page)?;
-        for job in &read.jobs {
-            seen.count(job.state, now.since(job.submitted_at));
-        }
-        resume = read.resume;
-        if resume.is_none() {
-            break;
-        }
+    for job in jobs.unended()? {
+        seen.count(job.state, now.since(job.submitted_at));
     }
     seen.callbacks_pending(jobs.callbacks_pending()?);
+    let (at, rows) = jobs.nodes()?;
+    for (host, count, oldest) in orphans_seen(&rows, at) {
+        seen.orphans(&host, count, oldest);
+    }
     Ok((seen, jobs.live_allocations()?))
 }
 
+/// Each host of `rows` that holds orphans, in host order, with how many and how long, at
+/// `now` by the store's clock, the oldest has been listed.
+pub(crate) fn orphans_seen(rows: &[NodeRow], now: StoreTime) -> Vec<(String, u64, Duration)> {
+    let held = rows.iter().filter_map(|row| {
+        let orphans = &row.record.state.orphans;
+        let first = orphans.values().map(|orphan| orphan.first_seen).min()?;
+        let count = u64::try_from(orphans.len()).unwrap_or(u64::MAX);
+        Some((row.record.host.to_string(), count, now.since(first)))
+    });
+    held.collect()
+}
+
 /// The snapshot of the hosts of `list`, each booked with the live allocations of `jobs`, of
-/// the jobs, and of the placer's curve view and memory shadow view, `views`.
+/// the jobs, and of the placer's curve view, memory shadow view and telemetry, `views`.
 fn combine(
     list: HostList,
     jobs: Option<(JobsSeen, Vec<AllocationRecord>)>,
-    (curves, memory): (Option<CurveView>, Option<MemoryShadowView>),
+    (curves, memory, telemetry): (
+        Option<CurveView>,
+        Option<MemoryShadowView>,
+        Option<Telemetry>,
+    ),
 ) -> Snapshot {
     let (jobs, live) = jobs.map_or((None, Vec::new()), |(seen, live)| (Some(seen), live));
     let hosts = list.hosts.into_iter();
@@ -117,6 +138,7 @@ fn combine(
         jobs,
         hosts,
         curves,
+        telemetry,
         memory,
     }
 }
@@ -146,5 +168,8 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
         cpu: Split::of(whole.0, cpu),
         memory: Split::of(whole.1, memory),
         mark: entry.mark,
+        live: entry.state == Some(HostState::Live),
+        cpu_pressure_some_usec: entry.cpu_pressure_some_usec,
+        actions_oom_events: entry.actions_oom_events,
     }
 }

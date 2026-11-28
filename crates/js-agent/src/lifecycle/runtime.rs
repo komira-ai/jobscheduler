@@ -54,9 +54,9 @@ pub mod label {
     /// The slot the run holds (`slot-uid` of the module documentation of the lifecycle),
     /// as a number; absent on a container an earlier agent made.
     pub const SLOT: &str = "jobscheduler.dev/slot";
-    /// `job` on a container a job start made (its run id is the job id and its lease id the
-    /// allocation id), so a restarted agent lists it under the job keying again; absent on
-    /// a container of a run start and on one an earlier agent made.
+    /// `job` on every container the agent makes (its run id is the job id and its lease id
+    /// the allocation id): a restarted agent takes over a container with this label and
+    /// evicts one without it or with another value (one an older release's run start made).
     pub const KEYING: &str = "jobscheduler.dev/keying";
     /// The host ports of a run the `crun` runtime offers them to (`RunSpec::host_ports`), each
     /// `HOST` when the job port is the host port and `HOST:JOB` when it is not, comma
@@ -739,8 +739,8 @@ pub trait Runtime {
     /// The ports of the host's loopback a job of this runtime may reach (`--host-port`,
     /// [`RunSpec::host_ports`]): a start that names any other is refused `input-not-allowed`
     /// before anything is made, and never run without it. The default is none: only the
-    /// `crun` runtime offers host ports, and a start through any other that names one is
-    /// refused, never run without the ports it named.
+    /// `crun` runtime and the macOS native one offer host ports, and a start through any other
+    /// that names one is refused, never run without the ports it named.
     fn host_ports(&self) -> Vec<PortRange> {
         Vec::new()
     }
@@ -941,6 +941,28 @@ pub trait Runtime {
     fn whereabouts(&mut self, _id: &RunHandle) -> Whereabouts {
         Whereabouts::NoProcess
     }
+
+    /// The leases of this agent that the runtime found when it opened and left alone because
+    /// it cannot read their ledger files: it neither took their runs over nor removed them, so
+    /// a job among them may still run. The lifecycle keeps their provider sources and reports
+    /// each. The default, for a runtime that keeps no ledger, is none.
+    fn unread_leases(&self) -> Vec<UnreadLease> {
+        Vec::new()
+    }
+}
+
+/// A lease of this agent that a runtime left alone because it cannot read its ledger file
+/// ([`Runtime::unread_leases`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadLease {
+    /// The run the lease's name says it is of.
+    pub run_id: String,
+    /// The lease's name.
+    pub lease: String,
+    /// The version the file says it is of, when it says one this agent can find.
+    pub version: Option<u64>,
+    /// Why the file cannot be read.
+    pub why: String,
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@ use crate::record::{
     may_move,
 };
 use crate::result::{JobEnd, Output, Retention};
+use crate::wake::Wake;
 
 mod attempts;
 mod callbacks;
@@ -32,6 +33,7 @@ mod held;
 mod host_rows;
 mod hosts;
 mod index;
+mod live;
 mod marks;
 mod nodes;
 mod queue;
@@ -224,6 +226,15 @@ fn sum_booking(
 /// rows of the host's on-host entries and the allocation rows this build cannot read, which a
 /// booking cannot be counted without.
 fn booked_in(read: &mut dyn TxnRead, host: &HostId) -> Result<HostBooking, JobStoreError> {
+    sum_booking(host, live_rows_in(read, host)?)
+}
+
+/// The allocation rows (key and value) `read` shows live on `host`: the rows of the host's
+/// on-host entries and the allocation rows this build cannot read.
+fn live_rows_in(
+    read: &mut dyn TxnRead,
+    host: &HostId,
+) -> Result<Vec<(String, Vec<u8>)>, JobStoreError> {
     let mut entries = read.scan_prefix(&keys::on_host_prefix(host))?;
     entries.extend(read.scan_prefix(keys::UNREAD_ALLOCATION)?);
     let rows: BTreeSet<String> = entries
@@ -236,7 +247,7 @@ fn booked_in(read: &mut dyn TxnRead, host: &HostId) -> Result<HostBooking, JobSt
             found.push((key, row.value));
         }
     }
-    sum_booking(host, found)
+    Ok(found)
 }
 
 /// The allocation the row `key` holds.
@@ -511,6 +522,18 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         expected: JobState,
         next: JobState,
     ) -> Result<JobRecord, JobStoreError> {
+        let (txn, moved) = self.transition_txn(id, expected, next)?;
+        self.commit(id, txn)?;
+        Ok(moved)
+    }
+
+    /// The transaction of [`JobStore::transition`] and the job as it writes it, not committed.
+    pub(super) fn transition_txn(
+        &self,
+        id: &JobId,
+        expected: JobState,
+        next: JobState,
+    ) -> Result<(Txn, JobRecord), JobStoreError> {
         let (job, job_version) = self.job_row(id)?;
         ensure(
             job.state == expected,
@@ -537,8 +560,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             ..job.clone()
         };
         let txn = index::put_job(Txn::new(), Some(&job), &moved, Cond::Version(job_version))?;
-        self.commit(id, self.start_on_move(txn, &job, next, now)?)?;
-        Ok(moved)
+        Ok((self.start_on_move(txn, &job, next, now)?, moved))
     }
 
     /// The requeue after a failed prepare (design section 5.4): a placed whole-host job goes
@@ -591,7 +613,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// there is none, so a mark written in between makes the cancel stale); a placed, starting or
     /// running job gets the cancel intent, with a stop for its host queued if its start may have
     /// reached it (else its start deleted), and ends when the host reports it stopped; an ended
-    /// job, or one whose cancel was already asked for, is returned as it is, unwritten.
+    /// job, or one whose cancel was already asked for, is returned as it is, unwritten. A cancel
+    /// that wrote wakes the queue of every server ([`Wake::Queue`]) once it committed.
     ///
     /// # Errors
     /// [`JobStoreError::NotFound`]; [`JobStoreError::Stale`]; as for any read and write.
@@ -618,6 +641,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             (self.stop_on_cancel(txn, &job, now)?, asked)
         };
         self.commit(id, txn)?;
+        self.tell(true, &BTreeSet::from([Wake::Queue]));
         Ok(next)
     }
 
@@ -853,6 +877,7 @@ fn queued_record(
         attempt: AttemptTrail::default(),
         carried: Carried::default(),
         start_failure_detail: None,
+        lost_cause: None,
     }
 }
 
@@ -876,3 +901,6 @@ mod postgres_submit_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod wake_tests;

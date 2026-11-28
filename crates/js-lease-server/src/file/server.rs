@@ -12,6 +12,7 @@ use js_sched_placer::curves::CurveSettings;
 use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize};
 
 use super::{Load, Section};
+use crate::config::backfill::BackfillSetting;
 use crate::config::placement_curves::{hosts as curve_hosts, max_wait as curve_max_wait};
 use crate::config::{
     BALANCE, BootMode, CpuSlack, CurveSetting, DEFAULT_LEASE_SECS, DEFAULT_RECHECK_MS,
@@ -22,6 +23,8 @@ use crate::config::{
     parse_job_retention, parse_max_job_wall, parse_token,
 };
 use crate::error::StartupError;
+use crate::job_api::submit::DEFAULT_MAX_JOB_WALL;
+use crate::job_expiry::DEFAULT_SILENCE_LIMIT;
 use crate::job_store::JobStoreSetup;
 use crate::rate::HelloLimit;
 use crate::store_health::UNREACHABLE_AFTER;
@@ -55,6 +58,8 @@ const SERVER_KEYS: &[&str] = &[
     "estimate_feed",
     "cpu_slack",
     "pack_limit",
+    "backfill_bounds_enforced",
+    "backfill_margin",
     "score_balance",
     "score_slack_tolerance_ppm",
     "key_share_percent",
@@ -83,6 +88,7 @@ const SERVER_KEYS: &[&str] = &[
     "store",
     "allow_sqlite_store",
     "store_unreachable_after",
+    "silence_limit",
     "dispatch_lease_secs",
     "dispatch_recheck_ms",
     "metrics_listen",
@@ -131,6 +137,9 @@ pub(crate) struct Server {
     /// `store_unreachable_after`: how long the tick's store paths may fail before the store
     /// is unreachable; 60 s unless the file sets it.
     pub(crate) store_unreachable_after: Duration,
+    /// `silence_limit`: how long a host may go unheard before the job pass ends its jobs as
+    /// lost ([`crate::job_loss::lose_silent`]); 10 minutes unless the file sets it.
+    pub(crate) silence_limit: Duration,
     /// `dispatch_lease_secs` and `dispatch_recheck_ms`: what the dispatch poll is timed by;
     /// 10 s and 500 ms unless the file sets them.
     pub(crate) dispatch: DispatchTimes,
@@ -166,6 +175,8 @@ pub(crate) struct AgentKeys {
     estimate_feed: Option<bool>,
     cpu_slack: Option<CpuSlack>,
     pack_limit: Option<PackLimit>,
+    /// `backfill_bounds_enforced` and `backfill_margin`, each when the file gives it.
+    backfill: (Option<bool>, Option<Duration>),
     tunings: Tunings,
     cold: ColdSize,
     cold_on: ColdMemoryOn,
@@ -262,6 +273,16 @@ impl AgentKeys {
     }
 }
 
+impl Server {
+    /// The placement engine's backfill setting the file gives: `backfill_bounds_enforced`
+    /// and `backfill_margin` (each its default when absent), with `max_job_wall` (the job
+    /// service's default when absent) as the ceiling.
+    pub(crate) fn backfill(&self) -> BackfillSetting {
+        let most = self.max_job_wall.unwrap_or(DEFAULT_MAX_JOB_WALL);
+        BackfillSetting::of(self.agents.backfill, most)
+    }
+}
+
 pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let mut s = Section::open(table, "server.".to_owned());
     s.only(SERVER_KEYS)?;
@@ -320,6 +341,10 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
         estimate_feed: s.boolean("estimate_feed")?,
         cpu_slack: read_cpu_slack(&mut s)?,
         pack_limit: read_pack_limit(&mut s)?,
+        backfill: (
+            s.boolean("backfill_bounds_enforced")?,
+            s.duration("backfill_margin")?,
+        ),
         tunings: read_tunings(&mut s)?,
         cold: read_cold(&mut s)?,
         cold_on: ColdMemoryOn::new(read_per_os(&mut s, &COLD_MEMORY_ON)?),
@@ -340,6 +365,7 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let max_job_wall = read_max_job_wall(&mut s)?;
     let (store, allow_sqlite_store) = read_store(&mut s)?;
     let store_unreachable_after = s.duration_or("store_unreachable_after", UNREACHABLE_AFTER)?;
+    let silence_limit = s.duration_or("silence_limit", DEFAULT_SILENCE_LIMIT)?;
     let dispatch = read_dispatch(&mut s)?;
     let max_lease_wall = s.duration("max_lease_wall")?;
     if let Some(wall) = max_lease_wall {
@@ -371,6 +397,7 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
         store,
         allow_sqlite_store,
         store_unreachable_after,
+        silence_limit,
         dispatch,
     })
 }
@@ -587,7 +614,8 @@ fn read_tunings(s: &mut Section) -> Result<Tunings, StartupError> {
 /// the flag reads its text; absent, `off`. With it `curve_hosts`, an array of host ids (absent:
 /// every host), and `curve_max_wait_seconds`, a whole number from 0 to 300 (absent: 30), the
 /// keys of `--curve-hosts` and `--curve-max-wait-seconds`, read and refused by the code the flags
-/// take ([`curve_hosts`] and [`curve_max_wait`]) in every mode, acting only under `on`.
+/// take ([`curve_hosts`] and [`curve_max_wait`]) in every mode, booking only under `on`
+/// (`shadow` judges the hosts `curve_hosts` names by curve, for its log line alone).
 fn read_curves(s: &mut Section) -> Result<CurveSetting, StartupError> {
     let text = s.string("placement_curves")?;
     let read = text.as_deref().map(parse_curves).transpose();

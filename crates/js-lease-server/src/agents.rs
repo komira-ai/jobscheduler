@@ -62,8 +62,7 @@ use crate::util::blocking;
 /// What the agent routes and the tick share. Agent handlers take the registry's lock and
 /// nothing else of the server's.
 pub(crate) struct Agents {
-    /// The hosts of every pool ([`Registry::with_pools`]): the first pool's and the later
-    /// ones'.
+    /// The hosts of every pool ([`Registry::with_pools`]): the first pool's and the later ones'.
     pub(crate) registry: Registry,
     /// The first pool's shared join tokens.
     pub(crate) tokens: AgentTokens,
@@ -117,9 +116,10 @@ pub(crate) struct Agents {
     /// ([`crate::logs`]); `None` with `sink = "none"`. Its lock is a leaf, and no mint runs
     /// under it or under the registry's.
     pub(crate) logs: Option<Arc<LogGrants>>,
-    /// The pool's `max_queue_wait` and `start_timeout`, which the job pass of the tick
-    /// enforces ([`Agents::job_pass`]).
+    /// The pool's limits and the server's `silence_limit`, which the job pass enforces.
     pub(crate) job_limits: JobLimits,
+    /// Where the job pass counts a host's silence from ([`crate::job_pass::SilenceFloor`]).
+    pub(crate) silence_floor: crate::job_pass::SilenceFloor,
     /// How far past its cores a host's CPU may be booked ([`crate::config::CpuSlack`]), which
     /// the capacity a placement is held to in its own transaction allows too.
     pub(crate) cpu_slack: CpuSlack,
@@ -151,8 +151,7 @@ pub(crate) struct Agents {
     /// The jobs each host's held beats list as `starting`, and since when ([`held_beat::Starts`]).
     pub(crate) starts: held_beat::Starts,
     /// The machine providers of the pool's Default platform, first to last, as the bindings of
-    /// its hosts name them: the order the pass offers the hosts in
-    /// ([`crate::sched::rank`]).
+    /// its hosts name them: the order the pass offers the hosts in ([`crate::sched::rank`]).
     pub(crate) providers: Vec<ProviderId>,
     /// The live hosts the pass over the queued jobs has said it skips for their taint
     /// ([`TaintSkips`]), so that each taint is logged once.
@@ -274,13 +273,15 @@ fn placed_in(
         cold,
         cold_on,
         curves,
-        max_lease_wall,
+        backfill,
         job_limits,
         jobs,
         job_sources,
         providers,
         dispatch,
     } = *agents;
+    // An orphan is ended once listed for longer than any job may run.
+    let job_limits = job_limits.with_orphan_after(backfill.max_job_wall);
     let (joins, mut bindings, store) = open_hosts(clock, (state_file, kept))?;
     let joins = joins.requiring_credential(require_host_credential);
     // The usage limits hold the largest host of every pool.
@@ -295,7 +296,7 @@ fn placed_in(
     // memory the pool's percent says (every pool's is the first's: `check_more`); the
     // registry books each host's whole booked memory.
     let (pool, memory) = split(pool);
-    let placer = placer(max_lease_wall, load, (memory, cold, curves), cold_on, clock);
+    let placer = placer(backfill, load, (memory, cold, curves), cold_on, clock);
     let (later, more_tokens): (Vec<_>, Vec<_>) = more
         .into_iter()
         .map(|more| (split(more.pool).0, more.tokens))
@@ -355,6 +356,7 @@ fn placed_in(
         rows_read: Mutex::default(),
         logs,
         job_limits,
+        silence_floor: Default::default(),
         cpu_slack: load.cpu_slack,
         duty_period_ms: AtomicU64::new(0),
         meter: OnceLock::new(),
@@ -433,6 +435,7 @@ impl Agents {
             rows_read: Mutex::default(),
             logs: None,
             job_limits: JobLimits::default(),
+            silence_floor: Default::default(),
             cpu_slack: CpuSlack::default(),
             duty_period_ms: AtomicU64::new(0),
             meter: OnceLock::new(),
@@ -858,8 +861,7 @@ impl Agents {
         self.errors.load(Ordering::SeqCst)
     }
 
-    /// Counts the job side's events with `meter` from now on. Set once: a second meter is
-    /// ignored.
+    /// Counts the job side's events with `meter` from now on. Set once: a second meter is ignored.
     pub(crate) fn set_meter(&self, meter: Meter) {
         let _ = self.meter.set(meter);
     }
