@@ -12,6 +12,7 @@ use js_jobs::{
     AttemptOutcome, AttemptRecord, AttemptUsage, Booked, EndReason, JobId, JobRecord, JobSpec,
     JobState, NewJob, ResultReason,
 };
+use js_state::Clock as _;
 use js_types::{MemorySeries, RetryPolicy};
 
 use super::super::curve_rig::{memory_run, teach_memory};
