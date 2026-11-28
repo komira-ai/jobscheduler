@@ -668,6 +668,8 @@ pub fn view(name: &str) -> HostView {
         load: None,
         load_seconds: Default::default(),
         actions_oom_events: None,
+        swap_bytes: None,
+        host_swap_used_bytes: None,
     }
 }
 
