@@ -134,6 +134,10 @@
 //! - `site-changed --event <name> --base <ref> [--group-base <commit>] --paths <file> --github-output <file>`
 //!   ([`site_changed`]): whether the site steps of the `lint` job run, from the event and the
 //!   files a pull request or a merge group changes against the entries of `site/ci-paths`.
+//! - `queue-run --repo <owner/name> --workflow <file> --job <name>... --key-input <path>...
+//!   --before <commit> --attempt <n> --github-output <file>` ([`queue_run`]): whether a push to
+//!   main takes the result of the merge queue's run that passed the same tree, instead of running
+//!   the jobs again.
 //! - `gen-job-surface --out <dir> [--descriptor <path>] [--check]` ([`job_surface`]): the job
 //!   commands of `js` and the methods of `js_client::jobs::JobClient`, rendered from the job
 //!   service's descriptor set into the two checked-in files, and the generated blocks of
@@ -195,6 +199,7 @@ pub mod mac_test_artifact;
 pub mod macpkg;
 pub mod merge_profiles;
 pub mod postgres_for_tests;
+pub mod queue_run;
 pub mod release;
 pub mod report;
 pub mod site_changed;
@@ -263,6 +268,9 @@ pub enum Error {
     /// The site decision could not be written.
     #[error(transparent)]
     SiteChanged(#[from] site_changed::Error),
+    /// The answer of `queue-run` could not be written.
+    #[error(transparent)]
+    QueueRun(#[from] queue_run::Error),
     /// The Postgres server for the tests could not be started.
     #[error(transparent)]
     PostgresForTests(#[from] postgres_for_tests::Error),
@@ -479,6 +487,9 @@ enum Verb {
     /// Whether the site steps of the `lint` job run: always off a pull request, and on one when a
     /// changed file matches `site/ci-paths` (writes `run=true` or `run=false`).
     SiteChanged(site_changed::Args),
+    /// Whether a push to main takes the result of the merge queue's run of the same tree
+    /// (writes `reused=true` and the run's id, or `reused=false`, with the reason).
+    QueueRun(queue_run::Args),
     /// Start a Postgres server for the tests that need one, from an installed Postgres's
     /// programs, and append its URL (`KBF_TEST_POSTGRES_URL`) to the workflow's environment file.
     PostgresForTests(postgres_for_tests::Args),
@@ -717,6 +728,7 @@ fn run(cli: Cli) -> Result<String, Error> {
             })?)
         }
         Verb::SiteChanged(args) => Ok(site_changed::run(&args)?),
+        Verb::QueueRun(args) => Ok(queue_run::run(&args)?),
         Verb::PostgresForTests(args) => Ok(postgres_for_tests::run(&args)?),
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),
         Verb::MergeProfiles(args) => Ok(merge_profiles::run(&args)?),

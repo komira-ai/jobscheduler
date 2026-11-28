@@ -5,6 +5,17 @@ every push to `main`; its header and the comment above each job say what the job
 a pull request or a merge group starts runs on GitHub's hosted Linux x86_64 runners. macOS and
 arm64 are the beta stage of the release, on the push to `main` (`docs/release.md`).
 
+A push to `main` does not test again a tree the merge queue already tested. Its first job,
+`queue-run` (`cargo xtask queue-run`), looks the pushed commit's tree up among the runs of
+`ci.yml` that passed from a merge group of `main`. When one has that tree and passed every job
+the push would run, in its latest attempt, the job answers `reused=true`: every other job is
+skipped, `all-passed` passes, and the lookup's log names the run and the tree. It answers
+`reused=false`, and every job runs as before, for a re-run of the push's run, for a push that
+changes a file the jobs' caches are keyed on (`Cargo.lock`, `rust-toolchain.toml`, `ci.yml`: only
+a push to `main` saves those caches), and whenever no such run is found or its record cannot be
+read: a direct push, another tree, a run or a job that did not pass, a job missing from it. The
+release's `unit-tests` takes the same answer for its shards (`docs/release.md`, step 3).
+
 ## The merge queue
 
 With the ruleset below on, `main` takes a pull request only through GitHub's merge queue. A
@@ -16,10 +27,12 @@ passed. A pull request is not brought up to date with `main` and checked again e
 
 The one required check is `all-passed`, the last job of `ci.yml`. It needs every other job of
 the workflow and fails when any of them failed, was cancelled or was skipped, so a job that did
-not run is a red check, never a skipped one that counts as passed. Every job runs for a merge
-group and reads the group's change from its `base_sha` (the site steps of `lint`, the coverage
-comparison with the base); `crates/xtask/tests/merge_queue` holds `ci.yml` and this section to
-that.
+not run is a red check, never a skipped one that counts as passed. The one skip it lets pass is a
+push's whose `queue-run` answered `reused=true`; `queue-run` runs on a push alone, so on a pull
+request and a merge group its answer is empty and no job is skipped. Every job but `queue-run`
+runs for a merge group and reads the group's change from its `base_sha` (the site steps of
+`lint`, the coverage comparison with the base); `crates/xtask/tests/merge_queue` holds `ci.yml`
+and this section to that.
 
 The ruleset of `main` (the body of `POST /repos/{owner}/{repo}/rulesets`):
 
@@ -81,9 +94,9 @@ and the repository's squash message settings are `squash_merge_commit_title: PR_
   push. `min_entries_to_merge: 1` means a pull request never waits for others to make a
   group, so the five minutes of `min_entries_to_merge_wait_minutes` never apply.
 - **The check timeout is 360 minutes, the most GitHub allows.** The longest chain of
-  `ci.yml`'s jobs is `coverage-shard` (60 minutes, in twelve shards at once), `coverage` (30)
-  and `all-passed` (5), 95
-  minutes of `timeout-minutes` (the test holds the chain under this timeout). A job's timeout counts from
+  `ci.yml`'s jobs is `queue-run` (10 minutes; every job needs it, and a merge group skips it),
+  `coverage-shard` (60 minutes, in twelve shards at once), `coverage` (30) and `all-passed` (5),
+  105 minutes of `timeout-minutes` (the test holds the chain under this timeout). A job's timeout counts from
   when a runner takes it, not the wait for one, and five groups run five copies of the
   workflow beside the pull requests' own runs, so the wait for runners can be long. A job that
   hangs still ends red at its own timeout, so the queue sees a failure, not a silence.

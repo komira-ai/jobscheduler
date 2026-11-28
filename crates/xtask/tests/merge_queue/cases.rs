@@ -2,8 +2,8 @@
 //! checked, or hold the queue, is refused with exactly its own lines.
 
 use crate::check::{
-    AGGREGATE, ALWAYS, CANCEL, COMPARE_BASE, COMPARE_STEP, FAIL_IF, GROUP, GROUP_BASE,
-    NOT_CANCELLED, problems, ruleset,
+    AGGREGATE, ALWAYS, CANCEL, COMPARE_BASE, COMPARE_STEP, GROUP, GROUP_BASE, NOT_REUSED,
+    QUEUE_RUN_IF, fail_if, problems, ruleset,
 };
 use crate::read;
 
@@ -128,20 +128,37 @@ fn a_concurrency_key_a_merge_group_shares_or_a_cancelled_group_is_refused() {
 }
 
 /// The `needs:` line of the aggregate.
-const NEEDS: &str = "    needs: [lint, test, state-postgres, live-podman, agent-privilege, crun-rootless, crun-root, agent-egress, deny, coverage-shard, coverage]\n";
+const NEEDS: &str = "    needs: [queue-run, lint, test, state-postgres, live-podman, agent-privilege, crun-rootless, crun-root, agent-egress, deny, coverage-shard, coverage]\n";
+
+/// The jobs of `ci.yml` other than `queue-run` and the aggregate, in order.
+const CHECKED: [&str; 11] = [
+    "lint",
+    "test",
+    "state-postgres",
+    "live-podman",
+    "agent-privilege",
+    "crun-rootless",
+    "crun-root",
+    "agent-egress",
+    "deny",
+    "coverage-shard",
+    "coverage",
+];
 
 #[test]
 fn an_aggregate_that_may_pass_without_every_job_is_refused() {
     let skipped = format!(
-        "{AGGREGATE}: its if is `{NOT_CANCELLED}`, not `{ALWAYS}`: skipped after a failed job, and a skipped required check counts as passed"
+        "{AGGREGATE}: its if is `${{{{ !cancelled() }}}}`, not `{ALWAYS}`: skipped after a failed job, and a skipped required check counts as passed"
     );
     let no_if = format!(
         "{AGGREGATE}: its if is `missing`, not `{ALWAYS}`: skipped after a failed job, and a skipped required check counts as passed"
     );
+    let fail_if = fail_if(&CHECKED);
     let step = format!(
-        "{AGGREGATE}: its steps are not the one step `if: {FAIL_IF}` `run: exit 1`, so it may pass when a job it needs did not"
+        "{AGGREGATE}: its steps are not the one step `if: {fail_if}` `run: exit 1`, so it may pass when a job it needs did not"
     );
-    let skip_clause = " || contains(needs.*.result, 'skipped')";
+    // A job's skip counts as a pass only when `queue-run` answered `reused=true`.
+    let reused_guard = "(needs.queue-run.outputs.reused != 'true' && (";
     let one_step = "        run: exit 1\n";
     refused(&[
         (
@@ -158,12 +175,28 @@ fn an_aggregate_that_may_pass_without_every_job_is_refused() {
         ),
         (
             File::Ci,
+            NEEDS,
+            &NEEDS.replace("queue-run, ", ""),
+            &[
+                "all-passed: does not need queue-run, so the queue would merge whatever queue-run did",
+            ],
+        ),
+        (
+            File::Ci,
             "    if: ${{ always() }}\n",
-            &format!("    if: {NOT_CANCELLED}\n"),
+            "    if: ${{ !cancelled() }}\n",
             &[&skipped],
         ),
         (File::Ci, "    if: ${{ always() }}\n", "", &[&no_if]),
-        (File::Ci, skip_clause, "", &[&step]),
+        // Every skip a pass, a skip a pass whatever `queue-run` answered, one job's skip a pass.
+        (
+            File::Ci,
+            reused_guard,
+            "(contains(needs.*.result, 'success') && (",
+            &[&step],
+        ),
+        (File::Ci, reused_guard, "(true && (", &[&step]),
+        (File::Ci, " || needs.deny.result == 'skipped'", "", &[&step]),
         (File::Ci, one_step, "        run: echo failed\n", &[&step]),
         (
             File::Ci,
@@ -179,16 +212,23 @@ fn an_aggregate_that_may_pass_without_every_job_is_refused() {
         ),
     ]);
     // Renamed, the context the ruleset requires is gone, and the job is an ordinary one whose
-    // condition keeps it off nothing.
+    // condition is not the one every job has.
     assert_eq!(
         edited(File::Ci, "  all-passed:\n", "  all-green:\n"),
         [
             "jobs: no job all-passed, the check main's ruleset requires".to_owned(),
             format!(
-                "all-green: its if is `{ALWAYS}`; only `{NOT_CANCELLED}` keeps no job off a merge group"
+                "all-green: its if is `{ALWAYS}`; only `{NOT_REUSED}` keeps no job off a merge group"
             ),
         ]
     );
+}
+
+/// The head of job `id` in `ci.yml`, up to and including its condition.
+fn head(id: &str, runs_on: &str, minutes: u32) -> String {
+    format!(
+        "  {id}:\n    runs-on: {runs_on}\n    timeout-minutes: {minutes}\n    needs: queue-run\n    if: {NOT_REUSED}\n"
+    )
 }
 
 #[test]
@@ -196,23 +236,76 @@ fn a_condition_that_keeps_a_job_or_a_deciding_step_off_a_merge_group_is_refused(
     let doctests = "- name: Doctests\n        if: ${{ !cancelled() && matrix.shard == 1 }}\n";
     let compare_if =
         "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}";
+    let deny = head("deny", "ubuntu-latest", 30);
+    let test = head("test", "ubuntu-latest", 45);
+    let only = |id: &str, cond: &str| {
+        format!("{id}: its if is `{cond}`; only `{NOT_REUSED}` keeps no job off a merge group")
+    };
+    let deny_if = |cond: &str| deny.replace(NOT_REUSED, cond);
+    let queue_run_if = format!("    if: {QUEUE_RUN_IF}\n");
+    let not_push = |cond: &str| {
+        format!(
+            "queue-run: its if is `{cond}`, not `{QUEUE_RUN_IF}`: only a push may take a merge group's result"
+        )
+    };
     refused(&[
         (
             File::Ci,
-            "  deny:\n    runs-on: ubuntu-latest\n",
-            "  deny:\n    if: ${{ github.event_name != 'merge_group' }}\n    runs-on: ubuntu-latest\n",
-            &[
-                "deny: its if is `${{ github.event_name != 'merge_group' }}`; only `${{ !cancelled() }}` keeps no job off a merge group",
-            ],
+            &deny,
+            &deny_if("${{ github.event_name != 'merge_group' }}"),
+            &[&only("deny", "${{ github.event_name != 'merge_group' }}")],
         ),
         (
             File::Ci,
-            "  test:\n    runs-on: ubuntu-latest\n",
-            "  test:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n",
-            &[
-                "test: its if is `github.event_name == 'pull_request'`; only `${{ !cancelled() }}` keeps no job off a merge group",
-            ],
+            &test,
+            &test.replace(NOT_REUSED, "github.event_name == 'pull_request'"),
+            &[&only("test", "github.event_name == 'pull_request'")],
         ),
+        // Without `!cancelled()` the skipped `queue-run` of a merge group skips the job; with
+        // `== 'false'` its empty answer there does; without the guard a reused push runs it.
+        (
+            File::Ci,
+            &deny,
+            &deny_if("${{ needs.queue-run.outputs.reused != 'true' }}"),
+            &[&only(
+                "deny",
+                "${{ needs.queue-run.outputs.reused != 'true' }}",
+            )],
+        ),
+        (
+            File::Ci,
+            &deny,
+            &deny_if("${{ !cancelled() && needs.queue-run.outputs.reused == 'false' }}"),
+            &[&only(
+                "deny",
+                "${{ !cancelled() && needs.queue-run.outputs.reused == 'false' }}",
+            )],
+        ),
+        (
+            File::Ci,
+            &deny,
+            &deny_if("${{ !cancelled() }}"),
+            &[&only("deny", "${{ !cancelled() }}")],
+        ),
+        (
+            File::Ci,
+            &deny,
+            &deny.replace(&format!("    if: {NOT_REUSED}\n"), ""),
+            &[&only("deny", "missing")],
+        ),
+        (
+            File::Ci,
+            &deny,
+            &deny.replace("    needs: queue-run\n", ""),
+            &["deny: does not need queue-run, so it cannot read its answer"],
+        ),
+        (
+            File::Ci,
+            &queue_run_if,
+            "    if: ${{ github.event_name != 'pull_request' }}\n",
+            &[&not_push("${{ github.event_name != 'pull_request' }}")],
+        ),
+        (File::Ci, &queue_run_if, "", &[&not_push("missing")]),
         (
             File::Ci,
             "  crun-root:\n    runs-on: ubuntu-24.04\n",
@@ -242,6 +335,50 @@ fn a_condition_that_keeps_a_job_or_a_deciding_step_off_a_merge_group_is_refused(
             &[
                 "test, step Doctests: its if `${{ github.event_name == 'push' }}` reads the event and does not run on a merge group",
             ],
+        ),
+    ]);
+}
+
+/// Asserts that a lookup that does not ask the merge group's run for every job a push runs (one
+/// left out, or the aggregate), or that does not key the reuse on every file the caches are keyed
+/// on, is refused; and that a workflow without `queue-run` is.
+#[test]
+fn a_lookup_that_skips_a_job_the_queue_did_not_pass_is_refused() {
+    let all: Vec<&str> = CHECKED.iter().copied().chain(["all-passed"]).collect();
+    let asked = |without: &str| {
+        let asked: Vec<&str> = all.iter().copied().filter(|j| *j != without).collect();
+        format!(
+            "queue-run: its lookup asks the merge group's run for {asked:?}, not {all:?}, every job a push runs"
+        )
+    };
+    let keys = |got: &[&str]| {
+        format!(
+            "queue-run: its lookup keys the reuse on {got:?}, not [\"Cargo.lock\", \"rust-toolchain.toml\", \".github/workflows/ci.yml\"], the files the caches are keyed on"
+        )
+    };
+    let no_lookup = format!(
+        "queue-run: its lookup asks the merge group's run for [], not {all:?}, every job a push runs"
+    );
+    refused(&[
+        (File::Ci, " --job deny", "", &[&asked("deny")]),
+        (File::Ci, " --job all-passed", "", &[&asked("all-passed")]),
+        (
+            File::Ci,
+            " --key-input Cargo.lock",
+            "",
+            &[&keys(&["rust-toolchain.toml", ".github/workflows/ci.yml"])],
+        ),
+        (
+            File::Ci,
+            " --key-input .github/workflows/ci.yml",
+            "",
+            &[&keys(&["Cargo.lock", "rust-toolchain.toml"])],
+        ),
+        (
+            File::Ci,
+            "      - id: lookup\n",
+            "      - id: look\n",
+            &[&no_lookup, &keys(&[])],
         ),
     ]);
 }
@@ -344,9 +481,9 @@ fn a_job_without_a_timeout_or_a_chain_as_long_as_the_queue_waits_is_refused() {
         (
             File::Ci,
             shard,
-            &shard.replace("60", "325"),
+            &shard.replace("60", "315"),
             &[
-                "the longest chain of jobs (coverage-shard, coverage, all-passed) may run 360 minutes, not under the queue's check timeout of 360 (docs/ci.md)",
+                "the longest chain of jobs (queue-run, coverage-shard, coverage, all-passed) may run 360 minutes, not under the queue's check timeout of 360 (docs/ci.md)",
             ],
         ),
         (
@@ -354,7 +491,7 @@ fn a_job_without_a_timeout_or_a_chain_as_long_as_the_queue_waits_is_refused() {
             queue,
             "\"check_response_timeout_minutes\": 90",
             &[
-                "the longest chain of jobs (coverage-shard, coverage, all-passed) may run 95 minutes, not under the queue's check timeout of 90 (docs/ci.md)",
+                "the longest chain of jobs (queue-run, coverage-shard, coverage, all-passed) may run 105 minutes, not under the queue's check timeout of 90 (docs/ci.md)",
             ],
         ),
         (
@@ -378,7 +515,7 @@ fn a_job_without_a_timeout_or_a_chain_as_long_as_the_queue_waits_is_refused() {
     ]);
     // A job one minute under the timeout passes: the bound is strict, not off by one.
     assert_eq!(
-        edited(File::Ci, shard, &shard.replace("60", "324")),
+        edited(File::Ci, shard, &shard.replace("60", "314")),
         Vec::<String>::new()
     );
 }
@@ -396,6 +533,7 @@ fn the_readers_see_each_spelling_they_are_given() {
             "on: missing",
             "concurrency: missing",
             "jobs: no job all-passed, the check main's ruleset requires",
+            "jobs: no job queue-run, so a push runs every job its merge group passed",
             "lint: no step `site`",
             "coverage: no step `Compare with the base branch`",
         ]

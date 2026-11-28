@@ -13,7 +13,8 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    starts on the same push. It acts only on a push to `main`, and works on the commit pushed: the
    run's own `github.sha`.
 2. Nothing in the release waits for `ci` or reports its result: a failing job of `ci` is that run's own
-   red check. `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (step 6a). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
+   red check. The one thing it reads of `ci` is the record of a run that has ended: `queue-run`
+   looks up the merge group's run of the pushed tree for `unit-tests` (step 3). `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (step 6a). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
 3. `plan` (`cargo xtask release plan`) decides at once whether to release and as which version
    (below). When there is nothing to release, the run builds, publishes and deploys nothing
    (`unit-tests`, which starts beside `plan`, still runs).
@@ -25,6 +26,16 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    building from nothing: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
    profile in five shards, where this run builds the `test` profile, whose opt-level overrides
    for the simulator and the server crates `ci` does not pay for).
+   It starts once `queue-run` (`cargo xtask queue-run`, a minute or two) has answered whether the
+   merge queue already tested this tree: when a run of `ci.yml` from a merge group of `main` has
+   the pushed commit's tree, completed with success and passed its jobs `test` and
+   `coverage-shard` (which between them run every test the shards run, `slow-families`
+   included), on the run's first attempt and with `release.yml` (which pins nextest, the shards'
+   one cache) unchanged by the push, each shard says which run it reused and skips its two test
+   steps. The job still passes, so nothing after it changes: GitHub's implied `success()` is
+   false below a skipped job, so `unit-tests` is never skipped for a reuse. Anything else (no
+   such run, a record that cannot be read, a re-run) runs every test as before, and a
+   `queue-run` that fails holds the release back as a failed shard does.
 4. The `artifacts` job calls `.github/workflows/artifacts.yml` with that version; its jobs run in
    the same run, at the same commit. Its `build` stamps the version into the CI checkout, builds the binaries for
    `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` (`js-lease-server`, `js`, `js-agent`, `js-bundle`, `js-mdm`, for each of the two Linux architectures) and `aarch64-apple-darwin` (`js`, `js-agent`, `js-bundle`, `js-mac-session`, `js-mac-provision`), each Linux target on a GitHub-hosted runner of its own architecture, checks that
