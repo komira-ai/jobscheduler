@@ -354,7 +354,7 @@ fn the_removed_wait_bound_flag_is_refused_whatever_else_is_given() {
     let scratch = Scratch::new("curve_flags_wait_gone_bare");
     let mut bare = crate::support::without_agent_pool(&scratch);
     bare.extend(["--curve-max-wait-seconds", "30"].map(OsString::from));
-    assert_eq!(parsed(bare).unwrap_err(), expected);
+    assert_eq!(parsed(bare).err().unwrap(), expected);
     let missing = scratch.path("absent.toml");
     let beside: Vec<OsString> = vec![
         "js-lease-server".into(),
@@ -363,7 +363,7 @@ fn the_removed_wait_bound_flag_is_refused_whatever_else_is_given() {
         "--curve-max-wait-seconds".into(),
         "30".into(),
     ];
-    assert_eq!(parsed(beside).unwrap_err(), expected);
+    assert_eq!(parsed(beside).err().unwrap(), expected);
 }
 
 /// Asserts that `--curve-hosts` without `--agent-pool-config` is refused naming it, as

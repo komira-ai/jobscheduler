@@ -731,7 +731,9 @@ fn a_running_jobs_charge_is_held_to_its_hosts_cores() {
     let mut engine = with_small(0, &tables);
     let early = queued_of(&tables, "model", "early");
     live(&mut engine, "s", ("s-early", 1_000), (Some(&early), None));
-    let table = engine.table_of(&host("s"), at(NOW_MS));
+    // A walk learns the hosts' bounds, which a curve is held to, and builds the tables.
+    walk(&mut engine, &[], (&["a", "s"], NOW_MS));
+    let table = engine.book.tables[&host("s")].clone();
     assert_eq!((table.charges[9], table.charges[10]), (250, 16_000));
     assert_eq!(table.peak(), 16_000);
 }
