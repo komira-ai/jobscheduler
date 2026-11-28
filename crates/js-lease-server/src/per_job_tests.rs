@@ -11,15 +11,15 @@ use js_agent_wire::{
     Outcome,
 };
 use js_jobs::{
-    Booked, CpuPeak, CpuThrottle, JobEnd, JobSpec, JobState, JobStoreError, Needs, Output,
-    ResourceUsage, ResultReason, StartFailure,
+    Booked, CpuPeak, CpuThrottle, JobEnd, JobRecord, JobSpec, JobState, JobStoreError, Needs,
+    Output, ResourceUsage, ResultReason, StartFailure,
 };
 use js_state::StoreError;
 use js_types::{CpuSeries, HostId, MemorySeries, Resources};
 
 use js_state::Store;
 
-use super::{BeatContext, Command, end_of, serve};
+use super::{BeatContext, Command, NO_EXIT_CODE, RowState, end_of, serve};
 use crate::agent_api::job_rig::{BOOKED, placed, result, spec, starts, stops, tables};
 use crate::metrics::{MetricsSink, NoMetrics};
 
@@ -58,10 +58,9 @@ fn a_retired_id_that_is_no_job_id_is_acknowledged() {
             xcodes: &[],
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
-        &[],
-        std::slice::from_ref(&long),
+        (&[], std::slice::from_ref(&long)),
         8,
-        None,
+        RowState::default(),
     )
     .unwrap();
     assert_eq!(reply.retired_acks, [long]);
@@ -97,10 +96,9 @@ fn a_listed_state_that_names_no_step_moves_nothing() {
             xcodes: &[],
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
-        &listing,
-        &[],
+        (&listing, &[]),
         8,
-        None,
+        RowState::default(),
     )
     .unwrap();
     assert_eq!(store.commit_stats().txns, before);
@@ -144,10 +142,9 @@ fn a_failed_end_commit_is_an_error() {
             xcodes: &[],
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
-        &listing,
-        &[],
+        (&listing, &[]),
         8,
-        None,
+        RowState::default(),
     );
     assert_eq!(
         answer.map(drop),
@@ -192,10 +189,9 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             xcodes: &[],
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
-        &[],
-        &[],
+        (&[], &[]),
         1,
-        None,
+        RowState::default(),
     )
     .unwrap();
     let ids = |commands: Vec<Command>| {
@@ -222,10 +218,9 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             xcodes: &[],
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
-        &[],
-        &[],
+        (&[], &[]),
         8,
-        None,
+        RowState::default(),
     )
     .unwrap();
     let both = vec!["job-b".to_owned(), "job-c".to_owned()];
@@ -270,7 +265,8 @@ fn a_whole_host_job_is_started_only_once_ready_and_never_stopped_while_preparing
         xcodes: &[],
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
-    let beat = |listed: &[HeldJob]| serve(&jobs, &context, listed, &[], 8, None).unwrap();
+    let beat =
+        |listed: &[HeldJob]| serve(&jobs, &context, (listed, &[]), 8, RowState::default()).unwrap();
 
     let reply = beat(&[]);
     assert_eq!((reply.commands.len(), reply.exclusive), (0, Some(leased)));
@@ -412,6 +408,49 @@ fn an_input_failure_on_a_job_that_ran_ends_it_as_an_input_failure_whatever_the_o
     }
 }
 
+/// A `killed` result the agent made for its host's sake (detail `silence-stop` or
+/// `host-stop`, alone or before a `:`) ends the job as lost, the end that retries on another
+/// host, whatever exit status it names; a cancel the client asked for still ends it
+/// cancelled; a `killed` result with no detail or any other one, and a `failed` result with
+/// `silence-stop`, still end as a failure with [`NO_EXIT_CODE`]. It catches a silence stop
+/// or a drain's stop ended as the job's own failure (which never retries), a cancel read as
+/// a lost host, and a stop the server asked for read as the host's.
+#[test]
+fn a_kill_the_agent_made_for_its_host_ends_the_job_lost() {
+    let (_store, jobs) = tables();
+    let (job, _) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+    let mut cancelled = job.clone();
+    cancelled.cancel_requested = true;
+    let end = |record: &JobRecord, outcome, detail: Option<&str>| {
+        let mut reported = ended(outcome, None);
+        reported.detail = detail.map(str::to_owned);
+        end_of(record, &reported)
+    };
+    for detail in ["silence-stop", "host-stop", "silence-stop: 300000 ms"] {
+        assert_eq!(
+            end(&job, Outcome::Killed, Some(detail)),
+            Some(JobEnd::Lost),
+            "{detail}"
+        );
+        assert_eq!(
+            end(&cancelled, Outcome::Killed, Some(detail)),
+            Some(JobEnd::Cancelled {
+                exit_code: None,
+                output: done(),
+            }),
+            "{detail}"
+        );
+    }
+    let failed = Some(JobEnd::Exited {
+        exit_code: NO_EXIT_CODE,
+        output: done(),
+    });
+    for detail in [None, Some(""), Some("stopped"), Some("silence-stopped")] {
+        assert_eq!(end(&job, Outcome::Killed, detail), failed, "{detail:?}");
+    }
+    assert_eq!(end(&job, Outcome::Failed, Some("silence-stop")), failed);
+}
+
 /// A result that never ran the job ignores an input failure it names: a start the agent
 /// refused ends by its refusal (the code kept, none when it gave none), and an outcome this
 /// version does not know ends nothing. It catches a job that never ran blamed on an input
@@ -477,7 +516,7 @@ fn listed_end(
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let listing = [listed("job-a", HeldState::ExitedUnacked, Some(result))];
-    let reply = serve(jobs, &context, &listing, &[], 8, None).unwrap();
+    let reply = serve(jobs, &context, (&listing, &[]), 8, RowState::default()).unwrap();
     reply.job_acks.first().map(|ack| ack.ack)
 }
 

@@ -9,6 +9,12 @@
 //! A test may have the providers keep the sources they took, as a real one does in memory
 //! ([`FakeProviders::keep_sources`]), and then restart them ([`FakeProviders::restart`]):
 //! a `Mount` of a source taken by no `Prepare` since is then answered as tierstore answers it.
+//! A `Release` that succeeds gives its source up, so [`FakeProviders::alive`] counts the
+//! sources the agent has not released, as tierstore counts the placements alive.
+//!
+//! The fake does not tell the attempts of a run apart: a call is scripted, and logged, by its
+//! kind, run and index, as a provider that does not read attempts sees it. The attempt of
+//! every call sent is kept beside the log ([`FakeProviders::attempts`]).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -26,7 +32,8 @@ use super::per_job::{job_start, listing, start};
 use super::{Harness, config_in, hook};
 use crate::support::Scratch;
 
-/// What tells one call apart for one provider: the provider, then the call's key.
+/// What tells one call apart for one provider: the provider, then the call's key without its
+/// attempt.
 type Key = (String, u8, String, u32);
 
 /// What a call is answered.
@@ -46,8 +53,11 @@ struct State {
     /// Where the agent's provider records are: a `Prepare` notes whether its run's is there.
     records: Option<PathBuf>,
     /// The sources the providers hold, by provider, run and index, when the test has them kept
-    /// ([`FakeProviders::keep_sources`]): a `Prepare` that succeeds adds its source.
+    /// ([`FakeProviders::keep_sources`]): a `Prepare` that succeeds adds its source, a `Release`
+    /// that succeeds removes it.
     held: Option<BTreeSet<(String, String, u32)>>,
+    /// Each call sent, as its log line, with its attempt (a sweep: each kept run's).
+    attempts: Vec<(String, Vec<u64>)>,
 }
 
 /// The providers of a test: the names the agent was given, and what each call is answered.
@@ -61,6 +71,7 @@ pub struct FakeProviders {
 pub fn prepare(run_id: &str, index: u32, reference: &str, mode: MountMode) -> ProviderCall {
     ProviderCall::Prepare {
         run_id: run_id.to_owned(),
+        attempt: 0,
         index,
         reference: reference.to_owned(),
         mode,
@@ -71,6 +82,7 @@ pub fn prepare(run_id: &str, index: u32, reference: &str, mode: MountMode) -> Pr
 pub fn mount(run_id: &str, index: u32) -> ProviderCall {
     ProviderCall::Mount {
         run_id: run_id.to_owned(),
+        attempt: 0,
         index,
     }
 }
@@ -79,6 +91,7 @@ pub fn mount(run_id: &str, index: u32) -> ProviderCall {
 pub fn release(run_id: &str, index: u32) -> ProviderCall {
     ProviderCall::Release {
         run_id: run_id.to_owned(),
+        attempt: 0,
         index,
     }
 }
@@ -88,10 +101,21 @@ pub fn sweep() -> ProviderCall {
     ProviderCall::Sweep { keep: Vec::new() }
 }
 
-/// The key of `call` for `provider`: the call's own, so a sweep is one key whatever it keeps.
+/// The key of `call` for `provider`: the call's own without the attempt, so a sweep is one
+/// key whatever it keeps.
 fn key_of(provider: &str, call: &ProviderCall) -> Key {
-    let (kind, run, index) = call.key();
+    let (kind, run, _, index) = call.key();
     (provider.to_owned(), kind, run.to_owned(), index)
+}
+
+/// The attempts `call` names: its own, or each kept run's of a sweep.
+fn attempts_of(call: &ProviderCall) -> Vec<u64> {
+    match call {
+        ProviderCall::Prepare { attempt, .. }
+        | ProviderCall::Mount { attempt, .. }
+        | ProviderCall::Release { attempt, .. } => vec![*attempt],
+        ProviderCall::Sweep { keep } => keep.iter().map(|(_, attempt)| *attempt).collect(),
+    }
 }
 
 /// What a call is answered when nothing is scripted: it succeeds, but for `Mount`, which has
@@ -111,6 +135,7 @@ impl FakeProviders {
             scripts: BTreeMap::new(),
             records: None,
             held: None,
+            attempts: Vec::new(),
         };
         Self {
             state: Rc::new(RefCell::new(state)),
@@ -129,6 +154,12 @@ impl FakeProviders {
     /// [`not_prepared`], whatever is scripted for it, which stays for a later ask.
     pub fn keep_sources(&self) {
         self.state.borrow_mut().held = Some(BTreeSet::new());
+    }
+
+    /// How many sources the providers hold (with [`FakeProviders::keep_sources`]): taken by a
+    /// `Prepare` and not given up by a `Release` since.
+    pub fn alive(&self) -> usize {
+        self.state.borrow().held.as_ref().map_or(0, BTreeSet::len)
     }
 
     /// The providers restart, as a release of the provider restarts it: every source they
@@ -172,6 +203,17 @@ impl FakeProviders {
             .collect()
     }
 
+    /// Each call sent whose log line begins `provider <kind> `, in order, with the attempts it
+    /// named: its own, or a sweep's of each kept run.
+    pub fn attempts(&self, kind: &str) -> Vec<(String, Vec<u64>)> {
+        let prefix = format!("provider {kind} ");
+        let state = self.state.borrow();
+        let sent = state.attempts.iter();
+        sent.filter(|(line, _)| line.starts_with(&prefix))
+            .cloned()
+            .collect()
+    }
+
     /// What the log says of a call that was sent.
     fn line(&self, provider: &str, call: &ProviderCall) -> String {
         match call {
@@ -180,6 +222,7 @@ impl FakeProviders {
                 index,
                 reference,
                 mode,
+                ..
             } => {
                 let note = match &self.state.borrow().records {
                     Some(dir) => match dir.join(format!("{run_id}.json")).is_file() {
@@ -190,13 +233,16 @@ impl FakeProviders {
                 };
                 format!("provider prepare {provider} {run_id}#{index} {reference} {mode:?}{note}")
             }
-            ProviderCall::Mount { run_id, index } => {
+            ProviderCall::Mount { run_id, index, .. } => {
                 format!("provider mount {provider} {run_id}#{index}")
             }
-            ProviderCall::Release { run_id, index } => {
+            ProviderCall::Release { run_id, index, .. } => {
                 format!("provider release {provider} {run_id}#{index}")
             }
-            ProviderCall::Sweep { keep } => format!("provider sweep {provider} keep={keep:?}"),
+            ProviderCall::Sweep { keep } => {
+                let runs: Vec<&str> = keep.iter().map(|(run_id, _)| run_id.as_str()).collect();
+                format!("provider sweep {provider} keep={runs:?}")
+            }
         }
     }
 }
@@ -222,7 +268,9 @@ impl Providers for FakeProviders {
             .is_some_and(|script| script.out);
         if sent {
             let line = self.line(provider, call);
-            self.log.borrow_mut().push(line);
+            self.log.borrow_mut().push(line.clone());
+            let attempts = attempts_of(call);
+            self.state.borrow_mut().attempts.push((line, attempts));
         }
         let mut state = self.state.borrow_mut();
         let (_, _, run, index) = key_of(provider, call);
@@ -242,10 +290,17 @@ impl Providers for FakeProviders {
                 .unwrap_or_else(|| default_answer(call)),
         };
         script.out = answer == ProviderAnswer::Pending;
-        let prepared = matches!(call, ProviderCall::Prepare { .. })
-            && matches!(answer, ProviderAnswer::Done(_));
-        if let Some(held) = state.held.as_mut().filter(|_| prepared) {
-            held.insert(source);
+        let done = matches!(answer, ProviderAnswer::Done(_));
+        if let Some(held) = state.held.as_mut().filter(|_| done) {
+            match call {
+                ProviderCall::Prepare { .. } => {
+                    held.insert(source);
+                }
+                ProviderCall::Release { .. } => {
+                    held.remove(&source);
+                }
+                ProviderCall::Mount { .. } | ProviderCall::Sweep { .. } => {}
+            }
         }
         answer
     }

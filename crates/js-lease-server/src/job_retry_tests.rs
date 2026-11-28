@@ -350,13 +350,18 @@ fn next_ends_an_end_that_never_retries() {
 }
 
 /// Asserts that refusals of the host's cause retry, with a code this server does not know, with
-/// none and with hosts named after the code, and an input that could not be read does too.
-/// Catches a code read whole so a requeue-bound refusal never retries.
+/// none, with hosts named after the code and with a provider's reason after `provider-failed`,
+/// and an input that could not be read does too. Catches a code read whole so a requeue-bound
+/// refusal, or a provider's state with its reason, never retries.
 #[test]
 fn next_retries_a_refusal_of_the_hosts_cause() {
     let (_store, jobs) = tables();
     let job = on_h1(&jobs, "job-host", Some(policy(5)));
     let ends = [
+        refused(
+            StartFailure::AgentRefused,
+            "provider-failed: tree list not supported: missing_sidecar",
+        ),
         refused(StartFailure::AgentRefused, "image-pull-failed"),
         refused(StartFailure::AgentRefused, "host-held: h1, h2"),
         refused(StartFailure::AgentRefused, ""),

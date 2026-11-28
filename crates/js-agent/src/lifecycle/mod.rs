@@ -36,7 +36,9 @@
 //!   `JobStop` for a held job ends it as a `Stop` does (`killed`, once however often it
 //!   comes); for a job the agent does not hold it retires the id and lists it in
 //!   `retired_jobs` (the newest [`RETIRED_LISTED`]) in every heartbeat until a reply's
-//!   `retired_acks` names it, the answer that the job is stopped and gone. A container a
+//!   `retired_acks` names it, the answer that the job is stopped and gone. A stop's optional
+//!   `reason` is reported once ([`Event::StopReasoned`]) and a reply's `unknown_jobs` when it
+//!   changes ([`Event::UnknownToServer`]); neither changes what is stopped. A container a
 //!   job start made is labelled ([`label::KEYING`]), so a restart that adopts it
 //!   lists it as a job again.
 //! - **A job start whose fence is retired runs never.** The fence is the job id with the
@@ -99,7 +101,8 @@
 //!   for each provider's `Mount` answer, the directory being held to the agent's mount
 //!   roots as a host path is, for at most
 //!   `--mount-provider-wait` from its admission (`input-unavailable`; a provider that refuses
-//!   the ref fails it `provider-refused`). Each source is then a host path, and the start goes
+//!   the request as wrong in itself fails it `provider-refused`, one that cannot serve it in
+//!   its present state `provider-failed`). Each source is then a host path, and the start goes
 //!   on as above. When the run's file system is taken apart, on every end path, each source is
 //!   released; a release that fails is asked again for a minute, after a wait that grows with
 //!   each failure (`machine::pace`, one `provider-backoff` line at each), and then left to the
@@ -362,7 +365,7 @@ pub use run_files::{DEFAULT_ROOT as DEFAULT_RUN_FILES_ROOT, FilesRoot};
 pub use runtime::{
     Body, Created, Exit, Found, FsPrepared, HostSource, JobFs, NativeRefusal, OutputsReport,
     Prepared, Removal, ResolvedMount, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket,
-    Whereabouts, check_run_env, label,
+    UnreadLease, Whereabouts, check_run_env, label,
 };
 pub use scratch::{DirLayout, ScratchRoot};
 pub use settle::{DEFAULT_SETTLE, MAX_SETTLE_MS, settle};

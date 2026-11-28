@@ -1,6 +1,7 @@
-//! The reason a provider gave for refusing a source, as the detail of the start's
-//! `failed_to_start` result carries it: `provider-refused: <reason>`, so a client that knows
-//! the provider can act on what it said (`refusal::PROVIDER_REFUSED`).
+//! The reason a provider gave for refusing a source or for not serving it, as the detail of
+//! the start's `failed_to_start` result carries it: `provider-refused: <reason>` or
+//! `provider-failed: <reason>`, so a client that knows the provider can act on what it said
+//! (`refusal::PROVIDER_REFUSED`, `refusal::PROVIDER_FAILED`).
 //!
 //! The code comes first and is followed by `: `, which is how every reader of a detail
 //! already finds the code (the lease server's retry reads the part before the first `:`, and
