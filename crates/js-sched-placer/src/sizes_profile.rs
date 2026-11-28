@@ -41,8 +41,10 @@ use super::{CPU_STEP, JobSizes, class_name, host_share, micros, millis};
 use crate::telemetry::CurveChecks;
 
 /// The most classes whose profiles are kept: a class that starts beyond it evicts the class
-/// whose last run ended earliest.
-pub const MAX_PROFILES: usize = 2048;
+/// whose last run ended earliest. The farm ran about 2,000 classes an hour, most of them once,
+/// so at 2048 a class that runs less often than hourly lost its profile before its next run;
+/// 16,384 keeps the classes of several hours' builds.
+pub const MAX_PROFILES: usize = 16_384;
 
 /// Whether the history learns profiles, and whether it books from them: the server's
 /// `--placement-curves`. Placement is the same with [`Curves::Off`] and [`Curves::Shadow`];
