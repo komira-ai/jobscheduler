@@ -73,6 +73,17 @@
 //! and a page cut at the bound carries a next page token although it may hold few jobs or
 //! none. When only one state is asked for, the table's scan filters by it.
 //!
+//! A listing whose states are all states of a job that has not ended (queued, placed,
+//! starting, running) reads the jobs that have not ended in place of the table
+//! ([`js_jobs::JobStore::list_live_jobs`]): its windows are of the active-job index and of the
+//! job rows this build cannot read, and it reads only the rows those entries point at, so its
+//! cost grows with the jobs that have not ended, not with the ended jobs the table keeps until
+//! they are swept. Its filters, order, page sizes, bound and tokens are the table's, so a page
+//! it fills, or the last, holds the jobs the scan's would, and a token of either read resumes
+//! the other. A job that ends between two pages leaves the index and is on no later page. A
+//! listing that names no state, an ended state, or a state this server does not know reads
+//! the table.
+//!
 //! The page token is a key of the job table (`job/<id>`): the page's last job when the page
 //! filled inside a read, else the last row the call read. For a caller of the role `client`
 //! the token is always the page's last job, which is its own: the last row read may be
@@ -259,17 +270,19 @@ impl Reads<'_> {
         read.await.map_err(|error| read_failed(&error))
     }
 
-    /// One window of the table: at most `window` rows after `resume`, keeping the jobs in
-    /// `state` when one is given.
+    /// One window of `source`: at most `window` rows after `resume`.
     async fn window(
         &self,
-        state: Option<JobState>,
+        source: Source,
         resume: Option<ResumeToken>,
         window: NonZeroUsize,
     ) -> Result<JobPage, Status> {
         let page = self
             .0
-            .on_tables(move |jobs| jobs.list_jobs(state, resume.as_ref(), window))
+            .on_tables(move |jobs| match source {
+                Source::Table(state) => jobs.list_jobs(state, resume.as_ref(), window),
+                Source::Live => jobs.list_live_jobs(resume.as_ref(), window),
+            })
             .await;
         page.map_err(|error| read_failed(&error))
     }
@@ -400,6 +413,25 @@ impl Filter {
             .all(|kept| kept)
     }
 
+    /// What a listing reads: the jobs that have not ended when every state asked for is one
+    /// of a job that has not ended (queued, placed, starting or running), else the table,
+    /// filtered by [`Filter::scan_state`].
+    fn source(&self) -> Source {
+        let live = |state: &i32| {
+            matches!(
+                v1::JobState::try_from(*state),
+                Ok(v1::JobState::Queued
+                    | v1::JobState::Placed
+                    | v1::JobState::Starting
+                    | v1::JobState::Running)
+            )
+        };
+        match !self.states.is_empty() && self.states.iter().all(live) {
+            true => Source::Live,
+            false => Source::Table(self.scan_state()),
+        }
+    }
+
     /// The one state the table's scan can filter by: the states ask for exactly one, and it
     /// is one state of the table (failed to start is one per start failure there).
     fn scan_state(&self) -> Option<JobState> {
@@ -418,6 +450,18 @@ impl Filter {
             Ok(v1::JobState::FailedToStart | v1::JobState::Unspecified) | Err(_) => None,
         }
     }
+}
+
+/// What a listing reads, a window at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The job table, keeping the jobs in the state when one is given
+    /// ([`js_jobs::JobStore::list_jobs`]).
+    Table(Option<JobState>),
+    /// The jobs that have not ended, through the active-job index
+    /// ([`js_jobs::JobStore::list_live_jobs`]): what a listing of live states alone reads, at a
+    /// cost that grows with the live jobs, not with the ended ones the table keeps.
+    Live,
 }
 
 /// The page size a request for `asked` jobs gets.
@@ -475,9 +519,9 @@ pub(super) async fn list_jobs(
     }))
 }
 
-/// Up to `size` jobs that `filter` keeps, from `resume` on, reading windows of the table
-/// until the page is full, the table ends, or the context's bound of rows is read; with the
-/// token of the next page, or none when the table has ended.
+/// Up to `size` jobs that `filter` keeps, from `resume` on, reading windows of the filter's
+/// [`Source`] until the page is full, the source ends, or the context's bound of rows is read;
+/// with the token of the next page, or none when the source has ended.
 async fn list(
     ctx: &Ctx,
     reads: Reads<'_>,
@@ -485,7 +529,7 @@ async fn list(
     mut resume: Option<ResumeToken>,
     size: usize,
 ) -> Result<(Vec<JobRecord>, Option<ResumeToken>), Status> {
-    let scan_state = filter.scan_state();
+    let source = filter.source();
     let bound = ctx.scan_bound.get();
     let mut read = 0;
     let mut jobs = Vec::new();
@@ -494,7 +538,7 @@ async fn list(
             Some(rest) => ctx.scan_window.min(rest),
             None => ctx.scan_window,
         };
-        let page = reads.window(scan_state, resume.clone(), window).await?;
+        let page = reads.window(source, resume.clone(), window).await?;
         for job in page.jobs.into_iter().filter(|job| filter.keeps(job)) {
             if jobs.len() == size {
                 let next = token_after(jobs.last());
