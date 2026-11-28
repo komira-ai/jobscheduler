@@ -119,7 +119,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
    owner (question 7).
 8. The pack limit reads the largest booked slot: yes.
 9. Gate `on` on a replay that shows no loss against the flat step: yes.
-10. Leave `MAX_PROFILES` at 2048 for now: yes.
+10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour (question 10).
 
 ## 2. What the live mode books
 
@@ -133,7 +133,8 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
     the whole run it gives a decayed mean (`level`, `:259`). CPU slots are means of their seconds (`:65-70`).
   - A class is shaped when its curve's error over its last 16 scored runs is at most 80% of the flat level's
     (`profile.rs:25-27`, `shaped`, `:337`). No run is scored before 8 kept runs (`:21`).
-  - At most 2048 classes are kept (`MAX_PROFILES`, `crates/js-sched-placer/src/sizes_profile.rs:30`). They are
+  - At most 2048 classes are kept (`MAX_PROFILES`, `crates/js-sched-placer/src/sizes_profile.rs:30`; 16,384 since,
+    question 10). They are
     rebuilt from the job records at a start, and records are kept 7 days by default
     (`crates/js-lease-server/src/config/retention.rs:11`).
   - Shadow books nothing. The test `the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow`
@@ -179,7 +180,7 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   - a class that fails any of the four checks, including one with fewer than 16 scored runs, so while a class is
     gated it books flat;
   - a class with fewer than 8 kept profile runs;
-  - a class evicted past 2048;
+  - a class evicted past `MAX_PROFILES` (2048 at that commit, 16,384 since);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
   - every class while the mode is `off` or `shadow`.
@@ -475,6 +476,13 @@ The live mode books today's memory figure, so its fallback is today's:
 - **Canary:** `server.curve_hosts` (flag `--curve-hosts`, host ids separated by commas), a list of host ids.
   - Given: curves are booked only for jobs placed on the hosts it names. On every other host, every job is
     booked flat.
+  - A job whose curve fits a named host is offered the named hosts its curve fits before any
+    other, and the other hosts only when none of those takes it (the scheduler refuses it there
+    for its memory, say). Without that the canary keeps few of the jobs it is named for: on
+    another host such a job books its flat number, which is emptier to the pack limit than its
+    curve's burst, so those hosts took it first. MEASURED on the farm's first canary hour, with
+    one host named: classes passing the four checks were 2.1% of that host's placements
+    against 6.7% to 9.6% of each other Linux host's.
   - Absent: curves are booked on every host. An empty list is refused at start, as are an empty name, a name twice
     and a name that is not a host id, each refusal naming the key or the flag and quoting the name. The flag and
     the key are read by the same code (`crates/js-lease-server/src/config/placement_curves.rs`), so a server
@@ -578,6 +586,7 @@ against them, not built in this one.
   replaces the flat CPU checks.
 - **`MAX_PROFILES`.** It is 2048, against 5,335 classes seen in 4 h. Only 330 of them had 16 lines, and eviction
   takes the earliest last run, so the classes that can pass check 1 are the ones kept (INFERRED). Question 10.
+  The canary measured otherwise, and the cap is now 16,384 (question 10).
 
 ## 8. Open questions for the owner
 1. **A margin per job on the flat number?**
@@ -624,6 +633,11 @@ against them, not built in this one.
     **Recommend: not now.** Eviction removes the classes that run least, which cannot pass check 1 anyway. If the
     longer window shows evicted classes with 16 runs, raise it then, after measuring the server's memory per
     profile.
+    **Since raised to 16,384** (MEASURED, the farm's first canary): the farm ran 2,047 classes in its busiest
+    hour and 5,233 in eight, so at 2048 a class that ran less often than hourly lost its profile before its next
+    run, and compile classes of 64 runs were evicted while serving. The server
+    held 110 MiB in all with 2048 classes. A class's two profiles hold at most 64 kept runs each, about 330 bytes
+    a run, so 16,384 classes are 690 MB at the most (INFERRED; most classes keep one to three runs).
 
 ## 9. Considered and not chosen
 - **Keep today's peak booking and use the curve only to hold jobs back** (this document's first version, and

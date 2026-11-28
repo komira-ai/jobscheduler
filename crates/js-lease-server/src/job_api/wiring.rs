@@ -105,7 +105,7 @@ pub(crate) fn from_server(
         .clone()
         .map(|store| Arc::new(StoreHistory(store)) as Arc<dyn History>);
     let fleet = fleet::Ctx::served(hosts, pools, history).with_job_history(job_history);
-    let api = JobApi::new(jobs, agents.clock.clone());
+    let api = JobApi::new(jobs, agents.clock.clone()).with_meter(agents.meter().clone());
     Some(
         api.with_read(read)
             .with_submit(submit)

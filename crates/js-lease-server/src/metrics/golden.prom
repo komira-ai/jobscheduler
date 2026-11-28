@@ -1,14 +1,9 @@
-# HELP js_jobs Jobs in the job tables, by state.
+# HELP js_jobs Jobs in the job tables that have not ended, by state: queued, placed, starting or running.
 # TYPE js_jobs gauge
 js_jobs{state="queued"} 2
 js_jobs{state="placed"} 2
 js_jobs{state="starting"} 1
 js_jobs{state="running"} 1
-js_jobs{state="succeeded"} 1
-js_jobs{state="failed"} 1
-js_jobs{state="cancelled"} 1
-js_jobs{state="lost"} 1
-js_jobs{state="failed-to-start"} 1
 # HELP js_queue_oldest_age_seconds How long the oldest queued job has waited since its submit; 0 with none queued.
 # TYPE js_queue_oldest_age_seconds gauge
 js_queue_oldest_age_seconds 90.064
@@ -198,6 +193,76 @@ js_acquires_total{pool="gpu"} 3
 # HELP js_acquire_failovers_total Launches refused for capacity or quota, after which the scaler tries another offer, by pool.
 # TYPE js_acquire_failovers_total counter
 js_acquire_failovers_total{pool="gpu"} 1
+# HELP js_requests_total Requests the server answered, by route (one whose client went away before its answer is not counted): an HTTP route's path template or a job service call's name (over gRPC and the HTTP/JSON gateway alike). A request no route matched is not counted.
+# TYPE js_requests_total counter
+js_requests_total{route="/v1/agent/heartbeat"} 2
+js_requests_total{route="GetJob"} 1
+# HELP js_request_duration_seconds How long each request took to answer, by route; a held heartbeat or dispatch poll includes its hold.
+# TYPE js_request_duration_seconds histogram
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.001"} 0
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.0025"} 0
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.005"} 1
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.01"} 1
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.025"} 1
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.05"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.1"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.25"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="0.5"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="1"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="2.5"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="5"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="10"} 2
+js_request_duration_seconds_bucket{route="/v1/agent/heartbeat",le="+Inf"} 2
+js_request_duration_seconds_sum{route="/v1/agent/heartbeat"} 0.043
+js_request_duration_seconds_count{route="/v1/agent/heartbeat"} 2
+js_request_duration_seconds_bucket{route="GetJob",le="0.001"} 0
+js_request_duration_seconds_bucket{route="GetJob",le="0.0025"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.005"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.01"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.025"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.05"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.1"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.25"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="0.5"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="1"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="2.5"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="5"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="10"} 1
+js_request_duration_seconds_bucket{route="GetJob",le="+Inf"} 1
+js_request_duration_seconds_sum{route="GetJob"} 0.002
+js_request_duration_seconds_count{route="GetJob"} 1
+# HELP js_request_statements_total Store statements the requests of each route sent, each a round trip, counted by the rule of js_store_statements_total; over the requests of the route, the statements a request costs. Work a request hands to a task of its own (a placement pass it pokes) is not counted here.
+# TYPE js_request_statements_total counter
+js_request_statements_total{route="/v1/agent/heartbeat"} 58
+js_request_statements_total{route="GetJob"} 1
+# HELP js_request_blocking_tasks_total Tasks the requests of each route ran on the runtime's pool for blocking calls, each a hand-off to a thread of that pool and back, counted by the rule of js_blocking_tasks_total.
+# TYPE js_request_blocking_tasks_total counter
+js_request_blocking_tasks_total{route="/v1/agent/heartbeat"} 7
+js_request_blocking_tasks_total{route="GetJob"} 1
+# HELP js_placement_pass_duration_seconds How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's and a submit's, run whatever changed) or if-changed (a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed).
+# TYPE js_placement_pass_duration_seconds histogram
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.001"} 0
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.005"} 0
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.01"} 0
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.05"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.1"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.5"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="1"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="5"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="+Inf"} 1
+js_placement_pass_duration_seconds_sum{pass="always"} 0.02
+js_placement_pass_duration_seconds_count{pass="always"} 1
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.001"} 1
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.005"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.01"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.05"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.1"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.5"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="1"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="5"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="+Inf"} 2
+js_placement_pass_duration_seconds_sum{pass="if-changed"} 0.004
+js_placement_pass_duration_seconds_count{pass="if-changed"} 2
 # HELP js_host_cpu_booked_millicores CPU booked on each host, in thousandths of a core.
 # TYPE js_host_cpu_booked_millicores gauge
 js_host_cpu_booked_millicores{host="host-a"} 9000

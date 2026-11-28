@@ -31,7 +31,9 @@
 //!
 //! What this leaves out, so the line is a bound and not a replay: the scheduler's ranking among
 //! the hosts both rules admit (a job whose flat host the curve fits is never logged, though the
-//! pack limit's fullest slot might order the hosts otherwise), its refusals that carry no kind
+//! pack limit's fullest slot might order the hosts otherwise, nor one the flat placement put on a
+//! host the settings do not name while its curve fits a named host, where `on` would place it
+//! first, [`super::Curved::rest`]), its refusals that carry no kind
 //! (a lease cap, a request larger than the host), and how long a job waits: under `on` a job whose
 //! curve fits no host waits until one has room for its curve and is never tested with its flat
 //! number, so a line with no `curve_host` is a delay until a host has that room, not a job that
