@@ -20,10 +20,13 @@ use js_state::{Claim, Cond, Store, StoreTime, Txn, TxnRead, Version};
 use js_types::{HostId, QueueNote};
 
 use super::index::{put_allocation, put_job};
-use super::{Beside, JobStore, allocation_at, booked_in, ensure, host_rows, job_at, with_rows};
+use super::{
+    Beside, JobStore, allocation_at, booking_of, ensure, host_rows, job_at, live_in, live_rows_in,
+    with_rows,
+};
 use crate::codec::Carried;
 use crate::error::JobStoreError;
-use crate::ids::{IdSource, JobId};
+use crate::ids::{AllocationId, IdSource, JobId};
 use crate::keys;
 use crate::record::{
     AllocationRecord, AllocationStep, Booked, Capacity, EndReason, Exclusion, JobRecord, JobState,
@@ -54,6 +57,16 @@ pub struct Placement {
     /// body. A whole-host placement queues no start (its job starts once its host is ready), so
     /// this is not kept for one.
     pub start: Option<JobStartSpec>,
+    /// The live allocations of the host that the placement was decided on: what the caller's
+    /// picture of the host held when it judged the host's room, its own placements since
+    /// included. With `Some`, [`JobStore::place_claimed`] refuses the placement as
+    /// [`JobStoreError::HostMoved`] when its transaction finds a live allocation of the host
+    /// that this does not name, so two servers that each judge a host's room from their own
+    /// picture (an update's overlap) never both book the same room, on any axis the caller
+    /// judged, those the store holds to no capacity (a host's CPU booked by curve) among them.
+    /// An allocation freed since the picture was read only leaves more room. `None`: no such
+    /// check. Only [`JobStore::place_claimed`] reads it.
+    pub seen: Option<BTreeSet<AllocationId>>,
 }
 
 /// How a failed whole-host prepare ends, as the placement engine decided it
@@ -123,6 +136,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///   [`JobStoreError::HostMarked`];
     /// - none of the job's host ports may be held by a live allocation on the host, else
     ///   [`JobStoreError::PortTaken`];
+    /// - with [`Placement::seen`], every live allocation of the host must be one it names, else
+    ///   [`JobStoreError::HostMoved`] and nothing is written: the caller judged the host's room
+    ///   on a picture that a placement made since (by another server) has left behind;
     /// - the host's reservation row (`hostbook/<host>`) is written at the version the
     ///   transaction read, so a reader that works from a picture of the host sees it moved.
     ///
@@ -130,7 +146,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///
     /// # Errors
     /// As [`JobStore::place_with`]; [`JobStoreError::Stale`] also when the job's row is held by
-    /// another transaction or its commit's preconditions failed; [`JobStoreError::HostFull`];
+    /// another transaction or its commit's preconditions failed; [`JobStoreError::HostMoved`];
+    /// [`JobStoreError::HostFull`];
     /// [`JobStoreError::HostCordoned`]; [`JobStoreError::HostTainted`];
     /// [`JobStoreError::HostMarked`]; [`JobStoreError::PortTaken`]. On a guarded view
     /// ([`JobStore::guarded`]) the commit also checks the node row, and a row that moved is
@@ -205,8 +222,14 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let cond = read
             .get(&book_key)?
             .map_or(Cond::Absent, |row| Cond::Version(row.version));
+        // The host's live allocations are read once, for the capacity and the picture both,
+        // and only when one of them is to be checked.
+        let live = match (capacity, &placement.seen) {
+            (None, None) => Vec::new(),
+            _ => live_in(host, live_rows_in(read, host)?)?,
+        };
         if let Some(capacity) = capacity {
-            let booking = booked_in(read, host)?;
+            let booking = booking_of(host, &live)?;
             ensure(
                 capacity.has_room(&booking, &booked),
                 JobStoreError::HostFull {
@@ -224,6 +247,17 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         )?;
         let ports = job.spec.ports.iter().map(|port| port.host).collect();
         let (binding_key, binding_cond) = host_rows::refuse_host(read, (id, host), &ports)?;
+        // Judged last, so a host that a named row closes answers that row's refusal.
+        if let Some(seen) = &placement.seen {
+            let pictured = live.iter().all(|held| seen.contains(&held.allocation_id));
+            ensure(
+                pictured,
+                JobStoreError::HostMoved {
+                    id: id.clone(),
+                    host: host.clone(),
+                },
+            )?;
+        }
         let (txn, placed, allocation) = self.build_placement(
             id,
             (job, row.version),

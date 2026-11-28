@@ -73,9 +73,11 @@
 //!    host a whole-host job marks (backfill) only if its wall limit ends, with the backfill
 //!    margin to spare, by the start the mark expects, so its own wall limit is the one it is
 //!    given.
-//! 5. **Commits each placement** with [`js_jobs::JobStore::place_with`]: in one transaction the
-//!    job becomes placed on the host and its allocation is written as booked, with the host
-//!    ports the job declares and the wall limit of step 4. Only after the store reports the
+//! 5. **Commits each placement** with [`js_jobs::JobStore::place_claimed`]: in one transaction
+//!    the job becomes placed on the host and its allocation is written as booked, with the host
+//!    ports the job declares and the wall limit of step 4, refused when the host holds a live
+//!    allocation the pass did not decide on (`room::Pictured`: another server placed there
+//!    since the tables were read), so no room is booked twice. Only after the store reports the
 //!    commit is the host's start handed on ([`JobStarts::placed`]), and for a host-isolation
 //!    job the host's taint after it ([`JobStarts::tainted`]); the taint itself is a row of the
 //!    same transaction (written by the job store). A failed commit lets the engine's hold go
@@ -104,8 +106,7 @@
 //!
 //! A job that books the whole host is not walked: step 3 places it, and the allocation it
 //! books holds the whole host in the scheduler, so no job with a port is placed beside it
-//! and a request for the whole host waits for every holder. A lease is never in the queue: it
-//! is placed on arrival by the registry's placer, which sees the job allocations too.
+//! and a request for the whole host waits for every holder. The engine places jobs alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -781,12 +782,15 @@ impl SchedPlacer {
         let (decided, waiting) = self.engine().walk_jobs(&ready, hosts.open, now);
         self.engine().take_refused().announce(metrics);
         self.tell_expiries(metrics);
+        let mut pictured = room::Pictured::of(live);
         for (job, host, booked, mut placement) in self.sized_from_of(&ready, decided, now) {
             placement.queue = noted.placed(&job, &host);
+            placement.seen = Some(pictured.on(&host));
             let capacity = self.commit_capacity_of(hosts, &host);
             let booked = room::booked_on(hosts.open, &host, booked);
             match jobs.place_claimed(&job, &host, booked, &placement, capacity.as_ref()) {
-                Ok((record, _)) => {
+                Ok((record, allocation)) => {
+                    pictured.add(&allocation);
                     self.log_sized(&record, &host, now);
                     told(&record, &host, (starts, metrics));
                     placed.push(job);
