@@ -321,6 +321,7 @@ where
     a_dispatch_row_of_another_build_is_read_or_left(backend);
     a_failed_claim_or_ack_changes_nothing_and_says_so(backend);
     a_retry_is_refused_as_an_illegal_move_and_writes_nothing(backend);
+    a_host_memory_retry_needs_no_policy_and_stops_at_its_bound(backend);
     no_job_has_an_attempt_row_or_a_callback_yet(backend);
     an_answer_to_a_claim_no_row_holds_is_stale(backend);
     job_without_a_policy_ends_after_one_attempt(backend);
@@ -561,6 +562,7 @@ macro_rules! job_store_tests {
             a_dispatch_row_of_another_build_is_read_or_left,
             a_failed_claim_or_ack_changes_nothing_and_says_so,
             a_retry_is_refused_as_an_illegal_move_and_writes_nothing,
+            a_host_memory_retry_needs_no_policy_and_stops_at_its_bound,
             no_job_has_an_attempt_row_or_a_callback_yet,
             an_answer_to_a_claim_no_row_holds_is_stale,
             job_without_a_policy_ends_after_one_attempt,

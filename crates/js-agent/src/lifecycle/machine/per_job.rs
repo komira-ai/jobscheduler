@@ -10,13 +10,13 @@
 use std::collections::BTreeMap;
 
 use js_agent_wire::{
-    CpuSeries, HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, JobUsage, Limits,
-    LogReport, MemorySeries, RunResult, StartKind, StartSizing, StopReason, limits,
+    HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, Limits, RunResult, StartKind,
+    StartSizing, StopReason, limits,
 };
 
 use super::Lifecycle;
 use super::RETIRED_CAP;
-use super::job::{Cause, Given};
+use super::job::{Cause, Given, Job};
 use crate::lifecycle::{Event, JobFs, code};
 use crate::logs::Sink;
 
@@ -64,17 +64,12 @@ fn run_of(spec: &JobStartSpec) -> JobSpec {
     }
 }
 
-/// The result of a job keyed by job id, as its listing carries it, with what the capture saw
-/// of its streams (`logs`) when the runtime uploaded them, and the code of the host's input
-/// that failed (`input_failure`), when one did, what its control group used (`usage`), and its
-/// CPU and non-file memory second by second (`series`).
-pub(super) fn job_result(
-    result: &RunResult,
-    logs: Option<LogReport>,
-    input_failure: Option<String>,
-    usage: Option<JobUsage>,
-    (cpu_series, memory_series): (Option<CpuSeries>, Option<MemorySeries>),
-) -> JobResult {
+/// The result `result` of the job `job`, keyed by job id, as its listing carries it, with what
+/// the capture saw of its streams (`logs`) when the runtime uploaded them, the code of the
+/// host's input that failed (`input_failure`), when one did, what its control group used
+/// (`usage`), its CPU and non-file memory second by second (`cpu_series`, `memory_series`),
+/// and whether its host's memory killed it (`host_memory`).
+pub(super) fn job_result(job: &Job, result: &RunResult) -> JobResult {
     JobResult {
         job_id: result.run_id.clone(),
         allocation_id: result.lease_id.clone(),
@@ -82,11 +77,12 @@ pub(super) fn job_result(
         exit_code: result.exit_code,
         detail: result.detail.clone(),
         log_tail: result.log_tail.clone(),
-        logs,
-        input_failure,
-        usage,
-        cpu_series,
-        memory_series,
+        logs: job.logs,
+        input_failure: job.input_failure.clone(),
+        usage: job.usage,
+        cpu_series: job.cpu_series.clone(),
+        memory_series: job.memory_series.clone(),
+        host_memory: job.host_memory,
     }
 }
 
@@ -213,11 +209,11 @@ impl Lifecycle {
             .map(|(job, carried)| HeldJob {
                 job_id: job.run_id.clone(),
                 state: job.held_state(),
-                result: job.result.as_ref().filter(|_| carried).map(|result| {
-                    let failure = job.input_failure.clone();
-                    let series = (job.cpu_series.clone(), job.memory_series.clone());
-                    job_result(result, job.logs, failure, job.usage, series)
-                }),
+                result: job
+                    .result
+                    .as_ref()
+                    .filter(|_| carried)
+                    .map(|result| job_result(job, result)),
             })
             .collect()
     }

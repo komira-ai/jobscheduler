@@ -437,6 +437,7 @@ fn previous_agent_wire_reads_the_new_wire_types_without_error() {
                 usage: None,
                 cpu_series: None,
                 memory_series: None,
+                host_memory: false,
             }),
         }],
         retired_jobs: vec!["job-2".into()],
@@ -553,6 +554,7 @@ fn an_old_agent_ignores_log_sink() {
                 usage: None,
                 cpu_series: None,
                 memory_series: None,
+                host_memory: false,
             }),
         }],
         log_grant_state: Some(LogGrantState {
@@ -606,6 +608,7 @@ fn an_old_server_ignores_input_failure() {
                 usage: None,
                 cpu_series: None,
                 memory_series: None,
+                host_memory: false,
             }),
         }],
         ..heartbeat()

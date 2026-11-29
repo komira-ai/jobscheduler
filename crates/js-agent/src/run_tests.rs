@@ -20,6 +20,7 @@ fn job(id: &str, result: bool) -> HeldJob {
             usage: None,
             cpu_series: None,
             memory_series: None,
+            host_memory: false,
         }),
     }
 }

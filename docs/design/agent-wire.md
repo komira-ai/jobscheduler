@@ -67,6 +67,15 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   and is never part of a result's acceptance. A server from before the field ignores it, and a result from an agent from before it
   reads with no usage; the lease server stores it as the job's resource usage, which is what the placement history is taught from
   (`docs/design/sizing.md`, section 7.7).
+- `JobResult.host_memory` (a boolean, left out when false), set beside a `failed` outcome by an agent that tells the kernel's OOM
+  killer ending the job because its host ran short of memory from it ending the job for a memory limit inside its lease (on the
+  `crun` runtime, `OomOutcome::BusyNode` from the lease cgroup's `memory.events` and the actions cgroup's
+  `memory.events.local`); the exit status (137) is kept. The lease server then ends the attempt with reason `HOST_MEMORY` and runs
+  the job again on another host, whatever its retry policy, at most 3 times
+  ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.3;
+  [memory-over-time.md](memory-over-time.md), build step 1a). The flag beside any other outcome is not read. A value that is not a
+  boolean reads as false and is never part of a result's acceptance. A server from before the field ignores it, and an agent from
+  before it sends none, so its kill stays a plain failure. The agent keeps it with a held result across its restart.
 - `JobResult.memory_series` (`MemorySeries`: `granularity_secs`, `points`, `run_usec` and `partial`), the job's non-file memory over
   its run, sent by an agent started with `--memory-series`: at most 128 points (`MEMORY_SERIES_MAX_POINTS`), each the most of
   `memory.current - (file - shmem)` of the job's group the agent's about-once-a-second polls saw in `granularity_secs` seconds of

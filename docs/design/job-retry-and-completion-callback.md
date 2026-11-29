@@ -28,13 +28,17 @@ The API owner decided each question below. The rest of the page is written to th
 2. **SubmitJob's promise stays.** "A retry after a lost answer never runs the work twice" remains true of the submit. `RetryPolicy`'s
    comment says that each attempt runs the work again. It also names the one case where two attempts can overlap: a `static` host an
    operator removed while it was still running the job (section 3.6).
-3. **Which outcomes retry: start failure and host lost under the policy, and a kill at the job's own memory limit outside it.** A
-   client chooses no conditions. A non-zero exit, a wall limit or an input failure while the job ran never retries. A cancel,
-   `NO_CAPACITY` and `EXCLUSIVE_NOT_READY` never retry either (section 3.3). Amended by [memory-over-time.md](memory-over-time.md),
-   build step 1d: an attempt the kernel killed at its own memory limit was booked too little by the service, which sizes the memory
-   of a job that names none. The service runs such a job again at once, with twice the larger of the attempt's booking and the most
-   it held, whatever the job's policy and with none, not counted against `max_attempts`, while the booking can still grow. A memory
-   stop of a job that names its memory, or one below its booking, still ends the job `FAILED`, reason `MEMORY`.
+3. **Which outcomes retry: start failure and host lost under the policy, and a kill at the job's own memory limit or for its host's
+   memory outside it.** A client chooses no conditions. A non-zero exit, a wall limit or an input failure while the job ran never
+   retries. A cancel, `NO_CAPACITY` and `EXCLUSIVE_NOT_READY` never retry either (section 3.3). Amended by
+   [memory-over-time.md](memory-over-time.md), build step 1d: an attempt the kernel killed at its own memory limit was booked too
+   little by the service, which sizes the memory of a job that names none. The service runs such a job again at once, with twice the
+   larger of the attempt's booking and the most it held, whatever the job's policy and with none, not counted against
+   `max_attempts`, while the booking can still grow. A memory stop of a job that names its memory, or one below its booking, still
+   ends the job `FAILED`, reason `MEMORY`. Amended by the same page's build step 1a: an attempt the kernel ended because its host ran
+   short of memory, which is not the job's fault, is retried at once on another host, whatever the job's policy and with none, at
+   most 3 times and not counted against `max_attempts`. After 3 such retries the next such end fails the job with reason
+   `HOST_MEMORY`.
 4. **The callback is a webhook** that the server POSTs to. No watch stream and no long poll are added (section 5.1).
 5. **Authentication: the submitter's key, with no allow-list.** The submitter gives the callback URL and a signing key with the job.
    The server signs each call with that key in the Standard Webhooks form, so only a holder of the key can verify it. No per-client URL
@@ -72,10 +76,11 @@ After:
 
 What does not change:
 
-- A job without `retry` runs once, exactly as today, except after a kill at its own memory limit while the service sizes its memory.
-  Only a job whose submitter set `retry` can go from a run back to `QUEUED` for a start failure or a lost host; an attempt killed at
-  its own memory limit goes back to `QUEUED` with a larger booking whatever the policy, while the booking can grow (decision 3,
-  section 3.3). A job without `callback` is never called back.
+- A job without `retry` runs once, exactly as today, except after a kill at its own memory limit while the service sizes its memory,
+  or a kill for its host's memory. Only a job whose submitter set `retry` can go from a run back to `QUEUED` for a start failure or a
+  lost host; an attempt killed at its own memory limit goes back to `QUEUED` with a larger booking whatever the policy, while the
+  booking can grow, and an attempt the kernel ended for its host's memory goes back to `QUEUED` whatever the policy, at most 3 times
+  (decision 3, section 3.3). A job without `callback` is never called back.
 - Polling keeps working and still says the truth: a job that will be retried is live, and a job that has ended has its final state.
 - The wall limit, the start timeout and the pool's maximum queue wait bound each attempt, as they bound the one run today. The retention
   window counts from the job's final end.
@@ -149,6 +154,8 @@ Task failure stays with the client: the service never retries a job's own failur
 service sizes the memory: a kill at the job's own memory limit is run again with a larger booking, without counting against
 `max_attempts` (section 3.3). Eviction is not built. When it is, an evicted attempt is requeued without counting against
 `max_attempts`, as D63 says, and gets an outcome value of its own then.
+A host-memory attempt (section 3.3) does not count either: it keeps the outcome `FAILED` and is told apart by its reason,
+`HOST_MEMORY`.
 
 ## 3. Retry policy
 
@@ -160,8 +167,10 @@ service sizes the memory: a kill at the job's own memory limit is run again with
 // Another attempt after a start failure or a lost host (docs/design/job-retry-and-completion-callback.md).
 // Each attempt runs the work again. Only a job that sets this can go from a run back to queued, except an
 // attempt killed at its own memory limit, which the service runs again with more memory whatever this says and
-// without counting it in max_attempts (RESULT_REASON_MEMORY). In one case two attempts can overlap: a static
-// host an operator removed while it still ran the job.
+// without counting it in max_attempts (RESULT_REASON_MEMORY), and an attempt the kernel ended for its host's
+// memory, which goes back to queued whatever this says, at most three times, and is not counted against
+// max_attempts either (RESULT_REASON_HOST_MEMORY). In one case two attempts can overlap: a static host an
+// operator removed while it still ran the job.
 message RetryPolicy {
   // The most attempts, the first included. 0 or 1: no retry.
   uint32 max_attempts = 1;
@@ -196,17 +205,19 @@ the attempt they happen in. They keep their own bounds, as today, and are not co
 own pre-run counters (`failed_prepares`, `held_refusals`, `capacity_refusals`). They are reset when the job is queued for its next
 attempt, so attempt 2 gets its own `max_replace`.
 
-**Lifetime.** A job's life is at most `(max_attempts + m) × (max_queue_wait + start_timeout + wall limit + 3600 s)`. The first term
-includes the wait for the previous allocation to be freed (section 3.5), and 3600 s is the longest backoff. `m` is the attempts run
-again for memory outside `max_attempts` (section 3.3): at most one more than the doublings from the job's first booking to the most
-memory a host has, so 9 from 1 GiB on hosts of 256 GiB. With no server ceiling, the client chooses this bound through `max_attempts`.
+**Lifetime.** A job's life is at most `(max_attempts + m + 3) × (max_queue_wait + start_timeout + wall limit + 3600 s)`. The first
+term includes the wait for the previous allocation to be freed (section 3.5), and 3600 s is the longest backoff. `m` is the attempts
+run again for memory outside `max_attempts` (section 3.3): at most one more than the doublings from the job's first booking to the
+most memory a host has, so 9 from 1 GiB on hosts of 256 GiB. The 3 are the attempts the kernel may end for their host's memory, also
+retried outside `max_attempts`. With no server ceiling, the client chooses this bound through `max_attempts`.
 
 ### 3.3 Which outcomes retry
 
 The outcome of an attempt is classed in one place, a pure function in `js-types` (section 10, task B). The table below is that
 function. A row marked "retries" starts the next attempt when one is left. Every other row ends the job, except the kill at the job's
 own memory limit, which the job service runs again outside the policy by a rule of its own (`js_jobs::memory_retry`, called from
-`crates/js-lease-server/src/job_retry.rs`); the policy itself never retries it.
+`crates/js-lease-server/src/job_retry.rs`), and the kill for its host's memory, which the job service retries outside the policy
+(`crates/js-lease-server/src/job_retry.rs`); the policy itself never retries either.
 
 | Attempt ended as | Job state today | Retries? |
 | --- | --- | --- |
@@ -214,6 +225,7 @@ own memory limit, which the job service runs again outside the policy by a rule 
 | a non-zero exit | `FAILED`, reason `EXIT` | no |
 | stopped at the wall limit | `FAILED`, reason `WALL_LIMIT` | no |
 | killed at its own memory limit (the agent's `out-of-memory`) | the attempt `FAILED`, reason `MEMORY`; the job `QUEUED` again booking at least twice what the attempt held, or `FAILED`, reason `MEMORY` when the rule ends it | **retries** at once (memory), whatever the policy, while the booking can grow, not counted against `max_attempts`; never for a job that names its memory |
+| the kernel ended it for its host's memory, not for a limit of its own (the agent's result says `host_memory`) | the attempt `FAILED`, reason `HOST_MEMORY`; the job `QUEUED` again, or after 3 such retries `FAILED`, reason `HOST_MEMORY` | **retries** at once (host memory), whatever the policy, at most 3 times, not counted against `max_attempts` |
 | a host path or host port failed while it ran | `FAILED`, reason `INPUT_FAILED` | no: the job ran |
 | lost: the host was read absent, or did not list the job after a hello | `LOST` (placed, starting or running) | **retries** (host lost) |
 | the agent stopped it for its host's sake: its silence bound (`killed`, `silence-stop`) or its own end, a drain past its wait or a wind-down (`killed`, `host-stop`) | `LOST` | **retries** (host lost) |
@@ -265,14 +277,23 @@ own memory limit, which the job service runs again outside the policy by a rule 
     ended it. Its class is taught the kill: [memory-over-time.md](memory-over-time.md), build step 1d.
 - **A drained host.** In merged code a drain never cuts work (section 6.4 of the design). A host that is updated or restarted without a
   handover loses its starting and running jobs through `lose_unlisted`, so "drained" arrives as `LOST` and retries.
+- **A kill for host memory.** The agent tells a kill the kernel's OOM killer made because its host ran short of memory from one made
+  for a memory limit inside the lease (`OomOutcome::BusyNode`), and reports the first in its job result's `host_memory` beside the
+  `failed` outcome and the exit status. It was not the job's fault ([memory-over-time.md](memory-over-time.md), build step 1a), so the
+  job service ends the attempt with reason `HOST_MEMORY` and queues the next one at once, barring the host as any retry does
+  (section 3.5). It does so whatever the job's policy, and for a job with none. It keeps every retry's gates: the job is placed,
+  starting or running, and no cancel was asked for. The attempt does not count against `max_attempts`: the policy's decision and its
+  backoff are given the attempt's number less the host-memory attempts in the job's history, so a later retry of the policy keeps its
+  whole budget. Once 3 attempts were retried so, the next host-memory end fails the job with reason `HOST_MEMORY`, so a job that fills
+  any host cannot loop. An agent from before the field sends a plain failure with exit status 137, which ends the job as before.
 - **A cancel wins.** A job with a cancel requested never starts another attempt. A cancel during a backoff ends the job `CANCELLED` at
   once, as a queued job's cancel does today.
 
 ### 3.4 Backoff
 
 - Let `initial` and `max` be the effective values (section 3.1). The wait before attempt `n + 1`, with `n` counted from 1 and less the
-  attempts run again for memory before it (section 3.3), is `min(max, initial × 2^min(n-1, 12) × (1 + j))`. A retry for memory has no
-  wait. The exponent is capped so that it cannot overflow. The jitter `j` lies in `[0, 0.1)`
+  attempts run again for memory or for host memory before it (section 3.3), is `min(max, initial × 2^min(n-1, 12) × (1 + j))`. A
+  retry for memory or for host memory has no wait. The exponent is capped so that it cannot overflow. The jitter `j` lies in `[0, 0.1)`
   and is the first 8 bytes of SHA-256 of `job id || n`, scaled. No random number is drawn, so the decision stays pure (R4) and a
   simulation replays it. `js-types` gains `sha2.workspace = true` for it.
 - The server writes the end of the wait as an instant, `retry_not_before`, using the store's clock, in the same commit that queues the
@@ -287,9 +308,9 @@ Decision 9 puts the attempt in the log key, so two attempts on one host no longe
 host that held the job is therefore replaced by these:
 
 - **The failed attempt's host is barred for the job for 15 minutes,** with an entry in `prepare_bars`, which the placer already
-  honours. Every retry of the policy follows a start failure or a lost host, which is the host's fault, so the job should try another
-  host first. The bar lapses: a pool with one capable host can still retry, and 15 minutes is well under the default queue wait of one
-  hour. A retry for memory bars no host: the kill was the booking's (section 3.3).
+  honours. Every retry of the policy follows a start failure or a lost host, and a host-memory retry a kill for the host's memory, each
+  the host's fault, so the job should try another host first. The bar lapses: a pool with one capable host can still retry, and 15
+  minutes is well under the default queue wait of one hour. A retry for memory bars no host: the kill was the booking's (section 3.3).
 - **A host that held an earlier attempt takes a later one only if its agent reports `start-fence`.** An agent without that capability
   "may judge a start by its job id alone", so it could drop attempt 2's start as a job it already ran. This is the one lasting reason to
   keep a job off a host it ran on, and it applies only to such agents. The record keeps the set of distinct hosts that held any of the
@@ -462,7 +483,7 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   a ceiling.
 - **Configuration.** No new key and no new flag (B14). The number of delivery threads is fixed in code (8 per instance), and so is the
   address rule of section 5.3.
-- **Metrics.** `js_job_retries_total{outcome}` (outcome: `start-failed`, `host-lost` or `memory`), `js_job_attempts_exhausted_total`,
+- **Metrics.** `js_job_retries_total{outcome}` (outcome: `start-failed`, `host-lost`, `memory` or `host-memory`), `js_job_attempts_exhausted_total`,
   `js_callback_deliveries_total{result}` and `js_callback_pending`.
 - **Gateway.** No new route: the fields ride on `POST /v1/jobs`, `GET /v1/jobs/{job_id}` and `GET /v1/jobs/{job_id}/logs` (the new
   `attempt` query parameter). The schema test's word filter (`CAPACITY_WORDS` in `crates/js-proto/tests/schema.rs`) refuses none of the
@@ -681,7 +702,9 @@ renumbered, and no shipped field takes another meaning.
 - **Old clients, new server.** A job without `retry` or `callback` behaves exactly as today, except that an attempt killed at its own
   memory limit, of a job that names no memory, goes back to `QUEUED` (section 3.3). Its reason, `MEMORY`, and the fields that show it
   (`attempt`, `attempt_history`, `WAITING_FOR_RETRY`, `RETRY_SCHEDULED`) are all of the release before, so such a client reads it as a
-  retry it did not ask for. Otherwise only a job whose submitter set `retry` can go from a run back to `QUEUED`. A client that reads jobs another client gave a
+  retry it did not ask for. So does an attempt the kernel ended for its host's memory; a client of the release
+  before reads its reason, `RESULT_REASON_HOST_MEMORY`, as unspecified. Otherwise only a job whose submitter set `retry` can go from a
+  run back to `QUEUED`. A client that reads jobs another client gave a
   policy skips the new fields. An unknown `QueueStatusCode` or `JobEventKind` reads as unspecified, as those enums already say. A
   `GetLogs` request without `attempt` reads the latest attempt, which for a job without retries is its only attempt, under its old key.
 - **New client, old server.** An old server's decoder skips fields 70 and 71, so the job runs once with no callback. The answer's
@@ -689,13 +712,15 @@ renumbered, and no shipped field takes another meaning.
   the server dropped it. `js_client::jobs::dropped_policies` takes the request and the answer and returns a `DroppedPolicy` (`Retry` or `Callback`) for each
   policy the request set and the answer's `job.spec` lacks. For a callback it tests whether the message is present, because
   `signing_key` is empty in every answer.
-- **Old agents.** The agent wire does not change. A retry is a new placement with a new allocation id. It reaches a host that ran the
+- **Old agents.** The agent wire gains one optional field, `JobResult.host_memory`, which a server from before it ignores; an agent
+  from before it sends none, so its kills stay plain failures. A retry is a new placement with a new allocation id. It reaches a host that ran the
   job before only if that host's agent reports `start-fence` (section 3.5). The attempt's log prefix is built by the server and passes
   every agent's check (section 3.8).
 - **Stored rows.** Older builds carry the new job tags (`Carried`). The `callback/` rows, the `idx/callback/` entries and the `attempt/`
   rows are new key prefixes, which an older build neither reads nor deletes. The least memory a job books after a kill at its own
   limit is job tag 77, which an older build carries: rolled back, it sizes such a job by its class alone, which the kill raised too,
-  counts the retried kill as an attempt of the policy, and still places the job.
+  counts the retried kill as an attempt of the policy, and still places the job. A host-memory reason is the reason byte 5, which the release that first taught a class from such an attempt
+  (komira-ai/jobscheduler#1317) reads.
 - **Instances of two versions over one store** (multi-instance.md, section 7). During a rolling update, an older instance could end a
   job that has a policy without retrying it, or end a job with a callback without making its row due. So each feature lands in two
   releases:
@@ -759,6 +784,7 @@ The tests follow the repository's rules:
 | Each row of the table in 3.3 | `js-types` `retry::each_outcome_is_classed_as_the_table_says` (one case per row) | B |
 | Exit, wall limit, memory and input failure never retry, with attempts left | `js-types` `retry::a_jobs_own_failure_never_retries` | B |
 | A kill at its own memory limit: run again at once whatever the policy, outside `max_attempts`, with twice what it held, until the booking stops growing; a named memory, a kill below the booking and a cancel end the job | `js-jobs` `memory_retry::tests::*`, `a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking`, `a_retry_for_memory_is_refused_unless_its_booking_grows`, `a_retry_for_memory_leaves_the_policy_its_whole_budget`; `js-lease-server` `job_retry::tests::memory::*`, `memory_retry_tests::*` | memory-over-time 1d |
+| A kill for host memory: retried at once whatever the policy, at most 3 times, outside `max_attempts`, then failed `HOST_MEMORY` | `js-lease-server` `job_retry::tests::end_or_retry_retries_a_host_memory_end_until_its_bound_then_fails_the_job`, `job_retry::tests::a_host_memory_attempt_leaves_the_policy_its_whole_budget`, `host_memory_tests::a_host_memory_kill_runs_the_job_again_elsewhere_until_its_bound`; `js-jobs` `a_host_memory_retry_needs_no_policy_and_stops_at_its_bound` | memory-over-time 1a |
 | An unknown agent code is the host's; a job-fault code never retries | `js-types` `retry::an_unknown_refusal_code_is_the_hosts`, `retry::a_job_fault_refusal_never_retries` | B |
 | `NO_CAPACITY`, `EXCLUSIVE_NOT_READY` and a cancel never retry | `js-types` `retry::an_exhausted_pool_bound_or_a_cancel_never_retries` | B |
 | `max_attempts` 0 and 1 mean one attempt; the last attempt ends the job; `u32::MAX` is accepted | `js-types` `retry::zero_and_one_mean_one_attempt`, `retry::the_last_attempt_ends_the_job`, `retry::the_largest_max_attempts_is_accepted` | B |

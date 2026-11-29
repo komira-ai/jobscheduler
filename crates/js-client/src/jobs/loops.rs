@@ -135,7 +135,9 @@ impl Waiter for TokioWaiter {
 pub enum Outcome {
     /// It exited with code 0.
     Succeeded,
-    /// It exited with a nonzero code, or was stopped because it passed its memory.
+    /// It exited with a nonzero code, was stopped because it passed its memory, or was ended
+    /// for its host's memory on more hosts than the service runs it again on (reason
+    /// `HOST_MEMORY`).
     Failed,
     /// It was stopped at its wall limit: failed, with the result's reason `WALL_LIMIT`.
     TimedOut,

@@ -88,14 +88,16 @@ fn put_message(txn: Txn, message: &DispatchMessage, cond: Cond) -> Result<Txn, J
 }
 
 /// Whether `end` is one the host reported, so the host has already acted on it and is sent no
-/// stop: an exit, a stop at the wall limit or for memory (the agent enforces both), a failed
-/// input, and the agent's own refusal of the start.
+/// stop: an exit, a stop at the wall limit or for memory (the agent enforces both), a kill
+/// for its host's memory (the kernel's, which the agent saw), a failed input, and the agent's
+/// own refusal of the start.
 pub(super) fn told_by_host(end: &JobEnd) -> bool {
     matches!(
         end,
         JobEnd::Exited { .. }
             | JobEnd::WallLimit { .. }
             | JobEnd::Memory { .. }
+            | JobEnd::HostMemory { .. }
             | JobEnd::InputFailed { .. }
             | JobEnd::Refused { .. }
             | JobEnd::FailedToStart(StartFailure::AgentRefused | StartFailure::InputUnavailable)
@@ -399,6 +401,10 @@ mod tests {
             },
             JobEnd::Memory {
                 exit_code: None,
+                output: output.clone(),
+            },
+            JobEnd::HostMemory {
+                exit_code: Some(137),
                 output: output.clone(),
             },
             JobEnd::InputFailed {

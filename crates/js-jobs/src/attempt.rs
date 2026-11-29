@@ -35,6 +35,13 @@ use crate::result::{JobEnd, Output, ResultReason};
 /// bound drops.
 pub const MAX_ATTEMPT_HISTORY: usize = 256;
 
+/// The most attempts of one job that the kernel ended for their host's memory
+/// ([`ResultReason::HostMemory`]) the job service runs again: the next such end ends the job,
+/// failed with that reason, so a job that fills any host cannot loop
+/// (`docs/design/memory-over-time.md`, build step 1a). They are run again whatever the job's
+/// retry policy, and do not count against its `max_attempts`.
+pub const MAX_HOST_MEMORY_RETRIES: u32 = 3;
+
 /// How long [`crate::JobStore::retry_txn`] keeps the job off the host of the attempt it
 /// retries, from the retry: a retry follows a fault of the host, so the next attempt tries
 /// another host first, and a pool with one capable host can still retry once the bar lapses.
@@ -71,6 +78,9 @@ pub(crate) fn retry_note(
     wait: Duration,
 ) -> QueueNote {
     let how = match end.outcome {
+        _ if end.reason == Some(ResultReason::HostMemory) => {
+            "the kernel ended it for its host's memory"
+        }
         AttemptOutcome::HostLost => "its host was lost",
         AttemptOutcome::StartFailed => "it failed to start",
         AttemptOutcome::Succeeded | AttemptOutcome::Failed | AttemptOutcome::Cancelled => {
@@ -194,6 +204,7 @@ impl AttemptRecord {
             JobEnd::Exited { exit_code, .. } => (Some(*exit_code), Some(ResultReason::Exit)),
             JobEnd::WallLimit { exit_code, .. } => (*exit_code, Some(ResultReason::WallLimit)),
             JobEnd::Memory { exit_code, .. } => (*exit_code, Some(ResultReason::Memory)),
+            JobEnd::HostMemory { exit_code, .. } => (*exit_code, Some(ResultReason::HostMemory)),
             JobEnd::Cancelled { exit_code, .. } => (*exit_code, Some(ResultReason::Cancelled)),
             JobEnd::InputFailed { exit_code, .. } => (*exit_code, Some(ResultReason::InputFailed)),
             JobEnd::Lost
@@ -346,20 +357,39 @@ impl AttemptTrail {
         &self.hosts
     }
 
+    /// How many of the attempts the history keeps the kernel ended for their host's memory
+    /// ([`ResultReason::HostMemory`]): those run again outside the job's retry policy, which
+    /// its policy does not count ([`AttemptTrail::policy_number`]). The history keeps the
+    /// newest [`MAX_ATTEMPT_HISTORY`] attempts, far more than the at most
+    /// [`MAX_HOST_MEMORY_RETRIES`] a job has.
+    #[must_use]
+    pub fn host_memory(&self) -> u32 {
+        let ended = self.history.iter();
+        let counted = ended.filter(|attempt| attempt.end.reason == Some(ResultReason::HostMemory));
+        u32::try_from(counted.count()).unwrap_or(u32::MAX)
+    }
+
     /// The number the job's retry policy counts its current attempt as: [`AttemptTrail::number`]
-    /// less the attempts the service ran again for memory outside the policy (each kept attempt
-    /// that a kill at its own memory limit ended and a retry followed, [`crate::memory_retry()`]),
-    /// and at least 1. The policy's decision and its backoff are given this number, so a retry
-    /// for memory leaves the policy its whole `max_attempts`.
+    /// less the attempts the service ran again outside the policy (each kept attempt that a kill
+    /// at its own memory limit, [`crate::memory_retry()`], or a kill for its host's memory,
+    /// [`AttemptTrail::host_memory`], ended and a retry followed), and at least 1. The policy's
+    /// decision and its backoff are given this number, so those retries leave the policy its
+    /// whole `max_attempts`.
     #[must_use]
     pub fn policy_number(&self) -> u32 {
-        let memory = self
+        let outside = |reason: Option<ResultReason>| {
+            matches!(
+                reason,
+                Some(ResultReason::Memory | ResultReason::HostMemory)
+            )
+        };
+        let retried = self
             .history
             .iter()
-            .filter(|attempt| attempt.retried & (attempt.end.reason == Some(ResultReason::Memory)))
+            .filter(|attempt| attempt.retried & outside(attempt.end.reason))
             .count();
-        let memory = u32::try_from(memory).unwrap_or(u32::MAX);
-        self.number.saturating_sub(memory).max(1)
+        let retried = u32::try_from(retried).unwrap_or(u32::MAX);
+        self.number.saturating_sub(retried).max(1)
     }
 
     /// How many attempts ended: those kept and those dropped.

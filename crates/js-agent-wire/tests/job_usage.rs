@@ -123,6 +123,7 @@ fn result(usage: Option<JobUsage>) -> JobResult {
         usage,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }
 

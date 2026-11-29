@@ -360,6 +360,11 @@ pub(super) struct Job {
     /// in its result ([`JobResult::input_failure`](js_agent_wire::JobResult::input_failure)):
     /// set with the result, and kept with it in the state root.
     pub(super) input_failure: Option<String>,
+    /// Whether the kernel's OOM killer ended the job for its host's memory
+    /// ([`Runtime::host_memory_kill`](crate::lifecycle::Runtime::host_memory_kill)), which the
+    /// job lists in its result ([`JobResult::host_memory`](js_agent_wire::JobResult::host_memory)): set with a result
+    /// that failed by itself, and kept with it in the state root.
+    pub(super) host_memory: bool,
     /// What the runtime's capture saw of each stream, read with the result's tail: the job
     /// lists it in its result. `None` from a runtime that uploads no live logs,
     /// for a run without a sink, and for a result read back from the state root.
@@ -624,6 +629,7 @@ impl Job {
             owed: false,
             result: None,
             input_failure: None,
+            host_memory: false,
             usage: None,
             cpu_series: None,
             memory_series: None,
@@ -642,10 +648,14 @@ impl Job {
         }
     }
 
-    /// A job that holds nothing and only owes its `result` (with its `input_failure`), as one
-    /// read back from the state root after a restart: its slot is free, so it is only listed until the result is
+    /// A job that holds nothing and only owes its `result` (with its `input_failure` and
+    /// whether its host's memory killed it, `host_memory`), as one read back from the state
+    /// root after a restart: its slot is free, so it is only listed until the result is
     /// acknowledged.
-    pub(super) fn held(result: RunResult, input_failure: Option<String>) -> Self {
+    pub(super) fn held(
+        result: RunResult,
+        (input_failure, host_memory): (Option<String>, bool),
+    ) -> Self {
         Self {
             run_id: result.run_id.clone(),
             lease_id: result.lease_id.clone(),
@@ -664,6 +674,7 @@ impl Job {
             owed: false,
             result: Some(result),
             input_failure,
+            host_memory,
             logs: None,
             findings: Vec::new(),
             usage: None,
@@ -704,6 +715,7 @@ impl Job {
             owed: false,
             result: None,
             input_failure: None,
+            host_memory: false,
             usage: None,
             cpu_series: None,
             memory_series: None,

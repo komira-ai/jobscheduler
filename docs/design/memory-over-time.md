@@ -1,7 +1,9 @@
 # Booking memory from the learned profiles, without killing a job on a wrong estimate
 
 Status: design for review. Nothing on this page is built except its step 2, the memory shadow
-(komira-ai/jobscheduler#1254), and its step 1d, the retry with more memory of a job killed at its own memory limit. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
+(komira-ai/jobscheduler#1254), step 1a, the retry of a job the kernel ends for host memory, step 1b, what such a run
+teaches its class (komira-ai/jobscheduler#1317), and step 1d, the retry with more memory of a job killed at its own memory
+limit. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
 question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The
 owner has since asked that placement use the memory profiles too. This page says how, and what keeps a host safe

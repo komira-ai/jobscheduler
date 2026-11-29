@@ -356,6 +356,7 @@ impl PerJob {
             usage: None,
             cpu_series: None,
             memory_series: None,
+            host_memory: false,
         }
     }
 

@@ -201,8 +201,11 @@ fn a_staged_container_lists_as_never_started_and_starts_once() {
 /// Proves an out-of-memory kill is told apart by whose limit it was: the kernel's killer
 /// ran for the lease's own limit (`memory.events` counts `oom` and `max` in the lease), the
 /// exit is 137 and flagged; it killed a process of a lease whose own limit did not make it
-/// run (a node short of memory), the exit is 137 and not flagged. Catches a flag set for
-/// every kill, or for none.
+/// run (a node short of memory), the exit is 137 and not flagged, and the runtime says its
+/// host's memory killed it (`host_memory_kill`), which no other end says: not the own-limit
+/// kill, not a plain exit, not a run before its end is read, and not a run it does not hold.
+/// Catches a flag set for every kill, or for none, and a host-memory kill the job's result
+/// would report as a plain failure.
 #[test]
 fn a_kill_is_flagged_out_of_memory_only_at_the_leases_own_limit() {
     let node = Node::new("run-oom");
@@ -210,13 +213,32 @@ fn a_kill_is_flagged_out_of_memory_only_at_the_leases_own_limit() {
     for (run, oom_killed) in [("r3-oom", true), ("r4-busy", false)] {
         let id = runtime.create_and_start(&node.spec(run)).expect("started");
         runtime.wait_ended(&id);
+        assert!(
+            !runtime.host_memory_kill(&id),
+            "{run}: its end is not read yet"
+        );
         let want = Status::Exited(Exit {
             code: 137,
             oom_killed,
         });
         assert_eq!(runtime.poll(&id), Ok(want), "{run}");
+        assert_eq!(runtime.host_memory_kill(&id), !oom_killed, "{run}");
         runtime.remove(&id).expect("removed");
     }
+    let id = runtime
+        .create_and_start(&node.spec("r1-exit"))
+        .expect("started");
+    runtime.wait_ended(&id);
+    assert_eq!(
+        runtime.poll(&id),
+        Ok(Status::Exited(Exit {
+            code: 3,
+            oom_killed: false,
+        }))
+    );
+    assert!(!runtime.host_memory_kill(&id), "a plain exit");
+    runtime.remove(&id).expect("removed");
+    assert!(!runtime.host_memory_kill(&RunHandle("js-none".to_owned())));
 }
 
 /// Proves a container that did not run (crun's log has an error record) polls as exited
