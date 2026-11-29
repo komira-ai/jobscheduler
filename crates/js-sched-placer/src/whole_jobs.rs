@@ -275,7 +275,7 @@ impl Engine {
     }
 
     /// Queues `job`, a whole-host job that requires `needs` of its host, at the back of the
-    /// scheduler's queue as a whole-machine request held to the time it was submitted, with
+    /// scheduler's queue as a whole-machine request held to the time it was queued from, with
     /// the bars its row holds and those of `mark`, and `mark` itself: its operation.
     fn submit_job(
         &mut self,
@@ -304,7 +304,7 @@ impl Engine {
         let wall = Duration::from_secs(job.spec.wall_limit_secs);
         self.sched.set_max_wall(operation, wall);
         let bars = bars_of(job, mark);
-        let queued_at = farm_of(job.submitted_at);
+        let queued_at = farm_of(job.queued_since());
         let restored = |mark| RestoredWhole {
             operation,
             queued_at,

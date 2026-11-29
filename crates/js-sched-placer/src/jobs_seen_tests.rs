@@ -26,7 +26,7 @@ use crate::place::SchedPlacer;
 struct Failures(Mutex<u32>);
 
 impl PassMetrics for Failures {
-    fn job_placed(&self, _: Duration) {}
+    fn job_placed(&self, _: Duration, _: bool) {}
 
     fn store_write_failed(&self) {
         *self.0.lock().unwrap() += 1;

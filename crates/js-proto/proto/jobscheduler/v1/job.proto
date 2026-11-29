@@ -188,6 +188,23 @@ message JobSpec {
   // names the class, else the image's name and command do. It is part of the job a same-id
   // resubmit is compared on.
   string history_key = 52;
+  // How many seconds earlier than its submit the job is queued: it goes ahead of the jobs of its
+  // priority submitted up to that long before it. The service gives at most 600 seconds and cuts
+  // a larger value to 600, so a job never goes ahead of one of its priority submitted more than
+  // ten minutes before it, and a stream of such jobs cannot keep the others waiting for ever. 0
+  // when not given: queued at its submit. A release build asks for it so that its jobs go ahead
+  // of pull-request checks. Like the priority, it is not part of the job a same-id resubmit is
+  // compared on, and such a resubmit does not change it. A server released before this field
+  // skips it and queues the job at its submit.
+  uint32 queue_lead_seconds = 53;
+  // The id of an earlier job of the same client whose work this job does again because the farm
+  // ended it (LOST, or FAILED_TO_START): this job takes that job's place in the queue instead of
+  // going behind the jobs submitted since. An id that names no such job (unknown, deleted,
+  // another client's, not ended, or ended by its own run or a cancel) is not refused: the job is
+  // queued as though it named none. Empty: none. Refused naming spec.rerunOf when it is not a
+  // job id. Not part of the job a same-id resubmit is compared on. A server released before this
+  // field skips it and queues the job at its submit.
+  string rerun_of = 54;
   // The read-only layers of the job's root, base first, stacked on image (or in place of it,
   // when image is empty): at most 16. A later layer's file hides an earlier one's. With
   // layers, the root is writable and the writes are the job's own, and the job runs in a

@@ -14,6 +14,7 @@ use crate::error::JobStoreError;
 use crate::ids::{AllocationId, ClientName, IdSource, JobId, RandomIds};
 use crate::keys;
 use crate::queue::QueueTrail;
+use crate::queue_place::{Entry, QueueHint};
 use crate::record::{
     AllocationRecord, AllocationStep, Booked, EndReason, HostBooking, JobRecord, JobSpec, JobState,
     may_move,
@@ -421,15 +422,38 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         job: NewJob,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
+        self.insert_queued_hinted(job, &QueueHint::default(), stored)
+    }
+
+    /// [`JobStore::insert_queued_after_get`], with the place in the queue `hint` asks for
+    /// ([`QueueHint`]): a job this call records is queued from that place, kept in its row
+    /// ([`JobRecord::queue_from`]). The job `hint.rerun_of` names is read only for a job this call
+    /// records; a stored job answered is as it was recorded, whatever the hint.
+    ///
+    /// # Errors
+    /// As [`JobStore::insert_queued`], and [`JobStoreError::UnknownRow`] when the row of the
+    /// job `hint.rerun_of` names is one a later build wrote.
+    pub fn insert_queued_hinted(
+        &self,
+        job: NewJob,
+        hint: &QueueHint,
+        stored: Option<JobRecord>,
+    ) -> Result<Inserted, JobStoreError> {
         let NewJob {
             id,
             spec,
             priority,
             client,
         } = job;
+        let earlier = match (&stored, &hint.rerun_of) {
+            (None, Some(earlier)) => self.get_job(earlier)?,
+            _ => None,
+        };
+        let entry = Entry::of(hint, earlier.as_ref(), client.as_ref());
+        let job = (spec, priority, entry);
         match id {
-            Some(id) => self.insert_with_id(id, spec, priority, client, stored),
-            None => self.insert_minted(&spec, priority, client.as_ref()),
+            Some(id) => self.insert_with_id(id, job, client, stored),
+            None => self.insert_minted(&job, client.as_ref()),
         }
     }
 
@@ -443,16 +467,15 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     fn insert_with_id(
         &self,
         id: JobId,
-        spec: JobSpec,
-        priority: i32,
+        job: (JobSpec, i32, Entry),
         client: Option<ClientName>,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
         if let Some(record) = stored {
-            return held(record, &id, &spec);
+            return held(record, &id, &job.0);
         }
         let (record, written) = self.write_stamped(&mut |now| {
-            let record = queued_record(id.clone(), spec.clone(), priority, client.clone(), now);
+            let record = queued_record(id.clone(), &job, client.clone(), now);
             self.recorded(record)
         })?;
         match written {
@@ -472,15 +495,13 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 
     fn insert_minted(
         &self,
-        spec: &JobSpec,
-        priority: i32,
+        job: &(JobSpec, i32, Entry),
         client: Option<&ClientName>,
     ) -> Result<Inserted, JobStoreError> {
         for _ in 0..MINT_TRIES {
             let id = JobId::minted(self.ids.mint()?);
             let (record, written) = self.write_stamped(&mut |now| {
-                let record =
-                    queued_record(id.clone(), spec.clone(), priority, client.cloned(), now);
+                let record = queued_record(id.clone(), job, client.cloned(), now);
                 self.recorded(record)
             })?;
             if let Ok((_, step)) = written {
@@ -866,17 +887,18 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 }
 
 /// The record of the job `id` as it is queued, submitted at `submitted_at`.
+/// The record of the job `(spec, priority, entry)` recorded as `id` at `submitted_at`, queued
+/// from the place `entry` gives it.
 fn queued_record(
     id: JobId,
-    spec: JobSpec,
-    priority: i32,
+    (spec, priority, entry): &(JobSpec, i32, Entry),
     client: Option<ClientName>,
     submitted_at: StoreTime,
 ) -> JobRecord {
     JobRecord {
         id,
-        spec,
-        priority,
+        spec: spec.clone(),
+        priority: *priority,
         state: JobState::Queued,
         submitted_at,
         placed_at: None,
@@ -899,6 +921,8 @@ fn queued_record(
         start_failure_detail: None,
         lost_cause: None,
         retry_memory_bytes: None,
+        queue_from: entry.queue_from(submitted_at),
+        queue_lead_secs: entry.lead_secs,
     }
 }
 

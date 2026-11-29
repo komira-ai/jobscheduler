@@ -1,0 +1,65 @@
+//! Where a job entered the queue ([`crate::JobRecord::queue_from`] and
+//! [`crate::JobRecord::queue_lead_secs`]): tag 78 of a job row, the time the queue orders it by
+//! as any time of a row is written, and tag 79, its queue lead in whole seconds as a big-endian
+//! `u32`.
+//!
+//! Each tag is written only for a job that has one (a time earlier than its submit, a lead above
+//! 0), so the row of every other job is the bytes a build before the tags wrote, and a row
+//! without them reads as queued from its submit with no lead. A build before the tags keeps
+//! them as fields it does not know and writes them back unchanged; it orders the job by its
+//! submit, as it ordered every job.
+//!
+//! **Additive (B8).** A value this build does not read (a time that is not twelve bytes or whose
+//! nanoseconds are a second or more, a lead that is not four bytes) is neither an error nor
+//! dropped: the job reads without it, and the field stays among the fields the record carries, so
+//! the next write of the row keeps it for the build that wrote it. Both only move a job forward
+//! in the queue, so reading none hides nothing and refuses nothing.
+
+use js_state::StoreTime;
+
+use super::{Fields, Writer, time, time_of};
+
+/// The tags this field adds to a job row.
+pub(crate) mod job_queue_place_tag {
+    /// The time the queue orders the job by, when earlier than its submit (a time).
+    pub const QUEUE_FROM: u16 = 78;
+    /// The job's queue lead in whole seconds, when above 0 (a big-endian `u32`).
+    pub const QUEUE_LEAD: u16 = 79;
+}
+
+use job_queue_place_tag::{QUEUE_FROM, QUEUE_LEAD};
+
+/// Puts where the job entered the queue in `row`: its queue time when it has one, its lead
+/// when above 0.
+pub(super) fn put_job(row: &mut Writer, from: Option<StoreTime>, lead_secs: u32) {
+    row.put_opt(QUEUE_FROM, from.map(time));
+    row.put_opt(
+        QUEUE_LEAD,
+        (lead_secs > 0).then(|| lead_secs.to_be_bytes().to_vec()),
+    );
+}
+
+/// Where the job of `fields` entered the queue: each value the row holds that this build reads
+/// is taken from the fields; any other value is left among them to be carried.
+pub(super) fn take_job(fields: &mut Fields) -> (Option<StoreTime>, u32) {
+    let from = fields
+        .0
+        .get(&QUEUE_FROM)
+        .and_then(|value| time_of(QUEUE_FROM, value.clone()).ok());
+    if from.is_some() {
+        fields.0.remove(&QUEUE_FROM);
+    }
+    let lead = fields
+        .0
+        .get(&QUEUE_LEAD)
+        .and_then(|value| <[u8; 4]>::try_from(value.as_slice()).ok())
+        .map(u32::from_be_bytes);
+    if lead.is_some() {
+        fields.0.remove(&QUEUE_LEAD);
+    }
+    (from, lead.unwrap_or(0))
+}
+
+#[cfg(test)]
+#[path = "queue_place_fields_tests.rs"]
+mod tests;

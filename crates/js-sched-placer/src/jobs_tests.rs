@@ -31,6 +31,7 @@ use crate::place::SchedPlacer;
 #[derive(Default)]
 struct Recorder {
     placed: Mutex<Vec<Duration>>,
+    led: Mutex<Vec<Duration>>,
     started: Mutex<Vec<(JobId, HostId)>>,
     tainted: Mutex<Vec<(HostId, JobId)>>,
     failed: Mutex<u32>,
@@ -38,8 +39,11 @@ struct Recorder {
 }
 
 impl PassMetrics for Recorder {
-    fn job_placed(&self, waited: Duration) {
+    fn job_placed(&self, waited: Duration, led: bool) {
         self.placed.lock().unwrap().push(waited);
+        if led {
+            self.led.lock().unwrap().push(waited);
+        }
     }
 
     fn store_write_failed(&self) {

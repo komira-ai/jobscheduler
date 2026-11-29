@@ -615,6 +615,8 @@ mod tests {
             start_failure_detail: None,
             lost_cause: None,
             retry_memory_bytes: None,
+            queue_from: None,
+            queue_lead_secs: 0,
             attempt: crate::AttemptTrail::default(),
         }
     }

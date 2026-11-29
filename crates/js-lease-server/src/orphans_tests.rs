@@ -58,7 +58,7 @@ impl Told {
 }
 
 impl MetricsSink for Told {
-    fn job_placed(&self, _: Duration) {}
+    fn job_placed(&self, _: Duration, _: bool) {}
     fn start_failed(&self, _: js_jobs::StartFailure) {}
     fn job_lost(&self) {}
     fn store_write_failed(&self) {}

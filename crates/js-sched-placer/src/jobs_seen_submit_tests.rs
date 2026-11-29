@@ -43,7 +43,7 @@ impl Told {
 }
 
 impl PassMetrics for Told {
-    fn job_placed(&self, _: Duration) {}
+    fn job_placed(&self, _: Duration, _: bool) {}
 
     fn store_write_failed(&self) {}
 

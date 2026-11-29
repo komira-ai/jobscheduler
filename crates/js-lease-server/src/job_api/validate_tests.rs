@@ -130,6 +130,8 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
         mounts: Vec::new(),
         host_ports: Vec::new(),
         history_key: Default::default(),
+        queue_lead_seconds: 0,
+        rerun_of: String::new(),
         retry: None,
         callback: None,
     };
@@ -153,6 +155,7 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
         id: Some(JobId::parse("job-1").unwrap()),
         spec: recorded,
         priority: 7,
+        hint: js_jobs::QueueHint::default(),
         wanted,
     };
     assert_eq!(checked, expected);

@@ -178,6 +178,8 @@ mod scan_tests;
 #[cfg(test)]
 mod statements_tests;
 #[cfg(test)]
+mod submit_queue_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod writes_rig;

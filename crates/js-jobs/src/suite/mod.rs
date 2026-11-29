@@ -223,6 +223,7 @@ where
     a_failed_sweep_or_raise_changes_nothing(backend);
     a_sweep_that_loses_to_a_raise_is_stale(backend);
     queued_lists_the_queue_in_order(backend);
+    a_job_enters_the_queue_where_its_hint_places_it(backend);
     live_allocations_lists_every_booked_or_releasing_allocation(backend);
     a_free_with_rows_beside_it_is_one_commit(backend);
     ended_job_record_holds_no_file_bytes(backend);
@@ -464,6 +465,7 @@ macro_rules! job_store_tests {
             a_failed_sweep_or_raise_changes_nothing,
             a_sweep_that_loses_to_a_raise_is_stale,
             queued_lists_the_queue_in_order,
+            a_job_enters_the_queue_where_its_hint_places_it,
             live_allocations_lists_every_booked_or_releasing_allocation,
             a_free_with_rows_beside_it_is_one_commit,
             ended_job_record_holds_no_file_bytes,

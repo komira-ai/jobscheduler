@@ -60,6 +60,7 @@ use js_callback::AddressRule;
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, mount_provider_key};
 use js_jobs::{
     Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy,
+    QueueHint,
 };
 use js_proto::v1;
 use js_types::{
@@ -87,6 +88,8 @@ pub(crate) struct Valid {
     pub(crate) spec: JobSpec,
     /// Its priority, which is not part of the job.
     pub(crate) priority: i32,
+    /// The place in the queue it asks for, which is not part of the job either.
+    pub(crate) hint: QueueHint,
     /// What admission asks of a host.
     pub(crate) wanted: Requirements,
 }
@@ -126,7 +129,11 @@ pub(crate) fn job(
     callbacks: &AddressRule,
 ) -> Result<Valid, Fault> {
     let spec = spec.ok_or(Fault::Field("spec"))?;
-    let id = id(&spec.job_id)?;
+    let hint = QueueHint {
+        lead: Duration::from_secs(u64::from(spec.queue_lead_seconds)),
+        rerun_of: id(&spec.rerun_of, "spec.rerunOf")?,
+    };
+    let id = id(&spec.job_id, "spec.jobId")?;
     let image = Some(spec.image.as_str())
         .filter(|image| !image.is_empty())
         .map(ImageDigestRef::parse)
@@ -220,6 +227,7 @@ pub(crate) fn job(
         id,
         spec: job,
         priority: spec.priority,
+        hint,
         wanted,
     })
 }
@@ -236,13 +244,13 @@ fn imageless(image: Option<&ImageDigestRef>, command: &str, layers: &[Layer]) ->
     js_types::path::absolute(command).map_err(|_| Fault::Field("spec.command"))
 }
 
-/// The client's id: none when empty, else a job id.
-fn id(text: &str) -> Result<Option<JobId>, Fault> {
+/// A job id the client names in `field`: none when empty, else a job id.
+fn id(text: &str, field: &'static str) -> Result<Option<JobId>, Fault> {
     match text.is_empty() {
         true => Ok(None),
         false => JobId::parse(text)
             .map(Some)
-            .map_err(|_| Fault::Field("spec.jobId")),
+            .map_err(|_| Fault::Field(field)),
     }
 }
 
@@ -531,3 +539,7 @@ fn retry(policy: Option<&v1::RetryPolicy>) -> Result<Option<RetryPolicy>, Fault>
 #[cfg(test)]
 #[path = "validate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "validate_queue_tests.rs"]
+mod queue_tests;

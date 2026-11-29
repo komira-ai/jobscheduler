@@ -226,8 +226,8 @@
 //! | [`JobStore::end_and_unmark`] | as [`JobStore::end_job`] (nothing for an ended job), and delete `mark/<id>` at its version, or check it absent; nothing when the job has ended and has no mark |
 //!
 //! Two reads serve the placement engine: [`JobStore::queued`], every queued job in queue
-//! order ([`queue_order`]: the higher priority first, then the earlier submit, then the job
-//! id), read through the `idx/job/queued/` entries, so the rows of the jobs placed or running
+//! order ([`queue_order`]: the higher priority first, then the earlier queue time, then the
+//! job id), read through the `idx/job/queued/` entries, so the rows of the jobs placed or running
 //! are not read; and [`JobStore::live_allocations`], every booked or releasing allocation,
 //! read through the `idx/alloc/host/` entries.
 //!
@@ -257,6 +257,7 @@ pub mod keys;
 mod memory_retry;
 mod node;
 mod queue;
+mod queue_place;
 mod record;
 mod result;
 #[cfg(any(test, feature = "test-support"))]
@@ -288,6 +289,7 @@ pub use node::{
     Retire, SessionDigest,
 };
 pub use queue::{JobEvent, MAX_JOB_EVENTS, QueueTrail};
+pub use queue_place::{MAX_QUEUE_LEAD, QueueHint};
 pub use record::{
     AllocationRecord, AllocationStep, Booked, Capacity, Constraints, DeclaredPort, DispatchKind,
     DispatchMessage, EndReason, Exclusion, FileDigest, HOST_JOB_TAINT, HostBooking, HostTaint,

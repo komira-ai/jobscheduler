@@ -145,8 +145,8 @@ pub fn job_network(policy: NetworkPolicy) -> JobNetwork {
 /// What a pass tells the server's metrics: each committed placement, with how long its job
 /// waited since its submit, each write whose commit failed, and where it took the job tables.
 pub trait PassMetrics {
-    /// A queued job was placed, `waited` after it was submitted.
-    fn job_placed(&self, waited: Duration);
+    /// A queued job was placed, `waited` after it was submitted; `led` when it had a queue lead.
+    fn job_placed(&self, waited: Duration, led: bool);
     /// A write of the pass failed (a placement's commit, or a whole-host job's mark): it did
     /// not land.
     fn store_write_failed(&self);
@@ -922,7 +922,7 @@ impl Noted {
 /// store committed: its start, and for a job that runs on the host itself the host's taint.
 fn told(record: &JobRecord, host: &HostId, (starts, metrics): (&dyn JobStarts, &dyn PassMetrics)) {
     let at = record.placed_at.unwrap_or(record.submitted_at);
-    metrics.job_placed(at.since(record.submitted_at));
+    metrics.job_placed(at.since(record.submitted_at), record.queue_lead_secs > 0);
     starts.placed(&record.id, host);
     if record.spec.constraints.isolation == Isolation::Host {
         starts.tainted(host, &record.id);

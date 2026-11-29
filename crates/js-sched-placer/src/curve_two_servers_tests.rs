@@ -33,7 +33,7 @@ const LIMIT: u64 = 96_800;
 struct Silent;
 
 impl PassMetrics for Silent {
-    fn job_placed(&self, _: Duration) {}
+    fn job_placed(&self, _: Duration, _: bool) {}
     fn store_write_failed(&self) {}
 }
 

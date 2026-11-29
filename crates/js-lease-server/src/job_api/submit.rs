@@ -310,6 +310,7 @@ pub(super) async fn submit_job(
             return Err(no_capable_host());
         }
     }
+    let hint = valid.hint;
     let new = NewJob {
         id: valid.id,
         spec: valid.spec,
@@ -320,7 +321,7 @@ pub(super) async fn submit_job(
     let (inserted, statuses) = api
         .on_tables(move |jobs| {
             let (inserted, took, checkout) =
-                inserting.timed_checkouts(|| jobs.insert_queued_after_get(new, stored));
+                inserting.timed_checkouts(|| jobs.insert_queued_hinted(new, &hint, stored));
             let sink = inserting.sink();
             sink.submit_phase(SubmitPhase::InsertCheckout, checkout);
             sink.submit_phase(

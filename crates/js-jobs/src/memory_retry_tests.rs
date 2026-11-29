@@ -43,6 +43,8 @@ fn job(needs: Needs, asked: Option<u64>) -> JobRecord {
         capacity_refusals: Vec::new(),
         queue: QueueTrail::default(),
         attempt: AttemptTrail::default(),
+        queue_from: None,
+        queue_lead_secs: 0,
         carried: Carried::default(),
     }
 }

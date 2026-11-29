@@ -469,6 +469,8 @@ pub fn spec() -> JobSpec {
             propagation: js_proto::v1::MountPropagation::Private.into(),
         }],
         history_key: Default::default(),
+        queue_lead_seconds: 0,
+        rerun_of: String::new(),
         retry: Some(js_proto::v1::RetryPolicy {
             max_attempts: u32::MAX,
             initial_backoff_seconds: Some(0),

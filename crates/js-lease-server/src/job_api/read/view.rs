@@ -355,6 +355,10 @@ fn spec(id: &str, spec: &JobSpec, priority: i32) -> v1::JobSpec {
             .history_key
             .as_ref()
             .map_or_else(String::new, |class| class.as_str().to_owned()),
+        // Neither is part of the spec a job keeps: the record holds the lead as `queue_lead_secs`
+        // and the rerun only as `queue_from`, so a read shows both as not given.
+        queue_lead_seconds: 0,
+        rerun_of: String::new(),
         retry: spec.retry.as_ref().map(retry),
         callback: spec.callback.as_ref().map(callback),
     }

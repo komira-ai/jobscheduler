@@ -39,7 +39,7 @@ fn host(name: &str) -> HostId {
 struct Failures(Mutex<Vec<StartFailure>>, Mutex<Vec<(String, String)>>);
 
 impl MetricsSink for Failures {
-    fn job_placed(&self, _: Duration) {}
+    fn job_placed(&self, _: Duration, _: bool) {}
     fn start_failed(&self, failure: StartFailure) {
         self.0.lock().unwrap().push(failure);
     }

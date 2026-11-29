@@ -269,12 +269,14 @@ fn job_spec() -> impl Strategy<Value = JobSpec> {
         any::<i32>(),
         entries(),
         text(),
+        any::<u32>(),
+        text(),
     );
     (strings, resources, rest, rootfs(), retry_and_callback()).prop_map(
         |(
             (job_id, image, command, args, env),
             (needs, constraints, wall_limit_seconds, network),
-            (ports, files, priority, labels, history_key),
+            (ports, files, priority, labels, history_key, queue_lead_seconds, rerun_of),
             (host_ports, layers, mounts),
             (retry, callback),
         )| JobSpec {
@@ -304,6 +306,8 @@ fn job_spec() -> impl Strategy<Value = JobSpec> {
             layers,
             mounts,
             history_key,
+            queue_lead_seconds,
+            rerun_of,
             retry,
             callback,
         },
@@ -384,6 +388,8 @@ fn word() -> impl Strategy<Value = String> {
             "env",
             "labels",
             "historyKey",
+            "queueLeadSeconds",
+            "rerunOf",
             "needs",
             "cpuMillis",
             "wallLimitSeconds",

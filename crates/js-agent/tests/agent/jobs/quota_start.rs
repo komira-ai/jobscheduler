@@ -257,7 +257,7 @@ fn arch_of(hello: &Hello) -> &str {
 struct Unread;
 
 impl PassMetrics for Unread {
-    fn job_placed(&self, _: Duration) {}
+    fn job_placed(&self, _: Duration, _: bool) {}
 
     fn store_write_failed(&self) {}
 }

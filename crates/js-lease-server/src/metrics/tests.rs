@@ -120,8 +120,8 @@ async fn fixture(name: &str) -> Fixture {
         .drain(&HostId::new("host-d").unwrap())
         .unwrap();
     let recorder = Arc::new(Recorder::default());
-    recorder.job_placed(Duration::from_secs(1));
-    recorder.job_placed(Duration::from_secs(45));
+    recorder.job_placed(Duration::from_secs(1), false);
+    recorder.job_placed(Duration::from_secs(45), true);
     for failure in [
         StartFailure::NoCapacity,
         StartFailure::StartTimeout,

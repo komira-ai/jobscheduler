@@ -461,8 +461,25 @@ pub struct JobRecord {
     pub attempt: AttemptTrail,
     /// The least memory later attempts book after a kill at its own limit ([`crate::after_kill`]).
     pub retry_memory_bytes: Option<u64>,
+    /// The time the queue orders the job by when it is earlier than `submitted_at`: what its
+    /// queue lead or the earlier job it reruns gave it when it was recorded
+    /// ([`crate::QueueHint`]), kept through every return to the queue. `None`: its submit, and on
+    /// every row an older build wrote.
+    pub queue_from: Option<StoreTime>,
+    /// The queue lead it was given, in whole seconds, at most [`crate::MAX_QUEUE_LEAD`]; `0` for
+    /// none, and on every row an older build wrote.
+    pub queue_lead_secs: u32,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
+}
+
+impl JobRecord {
+    /// The time the queue orders the job by ([`crate::queue_order`]): [`JobRecord::queue_from`],
+    /// else its submit.
+    #[must_use]
+    pub fn queued_since(&self) -> StoreTime {
+        self.queue_from.unwrap_or(self.submitted_at)
+    }
 }
 
 /// What an allocation books on its host.

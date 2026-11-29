@@ -485,8 +485,8 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   below its bursts, so a job tested by it after a wait is placed exactly where its bursts do not fit. (A bound of
   30 s, after which the job was tested flat, was built first and removed: on a busy farm the jobs that waited were
   the ones placed flat, and curve placement became flat placement.)
-  - **It cannot starve.** The walk takes the queue in its order: the higher priority first, then the earlier submit
-    (`js_jobs::queue_order`). A job placed nowhere closes every host it could run on to every job behind it in the
+  - **It cannot starve.** The walk takes the queue in its order: the higher priority first, then the earlier queue
+    time, the submit or the bounded earlier place a job was given ([queue-place.md](queue-place.md); `js_jobs::queue_order`). A job placed nowhere closes every host it could run on to every job behind it in the
     walk (`js_sched::walk_in_order`), so a job submitted later, of any size, takes none of the room it waits
     for. Each slot of its booking is held to each host's cores (section 3), so every host it can run on fits it once
     the host's other bookings and readings leave room, an empty host first of all. A job of higher priority queued
