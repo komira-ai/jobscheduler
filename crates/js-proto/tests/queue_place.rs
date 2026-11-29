@@ -62,12 +62,19 @@ fn the_queue_lead_and_the_rerun_are_additive_on_the_wire() {
     rerun_bytes.extend(b"k1-7-1");
     let old_reader = PreviousSpec::decode(old_bytes.as_slice()).expect("decodes");
     for (asked, bytes) in [(lead, lead_bytes), (rerun, rerun_bytes)] {
-        assert_eq!(asked.encode_to_vec(), bytes, "{asked:?}: other bytes than pinned");
+        assert_eq!(
+            asked.encode_to_vec(),
+            bytes,
+            "{asked:?}: other bytes than pinned"
+        );
         assert_eq!(JobSpec::decode(bytes.as_slice()), Ok(asked.clone()));
         let read = PreviousSpec::decode(bytes.as_slice()).expect("the previous reader decodes");
         assert_eq!(read, old_reader, "{asked:?}");
     }
-    assert_eq!((old_reader.job_id.as_str(), old_reader.priority), ("job-1", 7));
+    assert_eq!(
+        (old_reader.job_id.as_str(), old_reader.priority),
+        ("job-1", 7)
+    );
     let empty = JobSpec {
         queue_lead_seconds: 0,
         rerun_of: String::new(),

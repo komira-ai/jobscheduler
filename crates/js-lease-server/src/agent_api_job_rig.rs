@@ -79,8 +79,6 @@ pub(crate) fn spec() -> JobSpec {
         mounts: Vec::new(),
         host_ports: Vec::new(),
         history_key: Default::default(),
-        queue_lead_seconds: 0,
-        rerun_of: String::new(),
         retry: None,
         callback: None,
     }

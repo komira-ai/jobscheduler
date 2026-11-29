@@ -58,9 +58,15 @@ fn a_job_without_a_place_writes_the_row_it_wrote_before() {
     let read = decode_job(&older).expect("an older row reads");
     assert_eq!((read.queue_from, read.queue_lead_secs), (None, 0));
     let only_from = decode_job(&without(&both, QUEUE_LEAD)).expect("reads");
-    assert_eq!((only_from.queue_from, only_from.queue_lead_secs), (Some(at(1)), 0));
+    assert_eq!(
+        (only_from.queue_from, only_from.queue_lead_secs),
+        (Some(at(1)), 0)
+    );
     let only_lead = decode_job(&without(&both, QUEUE_FROM)).expect("reads");
-    assert_eq!((only_lead.queue_from, only_lead.queue_lead_secs), (None, 600));
+    assert_eq!(
+        (only_lead.queue_from, only_lead.queue_lead_secs),
+        (None, 600)
+    );
 }
 
 // Catches a value a later build wrote refused (hiding the job), read as a place, or dropped when

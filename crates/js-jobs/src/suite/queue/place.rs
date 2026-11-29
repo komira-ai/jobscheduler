@@ -9,15 +9,15 @@ use js_state::{Store, StoreTime};
 
 use crate::suite::{Rig, full_spec, host, job_id, rig, share, whole_host_spec};
 use crate::{
-    ClientName, Inserted, JobEnd, JobRecord, JobSpec, JobState, MAX_QUEUE_LEAD, NewJob,
-    QueueHint, StartFailure,
+    ClientName, Inserted, JobEnd, JobRecord, JobSpec, JobState, MAX_QUEUE_LEAD, NewJob, QueueHint,
+    StartFailure,
 };
 
 /// Every check of this module, each on a store of its own: where a job enters the queue as its
 /// hint asks, and that the hints change nothing they should not.
 pub fn a_job_enters_the_queue_where_its_hint_places_it<B: Backend>(backend: &B) {
     a_lead_is_cut_to_the_cap_and_orders_by_it(backend);
-    a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit(backend);
+    a_short_lead_is_kept_and_a_lead_past_the_origin_queues_from_the_origin(backend);
     a_rerun_of_a_lost_job_takes_its_place_and_a_second_rerun_keeps_it(backend);
     a_rerun_of_a_job_that_failed_to_start_takes_its_place_and_the_earlier_time_wins(backend);
     a_rerun_of_a_job_that_cannot_hand_over_is_queued_at_its_own_submit(backend);
@@ -145,16 +145,16 @@ fn a_lead_is_cut_to_the_cap_and_orders_by_it<B: Backend>(backend: &B) {
 }
 
 /// A lead shorter than the cap is kept as asked, and a lead that reaches back before the
-/// store's clock began is kept in `queue_lead_secs` but queued from the submit (`queue_from`
-/// unset) rather than refused.
-fn a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit<B: Backend>(backend: &B) {
-    let name = "a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit";
+/// store's clock began is kept in `queue_lead_secs` and queues the job from the clock's origin
+/// (never before it, and never refused).
+fn a_short_lead_is_kept_and_a_lead_past_the_origin_queues_from_the_origin<B: Backend>(backend: &B) {
+    let name = "a_short_lead_is_kept_and_a_lead_past_the_origin_queues_from_the_origin";
     let young = rig(backend);
     let cut = submit(&young, "young-lead", None, &lead(300));
     assert_eq!(
-        (cut.record.queue_lead_secs, cut.record.queue_from),
-        (300, None),
-        "{name}: a lead past the origin was not queued from its submit"
+        (cut.record.queue_lead_secs, cut.record.queued_since()),
+        (300, StoreTime::ZERO),
+        "{name}: a lead past the origin was not queued from the origin"
     );
     let rig = rig(backend);
     after(&rig, 1000);
@@ -382,6 +382,9 @@ fn a_job_without_a_hint_has_no_place_of_its_own<B: Backend>(backend: &B) {
         priority: 0,
         client: None,
     };
-    let answer = rig.jobs.insert_queued(again).expect("answers the stored job");
+    let answer = rig
+        .jobs
+        .insert_queued(again)
+        .expect("answers the stored job");
     assert!(!answer.created, "{name}: a plain resubmit recorded a job");
 }

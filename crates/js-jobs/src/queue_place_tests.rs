@@ -110,7 +110,11 @@ fn a_rerun_of_a_job_the_farm_ended_takes_its_place() {
         assert_eq!(entry.queue_from(now), Some(at(100)), "{state:?}");
         let rerun_again = earlier(state, ci.clone(), Some(at(40)));
         let entry = Entry::of(&hint, Some(&rerun_again), ci.as_ref());
-        assert_eq!(entry.queue_from(now), Some(at(40)), "{state:?}: its own place");
+        assert_eq!(
+            entry.queue_from(now),
+            Some(at(40)),
+            "{state:?}: its own place"
+        );
     }
     let lost = earlier(JobState::Lost, ci.clone(), None);
     let led = QueueHint {
@@ -118,8 +122,16 @@ fn a_rerun_of_a_job_the_farm_ended_takes_its_place() {
         ..hint.clone()
     };
     let entry = Entry::of(&led, Some(&lost), ci.as_ref());
-    assert_eq!(entry.queue_from(now), Some(at(100)), "the earlier of the two");
-    assert_eq!(entry.queue_from(at(650)), Some(at(50)), "the lead is earlier");
+    assert_eq!(
+        entry.queue_from(now),
+        Some(at(100)),
+        "the earlier of the two"
+    );
+    assert_eq!(
+        entry.queue_from(at(650)),
+        Some(at(50)),
+        "the lead is earlier"
+    );
 }
 
 // Catches a place handed over by a job the farm did not end (one still queued or running, one
