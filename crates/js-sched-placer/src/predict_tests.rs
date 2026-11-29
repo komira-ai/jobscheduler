@@ -1,11 +1,9 @@
 //! What a walk predicts of each job it places (`js_types::Prediction`), read from the placements
 //! it decides over host `a` of 88 cores (96 800 m at the default CPU slack) at [`NOW_MS`]. The
 //! class `steady` is taught 24 runs of a burst of 64 sixteenths for the first 100 s, which is
-//! what a class needs to pass its four checks; the class `burst` is taught the burst of
-//! [`burst_at`]; `short` is taught a memory series.
+//! what a class needs to pass its four checks; `short` is taught a memory series.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, NewJob};
 use js_types::{
@@ -18,9 +16,7 @@ use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host, hosts};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
-use crate::sizes::curve_rig::{
-    burst_at, busy_until, queued_of, spec_of_class, teach, teach_memory,
-};
+use crate::sizes::curve_rig::{busy_until, queued_of, spec_of_class, teach, teach_memory};
 use crate::sizes::{Curves, JobSizes};
 
 /// The farm time of the walks, in milliseconds.
@@ -39,15 +35,14 @@ fn shape() -> Shape {
 }
 
 /// An engine in mode `curves` over host `a`, booking by curve on the hosts `named` names (every
-/// host when it names none), a job's wait bound `max_wait_ms`.
-fn engine_in(curves: Curves, named: &[&str], max_wait_ms: u64) -> Engine {
+/// host when it names none).
+fn engine_in(curves: Curves, named: &[&str]) -> Engine {
     let settings = Settings {
         curves,
         ..Settings::default()
     };
     let curve = CurveSettings {
         hosts: CurveHosts::new(hosts(named)),
-        max_wait: Duration::from_millis(max_wait_ms),
     };
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(curve);
     engine.host_up(&host("a"), &shape(), at(0));
@@ -171,7 +166,7 @@ fn teach_steady(engine: &mut Engine, tables: &Tables) {
 #[test]
 fn off_predicts_nothing() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::Off, &[], 30_000);
+    let mut engine = engine_in(Curves::Off, &[]);
     let next = queued_of(&tables, "next", "steady");
     let decided = walk(&mut engine, &[next], true);
     assert_eq!(decided.len(), 1);
@@ -181,14 +176,14 @@ fn off_predicts_nothing() {
 /// Asserts the prediction of a job of a class that passes its checks, placed under `on` on a
 /// curve host that holds one live job of 3000 m flat and 12 GiB (and 1 byte): the walk's time,
 /// the mode, the job's flat CPU as it books it, its CPU basis the class's curve slot by slot,
-/// booked by curve with no wait expired, and the host's CPU as the table had it before the job
+/// booked by curve, and the host's CPU as the table had it before the job
 /// was added (the live job's 3000 m at every slot, no residual, 96 800 m of limit). Catches a
 /// prediction that misses the curve, the host's table or the mode, and one made after the job
 /// was added to the table.
 #[test]
 fn on_predicts_the_curve_and_the_host_table_before_the_job_is_added() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &["a"], 30_000);
+    let mut engine = engine_in(Curves::On, &["a"]);
     teach_steady(&mut engine, &tables);
     live(&mut engine, "old", (3_000, 12 * GIB + 1));
     let next = queued_of(&tables, "next", "steady");
@@ -202,7 +197,7 @@ fn on_predicts_the_curve_and_the_host_table_before_the_job_is_added() {
         panic!("{:?}", got.cpu.basis)
     };
     assert_eq!(curve.as_slice(), slots.as_slice());
-    assert!(got.cpu.booked_by_curve & !got.cpu.wait_expired);
+    assert!(got.cpu.booked_by_curve);
     let table = got.host_cpu.clone().unwrap();
     assert_eq!(table.charged.as_slice(), [3_000; 65].as_slice());
     assert_eq!((table.residual, table.limit), (0, 96_800));
@@ -215,7 +210,7 @@ fn on_predicts_the_curve_and_the_host_table_before_the_job_is_added() {
 #[test]
 fn shadow_predicts_the_curve_but_books_flat() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::Shadow, &[], 30_000);
+    let mut engine = engine_in(Curves::Shadow, &[]);
     teach_steady(&mut engine, &tables);
     live(&mut engine, "old", (3_000, GIB));
     let next = queued_of(&tables, "next", "steady");
@@ -223,7 +218,7 @@ fn shadow_predicts_the_curve_but_books_flat() {
     let got = predicted(&decided, "next");
     assert_eq!(got.mode, CurveMode::Shadow);
     assert!(matches!(got.cpu.basis, CpuBasis::Curve(_)));
-    assert!(!got.cpu.booked_by_curve & !got.cpu.wait_expired);
+    assert!(!got.cpu.booked_by_curve);
     assert!(got.host_cpu.is_some());
 }
 
@@ -234,7 +229,7 @@ fn shadow_predicts_the_curve_but_books_flat() {
 #[test]
 fn a_job_that_named_its_cpu_and_memory_is_predicted_at_what_it_named() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &[], 30_000);
+    let mut engine = engine_in(Curves::On, &[]);
     teach_steady(&mut engine, &tables);
     let named = named_of(&tables, "named", "steady", (2_000, 64 * MIB));
     let decided = walk(&mut engine, &[named], false);
@@ -254,7 +249,7 @@ fn a_job_that_named_its_cpu_and_memory_is_predicted_at_what_it_named() {
 #[test]
 fn a_gated_class_names_the_checks_it_failed_and_an_unknown_class_has_no_profile() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &[], 30_000);
+    let mut engine = engine_in(Curves::On, &[]);
     teach(
         engine.sizes(),
         &tables,
@@ -277,33 +272,6 @@ fn a_gated_class_names_the_checks_it_failed_and_an_unknown_class_has_no_profile(
     assert_eq!(got.memory.basis, MemoryBasis::NoProfile);
 }
 
-/// Asserts a job whose wait bound ran out: three live jobs of 30 000 m leave room for the flat
-/// number of a job of `burst` but not for its burst, the wait bound is 0, so the job is placed
-/// flat in the walk that ran the bound out; its prediction still has the curve as its basis, with
-/// the wait expired and not booked by curve. Catches a wait bound that hides the curve basis, and
-/// one that leaves the job claimed to be booked by curve.
-#[test]
-fn a_job_whose_wait_bound_ran_out_keeps_its_curve_and_is_not_booked_by_it() {
-    let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &[], 0);
-    teach(
-        engine.sizes(),
-        &tables,
-        ("burst", 24),
-        &burst_at(20, 352, 140),
-    );
-    for at in 0..3 {
-        live(&mut engine, &format!("fill-{at}"), (30_000, GIB));
-    }
-    let next = queued_of(&tables, "next", "burst");
-    let decided = walk(&mut engine, &[next], false);
-    let got = predicted(&decided, "next");
-    assert!(matches!(got.cpu.basis, CpuBasis::Curve(_)));
-    assert!(got.cpu.wait_expired & !got.cpu.booked_by_curve);
-    let table = got.host_cpu.unwrap();
-    assert_eq!(table.charged.get(0), 90_000);
-}
-
 /// Asserts a host the settings do not book by curve: with the settings naming host `z`, a job of
 /// a class that passes its checks placed on `a` has its curve as its basis but no host CPU table
 /// and is not booked by curve. Catches a table invented for a host that has none, and a job
@@ -311,7 +279,7 @@ fn a_job_whose_wait_bound_ran_out_keeps_its_curve_and_is_not_booked_by_it() {
 #[test]
 fn a_host_the_settings_do_not_name_has_no_cpu_table_and_books_flat() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &["z"], 30_000);
+    let mut engine = engine_in(Curves::On, &["z"]);
     teach_steady(&mut engine, &tables);
     let next = queued_of(&tables, "next", "steady");
     let decided = walk(&mut engine, &[next], false);
@@ -328,7 +296,7 @@ fn a_host_the_settings_do_not_name_has_no_cpu_table_and_books_flat() {
 #[test]
 fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::Shadow, &[], 30_000);
+    let mut engine = engine_in(Curves::Shadow, &[]);
     live(&mut engine, "old", (3_000, GIB));
     let first = named_of(&tables, "first", "any", (2_000, 64 * MIB));
     let second = named_of(&tables, "second", "any", (2_000, 64 * MIB));
@@ -351,7 +319,7 @@ fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
 #[test]
 fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_up() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &[], 30_000);
+    let mut engine = engine_in(Curves::On, &[]);
     teach_memory(engine.sizes(), &tables, ("short", 24), &[2048; 20]);
     teach_memory(engine.sizes(), &tables, ("few", 8), &[2048; 20]);
     live(&mut engine, "old", (3_000, 12 * GIB + 1));
@@ -385,7 +353,7 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     let got = predicted(&decided, "few-next");
     assert_eq!(got.memory.basis, MemoryBasis::Unscored);
 
-    let mut engine = engine_in(Curves::On, &[], 30_000);
+    let mut engine = engine_in(Curves::On, &[]);
     let next = queued_of(&tables, "next", "short");
     let decided = walk(&mut engine, &[next], false);
     assert_eq!(predicted(&decided, "next").host_memory, None);
@@ -398,12 +366,12 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
 #[test]
 fn a_class_has_no_basis_without_profiles_or_bounds() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::On, &[], 30_000);
+    let mut engine = engine_in(Curves::On, &[]);
     teach_steady(&mut engine, &tables);
     let job = queued_of(&tables, "next", "steady");
     let key = JobSizes::key_of(&job);
     assert_eq!(engine.sizes().cpu_basis(&key, None), CpuBasis::NoProfile);
-    let mut off = engine_in(Curves::Off, &[], 30_000);
+    let mut off = engine_in(Curves::Off, &[]);
     assert_eq!(
         off.sizes().memory_basis(&key, GIB, at(NOW_MS)),
         MemoryBasis::NoProfile
@@ -416,7 +384,7 @@ fn a_class_has_no_basis_without_profiles_or_bounds() {
 #[test]
 fn the_placements_of_a_walk_take_their_predictions() {
     let tables = Tables::new();
-    let mut engine = engine_in(Curves::Shadow, &[], 30_000);
+    let mut engine = engine_in(Curves::Shadow, &[]);
     let next = queued_of(&tables, "next", "steady");
     let decided = walk(&mut engine, &[next], false);
     assert_eq!(predicted(&decided, "next").at_ms, NOW_MS);

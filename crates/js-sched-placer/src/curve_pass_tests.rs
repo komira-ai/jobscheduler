@@ -2,12 +2,12 @@
 //! reads of the live jobs, what it commits to the store, and what it tells the server's metrics.
 //! The store's clock and the placer's are the test's, both at [`NOW_MS`] when a pass runs.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use js_jobs::{
-    AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, JobId, JobState, NewJob,
+    AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, EndReason, JobId, JobState,
+    NewJob,
 };
 use js_registry::Placer;
 use js_types::{ManualClock, Resources, Shape, Timestamp};
@@ -28,21 +28,15 @@ const NOW_MS: u64 = 5_000_000;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// What the passes told the metrics: how many wait bounds ran out.
-#[derive(Default)]
-struct Counting {
-    expired: Cell<u64>,
-}
+/// A sink that ignores whatever a pass tells it.
+struct Silent;
 
-impl PassMetrics for Counting {
+impl PassMetrics for Silent {
     fn job_placed(&self, _: Duration) {}
     fn store_write_failed(&self) {}
-    fn curve_wait_expired(&self) {
-        self.expired.set(self.expired.get() + 1);
-    }
 }
 
-impl JobStarts for Counting {
+impl JobStarts for Silent {
     fn placed(&self, _: &JobId, _: &js_types::HostId) {}
     fn tainted(&self, _: &js_types::HostId, _: &JobId) {}
 }
@@ -106,21 +100,8 @@ fn running_named(
     row
 }
 
-/// A sink that ignores whatever a pass tells it, wait bounds included.
-struct Silent;
-
-impl PassMetrics for Silent {
-    fn job_placed(&self, _: Duration) {}
-    fn store_write_failed(&self) {}
-}
-
-impl JobStarts for Silent {
-    fn placed(&self, _: &JobId, _: &js_types::HostId) {}
-    fn tainted(&self, _: &js_types::HostId, _: &JobId) {}
-}
-
 /// One pass of `placer` over `tables` with `a` open as `offer` says: the jobs it placed.
-fn pass(placer: &SchedPlacer, tables: &Tables, offer: OpenHost, told: &Counting) -> Vec<JobId> {
+fn pass(placer: &SchedPlacer, tables: &Tables, offer: OpenHost, told: &Silent) -> Vec<JobId> {
     pass_with(placer, tables, offer, (told, told))
 }
 
@@ -158,11 +139,10 @@ fn offering(cpu_millis: u64) -> OpenHost {
     }
 }
 
-/// The curve settings that name the hosts `named` and wait `max_wait_ms`.
-fn naming(named: &[&str], max_wait_ms: u64) -> CurveSettings {
+/// The curve settings that name the hosts `named`.
+fn naming(named: &[&str]) -> CurveSettings {
     CurveSettings {
         hosts: CurveHosts::new(named.iter().map(|name| host(name)).collect()),
-        max_wait: Duration::from_millis(max_wait_ms),
     }
 }
 
@@ -176,7 +156,7 @@ fn naming(named: &[&str], max_wait_ms: u64) -> CurveSettings {
 fn a_pass_commits_a_job_past_the_stores_cpu_on_a_curve_host_and_not_on_another() {
     for (named, placed) in [("a", true), ("z", false)] {
         let tables = Tables::new();
-        let (placer, _) = placer_in(Curves::On, naming(&[named], 30_000));
+        let (placer, _) = placer_in(Curves::On, naming(&[named]));
         teach(
             placer.engine().sizes(),
             &tables,
@@ -190,7 +170,7 @@ fn a_pass_commits_a_job_past_the_stores_cpu_on_a_curve_host_and_not_on_another()
         }
         tables.set_ms(NOW_MS);
         queued_of(&tables, "next", "steady");
-        let told = Counting::default();
+        let told = Silent;
         let done = pass(&placer, &tables, offering(96_800), &told);
         assert_eq!(
             done,
@@ -236,37 +216,118 @@ fn a_pass_commits_a_job_past_the_stores_cpu_on_a_curve_host_and_not_on_another()
 }
 
 /// A host `a` whose three running jobs of 30 000 m (90 000 m) leave a job of `early` (1000 m
-/// flat) room by its flat number only (its burst of 22 000 m does not fit), with a wait bound of
-/// 0, and that job queued as `next`.
-fn crowded() -> (SchedPlacer, Tables) {
+/// flat) room by its flat number only (its burst of 22 000 m at the 10th slot does not fit), and
+/// that job queued as `next`; with the clock the passes read.
+fn crowded() -> (SchedPlacer, Tables, ManualClock) {
     let tables = Tables::new();
-    let (placer, _) = placer_in(Curves::On, naming(&[], 0));
+    let (placer, clock) = placer_in(Curves::On, naming(&[]));
     let early = burst_at(20, 352, 140);
     teach(placer.engine().sizes(), &tables, ("early", 24), &early);
     for at in 0..3 {
         running(&tables, (&format!("fill-{at}"), "fill"), (30_000, true));
     }
     queued_of(&tables, "next", "early");
-    (placer, tables)
+    (placer, tables, clock)
 }
 
-/// Asserts the wait bound as the server's metrics see it: with a wait bound of 0 the pass over a
-/// crowded host places the job of `early` at once and tells the metrics one wait bound ran out,
-/// and a pass after it with nothing queued tells none; a sink that ignores wait bounds is placed
-/// for the same. Catches an expiry that is not told, or told again by a later pass.
+/// Sets the store's clock and the placer's to `ms`.
+fn now_at(tables: &Tables, clock: &ManualClock, ms: u64) {
+    tables.set_ms(ms);
+    clock.set(Timestamp::from_millis(ms));
+}
+
+/// Frees the allocation of the job `id`: its host confirmed the job is gone.
+fn free(tables: &Tables, id: &str) {
+    let id = JobId::parse(id).unwrap();
+    tables.jobs.free(&id, EndReason::Exited).unwrap();
+}
+
+/// Records the queued job `id` of the class `small`, which names `cpu` millicores and 64 MiB.
+fn queued_named(tables: &Tables, id: &str, cpu: u64) {
+    let new = NewJob {
+        id: Some(JobId::parse(id).unwrap()),
+        spec: spec_of_class("small", cpu, 64 * MIB),
+        priority: 0,
+        client: None,
+    };
+    tables.jobs.insert_queued(new).unwrap();
+}
+
+/// The state of the job `id` in the store.
+fn state_of(tables: &Tables, id: &str) -> JobState {
+    let id = JobId::parse(id).unwrap();
+    tables.jobs.get_job(&id).unwrap().unwrap().state
+}
+
+/// Asserts that a job whose curve does not fit waits for room by its curve, however long: the
+/// job of `early` on the crowded host (its flat 1000 m fits, its burst of 22 000 m does not) is
+/// placed by no pass at once, 29.999 s, 30 s (the old wait bound), 31 s, ten minutes or an hour
+/// after it was first refused, and stays queued; the pass right after one of the running jobs is
+/// freed (60 000 m left, 82 000 m at its burst) places it, committed with its flat 1000 m as every
+/// stored booking is. Catches a job tested with its flat number after a wait, which would place
+/// it at 30 s where its burst does not fit, and a job never placed once room frees.
 #[test]
-fn a_pass_tells_the_metrics_of_each_wait_bound_that_ran_out_once() {
-    let (placer, tables) = crowded();
-    let told = Counting::default();
+fn a_job_whose_curve_does_not_fit_is_never_placed_by_its_flat_number_and_is_placed_once_room_frees()
+{
+    let (placer, tables, clock) = crowded();
+    let told = Silent;
+    for waited in [0, 29_999, 30_000, 31_000, 600_000, 3_600_000] {
+        now_at(&tables, &clock, NOW_MS + waited);
+        let done = pass(&placer, &tables, offering(96_800), &told);
+        assert_eq!(done, Vec::new(), "after {waited} ms");
+        assert_eq!(
+            state_of(&tables, "next"),
+            JobState::Queued,
+            "after {waited} ms"
+        );
+    }
+    free(&tables, "fill-0");
     let done = pass(&placer, &tables, offering(96_800), &told);
     assert_eq!(done, vec![JobId::parse("next").unwrap()]);
-    assert_eq!(told.expired.get(), 1);
-    assert!(pass(&placer, &tables, offering(96_800), &told).is_empty());
-    assert_eq!(told.expired.get(), 1);
+    let next = JobId::parse("next").unwrap();
+    let booked = tables.jobs.get_allocation(&next).unwrap().unwrap().booked;
+    assert!(
+        matches!(
+            booked,
+            Booked::Shape {
+                cpu_millis: 1_000,
+                ..
+            }
+        ),
+        "{booked:?}"
+    );
+}
 
-    let (placer, tables) = crowded();
-    let done = pass_with(&placer, &tables, offering(96_800), (&Silent, &Silent));
-    assert_eq!(done, vec![JobId::parse("next").unwrap()]);
+/// Asserts that a job waiting for room by its curve is not starved by smaller jobs submitted
+/// after it: on the crowded host, `next` (of `early`, submitted first) waits, and the jobs
+/// `small-1` to `small-3`, each naming 1000 m (which fits the host's 6800 m left by its flat
+/// number), submitted after it, one before each pass, wait behind it at every pass,
+/// since a job that waits closes to the jobs behind it the hosts it could run on; once two of the
+/// running jobs are freed, one pass places `next` first and the small jobs after it, in their
+/// submit order. Catches a walk that lets later small jobs take the room a waiting curve job
+/// needs, which would keep the host from ever having room for its burst.
+#[test]
+fn a_waiting_curve_job_is_placed_before_the_smaller_jobs_submitted_after_it() {
+    let (placer, tables, clock) = crowded();
+    let told = Silent;
+    let mut small = Vec::new();
+    for (at, waited) in [60_000, 120_000, 3_600_000].into_iter().enumerate() {
+        now_at(&tables, &clock, NOW_MS + waited);
+        let name = format!("small-{}", at + 1);
+        queued_named(&tables, &name, 1_000);
+        small.push(JobId::parse(&name).unwrap());
+        let done = pass(&placer, &tables, offering(96_800), &told);
+        assert_eq!(done, Vec::new(), "after {waited} ms");
+        for job in &small {
+            assert_eq!(state_of(&tables, job.as_str()), JobState::Queued, "{job}");
+        }
+    }
+    free(&tables, "fill-0");
+    free(&tables, "fill-1");
+    let done = pass(&placer, &tables, offering(96_800), &told);
+    let mut expected = vec![JobId::parse("next").unwrap()];
+    expected.extend(small);
+    assert_eq!(done, expected);
 }
 
 /// Asserts what a pass reads of the live jobs: a job of `early` that started 30 s ago (past its
@@ -289,7 +350,7 @@ fn a_pass_charges_each_live_job_at_the_age_its_record_shows() {
     running(&tables, ("past", "early"), (1_000, true));
     tables.set_ms(NOW_MS);
     running(&tables, ("fresh", "early"), (1_000, false));
-    let told = Counting::default();
+    let told = Silent;
     assert!(pass(&placer, &tables, offering(96_800), &told).is_empty());
     let peaks = placer.curve_view().unwrap().host_peaks;
     assert_eq!(peaks, BTreeMap::from([(host("a"), 22_250)]));
@@ -329,7 +390,7 @@ fn a_running_job_that_named_its_cpu_is_charged_its_flat_number_at_every_slot() {
         );
         tables.set_ms(NOW_MS);
         running_named(&tables, ("held", "early"), (named, 1_000), true);
-        assert!(pass(&placer, &tables, offering(96_800), &Counting::default()).is_empty());
+        assert!(pass(&placer, &tables, offering(96_800), &Silent).is_empty());
         let peaks = placer.curve_view().unwrap().host_peaks;
         assert_eq!(peaks, BTreeMap::from([(host("a"), peak)]), "named {named}");
     }
@@ -455,7 +516,7 @@ fn a_shadow_pass_commits_as_off_does_and_logs_a_job_its_curve_fits_on_no_host() 
         }
         queued_of(&tables, "next", "early");
         let (lines, _guard) = capture_targets();
-        let done = pass(&placer, &tables, offering(96_800), &Counting::default());
+        let done = pass(&placer, &tables, offering(96_800), &Silent);
         let said = lines.taken().into_iter();
         let said: Vec<String> = said
             .filter(|line| line.contains("would place it differently"))
@@ -523,7 +584,7 @@ fn a_live_job_that_cannot_be_read_is_charged_its_flat_number() {
 fn a_pass_commits_the_prediction_with_the_allocation() {
     for curves in [Curves::Off, Curves::On] {
         let tables = Tables::new();
-        let (placer, _) = placer_in(curves, naming(&["a"], 30_000));
+        let (placer, _) = placer_in(curves, naming(&["a"]));
         teach(
             placer.engine().sizes(),
             &tables,

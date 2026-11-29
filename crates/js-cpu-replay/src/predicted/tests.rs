@@ -493,7 +493,6 @@ fn every_basis_of_a_prediction_reads_as_itself() {
         json!({
             "flatMillis": "700",
             "basis": "PREDICTION_BASIS_NAMED",
-            "waitExpired": true,
         }),
         json!({ "flatMib": 64, "basis": "PREDICTION_BASIS_UNSCORED" }),
     );
@@ -501,7 +500,7 @@ fn every_basis_of_a_prediction_reads_as_itself() {
     let named = read_prediction(&named);
     assert_eq!(named.mode, CurveMode::Shadow);
     assert_eq!(named.cpu.basis, CpuBasis::Named);
-    assert!(named.cpu.wait_expired && !named.cpu.booked_by_curve);
+    assert!(!named.cpu.booked_by_curve);
     assert_eq!(named.memory.basis, MemoryBasis::Unscored);
     assert_eq!((named.cpu_at(9), named.memory_at(9)), (700, 64));
     assert!(named.host_cpu.is_none() && named.host_memory.is_none());

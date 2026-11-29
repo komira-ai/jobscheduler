@@ -21,6 +21,7 @@ fn hello() -> NodeHello {
         phase: Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
     }
 }
 

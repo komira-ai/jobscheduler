@@ -868,7 +868,6 @@ fn prediction_of(
             flat_millis: 1_500,
             basis: cpu,
             booked_by_curve: true,
-            wait_expired: true,
         },
         memory: MemoryPrediction {
             flat_mib: 256,
@@ -916,7 +915,7 @@ fn an_ended_booking_is_told_with_its_prediction_its_start_and_its_class() {
     assert_eq!(cpu.basis, i32::from(wire::PredictionBasis::Curve));
     assert_eq!(cpu.curve_millis, vec![3; 65]);
     assert!(cpu.failed_checks.is_empty());
-    assert!(cpu.judged_by_curve && cpu.wait_expired);
+    assert!(cpu.judged_by_curve);
     let memory = p.memory.unwrap();
     assert_eq!(memory.flat_mib, 256);
     assert_eq!(memory.basis, i32::from(wire::PredictionBasis::Curve));

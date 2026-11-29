@@ -20,7 +20,6 @@ fn full() -> Prediction {
             flat_millis: 4_250,
             basis: CpuBasis::Curve(slots(|slot| 250 + slot * 300)),
             booked_by_curve: true,
-            wait_expired: false,
         },
         memory: MemoryPrediction {
             flat_mib: 16_384,
@@ -48,7 +47,6 @@ fn flat(cpu: CpuBasis, memory: MemoryBasis) -> Prediction {
             flat_millis: 22_000,
             basis: cpu,
             booked_by_curve: false,
-            wait_expired: true,
         },
         memory: MemoryPrediction {
             flat_mib: 4_096,
@@ -61,7 +59,7 @@ fn flat(cpu: CpuBasis, memory: MemoryBasis) -> Prediction {
 
 /// Asserts that every kind of prediction reads back as it was written: each CPU basis
 /// (curve, named, no profile, gated with each set of failed checks), each memory basis, both
-/// modes, both flags, and a host with and without each table.
+/// modes, the flag set and not, and a host with and without each table.
 #[test]
 fn a_prediction_reads_back_as_written() {
     let mut all = vec![full()];
@@ -82,7 +80,6 @@ fn a_prediction_reads_back_as_written() {
     all.push(cpu_only);
     let mut memory_only = full();
     memory_only.host_cpu = None;
-    memory_only.cpu.wait_expired = true;
     memory_only.cpu.booked_by_curve = false;
     all.push(memory_only);
     for prediction in all {
@@ -130,7 +127,7 @@ fn a_flat_prediction_has_a_fixed_layout() {
         2, 1, 1, // mode: shadow
         3, 3, 0xf0, 0xab, 0x01, // CPU flat: 22,000
         4, 2, 4, 0b0101, // CPU basis: gated, scored and calibrated held
-        6, 1, 2, // CPU flags: the wait ran out
+        6, 1, 0, // CPU flags: not booked by curve
         7, 2, 0x80, 0x20, // memory flat: 4,096 MiB
         8, 1, 4, // memory basis: unscored
     ];
@@ -161,6 +158,19 @@ fn a_field_of_a_later_release_is_skipped() {
             Some(prediction.clone()),
             "{tag}"
         );
+    }
+}
+
+/// Asserts that a flags byte with bits this release does not know reads as its first bit says.
+#[test]
+fn flag_bits_it_does_not_know_are_ignored() {
+    for booked in [false, true] {
+        let mut prediction = full();
+        prediction.cpu.booked_by_curve = booked;
+        let mut bytes = prediction.encode();
+        let at = bytes.windows(3).position(|w| w[..2] == [6, 1]).unwrap();
+        bytes[at + 2] |= 0b1111_1110;
+        assert_eq!(Prediction::decode(&bytes), Some(prediction));
     }
 }
 

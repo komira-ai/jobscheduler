@@ -21,7 +21,6 @@ fn prediction() -> Prediction {
             flat_millis: 2_000,
             basis: CpuBasis::Curve(slots(7).unwrap()),
             booked_by_curve: true,
-            wait_expired: false,
         },
         memory: MemoryPrediction {
             flat_mib: 512,

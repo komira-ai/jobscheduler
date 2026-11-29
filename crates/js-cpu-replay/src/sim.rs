@@ -690,7 +690,6 @@ impl<'a> World<'a> {
             let alone = best.is_none() && self.stuck(&new, limit);
             self.outcome.alone += usize::from(alone);
             let Some((_, at)) = best.or(alone.then_some((ALONE, 0))) else {
-                self.stall(&new, now);
                 return;
             };
             self.queue.pop_front();
@@ -724,7 +723,6 @@ impl<'a> World<'a> {
         self.outcome.waits.push(wait);
         self.outcome.waited[new.job] = wait;
         self.outcome.curved[new.job] = new.curve.is_some();
-        self.curves.placed();
         let host = &mut self.hosts[at];
         host.bytes += new.booking.bytes;
         host.runs.push(new);

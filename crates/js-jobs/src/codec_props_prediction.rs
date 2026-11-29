@@ -62,7 +62,6 @@ pub(super) fn prediction() -> impl Strategy<Value = Prediction> {
             any::<u64>(),
             cpu_basis(),
             any::<bool>(),
-            any::<bool>(),
             any::<u64>(),
             memory_basis(),
         ),
@@ -74,7 +73,7 @@ pub(super) fn prediction() -> impl Strategy<Value = Prediction> {
         .prop_map(
             |(
                 (at_ms, mode),
-                (flat_millis, basis, booked_by_curve, wait_expired, flat_mib, memory),
+                (flat_millis, basis, booked_by_curve, flat_mib, memory),
                 (host_cpu, host_memory),
             )| Prediction {
                 at_ms,
@@ -83,7 +82,6 @@ pub(super) fn prediction() -> impl Strategy<Value = Prediction> {
                     flat_millis,
                     basis,
                     booked_by_curve,
-                    wait_expired,
                 },
                 memory: MemoryPrediction {
                     flat_mib,

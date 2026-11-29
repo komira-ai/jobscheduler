@@ -150,10 +150,8 @@ pub struct CpuPrediction {
     /// What it was predicted from.
     pub basis: CpuBasis,
     /// Whether its host judged it by its curve: under `on`, on a host the settings book by curve,
-    /// with a curve whose wait bound had not run out. Otherwise the host judged its flat number.
+    /// for a class that books its curve. Otherwise the host judged its flat number.
     pub booked_by_curve: bool,
-    /// Whether its curve had found no host within the wait bound, so it was judged flat.
-    pub wait_expired: bool,
 }
 
 /// What a job's memory was predicted from.
@@ -274,7 +272,7 @@ impl Prediction {
         if let Some(curve) = curve {
             field(&mut out, tag::CPU_CURVE, &slots(curve));
         }
-        let flags = u8::from(self.cpu.booked_by_curve) | (u8::from(self.cpu.wait_expired) << 1);
+        let flags = u8::from(self.cpu.booked_by_curve);
         field(&mut out, tag::CPU_FLAGS, &[flags]);
         field(&mut out, tag::MEMORY_FLAT, &varint(self.memory.flat_mib));
         let (basis, curve) = match &self.memory.basis {
@@ -368,7 +366,6 @@ impl Prediction {
                 flat_millis: number(tag::CPU_FLAT)?,
                 basis: cpu_basis,
                 booked_by_curve: flags & 1 != 0,
-                wait_expired: flags & 2 != 0,
             },
             memory: MemoryPrediction {
                 flat_mib: number(tag::MEMORY_FLAT)?,

@@ -153,6 +153,7 @@ impl Observe for Returning<'_> {
             phase: js_agent_wire::Phase::Serving,
             agent_process: None,
             agent_version: None,
+            swap_bytes: None,
         };
         self.0.hello_node(host, &hello).unwrap();
         Ok(Seen::Absent)
@@ -262,6 +263,7 @@ fn hello(jobs: &ServerJobs, name: &str) -> u64 {
         phase: js_agent_wire::Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
     };
     jobs.hello_node(&host(name), &hello).unwrap().record.epoch
 }

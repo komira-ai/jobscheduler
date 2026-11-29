@@ -494,6 +494,7 @@ fn host(entry: HostEntry, mut live: Live) -> wire::Host {
         taint_reason: entry.taint.map(|taint| taint.reason).unwrap_or_default(),
         agent_version: entry.agent_version.unwrap_or_default(),
         orphans: entry.orphans,
+        swap_bytes: entry.swap_bytes,
     }
 }
 

@@ -300,6 +300,7 @@ fn an_adopted_session_is_booked_at_the_claim_its_row_keeps() {
         phase: Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
         silent_for: Duration::ZERO,
         binding: Some(Binding::new(cred("t"), None)),
     };

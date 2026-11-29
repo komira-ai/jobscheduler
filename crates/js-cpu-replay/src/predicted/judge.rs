@@ -258,8 +258,8 @@ pub struct Row<'a> {
 }
 
 /// What the placed job's host judged it to book at `slot`: its curve's value when it was booked
-/// by its curve, else its flat number (under `shadow`, after its wait bound, or on a host the
-/// settings do not name).
+/// by its curve, else its flat number (under `shadow`, or on a host the settings do not
+/// name).
 fn judged_cpu(prediction: &Prediction, slot: usize) -> u64 {
     if prediction.cpu.booked_by_curve {
         prediction.cpu_at(slot)

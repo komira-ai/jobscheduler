@@ -181,11 +181,8 @@ message CpuPrediction {
   // basis GATED.
   repeated string failed_checks = 4;
   // The job's host judged its CPU by its curve, not its flat number: under the on mode, on a
-  // host the settings name for curves, before its wait bound ran out.
+  // host the settings name for curves.
   bool judged_by_curve = 5;
-  // The job waited past the time a curve may keep it queued, so it was placed on its flat
-  // number.
-  bool wait_expired = 6;
 }
 
 // What the placer predicted of a job's memory.

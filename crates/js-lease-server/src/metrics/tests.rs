@@ -163,7 +163,6 @@ async fn fixture(name: &str) -> Fixture {
     }
     (0..2).for_each(|_| recorder.start_refused(&host_a, "no-capacity"));
     recorder.start_refused(&host_b, "input-not-allowed");
-    (0..2).for_each(|_| recorder.curve_wait_expired());
     recorder.agent_body_too_large(AgentRoute::Hello);
     (0..2).for_each(|_| recorder.agent_body_too_large(AgentRoute::Heartbeat));
     recorder.unknown_jobs_found(&host_a, 3);
@@ -234,7 +233,7 @@ async fn scraped_as_served(fixture: &Fixture) -> String {
 /// CPU, so none free; `host-c` booked whole by a job; `host-b` and `host-d` free), `host-d`'s `draining`
 /// mark, and
 /// every event the recorder was told, histograms cumulative, and the placement families of a
-/// fixed telemetry (the hosts told no load, so no pressure and no OOM series, and `host-b`
+/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series, and `host-b`
 /// the one host kept empty). It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.
@@ -344,6 +343,7 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         live: true,
         cpu_pressure_some_usec: None,
         actions_oom_events: None,
+        host_swap_used_bytes: None,
     };
     let expected = super::render::Snapshot {
         jobs: None,
@@ -446,29 +446,6 @@ fn a_refusal_is_written_with_its_host_and_reason_labels() {
     let text = render(&seen, &recorder);
     let line = "\njs_placement_refusals_total{host=\"h\",reason=\"cpu\"} 1\n";
     assert!(text.contains(line), "{line} is not in:\n{text}");
-}
-
-/// Asserts that the curve wait expiry counter is written at zero before any expiry, as one
-/// line under its HELP and TYPE, and that it reads each expiry the pass sink forwards: three
-/// calls through the sink give 3. Catches a counter written only after its first event, a pass
-/// sink that does not forward the expiry, and one that counts it twice.
-#[test]
-fn the_pass_sink_counts_each_curve_wait_expiry_and_zero_is_written() {
-    use js_sched_placer::engine::jobs::PassMetrics;
-    let recorder = Recorder::default();
-    let seen = super::render::Snapshot {
-        jobs: None,
-        hosts: Vec::new(),
-        curves: None,
-        telemetry: None,
-        memory: None,
-    };
-    let zero = "# TYPE js_curve_wait_expiries_total counter\njs_curve_wait_expiries_total 0\n";
-    assert!(render(&seen, &recorder).contains(zero));
-    let sink = PassSink(&recorder);
-    (0..3).for_each(|_| sink.curve_wait_expired());
-    let three = "\njs_curve_wait_expiries_total 3\n";
-    assert!(render(&seen, &recorder).contains(three));
 }
 
 /// Asserts the two curve families of a scrape that read a view: `js_curve_classes` has its
@@ -806,20 +783,6 @@ fn a_label_value_escapes_backslash_quote_and_line_feed() {
 fn the_off_meter_times_nothing() {
     let (done, took) = Meter::off().timed(|| 7);
     assert_eq!((done, took), (7, Duration::ZERO));
-}
-
-/// Asserts that a sink with no counter of its own for the curve wait expiry (the sink of a
-/// server without `--metrics-listen`) takes the event and counts nothing, and the recorder
-/// beside it, told through the same trait object, counts it once. Catches an expiry that
-/// panics where no one counts it, and a recorder that is not reached through the trait.
-#[test]
-fn a_sink_without_a_counter_takes_a_curve_wait_expiry_and_the_recorder_counts_it() {
-    let recorder = Recorder::default();
-    let sinks: [&dyn MetricsSink; 2] = [&NoMetrics, &recorder];
-    for sink in sinks {
-        sink.curve_wait_expired();
-    }
-    assert_eq!(recorder.curve_wait_expiries.load(Ordering::Relaxed), 1);
 }
 
 /// A request for `path` from `peer`, as the listener hands it on.

@@ -179,10 +179,6 @@ fn prediction(value: &Value) -> Option<Prediction> {
                 .get("judgedByCurve")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            wait_expired: cpu
-                .get("waitExpired")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
         },
         memory: MemoryPrediction {
             flat_mib: number(memory, "flatMib").unwrap_or(0),

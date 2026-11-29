@@ -37,13 +37,11 @@ impl Engine {
             Curves::Shadow => CurveMode::Shadow,
             Curves::On => CurveMode::On,
         };
-        let wait_expired = self.book.expired.contains(&walker.job);
-        let booked_by_curve = self.books_by_curve(host) & walker.curve.is_some() & !wait_expired;
+        let booked_by_curve = self.books_by_curve(host) & walker.curve.is_some();
         let cpu = js_types::CpuPrediction {
             flat_millis: walker.request.resources.cpu_millis,
             basis: walker.cpu_basis.clone(),
             booked_by_curve,
-            wait_expired,
         };
         let flat_bytes = walker.charge.memory_bytes;
         let basis = match self.memory_key_of(&walker.job) {
