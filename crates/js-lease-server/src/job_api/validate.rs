@@ -14,7 +14,7 @@
 //! | `spec.image` | `NAME[:TAG]@sha256:<64 hex>`: a tag alone is refused; empty only beside `spec.layers` | `field: spec.image` |
 //! | `spec.command` | with an empty image, an absolute path in normal form ([`js_types::path::absolute`]) | `field: spec.command` |
 //! | `spec.env` | as a start's environment is (`js_agent_wire::check_env`): at most `js_agent_wire::limits::MAX_ENV` entries; each name non-empty, of `[A-Za-z_][A-Za-z0-9_]*`, at most `MAX_ENV_KEY_LEN` bytes and not one the agent owns or that steers the loader, the agent or a shell ([`js_types::env::env_name_reserved`]: `HOME`, `TMPDIR`, `LD_*`, `JS_*`, `IFS` and the rest); each value without NUL; the values and names within the wire's caps | `field: spec.env: invalid-env` |
-//! | `spec.needs` | `whole_host` with no other need; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass` |
+//! | `spec.needs` | `whole_host` with no other need and no host port; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass` |
 //! | `spec.constraints` | `os` empty, `linux` or `macos`; `arch` any name, `aarch64` stored as `arm64`; `exec` a known mode, and not `sandbox-exec` for a job with layers or a host port at a job port of its own; `isaLevel` empty or a level; `osVersion` empty or a whole major version of one to four digits without a leading zero; `xcode` empty or a build id ([`js_agent_wire::is_xcode_build`]: 1 to 32 bytes of letters, digits, `.`, `_` and `-`, the first a letter or digit); `accelerator` keys valid and not contradicting the booked class; `isolation` a known value (unspecified is contained), and not `host` for a job with layers, mounts or host ports | `field: spec.constraints.<name>` |
 //! | `spec.wallLimitSeconds` | present and above 0, and at most the ceiling | the refusals `wall-time-not-positive` and `wall-time-above-ceiling` |
 //! | `spec.network` | a known level | `field: spec.network` |
@@ -29,8 +29,10 @@
 //!
 //! The cross-field rules (an empty image, its command, `exec`, `needs.wholeHost` and
 //! `isolation` beside the layers, mounts and host ports) are checked once those fields are, and
-//! before `isolation`. A whole-host job may name none of them (`field: spec.needs`): the
-//! whole-host pass does not hold a job to the hosts that report `layered-rootfs`.
+//! before `isolation`. A whole-host job may carry layers and mounts, and records the same
+//! capabilities as any job with them, so the whole-host pass marks and commits it only on a
+//! host that reports them (`docs/design/whole-host-benchmarks.md`); it may name no host port
+//! (`field: spec.needs`), since that pass does not weigh a host's port ceiling.
 //!
 //! A job with layers, mounts or host ports records `layered-rootfs=true` among its
 //! capabilities and asks admission for it, so it is placed and started only on a host whose
@@ -158,7 +160,10 @@ pub(crate) fn job(
         };
     }
     if layered {
-        if let Asked::WholeHost(_) = resources {
+        // A whole-host job carries its layers and mounts as any job does, and is held to the
+        // hosts that report them; a host port it may not name, since the whole-host pass does
+        // not weigh a host's port ceiling.
+        if matches!(resources, Asked::WholeHost(_)) & !host_ports.is_empty() {
             return Err(Fault::Field("spec.needs"));
         }
         capabilities.insert(LAYERED_ROOTFS.to_owned(), FLAG_SET.to_owned());
