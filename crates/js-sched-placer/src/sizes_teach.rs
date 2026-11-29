@@ -253,9 +253,7 @@ fn newest_runs<S: js_state::Store, I: IdSource>(
 /// ([`JobSizes::observe`], no check logged); `sizes` is left as it was. `None` while profiles are
 /// not kept (`Curves::Off`).
 fn bridged_profiles(sizes: &mut JobSizes, runs: &[(JobRecord, Booked)]) -> Option<Profiles> {
-    if sizes.profiles.is_none() {
-        return None;
-    }
+    sizes.profiles.as_ref()?;
     let mut scratch = History::of(sizes);
     scratch.exchange(sizes);
     for (job, booked) in runs {
