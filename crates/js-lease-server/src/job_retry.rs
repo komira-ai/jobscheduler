@@ -18,12 +18,23 @@
 //! and its callback stays armed. The placement that follows waits for the wait and for the
 //! previous allocation to be freed (`js_sched_placer`'s `jobs_retry`).
 //!
+//! An attempt the kernel killed at its own memory limit is the one end that runs the job again
+//! outside its retry policy ([`end_or_retry`], `docs/design/job-retry-and-completion-callback.md`,
+//! section 3.3): when [`js_jobs::memory_retry()`] says the booking was at fault and a larger one
+//! can be booked, the job is queued again at once, booking at least twice what the attempt was
+//! killed at ([`js_jobs::JobStore::retry_for_memory`]), whatever its policy, and the policy
+//! counts its attempts without it ([`js_jobs::AttemptTrail::policy_number`]). Otherwise the job
+//! ends as before: failed, for memory.
+//!
 //! Each retry is counted by how its attempt ended (`js_job_retries_total`), and each end that
 //! would have retried with an attempt left (`js_job_attempts_exhausted_total`).
 
 use std::time::Duration;
 
-use js_jobs::{AttemptRecord, JobEnd, JobRecord, JobState, JobStoreError, StartFailure};
+use js_jobs::{
+    AttemptRecord, JobEnd, JobRecord, JobState, JobStoreError, MemoryRetry, StartFailure,
+    memory_retry,
+};
 use js_types::{AttemptEnd, Decision, RetryPolicy, decide};
 use tracing::info;
 
@@ -83,20 +94,17 @@ fn start_failed(failure: StartFailure, code: &str) -> AttemptEnd {
     }
 }
 
-/// What follows the current attempt of `job` when it ends as `end` (see the module docs):
-/// [`Next::Retry`] with the wait when the job is placed, starting or running with no cancel
-/// asked for, its policy retries the end and leaves an attempt after this one; [`Next::End`]
-/// otherwise, `exhausted` when only the attempts ran out.
+/// What follows the current attempt of `job` under its retry policy when it ends as `end` (see
+/// the module docs): [`Next::Retry`] with the wait when the job is placed, starting or running
+/// with no cancel asked for, its policy retries the end and leaves an attempt after this one
+/// (its attempts counted by [`js_jobs::AttemptTrail::policy_number`], without those run again for
+/// memory); [`Next::End`] otherwise, `exhausted` when only the attempts ran out.
 pub(crate) fn next(job: &JobRecord, end: &JobEnd) -> Next {
-    let live = matches!(
-        job.state,
-        JobState::Placed | JobState::Starting | JobState::Running
-    );
-    let policy = job.spec.retry.filter(|_| live & !job.cancel_requested);
+    let policy = job.spec.retry.filter(|_| open(job));
     let Some(policy) = policy else {
         return Next::End { exhausted: false };
     };
-    let (end, number) = (attempt_end(end), job.attempt.number());
+    let (end, number) = (attempt_end(end), job.attempt.policy_number());
     match decide(&policy, &end, number, &job.id) {
         Decision::Retry { wait } => Next::Retry { wait },
         Decision::End => {
@@ -107,6 +115,55 @@ pub(crate) fn next(job: &JobRecord, end: &JobEnd) -> Next {
             };
             let retries = decide(&more, &end, number, &job.id) != Decision::End;
             Next::End { exhausted: retries }
+        }
+    }
+}
+
+/// Whether `job` may start another attempt: it is placed, starting or running (a report of an
+/// attempt already retried finds it queued), and no cancel was asked for (a cancel wins).
+fn open(job: &JobRecord) -> bool {
+    let live = matches!(
+        job.state,
+        JobState::Placed | JobState::Starting | JobState::Running
+    );
+    live & !job.cancel_requested
+}
+
+/// Runs `job` again with more memory when the kernel killed its current attempt at its own memory
+/// limit holding at most `held` bytes and [`js_jobs::memory_retry()`] says the booking was at
+/// fault and a larger one follows: the job is queued again at once, booking at least what the
+/// rule says ([`js_jobs::JobStore::retry_for_memory`]), the retry is counted (`memory`) and the
+/// job is answered as queued. `None` when the job is not open to another attempt, holds no
+/// allocation, or the rule ends it (logged with why): the end is then the policy's, which never
+/// retries a kill for memory.
+///
+/// # Errors
+/// As [`js_jobs::JobStore::get_allocation`] and [`js_jobs::JobStore::retry_for_memory`].
+fn retry_memory(
+    jobs: &ServerJobs,
+    job: &JobRecord,
+    end: &JobEnd,
+    held: Option<u64>,
+    metrics: &dyn MetricsSink,
+) -> Result<Option<JobRecord>, JobStoreError> {
+    if !open(job) {
+        return Ok(None);
+    }
+    let Some(allocation) = jobs.get_allocation(&job.id)? else {
+        return Ok(None);
+    };
+    let attempt = job.attempt.number();
+    match memory_retry(job, allocation.booked, held) {
+        MemoryRetry::Retry { booked, at_least } => {
+            let record = AttemptRecord::of_end(end);
+            let queued = jobs.retry_for_memory(&job.id, record, booked, at_least)?;
+            metrics.job_retried(RetryOutcome::Memory);
+            info!(job = %job.id, attempt, booked, at_least, "the kernel killed an attempt at its own memory limit; the job's next attempt is queued with more memory");
+            Ok(Some(queued))
+        }
+        MemoryRetry::End(why) => {
+            info!(job = %job.id, attempt, ?why, "the kernel killed an attempt at its own memory limit; the job is not run again");
+            Ok(None)
         }
     }
 }
@@ -148,19 +205,26 @@ pub(crate) enum Settled {
     Retried(JobRecord),
 }
 
-/// Ends the current attempt of `job` as `end`: a retry when [`next`] says one follows
-/// ([`retry`]), else the job's end ([`js_jobs::JobStore::end_job`], in one commit with its
-/// allocation's move to releasing), an end whose policy's attempts ran out counted when it is
-/// the one the commit made.
+/// Ends the current attempt of `job` as `end`: for a kill at the job's own memory limit, the
+/// job run again with more memory when the rule allows it ([`retry_memory`]); else a retry when
+/// [`next`] says one follows ([`retry`]), else the job's end ([`js_jobs::JobStore::end_job`], in
+/// one commit with its allocation's move to releasing), an end whose policy's attempts ran out
+/// counted when it is the one the commit made.
 ///
 /// # Errors
-/// As [`retry`] or [`js_jobs::JobStore::end_job`].
+/// As [`retry_memory`], [`retry`] or [`js_jobs::JobStore::end_job`].
 pub(crate) fn end_or_retry(
     jobs: &ServerJobs,
     job: &JobRecord,
     end: JobEnd,
     metrics: &dyn MetricsSink,
 ) -> Result<Settled, JobStoreError> {
+    if let JobEnd::Memory { output, .. } = &end {
+        let held = output.most_memory_bytes();
+        if let Some(queued) = retry_memory(jobs, job, &end, held, metrics)? {
+            return Ok(Settled::Retried(queued));
+        }
+    }
     match next(job, &end) {
         Next::Retry { wait } => retry(jobs, job, &end, wait, metrics).map(Settled::Retried),
         Next::End { exhausted } => {

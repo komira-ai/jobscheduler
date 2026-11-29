@@ -55,6 +55,7 @@ mod lifecycle;
 mod live_list;
 mod logs;
 mod marks;
+mod memory_retry;
 mod nodes;
 mod paging;
 mod placement;
@@ -98,6 +99,7 @@ pub use lifecycle::*;
 pub use live_list::*;
 pub use logs::*;
 pub use marks::*;
+pub use memory_retry::*;
 pub use nodes::*;
 pub use paging::*;
 pub use placement::*;
@@ -331,6 +333,9 @@ where
     cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt(backend);
     a_cancel_and_a_retry_on_one_version_make_one_change(backend);
     two_retry_decisions_on_one_version_make_one_attempt(backend);
+    a_retry_for_memory_is_refused_unless_its_booking_grows(backend);
+    a_retry_for_memory_leaves_the_policy_its_whole_budget(backend);
+    a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking(backend);
     attempt_hosts_outlives_the_history_bound(backend);
     attempt_history_keeps_its_bound_and_counts_the_dropped(backend);
     each_attempt_writes_its_row_in_its_commit(backend);
@@ -568,6 +573,9 @@ macro_rules! job_store_tests {
             cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt,
             a_cancel_and_a_retry_on_one_version_make_one_change,
             two_retry_decisions_on_one_version_make_one_attempt,
+            a_retry_for_memory_is_refused_unless_its_booking_grows,
+            a_retry_for_memory_leaves_the_policy_its_whole_budget,
+            a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking,
             attempt_hosts_outlives_the_history_bound,
             attempt_history_keeps_its_bound_and_counts_the_dropped,
             each_attempt_writes_its_row_in_its_commit,
