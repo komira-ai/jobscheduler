@@ -142,6 +142,10 @@ impl PassMetrics for Watched<'_> {
         self.metrics.job_placed(waited);
     }
 
+    fn job_placed_as(&self, waited: Duration, class: js_jobs::JobClass) {
+        self.metrics.job_placed_as(waited, class);
+    }
+
     fn store_write_failed(&self) {
         self.failed.set(true);
         self.metrics.store_write_failed();
@@ -475,3 +479,7 @@ impl SchedPlacer {
 #[cfg(test)]
 #[path = "jobs_seen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "jobs_seen_class_tests.rs"]
+mod class_tests;
