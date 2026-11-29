@@ -253,6 +253,15 @@ impl Scheduler {
         self.admission.take_refusals()
     }
 
+    /// The leases on `worker` the newest accepted reading covers: each ran for the whole window,
+    /// so the measurement ([`LoadView::measured_cpu_millis`]) holds its CPU. A lease placed or
+    /// started inside the newest window is not among them. Empty for a worker not registered.
+    #[must_use]
+    pub fn covered_leases(&self, worker: &WorkerId) -> BTreeSet<LeaseId> {
+        let worker = self.workers.get(worker);
+        worker.map_or_else(BTreeSet::new, |w| w.load_state.covered())
+    }
+
     /// How `worker` is charged as of the newest input, if it is registered.
     #[must_use]
     pub fn load_view(&self, worker: &WorkerId) -> Option<LoadView> {

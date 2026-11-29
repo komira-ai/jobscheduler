@@ -215,20 +215,25 @@ fn above_its_booking(started: bool) -> super::Engine {
     engine
 }
 
-/// Asserts that a job placed and not started is never netted away by the residual. Under a
+/// Asserts that a job placed and not started is never netted away by the reading. Under a
 /// reading of 40 000 m, a host whose only started job is booked 1000 m has 39 000 m beyond its
-/// jobs: the residual stays 39 000 m beside the 31 000 m of charges, the job not started being
-/// in no reading, so a job that names 30 000 m is refused as `cpu-curve` with 70 000 m counted
-/// (it would have been placed on a residual of 9000 m, on top of the start), and one of 26 800 m,
-/// which fills the host to its 96 800 m, is placed. Once the job of 30 000 m has started the
-/// reading holds it, and the residual is the 9000 m beyond both. Catches a residual that nets
-/// every live job's charge from the reading, and one that nets no job's.
+/// started jobs, which the table keeps as 39 000 m at slot 0 beside the 31 000 m of charges (the
+/// job not started being in no reading), fading over the slots ahead (29 640 m at slot 1, the
+/// larger of that and what the scheduler books beyond the jobs, 0 m past slot 30), so a job that
+/// names 30 000 m is refused as `cpu-curve` at slot 0 with 70 000 m counted (it would have been
+/// placed on 9000 m, on top of the start), and one of 26 800 m, which fills the host to its
+/// 96 800 m at slot 0 and fits every slot after, is placed. Once the job of 30 000 m has started
+/// the reading holds it, and what is beyond both is 9000 m at slot 0. Catches a reading that
+/// nets every live job's charge from it, and one that nets no job's.
 #[test]
-fn a_job_placed_and_not_started_is_never_netted_away_by_the_residual() {
+fn a_job_placed_and_not_started_is_never_netted_away_by_the_reading() {
     let tables = Tables::new();
     let mut engine = above_its_booking(false);
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.residual, table.charges[0]), (39_000, 31_000));
+    assert_eq!((table.residual(0), table.charges[0]), (39_000, 31_000));
+    assert_eq!((table.above, table.below), (39_000, 0));
+    assert_eq!(table.residual(1), 29_640);
+    assert_eq!(table.residual(31), table.booked);
     let big = named(&tables, "big", 30_000);
     let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
@@ -240,5 +245,44 @@ fn a_job_placed_and_not_started_is_never_netted_away_by_the_residual() {
 
     let engine = above_its_booking(true);
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.residual, table.charges[0]), (9_000, 31_000));
+    assert_eq!((table.residual(0), table.charges[0]), (9_000, 31_000));
+    assert_eq!((table.above, table.below), (9_000, 0));
+}
+
+/// A host `a` whose reading shows 10 000 m demanded, holding a job of no class booked 30 000 m
+/// that started a minute ago.
+fn below_its_booking() -> super::Engine {
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    live(&mut engine, "a", ("hot", 30_000), (None, Some(60_000)));
+    engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
+    engine.heard(&host("a"), Some(&reading(2, 10_000)), at(NOW_MS));
+    engine
+}
+
+/// Asserts that a reading below the started jobs' charges lowers them near now and fades back
+/// into them over the slots ahead. A host whose only job (30 000 m, started a minute ago) is
+/// read at 10 000 m has 20 000 m below its charge; the table charges it 30 000 m less that
+/// shortfall faded to each slot: 10 000 m at slot 0, 14 800 m at slot 1 (20 000 x 760 / 1000 =
+/// 15 200 m below), 18 200 m at slot 2 (11 800 m below) and the whole 30 000 m from slot 31 on.
+/// A job that names 80 000 m is refused as `cpu-curve` at slot 2, the first slot over (18 200 m
+/// counted), while it fits slots 0 and 1 (90 000 m and 94 800 m); a job of 66 800 m, which fills
+/// the host to its 96 800 m once the reading has faded out, is placed. Catches a reading below
+/// the charges that lowers nothing (the refusal would be at slot 0 with 30 000 m counted), and
+/// one that lowers every slot alike instead of fading back.
+#[test]
+fn a_reading_below_the_started_jobs_lowers_their_charges_near_now_and_fades_back() {
+    let tables = Tables::new();
+    let mut engine = below_its_booking();
+    let table = engine.table_of(&host("a"), at(NOW_MS));
+    assert_eq!((table.above, table.below), (0, 20_000));
+    let read: Vec<u64> = [0, 1, 2, 31].map(|slot| table.read_charge(slot)).to_vec();
+    assert_eq!(read, [10_000, 14_800, 18_200, 30_000]);
+    let big = named(&tables, "big", 80_000);
+    let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
+    assert_eq!(placed, BTreeMap::new());
+    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
+    assert_eq!(figures, Some(("big".to_owned(), 18_200, 80_000, LIMIT)));
+    let fits = named(&tables, "fits", 66_800);
+    let (placed, _) = walk(&mut engine, std::slice::from_ref(&fits), (&["a"], NOW_MS));
+    assert_eq!(placed, BTreeMap::from([(fits.id, host("a"))]));
 }
