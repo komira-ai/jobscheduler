@@ -264,7 +264,7 @@ fn a_lease_server_that_is_down_defers_the_cutover_and_a_refusal_fails_it_before_
 
     let rig = running(Rig::new("hook-cutover-refused"));
     let spy = Spy::new(&rig);
-    spy.host_refuses.set(Some("join-token-not-admitted"));
+    spy.host_refuses.set(Some("certificate-host-mismatch"));
     let done = spy.cutover(&rig);
     assert_eq!(done.outcome, Outcome::Failure);
     assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
@@ -272,7 +272,7 @@ fn a_lease_server_that_is_down_defers_the_cutover_and_a_refusal_fails_it_before_
     assert!(done.report.reversible);
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("refused: join-token-not-admitted")
+        Some("refused: certificate-host-mismatch")
     );
     assert_eq!(spy.act_names(), Vec::<String>::new());
     assert_eq!(marks(&rig), [false, false, false]);
