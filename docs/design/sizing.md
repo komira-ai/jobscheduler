@@ -418,15 +418,16 @@ one host and runs it far past its cores while the others stay idle.
 
 **The rule** (`js-sizing`, `Summary::cpu`). Each CPU sample keeps its run's five-second peak (`cpu_peak`) beside its mean. A class
 has a heavy tail when at least five of its last 32 samples carry a peak and the nearest-rank 90th percentile of those peaks is over
-twice its median booking (the median of the means rounded up to a quarter core). Such a class books that percentile, rounded up to
-a quarter core, held to the node's cores and, by the placer, to a quarter of the largest host (22 of 88); every other class books
+twice its median booking (the median of the means rounded up to a quarter core). Such a class booked that percentile, rounded up to
+a quarter core, held to the node's cores and, by the placer, to a quarter of the largest host (22 of 88); since 7.12 it books the
+cover of its bursts, held to that percentile. Every other class books
 its median exactly as before, so a class whose peaks stay within twice its mean (a steady job, a small one) is not booked above its
 use. A run with no peak reported (an agent from before it) counts toward no tail. A pressured or held run is kept, with its peak,
 only when its mean exceeds the median of the means, as before. The tail is of the last 32 samples: a class whose bursts stop
 books its median again once 32 runs without them have replaced them. The stored summary (version 3) adds the ring of peaks after
 the minute ring; a version 1 or 2 row still decodes, with no peaks.
 
-**Why the 90th percentile, twice and five runs.** A class's peaks are its burst; the median of them would leave half the
+**Why the 90th percentile, twice and five runs** (the test of the tail; what it books is 7.12's). A class's peaks are its burst; the median of them would leave half the
 bursts over their booking, which is the tail that overloads a host, and the maximum (the 100th) lets one outlier run hold the
 class high for the next 32. The 90th books what nine runs in ten burst to and leaves the tenth to the slack and the measured load.
 Twice the median separates a burst from noise: a run's five-second peak is at least its mean, a steady class's peaks are close to

@@ -143,11 +143,8 @@ impl Reference {
         let peak = u128::from(peaks[n.div_ceil(2) - 1]);
         let gap = peak.saturating_sub(mean);
         let node = u128::from(b.node_cpu_millis);
-        let root = if node == 0 {
-            0
-        } else {
-            Self::isqrt(gap * 1_000_000 / node)
-        };
+        // The streams' nodes have cores (500 to 64,000), so the division is defined.
+        let root = Self::isqrt(gap * 1_000_000 / node);
         let cover = mean + mean * 1645 * root / 1_000_000;
         Self::booked(u32::try_from(cover).unwrap_or(u32::MAX).min(tail), b)
     }
