@@ -433,6 +433,25 @@ fn the_pass_sink_counts_each_refusal_by_host_and_reason() {
     assert_eq!(recorder.refusals(), expected);
 }
 
+/// Asserts that the pass sink passes a placement on to the recorder whether the pass tells its
+/// class or not: told without one, the wait counts in the whole family only; told as release,
+/// in the whole family and release's. Catches a pass sink that drops either kind of call, or the
+/// class.
+#[test]
+fn the_pass_sink_passes_each_placement_on_with_its_class() {
+    use js_sched_placer::engine::jobs::PassMetrics;
+    let recorder = Recorder::default();
+    let sink = PassSink(&recorder);
+    sink.job_placed(Duration::from_secs(3));
+    sink.job_placed_as(Duration::from_secs(3), JobClass::Release);
+    let counts = (
+        recorder.queue_wait.read().1,
+        recorder.queue_wait_release.read().1,
+        recorder.queue_wait_pr_check.read().1,
+    );
+    assert_eq!(counts, (2, 1, 0));
+}
+
 /// Asserts that a refusal is one line of the counter, labelled with its host and reason.
 #[test]
 fn a_refusal_is_written_with_its_host_and_reason_labels() {

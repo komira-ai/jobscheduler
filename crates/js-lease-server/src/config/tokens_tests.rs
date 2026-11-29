@@ -365,7 +365,7 @@ fn config_is_validated_naming_the_entry() {
         (
             serves,
             table(&format!("name = \"ci\"\n{ci_line}\ntoken = \"x\"")),
-            "client \"ci\": token: unknown field; known: name, token_file, role".to_owned(),
+            "client \"ci\": token: unknown field; known: name, token_file, role, class".to_owned(),
         ),
         (
             serves,

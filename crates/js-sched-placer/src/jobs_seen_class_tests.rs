@@ -2,6 +2,7 @@
 //! through the wrapper every pass reports through ([`super::Watched`]), on job tables over the
 //! in-memory fake.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -14,6 +15,8 @@ use crate::engine::Settings;
 use crate::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
 use crate::engine::rig::{Tables, candidate, host, spec_of};
 use crate::place::SchedPlacer;
+
+use super::Watched;
 
 /// What a pass told its metrics: the class of each job told with one, and how many were told
 /// without.
@@ -95,4 +98,21 @@ fn a_pass_tells_its_metrics_the_class_of_each_job_it_placed() {
         [JobClass::Default, JobClass::PrCheck, JobClass::Release]
     );
     assert_eq!(*told.plain.lock().expect("the lock is not poisoned"), 0);
+}
+
+/// Asserts that the wrapper a pass reports through passes each placement on to the metrics it
+/// wraps as it was told: without a class as such, and with one with that class. Catches a
+/// wrapper that drops either kind of call, or turns one into the other.
+#[test]
+fn the_pass_wrapper_passes_each_placement_on_as_it_was_told() {
+    let told = Told::default();
+    let watched = Watched {
+        metrics: &told,
+        failed: Cell::new(false),
+    };
+    watched.job_placed(Duration::from_secs(1));
+    watched.job_placed_as(Duration::from_secs(1), JobClass::PrCheck);
+    assert_eq!(*told.plain.lock().expect("the lock is not poisoned"), 1);
+    let classes = told.classes.into_inner().expect("the lock is not poisoned");
+    assert_eq!(classes, [JobClass::PrCheck]);
 }
