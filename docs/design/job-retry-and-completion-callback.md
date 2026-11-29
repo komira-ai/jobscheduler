@@ -232,7 +232,8 @@ own memory limit, which the job service runs again outside the policy by a rule 
 - **Mount providers.** A node-local provider's `INVALID_ARGUMENT` to `Prepare` or `Mount` is the request wrong in itself, a ref no
   provider can read: the agent fails the start `provider-refused`, a code of the job. Its `FAILED_PRECONDITION` is the provider's own
   state (a source it does not hold as prepared, as after its restart; one prepared with another ref; a tree it will not make here):
-  `provider-failed`, a code of the host, retried on another host. Every other answer, and none within the call's bound, is asked
+  `provider-failed`, a code of the host, retried on another host. Each code is followed by `: ` and the provider's reason
+  (one line, host paths as `<path>`, at most 256 bytes), which the retry does not read. Every other answer, and none within the call's bound, is asked
   again until the agent's `--mount-provider-wait` and then fails `input-unavailable`, also the host's. An agent from before
   `provider-failed` sends `provider-refused` for both, which this server still ends as the job's.
 - **A stop the agent made.** A `killed` result whose detail is `silence-stop` or `host-stop` is the agent's own stop for its host's
@@ -346,7 +347,7 @@ message Attempt {
   optional int32 exit_code = 5;
   ResultReason reason = 6;
   StartFailureCode start_failure = 7;
-  string start_failure_detail = 8;    // the agent's code, as on Job
+  string start_failure_detail = 8;    // the agent's code, then any text after a colon, as on Job
   bool retried = 9;                   // another attempt was queued after it
 }
 
