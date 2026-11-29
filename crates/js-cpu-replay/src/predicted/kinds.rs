@@ -74,7 +74,7 @@ impl Tally {
 
 /// The curve of a placement and where it came from: the kind's when there is one (booked when
 /// its host booked the job by curve), else the class's when the basis is the curve, else none.
-fn curve_of(row: &Row<'_>) -> Option<(Source, &Slots)> {
+fn curve_of<'r>(row: &'r Row<'_>) -> Option<(Source, &'r Slots)> {
     match (&row.prediction.cpu.kind_curve, &row.prediction.cpu.basis) {
         (Some(kind), _) if row.prediction.cpu.booked_by_curve => Some((Source::Booked, kind)),
         (Some(kind), _) => Some((Source::Shadow, kind)),
