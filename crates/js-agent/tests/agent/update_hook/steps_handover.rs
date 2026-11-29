@@ -14,6 +14,7 @@ use js_agent::update_hook::{Class, Lease, Outcome, Reason, Units};
 use serde_json::json;
 
 use super::step_rig::{DRAIN_WAIT_SECS, Rig, Spy, UNIT, end_state, killable, line, marks};
+use super::steps_prepare_cordon::lease_deferred;
 
 /// What an agent that takes the handover prints to `--version`.
 const TAKES: &str = "js-agent 1.4.0\nruntimes: docker crun\nstops: drain handover\n";
@@ -527,6 +528,31 @@ fn a_request_that_cannot_be_written_fails_the_cutover_before_the_stop() {
     assert_eq!(rerun.cutover(&rig).outcome, Outcome::Success);
     assert_eq!(rerun.act_names(), [REQUEST, &stop(), WITHDRAW, &start()]);
     assert!(!file(&rig).exists());
+}
+
+/// Asserts that a lease server that is down (it may be restarting) when the cutover of a handover
+/// reads the host's session defers the step before the request is written or anything stopped,
+/// and that a rerun once it answers hands over. Catches a handover cutover that fails, and needs
+/// a person to retry it, whenever the job service restarts in the same release as the agent.
+#[test]
+fn a_lease_server_that_is_down_defers_the_handover_cutover_before_the_request() {
+    let rig = handing("hook-handover-down");
+    let spy = Spy::new(&rig);
+    spy.fail("host");
+    let done = spy.cutover(&rig);
+    lease_deferred(&done, &rig, "host");
+    assert_eq!(spy.act_names(), Vec::<String>::new());
+    assert_eq!(marks(&rig), [false, false, false]);
+    assert!(!file(&rig).exists());
+    assert_eq!(
+        rig.world.show(UNIT).unwrap().active,
+        "active",
+        "not stopped"
+    );
+
+    let rerun = Spy::new(&rig);
+    assert_eq!(rerun.cutover(&rig).outcome, Outcome::Success);
+    assert_eq!(rerun.act_names(), [REQUEST, &stop(), WITHDRAW, &start()]);
 }
 
 /// Asserts that checks owed while the agents run (a job's post-job check under way, its record

@@ -24,7 +24,12 @@
 //!    the cordon stays as recorded, as in `prepare`, for the next prepare, cleanup or rollback
 //!    to lift. A cordon that is not ours (an operator's) is neither renewed nor
 //!    lifted. A cordon in force under a mark that was never confirmed may be ours or not, and
-//!    nothing would renew it through the stop: that defers too, the mark left as it is;
+//!    nothing would renew it through the stop: that defers too, the mark left as it is. A lease
+//!    server that is not reached, or ends the connection before its answer, at any call of this
+//!    step (a server restarting) defers it as well (75, `lease_unreachable`, class environment),
+//!    with nothing stopped, as `prepare` does; a refusal still fails it (1). After the stop is
+//!    begun nothing defers: a renewal of the cordon that the server does not answer fails the
+//!    step as before;
 //! 3. the unit is read, so that a read that fails leaves nothing begun; then the record gets
 //!    `stop_begun` together with `pre_stop_session_ms`, the session the lease server showed for
 //!    the host in the reading of step 2 (one save, so that the stop is never marked without it
@@ -94,7 +99,7 @@ use crate::update_hook::{
 };
 
 use super::prepare::{ask_secs, busy_detail, idle, owed, place, refuse_host, refuse_taint, renew};
-use super::{Env, failure, lease_failure, open_state, save, success};
+use super::{Env, OnLease, failure, open_state, save, success};
 use super::{helper, in_place, pf};
 
 /// Runs `cutover`.
@@ -160,7 +165,7 @@ fn go(env: &Env<'_>, params: &Params, held: &Held, record: &mut Record) -> Resul
             refuse_taint(env)?;
         }
         session = match record.handover {
-            true => look(env)?,
+            true => look(env, params)?,
             false => hold(env, held, record, params)?,
         };
     }
@@ -232,8 +237,12 @@ fn hand_over_in_place(
 
 /// The session the lease server shows for the host, for an update that hands the runs over:
 /// the last reading before the stop, with no cordon placed and no idle host waited for.
-fn look(env: &Env<'_>) -> Result<Option<u64>, Done> {
-    let host = env.ports.lease.host().map_err(lease_failure)?;
+fn look(env: &Env<'_>, params: &Params) -> Result<Option<u64>, Done> {
+    let host = env
+        .ports
+        .lease
+        .host()
+        .map_err(|why| OnLease::defer(params).end(why))?;
     Ok(host.session_started_ms)
 }
 
@@ -314,7 +323,8 @@ fn hold(
     if record.update.previous.is_none() {
         return Ok(None);
     }
-    let looked = env.ports.lease.host().map_err(lease_failure)?;
+    let on = OnLease::defer(params);
+    let looked = env.ports.lease.host().map_err(|why| on.end(why))?;
     let now = env.ports.clock.now_ms();
     let host = if looked.cordon.is_some() {
         if record.cordon.placed && record.cordon.provisional {
@@ -327,12 +337,12 @@ fn hold(
             ));
         }
         if ours(record, now) {
-            renew(env, held, record, params)?;
+            renew(env, held, record, params, on)?;
         }
         looked
     } else {
         replace(env, held, record, params, now)?;
-        env.ports.lease.host().map_err(lease_failure)?
+        env.ports.lease.host().map_err(|why| on.end(why))?
     };
     // The records after the host, and the taint after the records: a check that failed before
     // its record went has its taint on disk already.
@@ -363,7 +373,7 @@ fn replace(
             "the cordon is gone and its cap leaves no time to put it back",
         ));
     }
-    place(env, held, record, params, false)
+    place(env, held, record, params, false, OnLease::defer(params))
 }
 
 /// The host holds a lease under the cordon (or in its absence), or a job's checks are owed:
@@ -457,7 +467,7 @@ pub(super) fn pause(
 ) -> Result<(), Done> {
     env.ports.clock.pause(Duration::from_secs(POLL_SECS));
     if ours(record, env.ports.clock.now_ms()) {
-        renew(env, held, record, params)?;
+        renew(env, held, record, params, OnLease::Fail)?;
     }
     Ok(())
 }

@@ -354,10 +354,10 @@ fn connect(params: &ConnectParams, own: Result<&str, &str>) -> MachineLease {
     )
 }
 
-fn unreachable(why: Result<impl std::fmt::Debug, LeaseError>) -> String {
+fn unusable(why: Result<impl std::fmt::Debug, LeaseError>) -> String {
     match why {
-        Err(LeaseError::Unreachable(text)) => text,
-        other => panic!("not an unreachable lease: {other:?}"),
+        Err(LeaseError::Unusable(text)) => text,
+        other => panic!("not an unusable lease: {other:?}"),
     }
 }
 
@@ -442,9 +442,9 @@ fn a_lease_that_could_not_be_made_answers_every_call_with_the_reason_it_could_no
     for (params, word) in cases {
         let lease = connect(&params, Err("no id"));
         for text in [
-            unreachable(lease.host()),
-            unreachable(lease.cordon(60)),
-            unreachable(lease.uncordon()),
+            unusable(lease.host()),
+            unusable(lease.cordon(60)),
+            unusable(lease.uncordon()),
         ] {
             assert!(text.contains(word), "{word}: {text}");
         }
