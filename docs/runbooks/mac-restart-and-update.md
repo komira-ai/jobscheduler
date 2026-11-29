@@ -30,7 +30,8 @@ restarts) and starts nothing at its own start for a `macos-pkg` service, and the
 (`crates/js-mac-provision/src/daemon.rs`, `crates/js-mac-provision/src/launchd.rs`):
 
 - `js-agent.pf-pool` runs at load and every 30 seconds (`RunAtLoad`, `StartInterval`), and loads
-  the pool's pf anchor from the agent's flags when it is not in force. A restart drops the anchor
+  the pool's pf anchor from the agent's flags when it is not in force (the job runs
+  `js-agent __pf-anchor --flags-file /etc/js-agent/flags`). A restart drops the anchor
   and resets pf; the first run puts both back.
 - `js-agent`, the agent, does not run at load: it has
   `KeepAlive` with `PathState` on `/etc/js-agent/flags`, so launchd starts it at load when the
@@ -101,10 +102,10 @@ logs with `sudo` if their mode does not let you):
 launchctl print system/js-agent | grep -E 'state =|runs =|last exit code'
 launchctl print system/js-agent.pf-pool | grep -E 'state =|runs =|last exit code'
 tail -n 20 '/Library/Application Support/js-agent/log/js-agent.err.log'
-tail -n 20 /var/log/js-mac-provision.log
+tail -n 20 /var/log/js-agent.pf-pool.log
 ```
 
-The agent's reasons for ending are in its `err.log`, and the pf job's in `js-mac-provision.log`.
+The agent's reasons for ending are in its `err.log`, and the pf job's in `js-agent.pf-pool.log`.
 
 `js-agent` is `state = running`; `js-agent.pf-pool` is `not running`
 between its runs with `last exit code = 0`. A `runs` count above 1 for the agent with a running

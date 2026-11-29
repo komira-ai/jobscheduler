@@ -1,8 +1,8 @@
 //! The workflow that builds the macOS package (`.github/workflows/js-agent-macos-pkg.yml`)
 //! read as it is in the repository. Three jobs: `build` runs in the release's beta stage and by hand
 //! (never on a pull request), holds no secret and signs nothing, and builds a hostkeeper
-//! `macos-pkg` package (no script, the file `js-agent-<version>-macos-arm64.pkg`, the two
-//! programs and the two plists of the agent and the pf daemon, and no root helper); `sign` runs in the release's call that
+//! `macos-pkg` package (no script, the file `js-agent-<version>-macos-arm64.pkg`, the one
+//! program `js-agent` and the two plists `pkg stage-macos` renders, and no root helper); `sign` runs in the release's call that
 //! asks for it and in a signing run (signing_run.rs), in the environment `pkg-signing`, takes
 //! the checked unsigned package from `build` without rebuilding, and is the only place a secret
 //! is named, on the step that signs and nowhere else. Nothing is notarized. `first-install` calls
@@ -752,8 +752,9 @@ fn no_command_expands_an_expression() {
 
 /// One line per way the workflow `text` is not the build of a hostkeeper `macos-pkg` package that
 /// is then signed with `productsign` alone: the package has no script and the file name of the
-/// design, the package carries no root helper (no helper plist, no cdhash pin), the agent's
-/// plist is the fixed one, the signing is one `productsign --timestamp` with the identity found
+/// design, the package carries no root helper (no helper plist, no cdhash pin) and no
+/// `js-mac-provision`, the two plists are the ones `pkg stage-macos` renders and are linted where
+/// they are staged, the signing is one `productsign --timestamp` with the identity found
 /// in the temporary keychain, nothing is notarized, and the artifacts are the two the release
 /// reads.
 fn package_problems(text: &str, action: &str) -> Vec<String> {
@@ -783,10 +784,16 @@ fn package_problems(text: &str, action: &str) -> Vec<String> {
         "the package is not named js-agent-<version>-macos-arm64.pkg",
     );
     want(
-        build.contains("target/release/js-mac-provision agent-plist > inputs/agent.plist")
-            && !body.contains("--server")
-            && !body.contains("SET-THE"),
-        "the agent's plist is not the fixed one",
+        build.contains("cargo xtask pkg stage-macos --version \"$VERSION\" --bin-dir target/release --license LICENSE --out stage")
+            && !body.contains("--agent-plist")
+            && !body.contains("--pf-pool-plist")
+            && !body.contains("js-mac-provision")
+            && !body.contains("inputs/"),
+        "the plists are not the ones pkg stage-macos renders",
+    );
+    want(
+        build.contains("plutil -lint stage/root/Library/LaunchDaemons/js-agent.plist stage/root/Library/LaunchDaemons/js-agent.pf-pool.plist"),
+        "the staged plists are not linted",
     );
     want(
         !body.contains("js-mac-session")
@@ -794,11 +801,6 @@ fn package_problems(text: &str, action: &str) -> Vec<String> {
             && !body.contains("session.plist")
             && !body.contains("cdhash"),
         "the package builds a root helper, its plist or a cdhash pin",
-    );
-    want(
-        build.contains("target/release/js-mac-provision pf-pool-plist > inputs/pf-pool.plist")
-            && build.contains("--pf-pool-plist inputs/pf-pool.plist"),
-        "the pf daemon's plist is not the fixed one",
     );
     want(
         !body.contains("notarytool") && !body.contains("stapler") && !body.contains("xcrun"),
@@ -859,14 +861,24 @@ fn each_way_of_leaving_the_hostkeeper_package_shape_is_named() {
             "the package is not named js-agent-<version>-macos-arm64.pkg",
         ),
         (
-            "agent-plist > inputs/agent.plist",
-            "agent-plist --server SET-THE-SERVER > inputs/agent.plist",
-            "the agent's plist is not the fixed one",
+            "--license LICENSE --out stage",
+            "--license LICENSE --agent-plist inputs/agent.plist --out stage",
+            "the plists are not the ones pkg stage-macos renders",
         ),
         (
-            "target/release/js-mac-provision pf-pool-plist > inputs/pf-pool.plist\n",
-            "target/release/js-mac-provision pf-pool-plist > inputs/pf-pool.plist\n        target/release/js-mac-provision session-plist > inputs/session.plist\n",
-            "the package builds a root helper, its plist or a cdhash pin",
+            "--license LICENSE --out stage",
+            "--license LICENSE --pf-pool-plist inputs/pf-pool.plist --out stage",
+            "the plists are not the ones pkg stage-macos renders",
+        ),
+        (
+            "cargo build --locked --release -p js-agent --bin js-agent\n",
+            "cargo build --locked --release -p js-agent --bin js-agent\n        cargo build --locked --release -p js-mac-provision --bin js-mac-provision\n",
+            "the plists are not the ones pkg stage-macos renders",
+        ),
+        (
+            "plutil -lint stage/root/Library/LaunchDaemons/js-agent.plist stage/root/Library/LaunchDaemons/js-agent.pf-pool.plist",
+            "plutil -lint stage/root/Library/LaunchDaemons/js-agent.plist",
+            "the staged plists are not linted",
         ),
         (
             "cargo build --locked --release -p js-agent --bin js-agent\n",
@@ -874,19 +886,9 @@ fn each_way_of_leaving_the_hostkeeper_package_shape_is_named() {
             "the package builds a root helper, its plist or a cdhash pin",
         ),
         (
-            "mkdir inputs\n",
-            "mkdir inputs\n        cdhash=\"$(/usr/bin/codesign --display --verbose=4 target/release/js-agent 2>&1)\"\n",
+            "cargo xtask pkg stage-macos",
+            "cdhash=\"$(/usr/bin/codesign --display --verbose=4 target/release/js-agent 2>&1)\"\n        cargo xtask pkg stage-macos",
             "the package builds a root helper, its plist or a cdhash pin",
-        ),
-        (
-            "pf-pool-plist > inputs/pf-pool.plist",
-            "launchd-plist --program /x --uid-start 600 --uid-count 100 > inputs/pf-pool.plist",
-            "the pf daemon's plist is not the fixed one",
-        ),
-        (
-            "--pf-pool-plist inputs/pf-pool.plist",
-            "--pf-pool-plist inputs/other.plist",
-            "the pf daemon's plist is not the fixed one",
         ),
         (
             "/usr/bin/productsign --timestamp --sign",

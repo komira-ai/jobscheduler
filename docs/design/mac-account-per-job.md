@@ -1,6 +1,6 @@
 # A new account per native job on a Mac
 
-Status: steps 1 and 3 are built (the release signs the macOS programs, a privacy profile grants `js-agent` Full Disk Access, the agent reports whether it holds the grant and refuses native jobs without it). Step 2, a new account for every native job that is deleted afterwards, is built in another shape than the one designed here: slot accounts in `crates/js-agent/src/mac_accounts`, with the native runtime running each job as one of them (`mac-one-program.md`, sections 11 and 13). Step 5 is built: the pool, its adoption and the reset in place went with the root helper `js-mac-session`, which is no longer a program (the text of steps 2 and 4 below says "the helper" where the built code is `mac_accounts` in `js-agent`; `mac-lease-teardown.md` has what the teardown does now).
+Status: steps 1 and 3 are built (the release signs the macOS package's program, `js-agent`, a privacy profile grants `js-agent` Full Disk Access, the agent reports whether it holds the grant and refuses native jobs without it). Step 2, a new account for every native job that is deleted afterwards, is built in another shape than the one designed here: slot accounts in `crates/js-agent/src/mac_accounts`, with the native runtime running each job as one of them (`mac-one-program.md`, sections 11 and 13). Step 5 is built: the pool, its adoption and the reset in place went with the root helper `js-mac-session`, which is no longer a program (the text of steps 2 and 4 below says "the helper" where the built code is `mac_accounts` in `js-agent`; `mac-lease-teardown.md` has what the teardown does now).
 
 Before step 2, a native job ran as one of a fixed pool of hidden accounts (`kbf-lease-pool-<slot>`), which the root helper `js-mac-session` reset in place after the job and lent again. That helper and its pool are retired and are no longer in the package (step 5, below). The pool existed because macOS 27 refuses root, without the privacy grant Full Disk Access, the deletion of an account record, of an account's home and of the per-user folders the system placed for it, so nothing of an account could be removed. A reset in place empties what it can and keeps the rest: an empty `~/Library/Preferences` that the system guards, the `/var/folders/<xx>/<hash>` entry with its `0`, `C` and `T`, the record itself and every attribute of it root may not write. A job leaves behind whatever the reset does not reach, and the next job of the same slot inherits it.
 
@@ -10,7 +10,7 @@ The aim is that no job inherits anything of an account: each job gets an account
 
 | | Before | After this change (steps 1 and 3) | After step 2 (as designed here; built in another shape, see the status) |
 |---|---|---|---|
-| Signature of `js-agent`, `js-mac-provision` (and, before step 5, `js-mac-session`) | the linker's ad hoc signature, an identifier that changes with every build | Developer ID Application, team `U7RTX4XD3X`, fixed identifiers, hardened runtime, trusted timestamp | same |
+| Signature of `js-agent` | the linker's ad hoc signature, an identifier that changes with every build | Developer ID Application, team `U7RTX4XD3X`, fixed identifiers, hardened runtime, trusted timestamp | same |
 | Full Disk Access | held by nothing | granted to `js-agent` alone by a profile the owner installs through device management | same |
 | What the host list says | nothing | the host's capability `full-disk-access`: `granted`, `not-granted` or `undetermined` | same |
 | A native job on a Mac without the grant | runs as a pool account that is reset in place | refused before anything is made, `no-full-disk-access` | same |
@@ -31,7 +31,6 @@ On a push to main the package workflow (`.github/workflows/js-agent-macos-pkg.ym
 | Program | Identifier |
 |---|---|
 | `js-agent` | `com.komira.js-agent` |
-| `js-mac-provision` | `com.komira.js-agent.provision` |
 
 `cargo xtask release check-code-signature <binary> --program <name>` reads a program back and refuses it unless its designated requirement is exactly the pinned one, `identifier "<id>" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = U7RTX4XD3X`, signed with the hardened runtime and a trusted timestamp. The package job runs it on every staged program before the package is built. The requirement names no hash, so every release meets it.
 
