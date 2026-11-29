@@ -2,13 +2,13 @@
 //! the current directory, the checkout of a Mac, once `release stamp` has set the version.
 //!
 //! It is `.github/actions/js-agent-macos-pkg/action.yml`'s unsigned path after the stamp, as one
-//! command, in the same order: the two programs are built with `cargo build --locked
-//! --release`; each prints a first `--version` line that ends with ` <version>`; the two plists
-//! are written to `inputs/` and linted with `plutil`; the payload is staged in `stage/` as
-//! `pkg stage-macos` stages it; `pkgbuild` and `productbuild` make
+//! command, in the same order: `js-agent` is built with `cargo build --locked --release`; it
+//! prints a first `--version` line that ends with ` <version>`; the payload is staged in
+//! `stage/` as `pkg stage-macos` stages it (which renders the two plists itself) and the staged
+//! plists are linted with `plutil`; `pkgbuild` and `productbuild` make
 //! `dist/js-agent-<version>-macos-arm64.pkg`; the package is read back as `pkg check-macos`
 //! reads it; and the sums are written: `dist/SHA256SUMS` for the package and
-//! `target/release/PROGRAMS.SHA256SUMS` for the two programs, each line
+//! `target/release/PROGRAMS.SHA256SUMS` for the program, each line
 //! `<sha256>`, two spaces, the file name, as `shasum -a 256` prints it.
 //!
 //! Every program it starts is a flag with the default the action uses. The first failure ends
@@ -22,8 +22,8 @@ use sha2::{Digest, Sha256};
 use super::{StageArgs, inspect_with, stage, verdict};
 use crate::release::Version;
 
-/// The programs the package carries, built in this order.
-const PROGRAMS: [&str; 2] = ["js-agent", "js-mac-provision"];
+/// The programs the package carries.
+const PROGRAMS: [&str; 1] = ["js-agent"];
 
 /// Where the programs are built.
 const BIN_DIR: &str = "target/release";
@@ -152,12 +152,6 @@ fn check_version_line(bin: &str, version: Version) -> Result<String, Error> {
     }
 }
 
-/// Writes what `js-mac-provision` prints for `args` to `file`.
-fn write_plist(args: &[&str], file: &str) -> Result<(), Error> {
-    let out = run_program(&format!("{BIN_DIR}/js-mac-provision"), args)?;
-    std::fs::write(file, out.stdout).map_err(failure(Path::new(file)))
-}
-
 /// The line of `shasum -a 256` for the file `name` in `dir`.
 fn sum_line(dir: &Path, name: &str) -> Result<String, Error> {
     let path = dir.join(name);
@@ -190,21 +184,20 @@ pub fn run(a: &BuildArgs) -> Result<String, Error> {
     for bin in PROGRAMS {
         lines.push(check_version_line(bin, a.version)?);
     }
-    std::fs::create_dir("inputs").map_err(failure(Path::new("inputs")))?;
-    write_plist(&["agent-plist"], "inputs/agent.plist")?;
-    write_plist(&["pf-pool-plist"], "inputs/pf-pool.plist")?;
-    run_program(
-        &a.plutil,
-        &["-lint", "inputs/agent.plist", "inputs/pf-pool.plist"],
-    )?;
     lines.push(stage(&StageArgs {
         version: a.version,
         bin_dir: PathBuf::from(BIN_DIR),
         license: PathBuf::from("LICENSE"),
-        agent_plist: PathBuf::from("inputs/agent.plist"),
-        pf_pool_plist: PathBuf::from("inputs/pf-pool.plist"),
         out: PathBuf::from("stage"),
     })?);
+    run_program(
+        &a.plutil,
+        &[
+            "-lint",
+            "stage/root/Library/LaunchDaemons/js-agent.plist",
+            "stage/root/Library/LaunchDaemons/js-agent.pf-pool.plist",
+        ],
+    )?;
     // `dist` may exist already: a remote action's runner makes the parent directory of each
     // output it was told of (`mac-farm --output dist/...`) before the command starts.
     std::fs::create_dir_all("dist").map_err(failure(Path::new("dist")))?;

@@ -43,6 +43,7 @@ fn job(host_id: Option<&str>, placed_at: Option<StoreTime>, trail: AttemptTrail)
         result: None,
         start_failure_detail: None,
         lost_cause: None,
+        retry_memory_bytes: None,
         retention_ends: None,
         deadline_floor: None,
         client: None,
@@ -755,10 +756,12 @@ fn a_host_memory_end_is_a_failed_attempt_told_by_its_host() {
 }
 
 /// Asserts that the trail counts the attempts of its history the kernel ended for their host's
-/// memory and no other (an exit, the job's own memory stop, a lost host, no reason), and that
-/// the number the retry policy counts is the attempt's number less them, never below 1: 1 for
-/// a first attempt, 5 for attempt 5 with none, 3 for attempt 5 after two, 1 for attempt 3
-/// after two, and 1 for a trail whose host-memory count reaches its number.
+/// memory and no other (an exit, a wall limit, a lost host, no reason), and that the number the
+/// retry policy counts is the attempt's number less them, never below 1: 1 for a first attempt,
+/// 5 for attempt 5 with none, 3 for attempt 5 after two, 1 for attempt 3 after two, and 1 for a
+/// trail whose host-memory count reaches its number; and that a retried kill at the job's own
+/// memory limit is left out of the policy's number beside them (attempt 4 after one of each is
+/// 2), though it is no host-memory attempt.
 ///
 /// Catches a host-memory attempt that counts against `max_attempts` (a later real retry would
 /// lose its budget), an end of another reason left out of the policy's count, and a count that
@@ -769,12 +772,19 @@ fn host_memory_attempts_are_counted_and_left_out_of_the_policys_number() {
     assert_eq!((first.host_memory(), first.policy_number()), (0, 1));
     let others = vec![
         ended_for(1, Some(ResultReason::Exit)),
-        ended_for(2, Some(ResultReason::Memory)),
+        ended_for(2, Some(ResultReason::WallLimit)),
         entry(3),
         ended_for(4, None),
     ];
     let trail = AttemptTrail::from_parts(5, others, 0, None, BTreeSet::new());
     assert_eq!((trail.host_memory(), trail.policy_number()), (0, 5));
+    let both = vec![
+        ended_for(1, Some(ResultReason::HostMemory)),
+        ended_for(2, Some(ResultReason::Memory)),
+        entry(3),
+    ];
+    let trail = AttemptTrail::from_parts(4, both, 0, None, BTreeSet::new());
+    assert_eq!((trail.host_memory(), trail.policy_number()), (1, 2));
     let mixed = vec![
         ended_for(1, Some(ResultReason::HostMemory)),
         entry(2),
@@ -791,4 +801,74 @@ fn host_memory_attempts_are_counted_and_left_out_of_the_policys_number() {
     assert_eq!((trail.host_memory(), trail.policy_number()), (2, 1));
     let trail = AttemptTrail::from_parts(2, two, 0, None, BTreeSet::new());
     assert_eq!((trail.host_memory(), trail.policy_number()), (2, 1));
+}
+
+/// An ended attempt numbered `number`, its end `reason` (a failure), followed by a retry when
+/// `retried`.
+fn ended_as(number: u32, reason: ResultReason, retried: bool) -> Attempt {
+    Attempt {
+        end: record(AttemptOutcome::Failed, Some(137), Some(reason), None, None),
+        retried,
+        ..entry(number)
+    }
+}
+
+// Catches a retry for memory counted against the policy (the number not lowered), another end
+// left out of the count (a lost host, an exit), a kill for memory that ended the job counted, and
+// the number taken below 1.
+#[test]
+fn the_policy_number_leaves_out_the_attempts_run_again_for_memory() {
+    let lost = entry;
+    let memory = |number| ended_as(number, ResultReason::Memory, true);
+    let cases = [
+        (1, Vec::new(), 1),
+        (3, vec![memory(1), memory(2)], 1),
+        (4, vec![memory(1), lost(2), memory(3)], 2),
+        (3, vec![lost(1), ended_as(2, ResultReason::Exit, true)], 3),
+        (
+            2,
+            vec![memory(1), ended_as(2, ResultReason::Memory, false)],
+            1,
+        ),
+        (1, vec![memory(1), memory(2)], 1),
+    ];
+    for (number, history, policy) in cases {
+        let trail = AttemptTrail::from_parts(number, history.clone(), 0, None, BTreeSet::new());
+        assert_eq!(trail.policy_number(), policy, "{number} {history:?}");
+    }
+}
+
+// Catches a note for a retry for memory that says another end, a booking in bytes or rounded
+// down, a wait, or another queue code, event or host.
+#[test]
+fn a_memory_retry_note_says_both_bookings_and_that_the_next_attempt_may_be_placed_now() {
+    let host = host("host-a");
+    let cases = [
+        (
+            1,
+            1 << 30,
+            2 << 30,
+            "attempt 1 on host host-a ended: the kernel killed it at its own memory limit, booked \
+             1024 MiB; attempt 2 books at least 2048 MiB and may be placed now",
+        ),
+        (
+            u32::MAX,
+            (1 << 20) + 1,
+            1,
+            "attempt 4294967295 on host host-a ended: the kernel killed it at its own memory \
+             limit, booked 2 MiB; attempt 4294967295 books at least 1 MiB and may be placed now",
+        ),
+    ];
+    for (number, booked, at_least, detail) in cases {
+        assert_eq!(
+            memory_retry_note(&host, number, booked, at_least),
+            QueueNote {
+                code: QueueCode::WaitingForRetry,
+                detail: detail.to_owned(),
+                event: Some(JobEventKind::RetryScheduled),
+                host: Some(host.clone()),
+                attempt: false,
+            }
+        );
+    }
 }

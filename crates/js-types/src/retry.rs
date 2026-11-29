@@ -12,10 +12,12 @@
 //! timeout, an input the host could not read, and an agent's refusal with a code that is not
 //! the job's own fault. A refusal code this crate does not know is the host's. Every other end
 //! (the job's own exit, limit or input failure, the pool's bound on waiting, the whole-host
-//! bound, a cancel) ends the job. A job the kernel ended for its host's memory
-//! ([`AttemptEnd::HostMemory`]) is no case of the policy either: the job service requeues it
-//! outside the policy, and gives [`decide`] the attempt's number less those attempts
-//! (`docs/design/memory-over-time.md`, build step 1a).
+//! bound, a cancel) ends the job as far as the policy goes. A kill at the job's own memory limit
+//! ([`AttemptEnd::Memory`]) is one the server runs again outside the policy, with a larger
+//! booking and a bound of its own (`js_jobs::memory_retry`); the policy never retries it.
+//! A job the kernel ended for its host's memory ([`AttemptEnd::HostMemory`]) is run again
+//! outside the policy too, at once and a bounded number of times
+//! (`docs/design/memory-over-time.md`, build step 1a); the policy never retries it either.
 //!
 //! The wait before attempt `n + 1` is `min(max, initial × 2^min(n - 1, 12) × (1 + j))`, with
 //! `initial` and `max` the policy's effective waits and the jitter `j` in `[0, 0.1)` taken

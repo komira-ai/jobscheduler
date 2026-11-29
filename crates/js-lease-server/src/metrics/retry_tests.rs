@@ -31,10 +31,11 @@ const GRACE: Duration = Duration::from_millis(js_agent_wire::DEFAULT_GRACE_MS);
 /// The agent's code of a start it refused for a cause of the host.
 const HOST_REFUSAL: &str = "vm-unavailable";
 
-/// What a recorder counted: retries by outcome (`start-failed`, `host-lost`, `host-memory`),
-/// exhausted attempts, start failures by code (`no-capacity`, `start-timeout`,
-/// `exclusive-not-ready`, `agent-refused`, `input-unavailable`), and lost jobs.
-type Counted = ([u64; 3], u64, [u64; 5], u64);
+/// What a recorder counted: the retries of the outcomes these tests make (`start-failed`,
+/// `host-lost`), exhausted attempts,
+/// start failures by code (`no-capacity`, `start-timeout`, `exclusive-not-ready`,
+/// `agent-refused`, `input-unavailable`), and lost jobs.
+type Counted = ([u64; 2], u64, [u64; 5], u64);
 
 /// A recorder the agent side of `rig` counts its events on.
 fn metered(rig: &Rig) -> Arc<Recorder> {
@@ -46,10 +47,13 @@ fn metered(rig: &Rig) -> Arc<Recorder> {
 
 /// What `recorder` counted.
 fn counted(recorder: &Recorder) -> Counted {
-    let retries = recorder.retries.each_ref();
+    let retried = |outcome| recorder.retries[retry_slot(outcome)].load(Ordering::Relaxed);
     let failures = recorder.start_failures.each_ref();
     (
-        retries.map(|count| count.load(Ordering::Relaxed)),
+        [
+            retried(RetryOutcome::StartFailed),
+            retried(RetryOutcome::HostLost),
+        ],
         recorder.attempts_exhausted.load(Ordering::Relaxed),
         failures.map(|count| count.load(Ordering::Relaxed)),
         recorder.lost.load(Ordering::Relaxed),
@@ -149,20 +153,20 @@ async fn hello_again(rig: &mut Rig, host: &str) {
 async fn a_retry_counts_by_how_the_attempt_ended_and_not_as_an_end() {
     let (mut rig, mut a, mut b) = hosts("outcomes");
     let recorder = metered(&rig);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 0, [0; 5], 0));
+    assert_eq!(counted(&recorder), ([0, 0], 0, [0; 5], 0));
 
     let refused = start(&rig, "job-refused", "host-a", retrying(3));
     walk(&rig, &mut a, &refused, false).await;
     refuse(&rig, &mut a, &refused, HOST_REFUSAL).await;
     assert_eq!(rig.job(&refused).state, JobState::Queued);
-    assert_eq!(counted(&recorder), ([1, 0, 0], 0, [0; 5], 0));
+    assert_eq!(counted(&recorder), ([1, 0], 0, [0; 5], 0));
 
     let lost = start(&rig, "job-lost", "host-b", retrying(3));
     walk(&rig, &mut b, &lost, true).await;
     assert_eq!(rig.job(&lost).state, JobState::Running);
     hello_again(&mut rig, "host-b").await;
     assert_eq!(rig.job(&lost).state, JobState::Queued);
-    assert_eq!(counted(&recorder), ([1, 1, 0], 0, [0; 5], 0));
+    assert_eq!(counted(&recorder), ([1, 1], 0, [0; 5], 0));
 }
 
 /// Asserts that the end of a job whose last attempt ended in a way that retries counts the end
@@ -182,14 +186,14 @@ async fn the_last_attempts_end_counts_the_end_and_the_exhausted_attempts_once() 
     let id = start(&rig, "job-twice", "host-a", retrying(2));
     walk(&rig, &mut a, &id, false).await;
     refuse(&rig, &mut a, &id, HOST_REFUSAL).await;
-    assert_eq!(counted(&recorder), ([1, 0, 0], 0, [0; 5], 0));
+    assert_eq!(counted(&recorder), ([1, 0], 0, [0; 5], 0));
     wait(&rig, BACKOFF + 2 * STEP, &mut [&mut a, &mut b]).await;
     assert_eq!(rig.job(&id).attempt.number(), 2);
     assert_eq!(rig.allocation(&id).host.as_str(), "host-b");
     refuse(&rig, &mut b, &id, HOST_REFUSAL).await;
     let ended = JobState::FailedToStart(StartFailure::AgentRefused);
     assert_eq!(rig.job(&id).state, ended);
-    assert_eq!(counted(&recorder), ([1, 0, 0], 1, [0, 0, 0, 1, 0], 0));
+    assert_eq!(counted(&recorder), ([1, 0], 1, [0, 0, 0, 1, 0], 0));
     // The agent lists the result again: nothing is counted again.
     let allocation = rig.allocation(&id).allocation_id.to_string();
     b.hold(id.as_str(), &allocation, HeldState::ExitedUnacked);
@@ -197,7 +201,7 @@ async fn the_last_attempts_end_counts_the_end_and_the_exhausted_attempts_once() 
     b.end_naming(id.as_str(), listed, (Some(HOST_REFUSAL), None));
     let again = rig.beat(&b).await.unwrap();
     assert_eq!(again.job_acks[0].ack, Ack::Duplicate);
-    assert_eq!(counted(&recorder), ([1, 0, 0], 1, [0, 0, 0, 1, 0], 0));
+    assert_eq!(counted(&recorder), ([1, 0], 1, [0, 0, 0, 1, 0], 0));
 
     // A host lost at the last attempt.
     let (mut rig, mut a, _b) = hosts("exhausted_lost");
@@ -206,7 +210,7 @@ async fn the_last_attempts_end_counts_the_end_and_the_exhausted_attempts_once() 
     walk(&rig, &mut a, &id, true).await;
     hello_again(&mut rig, "host-a").await;
     assert_eq!(rig.job(&id).state, JobState::Lost);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 1, [0; 5], 1));
+    assert_eq!(counted(&recorder), ([0, 0], 1, [0; 5], 1));
 
     // A host the provider reads absent, at the last attempt and with attempts left.
     let (rig, mut a, mut b) = hosts("exhausted_absent");
@@ -218,11 +222,11 @@ async fn the_last_attempts_end_counts_the_end_and_the_exhausted_attempts_once() 
     remove(&rig, "host-a");
     rig.tick();
     assert_eq!(rig.job(&out).state, JobState::Lost);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 1, [0; 5], 1));
+    assert_eq!(counted(&recorder), ([0, 0], 1, [0; 5], 1));
     remove(&rig, "host-b");
     rig.tick();
     assert_eq!(rig.job(&more).state, JobState::Queued);
-    assert_eq!(counted(&recorder), ([0, 1, 0], 1, [0; 5], 1));
+    assert_eq!(counted(&recorder), ([0, 1], 1, [0; 5], 1));
 
     // A start that timed out, at the last attempt and with attempts left.
     let (rig, mut a, _b) = hosts("exhausted_timeout");
@@ -236,7 +240,7 @@ async fn the_last_attempts_end_counts_the_end_and_the_exhausted_attempts_once() 
     let timed_out = JobState::FailedToStart(StartFailure::StartTimeout);
     assert_eq!(rig.job(&last).state, timed_out);
     assert_eq!(rig.job(&left).state, JobState::Queued);
-    assert_eq!(counted(&recorder), ([1, 0, 0], 1, [0, 1, 0, 0, 0], 0));
+    assert_eq!(counted(&recorder), ([1, 0], 1, [0, 1, 0, 0, 0], 0));
 }
 
 /// Asserts that an end that never retries counts no exhausted attempt: a job with no retry policy
@@ -256,13 +260,13 @@ async fn an_end_that_retries_nothing_counts_no_exhausted_attempts() {
     refuse(&rig, &mut a, &plain, HOST_REFUSAL).await;
     let refused = JobState::FailedToStart(StartFailure::AgentRefused);
     assert_eq!(rig.job(&plain).state, refused);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 0, [0, 0, 0, 1, 0], 0));
+    assert_eq!(counted(&recorder), ([0, 0], 0, [0, 0, 0, 1, 0], 0));
 
     let fault = start(&rig, "job-fault", "host-a", retrying(3));
     walk(&rig, &mut a, &fault, false).await;
     refuse(&rig, &mut a, &fault, "invalid-job").await;
     assert_eq!(rig.job(&fault).state, refused);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 0, [0, 0, 0, 2, 0], 0));
+    assert_eq!(counted(&recorder), ([0, 0], 0, [0, 0, 0, 2, 0], 0));
 
     let exits = start(&rig, "job-exits", "host-a", retrying(3));
     walk(&rig, &mut a, &exits, true).await;
@@ -270,12 +274,12 @@ async fn an_end_that_retries_nothing_counts_no_exhausted_attempts() {
     let reply = rig.beat(&a).await.unwrap();
     a.take(&reply);
     assert_eq!(rig.job(&exits).state, JobState::Failed);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 0, [0, 0, 0, 2, 0], 0));
+    assert_eq!(counted(&recorder), ([0, 0], 0, [0, 0, 0, 2, 0], 0));
 
     let cancelled = start(&rig, "job-cancelled", "host-a", retrying(3));
     walk(&rig, &mut a, &cancelled, true).await;
     rig.jobs.request_cancel(&cancelled).unwrap();
     hello_again(&mut rig, "host-a").await;
     assert_eq!(rig.job(&cancelled).state, JobState::Lost);
-    assert_eq!(counted(&recorder), ([0, 0, 0], 0, [0, 0, 0, 2, 0], 1));
+    assert_eq!(counted(&recorder), ([0, 0], 0, [0, 0, 0, 2, 0], 1));
 }

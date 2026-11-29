@@ -346,11 +346,14 @@ fn reason_of(job: &JobRecord) -> EndReason {
 }
 
 /// Why the allocation of an attempt that `end` says ended, and that a retry followed, is
-/// freed: its host lost, its start timed out, its process ended by the kernel for its host's
-/// memory (for memory, as a job that ended so is), or its start refused (a retry follows
-/// nothing else).
+/// freed: a kill at the job's own memory limit (run again with more memory) or for its host's
+/// memory (run again on another host), each for memory, its host lost, its start timed out, or
+/// its start refused (a retry follows nothing else).
 fn retried_reason(end: &AttemptRecord) -> EndReason {
-    if end.reason == Some(ResultReason::HostMemory) {
+    if matches!(
+        end.reason,
+        Some(ResultReason::Memory | ResultReason::HostMemory)
+    ) {
         return EndReason::Memory;
     }
     match (end.outcome, end.start_failure) {

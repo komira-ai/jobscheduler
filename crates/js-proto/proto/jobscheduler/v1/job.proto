@@ -208,10 +208,12 @@ message JobSpec {
 
 // Another attempt after a start failure or a lost host
 // (docs/design/job-retry-and-completion-callback.md). Each attempt runs the work again. Only a
-// job that sets this can go from a run back to queued for those ends. An attempt the kernel
-// ended for its host's memory (RESULT_REASON_HOST_MEMORY) goes back to queued whatever this
-// says, at most three times, and is not counted against max_attempts. In one case two attempts
-// can overlap: a static host an operator removed while it still ran the job.
+// job that sets this can go from a run back to queued, except an attempt killed at its own
+// memory limit, which the service runs again with more memory whatever this says and without
+// counting it in max_attempts (RESULT_REASON_MEMORY), and an attempt the kernel ended for its
+// host's memory, which goes back to queued whatever this says, at most three times, and is not
+// counted against max_attempts either (RESULT_REASON_HOST_MEMORY). In one case two attempts can
+// overlap: a static host an operator removed while it still ran the job.
 message RetryPolicy {
   // The most attempts, the first included. 0 or 1: no retry.
   uint32 max_attempts = 1;
@@ -324,7 +326,8 @@ enum QueueStatusCode {
   // A machine was launched for the job, and the job waits for it to join.
   QUEUE_STATUS_CODE_WAITING_FOR_MACHINE = 6;
   // An attempt of the job ended and its retry policy asks for another: the job waits out its
-  // backoff, until Job.retry_not_before_ms.
+  // backoff, until Job.retry_not_before_ms. Also an attempt killed at its own memory limit that
+  // the service runs again with more memory, which may be placed at once.
   QUEUE_STATUS_CODE_WAITING_FOR_RETRY = 7;
 }
 
@@ -532,7 +535,11 @@ enum ResultReason {
   RESULT_REASON_EXIT = 1;
   // The job was stopped at its wall limit.
   RESULT_REASON_WALL_LIMIT = 2;
-  // The job was stopped because it passed its memory.
+  // The job was stopped because it passed its memory. When the service sized the job's memory
+  // (the job names none), it runs such an attempt again at once with twice the memory, outside
+  // the retry policy, while the booking can grow; the job ends with this reason when no host can
+  // book more, when the job names its memory, or when the kill came below its booking. Each
+  // attempt run again so is in attempt_history with this reason.
   RESULT_REASON_MEMORY = 3;
   // The job was stopped because the client cancelled it.
   RESULT_REASON_CANCELLED = 4;
