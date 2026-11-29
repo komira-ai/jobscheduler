@@ -71,6 +71,17 @@ pub enum JobStoreError {
         /// The host.
         host: HostId,
     },
+    /// The host holds a live allocation that the placement was not decided on
+    /// ([`crate::Placement::seen`]): a placement made since the caller read the host (by
+    /// another server, during an update's overlap) books it, so the caller's judgement of the
+    /// host's room no longer holds, and nothing is written.
+    #[error("host {host} holds an allocation the placement of job {id} was not decided on")]
+    HostMoved {
+        /// The job.
+        id: JobId,
+        /// The host.
+        host: HostId,
+    },
     /// The host is cordoned: a live `cordon/<host>` row is there, so no job is placed on it.
     #[error("host {host} is cordoned, so job {id} is not placed on it")]
     HostCordoned {
@@ -271,6 +282,13 @@ mod tests {
             (
                 JobStoreError::Stale { id: id.clone() },
                 "job a changed while the operation ran",
+            ),
+            (
+                JobStoreError::HostMoved {
+                    id: id.clone(),
+                    host: host.clone(),
+                },
+                "host h holds an allocation the placement of job a was not decided on",
             ),
             (
                 JobStoreError::HostCordoned {

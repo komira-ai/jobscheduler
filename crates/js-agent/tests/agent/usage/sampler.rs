@@ -89,6 +89,7 @@ fn a_sample_reads_every_field() {
             actions_oom_events: None,
             working_set_bytes: 4300,
             host_nonfile_bytes: None,
+            host_swap_used_bytes: None,
             active_file_bytes: 300,
             cpu_limited: false,
             leases: vec![lease("a", 111, 40, 850), lease("b", 222, 41, 990)],

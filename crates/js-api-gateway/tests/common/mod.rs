@@ -595,6 +595,7 @@ pub fn host(id: &str) -> Host {
         taint_reason: "post-job-check-failed".to_owned(),
         agent_version: "0.1.0".to_owned(),
         orphans: 2,
+        swap_bytes: Some(32 << 30),
     }
 }
 

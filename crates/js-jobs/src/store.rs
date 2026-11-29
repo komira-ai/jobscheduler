@@ -210,14 +210,32 @@ fn sum_booking(
     host: &HostId,
     rows: impl IntoIterator<Item = (String, Vec<u8>)>,
 ) -> Result<HostBooking, JobStoreError> {
-    let mut total = HostBooking::default();
+    booking_of(host, &live_in(host, rows)?)
+}
+
+/// The allocations of `rows` (allocation rows, key and value) that are live on `host`: not
+/// freed, and booked on `host` and not another host.
+fn live_in(
+    host: &HostId,
+    rows: impl IntoIterator<Item = (String, Vec<u8>)>,
+) -> Result<Vec<AllocationRecord>, JobStoreError> {
+    let mut live = Vec::new();
     for (key, value) in rows {
         let allocation = allocation_at(&key, &value)?;
         if allocation.host == *host && allocation.step != AllocationStep::Freed {
-            total = total
-                .plus(&allocation.booked)
-                .ok_or(JobStoreError::BookingOverflow { host: host.clone() })?;
+            live.push(allocation);
         }
+    }
+    Ok(live)
+}
+
+/// What `live`, the live allocations of `host`, book, summed.
+fn booking_of(host: &HostId, live: &[AllocationRecord]) -> Result<HostBooking, JobStoreError> {
+    let mut total = HostBooking::default();
+    for allocation in live {
+        total = total
+            .plus(&allocation.booked)
+            .ok_or(JobStoreError::BookingOverflow { host: host.clone() })?;
     }
     Ok(total)
 }

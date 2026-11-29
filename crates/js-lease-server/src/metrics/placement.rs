@@ -211,6 +211,13 @@ fn reports(out: &mut String, hosts: &[HostSeen]) {
         Some((pair("host", host.host.as_str()), events))
     });
     series(out, (name, "counter", help), rows);
+    let name = "js_host_swap_used_bytes";
+    let help = "The swap in use on each host, from the host's /proc/meminfo (SwapTotal less SwapFree), in bytes, as of its newest reading. Swap is never room: nothing books it. No series for a host that reported none.";
+    let rows = hosts.iter().filter_map(|host| {
+        let used = host.host_swap_used_bytes?;
+        Some((pair("host", host.host.as_str()), used))
+    });
+    series(out, (name, "gauge", help), rows);
     let name = "js_hosts_kept_empty";
     let help = "Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.";
     let empty = hosts.iter().filter(|host| {

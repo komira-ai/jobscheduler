@@ -108,6 +108,9 @@ pub(crate) struct HostSeen {
     /// How many times the OOM killer ran for the limit of the host's actions control group;
     /// `None` for a host that reported none.
     pub(crate) actions_oom_events: Option<u64>,
+    /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
+    /// reported none.
+    pub(crate) host_swap_used_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
@@ -247,9 +250,6 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     submit_phases(&mut out, recorder);
     callbacks(&mut out, recorder);
     refusals(&mut out, recorder);
-    let expired = recorder.curve_wait_expiries.load(Ordering::Relaxed);
-    let help = "Queued jobs of a curve class that waited past the wait bound (server.curve_max_wait_seconds) with no host fitting their curve, and were tested with their flat number from then on. A rise means curves book more than the hosts can give.";
-    counter(&mut out, "js_curve_wait_expiries_total", help, expired);
     start_refusals(&mut out, recorder);
     bodies_too_large(&mut out, recorder);
     unknown(&mut out, recorder);

@@ -181,6 +181,7 @@ pub fn hello(host: &str) -> Hello {
         host_id: host.into(),
         pool: "builders".into(),
         agent_version: "0.1.0".into(),
+        swap_bytes: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 8000,

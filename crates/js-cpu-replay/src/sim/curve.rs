@@ -18,8 +18,8 @@
 //! they have no curve) and the job's booking at that slot stay within the arm's limit, with
 //! the host's residual: what its reading shows beyond its jobs' charges now, carried to every
 //! slot. The figure that ranks the hosts leaves the residual out, as the design's pack limit
-//! does. A job that waited [`MAX_WAIT_MS`] at the head of the queue with no host fitting its
-//! curve is tested flat from then on.
+//! does. A job at the head of the queue whose curve fits no host waits there, by its curve,
+//! until one fits: it is never tested flat instead, as the job service never tests it flat.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -33,11 +33,6 @@ use js_types::CpuSeries;
 use super::{Bookings, Host, Running, World};
 use crate::shape;
 use crate::trace::End;
-
-/// How long a job of a curve class waits at the head of the queue with no host fitting its
-/// curve before it is tested with its flat booking, in milliseconds
-/// (`curve_max_wait_seconds`, 30 s by default).
-pub const MAX_WAIT_MS: u64 = 30_000;
 
 /// Milliseconds of one slot of a curve.
 const SLOT_MS: u64 = SLOT_SECS as u64 * 1000;
@@ -129,16 +124,6 @@ impl Learning {
 pub(super) struct Curves {
     /// What each class (by trace index) has learned.
     classes: BTreeMap<u32, Learning>,
-    /// When the job at the head of the queue first found no host fitting its curve: the head
-    /// changes only when a job is placed, which clears it.
-    stalled: Option<u64>,
-}
-
-impl Curves {
-    /// A job was placed: nothing waits at the head.
-    pub(super) fn placed(&mut self) {
-        self.stalled = None;
-    }
 }
 
 impl Running {
@@ -215,33 +200,21 @@ impl Host {
 }
 
 impl World<'_> {
-    /// Gives `new`, a job to be placed at `now`, its curve when the arm books curves, its
-    /// class passes the four checks and it has not waited [`MAX_WAIT_MS`] at the head with no
-    /// host fitting it; otherwise it keeps its flat booking.
+    /// Gives `new`, a job to be placed at `now`, its curve when the arm books curves and its
+    /// class passes the four checks, however long it has waited at the head; otherwise it keeps
+    /// its flat booking.
     pub(super) fn curved(&mut self, new: &mut Running, now: u64) {
         if self.arm.bookings != Bookings::Curve {
             return;
         }
-        let waited = self
-            .curves
-            .stalled
-            .is_some_and(|since| now.saturating_sub(since) >= MAX_WAIT_MS);
         let most = self.setup.farm.milli / HOST_SHARE / LEAST_MILLI * LEAST_MILLI;
         let clamp = Clamp {
             least_millis: LEAST_MILLI,
             most_millis: most,
         };
         let class = self.curves.classes.get_mut(&self.jobs[new.job].class);
-        if let Some(class) = class.filter(|class| !waited && class.passes()) {
+        if let Some(class) = class.filter(|class| class.passes()) {
             new.curve = Some(class.curve(new.booking.milli, clamp, now));
-        }
-    }
-
-    /// Notes that no host took `new`, the job at the head of the queue at `now`: when it has a
-    /// curve and is the first job to find none, the wait bound starts.
-    pub(super) fn stall(&mut self, new: &Running, now: u64) {
-        if new.curve.is_some() && self.curves.stalled.is_none() {
-            self.curves.stalled = Some(now);
         }
     }
 

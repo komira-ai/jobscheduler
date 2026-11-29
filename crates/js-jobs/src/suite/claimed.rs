@@ -2,6 +2,8 @@
 //! ([`crate::JobStore::place_claimed`]): the capacity check and the booking are one
 //! transaction, a job is placed by one of two writers, and the host's reservation row moves.
 
+use std::collections::BTreeSet;
+
 use js_state::Store;
 use js_state::conformance::Backend;
 
@@ -103,6 +105,75 @@ pub fn a_claimed_placement_books_only_what_the_host_has_room_for<B: Backend>(bac
     rig.jobs
         .place_claimed(&fifth, &a, share(), &plain, Some(&capacity))
         .expect("the room two frees gave back is booked");
+}
+
+/// A placement given the picture its caller decided on ([`Placement::seen`]) books the host only
+/// while every live allocation of the host is one the picture names: an empty host with an
+/// empty picture books, another writer's placement whose picture names the host's one
+/// allocation books beside it, a placement whose picture missed that second allocation is
+/// `HostMoved` with a capacity that has room for it and with none, with its job left queued and
+/// nothing written, and once that allocation is freed the same picture books. Catches a picture
+/// the store does not check, one checked only beside a capacity, and a freed allocation counted
+/// against it.
+pub fn a_claimed_placement_refuses_a_host_placed_on_since_its_picture<B: Backend>(backend: &B) {
+    let name = "a_claimed_placement_refuses_a_host_placed_on_since_its_picture";
+    let rig = rig(backend);
+    let capacity = Capacity {
+        cpu_millis: 6000,
+        memory_bytes: 3 << 30,
+        disk_bytes: 3 << 32,
+        accelerators: 3,
+    };
+    let a = host("host-a");
+    let first = rig.queue_portless("s-first");
+    let second = rig.queue_portless("s-second");
+    let third = rig.queue_portless("s-third");
+    let picture = |seen: BTreeSet<_>| Placement {
+        seen: Some(seen),
+        ..Placement::default()
+    };
+
+    let (_, held) = rig
+        .jobs
+        .place_claimed(&first, &a, share(), &picture(BTreeSet::new()), None)
+        .expect("an empty host is as an empty picture shows it");
+    let named = picture(BTreeSet::from([held.allocation_id]));
+    rig.other()
+        .place_claimed(&second, &a, share(), &named, Some(&capacity))
+        .expect("a picture that names the host's one allocation books beside it");
+    let before = rig.snapshot().0;
+    for room in [Some(&capacity), None] {
+        let refused = rig
+            .jobs
+            .place_claimed(&third, &a, share(), &named, room)
+            .map(drop);
+        assert_eq!(
+            refused,
+            Err(JobStoreError::HostMoved {
+                id: third.clone(),
+                host: a.clone()
+            }),
+            "{name}: a placement decided without the other writer's allocation booked (capacity {room:?})"
+        );
+    }
+    assert_eq!(
+        rig.snapshot().0,
+        before,
+        "{name}: a refused placement wrote"
+    );
+    let queued = rig.jobs.get_job(&third).expect("reads").expect("a job");
+    assert_eq!(
+        queued.state,
+        JobState::Queued,
+        "{name}: the job that was refused left the queue"
+    );
+
+    rig.jobs
+        .end_and_free(&second, cancelled(), EndReason::Cancelled)
+        .expect("the second job's allocation is freed");
+    rig.jobs
+        .place_claimed(&third, &a, share(), &named, Some(&capacity))
+        .expect("an allocation freed since the picture was read is no bar");
 }
 
 /// A whole host books only a host nothing is live on, and a share only a host no allocation

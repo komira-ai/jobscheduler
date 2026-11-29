@@ -38,6 +38,7 @@ fn node(epoch: u64, secret: &str) -> NodeSession {
         phase: js_agent_wire::Phase::Serving,
         agent_process: Some("proc-1".into()),
         agent_version: Some("2.4.6".into()),
+        swap_bytes: None,
         silent_for: Duration::ZERO,
         binding: Some(Binding::new(cred("t"), None)),
     }

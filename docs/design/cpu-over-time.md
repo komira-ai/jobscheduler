@@ -85,8 +85,9 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
    fallback, not an emergency). Only a job that has not started is ever held.
 9. A class uses its curve only while the curve predicts its recent runs better than a flat line does; otherwise it
    is flat, as today.
-10. A job is never held on a forecast for more than a set time (default 30 s); after that today's rule alone
-    decides.
+10. A job was to be held on a forecast for at most a set time (30 s), then decided by today's rule. Reversed by
+    [placement-profiles-live.md](placement-profiles-live.md) section 4 ("No wait bound"): a job waits for its curve
+    to fit, however long, and is never tested with its flat number instead.
 
 ### What changes where
 | Part | Change |
@@ -115,7 +116,8 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
    Recommend yes. Reversed by [placement-profiles-live.md](placement-profiles-live.md) section 7: on a curve host
    the curve rule replaces the flat CPU checks, so it can admit more as well as fewer. The overshoot comes with bursts of arrivals, so the curve rule's value is spreading their starts.
 4. **Hold bound: 30 s**, enough to spread one burst of arrivals (section 6); a shorter bound gives it back to today's
-   rule.
+   rule. Reversed by placement-profiles-live.md section 4: there is no hold bound, and the bound that was built is
+   removed.
 5. **Gate on the replay, and stop if shape does not pay.** Recommend yes, with the pass mark of decision 2. On flat
    data a lower limit is not the cheap answer: at 1.0 it cuts slowdown but adds more wait than it saves (section 10).
 
@@ -290,8 +292,8 @@ fits(n, h)  <=>  for every slot k in 0..64:  L_h(k) + E_n(k) <= cap
 the last two windows, stale after 15 s (READ: `WorkerLoad::measured`); work that is no job's shows in `B_h` at every reading. "Covered" means running at the previous reading. At slot 0 this is today's load rule; with all profiles
 flat every slot holds the same number. That equality is the first test. Among hosts where the job fits, the existing
 scorer ranks them. The two flat checks that exist (`Room::fits`, and `Capacity::has_room` in `place_claimed`) stay,
-so the curve rule can only hold a job that today would be placed. After the 30 s hold bound the job skips the curve
-test. Memory, disk and GPUs stay flat bookings.
+so the curve rule can only hold a job that today would be placed. (This section's 30 s hold bound, after which the job
+skipped the curve test, was removed: placement-profiles-live.md section 4.) Memory, disk and GPUs stay flat bookings.
 
 ## 6. Worked example (illustrative numbers, not measured)
 An 88-thread host (cap 96.8) runs 20 flat tests at 2 cores (40 cores). Sixteen 30 s compiles arrive in the same
@@ -308,7 +310,9 @@ accepts. What corrects is the next placement:
   measured busy above the expectations enters `B_h` for 10 s; the profile learns it when the run ends.
 - **A class whose curve misfits:** the self-check turns it flat within about 16 runs.
 - **No oscillation, no starvation** (argued, not shown): only the next job is held; an empty host fits any job;
-  queue order binds; after 30 s the curve test is skipped. In the replay every arm finishes every job.
+  queue order binds. (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
+  queue order and by holding each slot to the host's cores: placement-profiles-live.md section 4.) In the replay every
+  arm finishes every job.
 
 ## 8. Unknowns that change the design
 1. **Learning from held and contended runs.** A run with pressure of 10% of its wall time or more only raises its
@@ -344,8 +348,8 @@ accepts. What corrects is the next placement:
   Each class learns as the job service's history does: a successful run's recorded series when it is whole and
   agrees with the run's CPU time, and an unusable series (check 4) for a run without one, a partial or disagreeing
   one, or a failure of a class that exists. A job of a class that passes the four checks books its curve, a host takes
-  a job when the curves fit at every slot ahead (`Rule::Packed`), and a job that waited 30 s at the head is tested
-  flat. Its `booked/used` integrates the curve over each job's wall time. The residual of the design is the replay's
+  a job when the curves fit at every slot ahead (`Rule::Packed`), and a job whose curve fits no host waits at the head
+  until one does, never tested flat. Its `booked/used` integrates the curve over each job's wall time. The residual of the design is the replay's
   measured CPU beyond the jobs' charges. A trace that carries series is also replayed under the shape `recorded`, each
   job living its series (a job without a usable one as the burst). On the farm trace, which records no series, no
   class passes check 4, so the arm books every job flat and differs from `A median, 1.1` only in how it ranks hosts.
@@ -449,9 +453,9 @@ negative and fades; each release reads the other's results.
   run's processes (`docs/design/mac-runtime.md`, section 4), so Mac classes learn as Linux's do.
 - **Settings** (flags, each off or at today's value by default): agent `--cpu-series`, `--host-second-samples`;
   server `--placement-curves off|shadow|on`; the CPU slack stays 1.1. Off equals today's behaviour exactly. The
-  live mode's other settings are `--curve-hosts` and `--curve-max-wait-seconds`, the flags of the file keys
-  `server.curve_hosts` and `server.curve_max_wait_seconds` ([placement-profiles-live.md](placement-profiles-live.md)
-  section 5); the slot length, horizon, run minimum and fit
+  live mode's other setting is `--curve-hosts`, the flag of the file key `server.curve_hosts`
+  ([placement-profiles-live.md](placement-profiles-live.md) section 5); a job waits for its curve to fit with no wait
+  bound (the removed `--curve-max-wait-seconds` and `server.curve_max_wait_seconds` are refused at start); the slot length, horizon, run minimum and fit
   ratio are the profile's constants, not settings, and the readings residual is carried, not faded.
 
 ## 14. Considered and not chosen
