@@ -1,5 +1,6 @@
 //! What placement predicted for one attempt of a job when it placed it ([`Prediction`]): the
-//! job's own CPU and memory, by its class's curve or as one flat number and why, and the host's
+//! job's own CPU and memory, by its class's curve (or its kind's) or as one flat number and why,
+//! its kind's curve when its class has none that passes, and the host's
 //! CPU and memory as the placer projected them over the next 128 s, beside which a report lays
 //! what the job and its host then used.
 //!
@@ -29,7 +30,11 @@ mod tag {
     pub(super) const MEMORY_CURVE: u8 = 9;
     pub(super) const HOST_CPU: u8 = 10;
     pub(super) const HOST_MEMORY: u8 = 11;
+    pub(super) const CPU_KIND_CURVE: u8 = 12;
 }
+
+/// One more than the last tag this release reads: the size of the table decoding fills.
+const FIELDS: usize = tag::CPU_KIND_CURVE as usize + 1;
 
 /// One value per slot, exactly [`PREDICTION_SLOTS`] of them: slot `k < 64` covers the two
 /// seconds from `2k` s on, and slot 64 everything from 128 s on. A job's slots count from its
@@ -131,7 +136,8 @@ impl CurveChecks {
 /// What a job's CPU was predicted from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuBasis {
-    /// Its class passes its four checks: its curve, in millicores per slot of its age.
+    /// Its class passes its four checks, or its class has no passing curve and its kind's curve
+    /// books it ([`CpuPrediction::kind_curve`]): that curve, in millicores per slot of its age.
     Curve(Slots),
     /// The job named its CPU: it is predicted to use what it named.
     Named,
@@ -152,6 +158,13 @@ pub struct CpuPrediction {
     /// Whether its host judged it by its curve: under `on`, on a host the settings book by curve,
     /// for a class that books its curve. Otherwise the host judged its flat number.
     pub booked_by_curve: bool,
+    /// The curve of its kind (the class its `size-fallback` label names), in millicores per
+    /// slot of its age, when its own class has no curve that passes its four checks and its
+    /// kind's passes them: the curve its kind would book it by. With a [`CpuBasis::Curve`] basis
+    /// that curve is this one, and booked it (`--placement-kind-curves on`); with any other
+    /// basis it booked nothing (`shadow`). `None` for a job whose class passes, that names no
+    /// kind or whose kind does not pass, and in a prediction of a release before the field.
+    pub kind_curve: Option<Slots>,
 }
 
 /// What a job's memory was predicted from.
@@ -274,6 +287,9 @@ impl Prediction {
         }
         let flags = u8::from(self.cpu.booked_by_curve);
         field(&mut out, tag::CPU_FLAGS, &[flags]);
+        if let Some(curve) = &self.cpu.kind_curve {
+            field(&mut out, tag::CPU_KIND_CURVE, &slots(curve));
+        }
         field(&mut out, tag::MEMORY_FLAT, &varint(self.memory.flat_mib));
         let (basis, curve) = match &self.memory.basis {
             MemoryBasis::Curve(curve) => (1, Some(curve)),
@@ -302,14 +318,15 @@ impl Prediction {
 
     /// The prediction `bytes` hold, as [`Prediction::encode`] wrote them; `None` for bytes it
     /// cannot read: a later format byte, a field cut short, a value it does not know, or a
-    /// field it needs missing. Tags it does not know are skipped.
+    /// field it needs missing. Tags it does not know are skipped, and a kind curve it cannot
+    /// read reads as none, the rest of the prediction as written.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let (&format, mut rest) = bytes.split_first()?;
         if format != FORMAT {
             return None;
         }
-        let mut fields: [Option<&[u8]>; 12] = [None; 12];
+        let mut fields: [Option<&[u8]>; FIELDS] = [None; FIELDS];
         while !rest.is_empty() {
             let (&tag, after) = rest.split_first()?;
             let (len, after) = read_varint(after)?;
@@ -366,6 +383,7 @@ impl Prediction {
                 flat_millis: number(tag::CPU_FLAT)?,
                 basis: cpu_basis,
                 booked_by_curve: flags & 1 != 0,
+                kind_curve: get(tag::CPU_KIND_CURVE).and_then(whole_slots),
             },
             memory: MemoryPrediction {
                 flat_mib: number(tag::MEMORY_FLAT)?,
@@ -445,6 +463,12 @@ fn read_slots(mut bytes: &[u8]) -> Option<(Slots, &[u8])> {
         values.push(before);
     }
     Some((Slots::new(values)?, bytes))
+}
+
+/// The slots that are the whole of `bytes`.
+fn whole_slots(bytes: &[u8]) -> Option<Slots> {
+    let (slots, rest) = read_slots(bytes)?;
+    rest.is_empty().then_some(slots)
 }
 
 /// Appends the field `tag` holding `value` to `out`.

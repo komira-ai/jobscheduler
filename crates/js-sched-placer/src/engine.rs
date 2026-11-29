@@ -200,9 +200,10 @@ impl Engine {
     }
 
     /// The same engine, booking by curve under [`Curves::On`] as `curve` says: on the hosts it
-    /// names.
+    /// names, falling back to a kind's curve as its kind mode says.
     #[must_use]
     pub fn with_curve_settings(mut self, curve: CurveSettings) -> Self {
+        self.sizes = std::mem::take(&mut self.sizes).with_kind_curves(curve.kinds);
         self.curve = curve;
         self
     }

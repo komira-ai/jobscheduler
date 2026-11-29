@@ -30,6 +30,7 @@ fn sample() -> Prediction {
             flat_millis: 2000,
             basis: CpuBasis::Curve(slots(100)),
             booked_by_curve: true,
+            kind_curve: Some(slots(40)),
         },
         memory: MemoryPrediction {
             flat_mib: 512,

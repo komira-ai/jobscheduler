@@ -179,6 +179,7 @@ fn prediction(value: &Value) -> Option<Prediction> {
                 .get("judgedByCurve")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            kind_curve: slots(cpu, "kindCurveMillis"),
         },
         memory: MemoryPrediction {
             flat_mib: number(memory, "flatMib").unwrap_or(0),

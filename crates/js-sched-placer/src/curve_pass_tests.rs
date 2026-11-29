@@ -143,6 +143,7 @@ fn offering(cpu_millis: u64) -> OpenHost {
 fn naming(named: &[&str]) -> CurveSettings {
     CurveSettings {
         hosts: CurveHosts::new(named.iter().map(|name| host(name)).collect()),
+        ..CurveSettings::default()
     }
 }
 

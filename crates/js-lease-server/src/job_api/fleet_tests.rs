@@ -868,6 +868,7 @@ fn prediction_of(
             flat_millis: 1_500,
             basis: cpu,
             booked_by_curve: true,
+            kind_curve: None,
         },
         memory: MemoryPrediction {
             flat_mib: 256,

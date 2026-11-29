@@ -183,6 +183,11 @@ message CpuPrediction {
   // The job's host judged its CPU by its curve, not its flat number: under the on mode, on a
   // host the settings name for curves.
   bool judged_by_curve = 5;
+  // The curve of the job's kind, in millicores: 65 values, as for curve_millis. Set when the
+  // class has no passing curve and the kind's passes. It booked the job when the basis is
+  // CURVE (the kind curves mode on); with any other basis it is recorded and booked nothing.
+  // Empty when there is none.
+  repeated uint64 kind_curve_millis = 6;
 }
 
 // What the placer predicted of a job's memory.

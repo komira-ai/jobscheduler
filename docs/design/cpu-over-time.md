@@ -383,7 +383,11 @@ accepts. What corrects is the next placement:
   over the next 128 s) against the per-second CPU and memory series the agents recorded. It prints, per host, the
   2 s slots of the projection that the host's jobs used more than; per class, the CPU used above and below the
   prediction and the memory peak against the prediction; and the `--top N` (default 20) largest misses of job CPU, job
-  memory, host CPU and host memory. `--hide-classes` numbers the classes. A host's use counts only the jobs in the
+  memory, host CPU and host memory. A "Kind curves" section counts the placements booked by their class's curve, by
+  their kind's curve (`--placement-kind-curves on`) and those a kind's curve would have booked (`shadow`), with the
+  share of all placements, how many runs overran the curve (peak CPU more than 25% above the curve's peak over the
+  slots the run reaches) and the CPU above the curve, and the same for each class that had a kind curve.
+  `--hide-classes` numbers the classes. A host's use counts only the jobs in the
   input with a series, so it is a lower bound of the host's use.
 - **Step 2 on the farm** (MEASURED, 4 h 10 min of normal builds, releases 0.1.379 to 0.1.383 under `shadow`):
   29,256 check lines over 5,335 classes, 330 of them with at least 16 lines. Of those 330, 28 (8.4%) were shaped by

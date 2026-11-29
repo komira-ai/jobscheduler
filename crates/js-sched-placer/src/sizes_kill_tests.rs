@@ -15,11 +15,11 @@ use js_jobs::{
 use js_state::Clock as _;
 use js_types::{MemorySeries, RetryPolicy};
 
-use super::super::curve_rig::{memory_run, teach_memory};
+use super::super::curve_rig::{memory_run, spec_falling_back, teach_memory};
 use super::super::kill::{Kills, kills_of};
 use super::super::profile::tests::capture;
 use super::super::teach::Held;
-use super::super::{Curves, JobSizes};
+use super::super::{Curves, JobSizes, KindCurves};
 use super::{GIB, MIB, MODULE_COLD, booked, bounds, exited, needs, of_class, queued, ran, size};
 use crate::engine::rig::{Tables, at, host};
 
@@ -375,4 +375,24 @@ fn a_result_its_hosts_memory_ended_teaches_as_a_retried_kill_does() {
     assert!(sizes.observe(&job, four()), "a held sample");
     assert_eq!(next(&sizes), 7680 * MIB);
     assert!(!has_curve(&sizes), "a miss in check 3");
+}
+
+/// Asserts that a run of a thin class its host's memory ended above its charge is scored in its
+/// kind's check 3 as well as its class's while kinds are taught: the kind (the class [`CLASS`],
+/// which has a memory curve) loses its curve, and keeps it when the kind mode is off. Catches a
+/// kill taught to the class alone, which would leave its kind on a curve its own targets
+/// outgrew.
+#[test]
+fn a_kill_above_its_charge_is_scored_in_its_kinds_check_3_too() {
+    for (kinds, kept) in [(KindCurves::Shadow, false), (KindCurves::Off, true)] {
+        let (tables, sizes) = shadowed();
+        let mut sizes = sizes.with_kind_curves(kinds);
+        let end = exited(0, 6 * GIB, Duration::from_secs(10));
+        let spec = spec_falling_back("thin", CLASS);
+        let mut job = ran(&tables, ("thin-last", None), spec, four(), end);
+        let result = job.result.as_mut().unwrap();
+        (result.reason, result.exit_code) = (ResultReason::HostMemory, Some(137));
+        assert!(sizes.observe(&job, four()), "{kinds:?}");
+        assert_eq!(has_curve(&sizes), kept, "{kinds:?}");
+    }
 }
