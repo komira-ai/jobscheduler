@@ -178,6 +178,53 @@ fn lease_failure(error: LeaseError) -> Done {
     done
 }
 
+/// How a step ends when the lease server does not answer as asked.
+#[derive(Clone, Copy)]
+pub(super) enum OnLease {
+    /// Every error fails the step ([`lease_failure`]): `rollback`, which has no deferral, and
+    /// `cutover` once its stop is begun.
+    Fail,
+    /// A server that was not reached, or ended the connection before its answer
+    /// ([`LeaseError::Unreachable`]: down, or restarting, as it is in every release of the job
+    /// service), defers the step (75, `lease_unreachable`, class environment), retried after
+    /// `retry_secs`; every other error fails it as [`OnLease::Fail`] does, a refusal by a server
+    /// that answered among them. For `prepare`, and `cutover` before its stop: nothing
+    /// irreversible has happened, so the step can be run again once the server answers.
+    Defer {
+        /// The `defer_retry_secs` of the params.
+        retry_secs: u64,
+    },
+}
+
+impl OnLease {
+    /// The deferring kind, with the retry the params ask for.
+    fn defer(params: &Params) -> Self {
+        Self::Defer {
+            retry_secs: params.defer_retry_secs,
+        }
+    }
+
+    /// How the step ends on `error`.
+    fn end(self, error: LeaseError) -> Done {
+        match (self, error) {
+            (Self::Defer { retry_secs }, LeaseError::Unreachable(text)) => Done {
+                outcome: Outcome::Deferred,
+                report: Report {
+                    reason: Some(Reason::LeaseUnreachable),
+                    class: Class::Environment,
+                    retry_after_secs: Some(retry_secs),
+                    detail: Some(format!(
+                        "{text}: the lease server did not answer (it may be restarting); nothing \
+                         was stopped, and the step can run again once it answers"
+                    )),
+                    ..Report::default()
+                },
+            },
+            (_, error) => lease_failure(error),
+        }
+    }
+}
+
 /// The hold file could not be read, written or ended: the state root's matter, not the
 /// release's.
 fn hold_failure(error: PortError) -> Done {

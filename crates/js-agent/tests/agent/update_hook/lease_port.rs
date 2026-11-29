@@ -55,7 +55,8 @@ pub(super) fn reach(url: &str, state: Option<PathBuf>, token: Option<PathBuf>) -
     }
 }
 
-/// The text of a lease error the port reports as unreachable.
+/// The text of a lease error the port reports as unreachable: the server was not reached, or
+/// the connection ended before its answer.
 pub(super) fn unreachable<T: std::fmt::Debug>(got: Result<T, LeaseError>) -> String {
     match got {
         Err(LeaseError::Unreachable(text)) => text,
@@ -69,6 +70,24 @@ pub(super) fn all_unreachable(lease: &dyn Lease) -> [String; 3] {
         unreachable(lease.host()),
         unreachable(lease.cordon(60)),
         unreachable(lease.uncordon()),
+    ]
+}
+
+/// The text of a lease error the port reports as unusable: no request could be made, or the
+/// answer could not be used.
+pub(super) fn unusable<T: std::fmt::Debug>(got: Result<T, LeaseError>) -> String {
+    match got {
+        Err(LeaseError::Unusable(text)) => text,
+        other => panic!("not an unusable lease: {other:?}"),
+    }
+}
+
+/// The three calls of `lease`, each as the text of its unusable error.
+pub(super) fn all_unusable(lease: &dyn Lease) -> [String; 3] {
+    [
+        unusable(lease.host()),
+        unusable(lease.cordon(60)),
+        unusable(lease.uncordon()),
     ]
 }
 
@@ -363,14 +382,14 @@ fn the_credential_comes_from_the_token_file_the_params_name_and_a_bad_one_is_nam
             &reach(&counting.url, None, Some(file.clone())),
             RequestLimit::DEFAULT,
         );
-        for text in all_unreachable(&lease) {
+        for text in all_unusable(&lease) {
             assert_eq!(text, want);
         }
     }
 
     let off_loopback = reach("http://192.0.2.1:8443", None, Some(token.clone()));
     assert_eq!(
-        unreachable(lease(&off_loopback, RequestLimit::DEFAULT).host()),
+        unusable(lease(&off_loopback, RequestLimit::DEFAULT).host()),
         "--server: \"http://192.0.2.1:8443\" is plain http to a host off the loopback: a bearer \
          token never crosses a network in clear, use https://"
     );
@@ -380,7 +399,7 @@ fn the_credential_comes_from_the_token_file_the_params_name_and_a_bad_one_is_nam
         ..reach(&counting.https_url(), None, Some(token))
     };
     assert_eq!(
-        unreachable(lease(&pinned, RequestLimit::DEFAULT).host()),
+        unusable(lease(&pinned, RequestLimit::DEFAULT).host()),
         format!(
             "--ca-cert: {}: I/O error: No such file or directory (os error 2)",
             ca.display()
@@ -436,7 +455,7 @@ fn the_state_roots_credential_comes_first_and_a_damaged_one_is_refused_by_its_ke
             &reach(&counting.url, Some(state.clone()), Some(token.clone())),
             RequestLimit::DEFAULT,
         );
-        for text in all_unreachable(&lease) {
+        for text in all_unusable(&lease) {
             assert_eq!(text, want);
         }
     };

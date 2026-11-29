@@ -95,6 +95,15 @@
 //!
 //! A first install has no agent to drain and no host the lease server knows: it ends after 6.
 //!
+//! A lease server that is not reached, or ends the connection before its answer, at any call of
+//! 6 or 7 (the job service's server restarts in every release, often while the agent's update
+//! rolls out) defers the step (75, `lease_unreachable`, class environment, retried after
+//! `defer_retry_secs`): nothing irreversible has happened, so the coordinator runs the step again
+//! later instead of a person retrying a failure. A cordon of ours is left as recorded, for the
+//! rollback that follows the deferral or the next `prepare` to lift or take up. A server that
+//! answers with a refusal (`unknown-host`, a refused credential, an error status), and a lease
+//! that could not be made from the params, still fail it (1, `lease_unreachable`).
+//!
 //! An update compares the unit the staged release carries with the one the previous release
 //! carried (the installed one, see [`plan`](crate::update_hook::plan)). A difference is recorded
 //! as the record's restart plan and named in the detail of the success; `cutover` acts on it.
@@ -112,7 +121,7 @@ use crate::update_hook::{
 
 use super::host_setup::set_up;
 use super::supersede::{judge, noted, set_aside};
-use super::{Env, TokenFacts, check, failure, lease_failure, open_unchecked, save, success};
+use super::{Env, OnLease, TokenFacts, check, failure, open_unchecked, save, success};
 
 /// The agent's name, the first word of its `--version`.
 const AGENT_NAME: &str = "js-agent";
@@ -227,7 +236,14 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
             ..success()
         });
     }
-    place(env, &held, &mut record, params, fresh)?;
+    place(
+        env,
+        &held,
+        &mut record,
+        params,
+        fresh,
+        OnLease::defer(params),
+    )?;
     let done = wait(env, &held, &mut record, params)?;
     Ok(note_drain(done, &record, cause))
 }
@@ -774,15 +790,16 @@ fn expiry_of(host: &HostReading) -> u64 {
 /// cordoned confirms the mark. A reply that says it was cordoned is only ours if the mark is
 /// confirmed and has not lapsed: after a kill before the confirmation, or after the expiry,
 /// the cordon found may be anyone's, and it is left alone (ours, if it was, lapses within one
-/// lease).
+/// lease). A lease server that does not answer as asked ends the step as `on` says.
 pub(super) fn place(
     env: &Env<'_>,
     held: &Held,
     record: &mut Record,
     params: &Params,
     fresh: bool,
+    on: OnLease,
 ) -> Result<(), Done> {
-    let looked = env.ports.lease.host().map_err(lease_failure)?;
+    let looked = env.ports.lease.host().map_err(|why| on.end(why))?;
     let now = env.ports.clock.now_ms();
     let ours_before = record.cordon.placed;
     let ask = ask_secs(&record.cordon, params, now);
@@ -813,7 +830,7 @@ pub(super) fn place(
     }
     let unsure = record.cordon.provisional || now >= record.cordon.expires_ms;
     env.ports.point();
-    let reply = env.ports.lease.cordon(ask).map_err(lease_failure)?;
+    let reply = env.ports.lease.cordon(ask).map_err(|why| on.end(why))?;
     let ours = record.cordon.placed && !(reply.already_cordoned && unsure);
     let cordon = if ours {
         Cordon {
@@ -832,12 +849,14 @@ pub(super) fn place(
 }
 
 /// Extends the cordon we placed when less than half a lease is left of it, if the cap leaves
-/// anything to ask for. The record follows when the expiry moves.
+/// anything to ask for. The record follows when the expiry moves. A lease server that does not
+/// answer as asked ends the step as `on` says.
 pub(super) fn renew(
     env: &Env<'_>,
     held: &Held,
     record: &mut Record,
     params: &Params,
+    on: OnLease,
 ) -> Result<(), Done> {
     let now = env.ports.clock.now_ms();
     let half_lease_ms = params.cordon_lease_secs.saturating_mul(500);
@@ -849,7 +868,7 @@ pub(super) fn renew(
         return Ok(());
     }
     env.ports.point();
-    let reply = env.ports.lease.cordon(ask).map_err(lease_failure)?;
+    let reply = env.ports.lease.cordon(ask).map_err(|why| on.end(why))?;
     let expires_ms = record.cordon.expires_ms.max(expiry_of(&reply.host));
     if expires_ms != record.cordon.expires_ms {
         record.cordon.expires_ms = expires_ms;
@@ -861,9 +880,10 @@ pub(super) fn renew(
 /// Waits for the host to hold no lease and owe no check, up to the drain bound. The host is
 /// read first, then the records, then the taint (see item 7 of the module header).
 fn wait(env: &Env<'_>, held: &Held, record: &mut Record, params: &Params) -> Result<Done, Done> {
+    let on = OnLease::defer(params);
     let started = env.ports.clock.now_ms();
     loop {
-        let host = env.ports.lease.host().map_err(lease_failure)?;
+        let host = env.ports.lease.host().map_err(|why| on.end(why))?;
         let owed = owed(env)?;
         refuse_taint(env)?;
         if idle(&host, &owed) {
@@ -875,7 +895,7 @@ fn wait(env: &Env<'_>, held: &Held, record: &mut Record, params: &Params) -> Res
         }
         env.ports.clock.pause(Duration::from_secs(POLL_SECS));
         if record.cordon.placed {
-            renew(env, held, record, params)?;
+            renew(env, held, record, params, on)?;
         }
     }
 }

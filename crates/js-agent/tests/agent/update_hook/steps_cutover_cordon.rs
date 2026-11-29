@@ -12,6 +12,7 @@ use super::step_rig::{
     LEASE_SECS, MAX_SECS, RETRY_AFTER_SECS, Rig, START, Spy, UNIT, end_state, killable, line,
     marks, running,
 };
+use super::steps_prepare_cordon::lease_deferred;
 
 fn cordon_calls(spy: &Spy<'_>) -> Vec<String> {
     spy.log()
@@ -237,8 +238,13 @@ fn a_lease_that_came_in_while_the_cordon_was_lost_defers_and_lifts_the_cordon_ju
     assert_eq!(rig.cordon_expiry(), None);
 }
 
+/// Asserts that a lease server that is down (it may be restarting) when `cutover` reads the host
+/// or puts a lost cordon back defers the step with nothing stopped, linked or started, and that
+/// a rerun once it answers stops and starts the unit; and that a server that answers the reading
+/// with a refusal fails it, nothing stopped. Catches a cutover that fails, and needs a person to
+/// retry it, whenever the job service restarts in the same release as the agent.
 #[test]
-fn a_lease_server_that_cannot_be_asked_fails_the_cutover_before_anything_is_stopped() {
+fn a_lease_server_that_is_down_defers_the_cutover_and_a_refusal_fails_it_before_the_stop() {
     for call in ["host", "cordon"] {
         let rig = if call == "host" {
             running(Rig::new("hook-cutover-down-host"))
@@ -248,13 +254,28 @@ fn a_lease_server_that_cannot_be_asked_fails_the_cutover_before_anything_is_stop
         let spy = Spy::new(&rig);
         spy.fail(call);
         let done = spy.cutover(&rig);
-        assert_eq!(done.outcome, Outcome::Failure, "{call}");
-        assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable), "{call}");
-        assert_eq!(done.report.class, Class::Environment, "{call}");
-        assert!(done.report.reversible, "{call}");
-        assert_eq!(spy.act_names(), Vec::<String>::new(), "{call}");
-        assert_eq!(marks(&rig), [false, false, false], "{call}");
+        deferred_untouched(&done, &spy, &rig, Reason::LeaseUnreachable);
+        lease_deferred(&done, &rig, call);
+        rig.kill.disarm();
+        let rerun = Spy::new(&rig);
+        assert_eq!(rerun.cutover(&rig).outcome, Outcome::Success, "{call}");
+        assert_eq!(marks(&rig), [true, true, true], "{call}");
     }
+
+    let rig = running(Rig::new("hook-cutover-refused"));
+    let spy = Spy::new(&rig);
+    spy.host_refuses.set(Some("join-token-not-admitted"));
+    let done = spy.cutover(&rig);
+    assert_eq!(done.outcome, Outcome::Failure);
+    assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
+    assert_eq!(done.report.class, Class::Environment);
+    assert!(done.report.reversible);
+    assert_eq!(
+        done.report.detail.as_deref(),
+        Some("refused: join-token-not-admitted")
+    );
+    assert_eq!(spy.act_names(), Vec::<String>::new());
+    assert_eq!(marks(&rig), [false, false, false]);
 }
 
 /// The cutover that finds a lease under a cordon of ours while the uncordon fails.
