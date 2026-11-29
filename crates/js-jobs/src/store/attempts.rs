@@ -64,7 +64,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`MAX_HOST_MEMORY_RETRIES`] such attempts were already run again, whatever the job's
     /// retry policy; for any other, when its retry policy leaves none after the current one as
     /// it counts them ([`AttemptTrail::policy_number`], the host-memory attempts left out; a
-    /// job without a policy has `1 + `[`crate::FARM_REQUEUES`], [`crate::JobSpec::requeue_policy`]);
+    /// job without a policy has [`crate::JobSpec::requeue_policy`]: `1 +` [`crate::FARM_REQUEUES`]
+    /// attempts);
     /// [`JobStoreError::Stale`] when the job or its
     /// allocation changed before the commit; as for any read and write.
     pub fn retry_txn(

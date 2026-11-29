@@ -11,7 +11,7 @@ use js_jobs::{
 };
 use js_state::fake::Fake;
 use js_state::{ManualClock, Store, StoreError, StoreTime};
-use js_types::HostId;
+use js_types::{HostId, RetryPolicy};
 
 use super::{Observe, RowRead, Seen, lose_absent, lose_silent, lose_unlisted};
 use crate::agent_api::job_rig::{BOOKED, spec, tables_on};
@@ -39,12 +39,35 @@ fn host(name: &str) -> HostId {
     HostId::new(name).unwrap()
 }
 
-/// The job `text` placed on `on`, then moved to `state` (placed, starting or running).
+/// The job `text` placed on `on`, then moved to `state` (placed, starting or running), under a
+/// retry policy of one attempt: the opt-out of the farm's default requeue, so the loss of the
+/// job ends it, which is what the tests of the ways a job becomes lost are about.
 fn at(jobs: &ServerJobs, text: &str, on: &str, state: JobState) -> JobId {
+    let one = RetryPolicy {
+        max_attempts: 1,
+        initial_backoff: None,
+        max_backoff: None,
+    };
+    at_under(jobs, text, on, state, Some(one))
+}
+
+/// [`at`] for a job with no retry policy, which the farm requeues when it loses it.
+fn at_default(jobs: &ServerJobs, text: &str, on: &str, state: JobState) -> JobId {
+    at_under(jobs, text, on, state, None)
+}
+
+/// The job `text` with the retry policy `retry`, placed on `on`, then moved to `state`.
+fn at_under(
+    jobs: &ServerJobs,
+    text: &str,
+    on: &str,
+    state: JobState,
+    retry: Option<RetryPolicy>,
+) -> JobId {
     let id = JobId::parse(text).unwrap();
     let new = NewJob {
         id: Some(id.clone()),
-        spec: spec(),
+        spec: js_jobs::JobSpec { retry, ..spec() },
         priority: 0,
         client: None,
     };
@@ -233,6 +256,37 @@ fn a_listing_after_a_hello_loses_only_the_jobs_that_ran_and_are_not_named() {
     assert_eq!(states(&jobs, &swept).1, AllocationStep::Releasing);
 }
 
+/// Asserts that a job with no retry policy whose host the provider reads absent, or whose host's
+/// listing after a hello omits it, is requeued as the same job (its lost attempt in its history,
+/// placeable at once) and not made lost, and that its allocation is no longer booked. Catches
+/// the loss of the farm's own fault ending a job that did nothing wrong.
+#[test]
+fn a_job_with_no_policy_the_farm_loses_is_requeued_as_the_same_job() {
+    let (_, jobs) = tables();
+    let absent = at_default(&jobs, "job-absent", "host-a", JobState::Running);
+    let unlisted = at_default(&jobs, "job-unlisted", "host-b", JobState::Running);
+
+    let provider = Provider(BTreeMap::from([("host-a", Ok(Seen::Absent))]));
+    assert_eq!(
+        lose_absent(&jobs, &provider, &NoMetrics).unwrap(),
+        Vec::<JobId>::new()
+    );
+    let held = BTreeSet::new();
+    let lost = lose_unlisted(&jobs, &host("host-b"), &held, &NoMetrics).unwrap();
+    assert_eq!(lost, Vec::<JobId>::new());
+    for id in [&absent, &unlisted] {
+        let job = jobs.get_job(id).unwrap().unwrap();
+        assert_eq!(job.state, JobState::Queued, "{id}");
+        assert_eq!(job.attempt.history().len(), 1, "{id}");
+        assert!(job.attempt.history()[0].retried, "{id}");
+        assert_ne!(
+            jobs.get_allocation(id).unwrap().unwrap().step,
+            AllocationStep::Booked,
+            "{id}"
+        );
+    }
+}
+
 /// The silence limit of the tests of the third way.
 const LIMIT: Duration = Duration::from_secs(600);
 
@@ -282,25 +336,25 @@ fn silenced(jobs: &ServerJobs, id: &JobId) -> (JobState, Option<LostCause>, Allo
 }
 
 // Catches a host ended a moment before the limit, or not at it; a job of a host heard within the
-// limit, or of a host with no row, ended; a retry under a policy that leaves attempts; a cancel
+// limit, or of a host with no row, ended; a retry of a job with no policy, which the farm requeues on any other loss but never on a silent host; a cancel
 // intent turned into a cancel or dropped; an ended job's end replaced; an allocation freed rather
 // than released; a floor ignored; and a second pass that ends anything again.
 #[test]
 fn a_host_silent_for_the_limit_has_its_live_jobs_lost_and_its_allocations_released() {
     let (clock, _, jobs, _) = silent_tables();
     hello(&jobs, "host-a");
-    let running = at(&jobs, "job-run", "host-a", JobState::Running);
-    let starting = at(&jobs, "job-start", "host-a", JobState::Starting);
-    let placed = at(&jobs, "job-placed", "host-a", JobState::Placed);
-    let asked = at(&jobs, "job-asked", "host-a", JobState::Running);
+    let running = at_default(&jobs, "job-run", "host-a", JobState::Running);
+    let starting = at_default(&jobs, "job-start", "host-a", JobState::Starting);
+    let placed = at_default(&jobs, "job-placed", "host-a", JobState::Placed);
+    let asked = at_default(&jobs, "job-asked", "host-a", JobState::Running);
     jobs.request_cancel(&asked).unwrap();
-    let timed_out = at(&jobs, "job-timeout", "host-a", JobState::Starting);
+    let timed_out = at_default(&jobs, "job-timeout", "host-a", JobState::Starting);
     let start_timeout = JobEnd::FailedToStart(StartFailure::StartTimeout);
     jobs.end_job(&timed_out, start_timeout).unwrap();
-    let rowless = at(&jobs, "job-rowless", "host-none", JobState::Running);
+    let rowless = at_default(&jobs, "job-rowless", "host-none", JobState::Running);
     clock.advance(LIMIT / 2);
     hello(&jobs, "host-b");
-    let heard = at(&jobs, "job-heard", "host-b", JobState::Running);
+    let heard = at_default(&jobs, "job-heard", "host-b", JobState::Running);
 
     // The boundary is measured from host-a's row: every commit of the fake moves its clock on.
     let row = jobs.read_node(&host("host-a")).unwrap().unwrap();
@@ -362,8 +416,8 @@ fn a_host_silent_for_the_limit_has_its_live_jobs_lost_and_its_allocations_releas
 fn a_beat_that_lands_before_an_end_commits_ends_nothing_more_on_the_host() {
     let (clock, store, jobs, other) = silent_tables();
     let epoch = hello(&jobs, "host-a");
-    let first = at(&jobs, "job-a", "host-a", JobState::Running);
-    let second = at(&jobs, "job-b", "host-a", JobState::Running);
+    let first = at_default(&jobs, "job-a", "host-a", JobState::Running);
+    let second = at_default(&jobs, "job-b", "host-a", JobState::Running);
     clock.advance(LIMIT);
     store.before_next(move || {
         let beat = other.beat_node(&host("host-a"), epoch, None, |row| row.state.clone());
@@ -384,9 +438,9 @@ fn a_beat_that_lands_before_an_end_commits_ends_nothing_more_on_the_host() {
 fn a_job_another_writer_ends_meanwhile_keeps_its_end_and_the_rest_are_lost() {
     let (clock, store, jobs, other) = silent_tables();
     hello(&jobs, "host-a");
-    let stale = at(&jobs, "job-a", "host-a", JobState::Running);
-    let ended = at(&jobs, "job-b", "host-a", JobState::Running);
-    let lost = at(&jobs, "job-c", "host-a", JobState::Running);
+    let stale = at_default(&jobs, "job-a", "host-a", JobState::Running);
+    let ended = at_default(&jobs, "job-b", "host-a", JobState::Running);
+    let lost = at_default(&jobs, "job-c", "host-a", JobState::Running);
     clock.advance(LIMIT);
     let exited = || JobEnd::Exited {
         exit_code: 0,
@@ -416,7 +470,7 @@ fn a_job_another_writer_ends_meanwhile_keeps_its_end_and_the_rest_are_lost() {
 fn a_failed_end_is_the_stores_error_and_changes_nothing() {
     let (clock, store, jobs, _) = silent_tables();
     hello(&jobs, "host-a");
-    let running = at(&jobs, "job-a", "host-a", JobState::Running);
+    let running = at_default(&jobs, "job-a", "host-a", JobState::Running);
     clock.advance(LIMIT);
     store.fail_next();
     let failed = JobStoreError::Store(StoreError::Failed(INJECTED.to_owned()));

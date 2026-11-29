@@ -161,7 +161,7 @@ fn a_launch_past_the_limit_is_flagged_once_with_the_job_and_the_limit() {
 }
 
 /// Asserts the boundary: exactly `max_attempts` launches pass and one more fails, for a
-/// policy of 3 and for a job that has none (one attempt). Catches an off-by-one on either
+/// policy of 3 and for a policy of one attempt. Catches an off-by-one on either
 /// side.
 #[test]
 fn exactly_the_limit_of_launches_passes_and_one_more_fails() {

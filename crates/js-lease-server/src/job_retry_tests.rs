@@ -1,8 +1,9 @@
 //! The retry decision of a job's attempt that ended: how each end is classed for
 //! [`js_types::decide`] ([`attempt_end`]), what follows a job's end under its policy
-//! ([`next`]: no policy, a cancel asked for, a job not placed, starting or running, a retrying
-//! end with attempts left, the last attempt, an end that never retries, an attempt limit of 0
-//! and of 1, a host-memory end outside the policy and its bound), the commit of a retry
+//! ([`next`]: no policy, requeued at once up to four attempts, a cancel asked for, a job not
+//! placed, starting or running, a retrying end with attempts left, the last attempt, an end that
+//! never retries, an attempt limit of 0 and of 1, a host-memory end outside the policy and its
+//! bound), the commit of a retry
 //! ([`retry`]) and the two settlements of [`end_or_retry`] with what each counts, on the job
 //! tables alone.
 
@@ -277,13 +278,35 @@ fn next_retries_a_placed_starting_and_running_job() {
     assert_eq!(next(&running, &end), want(&job));
 }
 
-/// Asserts that a job with no policy ends, with no attempts counted as run out. Catches a
-/// job with no policy retried or counted as exhausted.
+/// Asserts that a job with no policy is requeued at once (no wait) on a lost host and on each
+/// start failure of the host's cause, and ends, with no attempts counted as run out, on an end
+/// that never retries. Catches a job with no policy ended on a farm fault, a requeue that waits,
+/// and a job's own failure requeued.
 #[test]
-fn next_ends_a_job_with_no_policy() {
+fn next_requeues_a_job_with_no_policy_at_once() {
     let (_store, jobs) = tables();
     let job = on_h1(&jobs, "job-none", None);
-    assert_eq!(next(&job, &JobEnd::Lost), Next::End { exhausted: false });
+    let at_once = Next::Retry {
+        wait: Duration::ZERO,
+    };
+    let farm_faults = [
+        JobEnd::Lost,
+        JobEnd::FailedToStart(StartFailure::StartTimeout),
+        JobEnd::FailedToStart(StartFailure::InputUnavailable),
+        refused(StartFailure::AgentRefused, "host-held: h1, h2"),
+    ];
+    for end in farm_faults {
+        assert_eq!(next(&job, &end), at_once, "{end:?}");
+    }
+    let own_ends = [
+        exited(1),
+        JobEnd::FailedToStart(StartFailure::NoCapacity),
+        JobEnd::FailedToStart(StartFailure::ExclusiveNotReady),
+        refused(StartFailure::AgentRefused, "invalid-job"),
+    ];
+    for end in own_ends {
+        assert_eq!(next(&job, &end), Next::End { exhausted: false }, "{end:?}");
+    }
 }
 
 /// Asserts that a cancel asked for beats a retry, and the end is no exhaustion. Catches a
@@ -473,8 +496,55 @@ fn end_or_retry_ends_and_counts_an_exhausted_job() {
     assert_eq!(metrics.retried(), Vec::<RetryOutcome>::new());
 }
 
-/// Asserts that an end that never retries ends the job with nothing counted, and so does an end
-/// of a job with no policy. Catches an exit counted as exhaustion.
+/// Asserts that a job with no policy that a lost host ends is queued again at once, as the same
+/// job, [`js_jobs::FARM_REQUEUES`] times, each ended attempt in its history and counted as a lost
+/// host; that the fourth attempt's loss ends the job lost, counted as exhausted once; and that a
+/// retry of that fourth attempt is refused and writes nothing. Catches a job with no policy
+/// ended by its first loss, requeued without bound, or requeued after its bound.
+#[test]
+fn end_or_retry_requeues_a_job_with_no_policy_until_its_fourth_attempt_then_ends_it_lost() {
+    let (_store, jobs) = tables();
+    let metrics = Counts::default();
+    let mut job = running(&jobs, "job-bare-lost", None);
+    for round in 1..=js_jobs::FARM_REQUEUES {
+        let now = jobs.now().unwrap();
+        let settled = end_or_retry(&jobs, &job, JobEnd::Lost, &metrics).unwrap();
+        let Settled::Retried(queued) = settled else {
+            panic!("round {round}: retried, not {settled:?}");
+        };
+        assert_eq!(queued.id, job.id, "round {round}");
+        assert_eq!(queued.state, JobState::Queued, "round {round}");
+        assert_eq!(
+            queued.attempt.retry_not_before(),
+            Some(now),
+            "round {round}"
+        );
+        assert_eq!(
+            queued.attempt.history().len(),
+            usize::try_from(round).unwrap(),
+            "round {round}"
+        );
+        job = again(&jobs, &job.id, &format!("h{}", round + 1));
+        assert_eq!(job.attempt.number(), round + 1);
+    }
+    let err = retry(&jobs, &job, &JobEnd::Lost, Duration::ZERO, &metrics).unwrap_err();
+    assert!(
+        matches!(err, JobStoreError::IllegalTransition { .. }),
+        "{err:?}"
+    );
+    assert_eq!(reread(&jobs, &job.id).state, JobState::Running);
+    let settled = end_or_retry(&jobs, &job, JobEnd::Lost, &metrics).unwrap();
+    let Settled::Ended(ended) = settled else {
+        panic!("ended, not {settled:?}");
+    };
+    assert_eq!(ended.state, JobState::Lost);
+    let rounds = usize::try_from(js_jobs::FARM_REQUEUES).unwrap();
+    assert_eq!(metrics.retried(), vec![RetryOutcome::HostLost; rounds]);
+    assert_eq!(metrics.exhausted(), 1);
+}
+
+/// Asserts that an end that never retries ends the job with nothing counted, and so does a
+/// job's own failure under no policy. Catches an exit counted as exhaustion.
 #[test]
 fn end_or_retry_counts_nothing_for_an_end_that_is_not_exhaustion() {
     let (_store, jobs) = tables();
@@ -487,11 +557,11 @@ fn end_or_retry_counts_nothing_for_an_end_that_is_not_exhaustion() {
     assert_eq!(ended.state, JobState::Failed);
 
     let bare = running(&jobs, "job-bare", None);
-    let settled = end_or_retry(&jobs, &bare, JobEnd::Lost, &metrics).unwrap();
+    let settled = end_or_retry(&jobs, &bare, exited(1), &metrics).unwrap();
     let Settled::Ended(ended) = settled else {
         panic!("ended, not {settled:?}");
     };
-    assert_eq!(ended.state, JobState::Lost);
+    assert_eq!(ended.state, JobState::Failed);
     assert_eq!(metrics.exhausted(), 0);
     assert_eq!(metrics.retried(), Vec::<RetryOutcome>::new());
 }

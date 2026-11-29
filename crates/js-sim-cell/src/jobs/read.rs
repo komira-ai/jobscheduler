@@ -84,9 +84,12 @@ impl Reader {
         for record in all_jobs(tables) {
             let number = record.attempt.number();
             if self.attempts.insert(record.id.clone(), number) != Some(number) {
-                let retry = record.spec.retry.as_ref();
-                let max_attempts = retry.map_or(1, |policy| policy.max_attempts.max(1));
-                if max_attempts > 1 {
+                // The effective policy: a job with none is requeued on a farm fault up to
+                // `FARM_REQUEUES` times, so it may have `1 + FARM_REQUEUES` attempts.
+                let max_attempts = record.spec.requeue_policy().max_attempts.max(1);
+                // Only a job that asked for a policy has its attempts in the trace, so the
+                // trace of a job that never faults is the one it always had.
+                if record.spec.retry.is_some() && max_attempts > 1 {
                     lines.push(format!("attempt {} {number}", record.id));
                 }
                 // Attempts the kernel ended for their host's memory are run again outside the

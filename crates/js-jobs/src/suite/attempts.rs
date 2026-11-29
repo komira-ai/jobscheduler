@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use js_state::conformance::Backend;
 use js_state::{Store, StoreError, StoreTime};
-use js_types::{CallbackAnswer, FailureClass, SigningKey};
+use js_types::{CallbackAnswer, FailureClass, RetryPolicy, SigningKey};
 
 use super::whole::later;
 use super::{Rig, full_spec, host, job_id, policy, rig, share};
@@ -131,10 +131,10 @@ fn refused_as<S: Store>(rig: &Rig<S>, refused: RequeuedFor) -> HeldRequeue {
     }
 }
 
-/// A retry of a job that is queued, or running with no policy, a policy of one or none, no
-/// attempt left, or a cancel asked for, or that is cancelled, is refused as the move from its
-/// state to queued; a retry of a job that does not exist is not found, and one whose read fails
-/// is the store's error; every row and the commit counters read back as before each. A policy of
+/// A retry of a job that is queued, or running with a policy of one attempt (the opt-out of the
+/// default requeue, which a job with no policy has), a policy of none, no attempt left, or a
+/// cancel asked for, or that is cancelled, is refused as the move from its state to queued; a
+/// retry of a job that does not exist is not found, and one whose read fails is the store's error; every row and the commit counters read back as before each. A policy of
 /// two at the first attempt, and the largest count, are accepted. Catches a retry that takes
 /// a job its policy has no attempt left for, one that ignores a cancel, and a retry that writes
 /// before it refuses.
@@ -142,11 +142,15 @@ pub fn a_retry_is_refused_as_an_illegal_move_and_writes_nothing<B: Backend>(back
     let name = "a_retry_is_refused_as_an_illegal_move_and_writes_nothing";
     let rig = rig(backend);
     let queued = rig.queue("ry-queued");
-    let no_policy = JobSpec {
-        retry: None,
+    let opt_out = JobSpec {
+        retry: Some(RetryPolicy {
+            max_attempts: 1,
+            initial_backoff: None,
+            max_backoff: None,
+        }),
         ..full_spec()
     };
-    let running = running_spec(&rig, "ry-running", no_policy);
+    let running = running_spec(&rig, "ry-running", opt_out);
     let one = running_spec(&rig, "ry-one", retrying(1));
     let zero = running_spec(&rig, "ry-zero", retrying(0));
     let last = running_spec(&rig, "ry-last", retrying(2));

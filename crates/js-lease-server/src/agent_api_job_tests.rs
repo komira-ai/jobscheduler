@@ -115,6 +115,8 @@ async fn listed_states_commit_with_the_allocation_change() {
 /// start refused with `input-unavailable` fails to start as the host's input, and with another
 /// code as the agent's, each job showing the code it was refused with; a clean exit that
 /// names an input failure fails the job with the reason input failed and the exit status kept.
+/// Each job asks for one attempt (`Rig::place_once`): a refusal of the host's cause (any code but
+/// the job's own fault) would requeue a job with no retry policy instead of failing it to start.
 #[tokio::test]
 async fn every_listed_outcome_is_recorded_as_sent() {
     let mut rig = rig("outcomes", true);
@@ -138,7 +140,7 @@ async fn every_listed_outcome_is_recorded_as_sent() {
         ("inputfailed", Outcome::Succeeded, Some(0)),
     ];
     for (name, outcome, code) in cases {
-        let id = rig.place(name, "host-a");
+        let id = rig.place_once(name, "host-a");
         let allocation = rig.allocation(&id).allocation_id.to_string();
         agent.hold(name, &allocation, HeldState::ExitedUnacked);
         let (detail, input_failure) = match name {

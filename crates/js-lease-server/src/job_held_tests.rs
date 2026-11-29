@@ -16,7 +16,7 @@ use js_state::{Store, StoreError};
 use js_types::{HostId, JobEventKind, QueueCode};
 
 use super::{HELD_BAR, MAX_HELD_REQUEUES, named};
-use crate::agent_api::job_rig::{BOOKED, placed, result, spec, tables};
+use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, tables};
 use crate::job_expiry::JobLimits;
 use crate::job_store::ServerJobs;
 use crate::metrics::MetricsSink;
@@ -275,11 +275,13 @@ fn a_held_refusal_listed_again_after_the_requeue_is_stale_and_requeues_nothing()
 /// failed to start with `AgentRefused` and told once, with a detail that names each host that
 /// refused it once, in the order each first did; every refusal before it requeued the job.
 /// Catches a bound that is never reached (a job a fault keeps refusing stays queued for ever),
-/// one reached a refusal early, and a detail that does not say which hosts refused.
+/// one reached a refusal early, and a detail that does not say which hosts refused. The job asks
+/// for one attempt ([`spec_once`]): `host-held` is a refusal of the host's cause, so a job with no
+/// retry policy would be requeued by the farm after this end.
 #[test]
 fn the_refusal_after_the_last_held_requeue_ends_the_job_naming_every_host() {
     let (_store, jobs) = tables();
-    let (placed_job, mut booking) = placed(&jobs, "bounded", "host-a", spec(), BOOKED);
+    let (placed_job, mut booking) = placed(&jobs, "bounded", "host-a", spec_once(), BOOKED);
     let failures = Failures::default();
     let hosts = ["host-b", "host-a", "host-c"];
     assert_eq!(hosts.len(), MAX_HELD_REQUEUES);
@@ -319,7 +321,9 @@ fn the_refusal_after_the_last_held_requeue_ends_the_job_naming_every_host() {
 /// start, with the code), as does a refusal with another code; a refusal listed for a job
 /// that is running is answered `Stale` and moves nothing. None of them requeues the job.
 /// Catches a cancelled job sent back to the queue, a refusal of another code taken for a hold,
-/// and a running job requeued.
+/// and a running job requeued. The job refused with another code asks for one attempt
+/// ([`spec_once`]), as `input-not-allowed` is the host's cause, which the farm requeues for a job
+/// with no retry policy.
 #[test]
 fn a_held_refusal_of_a_cancelled_or_running_job_and_another_code_are_not_requeued() {
     let (_store, jobs) = tables();
@@ -330,7 +334,7 @@ fn a_held_refusal_of_a_cancelled_or_running_job_and_another_code_are_not_requeue
         refused(&jobs, &booking, "host-held", &failures),
         Ack::Accepted
     );
-    let (other, other_booking) = placed(&jobs, "other", "host-a", spec(), BOOKED);
+    let (other, other_booking) = placed(&jobs, "other", "host-a", spec_once(), BOOKED);
     assert_eq!(
         refused(&jobs, &other_booking, "input-not-allowed", &failures),
         Ack::Accepted
@@ -570,11 +574,12 @@ fn a_capacity_refusal_listed_again_after_the_requeue_is_stale_and_requeues_nothi
 /// failed to start with `AgentRefused` and told once, with a detail that names each host that
 /// refused it once, in the order each first did; every refusal before it requeued the job.
 /// Catches a bound that is never reached, one reached a refusal early, and a detail that does
-/// not say which hosts refused.
+/// not say which hosts refused. The job asks for one attempt ([`spec_once`]), so the end is not
+/// followed by the farm's requeue.
 #[test]
 fn the_refusal_after_the_last_capacity_requeue_ends_the_job_naming_every_host() {
     let (_store, jobs) = tables();
-    let (placed_job, mut booking) = placed(&jobs, "bounded", "host-a", spec(), BOOKED);
+    let (placed_job, mut booking) = placed(&jobs, "bounded", "host-a", spec_once(), BOOKED);
     let failures = Failures::default();
     let hosts = [
         "host-b", "host-a", "host-c", "host-b", "host-d", "host-a", "host-e", "host-c",
@@ -633,13 +638,14 @@ fn a_capacity_refusal_of_a_cancelled_job_ends_it_as_before() {
 /// still requeued by a capacity refusal, and one [`MAX_CAPACITY_REQUEUES`] capacity refusals
 /// sent back is still requeued by a held refusal; the next refusal of each code then ends the
 /// job naming only the hosts that refused it for that code. Catches a shared count, and a detail
-/// that names the hosts of the other code.
+/// that names the hosts of the other code. Both jobs ask for one attempt ([`spec_once`]), so the
+/// ending refusal is not followed by the farm's requeue.
 #[test]
 fn held_and_capacity_refusals_are_counted_apart() {
     let failures = Failures::default();
 
     let (_store, jobs) = tables();
-    let (held_job, mut booking) = placed(&jobs, "held-first", "host-a", spec(), BOOKED);
+    let (held_job, mut booking) = placed(&jobs, "held-first", "host-a", spec_once(), BOOKED);
     for next in ["host-b", "host-c", "host-d"] {
         booking = refused_then_placed(&jobs, &booking, "host-held", next, &failures);
     }
@@ -657,7 +663,8 @@ fn held_and_capacity_refusals_are_counted_apart() {
     );
 
     let (_store, jobs) = tables();
-    let (capacity_job, mut booking) = placed(&jobs, "capacity-first", "host-a", spec(), BOOKED);
+    let (capacity_job, mut booking) =
+        placed(&jobs, "capacity-first", "host-a", spec_once(), BOOKED);
     for _ in 0..MAX_CAPACITY_REQUEUES {
         booking = refused_then_placed(&jobs, &booking, "no-capacity", "host-b", &failures);
     }
@@ -682,13 +689,14 @@ fn held_and_capacity_refusals_are_counted_apart() {
 /// server already took is answered a duplicate, and of one that sent its job back to the queue
 /// stale, and neither is told again. Catches a refusal not
 /// counted, counted twice, counted only when the job fails, or counted again when the agent
-/// lists it again.
+/// lists it again. The job on host-b asks for one attempt ([`spec_once`]), so its refusal ends it
+/// and its relisting is a duplicate, where a job with no policy would be requeued.
 #[test]
 fn each_accepted_refused_start_is_told_once_with_its_host_and_code() {
     let (_store, jobs) = tables();
     let failures = Failures::default();
     let (_, on_a) = placed(&jobs, "on-a", "host-a", spec(), BOOKED);
-    let (_, on_b) = placed(&jobs, "on-b", "host-b", spec(), BOOKED);
+    let (_, on_b) = placed(&jobs, "on-b", "host-b", spec_once(), BOOKED);
     let (_, held) = placed(&jobs, "held", "host-c", spec(), BOOKED);
     let (_, bare) = placed(&jobs, "bare", "host-d", spec(), BOOKED);
     assert_eq!(
@@ -724,7 +732,8 @@ fn each_accepted_refused_start_is_told_once_with_its_host_and_code() {
 /// A pool that sets `capacity_requeues = 1` ends the job at its second capacity refusal, the
 /// detail naming both hosts, while the first refusal still requeues it; a pool that sets 0 ends
 /// it at the first; and a pool that sets none still allows the default eight requeues (the
-/// test of the ninth refusal above). Catches a count that is still the built-in one.
+/// test of the ninth refusal above). Catches a count that is still the built-in one. The job asks
+/// for one attempt ([`spec_once`]), so the ending refusal is not followed by the farm's requeue.
 #[test]
 fn a_pool_that_sets_the_capacity_requeue_count_changes_when_the_job_ends() {
     for (count, ends_at) in [(0, 1), (1, 2), (3, 4)] {
@@ -734,7 +743,7 @@ fn a_pool_that_sets_the_capacity_requeue_count_changes_when_the_job_ends() {
         };
         let failures = Failures::default();
         let (_store, jobs) = tables();
-        let (refused_job, mut booking) = placed(&jobs, "counted", "host-a", spec(), BOOKED);
+        let (refused_job, mut booking) = placed(&jobs, "counted", "host-a", spec_once(), BOOKED);
         for refusal_number in 1..ends_at {
             let reply = beat_under(
                 limits,

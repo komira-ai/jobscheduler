@@ -48,12 +48,14 @@ pub enum Scenario {
     ClientIsRecorded,
     /// A job with a retry policy whose host is lost while it is placed, starting or running
     /// is queued again with its attempt in the history, waits for its backoff, runs its next
-    /// attempt and ends there; when the attempts run out, or the job has no policy, it ends
-    /// lost.
+    /// attempt and ends there; when the attempts run out, or the policy is one attempt, it
+    /// ends lost. A job with no policy is requeued at once as the same job until it has run
+    /// four attempts, and the next loss ends it lost.
     RetryOnHostLoss,
     /// A job with a retry policy whose start fails for a cause of its host is retried as a
-    /// lost host is; when the attempts run out, or the job has no policy, it ends failed to
-    /// start.
+    /// lost host is; when the attempts run out, or the policy is one attempt, it ends failed
+    /// to start. A job with no policy is requeued at once until it has run four attempts, and
+    /// the next failed start ends it failed to start.
     RetryOnStartFailure,
     /// A job that exits with a nonzero code ends failed after its first attempt, whatever
     /// its retry policy.

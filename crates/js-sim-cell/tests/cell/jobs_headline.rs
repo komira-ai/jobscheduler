@@ -51,6 +51,9 @@ const SETTLE: Duration = Duration::from_secs(600);
 /// (`all-items-terminal`) and in the server's table (`jobs-read`, `jobs-ended`), that no
 /// job is launched twice under any allocation (`each-job-launched-once`), and that once
 /// every job is terminal no allocation is left booked or releasing (`no-allocation-live`).
+/// Each job sets one attempt (`retry(1)`, the opt-out of the server's default requeue), so a
+/// killed host's jobs end `lost`, as the scenario states, and none is launched a second time:
+/// with the default, the server would run them again.
 pub fn the_headline_over_jobs() -> Scenario {
     let spec =
         ServerSpec::registered_pool("burst", Shape::gpu_host(), HOSTS).heartbeat(INTERVAL, GRACE);
@@ -59,7 +62,7 @@ pub fn the_headline_over_jobs() -> Scenario {
         .scratch(env!("CARGO_TARGET_TMPDIR"))
         .server(spec)
         .hosts("burst", HOSTS)
-        .work(JOBS, Work::run_for(RUN).give_up_after(GIVE_UP))
+        .work(JOBS, Work::run_for(RUN).give_up_after(GIVE_UP).retry(1))
         .at(CUT_AT, partition_agents(drawn_agents(CUT), CUT_FOR))
         .at(KILL_AT, kill_agents_mid_job(KILLED, REPLACE_AFTER))
         .expect(Expect::all_items_terminal())

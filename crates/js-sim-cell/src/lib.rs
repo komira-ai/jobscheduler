@@ -60,10 +60,10 @@
 //!   ([`Invariant::QuotaPassOverHonoured`]), and no acquire while a registered host was
 //!   open and held no job ([`Invariant::FreeHostBeatsAcquire`]); and the three of a job's
 //!   attempts and callback: no job launched under more allocations than its retry policy
-//!   allows, and no attempt number read past it ([`Invariant::AttemptsBounded`]), no start
-//!   of a job read while an agent still holds it under another allocation
-//!   ([`Invariant::OneAttemptAtATime`]), and every call the callback receiver got made after
-//!   the job's row ended and under one webhook id
+//!   allows (the server's farm requeues, for a job with none), and no attempt number read
+//!   past it ([`Invariant::AttemptsBounded`]), no start of a job read while an agent still
+//!   holds it under another allocation ([`Invariant::OneAttemptAtATime`]), and every call
+//!   the callback receiver got made after the job's row ended and under one webhook id
 //!   ([`Invariant::CallbackAfterTheFinalEnd`]).
 //! - [`bus`]: what an agent and the server send each other, one HTTP call as a request
 //!   and its answer ([`Msg`]), and how a trace writes it.

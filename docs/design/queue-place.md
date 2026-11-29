@@ -31,24 +31,37 @@ higher QOS goes first; a job of a lower QOS that has waited long enough overtake
 We keep the two factors and nothing else, and write their weights as a time:
 
 - **The QOS is the job's class** (`js_jobs::JobClass`): `default`, `pr-check` or `release`, lowest first.
-- **One class is worth `CLASS_STEP` = 600 seconds of age** (`PriorityWeightQOS` over `PriorityWeightAge`, as a time): a
-  `pr-check` job is worth 600 s of waiting over a `default` one, a `release` job 600 s over a `pr-check` one.
-- **The age factor is not capped.** Slurm caps it at `PriorityMaxAge` (7 days by default). We never reach that on this farm, and
-  without the cap two jobs compare the same at every instant, so the order is a fixed key and the placer keeps its queue sorted by
-  insertion (`jobs_seen`), as it does today.
+- **One class is worth `CLASS_STEP` = 30 minutes of age** (`PriorityWeightQOS` over `PriorityWeightAge`, as a time): a
+  `pr-check` job is worth 30 minutes of waiting over a `default` one, a `release` job 30 minutes over a `pr-check` one. Thirty
+  minutes is above the 12 to 19 minutes release jobs waited behind checks on the busy day that started this, so a release job
+  goes ahead of every check queued in that time.
+- **The age is capped at `MAX_AGE` = 60 minutes** (Slurm's `PriorityMaxAge`): a job that has waited longer ranks as one that
+  waited an hour. The cap is twice the step, so a check that has waited the whole hour still ranks ahead of release work
+  submitted now (60 minutes of age against 30 of class), and among jobs that have all waited the hour the class decides.
 
-So of two jobs of one priority, the one ahead is the one with the smaller key, `submit + CLASS_STEP * (classes below release)`
-(`JobRecord::queue_key`, `js_jobs::queue_order`); then the lower job id. In words:
+So a job's priority at a time is `CLASS_STEP * (classes above default) + min(age, MAX_AGE)` (`JobRecord::rank_at`), the higher
+first, then the earlier submit, then the lower job id (`js_jobs::queue_order_at`). While no job in the queue has waited an hour,
+that order is the same at every instant and equals a fixed key, `submit + CLASS_STEP * (classes below release)`
+(`JobRecord::queue_key`, `js_jobs::queue_order`): the placer keeps its queue sorted by that key by insertion (`jobs_seen`), and a
+pass whose queue holds a job older than the cap orders it again at the pass's time (`jobs_retry::placeable`). In words:
 
-- a release job goes ahead of a pull-request check submitted less than ten minutes before it, and behind one submitted more than
-  ten minutes before it;
-- a check goes ahead of a default-class job likewise, and a release job ahead of a default-class job submitted less than twenty
-  minutes before it;
-- **no class waits for ever.** A check waits behind release work submitted at most ten minutes after it, however much release work
-  there is. That is the bound on what release urgency costs the checks.
+- a release job goes ahead of a pull-request check submitted less than 30 minutes before it, and behind one submitted more than
+  30 minutes before it;
+- a check goes ahead of a default-class job likewise, and a release job ahead of a default-class job submitted less than an hour
+  before it;
+- **no class waits for ever.** A check waits behind release work submitted at most 30 minutes after it, however much release work
+  there is, and once both have waited the hour the class alone decides. That is the bound on what release urgency costs the
+  checks.
 - Two jobs of one class are in submit order, as before.
 
-The strict `priority` field stays what it was, above the class: it is ordered first. Nothing on the farm sets it today.
+**The strict `priority` field is an operator's.** It orders before the class. A request of a `client` (every named client but an
+`operator`, [configuration.md](configuration.md)) is recorded at priority 0 whatever it asks, so no bearer can put its job ahead
+of the class the configuration gives it; an `operator` (and `default`, the token of `--token-file`) keeps the priority it sets.
+Nothing on the farm sets it today.
+
+**Whole-host jobs** are placed by the whole-host engine (`js_sched_placer::whole_jobs`), which takes them in the order of their
+submits and does not read the class yet. Benchmark jobs on whole hosts are the next user of that path; ordering them by class is
+taken up there.
 
 ## 3. Who sets the class: Slurm's QOS by association
 
@@ -68,25 +81,32 @@ resubmit answers the stored job, whatever class the caller now has, as for the p
 ## 4. Requeue in place: Slurm's requeue
 
 Copied from Slurm's requeue (`JobRequeue` and `MaxBatchRequeue` in <https://slurm.schedmd.com/slurm.conf.html>, `--requeue` in
-<https://slurm.schedmd.com/sbatch.html>): when a node fails, a batch job that may be requeued goes back to pending **under the same
-job id**, with its submit time, so it keeps its place; `MaxBatchRequeue` bounds how often.
+<https://slurm.schedmd.com/sbatch.html>): when a node fails, a batch job goes back to pending **under the same job id**, with its
+submit time, so it keeps its place. Slurm does it by default (`JobRequeue=1`), and `MaxBatchRequeue` bounds how often.
 
-The job service already does this, and this page keeps it so:
+The job service does the same, whether or not the job has a retry policy:
 
-- **A job's retry policy is its `--requeue`** ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md),
-  section 3). A start failure of the host's or a lost host requeues the same job, same id, in one commit
-  (`JobStore::retry_txn`), up to the policy's `max_attempts` (the `MaxBatchRequeue`). The row is copied, so the job keeps its
-  submit, its class and so its place (section 3.5 there: "a retried job keeps its priority and its original queue time"). A kill
-  for the host's memory, and one at the job's own memory limit, are requeued so whatever the policy.
-- **Slurm requeues by default (`JobRequeue=1`); we do not.** The API owner decided that the service retries only as a job's
-  policy asks, never by default (section 0, decision 1, of the retry page). A lost job a client resubmits as a new job is a new
-  job: it is queued at its own submit. The fix for kbf is to stop doing that: set `retry` and drop its own `LOSS_REQUEUES` and
-  `NOT_STARTED_RERUNS` budgets (that page's section 3.9 says how), so a farm fault requeues the same job in its place.
-- **The lease scheduler keeps the age too.** `Scheduler::requeue` (`crates/js-sched/src/scheduler.rs`) no longer sets an
-  operation's `queued_at` to the give-up: every requeue reason is a give-up for the farm's fault (a lost lease,
-  `RequeueReason::is_loss`; a rerun after a kill for memory; a `Start` that never ran; a session switch), and none is the work's.
-  The queue was already keyed by urgency and operation id, so the order was kept; now the age that `queue_snapshot` reports counts
-  from the submission too, as Slurm's age factor counts from the submit.
+- **A farm fault requeues the same job, at once.** A lost host and a start failure of the host's cause end the attempt, and the
+  server queues the next attempt of the same job, same id, in one commit (`JobStore::retry_txn`). The row is copied, so the job
+  keeps its submit, its class and so its place.
+- **Bounded by `FARM_REQUEUES` = 3** (`MaxBatchRequeue`): a job with no policy of its own is requeued under
+  `JobSpec::requeue_policy`, four attempts with no wait; the fourth farm fault ends it, lost or failed to start. A job whose
+  submitter set a retry policy is requeued as that policy says, and `max_attempts = 1` is Slurm's `--no-requeue`: the job ends at
+  its first farm fault.
+- **A kill for the host's memory, and one at the job's own memory limit**, are requeued as before, outside the bound.
+- **Never requeued:** a silent host's loss (the job may still be running there), and every end that is the job's own (an exit, a
+  wall limit, an input failure, a cancel).
+
+This amends decision 1 of [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md) (section 0): the service
+now retries a farm fault by default, as Slurm does. A client that resubmitted such work as a new job (kbf's `LOSS_REQUEUES` and
+`NOT_STARTED_RERUNS`) no longer sees it end, so those budgets go: the job is requeued in its place, and a client that runs its own
+budget sets `max_attempts = 1`. The memory reruns were already the server's.
+
+**The lease scheduler keeps the age too.** `Scheduler::requeue` (`crates/js-sched/src/scheduler.rs`) no longer sets an
+operation's `queued_at` to the give-up: every requeue reason is a give-up for the farm's fault (a lost lease,
+`RequeueReason::is_loss`; a rerun after a kill for memory; a `Start` that never ran; a session switch), and none is the work's. The
+queue was already keyed by urgency and operation id, so the order was kept; now the age that `queue_snapshot` reports counts from
+the submission too, as Slurm's age factor counts from the submit.
 
 An earlier draft let a client name the lost job a new job reruns (`rerun_of`) and take its place. It is not built: a client
 could name a job lost long ago, or many jobs could name one; Slurm's requeue of the same job has neither problem.
@@ -95,8 +115,9 @@ could name a job lost long ago, or many jobs could name one; Slurm's requeue of 
 
 - **The farm's configuration** gives the release workflows' client `class = "release"` and the pull-request checks' client
   `class = "pr-check"`. Until then every job is of the `default` class and the order is the one before this page.
-- **kbf** sends release work with the release client's token and pull-request work with the checks', and sets `retry` on its jobs
-  (section 4).
+- **The release credential** (next): a client of its own for release work, with `class = "release"`, whose token only release
+  workflows hold. kbf sends release work with it and pull-request work with the checks' token, and drops its own loss and
+  not-started rerun budgets (section 4).
 - **komira's `release.yml`** and buildrules' release jobs pass the release credential to the farm steps.
 
 ## 6. Compatibility
@@ -125,6 +146,7 @@ jobs behind it (`js_sched::walk_in_order`).
   it.
 - Once the clients have classes (section 5), on a busy day the release jobs' mean wait
   (`rate(js_queue_wait_release_seconds_sum[1h]) / rate(js_queue_wait_release_seconds_count[1h])`) should be under the checks'
-  (the same over `js_queue_wait_pr_check_seconds`) by up to ten minutes, where it was 12 to 19 minutes behind them. The checks' mean
-  should rise by no more than the release share of the queue times ten minutes. These are inferred, not measured; until the
+  (the same over `js_queue_wait_pr_check_seconds`), where it was 12 to 19 minutes behind them: release work goes ahead of every
+  check queued less than 30 minutes before it. The checks' mean should rise by no more than the release share of the queue times
+  30 minutes. These are inferred, not measured; until the
   configuration gives classes both new families stay at 0.

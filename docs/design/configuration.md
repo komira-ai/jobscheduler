@@ -62,8 +62,9 @@ class      = "pr-check"                       # optional: "default" (the default
 ```
 
 The `class` is the priority class of every job the client submits ([queue-place.md](queue-place.md)): a release job goes ahead of
-the pull-request checks submitted less than ten minutes before it, and a check ahead of the default class's jobs likewise. No
-request names a class, so a client's jobs are raised only by its entry here; give release workflows a client of their own. A
+the pull-request checks submitted less than 30 minutes before it, and a check ahead of the default class's jobs likewise. No
+request names a class, and a `client`'s request is recorded at priority 0 whatever priority it asks (only an `operator` sets
+one), so a client's jobs are raised only by its entry here; give release workflows a client of their own. A
 change of class takes a restart, as a change of role does, and applies to the jobs submitted after it.
 
 A start is refused, naming the entry and never the token, for two clients of one name, a client named `default`, a name that is not

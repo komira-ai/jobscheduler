@@ -239,7 +239,9 @@ fn a_half_previous_release_fleet_runs_ordinary_and_whole_host_jobs_to_the_end() 
 /// ordinary and four whole-host jobs run leaves every job terminal exactly once, none
 /// launched twice, no allocation live and every host serving at the end, under all
 /// invariants. An upgrade restarts the agent, so a job on the host it restarts may end
-/// lost; the scenario does not say which. Catches a server that double-places or strands a
+/// lost; the scenario does not say which. Every job sets one attempt (`retry(1)`, the opt-out
+/// of the server's default requeue), so a lost job ends and none is launched a second time.
+/// Catches a server that double-places or strands a
 /// job when a host's hello changes release under it.
 #[test]
 fn upgrading_every_agent_one_by_one_while_jobs_run_ends_each_job_once() {
@@ -249,8 +251,8 @@ fn upgrading_every_agent_one_by_one_while_jobs_run_ends_each_job_once() {
             .scratch(env!("CARGO_TARGET_TMPDIR"))
             .server(pool(UPGRADE_HOSTS))
             .hosts_as("burst", UPGRADE_HOSTS, AgentProfile::PreviousRelease)
-            .work(12, Work::run_for(secs(120)))
-            .work(4, Work::whole_host(secs(120)));
+            .work(12, Work::run_for(secs(120)).retry(1))
+            .work(4, Work::whole_host(secs(120)).retry(1));
     for host in 0..UPGRADE_HOSTS {
         let after = UPGRADE_FIRST + UPGRADE_GAP * u32::try_from(host).expect("a small index");
         scenario = scenario.at(after, upgrade_agents(agents(host..host + 1)));
