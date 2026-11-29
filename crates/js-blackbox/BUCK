@@ -1,0 +1,42 @@
+load("//:buildrules.bzl", "cargo_package")
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load(":driver.bzl", "bin_unit", "program")
+
+# What this package reads beyond what buildrules gives each of its units (a library src/ and
+# build.rs, a test target tests/), which a Buck2 action sees only when declared: src/lib.rs
+# includes the farm's shapes, farm/.
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "farm",
+    ],
+)
+
+# The driver: the binary `js-blackbox-driver` (tests/bin/driver.rs), which runs the scenarios
+# against the agent the package put under the root it is given.
+program(
+    name = "released_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-driver"),
+)
+
+# The black-box test of the released js-agent (tests/bin/driver.rs; docs/release.md, "The black-box
+# test of the released agent"). `buck2 test` runs it on the build farm: the package is unpacked
+# onto the farm's base image, with no root and no install script, and the driver runs in it.
+#
+# The package is pinned to a release. A release passes the package it is about to publish in its
+# place: `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`.
+blackbox_test(
+    name = "released_blackbox",
+    # Ubuntu 24.04 (`noble-20260917`), the linux-amd64 manifest: the build farm's one base image.
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.500/js-agent_0.1.500_amd64.deb",
+            "sha256": "c95bb792052044ced8cbe762cdc95caa500bbc3370949c53eb3ee11960ec41f4",
+            "size": 7082446,
+            "candidate": "js_agent",
+        },
+    ],
+    driver = ":released_driver",
+    visibility = ["PUBLIC"],
+)

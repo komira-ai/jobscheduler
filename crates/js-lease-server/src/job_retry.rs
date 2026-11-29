@@ -18,22 +18,29 @@
 //! and its callback stays armed. The placement that follows waits for the wait and for the
 //! previous allocation to be freed (`js_sched_placer`'s `jobs_retry`).
 //!
-//! An attempt the kernel killed at its own memory limit is the one end that runs the job again
-//! outside its retry policy ([`end_or_retry`], `docs/design/job-retry-and-completion-callback.md`,
+//! An attempt the kernel killed at its own memory limit runs the job again outside its retry
+//! policy ([`end_or_retry`], `docs/design/job-retry-and-completion-callback.md`,
 //! section 3.3): when [`js_jobs::memory_retry()`] says the booking was at fault and a larger one
 //! can be booked, the job is queued again at once, booking at least twice what the attempt was
 //! killed at ([`js_jobs::JobStore::retry_for_memory`]), whatever its policy, and the policy
 //! counts its attempts without it ([`js_jobs::AttemptTrail::policy_number`]). Otherwise the job
 //! ends as before: failed, for memory.
 //!
-//! Each retry is counted by how its attempt ended (`js_job_retries_total`), and each end that
-//! would have retried with an attempt left (`js_job_attempts_exhausted_total`).
+//! One more end retries outside the policy (`docs/design/memory-over-time.md`, build step 1a):
+//! an attempt the kernel ended for its host's memory ([`JobEnd::HostMemory`]), which was not the
+//! job's fault. It is retried at once ([`next`]), whatever the job's policy and with none, under
+//! the same gates, until [`MAX_HOST_MEMORY_RETRIES`] such attempts were retried; the next ends
+//! the job failed with that reason. The policy does not count those attempts either.
+//!
+//! Each retry is counted by how its attempt ended (`js_job_retries_total`: a start failure, a
+//! lost host, memory or host memory), and each end that would have retried under the policy with
+//! an attempt left (`js_job_attempts_exhausted_total`).
 
 use std::time::Duration;
 
 use js_jobs::{
-    AttemptRecord, JobEnd, JobRecord, JobState, JobStoreError, MemoryRetry, StartFailure,
-    memory_retry,
+    AttemptRecord, JobEnd, JobRecord, JobState, JobStoreError, MAX_HOST_MEMORY_RETRIES,
+    MemoryRetry, StartFailure, memory_retry,
 };
 use js_types::{AttemptEnd, Decision, RetryPolicy, decide};
 use tracing::info;
@@ -67,6 +74,7 @@ pub(crate) fn attempt_end(end: &JobEnd) -> AttemptEnd {
         JobEnd::Exited { .. } => AttemptEnd::Exited,
         JobEnd::WallLimit { .. } => AttemptEnd::WallLimit,
         JobEnd::Memory { .. } => AttemptEnd::Memory,
+        JobEnd::HostMemory { .. } => AttemptEnd::HostMemory,
         JobEnd::InputFailed { .. } => AttemptEnd::InputFailed,
         JobEnd::Cancelled { .. } => AttemptEnd::Cancelled,
         // A silent host's loss is never offered for a retry ([`crate::job_loss::lose_silent`]
@@ -94,12 +102,23 @@ fn start_failed(failure: StartFailure, code: &str) -> AttemptEnd {
     }
 }
 
-/// What follows the current attempt of `job` under its retry policy when it ends as `end` (see
-/// the module docs): [`Next::Retry`] with the wait when the job is placed, starting or running
-/// with no cancel asked for, its policy retries the end and leaves an attempt after this one
-/// (its attempts counted by [`js_jobs::AttemptTrail::policy_number`], without those run again for
-/// memory); [`Next::End`] otherwise, `exhausted` when only the attempts ran out.
+/// What follows the current attempt of `job` when it ends as `end` (see the module docs):
+/// [`Next::Retry`] when the job is placed, starting or running with no cancel asked for and
+/// either `end` is a kill for its host's memory with fewer than [`MAX_HOST_MEMORY_RETRIES`]
+/// such attempts retried before (no wait), or its policy retries the end and leaves an attempt
+/// after this one (its attempts counted by [`js_jobs::AttemptTrail::policy_number`], without
+/// those run again outside it; the wait the policy gives); [`Next::End`] otherwise,
+/// `exhausted` when only the policy's attempts ran out.
 pub(crate) fn next(job: &JobRecord, end: &JobEnd) -> Next {
+    if let JobEnd::HostMemory { .. } = end {
+        let left = job.attempt.host_memory() < MAX_HOST_MEMORY_RETRIES;
+        return match open(job) & left {
+            true => Next::Retry {
+                wait: Duration::ZERO,
+            },
+            false => Next::End { exhausted: false },
+        };
+    }
     let policy = job.spec.retry.filter(|_| open(job));
     let Some(policy) = policy else {
         return Next::End { exhausted: false };
@@ -187,6 +206,7 @@ pub(crate) fn retry(
     let queued = jobs.retry_txn(&job.id, AttemptRecord::of_end(end), not_before)?;
     let outcome = match end {
         JobEnd::Lost | JobEnd::HostSilent => RetryOutcome::HostLost,
+        JobEnd::HostMemory { .. } => RetryOutcome::HostMemory,
         _ => RetryOutcome::StartFailed,
     };
     metrics.job_retried(outcome);

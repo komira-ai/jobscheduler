@@ -195,8 +195,9 @@ message JobSpec {
   repeated Layer layers = 60;
   // Trees at paths in the job's file system: at most 64. Empty: none.
   repeated Mount mounts = 61;
-  // Another attempt after a start failure or a lost host. Absent: one attempt, as before. It
-  // is part of the job a same-id resubmit is compared on. A server released before this field
+  // Another attempt after a start failure or a lost host. Absent: one attempt, as before, except
+  // that an attempt the kernel ends for its host's memory runs again
+  // (RESULT_REASON_HOST_MEMORY). It is part of the job a same-id resubmit is compared on. A server released before this field
   // skips it and runs the job once; its answer's spec then has no retry.
   RetryPolicy retry = 70;
   // The call the server makes once the job reaches its final state. Absent: none. It is part
@@ -209,8 +210,10 @@ message JobSpec {
 // (docs/design/job-retry-and-completion-callback.md). Each attempt runs the work again. Only a
 // job that sets this can go from a run back to queued, except an attempt killed at its own
 // memory limit, which the service runs again with more memory whatever this says and without
-// counting it in max_attempts (RESULT_REASON_MEMORY). In one case two attempts can overlap: a
-// static host an operator removed while it still ran the job.
+// counting it in max_attempts (RESULT_REASON_MEMORY), and an attempt the kernel ended for its
+// host's memory, which goes back to queued whatever this says, at most three times, and is not
+// counted against max_attempts either (RESULT_REASON_HOST_MEMORY). In one case two attempts can
+// overlap: a static host an operator removed while it still ran the job.
 message RetryPolicy {
   // The most attempts, the first included. 0 or 1: no retry.
   uint32 max_attempts = 1;
@@ -550,7 +553,10 @@ enum ResultReason {
   // kept, and input_failure names the failure.
   RESULT_REASON_INPUT_FAILED = 5;
   // The kernel ended the job because its host ran short of memory, not for the job's own
-  // limit: the fault is the host's. The state is failed.
+  // limit: the fault is the host's. The state is failed. On an attempt, the service queued the
+  // job again at once on another host, whatever its retry policy and without counting the
+  // attempt against max_attempts. On a job, it ended failed after three such attempts had been
+  // queued again. A reader of an earlier release reads it as unspecified.
   RESULT_REASON_HOST_MEMORY = 6;
 }
 

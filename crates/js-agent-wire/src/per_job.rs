@@ -483,6 +483,30 @@ pub struct JobResult {
         deserialize_with = "log_sink::lenient"
     )]
     pub memory_series: Option<MemorySeries>,
+    /// Whether the kernel's OOM killer ended the job because its host ran short of memory,
+    /// not for a memory limit inside its lease: set beside a `failed` outcome, whose exit
+    /// status (137, a kill) it keeps, by an agent that tells the two kills apart (on the
+    /// `crun` runtime, from the lease cgroup's `memory.events`). The server then ends the
+    /// attempt for its host's memory and runs the job again on another host
+    /// (`docs/design/memory-over-time.md`, build step 1a). Left out of the text when false.
+    /// Never part of the result's acceptance: a value that is not a boolean reads as false.
+    /// A server from before the field ignores it, and a result from an agent from before it
+    /// reads as false, so its kill stays a plain failure.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_flag"
+    )]
+    pub host_memory: bool,
+}
+
+/// Decodes an optional flag leniently ([`log_sink::lenient`]): a value that is not a boolean
+/// reads as false, so it never fails the result around it.
+fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    log_sink::lenient(deserializer).map(|flag: Option<bool>| flag.unwrap_or(false))
 }
 
 /// What one job used while it ran, as its host read it from the job's control group once it

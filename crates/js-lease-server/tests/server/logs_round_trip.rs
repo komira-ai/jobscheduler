@@ -402,6 +402,7 @@ impl Cell {
             usage: None,
             cpu_series: None,
             memory_series: None,
+            host_memory: false,
         };
         let ended = vec![HeldJob {
             job_id: job.start.job_id.clone(),

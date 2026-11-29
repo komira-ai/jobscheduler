@@ -801,6 +801,43 @@ Not proven until the first real run on `main`, and fixed there if it differs:
 - the draft and asset calls of `publish` (listing drafts, uploading to a draft, reading an asset
   back to compare it).
 
+## The black-box test of the released agent
+
+`//crates/js-blackbox:released_blackbox` is a `blackbox_test` of buildrules (its `rules/blackbox`):
+`buck2 test` runs it on the build farm, where the js-agent `.deb` is unpacked onto the farm's base
+image (no root, no install script, no systemd, loopback only) and the driver, the binary
+`js-blackbox-driver` of `crates/js-blackbox` (`tests/bin/driver.rs`), runs in it with the root as its one argument; the test is the
+driver's exit status. The package is pinned to a release (`crates/js-blackbox/BUCK`); a release
+passes the package it is about to publish in its place with
+`-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`.
+
+The driver runs the agent the package ships with the connection and identity flags of the farm's
+flags file (`crates/js-blackbox/farm/js-agent.flags`: the server by name over TLS, hostkeeper's facts
+file, its host certificate and key) and `--no-jobs`, against this repository's js-lease-server, the
+same release, which it runs in its own process with the control host's command line
+(`crates/js-blackbox/farm/js-server.args`: TLS on every listener, hosts admitted by their certificates,
+the store a SQLite file in place of Postgres; the test's own arguments are the SQLite store's and
+a pool of its own, which the agent joins, since an agent that runs no job reports none of the
+capabilities the farm's pools ask for), behind a TCP switch it can cut. It reads the job service's host list and the agent's health route, and says
+`PASS`, `FAIL` or `NOT RUN` for each scenario:
+
+| Scenario | Passes when |
+|---|---|
+| J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
+| The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
+| The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
+
+What the farm's job cannot hold yet: the server's name not found after the first contact (the
+job's /etc/hosts and /etc/resolv.conf are read-only mounts and the released agent, a static program,
+reads nothing else, so the driver names the server `localhost` and cannot take the name away), a
+job of the agent (its crun runtime needs root, so the agent
+runs no job and refuses the farm's job runtime flags, kept in
+`crates/js-blackbox/farm/js-agent-jobs.flags`), an update of the agent from one package to the next
+(the runner puts one package at each path), and the server's image (no container runtime).
+
+The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
+build of that suite (`buck2 build`) runs no `blackbox_test`.
+
 ## The smoke bundle
 
 A darwin bundle of one program that prints the host name, the user and uid it runs as, the macOS

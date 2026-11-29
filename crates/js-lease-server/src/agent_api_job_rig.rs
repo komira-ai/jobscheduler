@@ -938,6 +938,14 @@ impl FakeAgent {
         ended.input_failure = input_failure.map(str::to_owned);
     }
 
+    /// The held job `id` ends with `outcome` and `exit_code`, its result saying the kernel
+    /// ended it for its host's memory (`host_memory`).
+    pub(crate) fn end_for_host_memory(&mut self, id: &str, outcome: Outcome, code: Option<i32>) {
+        self.end(id, outcome, code);
+        let held = self.held.get_mut(id).unwrap();
+        held.result.as_mut().unwrap().host_memory = true;
+    }
+
     /// The result the held job `id` ended with reports `usage`.
     pub(crate) fn report(&mut self, id: &str, usage: js_agent_wire::JobUsage) {
         let held = self.held.get_mut(id).unwrap();
@@ -983,5 +991,6 @@ pub(crate) fn result(
         usage: None,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }

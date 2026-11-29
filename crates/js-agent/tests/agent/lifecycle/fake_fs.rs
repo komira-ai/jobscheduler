@@ -1,11 +1,12 @@
 //! The fake runtime's script of a start's file system (layers and mounts beyond the image):
 //! a child of `fake`, so it sets the fake runtime's state as the runtime reads it.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use js_agent::lifecycle::{FsPrepared, JobFs};
 
-use super::{FakeRuntime, FsScript};
+use super::FakeRuntime;
 
 impl FakeRuntime {
     /// From now on the runtime gives a job layers and mounts (`layered_rootfs`), binds no
@@ -77,4 +78,25 @@ impl FakeRuntime {
     pub fn mount_in(&self, dir: &Path) {
         self.script().mounts = Some(dir.to_owned());
     }
+}
+
+/// What the fake answers of a job's file system.
+#[derive(Default)]
+pub(super) struct FsScript {
+    /// What `resolve_fs` answers for a run; ready when not named.
+    pub(super) resolved: BTreeMap<String, FsPrepared>,
+    /// What `assemble_fs` answers for a run; ready when not named.
+    pub(super) assembled: BTreeMap<String, FsPrepared>,
+    /// The images of a layer `check_layer_image` refuses.
+    pub(super) refused_images: Vec<String>,
+    /// What `check_job_fs` refuses with; none: it accepts.
+    pub(super) job_fs_refusal: Option<(&'static str, String)>,
+    /// What `check_job_fs` was asked: the layers, mounts and host ports of each call.
+    pub(super) job_fs_checks: Vec<(usize, usize, usize)>,
+    /// The runs whose sources did not answer after they ended (`input_failure`).
+    pub(super) unreadable: Vec<String>,
+    /// The directory the runs' mounts are under (`mounts_of`).
+    pub(super) mounts: Option<PathBuf>,
+    /// The host paths below which the runtime takes a mount source itself (`owns_host_path`).
+    pub(super) owned: Option<PathBuf>,
 }

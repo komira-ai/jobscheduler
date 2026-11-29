@@ -271,7 +271,7 @@ pub use ids::ScriptedIds;
 
 pub use attempt::{
     Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage,
-    MAX_ATTEMPT_HISTORY, RETRY_HOST_BAR,
+    MAX_ATTEMPT_HISTORY, MAX_HOST_MEMORY_RETRIES, RETRY_HOST_BAR,
 };
 pub use callback::{
     CallbackClaim, CallbackKey, CallbackState, CallbackStatus, JobCallback, KeyDigest,

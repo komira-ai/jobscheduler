@@ -294,6 +294,9 @@ impl Runtime for Deferring {
     fn ends_held(&self, id: &RunHandle) -> bool {
         self.inner.ends_held(id)
     }
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        self.inner.host_memory_kill(id)
+    }
     fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {
         self.inner.cgroup(id)
     }

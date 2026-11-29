@@ -536,8 +536,8 @@ impl CrunRuntime {
         let ended = self
             .rt
             .block_on(self.oci.ended_as(&run.spec, record.end.clone()));
-        let (exit, tail) = concluded(ended, &record.tail, (&run.cgroup, run.backstop));
-        State::Ended(exit, tail)
+        let (exit, tail, host_memory) = concluded(ended, &record.tail, (&run.cgroup, run.backstop));
+        State::Ended(exit, tail, host_memory)
     }
 
     /// The state of the run `run`, which left no exit record, if it still stands: its

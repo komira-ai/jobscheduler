@@ -451,6 +451,87 @@ fn a_kill_the_agent_made_for_its_host_ends_the_job_lost() {
     assert_eq!(end(&job, Outcome::Failed, Some("silence-stop")), failed);
 }
 
+/// A `failed` result whose agent says the kernel ended the job for its host's memory ends the
+/// attempt for host memory with the exit status it reported, also when the result names an
+/// input that failed (the kill ended the job) and when it reports none; the same result
+/// without the flag, as an agent from before it sends, is a plain failure; and the flag beside
+/// any other outcome is not read: a success, a stop the server asked for (a cancel), a stop
+/// with no reason of the host, a wall-limit stop and the job's own memory stop each end as
+/// they did. It catches a host-memory kill read as the job's own failure (which never
+/// retries), and a flag an outcome cannot carry turning a success or a cancel into a retry.
+#[test]
+fn a_failed_result_flagged_for_host_memory_ends_the_attempt_for_host_memory() {
+    let (_store, jobs) = tables();
+    let (job, _) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+    let flagged = |outcome, exit_code| {
+        let mut reported = ended(outcome, exit_code);
+        reported.host_memory = true;
+        reported
+    };
+    let host_memory = |exit_code| {
+        Some(JobEnd::HostMemory {
+            exit_code,
+            output: done(),
+        })
+    };
+    assert_eq!(
+        end_of(&job, &flagged(Outcome::Failed, Some(137))),
+        host_memory(Some(137))
+    );
+    assert_eq!(
+        end_of(&job, &flagged(Outcome::Failed, None)),
+        host_memory(None)
+    );
+    let mut with_input = flagged(Outcome::Failed, Some(137));
+    with_input.input_failure = Some("input-unreadable".to_owned());
+    assert_eq!(end_of(&job, &with_input), host_memory(Some(137)));
+    assert_eq!(
+        end_of(&job, &ended(Outcome::Failed, Some(137))),
+        Some(JobEnd::Exited {
+            exit_code: 137,
+            output: done(),
+        })
+    );
+
+    let mut cancelled = job.clone();
+    cancelled.cancel_requested = true;
+    assert_eq!(
+        end_of(&job, &flagged(Outcome::Succeeded, Some(0))),
+        Some(JobEnd::Exited {
+            exit_code: 0,
+            output: done(),
+        })
+    );
+    assert_eq!(
+        end_of(&cancelled, &flagged(Outcome::Killed, None)),
+        Some(JobEnd::Cancelled {
+            exit_code: None,
+            output: done(),
+        })
+    );
+    assert_eq!(
+        end_of(&job, &flagged(Outcome::Killed, None)),
+        Some(JobEnd::Exited {
+            exit_code: NO_EXIT_CODE,
+            output: done(),
+        })
+    );
+    assert_eq!(
+        end_of(&job, &flagged(Outcome::TimedOut, Some(137))),
+        Some(JobEnd::WallLimit {
+            exit_code: Some(137),
+            output: done(),
+        })
+    );
+    assert_eq!(
+        end_of(&job, &flagged(Outcome::OutOfMemory, Some(137))),
+        Some(JobEnd::Memory {
+            exit_code: Some(137),
+            output: done(),
+        })
+    );
+}
+
 /// A result that never ran the job ignores an input failure it names: a start the agent
 /// refused ends by its refusal (the code kept, none when it gave none), and an outcome this
 /// version does not know ends nothing. It catches a job that never ran blamed on an input

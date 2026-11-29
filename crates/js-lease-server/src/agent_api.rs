@@ -710,6 +710,10 @@ mod whole_tests;
 mod held_tests;
 
 #[cfg(test)]
+#[path = "agent_api_host_memory_tests.rs"]
+mod host_memory_tests;
+
+#[cfg(test)]
 #[path = "agent_api_whole_restart_tests.rs"]
 mod whole_restart_tests;
 

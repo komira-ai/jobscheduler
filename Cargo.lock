@@ -1243,6 +1243,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-blackbox"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "js-client",
+ "js-lease-server",
+ "js-system-clock",
+ "js-testkit",
+ "js-types",
+ "rcgen",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "js-bundle"
 version = "0.1.0"
 dependencies = [
@@ -1427,6 +1442,17 @@ version = "0.1.0"
 dependencies = [
  "js-elastic",
  "js-types",
+]
+
+[[package]]
+name = "js-fake-mount-provider"
+version = "0.1.0"
+dependencies = [
+ "hyper-util",
+ "js-proto",
+ "js-testkit",
+ "tokio",
+ "tonic",
 ]
 
 [[package]]
