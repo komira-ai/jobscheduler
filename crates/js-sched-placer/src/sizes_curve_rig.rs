@@ -43,6 +43,18 @@ pub(crate) fn spec_of_class(class: &str, cpu_millis: u64, memory_bytes: u64) -> 
     of_class(class, needs(cpu_millis, memory_bytes))
 }
 
+/// The spec of a job of `class` that books nothing and names `fallback` as its fallback class
+/// (its kind).
+pub(crate) fn spec_falling_back(class: &str, fallback: &str) -> JobSpec {
+    let mut spec = of_class(class, needs(0, 0));
+    let labels = BTreeMap::from([
+        (SIZE_CLASS_LABEL.to_owned(), class.to_owned()),
+        (SIZE_FALLBACK_LABEL.to_owned(), fallback.to_owned()),
+    ]);
+    spec.labels = Labels::from_caller(&labels).unwrap();
+    spec
+}
+
 /// The queued job `id` of `class` that books nothing and names `fallback` as its fallback class,
 /// recorded in `tables`.
 pub(crate) fn queued_falling_back(
@@ -50,12 +62,7 @@ pub(crate) fn queued_falling_back(
     id: &str,
     (class, fallback): (&str, &str),
 ) -> JobRecord {
-    let mut spec = of_class(class, needs(0, 0));
-    let labels = BTreeMap::from([
-        (SIZE_CLASS_LABEL.to_owned(), class.to_owned()),
-        (SIZE_FALLBACK_LABEL.to_owned(), fallback.to_owned()),
-    ]);
-    spec.labels = Labels::from_caller(&labels).unwrap();
+    let spec = spec_falling_back(class, fallback);
     let new = NewJob {
         id: Some(JobId::parse(id).unwrap()),
         spec,
@@ -93,6 +100,16 @@ pub(crate) fn series_run(
     (id, class): (&str, &str),
     (points, granularity): (&[u16], u32),
 ) -> JobRecord {
+    let spec = of_class(class, needs(0, 0));
+    series_run_of(tables, (id, spec), (points, granularity))
+}
+
+/// A successful run of the spec `spec`, as [`series_run`] makes one of a class.
+pub(crate) fn series_run_of(
+    tables: &Tables,
+    (id, spec): (&str, JobSpec),
+    (points, granularity): (&[u16], u32),
+) -> JobRecord {
     let sixteenths: u64 = points.iter().map(|point| u64::from(*point)).sum();
     let secs = u64::try_from(points.len()).unwrap() * u64::from(granularity);
     let cpu = Duration::from_micros(sixteenths * u64::from(granularity) * 62_500);
@@ -104,7 +121,6 @@ pub(crate) fn series_run(
         exit_code: 0,
         output,
     };
-    let spec = of_class(class, needs(0, 0));
     let booked = booked(2000, 4 * GIB);
     let wall = Duration::from_secs(secs);
     ran_for(tables, (id, None), spec, booked, end, wall)
@@ -143,8 +159,12 @@ pub(crate) fn without_series(tables: &Tables, id: &str, class: &str) -> JobRecor
 
 /// A run of `class` that exited with code 1, with no series.
 pub(crate) fn failed(tables: &Tables, id: &str, class: &str) -> JobRecord {
+    failed_of(tables, id, of_class(class, needs(0, 0)))
+}
+
+/// A run of the spec `spec` that exited with code 1, with no series.
+pub(crate) fn failed_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     let end = exited(1, GIB, Duration::from_secs(10));
-    let spec = of_class(class, needs(0, 0));
     ran_for(
         tables,
         (id, None),

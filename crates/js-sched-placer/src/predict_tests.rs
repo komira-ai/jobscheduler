@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, NewJob};
 use js_types::{
-    CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Resources, Shape,
+    CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Resources, Shape, Slots,
 };
 
 use super::LiveJob;
@@ -16,8 +16,10 @@ use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host, hosts};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
-use crate::sizes::curve_rig::{busy_until, queued_of, spec_of_class, teach, teach_memory};
-use crate::sizes::{Curves, JobSizes};
+use crate::sizes::curve_rig::{
+    busy_until, capture_targets, queued_falling_back, queued_of, spec_of_class, teach, teach_memory,
+};
+use crate::sizes::{Curves, JobSizes, KindCurves};
 
 /// The farm time of the walks, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
@@ -35,14 +37,20 @@ fn shape() -> Shape {
 }
 
 /// An engine in mode `curves` over host `a`, booking by curve on the hosts `named` names (every
-/// host when it names none).
+/// host when it names none), in the default kind mode.
 fn engine_in(curves: Curves, named: &[&str]) -> Engine {
+    engine_with_kinds(curves, named, KindCurves::default())
+}
+
+/// [`engine_in`] in the kind mode `kinds`.
+fn engine_with_kinds(curves: Curves, named: &[&str], kinds: KindCurves) -> Engine {
     let settings = Settings {
         curves,
         ..Settings::default()
     };
     let curve = CurveSettings {
         hosts: CurveHosts::new(hosts(named)),
+        kinds,
     };
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(curve);
     engine.host_up(&host("a"), &shape(), at(0));
@@ -74,6 +82,7 @@ fn live(engine: &mut Engine, name: &str, (flat_millis, memory_bytes): (u64, u64)
         flat_millis,
         memory_bytes,
         key: None,
+        kind: None,
         memory_key: None,
         started_ms: Some(NOW_MS - 10_000),
     };
@@ -389,4 +398,90 @@ fn the_placements_of_a_walk_take_their_predictions() {
     let decided = walk(&mut engine, &[next], false);
     assert_eq!(predicted(&decided, "next").at_ms, NOW_MS);
     assert!(engine.book.predictions.is_empty());
+}
+
+/// Asserts the prediction of a job of the class `cold`, which has no run, whose kind `steady`
+/// passes its checks, placed under `on` on a curve host: with `--placement-kind-curves on` its
+/// basis is the kind's curve slot by slot, it is booked by curve and its kind curve is that
+/// curve; with `shadow` its basis says its class has no profile, it is booked flat, and its kind
+/// curve is still recorded; with `off` nothing of the kind is recorded. Each placement with a
+/// kind curve logs one line naming its class, its kind, the kind mode and whether its host
+/// booked it by curve. Catches a
+/// thin class that books flat though its kind passes, a shadow that books the kind's curve, and
+/// a placement that records nothing of the curve its kind would book.
+#[test]
+fn a_thin_class_with_a_passing_kind_is_booked_or_recorded_by_the_kind_mode() {
+    for (kinds, booked, recorded) in [
+        (KindCurves::On, true, true),
+        (KindCurves::Shadow, false, true),
+        (KindCurves::Off, false, false),
+    ] {
+        let tables = Tables::new();
+        let cold = queued_falling_back(&tables, "next", ("cold", "steady"));
+        let mut engine = engine_with_kinds(Curves::On, &["a"], kinds);
+        teach_steady(&mut engine, &tables);
+        let model = queued_of(&tables, "model", "steady");
+        let (lines, guard) = capture_targets();
+        let decided = walk(&mut engine, std::slice::from_ref(&cold), true);
+        drop(guard);
+        let got = predicted(&decided, "next");
+        let kind = curve_slots(&mut engine, &model, got.cpu.flat_millis);
+        let kind = Slots::new(kind).unwrap();
+        assert_eq!(got.cpu.booked_by_curve, booked, "{kinds:?}");
+        assert_eq!(got.cpu.kind_curve.is_some(), recorded, "{kinds:?}");
+        if recorded {
+            assert_eq!(got.cpu.kind_curve.as_ref(), Some(&kind), "{kinds:?}");
+        }
+        let basis = if booked {
+            CpuBasis::Curve(kind)
+        } else {
+            CpuBasis::NoProfile
+        };
+        assert_eq!(got.cpu.basis, basis, "{kinds:?}");
+        let logged: Vec<String> = lines
+            .taken()
+            .into_iter()
+            .filter(|line| line.contains("has its kind's curve"))
+            .collect();
+        assert_eq!(logged.len(), usize::from(recorded), "{kinds:?}: {logged:?}");
+        for line in logged {
+            let fields = format!(
+                "job=next class=cold kind=steady host=a kind_mode={} booked_by_curve={booked}",
+                kinds.as_str()
+            );
+            assert!(line.contains(&fields), "{line}");
+        }
+    }
+}
+
+/// Asserts what a live job of the class `cold` whose kind `steady` passes is charged on its curve
+/// host, as the next placement's prediction of the host shows it: its kind's curve at its age
+/// (10 s, so slot 0 of the table is slot 5 of the curve) under `--placement-kind-curves on`, its
+/// flat 3000 m at every slot under `shadow`. Catches a table that charges a job booked by its
+/// kind's curve its flat number, and a shadow that charges by the kind's curve.
+#[test]
+fn a_live_job_of_a_thin_class_is_charged_its_kinds_curve_only_under_on() {
+    for (kinds, by_kind) in [(KindCurves::On, true), (KindCurves::Shadow, false)] {
+        let tables = Tables::new();
+        let cold = queued_falling_back(&tables, "old", ("cold", "steady"));
+        let model = queued_of(&tables, "model", "steady");
+        let mut engine = engine_with_kinds(Curves::On, &["a"], kinds);
+        teach_steady(&mut engine, &tables);
+        live(&mut engine, "old", (3_000, GIB));
+        let held = engine.book.live.get_mut(&cold.id).unwrap();
+        held.key = Some(JobSizes::key_of(&cold));
+        held.kind = JobSizes::fallback_key_of(&cold);
+        let next = named_of(&tables, "next", "x", (1_000, MIB));
+        let decided = walk(&mut engine, std::slice::from_ref(&next), false);
+        let got = predicted(&decided, "next");
+        let charged = got.host_cpu.unwrap().charged;
+        let key = JobSizes::key_of(&model);
+        let curve = engine.sizes().curve_of(&key, 3_000, at(NOW_MS)).unwrap();
+        let expected: Vec<u64> = if by_kind {
+            (0..65).map(|k| curve.charge(10_000, k, 3_000)).collect()
+        } else {
+            vec![3_000; 65]
+        };
+        assert_eq!(charged.as_slice(), expected.as_slice(), "{kinds:?}");
+    }
 }

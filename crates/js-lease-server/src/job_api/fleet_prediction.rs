@@ -5,8 +5,9 @@ use js_proto::v1 as wire;
 use js_types::{CpuBasis, CurveMode, HostProjection, MemoryBasis, Prediction, Slots};
 
 /// The prediction as the wire has it: the mode, the job's CPU and memory with their bases (the
-/// curve's 65 values only for a curve basis, the failed checks only for a gated one), and the
-/// host's CPU and memory projections when the placer had them.
+/// curve's 65 values only for a curve basis, the failed checks only for a gated one), the 65
+/// values of its kind's curve when it has one, and the host's CPU and memory projections when
+/// the placer had them.
 pub(super) fn wire_of(prediction: &Prediction) -> wire::PlacementPrediction {
     let mode = match prediction.mode {
         CurveMode::Shadow => wire::PredictionMode::Shadow,
@@ -38,6 +39,12 @@ pub(super) fn wire_of(prediction: &Prediction) -> wire::PlacementPrediction {
             curve_millis: cpu_curve,
             failed_checks: failed,
             judged_by_curve: prediction.cpu.booked_by_curve,
+            kind_curve_millis: prediction
+                .cpu
+                .kind_curve
+                .as_ref()
+                .map(values)
+                .unwrap_or_default(),
         }),
         memory: Some(wire::MemoryPrediction {
             flat_mib: prediction.memory.flat_mib,
@@ -62,3 +69,7 @@ fn projection(host: &HostProjection) -> wire::HostProjection {
         limit: host.limit,
     }
 }
+
+#[cfg(test)]
+#[path = "fleet_prediction_tests.rs"]
+mod tests;

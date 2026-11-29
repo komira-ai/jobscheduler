@@ -6,7 +6,8 @@ wait bound that once tested it flat, and its settings, were removed), `server.cu
 the metrics of section 5,
 the `shadow` table's three columns, a curve arm of the replay that learns from the series the trace carries, the replay
 on held-out days (`js-cpu-replay run --learn-days`), under `shadow` and `on` the record of what each placement predicted and its
-report (`js-cpu-replay predicted`, section 5, "Predicted against used"), and under `shadow` and `on` the memory shadow of section 2
+report (`js-cpu-replay predicted`, section 5, "Predicted against used"), the kind's curve of section 4 for a class with
+none (`--placement-kind-curves`, `shadow` by default), and under `shadow` and `on` the memory shadow of section 2
 ("Memory over time, in shadow"). The decide-in-shadow line of section 4 for CPU is built under
 `--placement-curves shadow` (`crates/js-sched-placer/src/curve_shadow.rs`). Not yet run: the replay on the farm's
 recorded days.
@@ -120,7 +121,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
    owner (question 7).
 8. The pack limit reads the largest booked slot: yes.
 9. Gate `on` on a replay that shows no loss against the flat step: yes.
-10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour (question 10).
+10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour, and since bounded by bytes, not by a count: 256 MiB (`PROFILE_BYTES`) (question 10).
 
 ## 2. What the live mode books
 
@@ -182,7 +183,8 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   - a class that fails any of the four checks, including one with fewer than 16 scored runs, so while a class is
     gated it books flat;
   - a class with fewer than 8 kept profile runs;
-  - a class evicted past `MAX_PROFILES` (2048 at that commit, 16,384 since);
+  - a class evicted past `MAX_PROFILES` (2048 at that commit, 16,384 later; the profiles are now bounded by 256 MiB of
+    bytes, `PROFILE_BYTES`, and the classes whose last run ended earliest go first);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
   - every class while the mode is `off` or `shadow`.
@@ -406,6 +408,32 @@ A class books its curve only while all four hold. While any fails, the class is 
   example only its long runs.
 - **`shadow` gains three columns:** `CPU peak over %`, `CPU series usable %`, and `CPU curve`, which is `yes` when
   all four hold at the class's last line. No new log field is needed.
+
+### The kind's curve, when a class has none (`--placement-kind-curves`)
+A class books its own curve only once it has 24 runs and passes the four checks, and many classes never get there:
+build targets gather runs slowly. Flat sizing already falls back from a class to its kind, the class its `size-fallback`
+label names (`sizing.md`, section 7.8). The curves now do too.
+- **Taught.** While `--placement-kind-curves` (key `server.placement_kind_curves`) is `shadow` or `on`, and profiles are
+  kept (`--placement-curves shadow` or `on`), each run is checked and taught to its kind's two profiles as well as its
+  class's. A run that is no success also counts in the kind's check 4, and a kill counts in the kind's memory check 3.
+  The kind's checks judge the kind itself, with every target of the kind mixed in, so a kind with no common shape fails
+  check 2 and stays flat. Only the class's check is counted on `/metrics` (`js_curve_checks_total`) and logged.
+  A kind's profile is a class profile keyed as a class of the kind's name. It is bounded, evicted, kept in the store
+  and counted in `js_curve_classes` like any other class.
+- **Read.** A job whose class passes its four checks books its class's curve in every kind mode. If its class has no
+  passing curve and its kind's curve passes, the job has a kind curve (`crates/js-sched-placer/src/sizes_kind.rs`):
+  - Under `shadow` (the default) it books flat, as before. Its placement's prediction records the kind curve
+    (`CpuPrediction.kind_curve`, tag 12 of the prediction's bytes; `kind_curve_millis` on the wire). A placement with a
+    kind curve logs one line, "placement curves: a job whose class has no passing curve has its kind's curve".
+  - Under `on` the kind curve is the job's curve. It books, is judged on the curve hosts, and charges the host's table
+    while the job runs, as a class's curve does. The prediction's basis is that curve, and `kind_curve` says it came from
+    the kind.
+  - Under `off`, no kind is taught and no kind curve is read.
+- **Measured before `on`.** `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
+  a kind curve booked or would have booked, and how often those runs overran it (a peak more than 25% above the curve's
+  peak, the margin of check 3). It sets these against class curves. The switch to `on` waits until kind curves overrun
+  no more often than class curves.
+- Memory curves stay the class's own. The memory shadow reads no kind curve.
 
 ### Farm-wide, before `on`
 1. **A day of check lines.** At least 24 h of normal builds, from every server task, sorted by time
@@ -654,7 +682,7 @@ against them, not built in this one.
   replaces the flat CPU checks.
 - **`MAX_PROFILES`.** It is 2048, against 5,335 classes seen in 4 h. Only 330 of them had 16 lines, and eviction
   takes the earliest last run, so the classes that can pass check 1 are the ones kept (INFERRED). Question 10.
-  The canary measured otherwise, and the cap is now 16,384 (question 10).
+  The canary measured otherwise, and the cap became 16,384, then a bound of 256 MiB of bytes (question 10).
 
 ## 8. Open questions for the owner
 1. **A margin per job on the flat number?**
@@ -706,6 +734,17 @@ against them, not built in this one.
     run, and compile classes of 64 runs were evicted while serving. The server
     held 110 MiB in all with 2048 classes. A class's two profiles hold at most 64 kept runs each, about 330 bytes
     a run, so 16,384 classes are 690 MB at the most (INFERRED; most classes keep one to three runs).
+    **Since bounded by bytes, not by a count.** A count bounds no memory: a class holds about 1 KB with one run and
+    about 42 KB with 64 runs of 128 s or more (COMPUTED from the structs, `class_bytes` in
+    `crates/js-sched-placer/src/sizes_profile_bound.rs`; before the windows stopped doubling their buffer on the run past
+    their size, about 53 KB), so 16,384 classes were anything from about 20 MiB to about 830 MiB. The profiles now hold
+    at most `PROFILE_BYTES`, 256 MiB, each class's bytes counted as it learns; past it the classes whose last run ended
+    earliest go, found through an index by last run (`O(log n)`, not a scan of every class). The 27,579 classes of the
+    farm's last three days need about 140 MiB, and all 70,219 of its seven-day job store about 273 MiB, a third of them
+    classes no job names any more (COMPUTED, with the allocator's rounding); 256 MiB still holds about 6,000 classes at
+    the most a class holds, four times the 1,467 classes that ran 24 times or more in a day (MEASURED from the job
+    store). The flat summaries are bounded the same way (`js_sizing::MAX_BYTES`, a quarter of it per client, about
+    60,000 keys), trimmed by last run rather than by the day last seen and the key's order.
 
 ## 9. Considered and not chosen
 - **Keep today's peak booking and use the curve only to hold jobs back** (this document's first version, and

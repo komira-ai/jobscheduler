@@ -499,13 +499,18 @@ fn the_row_of_a_summary_an_eviction_dropped_is_deleted() {
     let teaching = start(&placer, &tables).unwrap();
     placer.teach(teaching);
     pass(&placer, &tables);
-    placer.engine().sizes().summaries = Summaries::with_limits(4, 4, 2);
     let end = || exited(0, 2 * GIB, Duration::from_secs(30));
     let day = 86_400_000;
-    // One class a day, each a day after the last: the fifth evicts the first.
+    // One class a day, each a day after the last: the fifth evicts the first. The summaries hold
+    // the bytes of four keys (each of this client's keys takes the same), two of them pinned.
     for (at, class) in ["a", "b", "c", "d", "e"].into_iter().enumerate() {
         tables.set_ms(u64::try_from(at + 10).unwrap() * day);
         let job = runs(&tables, class, 1, class, booked(2000, 4 * GIB), end).remove(0);
+        if at == 0 {
+            let unit = Summaries::entry_bytes(&JobSizes::key_of(&job));
+            placer.engine().sizes().summaries =
+                Summaries::with_limits(4 * unit, 4 * unit, 2 * unit);
+        }
         placer.engine().sizes().observe(&job, booked(2000, 4 * GIB));
         pass(&placer, &tables);
     }

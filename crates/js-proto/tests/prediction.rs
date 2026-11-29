@@ -42,6 +42,7 @@ fn record() -> UsageRecord {
                 curve_millis: vec![100; 65],
                 failed_checks: vec!["usable".to_owned()],
                 judged_by_curve: true,
+                kind_curve_millis: vec![40; 65],
             }),
             memory: Some(MemoryPrediction {
                 flat_mib: 512,

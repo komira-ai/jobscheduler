@@ -11,7 +11,8 @@ fn slots(f: impl Fn(u64) -> u64) -> Slots {
     Slots::new(values).unwrap()
 }
 
-/// A prediction with every field set: a curve job on a host with both tables.
+/// A prediction with every field set: a job its kind's curve booked, on a host with both
+/// tables.
 fn full() -> Prediction {
     Prediction {
         at_ms: 1_764_000_000_123,
@@ -20,6 +21,7 @@ fn full() -> Prediction {
             flat_millis: 4_250,
             basis: CpuBasis::Curve(slots(|slot| 250 + slot * 300)),
             booked_by_curve: true,
+            kind_curve: Some(slots(|slot| 250 + slot * 300)),
         },
         memory: MemoryPrediction {
             flat_mib: 16_384,
@@ -47,6 +49,7 @@ fn flat(cpu: CpuBasis, memory: MemoryBasis) -> Prediction {
             flat_millis: 22_000,
             basis: cpu,
             booked_by_curve: false,
+            kind_curve: None,
         },
         memory: MemoryPrediction {
             flat_mib: 4_096,
@@ -59,7 +62,8 @@ fn flat(cpu: CpuBasis, memory: MemoryBasis) -> Prediction {
 
 /// Asserts that every kind of prediction reads back as it was written: each CPU basis
 /// (curve, named, no profile, gated with each set of failed checks), each memory basis, both
-/// modes, the flag set and not, and a host with and without each table.
+/// modes, the flag set and not, a kind curve that booked, one that would have and none, and a
+/// host with and without each table.
 #[test]
 fn a_prediction_reads_back_as_written() {
     let mut all = vec![full()];
@@ -82,6 +86,12 @@ fn a_prediction_reads_back_as_written() {
     memory_only.host_cpu = None;
     memory_only.cpu.booked_by_curve = false;
     all.push(memory_only);
+    let mut class_curve = full();
+    class_curve.cpu.kind_curve = None;
+    all.push(class_curve);
+    let mut kind_in_shadow = flat(CpuBasis::NoProfile, MemoryBasis::NoProfile);
+    kind_in_shadow.cpu.kind_curve = Some(slots(|slot| 900 - slot));
+    all.push(kind_in_shadow);
     for prediction in all {
         let bytes = prediction.encode();
         assert_eq!(
@@ -150,13 +160,57 @@ fn a_curve_that_moves_little_takes_a_byte_a_slot() {
 #[test]
 fn a_field_of_a_later_release_is_skipped() {
     let prediction = full();
-    for tag in [12u8, 99, 255] {
+    for tag in [13u8, 99, 255] {
         let mut bytes = prediction.encode();
         bytes.extend([tag, 3, 9, 9, 9]);
         assert_eq!(
             Prediction::decode(&bytes),
             Some(prediction.clone()),
             "{tag}"
+        );
+    }
+}
+
+/// Asserts the bytes of a kind curve: a field of its own, tag 12, after the CPU flags and
+/// before the memory fields, its slots written as a basis curve's are. Asserts too that a
+/// prediction with no kind curve has no such field, so that it is byte for byte what a
+/// release before the field wrote (`a_flat_prediction_has_a_fixed_layout`).
+#[test]
+fn a_kind_curve_is_a_field_of_its_own_after_the_cpu_flags() {
+    let mut prediction = flat(CpuBasis::NoProfile, MemoryBasis::NoProfile);
+    let before = prediction.encode();
+    prediction.cpu.kind_curve = Some(slots(|slot| 40 + slot % 2));
+    let bytes = prediction.encode();
+    let flags = before.windows(3).position(|w| w == [6, 1, 0]).unwrap() + 3;
+    let mut expected = before[..flags].to_vec();
+    expected.extend([12, PREDICTION_SLOTS as u8, 80]);
+    expected.extend((1..PREDICTION_SLOTS).map(|slot| if slot % 2 == 1 { 2 } else { 1 }));
+    expected.extend(&before[flags..]);
+    assert_eq!(bytes, expected);
+    assert!(!before.windows(2).any(|w| w == [12, PREDICTION_SLOTS as u8]));
+}
+
+/// Asserts that a kind curve this release cannot read (too few slots, bytes after its last
+/// slot, or none) reads as no kind curve, and that the rest of the prediction reads as
+/// written: the field is a report's, and losing it loses no booking. Catches a decode that
+/// drops the whole prediction for it, and one that reads a curve with bytes left over.
+#[test]
+fn a_kind_curve_it_cannot_read_is_none_and_the_rest_reads() {
+    let mut expected = full();
+    expected.cpu.kind_curve = None;
+    let good = expected.encode();
+    let mut long = vec![0u8; PREDICTION_SLOTS];
+    long.push(0);
+    for value in [vec![0u8; PREDICTION_SLOTS - 1], long, Vec::new()] {
+        let mut bytes = good.clone();
+        bytes.push(12);
+        bytes.push(u8::try_from(value.len()).unwrap());
+        bytes.extend(&value);
+        assert_eq!(
+            Prediction::decode(&bytes),
+            Some(expected.clone()),
+            "{}",
+            value.len()
         );
     }
 }

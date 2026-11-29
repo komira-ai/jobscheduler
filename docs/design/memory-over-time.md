@@ -258,7 +258,8 @@ The figures the charge needs, each kept run's slot maxima and its peak after 128
 (komira-ai/jobscheduler#1254).
 
 **The bound on new state.**
-- Per class: two 16-run windows, for at most 2048 classes (`MAX_PROFILES`).
+- Per class: two 16-run windows, for the classes the profiles' 256 MiB holds (`PROFILE_BYTES`; 2048 classes,
+  `MAX_PROFILES`, when this was written).
 - Per curve host and pass: one memory charge, beside the 65-slot CPU table it is computed with.
 - Per job: at most 3 host-memory attempts.
 

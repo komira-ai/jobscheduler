@@ -1,8 +1,12 @@
 //! What each placement of a walk predicts, kept for its commit (`js_types::Prediction`): under
 //! `--placement-curves shadow` and `on`, when the walk places a job on a host, the job's own CPU
-//! and memory (its class's curve, or its flat number and why) and the host's CPU and memory
-//! tables as the walk held them before the job was added. Nothing is predicted under `off`.
-//! The prediction places, books and refuses nothing: it rides in the placement's commit.
+//! and memory (its class's curve, or its flat number and why), its kind's curve when its class
+//! has no passing curve and its kind's passes (`--placement-kind-curves`), and the host's CPU and
+//! memory tables as the walk held them before the job was added. Nothing is predicted under
+//! `off`. The prediction places, books and refuses nothing: it rides in the placement's commit.
+//! A placement with a kind curve also logs one line, under the target
+//! `js_sched_placer::sizes::profile`, with the kind mode and whether its host booked it by curve
+//! (under `--placement-kind-curves on`, by the kind's).
 
 use js_jobs::{Booked, JobId, Placement};
 use js_types::sched::FarmTime;
@@ -10,6 +14,7 @@ use js_types::{
     CurveMode, HostId, HostProjection, MemoryBasis, MemoryPrediction, Prediction as Predicted,
     Slots,
 };
+use tracing::info;
 
 use super::{Engine, Walker};
 use crate::sizes::Curves;
@@ -38,10 +43,24 @@ impl Engine {
             Curves::On => CurveMode::On,
         };
         let booked_by_curve = self.books_by_curve(host) & walker.curve.is_some();
+        let kind = walker.kind_curve.as_ref();
+        if let Some(kind) = kind {
+            info!(
+                target: "js_sched_placer::sizes::profile",
+                job = %walker.job,
+                class = %walker.class.as_deref().unwrap_or_default(),
+                kind = %kind.name,
+                %host,
+                kind_mode = %self.sizes.kind_curves().as_str(),
+                booked_by_curve,
+                "placement curves: a job whose class has no passing curve has its kind's curve"
+            );
+        }
         let cpu = js_types::CpuPrediction {
             flat_millis: walker.request.resources.cpu_millis,
             basis: walker.cpu_basis.clone(),
             booked_by_curve,
+            kind_curve: kind.map(|kind| kind.slots.clone()),
         };
         let flat_bytes = walker.charge.memory_bytes;
         let basis = match self.memory_key_of(&walker.job) {

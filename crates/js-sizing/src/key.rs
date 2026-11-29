@@ -129,6 +129,12 @@ impl Key {
         }
     }
 
+    /// The bytes the key holds outside itself: its instance's and its platform class's names.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.instance.0.len() + self.platform.0.len()
+    }
+
     pub(crate) fn has_cfg(&self) -> bool {
         self.cfg.is_some()
     }

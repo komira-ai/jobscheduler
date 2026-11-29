@@ -18,7 +18,7 @@ const SLOT_MS: u64 = 2000;
 const WINDOW_MS: u64 = SLOT_MS * HOST_SLOTS as u64;
 
 /// The slot of second `second` of a run.
-fn slot_of(second: usize) -> usize {
+pub fn slot_of(second: usize) -> usize {
     (second / 2).min(PREDICTION_SLOTS - 1)
 }
 

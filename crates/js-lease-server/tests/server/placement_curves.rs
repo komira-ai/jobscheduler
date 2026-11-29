@@ -9,7 +9,7 @@ use std::ffi::OsString;
 
 use js_lease_server::{Cli, Config};
 use js_sched_placer::curves::{CurveHosts, CurveSettings};
-use js_sched_placer::sizes::Curves;
+use js_sched_placer::sizes::{Curves, KindCurves};
 use js_types::HostId;
 
 use crate::agents_support::agent_args;
@@ -372,4 +372,103 @@ fn the_curve_flags_refuse_a_start_with_no_pool() {
     bare.extend(["--curve-hosts", "h-1"].map(OsString::from));
     let said = parsed(bare).err().unwrap();
     assert_eq!(said, "--curve-hosts: requires --agent-pool-config");
+}
+
+/// The refusal of `given` as a kind-curve mode, after what names the flag or key.
+fn refused_kind(given: &str) -> String {
+    format!("placement_kind_curves must be off, shadow or on; got {given:?}")
+}
+
+/// Asserts the flag's parse: absent it is `shadow`, and `off`, `shadow` and `on` are read as
+/// given. Catches a default other than `shadow` and a flag that is not read.
+#[test]
+fn the_kind_flag_is_read_and_defaults_to_shadow() {
+    let none = flag_settings("kind_flag_none", &[]).unwrap();
+    assert_eq!(none.kinds, KindCurves::Shadow);
+    for (given, mode) in [
+        ("off", KindCurves::Off),
+        ("shadow", KindCurves::Shadow),
+        ("on", KindCurves::On),
+    ] {
+        let read = flag_settings("kind_flag_given", &["--placement-kind-curves", given]).unwrap();
+        assert_eq!(read.kinds, mode, "{given}");
+    }
+}
+
+/// Asserts that a capitalised value, a padded one and an empty one are refused by the flag with
+/// the whole message naming `off`, `shadow` and `on` and quoting the value given, and that the
+/// flag without `--agent-pool-config` is refused naming that one.
+#[test]
+fn the_kind_flag_refuses_any_other_value_and_a_start_with_no_pool() {
+    let scratch = Scratch::new("kind_flag_refused");
+    for bad in ["On", " on", "Shadow", ""] {
+        let said = parsed(args(&scratch, &["--placement-kind-curves", bad]))
+            .err()
+            .unwrap();
+        assert!(
+            said.contains("'--placement-kind-curves <PLACEMENT_KIND_CURVES>'"),
+            "{bad}: {said}"
+        );
+        assert!(said.contains(&refused_kind(bad)), "{bad}: {said}");
+    }
+    let mut bare = crate::support::without_agent_pool(&scratch);
+    bare.extend(["--placement-kind-curves", "on"].map(OsString::from));
+    let said = parsed(bare).err().unwrap();
+    assert_eq!(
+        said,
+        "--placement-kind-curves: requires --agent-pool-config"
+    );
+}
+
+/// Asserts the file's key: absent it is `shadow`; `"off"`, `"shadow"` and `"on"` are read as
+/// given, in every curve mode, and the hosts beside it are kept. Catches a key that is not read.
+#[test]
+fn the_kind_key_is_read_from_the_file_and_defaults_to_shadow() {
+    let absent = curve_settings("kind_key_absent", "").unwrap();
+    assert_eq!(absent.kinds, KindCurves::Shadow);
+    for (given, mode) in [
+        ("off", KindCurves::Off),
+        ("shadow", KindCurves::Shadow),
+        ("on", KindCurves::On),
+    ] {
+        for curves in ["off", "shadow", "on"] {
+            let extra = format!(
+                "placement_curves = \"{curves}\"\nplacement_kind_curves = \"{given}\"\ncurve_hosts = [\"h-1\"]"
+            );
+            let read = curve_settings("kind_key_given", &extra).unwrap();
+            assert_eq!(read.kinds, mode, "{curves} {given}");
+            assert_eq!(read.hosts, hosts(&["h-1"]), "{curves} {given}");
+        }
+    }
+}
+
+/// Asserts that the flag gives what the key gives for the same value. Catches a flag and a key
+/// that read a value differently.
+#[test]
+fn the_kind_flag_gives_what_the_key_gives() {
+    for given in ["off", "shadow", "on"] {
+        let key = format!("placement_kind_curves = \"{given}\"");
+        let from_key = curve_settings("kind_keys_same", &key).unwrap();
+        let from_flag =
+            flag_settings("kind_flags_same", &["--placement-kind-curves", given]).unwrap();
+        assert_eq!(from_flag, from_key, "{given}");
+    }
+}
+
+/// Asserts the key's refusals, each by the whole message: `On`, `Shadow` and an empty value name
+/// the three accepted values, and a value that is not a string is told so.
+#[test]
+fn the_kind_key_refuses_any_other_value() {
+    for (value, given) in [("\"On\"", "On"), ("\"Shadow\"", "Shadow"), ("\"\"", "")] {
+        let extra = format!("placement_kind_curves = {value}");
+        let expected = format!("server.placement_kind_curves: {}", refused_kind(given));
+        let said = curve_settings("kind_key_value", &extra);
+        assert_eq!(said.unwrap_err(), expected, "{value}");
+    }
+    for value in ["true", "1"] {
+        let extra = format!("placement_kind_curves = {value}");
+        let expected = "server.placement_kind_curves: must be a string";
+        let said = curve_settings("kind_key_type", &extra);
+        assert_eq!(said.unwrap_err(), expected, "{value}");
+    }
 }

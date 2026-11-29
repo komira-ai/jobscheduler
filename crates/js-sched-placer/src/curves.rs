@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use js_types::HostId;
 
+use crate::sizes::KindCurves;
+
 /// The hosts whose jobs are booked by curve under [`crate::sizes::Curves::On`]: those named,
 /// or every host when none is named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,11 +30,15 @@ impl CurveHosts {
 }
 
 /// The settings of the live curve mode, read once at the server's start; by default, every
-/// host books by curve.
+/// host books by curve, and a class with no passing curve has its kind's recorded beside its
+/// flat booking ([`KindCurves::Shadow`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveSettings {
     /// The hosts that book by curve.
     pub hosts: CurveHosts,
+    /// Whether a class with no passing curve falls back to its kind's
+    /// (`--placement-kind-curves`).
+    pub kinds: KindCurves,
 }
 
 /// What `/metrics` reads of the curve mode: how many classes pass their checks and how many do
@@ -42,7 +48,7 @@ pub struct CurveSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveView {
     /// Classes passing all four checks, which book their curve under
-    /// [`crate::sizes::Curves::On`].
+    /// [`crate::sizes::Curves::On`]; a kind's profile counts as the class it is keyed as.
     pub curve_classes: u64,
     /// Classes with a profile that fail a check, which book their flat number under
     /// [`crate::sizes::Curves::On`].

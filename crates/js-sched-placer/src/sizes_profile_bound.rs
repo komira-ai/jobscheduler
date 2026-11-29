@@ -1,0 +1,135 @@
+//! The profiles of every class, bounded by the bytes they hold ([`PROFILE_BYTES`]): each class's
+//! bytes are counted as it learns ([`class_bytes`]), and once a class puts the store over its
+//! bound the classes whose last run ended earliest go until it is under it again. An index of
+//! the classes by the end of their last run finds the earliest in `O(log n)`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use js_sizing::Key;
+
+use super::ClassProfile;
+
+/// The most bytes the profiles of all classes hold ([`class_bytes`]). A class that learned one
+/// run holds about 1 KB, one that keeps 64 runs of 128 s or more about 42 KB, the most a class
+/// holds. The 27,579 classes the farm ran in three days needed about 140 MiB, and all 70,219 its
+/// job store kept over seven days about 273 MiB, a third of them classes that no job names
+/// any more; 256 MiB holds the three days with room, and still about 6,000 classes at the most a
+/// class holds, four times the 1,467 classes that ran 24 times or more in a day.
+pub const PROFILE_BYTES: usize = 256 << 20;
+
+/// The bytes the class `key` holds with its profiles `class`, which the bound counts: the class
+/// itself, its key twice (in the map and in the index) with the names it holds, the end of its
+/// last run in the index, and the buffers of its two profiles and its two windows. The
+/// allocator's rounding and the trees' spare slots are not counted.
+pub(super) fn class_bytes(key: &Key, class: &ClassProfile) -> usize {
+    2 * (size_of::<Key>() + key.heap_bytes())
+        + size_of::<ClassProfile>()
+        + size_of::<u64>()
+        + class.cpu.heap_bytes()
+        + class.memory.heap_bytes()
+        + class.series.heap_bytes()
+        + class.held_out.heap_bytes()
+}
+
+/// The classes' profiles, the index of their last runs, and the bytes they hold.
+#[derive(Debug)]
+pub(super) struct Classes {
+    map: BTreeMap<Key, ClassProfile>,
+    /// Each class by the end of its last run, so the earliest comes first (of two that ended at
+    /// once, the smaller key).
+    by_end: BTreeSet<(u64, Key)>,
+    /// The sum of [`class_bytes`] over the classes held.
+    bytes: usize,
+    /// The most bytes held once a class is put.
+    bound: usize,
+}
+
+/// A copy counts its own bytes: a cloned buffer holds only what it keeps, often less than the
+/// original's, and [`Classes::take`] subtracts what the copy's class counts now.
+impl Clone for Classes {
+    fn clone(&self) -> Self {
+        let map = self.map.clone();
+        let bytes = map.iter().map(|(key, class)| class_bytes(key, class)).sum();
+        Self {
+            map,
+            by_end: self.by_end.clone(),
+            bytes,
+            bound: self.bound,
+        }
+    }
+}
+
+impl Default for Classes {
+    fn default() -> Self {
+        Self::with_bound(PROFILE_BYTES)
+    }
+}
+
+impl Classes {
+    /// No class, bounded at `bound` bytes.
+    pub(super) fn with_bound(bound: usize) -> Self {
+        Self {
+            map: BTreeMap::new(),
+            by_end: BTreeSet::new(),
+            bytes: 0,
+            bound,
+        }
+    }
+
+    /// The profiles of the class `key`, if it has them.
+    pub(super) fn get(&self, key: &Key) -> Option<&ClassProfile> {
+        self.map.get(key)
+    }
+
+    /// How many classes have profiles.
+    pub(super) fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Every class that has profiles, in key order.
+    pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.map.keys()
+    }
+
+    /// Every class's profiles, in key order.
+    pub(super) fn values(&self) -> impl Iterator<Item = &ClassProfile> + Clone {
+        self.map.values()
+    }
+
+    /// The bytes the classes held count ([`class_bytes`]).
+    #[cfg(test)]
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Takes the class `key` out, with its bytes; `None` when it has no profiles. A caller that
+    /// changes a class takes it, changes it and [`Classes::put`]s it back, so its bytes are
+    /// counted again as they now stand.
+    pub(super) fn take(&mut self, key: &Key) -> Option<ClassProfile> {
+        let class = self.map.remove(key)?;
+        self.by_end.remove(&(class.last_ended_ms, key.clone()));
+        self.bytes -= class_bytes(key, &class);
+        Some(class)
+    }
+
+    /// Holds `class` as the profiles of `key`, which has none (it was taken or is new), then
+    /// removes the classes whose last run ended earliest while the classes hold more than the
+    /// bound: `class` too, when its own last run ended before every other's.
+    pub(super) fn put(&mut self, key: Key, class: ClassProfile) {
+        self.bytes += class_bytes(&key, &class);
+        self.by_end.insert((class.last_ended_ms, key.clone()));
+        self.map.insert(key, class);
+        while let Some((_, oldest)) = self
+            .by_end
+            .first()
+            .filter(|_| self.bytes > self.bound)
+            .cloned()
+        {
+            self.take(&oldest);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "sizes_profile_bound_tests.rs"]
+mod tests;
