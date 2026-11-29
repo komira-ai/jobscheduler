@@ -5,18 +5,18 @@
 //! ([`crate::JobRecord::rerun_taken`]).
 //!
 //! Each tag is written only for a job that has one (a time earlier than its submit, a lead above
-//! 0, a place taken), so the row of every other job is the bytes a build before the tags wrote, and a row
-//! without them reads as queued from its submit with no lead and its place not taken. A build before the tags keeps
-//! them as fields it does not know and writes them back unchanged; it orders the job by its
-//! submit, as it ordered every job.
+//! 0, a place taken), so the row of every other job is the bytes a build before the tags wrote,
+//! and a row without them reads as queued from its submit with no lead and its place not taken.
+//! A build before the tags keeps them as fields it does not know and writes them back unchanged;
+//! it orders the job by its submit, as it ordered every job.
 //!
 //! **Additive (B8).** A value this build does not read (a time that is not twelve bytes or whose
 //! nanoseconds are a second or more, a lead that is not four bytes, a taken mark that is not
-//! empty) is neither an error nor
-//! dropped: the job reads without it, and the field stays among the fields the record carries, so
-//! the next write of the row keeps it for the build that wrote it. Both only move a job forward
-//! in the queue, so reading none hides nothing and refuses nothing: a taken mark read as none
-//! lets the job hand its place over once more, as a build before the tag does.
+//! empty) is neither an error nor dropped: the job reads without it, and the field stays among
+//! the fields the record carries, so the next write of the row keeps it for the build that wrote
+//! it. A time or a lead read as none only leaves the job at its submit, so it hides nothing and
+//! refuses nothing; a taken mark read as none lets the job hand its place over once more, as a
+//! build before the tag does.
 
 use js_state::StoreTime;
 

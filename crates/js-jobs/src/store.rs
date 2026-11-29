@@ -527,8 +527,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                     step: Some(step),
                 });
             }
-            // A commit that read the earlier job lost to its row's move rather than to a minted
-            // id taken: answered stale, so the job is recorded again without the place.
+            // A commit of a job that named an earlier job lost, to the earlier row's move or to a
+            // minted id taken (the two are not told apart): answered stale, so the job is recorded
+            // again without the place.
             if earlier.is_some() {
                 return Err(JobStoreError::Stale { id: record.id });
             }
