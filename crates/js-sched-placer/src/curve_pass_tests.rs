@@ -595,7 +595,7 @@ fn a_pass_commits_the_prediction_with_the_allocation() {
         running(&tables, ("old", "steady"), (3_000, true));
         tables.set_ms(NOW_MS);
         queued_of(&tables, "next", "steady");
-        let done = pass(&placer, &tables, offering(96_800), &Counting::default());
+        let done = pass(&placer, &tables, offering(96_800), &Silent);
         assert_eq!(done, vec![JobId::parse("next").unwrap()]);
         let row = tables
             .jobs
