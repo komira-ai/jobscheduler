@@ -34,13 +34,16 @@
 //!   (`FAILED_PRECONDITION`) fails it `provider-failed`, the host's, so the server places the
 //!   job again elsewhere; a directory that is not an absolute path in normal form beneath a
 //!   mount root of the agent's (a root it may write, for a read-write mount) fails it
-//!   (`input-not-allowed`). A provider whose sweep at start is not answered yet is not asked.
+//!   (`input-not-allowed`). Each of the two provider codes is followed by the provider's
+//!   reason as `reason` gives it. A provider whose sweep at start is not answered yet is not
+//!   asked.
 //! - **From the admission to `--mount-provider-wait`** a start may wait; past it the start
 //!   fails `input-unavailable` naming the first source without a directory and the
 //!   provider's last reason, once.
 //! - **A stop** while providing ends the start at once, whatever a call in flight does: its
 //!   sources are released at its cleanup like any run's (`provided`).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use js_agent_wire::{Layer, MountMode, MountSource, refusal};
@@ -49,7 +52,7 @@ use super::job::{Phase, Waiting};
 use super::pace::{Pace, Step};
 use super::provided::{Attached, Backed, seed};
 use super::provider_record::{self, Source};
-use super::{Failure, Lifecycle};
+use super::{Failure, Lifecycle, reason};
 use crate::lifecycle::runtime::JobFs;
 use crate::lifecycle::{Event, MountRoots, ProviderAnswer, ProviderCall, code};
 
@@ -139,10 +142,12 @@ impl Wanted {
         }
     }
 
-    /// The failure of a start whose source the provider refused.
+    /// The failure of a start whose source the provider refused: `provider-refused` and the
+    /// provider's reason on the wire, the reason as a client may see it (`reason`), and the
+    /// reason as the provider gave it in the finding.
     fn refused(&self, why: &str) -> Failure {
         (
-            refusal::PROVIDER_REFUSED,
+            Cow::Owned(reason::detail(refusal::PROVIDER_REFUSED, why)),
             code::START_FAILED,
             format!(
                 "the provider {} refused source {}: {why}",
@@ -153,10 +158,11 @@ impl Wanted {
     }
 
     /// The failure of a start whose source the provider cannot serve in its present state:
-    /// the host's, not the job's.
+    /// the host's, not the job's. `provider-failed` and the provider's reason on the wire, as
+    /// for [`Wanted::refused`].
     fn failed(&self, why: &str) -> Failure {
         (
-            refusal::PROVIDER_FAILED,
+            Cow::Owned(reason::detail(refusal::PROVIDER_FAILED, why)),
             code::START_FAILED,
             format!(
                 "the provider {} cannot serve source {} now: {why}",
@@ -188,7 +194,7 @@ impl Wanted {
     fn accept(&mut self, path: String, roots: &MountRoots) -> Result<(), Failure> {
         let not_allowed = |why: String| -> Failure {
             (
-                refusal::INPUT_NOT_ALLOWED,
+                Cow::Borrowed(refusal::INPUT_NOT_ALLOWED),
                 code::START_FAILED,
                 format!(
                     "the provider {} gave source {} the directory {path:?}, which {why}",
@@ -359,7 +365,7 @@ impl Providing {
         match self.sources.iter().find(|source| source.path.is_none()) {
             None => Ok(true),
             Some(late) if now_ms >= self.deadline_ms => Err((
-                refusal::INPUT_UNAVAILABLE,
+                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
                 code::START_FAILED,
                 format!(
                     "the provider {} did not mount source {} within {} s: {}",
@@ -491,7 +497,7 @@ impl Lifecycle {
         providing.poll(run_id, &mut self.providers, at, events)?;
         provider_record::write(&self.config.state, (run_id, attempt), &sources).map_err(|why| {
             (
-                refusal::INPUT_UNAVAILABLE,
+                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
                 code::PROVIDER_RECORD_FAILED,
                 format!("the record of the run's provider sources cannot be written: {why}"),
                 false,

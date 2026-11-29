@@ -229,6 +229,16 @@ pub const CWD_IN_TREE: &str = "cwd-in-tree";
 /// `--host-port`. Nothing was created. A mistake of the host's
 /// configuration, not of the job or the host's state; an image layer outside every
 /// `--image-allow` entry is [`IMAGE_NOT_ALLOWED`] instead.
+///
+/// The macOS native runtime also gives it at admission for a provider's tree mounted other
+/// than read-only, and, once the provider answered, for a mount that breaks the rules of its
+/// trees root (`--native-trees-root`): a directory that is the root, that resolves out of it,
+/// that is not a tree the provider answered for the start's own run, or that is mounted
+/// read-write or without `no_exec`, and a mount that holds the root. In that second case the
+/// provider has prepared the tree (the agent releases it once the start's directories are
+/// gone; nothing else was created), and the cause need not be the
+/// host's configuration: a provider that answers its trees at a path the agent does not take
+/// as one of the run's has every start that mounts one refused on every Mac.
 pub const INPUT_NOT_ALLOWED: &str = "input-not-allowed";
 /// As the detail of a `failed_to_start` result: a host path of a layer or a mount, or a
 /// mount's `sub_path`, that is missing, is not a directory, cannot be read, or whose lookup
@@ -241,12 +251,23 @@ pub const INPUT_UNAVAILABLE: &str = "input-unavailable";
 /// or `Mount`: a ref it cannot read), so the tree will never be made from it. The client's
 /// to fix: another host's provider reads the same ref. No other answer of a provider gives
 /// it (an agent before [`PROVIDER_FAILED`] also gave it for `FAILED_PRECONDITION`).
+///
+/// The detail is the code, then `: ` and the reason the provider gave, so a client that
+/// knows the provider can act on what it said; a reader of the code takes the part before the
+/// first `:`. The agent puts the reason on one line (each run of white space, control and
+/// format characters is one space), replaces each path on the host in it with `<path>`, and
+/// cuts it to at most 256 bytes, at a space, ending in `…` (U+2026). A provider that gave no
+/// reason gives the code alone, as every agent did before the reason was carried.
+/// [`PROVIDER_FAILED`] carries its reason the same way.
 pub const PROVIDER_REFUSED: &str = "provider-refused";
 /// As the detail of a `failed_to_start` result: the node-local provider of a layer or a
 /// mount cannot serve the source in its present state (it answered `FAILED_PRECONDITION` to
 /// `Prepare` or `Mount`: a source it does not hold as prepared, after a restart of it for
 /// one, a source prepared with another ref, a tree it will not make here). The host's state,
-/// not the job's: another host's provider may serve the same request.
+/// not the job's: another host's provider may serve the same request. The detail is the code,
+/// then `: ` and the provider's reason
+/// (`provider-failed: tree list not supported: missing_sidecar`), changed as for
+/// [`PROVIDER_REFUSED`]; the code alone when the provider gave no reason.
 pub const PROVIDER_FAILED: &str = "provider-failed";
 /// As the detail of a `failed_to_start` result: a start with `layers` on an agent whose
 /// runtime has no root to replace (the macOS native runtime). Nothing was created.
