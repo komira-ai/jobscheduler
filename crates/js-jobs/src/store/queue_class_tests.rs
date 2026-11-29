@@ -85,16 +85,17 @@ fn a_job_is_recorded_of_its_class_and_a_resubmit_keeps_it() {
 }
 
 // Catches a queue that orders by submit alone (release work behind every older check) and one
-// that orders by class alone (an old check behind every later release): a release submitted 300 s
-// after a check goes ahead of it, one submitted 700 s after goes behind it but ahead of a check
-// submitted 300 s before it, and two checks keep their submit order.
+// that orders by class alone (an old check behind every later release): a release submitted
+// 1000 s after a check goes ahead of it, one submitted 2100 s after (more than the 30-minute
+// step) goes behind it but ahead of a check submitted 1000 s before it, and two checks keep
+// their submit order.
 #[test]
 fn the_queue_orders_by_class_and_age() {
     let (jobs, clock) = opened();
     submit(&jobs, &clock, "check-old", JobClass::PrCheck, 1_000);
-    submit(&jobs, &clock, "release-near", JobClass::Release, 300);
+    submit(&jobs, &clock, "release-near", JobClass::Release, 1_000);
     submit(&jobs, &clock, "check-new", JobClass::PrCheck, 100);
-    submit(&jobs, &clock, "release-far", JobClass::Release, 300);
+    submit(&jobs, &clock, "release-far", JobClass::Release, 1_000);
     assert_eq!(
         queue(&jobs),
         ["release-near", "check-old", "release-far", "check-new"]
@@ -128,4 +129,43 @@ fn a_lost_job_requeued_keeps_its_place_ahead_of_younger_jobs_of_its_class() {
         (JobState::Queued, JobClass::PrCheck)
     );
     assert_eq!(queue(&jobs), ["lost", "younger"]);
+}
+
+// Catches a job the farm lost that is not requeued because its submitter set no retry policy
+// (the client would then submit the work again as a new job, behind everything queued since),
+// one requeued under another id or behind younger work, and a requeue with no bound: a job with
+// no policy, placed and lost, is requeued at once as the same job ahead of a younger job of its
+// class, three times, and the fourth loss is refused (the job ends as lost).
+#[test]
+fn a_lost_job_without_a_policy_is_requeued_in_place_three_times() {
+    let (jobs, clock) = opened();
+    let spec = JobSpec {
+        retry: None,
+        ports: Vec::new(),
+        ..full_spec()
+    };
+    clock.advance(Duration::from_secs(1_000));
+    jobs.insert_queued_classed(new_job("lost", spec), JobClass::PrCheck, None)
+        .expect("recorded");
+    submit(&jobs, &clock, "younger", JobClass::PrCheck, 100);
+    for requeue in 1..=crate::FARM_REQUEUES {
+        jobs.place(&id("lost"), host(&format!("host-{requeue}")), share())
+            .expect("placed");
+        let lost = attempt_end(AttemptOutcome::HostLost, None, None, None);
+        let now = jobs.now().expect("the clock reads");
+        let requeued = jobs.retry_txn(&id("lost"), lost, now).expect("requeued");
+        assert_eq!(requeued.state, JobState::Queued, "requeue {requeue}");
+        assert_eq!(queue(&jobs), ["lost", "younger"], "requeue {requeue}");
+        let freed = jobs.free(&id("lost"), crate::EndReason::HostAbsent);
+        freed.expect("the previous allocation is freed");
+    }
+    jobs.place(&id("lost"), host("host-last"), share())
+        .expect("placed");
+    let lost = attempt_end(AttemptOutcome::HostLost, None, None, None);
+    let now = jobs.now().expect("the clock reads");
+    let refused = jobs.retry_txn(&id("lost"), lost, now);
+    assert!(
+        matches!(refused, Err(crate::JobStoreError::IllegalTransition { .. })),
+        "a fourth requeue: {refused:?}"
+    );
 }

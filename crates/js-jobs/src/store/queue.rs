@@ -18,13 +18,17 @@ use crate::record::{AllocationRecord, AllocationStep, JobRecord, JobState};
 /// The queue order of two jobs: the higher priority first; then, of one priority, the one whose
 /// class and age rank it first ([`JobRecord::queue_key`]: its submit by the store's clock, less
 /// [`crate::CLASS_STEP`] for each class it is above the other's), so a job of a higher class goes
-/// ahead of a lower one submitted less than the steps between them before it; then the lower job
-/// id, so no two jobs tie. Two jobs of one class are in submit order.
+/// ahead of a lower one submitted less than the steps between them before it; then the earlier
+/// submit; then the lower job id, so no two jobs tie. Two jobs of one class are in submit order.
+/// It is the order of [`crate::queue_order_at`] at any time when no job is older than
+/// [`crate::MAX_AGE`], and is the same at every time: the placer orders a queue holding an older
+/// job at each pass.
 #[must_use]
 pub fn queue_order(a: &JobRecord, b: &JobRecord) -> Ordering {
     b.priority
         .cmp(&a.priority)
         .then(a.queue_key().cmp(&b.queue_key()))
+        .then(a.submitted_at.cmp(&b.submitted_at))
         .then(a.id.cmp(&b.id))
 }
 

@@ -85,3 +85,51 @@ async fn a_job_is_recorded_in_its_clients_class_and_no_request_raises_it() {
         }
     }
 }
+
+/// Asserts that a client's job is recorded at priority 0 whatever priority its request asks for,
+/// so it cannot outrank the class the configuration gives it: `ci`, of the class `pr-check`,
+/// asks for priority 5, is recorded at 0, and a release job recorded after it is ahead of it in
+/// the queue; while the `default` client, an operator, keeps the priority it sets. Catches a
+/// request's priority taken from a client, which orders before the class, so that any bearer
+/// could put a check ahead of every release.
+#[tokio::test]
+async fn a_clients_priority_is_ignored_so_it_cannot_outrank_its_class() {
+    let writes = served(JobClass::PrCheck).await;
+    let raised = v1::JobSpec {
+        priority: 5,
+        ..wire("ci-raised")
+    };
+    let request = SubmitJobRequest { spec: Some(raised) };
+    let _: SubmitJobResponse = writes
+        .grpc_as(CI, "SubmitJob", request)
+        .await
+        .expect("the job is accepted");
+    assert_eq!(stored(&writes, "ci-raised").priority, 0);
+    let release = js_jobs::NewJob {
+        id: Some(id("release")),
+        spec: stored(&writes, "ci-raised").spec,
+        priority: 0,
+        client: None,
+    };
+    writes
+        .jobs
+        .insert_queued_classed(release, JobClass::Release, None)
+        .expect("recorded");
+    let queue: Vec<String> = writes
+        .jobs
+        .queued()
+        .expect("the queue reads")
+        .iter()
+        .map(|job| job.id.to_string())
+        .collect();
+    assert_eq!(queue, ["release", "ci-raised"]);
+    let operator = v1::JobSpec {
+        priority: 2,
+        ..wire("operator-job")
+    };
+    writes
+        .submit(Via::Grpc, &operator)
+        .await
+        .expect("the job is accepted");
+    assert_eq!(stored(&writes, "operator-job").priority, 2);
+}

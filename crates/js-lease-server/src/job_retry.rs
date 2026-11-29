@@ -7,9 +7,12 @@
 //! host is lost ([`crate::job_loss`]). The answer is [`js_types::decide`]'s, given the
 //! job's retry policy, how the attempt ended ([`attempt_end`]), the attempt's number and the
 //! job's id: only a start failure for a cause of the host and a lost host retry, and only
-//! while the policy leaves an attempt after the current one. A job with no policy, one with a
-//! cancel asked for (a cancel wins), and one that is not placed, starting or running (a late
-//! report of an attempt already retried) has none, and ends as it did before.
+//! while the policy leaves an attempt after the current one. A job with no policy of its own is
+//! requeued so too, under [`js_jobs::JobSpec::requeue_policy`]: at once, up to
+//! [`js_jobs::FARM_REQUEUES`] times (Slurm's requeue on a node failure,
+//! `docs/design/queue-place.md`, section 4). A job with a cancel asked for (a cancel wins), and
+//! one that is not placed, starting or running (a late report of an attempt already retried),
+//! has none, and ends as it did before.
 //!
 //! A retry ([`retry`]) is [`js_jobs::JobStore::retry_txn`]: in one commit the attempt goes into
 //! the job's history, its host is barred for 15 minutes, its allocation moves to releasing, and
@@ -105,10 +108,11 @@ fn start_failed(failure: StartFailure, code: &str) -> AttemptEnd {
 /// What follows the current attempt of `job` when it ends as `end` (see the module docs):
 /// [`Next::Retry`] when the job is placed, starting or running with no cancel asked for and
 /// either `end` is a kill for its host's memory with fewer than [`MAX_HOST_MEMORY_RETRIES`]
-/// such attempts retried before (no wait), or its policy retries the end and leaves an attempt
-/// after this one (its attempts counted by [`js_jobs::AttemptTrail::policy_number`], without
-/// those run again outside it; the wait the policy gives); [`Next::End`] otherwise,
-/// `exhausted` when only the policy's attempts ran out.
+/// such attempts retried before (no wait), or its policy (its own, else the farm's requeue,
+/// [`js_jobs::JobSpec::requeue_policy`]) retries the end and leaves an attempt after this one
+/// (its attempts counted by [`js_jobs::AttemptTrail::policy_number`], without those run again
+/// outside it; the wait the policy gives); [`Next::End`] otherwise, `exhausted` when only the
+/// policy's attempts ran out.
 pub(crate) fn next(job: &JobRecord, end: &JobEnd) -> Next {
     if let JobEnd::HostMemory { .. } = end {
         let left = job.attempt.host_memory() < MAX_HOST_MEMORY_RETRIES;
@@ -119,10 +123,10 @@ pub(crate) fn next(job: &JobRecord, end: &JobEnd) -> Next {
             false => Next::End { exhausted: false },
         };
     }
-    let policy = job.spec.retry.filter(|_| open(job));
-    let Some(policy) = policy else {
+    if !open(job) {
         return Next::End { exhausted: false };
-    };
+    }
+    let policy = job.spec.requeue_policy();
     let (end, number) = (attempt_end(end), job.attempt.policy_number());
     match decide(&policy, &end, number, &job.id) {
         Decision::Retry { wait } => Next::Retry { wait },

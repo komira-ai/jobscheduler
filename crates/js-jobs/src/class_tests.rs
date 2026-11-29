@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use js_state::StoreTime;
 
-use super::{CLASS_STEP, JOB_CLASSES, JobClass};
+use super::{CLASS_STEP, JOB_CLASSES, JobClass, MAX_AGE, queue_order_at};
 use crate::codec::Carried;
 use crate::ids::JobId;
 use crate::queue_order;
@@ -79,21 +79,26 @@ fn each_class_has_a_byte_of_its_own() {
 
 // Catches a class that does not move a job ahead (release behind an older pull-request check of
 // less than a step), a class that moves it ahead for ever (an old check must outrank new release
-// work once it has waited a step longer), a step of another size, and a tie not broken by the id.
+// work once it has waited a step longer), a step of another size, and a tie not broken by the
+// submit.
 #[test]
 fn a_class_goes_ahead_of_the_class_below_by_one_step_of_age_and_no_more() {
-    assert_eq!(CLASS_STEP, Duration::from_secs(600));
-    let check = job("a-check", JobClass::PrCheck, 1_000);
-    let release_soon = job("z-release", JobClass::Release, 1_599);
+    assert_eq!(CLASS_STEP, Duration::from_secs(1_800));
+    let check = job("z-check", JobClass::PrCheck, 1_000);
+    let release_soon = job("a-release", JobClass::Release, 2_799);
     assert_eq!(queue_order(&release_soon, &check), Ordering::Less);
-    let release_late = job("z-release", JobClass::Release, 1_601);
+    let release_late = job("a-release", JobClass::Release, 2_801);
     assert_eq!(queue_order(&check, &release_late), Ordering::Less);
-    let release_even = job("z-release", JobClass::Release, 1_600);
-    assert_eq!(queue_order(&check, &release_even), Ordering::Less, "by id");
-    let plain = job("a-plain", JobClass::Default, 1_000);
-    let release_two = job("z-release", JobClass::Release, 2_199);
+    let release_even = job("a-release", JobClass::Release, 2_800);
+    assert_eq!(
+        queue_order(&check, &release_even),
+        Ordering::Less,
+        "by submit"
+    );
+    let plain = job("z-plain", JobClass::Default, 1_000);
+    let release_two = job("a-release", JobClass::Release, 4_599);
     assert_eq!(queue_order(&release_two, &plain), Ordering::Less);
-    let release_past = job("z-release", JobClass::Release, 2_201);
+    let release_past = job("a-release", JobClass::Release, 4_601);
     assert_eq!(queue_order(&plain, &release_past), Ordering::Less);
     let older = job("z-old", JobClass::Release, 900);
     assert_eq!(
@@ -108,9 +113,9 @@ fn a_class_goes_ahead_of_the_class_below_by_one_step_of_age_and_no_more() {
 #[test]
 fn the_queue_key_is_the_submit_plus_a_step_per_class_below_release() {
     assert_eq!(job("r", JobClass::Release, 0).queue_key(), at(0));
-    assert_eq!(job("p", JobClass::PrCheck, 0).queue_key(), at(600));
-    assert_eq!(job("d", JobClass::Default, 0).queue_key(), at(1_200));
-    assert_eq!(job("d", JobClass::Default, 50).queue_key(), at(1_250));
+    assert_eq!(job("p", JobClass::PrCheck, 0).queue_key(), at(1_800));
+    assert_eq!(job("d", JobClass::Default, 0).queue_key(), at(3_600));
+    assert_eq!(job("d", JobClass::Default, 50).queue_key(), at(3_650));
     let higher = JobRecord {
         priority: 1,
         ..job("z", JobClass::Default, 5_000)
@@ -120,5 +125,55 @@ fn the_queue_key_is_the_submit_plus_a_step_per_class_below_release() {
         queue_order(&higher, &release),
         Ordering::Less,
         "priority first"
+    );
+}
+
+// Catches an age that is not capped (a job's rank growing past an hour of waiting), a cap of
+// another size, a class not counted in the rank, and an order at a time that disagrees with the
+// tables' order while no job is past the cap: Slurm's `PriorityMaxAge`.
+#[test]
+fn the_rank_counts_the_age_up_to_an_hour_and_orders_the_queue_at_a_time() {
+    assert_eq!(MAX_AGE, Duration::from_secs(3_600));
+    let check = job("z-check", JobClass::PrCheck, 0);
+    assert_eq!(check.rank_at(at(0)), Duration::from_secs(1_800));
+    assert_eq!(check.rank_at(at(600)), Duration::from_secs(2_400));
+    assert_eq!(check.rank_at(at(3_600)), Duration::from_secs(5_400));
+    assert_eq!(
+        check.rank_at(at(90_000)),
+        Duration::from_secs(5_400),
+        "capped"
+    );
+    let release = job("a-release", JobClass::Release, 0);
+    assert_eq!(release.rank_at(at(90_000)), Duration::from_secs(7_200));
+    // Below the cap, the order at any time is the tables' order.
+    let plain = job("a-plain", JobClass::Default, 0);
+    let later_check = job("z-check", JobClass::PrCheck, 2_000);
+    for now in [2_000, 2_500, 3_600] {
+        let ordered = queue_order_at(&plain, &later_check, at(now));
+        assert_eq!(ordered, queue_order(&plain, &later_check), "{now}");
+        assert_eq!(ordered, Ordering::Less, "{now}");
+    }
+    // Past it, both have waited the hour and the class decides.
+    let ordered = queue_order_at(&later_check, &plain, at(10_000));
+    assert_eq!(ordered, Ordering::Less);
+    let twin = job("z-twin", JobClass::PrCheck, 2_000);
+    assert_eq!(
+        queue_order_at(&later_check, &twin, at(10_000)),
+        Ordering::Less,
+        "by id"
+    );
+    let sooner = job("z-sooner", JobClass::PrCheck, 1_000);
+    assert_eq!(
+        queue_order_at(&sooner, &twin, at(10_000)),
+        Ordering::Less,
+        "by submit"
+    );
+    let higher = JobRecord {
+        priority: 1,
+        ..plain.clone()
+    };
+    assert_eq!(
+        queue_order_at(&higher, &release, at(90_000)),
+        Ordering::Less
     );
 }

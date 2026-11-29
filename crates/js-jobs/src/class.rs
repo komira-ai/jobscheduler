@@ -1,15 +1,21 @@
 //! A job's priority class, and how it orders the queue with the job's age
 //! (`docs/design/queue-place.md`). The model is Slurm's multifactor priority with two of its
 //! factors, the QOS and the age: a job's priority at a time is its class's weight plus the age it
-//! has waited, so a job of a higher class goes ahead of the jobs of a lower one submitted up to
-//! [`CLASS_STEP`] per class between them before it, and a job of a lower class that has waited
-//! longer than that goes ahead of it. No class waits for ever behind another.
+//! has waited, the age counted up to [`MAX_AGE`] (Slurm's `PriorityMaxAge`). So a job of a higher
+//! class goes ahead of the jobs of a lower one submitted up to [`CLASS_STEP`] per class between
+//! them before it, and a job of a lower class that has waited longer than that goes ahead of it,
+//! until both have waited [`MAX_AGE`]. No class waits for ever behind another: the waiting ages
+//! every job alike, so a job ages past every job submitted after it.
+//!
+//! Below [`MAX_AGE`] the order is the same at every time, and is [`crate::queue_order`]'s; the
+//! placer orders a queue holding a job older than that at each pass ([`queue_order_at`]).
 //!
 //! The class is not a field a submitter sets: the server takes it from the client the caller's
 //! token names (its `[[client]]` entry's `class`), and records it on the job's row once
 //! ([`crate::JobRecord::class`]). A job of a client with no class, and every job recorded before
 //! classes, is of [`JobClass::Default`].
 
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use js_state::StoreTime;
@@ -18,8 +24,14 @@ use crate::record::JobRecord;
 
 /// The age one class is worth over the class below it: a job of a class goes ahead of every job of
 /// the class below submitted less than this before it, and behind every one submitted longer
-/// before. Slurm's `PriorityWeightQOS` over `PriorityWeightAge`, as a time.
-pub const CLASS_STEP: Duration = Duration::from_secs(600);
+/// before. Slurm's `PriorityWeightQOS` over `PriorityWeightAge`, as a time. Thirty minutes puts
+/// release work ahead of the checks queued in the 12 to 19 minutes release waited on a busy day.
+pub const CLASS_STEP: Duration = Duration::from_secs(30 * 60);
+
+/// The most age a job's priority counts (Slurm's `PriorityMaxAge`): a job that has waited longer
+/// ranks as one that has waited this long. Twice [`CLASS_STEP`], so a check that waited the
+/// whole of it still ranks ahead of release work submitted now.
+pub const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// The priority class of a job, lowest first (see the module documentation).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -89,6 +101,31 @@ impl JobRecord {
         let behind = CLASS_STEP.saturating_mul(below);
         StoreTime::from_duration(self.submitted_at.as_duration().saturating_add(behind))
     }
+
+    /// The job's priority at `now` in Slurm's multifactor form, as a time: [`CLASS_STEP`] for
+    /// each class above [`JobClass::Default`], plus the age since its submit up to [`MAX_AGE`].
+    /// The higher goes first ([`queue_order_at`]).
+    #[must_use]
+    pub fn rank_at(&self, now: StoreTime) -> Duration {
+        let class = CLASS_STEP.saturating_mul(self.class.rank());
+        let age = now
+            .as_duration()
+            .saturating_sub(self.submitted_at.as_duration());
+        class.saturating_add(age.min(MAX_AGE))
+    }
+}
+
+/// The queue order of two jobs at `now`: the higher priority first; then, of one priority, the
+/// higher [`JobRecord::rank_at`] (class and age, the age capped at [`MAX_AGE`]); then the earlier
+/// submit; then the lower job id. While neither job is older than [`MAX_AGE`] it is
+/// [`crate::queue_order`].
+#[must_use]
+pub fn queue_order_at(a: &JobRecord, b: &JobRecord, now: StoreTime) -> Ordering {
+    b.priority
+        .cmp(&a.priority)
+        .then(b.rank_at(now).cmp(&a.rank_at(now)))
+        .then(a.submitted_at.cmp(&b.submitted_at))
+        .then(a.id.cmp(&b.id))
 }
 
 #[cfg(test)]

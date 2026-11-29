@@ -44,7 +44,8 @@
 //!    store ([`js_jobs::JobStore::insert_queued_classed`], handed what step 2 read, so the
 //!    id is read once), with the name of the client the bearer layer named and that client's
 //!    priority class from the configuration ([`Ctx::classing`], the default for a client given
-//!    none; never a value of the request) and the store's clock as that transaction reads it as its submit time;
+//!    none; never a value of the request), and the request's strict priority only for an
+//!    `operator` (a `client`'s job is recorded at priority 0, so no request outranks its class) and the store's clock as that transaction reads it as its submit time;
 //!    only after it returns is the answer built, from the record it returns, with its
 //!    callback's status when it has one (read in the same call of the tables; a status that
 //!    cannot be read is left out). A job step 2 found is answered from what step 2 read. A
@@ -107,6 +108,7 @@ use super::read::{statuses, view};
 use super::roles::Caller;
 use super::validate::{self, Fault};
 use crate::agents::Agents;
+use crate::config::Role;
 use crate::metrics::{Meter, SubmitPhase};
 use crate::util::blocking;
 
@@ -342,7 +344,13 @@ pub(super) async fn submit_job(
     let new = NewJob {
         id: valid.id,
         spec: valid.spec,
-        priority: valid.priority,
+        // The strict priority orders before the class, so only an operator may set it: a
+        // client's request cannot outrank the class its configuration gives it.
+        priority: if caller.role == Role::Operator {
+            valid.priority
+        } else {
+            0
+        },
         client,
     };
     let inserting = meter.clone();

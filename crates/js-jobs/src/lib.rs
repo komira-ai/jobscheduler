@@ -271,13 +271,13 @@ mod wake;
 pub use ids::ScriptedIds;
 
 pub use attempt::{
-    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage,
+    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage, FARM_REQUEUES,
     MAX_ATTEMPT_HISTORY, MAX_HOST_MEMORY_RETRIES, RETRY_HOST_BAR,
 };
 pub use callback::{
     CallbackClaim, CallbackKey, CallbackState, CallbackStatus, JobCallback, KeyDigest,
 };
-pub use class::{CLASS_STEP, JOB_CLASSES, JobClass};
+pub use class::{CLASS_STEP, JOB_CLASSES, JobClass, MAX_AGE, queue_order_at};
 pub use codec::DecodeError;
 pub use error::JobStoreError;
 pub use ids::{
