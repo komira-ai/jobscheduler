@@ -21,9 +21,10 @@
 //! cap (`kern.maxfilesperproc`) where that is lower.
 //!
 //! The pf daemon is of another kind: it runs at load and every [`PF_POOL_INTERVAL_SECS`]
-//! seconds, and each run is `js-mac-provision install --flags-file` [`FLAGS_FILE`], which loads
-//! the anchor the agent's own flags name unless it is in force already, and does nothing while
-//! the file is absent or sets no `--native-network=on` (see [`crate::agent_flags`]).
+//! seconds, as root, and each run is `js-agent` [`PF_ANCHOR_VERB`] `--flags-file`
+//! [`FLAGS_FILE`], which loads the anchor the agent's own flags name unless it is in force
+//! already, and does nothing while the file is absent or sets no `--native-network=on` (see
+//! [`crate::apply()`] and [`crate::agent_flags`]).
 
 use std::fmt::Write as _;
 
@@ -59,17 +60,16 @@ pub const PF_POOL_LABEL: &str = LABEL;
 /// Seconds between two runs of the pf daemon, after the one at load.
 pub const PF_POOL_INTERVAL_SECS: u32 = 30;
 
-/// The property list of the pf daemon: `js-mac-provision install --flags-file` with the agent's
+/// The verb of the agent's program that loads the anchor, which the pf daemon runs.
+pub const PF_ANCHOR_VERB: &str = "__pf-anchor";
+
+/// The property list of the pf daemon: `js-agent __pf-anchor --flags-file` with the agent's
 /// flags file, at load and every [`PF_POOL_INTERVAL_SECS`] seconds, as root. Fixed, like the
 /// agent's: the policy is read from the flags file at each run, never written into the plist.
 #[must_use]
 pub fn pf_pool_plist() -> String {
-    let args = ["install", "--flags-file", FLAGS_FILE].map(str::to_owned);
-    render_plist(
-        &format!("{BIN_DIR}/js-mac-provision"),
-        &args,
-        PF_POOL_INTERVAL_SECS,
-    )
+    let args = [PF_ANCHOR_VERB, "--flags-file", FLAGS_FILE].map(str::to_owned);
+    render_plist(&format!("{BIN_DIR}/js-agent"), &args, PF_POOL_INTERVAL_SECS)
 }
 
 /// A LaunchDaemon.

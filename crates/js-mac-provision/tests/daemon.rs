@@ -2,8 +2,8 @@
 //! rules every one of them keeps.
 
 use js_mac_provision::daemon::{
-    AGENT_LABEL, BIN_DIR, Daemon, FLAGS_FILE, GATE, LOG_DIR, PF_POOL_INTERVAL_SECS, PF_POOL_LABEL,
-    THROTTLE_SECS, pf_pool_plist,
+    AGENT_LABEL, BIN_DIR, Daemon, FLAGS_FILE, GATE, LOG_DIR, PF_ANCHOR_VERB, PF_POOL_INTERVAL_SECS,
+    PF_POOL_LABEL, THROTTLE_SECS, pf_pool_plist,
 };
 
 const AGENT_GOLDEN: &str = include_str!("golden/agent.plist");
@@ -23,8 +23,8 @@ fn the_pf_daemons_plist_is_the_golden_file() {
     assert_eq!(pf_pool_plist(), PF_POOL_GOLDEN);
 }
 
-/// The pf daemon runs `install --flags-file` with the agent's own flags file, at load and every 30
-/// seconds, and its label is one of the js-agent service's (`js-agent.` and more), which hostkeeper
+/// The pf daemon runs the agent's `__pf-anchor --flags-file` with the agent's own flags file, at
+/// load and every 30 seconds, and its label is one of the js-agent service's (`js-agent.` and more), which hostkeeper
 /// requires of a label a package runs. Catches a plist that writes a policy of its own, so that the
 /// anchor loaded and the anchor the agent checks could differ, or a label hostkeeper refuses.
 #[test]
@@ -34,7 +34,7 @@ fn the_pf_daemon_reads_the_agents_flags_file_at_load_and_every_interval() {
     assert!(PF_POOL_LABEL.starts_with(&format!("{AGENT_LABEL}.")));
     assert!(text.contains(&format!("<string>{PF_POOL_LABEL}</string>")));
     assert!(text.contains(&format!(
-        "<string>{BIN_DIR}/js-mac-provision</string>\n\t\t<string>install</string>\n\t\t\
+        "<string>{BIN_DIR}/js-agent</string>\n\t\t<string>{PF_ANCHOR_VERB}</string>\n\t\t\
          <string>--flags-file</string>\n\t\t<string>{FLAGS_FILE}</string>\n\t</array>"
     )));
     assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
@@ -54,12 +54,19 @@ fn the_pf_daemon_reads_the_agents_flags_file_at_load_and_every_interval() {
 fn the_labels_are_fixed() {
     assert_eq!(agent().label, "js-agent");
     assert_eq!(AGENT_LABEL, "js-agent");
+    assert_eq!(PF_POOL_LABEL, "js-agent.pf-pool");
 }
 
+/// Both daemons run the package's one program, the agent: the pf daemon through its hidden
+/// verb, which is the name `js-agent` knows it by.
 #[test]
-fn the_agents_program_is_the_packages_own_file() {
+fn both_daemons_run_the_agent_program_in_the_package_bin_directory() {
     assert_eq!(agent().program, format!("{BIN_DIR}/js-agent"));
     assert_eq!(BIN_DIR, "/Library/Application Support/js-agent/bin");
+    assert_eq!(PF_ANCHOR_VERB, "__pf-anchor");
+    let text = pf_pool_plist();
+    assert!(text.contains(&format!("<string>{BIN_DIR}/js-agent</string>")));
+    assert!(!text.contains("js-mac-"), "{text}");
 }
 
 #[test]
@@ -108,9 +115,18 @@ fn the_logs_are_in_the_package_log_directory() {
     assert!(text.contains(&format!("<string>{LOG_DIR}/js-agent.err.log</string>")));
 }
 
+/// The pf daemon's error output goes to its own file in `/var/log`, named for its label.
 #[test]
-fn the_plist_carries_no_environment_variables() {
+fn the_pf_daemons_error_log_is_its_own_file_in_var_log() {
+    assert!(pf_pool_plist().contains(
+        "<key>StandardErrorPath</key>\n\t<string>/var/log/js-agent.pf-pool.log</string>"
+    ));
+}
+
+#[test]
+fn the_plists_carry_no_environment_variables() {
     assert!(!agent().render().contains("EnvironmentVariables"));
+    assert!(!pf_pool_plist().contains("EnvironmentVariables"));
 }
 
 /// The `NumberOfFiles` integer of the `key` dictionary (`SoftResourceLimits` or
@@ -140,7 +156,7 @@ fn the_agent_starts_with_65536_open_files_soft_and_hard() {
 }
 
 /// The check above reads a limit only where the plist sets one: a plist with no resource limits,
-/// as the pf daemon's is (it runs `install` and exits), reads as none,
+/// as the pf daemon's is (it runs once and exits), reads as none,
 /// and a malformed dictionary reads as none too, so the test above cannot pass on either.
 #[test]
 fn a_plist_without_resource_limits_reads_as_none() {

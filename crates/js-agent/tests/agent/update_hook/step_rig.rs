@@ -23,6 +23,7 @@ use js_agent::update_hook::{
 };
 use js_agent_wire::Taint;
 use js_client::HostIdentity;
+use js_mac_provision::daemon::PF_ANCHOR_VERB;
 use js_testkit::dir::TestDir;
 use sha2::{Digest, Sha256};
 
@@ -79,6 +80,8 @@ enum Tree {
     /// Native package trees; the previous release's carries the retired helper's plist besides
     /// the agent's, the staged release's does not.
     PreviousHasHelper,
+    /// As `PreviousHasHelper`, and both releases carry the pf job's plist, which the params name.
+    PreviousHasHelperAndPf,
 }
 
 /// The tree of one test.
@@ -137,6 +140,12 @@ impl Rig {
         Rig::mac_tree(name, true, Tree::PreviousHasHelper)
     }
 
+    /// The same update on a Mac whose running release carries the retired helper's plist, and
+    /// whose releases both carry the pf job's.
+    pub fn mac_from_two_daemon_release_with_pf(name: &str) -> Rig {
+        Rig::mac_tree(name, true, Tree::PreviousHasHelperAndPf)
+    }
+
     /// The first install on a Mac whose package is a native tree carrying the agent's plist only.
     pub fn mac_first_install_package(name: &str) -> Rig {
         Rig::mac_tree(name, false, Tree::Agent)
@@ -184,10 +193,12 @@ impl Rig {
                 let jobs = release.join("tree/Library/LaunchDaemons");
                 fs::create_dir_all(&jobs).unwrap();
                 fs::write(jobs.join(manager.file_name(unit)), text).unwrap();
-                if tree == Tree::PreviousHasHelper && release == &old {
+                if matches!(tree, Tree::PreviousHasHelper | Tree::PreviousHasHelperAndPf)
+                    && release == &old
+                {
                     fs::write(jobs.join(manager.file_name(MAC_RETIRED)), text).unwrap();
                 }
-                if tree == Tree::AgentAndPf {
+                if matches!(tree, Tree::AgentAndPf | Tree::PreviousHasHelperAndPf) {
                     fs::write(jobs.join(manager.file_name(MAC_PF)), text).unwrap();
                 }
             } else {
@@ -202,7 +213,7 @@ impl Rig {
         fs::create_dir_all(root.join("state")).unwrap();
         let runtime = if mac.is_some() { "native" } else { "crun" };
         let mut jobs_line = String::new();
-        if tree == Tree::AgentAndPf {
+        if matches!(tree, Tree::AgentAndPf | Tree::PreviousHasHelperAndPf) {
             jobs_line.push_str(&format!("pf_unit = \"{MAC_PF}\"\n"));
         }
         let previous = if previous {
@@ -901,8 +912,8 @@ impl CommandRunner for Spy<'_> {
             }
             return Ok(String::new());
         }
-        if program.ends_with("/bin/js-mac-provision") {
-            // The staged release's `js-mac-provision`, which loads the pool's pf anchor.
+        if args.first() == Some(&PF_ANCHOR_VERB) {
+            // The staged release's agent run with the pf verb, which loads the pool's pf anchor.
             self.act(format!("pf.{} {}", args.join(" "), program));
             if self.fail.borrow().contains("pf-install") {
                 return Err("pf-install is down".to_owned());
