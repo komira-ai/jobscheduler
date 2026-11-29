@@ -331,6 +331,7 @@ CpuPrediction.basis = 2 : PredictionBasis
 CpuPrediction.curve_millis = 3 : repeated uint64
 CpuPrediction.failed_checks = 4 : repeated string
 CpuPrediction.judged_by_curve = 5 : bool
+CpuPrediction.kind_curve_millis = 6 : repeated uint64
 MemoryPrediction.flat_mib = 1 : uint64
 MemoryPrediction.basis = 2 : PredictionBasis
 MemoryPrediction.curve_mib = 3 : repeated uint64

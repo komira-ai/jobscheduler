@@ -51,6 +51,7 @@ fn sample_prediction() -> Prediction {
             flat_millis: 2000,
             basis: CpuBasis::Named,
             booked_by_curve: false,
+            kind_curve: Some(Slots::new(vec![30; PREDICTION_SLOTS]).unwrap()),
         },
         memory: MemoryPrediction {
             flat_mib: 512,

@@ -54,7 +54,7 @@ use js_jobs::{
 use js_sched::{LoadView, Refusal, RefusalKind};
 use js_sizing::{CURVE_SLOTS, Curve, Key};
 use js_types::sched::{FarmTime, WorkerId};
-use js_types::{CpuBasis, HostId};
+use js_types::{CpuBasis, HostId, Slots};
 use tracing::warn;
 
 use super::jobs::JobHosts;
@@ -63,7 +63,7 @@ use super::{Engine, jobs};
 use crate::curves::CurveView;
 use crate::map;
 use crate::place::SchedPlacer;
-use crate::sizes::{Curves, JobSizes, class_name, millis};
+use crate::sizes::{Curves, JobSizes, SIZE_FALLBACK_LABEL, class_name, millis};
 
 /// A live allocation on a host, as the host's table charges it, and as the memory shadow
 /// projects it.
@@ -81,6 +81,10 @@ pub(super) struct LiveJob {
     /// at 0 ([`leaves_cpu`]). A job that named its CPU is charged its flat number, as it was
     /// booked.
     pub(super) key: Option<Key>,
+    /// Its kind, once its record is read, when it left its CPU at 0 and names one: under
+    /// `--placement-kind-curves on` it is charged its kind's curve while its class has no
+    /// passing curve ([`JobSizes::job_curve`]).
+    pub(super) kind: Option<Key>,
     /// Its class, once its record is read, when it left its memory at 0 ([`leaves_memory`]):
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
     /// projected at its flat memory booking.
@@ -89,10 +93,19 @@ pub(super) struct LiveJob {
     pub(super) started_ms: Option<u64>,
 }
 
-/// The CPU booking of a queued job that books by its class's curve.
+/// The CPU booking of a queued job that books by its class's curve, or its kind's.
 pub(super) struct Shaped {
     /// What it books at each slot.
     pub(super) curve: Curve,
+}
+
+/// The curve of a queued job's kind, when its class has no passing curve and its kind's passes
+/// ([`crate::sizes::JobCurve::kind`]), for the prediction its placement keeps.
+pub(super) struct KindCurve {
+    /// The kind's name, its `size-fallback` label.
+    pub(super) name: String,
+    /// What the kind's curve books at each slot, in millicores.
+    pub(super) slots: Slots,
 }
 
 /// What the live curve mode keeps beside the scheduler.
@@ -361,6 +374,7 @@ impl Engine {
                     flat_millis,
                     memory_bytes,
                     key: None,
+                    kind: None,
                     memory_key: None,
                     started_ms: None,
                 });
@@ -373,13 +387,15 @@ impl Engine {
         unstarted.map(|(job, _)| job.clone()).collect()
     }
 
-    /// Records what the record of a live job says: its class and when it started.
+    /// Records what the record of a live job says: its class, its kind and when it started.
     fn read_live_curve(&mut self, job: &JobRecord) {
         let started = job.started_at.map(|at| millis(at.as_duration()));
         let key = JobSizes::key_of(job);
+        let kind = JobSizes::fallback_key_of(job);
         let held = self.book.live.get_mut(&job.id);
         held.into_iter().for_each(|held| {
             held.key = leaves_cpu(job).then(|| key.clone());
+            held.kind = leaves_cpu(job).then(|| kind.clone()).flatten();
             held.memory_key = leaves_memory(job).then(|| key.clone());
             held.started_ms = started;
         });
@@ -429,8 +445,12 @@ impl Engine {
         let (mut flat_sum, mut started) = (0u64, 0u64);
         for held in self.book.live.values().filter(|held| held.host == *host) {
             let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
-            let curve = held.key.as_ref();
-            let curve = curve.and_then(|key| self.sizes.curve_of(key, held.flat_millis, now));
+            let curve = held.key.as_ref().and_then(|key| {
+                let curve = self
+                    .sizes
+                    .job_curve(key, held.kind.as_ref(), held.flat_millis, now);
+                curve.booked
+            });
             let charges = charges_of(curve.as_ref(), age.unwrap_or(0), held.flat_millis);
             let charges = table.held(&charges);
             if age.is_some() {
@@ -445,28 +465,36 @@ impl Engine {
         table
     }
 
-    /// `walker` with the curve its class books, when it books one: its job left its CPU at 0 (it
-    /// is `job`'s sized form), the mode is on (or shadow, which only judges by it) and the class
-    /// passes its four checks, however long the job has waited; and with its class's name unless
-    /// the mode is off.
+    /// `walker` with the curve it books, when it books one: its job left its CPU at 0 (it is
+    /// `job`'s sized form), the mode is on (or shadow, which only judges by it) and its class
+    /// passes its four checks, or (under `--placement-kind-curves on`) its class has no passing
+    /// curve and its kind's passes ([`JobSizes::job_curve`]), however long the job has waited;
+    /// with its kind's curve when that is the one that passes, booked or not; and with its
+    /// class's name unless the mode is off.
     pub(super) fn shaped(&self, walker: Walker, job: &JobRecord, now: FarmTime) -> Walker {
         let leaves = leaves_cpu(job);
         let flat = walker.request.resources.cpu_millis;
         let key = JobSizes::key_of(job);
-        let booked = leaves
-            .then(|| self.sizes.curve_of(&key, flat, now))
-            .flatten();
+        let kind = JobSizes::fallback_key_of(job);
+        let curves = leaves.then(|| self.sizes.job_curve(&key, kind.as_ref(), flat, now));
+        let (booked, kind) = curves.map_or((None, None), |curves| (curves.booked, curves.kind));
         let cpu_basis = match (self.curves, leaves) {
             (Curves::Off, _) => CpuBasis::NoProfile,
             (_, false) => CpuBasis::Named,
             (_, true) => self.sizes.cpu_basis(&key, booked.as_ref()),
         };
+        let kind_curve = kind.and_then(|curve| {
+            let name = job.spec.labels.get(SIZE_FALLBACK_LABEL)?.to_owned();
+            let slots = Slots::new((0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect())?;
+            Some(KindCurve { name, slots })
+        });
         let curve = booked.map(|curve| Shaped { curve });
         let class = (self.curves != Curves::Off).then(|| class_name(job));
         Walker {
             curve,
             class,
             cpu_basis,
+            kind_curve,
             ..walker
         }
     }

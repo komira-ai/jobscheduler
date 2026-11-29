@@ -25,6 +25,7 @@ const GIB: u64 = 1 << 30;
 fn canary() -> CurveSettings {
     CurveSettings {
         hosts: CurveHosts::new([host("a")].into_iter().collect()),
+        ..CurveSettings::default()
     }
 }
 

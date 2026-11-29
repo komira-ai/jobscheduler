@@ -61,6 +61,7 @@ fn server(runs: &[JobRecord]) -> SchedPlacer {
     let clock = ManualClock::new(Timestamp::from_millis(NOW_MS));
     let curve = CurveSettings {
         hosts: CurveHosts::new([host("a")].into_iter().collect()),
+        ..CurveSettings::default()
     };
     let placer = SchedPlacer::new(mode(Curves::On), clock).with_curve_settings(curve);
     let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);

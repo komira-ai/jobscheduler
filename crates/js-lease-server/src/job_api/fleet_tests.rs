@@ -868,6 +868,7 @@ fn prediction_of(
             flat_millis: 1_500,
             basis: cpu,
             booked_by_curve: true,
+            kind_curve: None,
         },
         memory: MemoryPrediction {
             flat_mib: 256,
@@ -876,6 +877,31 @@ fn prediction_of(
         host_cpu: hosts.then(|| host(10)),
         host_memory: hosts.then(|| host(20)),
     }
+}
+
+/// Asserts that an ended booking tells the curve of its job's kind when the prediction holds
+/// one, whatever the basis (the kind's 65 values beside a curve basis that booked it, and
+/// beside a named basis that booked nothing), and tells none when the prediction holds none.
+#[test]
+fn an_ended_booking_is_told_with_the_curve_of_its_kind_when_it_has_one() {
+    use js_types::{CpuBasis, CurveMode, MemoryBasis, Slots};
+    let slots = |value: u64| Slots::new(vec![value; js_types::PREDICTION_SLOTS]).unwrap();
+    let told_cpu = |basis: CpuBasis, kind: Option<Slots>| {
+        let mut prediction = prediction_of(CurveMode::On, basis, MemoryBasis::NoProfile, false);
+        prediction.cpu.kind_curve = kind;
+        let row = EndedRow {
+            prediction: Some(prediction),
+            ..ended("job-k", 9_000)
+        };
+        record(row).prediction.unwrap().cpu.unwrap()
+    };
+    let booked = told_cpu(CpuBasis::Curve(slots(6)), Some(slots(6)));
+    assert_eq!(booked.kind_curve_millis, vec![6; 65]);
+    let recorded = told_cpu(CpuBasis::Named, Some(slots(8)));
+    assert_eq!(recorded.kind_curve_millis, vec![8; 65]);
+    assert!(recorded.curve_millis.is_empty());
+    let none = told_cpu(CpuBasis::Named, None);
+    assert!(none.kind_curve_millis.is_empty());
 }
 
 /// Asserts that an ended booking is told with its prediction mapped field for field: both

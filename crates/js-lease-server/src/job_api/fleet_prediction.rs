@@ -38,6 +38,12 @@ pub(super) fn wire_of(prediction: &Prediction) -> wire::PlacementPrediction {
             curve_millis: cpu_curve,
             failed_checks: failed,
             judged_by_curve: prediction.cpu.booked_by_curve,
+            kind_curve_millis: prediction
+                .cpu
+                .kind_curve
+                .as_ref()
+                .map(values)
+                .unwrap_or_default(),
         }),
         memory: Some(wire::MemoryPrediction {
             flat_mib: prediction.memory.flat_mib,

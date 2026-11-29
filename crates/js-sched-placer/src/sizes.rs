@@ -182,6 +182,7 @@ use kill::Kills;
 use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
+pub use kind::KindCurves;
 pub use profile::Curves;
 pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
@@ -191,6 +192,8 @@ pub use teach::{BRIDGE_PAGES, Teaching};
 pub(crate) mod curve_rig;
 #[path = "sizes_kill.rs"]
 mod kill;
+#[path = "sizes_kind.rs"]
+mod kind;
 #[path = "sizes_profile.rs"]
 mod profile;
 #[path = "sizes_retried.rs"]
@@ -342,6 +345,8 @@ pub struct JobSizes {
     /// [`Curves::Off`]. Nothing the sizes book reads them; [`JobSizes::curve_of`] reads them,
     /// for the placer to book by under [`Curves::On`] and to judge by under [`Curves::Shadow`].
     profiles: Option<profile::Profiles>,
+    /// Whether a class with no passing curve falls back to its kind's ([`KindCurves`]).
+    kind_curves: KindCurves,
     /// What the store holds of these sizes and what changed since they were last written.
     stored: stored::Stored,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).

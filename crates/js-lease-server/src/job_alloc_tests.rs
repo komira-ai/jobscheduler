@@ -916,6 +916,7 @@ fn predicted() -> js_types::Prediction {
             flat_millis: 1_500,
             basis: CpuBasis::Curve(slots(900)),
             booked_by_curve: true,
+            kind_curve: None,
         },
         memory: MemoryPrediction {
             flat_mib: 1_024,

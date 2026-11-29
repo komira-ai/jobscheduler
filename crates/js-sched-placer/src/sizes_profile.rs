@@ -3,7 +3,9 @@
 //! ([`js_sizing::Profile`]).
 //!
 //! Each run the history observes is checked against its class's profiles as they stand, then
-//! learned, and a run freed while serving (not one read from the history at the start) logs one
+//! learned; while the kind mode is not off (`super::kind`) it is checked and learned by its
+//! kind's profiles too (the class its `size-fallback` label names, when that is not its own),
+//! whose checks are counted and logged nowhere. A run freed while serving (not one read from the history at the start) logs one
 //! line with what the profiles predicted and what the run did. The sizes a job books
 //! ([`JobSizes::sized`]) are the same in every mode, and no profile is read by anything that
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
@@ -321,12 +323,24 @@ impl Profiles {
         learned
     }
 
-    /// Checks and learns both dimensions of the successful run of `job` that `result` records.
-    fn check(&mut self, job: &JobRecord, result: &JobResult, run: &Run) -> (Part, Part) {
+    /// Checks and learns both dimensions of the successful run of `job` that `result` records,
+    /// in its class and, when `kinds` is set, in its kind ([`kind_of`]); answers its class's.
+    fn check(
+        &mut self,
+        job: &JobRecord,
+        (result, run): (&JobResult, &Run),
+        kinds: bool,
+    ) -> (Part, Part) {
         let ended_ms = millis(result.timing.ended_at.as_duration());
-        self.learn(JobSizes::key_of(job), ended_ms, |class| {
+        let parts = self.learn(JobSizes::key_of(job), ended_ms, |class| {
             Self::check_class(class, result, run, ended_ms)
-        })
+        });
+        if let Some(kind) = kind_of(job, kinds) {
+            self.learn(kind, ended_ms, |class| {
+                Self::check_class(class, result, run, ended_ms)
+            });
+        }
+        parts
     }
 
     /// Checks and learns both dimensions of `class` from the successful run `result` records,
@@ -381,10 +395,11 @@ impl Profiles {
         (cpu, memory)
     }
 
-    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3: a miss when
-    /// it held more up to the kill than it was charged, its booking ([`Kill::held`]). A kill with
-    /// neither a series nor an exact peak is not scored. Logs the score when `log` is set.
-    pub(super) fn kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
+    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3 (and its
+    /// kind's, when `kinds` is set): a miss when it held more up to the kill than it was
+    /// charged, its booking ([`Kill::held`]). A kill with neither a series nor an exact peak is
+    /// not scored. Logs its class's score when `log` is set.
+    pub(super) fn kill(&mut self, job: &JobRecord, kill: &Kill<'_>, (log, kinds): (bool, bool)) {
         let Some(held) = kill.held() else {
             return;
         };
@@ -394,6 +409,9 @@ impl Profiles {
             class.held_out.push(missed);
             class.held_out.misses()
         });
+        if let Some(kind) = kind_of(job, kinds) {
+            self.learn(kind, kill.ended_ms, |class| class.held_out.push(missed));
+        }
         if log {
             info!(
                 job = %job.id,
@@ -408,8 +426,14 @@ impl Profiles {
     }
 
     /// Checks and learns the run of `job` that `result` records, `run` as the estimator takes
-    /// it; logs the check when `log` is set.
-    fn feed(&mut self, job: &JobRecord, result: &JobResult, run: &Run, log: bool) {
+    /// it, in its class and, when `kinds` is set, in its kind; logs its class's check when `log`
+    /// is set.
+    fn feed(
+        &mut self,
+        job: &JobRecord,
+        (result, run): (&JobResult, &Run),
+        (log, kinds): (bool, bool),
+    ) {
         if run.outcome == Outcome::NodePressureKill {
             let ended_ms = millis(result.timing.ended_at.as_duration());
             let kill = Kill {
@@ -419,17 +443,19 @@ impl Profiles {
                 series: result.memory_series.as_ref(),
                 exact_peak: result.usage.map(|usage| usage.peak_memory_bytes),
             };
-            self.kill(job, &kill, log);
+            self.kill(job, &kill, (log, kinds));
         }
         let (cpu, memory) = if run.outcome == Outcome::Success {
-            self.check(job, result, run)
+            self.check(job, (result, run), kinds)
         } else {
             // A run that is no success starts no class; one of a class that exists is a run
             // with no usable series. It leaves the end of the class's last run as it was.
-            let key = JobSizes::key_of(job);
-            if let Some(mut class) = self.classes.take(&key) {
-                class.series.push(false);
-                self.classes.put(key, class);
+            let keys = std::iter::once(JobSizes::key_of(job)).chain(kind_of(job, kinds));
+            for key in keys {
+                if let Some(mut class) = self.classes.take(&key) {
+                    class.series.push(false);
+                    self.classes.put(key, class);
+                }
             }
             (
                 Part::skipped("not-a-success"),
@@ -477,8 +503,8 @@ impl JobSizes {
     /// `flat_millis`, at `now`: `Some` for a class with a profile (so under [`Curves::Shadow`]
     /// and [`Curves::On`]) that passes all four checks ([`Checks`]) while the bounds of the hosts
     /// are known, held to a quarter core and to a quarter of the largest host's cores. Under
-    /// `shadow` the placer only judges by it and books the flat number. `key` is the job's own
-    /// class, never its fallback or its client's.
+    /// `shadow` the placer only judges by it and books the flat number. `key` is a job's own
+    /// class, or its kind when [`JobSizes::job_curve`] falls back to it; never its client's.
     pub(crate) fn curve_of(&self, key: &Key, flat_millis: u64, now: FarmTime) -> Option<Curve> {
         let (profiles, bounds) = (self.profiles.as_ref()?, self.bounds.as_ref()?);
         let class = profiles.classes.get(key)?;
@@ -496,7 +522,7 @@ impl JobSizes {
     /// runs and none of whose last scored runs held more than it was charged (check 3: a run its
     /// host's memory ended above its booking keeps its class flat for the next 16). Nothing
     /// books it: only the memory shadow reads it (`crate::engine`'s `memory_shadow`). `key` is
-    /// the job's own class, never its fallback or its client's.
+    /// the job's own class, never its kind or its client's.
     pub(crate) fn memory_curve_of(
         &self,
         key: &Key,
@@ -559,7 +585,8 @@ impl JobSizes {
     }
 
     /// How many classes with a profile pass their four checks (book their curve under
-    /// [`Curves::On`]), and how many do not (book flat); both 0 when profiles are not kept.
+    /// [`Curves::On`]), and how many do not (book flat); both 0 when profiles are not kept. A
+    /// kind's profile is counted as the class it is keyed as.
     pub(crate) fn curve_counts(&self) -> (u64, u64) {
         let classes = self
             .profiles
@@ -573,26 +600,28 @@ impl JobSizes {
         (count(passing), count(classes.count() - passing))
     }
 
-    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3, when
-    /// profiles are kept; logs the score when `log` is set.
+    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3 (and its
+    /// kind's, while kinds are taught), when profiles are kept; logs the score when `log` is set.
     pub(super) fn profile_kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
+        let kinds = self.teaches_kinds();
         if let Some(profiles) = self.profiles.as_mut() {
-            profiles.kill(job, kill, log);
-            class_changed(&mut self.stored, profiles, job);
+            profiles.kill(job, kill, (log, kinds));
+            class_changed(&mut self.stored, profiles, job, kinds);
         }
     }
 
-    /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles and
-    /// learns it, when profiles are kept; logs the check when `log` is set. A job with no result
-    /// has no run.
+    /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles
+    /// (and its kind's, while kinds are taught) and learns it, when profiles are kept; logs the
+    /// check when `log` is set. A job with no result has no run.
     pub(super) fn profile_run(&mut self, job: &JobRecord, run: &Run, log: bool) {
+        let kinds = self.teaches_kinds();
         let Some(profiles) = self.profiles.as_mut() else {
             return;
         };
         job.result
             .iter()
-            .for_each(|result| profiles.feed(job, result, run, log));
-        class_changed(&mut self.stored, profiles, job);
+            .for_each(|result| profiles.feed(job, (result, run), (log, kinds)));
+        class_changed(&mut self.stored, profiles, job, kinds);
     }
 
     /// Logs, when profiles are kept, that the checks start: a start's teaching of the ended jobs
@@ -612,13 +641,20 @@ impl JobSizes {
     }
 }
 
-/// Counts the profiles of `job`'s class changed in `stored`, when `profiles` hold them (a run that
-/// made no class changed none).
-fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord) {
-    let key = JobSizes::key_of(job);
-    if profiles.classes.get(&key).is_some() {
-        stored.class_changed(&key);
+/// Counts the profiles of `job`'s class, and of its kind when `kinds` is set, changed in
+/// `stored`, when `profiles` hold them (a run that made no class changed none).
+fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord, kinds: bool) {
+    for key in std::iter::once(JobSizes::key_of(job)).chain(kind_of(job, kinds)) {
+        if profiles.classes.get(&key).is_some() {
+            stored.class_changed(&key);
+        }
     }
+}
+
+/// The key of `job`'s kind when `kinds` is set: the class its `size-fallback` label names, when
+/// that is not its own class ([`JobSizes::fallback_key_of`]).
+fn kind_of(job: &JobRecord, kinds: bool) -> Option<Key> {
+    kinds.then(|| JobSizes::fallback_key_of(job)).flatten()
 }
 
 #[cfg(test)]

@@ -35,6 +35,51 @@ const HOST_MEMORY_HEAD: &str = "\n### Host memory, by the worst slot's use above
     projection\n\n| job | attempt | host | at ms | slot | projected (MiB) | used (MiB) | short (MiB) \
     |\n|---|--:|---|--:|--:|--:|--:|--:|\n";
 
+/// The text under the heading of the kind-curves section.
+const KINDS_TEXT: &str = "A class-curve placement has the curve basis and no kind curve. A \
+    kind-curve placement has a kind curve: the curve of the job's kind, present when its class \
+    has no passing curve; it booked the job when the basis is the curve (booked) and booked \
+    nothing otherwise (shadow: it would have booked). A run overran a curve when its peak CPU is \
+    more than 25% above the curve's peak over the slots its seconds reach. Short core-s is the \
+    CPU used above the curve, summed over the seconds of the runs with a CPU series.\n";
+
+/// The header of the table of kind curves.
+const KINDS_HEAD: &str = "\n| group | placements | share of placements | runs with usage | overran | \
+    overran % | short core-s |\n|---|--:|--:|--:|--:|--:|--:|\n";
+
+/// The header of the table of the classes with a kind curve.
+const KINDS_CLASS_HEAD: &str = "\n### Per class with a kind curve\n\n| class | kind curve | \
+    placements | share of placements | runs with usage | overran | overran % | short core-s |\n\
+    |---|---|--:|--:|--:|--:|--:|--:|\n";
+
+/// The row of a group of the kind-curves table with the cells `cells`.
+fn group(name: &str, cells: &str) -> String {
+    format!("| {name} | {cells} |\n")
+}
+
+/// The kind-curves section with the cells of its three groups and the rows of its classes.
+fn kinds(class: &str, booked: &str, shadow: &str, per_class: &str) -> String {
+    format!(
+        "\n## Kind curves\n\n{KINDS_TEXT}{KINDS_HEAD}{}{}{}{KINDS_CLASS_HEAD}{per_class}",
+        group("class curves", class),
+        group("kind curves booked", booked),
+        group("kind curves in shadow", shadow),
+    )
+}
+
+/// The cells of a group with no placement, in a report of `total` placements.
+fn no_kinds(total: u64) -> String {
+    let share = if total == 0 { "-" } else { "0.0%" };
+    format!("0 | {share} | 0 | 0 | - | 0.00")
+}
+
+/// The kind-curves section of `report`, from its heading to the next.
+fn section(report: &str) -> &str {
+    let from = report.find("\n## Kind curves").unwrap();
+    let to = report.find("\n## Largest misses").unwrap();
+    &report[from..to]
+}
+
 /// The note under the counts.
 const NOTE: &str = "Used by jobs counts only the jobs in the input with a series, so it is a lower \
     bound of a host's use and leaves out what no job owns, which the projection's residual \
@@ -43,8 +88,9 @@ const NOTE: &str = "Used by jobs counts only the jobs in the input with a series
 /// Everything the report prints after the counts, for a report with no rows at all.
 fn bare() -> String {
     format!(
-        "{NOTE}{HOSTS_HEAD}{CLASSES_HEAD}\n## Largest misses\n{JOB_CPU_HEAD}{JOB_MEMORY_HEAD}\
-         {HOST_CPU_HEAD}{HOST_MEMORY_HEAD}"
+        "{NOTE}{HOSTS_HEAD}{CLASSES_HEAD}{}\n## Largest misses\n{JOB_CPU_HEAD}{JOB_MEMORY_HEAD}\
+         {HOST_CPU_HEAD}{HOST_MEMORY_HEAD}",
+        kinds(&no_kinds(0), &no_kinds(0), &no_kinds(0), "")
     )
 }
 
@@ -183,10 +229,16 @@ fn a_curve_job_over_its_curve_in_one_slot_names_that_slot_and_the_exact_misses()
          1 with a usable CPU series, 1 with a usable memory series\n\
          {NOTE}{HOSTS_HEAD}| h1 | 1 | 0 | 0 (-) | 0.00 | 0.00 | 0 | 0 (-) | 0 |\n\
          {CLASSES_HEAD}| build | 1 | 1 | 1 | 0 | 0 | 0 | 2.67 | 3.00 | 2.00 | 4.00 | 300 | 250 | 1 |\n\
-         \n## Largest misses\n\
+         {}\n## Largest misses\n\
          {JOB_CPU_HEAD}| j1 | 1 | build | h1 | 2.00 | 2 | 4.00 | 3.00 |\n\
          {JOB_MEMORY_HEAD}| j1 | 1 | build | h1 | 50 | 300 | 250 |\n\
-         {HOST_CPU_HEAD}{HOST_MEMORY_HEAD}"
+         {HOST_CPU_HEAD}{HOST_MEMORY_HEAD}",
+        kinds(
+            "1 | 100.0% | 1 | 1 | 100.0% | 2.00",
+            &no_kinds(1),
+            &no_kinds(1),
+            ""
+        )
     );
     assert_eq!(said(&[job]), expected);
 }
@@ -695,4 +747,125 @@ fn a_host_adds_the_curve_only_of_a_job_it_booked_by_its_curve() {
         report.contains("| curve | 1 | h | 10000 | 0 | 4.00 | 5.00 | 1.00 |\n"),
         "{report}"
     );
+}
+
+/// A job of class `class` on host `h` that used `points` sixteenths of a core each second, placed
+/// with the CPU prediction `cpu`.
+fn cpu_job(job: &str, class: &str, points: &[u64], cpu: Value) -> Value {
+    record(
+        job,
+        "h",
+        &json!({
+            "className": class,
+            "cpuSeries": series(1, points, points.len() as u64 * 1_000_000),
+            "prediction": prediction(cpu, memory_flat(0)),
+        }),
+    )
+}
+
+/// A CPU prediction of a kind curve of `curve` millicores in every slot, booked by it.
+fn cpu_kind_booked(curve: u64) -> Value {
+    let mut cpu = cpu_curve(1000, &[curve; 65]);
+    cpu["kindCurveMillis"] = json!(vec![curve; 65]);
+    cpu
+}
+
+/// A CPU prediction of the flat number 1000 with a kind curve of `curve` millicores in every
+/// slot that booked nothing.
+fn cpu_kind_shadow(curve: u64) -> Value {
+    let mut cpu = cpu_flat(1000);
+    cpu["kindCurveMillis"] = json!(vec![curve.to_string(); 65]);
+    cpu
+}
+
+/// Class-curve placements are counted against all placements, a run overran when its peak is
+/// more than 25% above the curve's, exactly 25% above did not, and the CPU above the curve is
+/// summed either way.
+#[test]
+fn a_class_curve_run_overran_when_its_peak_is_over_a_quarter_above_the_curve() {
+    let report = said(&[
+        cpu_job("o", "c1", &[32, 32], cpu_curve(1000, &[1000; 65])),
+        cpu_job("n", "c2", &[32, 32], cpu_curve(1000, &[1600; 65])),
+        flat_job("f", "c3", &[16], 1000),
+    ]);
+    let expected = kinds(
+        "2 | 66.6% | 2 | 1 | 50.0% | 2.80",
+        &no_kinds(3),
+        &no_kinds(3),
+        "",
+    );
+    assert_eq!(section(&report), expected);
+}
+
+/// The curve's peak is taken over the slots a run's seconds reach: a later slot's higher value
+/// does not count for a short run.
+#[test]
+fn the_curve_peak_is_over_the_slots_the_run_reaches() {
+    let curve = slot_values(1000, &[(10, 9000)]);
+    let report = said(&[cpu_job("s", "c", &[64, 64], cpu_curve(1000, &curve))]);
+    let expected = kinds(
+        "1 | 100.0% | 1 | 1 | 100.0% | 6.00",
+        &no_kinds(1),
+        &no_kinds(1),
+        "",
+    );
+    assert_eq!(section(&report), expected);
+}
+
+/// A kind curve that booked a job and one that only shadowed it are counted apart, with the
+/// classes that had them, and a placement with no series counts as a placement but not a run.
+#[test]
+fn kind_curves_booked_and_in_shadow_are_counted_apart_by_class() {
+    let report = said(&[
+        cpu_job("b", "k1", &[32, 48], cpu_kind_booked(2000)),
+        cpu_job("s1", "k2", &[16, 16, 16], cpu_kind_shadow(4000)),
+        record(
+            "s2",
+            "h",
+            &json!({
+                "className": "k2",
+                "prediction": prediction(cpu_kind_shadow(4000), memory_flat(0)),
+            }),
+        ),
+    ]);
+    let expected = kinds(
+        &no_kinds(3),
+        "1 | 33.3% | 1 | 1 | 100.0% | 1.00",
+        "2 | 66.6% | 1 | 0 | 0.0% | 0.00",
+        "| k1 | booked | 1 | 33.3% | 1 | 1 | 100.0% | 1.00 |\n\
+         | k2 | shadow | 2 | 66.6% | 1 | 0 | 0.0% | 0.00 |\n",
+    );
+    assert_eq!(section(&report), expected);
+}
+
+/// A prediction reads its kind curve as a list of 65 numbers, JSON numbers or strings; a record
+/// without one reads as before, and one of another length leaves only that field off.
+#[test]
+fn the_kind_curve_is_read_whole_or_left_off_and_the_prediction_stays_readable() {
+    let none = read_prediction(&whole());
+    assert!(none.cpu.kind_curve.is_none());
+
+    let with = |kind: Value| {
+        let mut cpu = cpu_flat(1000);
+        cpu["kindCurveMillis"] = kind;
+        read_prediction(&prediction(cpu, memory_flat(0)))
+    };
+    let read = with(json!(vec!["1500"; 65]));
+    assert_eq!(read.cpu.basis, CpuBasis::NoProfile);
+    assert_eq!(
+        read.cpu.kind_curve.map(|curve| curve.as_slice().to_vec()),
+        Some(vec![1500; 65])
+    );
+    let numbers = with(json!(vec![7; 65]));
+    assert_eq!(
+        numbers
+            .cpu
+            .kind_curve
+            .map(|curve| curve.as_slice().to_vec()),
+        Some(vec![7; 65])
+    );
+    let short = with(json!(vec![7; 64]));
+    assert_eq!(short.cpu.basis, CpuBasis::NoProfile);
+    assert!(short.cpu.kind_curve.is_none());
+    assert!(with(json!([])).cpu.kind_curve.is_none());
 }

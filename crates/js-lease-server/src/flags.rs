@@ -11,7 +11,7 @@ use crate::config::Cli;
 use crate::error::StartupError;
 
 /// The flags that mean something only beside `--agent-pool-config`.
-const NEED_AGENT_POOL: [&str; 19] = [
+const NEED_AGENT_POOL: &[&str] = &[
     "--agent-hello-burst",
     "--agent-hello-interval",
     "--require-host-credential",
@@ -25,6 +25,7 @@ const NEED_AGENT_POOL: [&str; 19] = [
     "--score-slack-tolerance-ppm",
     "--key-share-percent",
     "--placement-curves",
+    "--placement-kind-curves",
     "--curve-hosts",
     "--cold-cpu-millis",
     "--cold-memory-bytes",

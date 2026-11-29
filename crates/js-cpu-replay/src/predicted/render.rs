@@ -8,15 +8,16 @@ use js_types::CpuBasis;
 
 use super::input::{Input, Run};
 use super::judge::{HOST_SLOTS, Row, analyse};
+use super::kinds;
 
 /// Millicores (or millicore-seconds) as cores (core-seconds) with two decimals.
-fn cores(milli: u64) -> String {
+pub(super) fn cores(milli: u64) -> String {
     let hundredths = milli.saturating_add(5) / 10;
     format!("{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
 /// `part` of `whole` as a percentage with one decimal, `-` of nothing.
-fn percent(part: u64, whole: u64) -> String {
+pub(super) fn percent(part: u64, whole: u64) -> String {
     (u128::from(part) * 1000)
         .checked_div(u128::from(whole))
         .map_or_else(
@@ -84,8 +85,8 @@ fn largest<T>(mut rows: Vec<(u64, &Run, T)>, top: usize) -> Vec<(u64, &Run, T)> 
     rows
 }
 
-/// The report of `input`: the header, the table of hosts, of classes and the `top` largest
-/// misses of each of four kinds. `hide_classes` names the classes `class 1`, `class 2` and so
+/// The report of `input`: the header, the table of hosts, of classes, of kind curves and the
+/// `top` largest misses of each of four kinds. `hide_classes` names the classes `class 1`, `class 2` and so
 /// on.
 #[must_use]
 pub fn report(input: &Input, top: usize, hide_classes: bool) -> String {
@@ -207,6 +208,7 @@ pub fn report(input: &Input, top: usize, hide_classes: bool) -> String {
             class.over,
         );
     }
+    kinds::write(&mut out, &rows, &labels);
     out.push_str("\n## Largest misses\n");
     let jobs_cpu: Vec<_> = rows
         .iter()
