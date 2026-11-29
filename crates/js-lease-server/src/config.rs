@@ -207,8 +207,7 @@ pub struct Cli {
     /// unless `--curve-hosts` names some. Needs `--agent-pool-config`.
     #[arg(long, default_value = "off", value_parser = placement_curves::parse)]
     pub placement_curves: Curves,
-    /// `--curve-hosts` and `--curve-max-wait-seconds`, which book only under `on` (`shadow`
-    /// judges the hosts named by curve for its log line alone).
+    /// `--curve-hosts` (booking only under `on`) and the removed `--curve-max-wait-seconds`.
     #[command(flatten)]
     pub curve: CurveFlags,
     /// The CPU, in millicores from 250, a queued job that names no CPU books while neither its
@@ -568,14 +567,15 @@ pub struct Config {
 }
 
 impl Config {
-    /// Checks `cli`: `--pool-config` is not given (it is refused with the migration), a
-    /// listen address that is not loopback has TLS flags, the token files are owner-only
-    /// and hold tokens, the pool files are valid, and agents register hosts
-    /// (`--agent-pool-config`, or a registering `[[pool]]` of `--config`).
+    /// Checks `cli`: `--pool-config` is not given (it is refused with the migration), nor the
+    /// removed `--curve-max-wait-seconds`; a listen address that is not loopback has TLS flags,
+    /// the token files are owner-only and hold tokens, the pool files are valid, and agents
+    /// register hosts (`--agent-pool-config`, or a registering `[[pool]]` of `--config`).
     pub fn from_cli(cli: Cli) -> Result<Self, StartupError> {
         if cli.pool_config.is_some() {
             return Err(StartupError::new("--pool-config", flags::AGENTLESS_REMOVED));
         }
+        placement_curves::refuse_wait_bound(&cli)?;
         let given = flags::recorded(&cli)?;
         if let Some(path) = &cli.config {
             if let Some(flag) = given.first() {

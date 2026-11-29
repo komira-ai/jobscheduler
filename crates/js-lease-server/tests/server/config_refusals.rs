@@ -80,7 +80,7 @@ fn an_unknown_table_or_field_is_refused_with_the_known_ones() {
          require_host_credential, placement, estimate_feed, cpu_slack, pack_limit, \
          backfill_bounds_enforced, backfill_margin, score_balance, \
          score_slack_tolerance_ppm, key_share_percent, cold_cpu_millis, \
-         cold_memory_bytes, cold_memory_bytes_on, cold_cpu_millis_on, placement_curves, curve_hosts, curve_max_wait_seconds, usage_db, \
+         cold_memory_bytes, cold_memory_bytes_on, cold_cpu_millis_on, placement_curves, curve_hosts, usage_db, \
          usage_off, \
          profile_store_bytes, \
          history_retention_days, alert_webhook_url, alert_webhook_token_file, alert_repeat_after, \
