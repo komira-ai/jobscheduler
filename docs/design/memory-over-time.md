@@ -1,7 +1,7 @@
 # Booking memory from the learned profiles, without killing a job on a wrong estimate
 
 Status: design for review. Nothing on this page is built except its step 2, the memory shadow
-(komira-ai/jobscheduler#1254). It follows [placement-profiles-live.md](placement-profiles-live.md), whose
+(komira-ai/jobscheduler#1254), and its step 1d, the retry with more memory of a job killed at its own memory limit. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
 question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The
 owner has since asked that placement use the memory profiles too. This page says how, and what keeps a host safe
@@ -65,7 +65,10 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   get no `memory.max`, `memory.high` or `memory.swap.max` (`crates/js-contain/src/cgroup.rs:313-315`). They get
   `memory.oom.group`, so a kernel kill takes the whole job (`cgroup.rs:306`). The only memory bound is the booking
   test against `memory_schedulable_percent` (rule B14). A job above its booking runs on, and its class books higher
-  next time.
+  next time. A kill at a job's own limit (`OomOutcome::OwnLimit`, the agent's `out-of-memory`) therefore comes only
+  from a lease an agent of an earlier release made with its booking as `memory.max` and this one adopted, or from a
+  limit the job put on a cgroup of its own (`crates/js-agent/src/crun/spec.rs`, `exit_of`). The service used to end
+  such a job `Failed`, reason `MEMORY`, and never retry it; kbf reran it as a new job up to 2 times (build step 1d).
 - **A host short of memory is not seen, and its victim is failed.**
   - The agent tells a kill for host memory from a kill for the lease's own limit (`OomOutcome::BusyNode`,
     `cgroup.rs:414-428`). But `exit_of` drops it (`crates/js-agent/src/crun/spec.rs:226-241`), so the job reaches the
@@ -117,6 +120,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 | 2 | The margin, and how it is learned | The curve's own margin, x1.2 + 128 MiB on the class's 90th percentile, not tuned per class. A class learns whether it may use its curve, from a held-out check (sections 2, 4) |
 | 3 | What protects a host when real memory passes the projection | No per-job limit (as today). A measured floor. `memory_schedulable_percent` 95 as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried on another host with the same booking, outside the job's retry policy, at most 3 times; its class is taught from the run (build step 1) |
+| 4b | A job the kernel kills at its own memory limit | Run again at once with twice the larger of its booking and the most it held, outside the job's retry policy, while its booking can still grow; its class is taught the kill (build step 1d) |
 | 5 | Fallback to flat | Six checks. Any failure books flat at the next pass (section 4) |
 | 6 | Canary | `--memory-curve-hosts` (file key `server.memory_curve_hosts`), named hosts, a subset of the CPU curve hosts (section 5) |
 | 7 | What the lead reads, and off | One table of go numbers and one of stop numbers (section 6). Off: drop `--memory-curve-hosts` and restart (section 5) |
@@ -154,8 +158,47 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
      - The kernel tends to pick the largest job, which is often the one that was above its charge.
    - **1c: signals.** The agent reports the host's swap size in its facts and its swap in use in each heartbeat.
      `js host list` shows the swap size. The server counts host-memory ends per host.
+   - **1d: a kill at the job's own memory limit, run again with more memory.** Built. The owner's rule: kbf sends no
+     memory, so the service, which sized the job, steps it up and runs it again; no client sizes memory or reruns for
+     a kill.
+     - **What it is.** The agent's `out-of-memory`, which ends the attempt `FAILED`, reason `MEMORY` (READ above). The
+       agent tells it apart from 1a's host-memory kill; the service tells it apart by its reason.
+     - **Job service.** For a job that names no memory and does not book the whole host, `end_or_retry` puts the job
+       back in the queue at once, in a branch before the policy's decision, as 1a's: whatever the job's retry policy,
+       with `next`'s gates (placed, starting or running, no cancel asked for), outside `max_attempts`
+       (`AttemptTrail::policy_number` leaves out the attempts run again for memory), and with no host bar: the kill
+       was the booking's. The next attempt books at least twice the larger of the killed attempt's booking and the
+       most it held (its group's `memory.peak` or its series' peak), held at the largest host's bookable memory. The
+       job keeps that least for every later attempt (`JobRecord::retry_memory_bytes`, job tag 77, additive: B8), so
+       a server restart or a class floor that decays does not book the next attempt less.
+     - **How much larger, with no setting.** The peak at the kill is where the kernel stopped the job, not what it
+       needed. Twice the larger of it and the booking is the step whose ladder places a job, whatever its need above
+       the booking, at most four times the memory-time of a run booked at its need: a constant step `r` costs
+       `r × r / (r - 1)`, least at 2. It is the step by which a kill already raised its class's floor.
+     - **The bound, with no setting.** A retry follows only when the kill came at or above the attempt's booking (a
+       kill below it hit a limit the job set itself, which no booking moves) and the attempt was booked at least what
+       the kill before it asked for. So each retry books at least twice the one before, none books more than the
+       largest host, and a job is run again for memory at most one more time than the doublings from its first
+       booking to that host's memory: from 1 GiB, the least a class books, to 256 GiB, 9. The booking that first
+       reaches the largest host runs once more at that size (the rule does not know the hosts), and that attempt's kill,
+       booked less than it asked for, ends the job `FAILED`, reason `MEMORY`. Each retry's `RETRY_SCHEDULED` event
+       says what the attempt booked and what the next books, in MiB.
+     - **Taught.** The retry clears the attempt's result, so the kill teaches its class from the job's attempt
+       history when the attempt's allocation is freed (`crates/js-sched-placer/src/sizes_retried.rs`): a kill at its
+       booking, raised to what the retry asked for, so the next job of the class books at least that while the floor
+       holds (`js_sizing::kill_floor`). A kill that ends a job raises its class by the same rule (it was twice the
+       booking alone). A server that starts after the retry does not teach that kill again: it reads the ended jobs'
+       results, and the job's own later run teaches its class when it ends.
+     - **Shared with 1a and 1b, when they land.** 1a's host-memory kill is to take the same branch before the policy's
+       decision, the same count of the attempts outside the policy (`AttemptTrail::policy_number`) and the same store
+       commit (`JobStore::retry_txn`'s, which `retry_for_memory` shares), each with a case per cause. Once 1b keeps an
+       attempt's usage on its record, a kill run again for memory is to give its class its peak from it too.
+     - **The same pull request amends** [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md):
+       its decision 3, the row of the table of what retries, and its sections on backoff, host bars, metrics,
+       compatibility and kbf.
    - **kbf** reads `HOST_MEMORY` at the bound as a farm fault against its own rerun budget, not as a step up its memory
-     ladder. That is kbf's change, because kbf owns its budgets.
+     ladder. That is kbf's change, because kbf owns its budgets. It also stops rerunning a `MEMORY` end (its
+     `RESUBMITS`): the service already ran the job up to the largest host.
 2. **The memory shadow.** Built (komira-ai/jobscheduler#1254). Its per-slot counts on the farm set the margin and the
    cushion.
 3. **The remaining maximum on named hosts,** behind `--memory-curve-hosts`, with the checks of section 4 and the tests
@@ -360,7 +403,8 @@ Also flat:
 - a whole-host job;
 - a class with no profile;
 - a host not named;
-- a job past the wait bound `server.curve_max_wait_seconds`. One wait bound covers both axes.
+- nothing else: as for CPU, a job whose curve fits no host waits for one, and is never booked flat after a wait
+  (the CPU wait bound `server.curve_max_wait_seconds` was removed, and memory has none).
 
 **Compile classes.** Mojo compiles are the likeliest late or spiky runs: a link step near the end. Checks 3, 4 and
 6 are what keep such a class flat until its runs show it safe. The tail booking under-weights a short late spike
@@ -430,6 +474,10 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
     host-memory attempt's reason as unknown, so it no longer counts that attempt toward the bound of 3.
   - A kbf of the release before reads `HOST_MEMORY` as an unknown reason on a failed job, and treats it as a failure,
     as today.
+  - The retry for memory (build step 1d) adds job tag 77 and nothing on any wire. A client of the release before sees
+    a job it did not ask to retry go back to `QUEUED`, with fields it already reads. A server of the release before
+    carries the tag, sizes such a job by its class alone and counts the retried kill as an attempt of the policy.
+    The tag's tests read a row without it (an older build's) and keep a value they cannot read (a later build's).
   - The build pull request names the test that runs the previous release against the new data, and the reverse.
 
 ### The off line
@@ -522,6 +570,13 @@ The minimum, in the repository's simulator and unit tests:
   - a job with a retry policy keeps its whole `max_attempts` for its own retries after a host-memory end;
   - its class is taught a held sample of its peak, and the run is scored in check 3 by its series up to the kill;
   - an agent of the release before sends a plain failure, handled as today.
+- **Own-limit end (build step 1d):**
+  - a job whose memory the history sizes, killed at its own limit, is queued again at once without a retry policy,
+    booking twice the larger of its booking and what it held, and succeeds there;
+  - a job with a retry policy keeps its whole `max_attempts` after a retry for memory;
+  - a job that names its memory, a kill below its booking and a cancel end the job `FAILED`, reason `MEMORY`;
+  - a job every booking kills ends after its booking reached the largest host, its events naming each booking;
+  - the next job of its class books at least what the kill asked for.
 
 ## 8. Considered and not chosen
 - **A per-job limit, `memory.high`, or evicting or moving a job when a host runs short.** Each kills, throttles or
@@ -533,6 +588,10 @@ The minimum, in the repository's simulator and unit tests:
 - **Keeping js-sched's flat memory guard on named hosts.** Curves would give nothing back (section 3).
 - **A host-memory end as `Lost`.** A lost attempt retries only under the job's own retry policy, and it teaches
   nothing.
+- **A fixed number of retries for memory, or a step set per pool.** Either is a setting no measurement fixes. The
+  doubling up to the largest host bounds the retries by what the hosts have.
+- **Running a kill below its booking again.** Its limit is the job's own, so every booking up to the largest host
+  would be killed at the same point.
 - **A learned margin per class.** It is one more estimate that can be wrong. The held-out check does its job.
 - **Charging a queued job its age-0 charge.** It gains little, and the store could no longer check memory by flat
   bookings.

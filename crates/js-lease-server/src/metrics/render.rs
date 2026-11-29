@@ -220,7 +220,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help = "Jobs lost with their host or container.";
     counter(&mut out, "js_jobs_lost_total", help, lost);
     let name = "js_job_retries_total";
-    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's) or host-lost.";
+    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost or memory (a kill at the job's own memory limit, run again with more memory outside the retry policy).";
     family(&mut out, name, "counter", help);
     for (outcome, count) in RETRY_OUTCOMES.iter().zip(&recorder.retries) {
         let count = count.load(Ordering::Relaxed);
@@ -250,9 +250,6 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     submit_phases(&mut out, recorder);
     callbacks(&mut out, recorder);
     refusals(&mut out, recorder);
-    let expired = recorder.curve_wait_expiries.load(Ordering::Relaxed);
-    let help = "Queued jobs of a curve class that waited past the wait bound (server.curve_max_wait_seconds) with no host fitting their curve, and were tested with their flat number from then on. A rise means curves book more than the hosts can give.";
-    counter(&mut out, "js_curve_wait_expiries_total", help, expired);
     start_refusals(&mut out, recorder);
     bodies_too_large(&mut out, recorder);
     unknown(&mut out, recorder);

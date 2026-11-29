@@ -172,8 +172,10 @@ its start (`taught`) counts the runs that gave a class a sample, not the jobs it
 
 **What a run teaches.** When a pass sees a job's allocation freed, it reads the job once and gives the estimator one run: an exit 0 is
 a success; any other exit, a wall limit or a failed input a failure, which teaches the memory nothing; a stop for memory is a kill at
-the job's own limit, which raises the class's floor to twice the booking it died at (only an agent that still held a job at its
-booking reports it); the kill is a sample of at least that booking. A success's peak is a measurement whatever its booking: the crun
+the job's own limit, which raises the class's floor to twice the larger of the booking it died at and the most it held (only an
+agent that still held a job at its booking, or a job that set a limit of its own, reports it); the kill is a sample of at least that
+booking. A kill the job service ran again with more memory teaches the same, from the job's attempt history, when the killed
+attempt's allocation is freed ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.3). A success's peak is a measurement whatever its booking: the crun
 runtime writes no `memory.max`, so a peak above the booking is taken as it is, and a run that used more than its booking raises the
 class's next booking at once, with the margin, while it is one of fewer than 20 runs of its class; from the 20th run on it is one
 sample among the last 32, and it raises the booking when a second such run joins it (7.7: one outlier does not hold a class up). But a success whose group's `memory.peak` came within 5% of its booking and stayed

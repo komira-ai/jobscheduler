@@ -50,7 +50,8 @@ use js_sizing::Bounds;
 
 use super::kill::{Kills, kills_of};
 use super::profile::Profiles;
-use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run, run_of};
+use super::retried::run_or_kill_of;
+use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run};
 use crate::place::SchedPlacer;
 
 /// The freed jobs a teaching of the ended jobs holds until it is taught ([`Teaching`]).
@@ -100,7 +101,7 @@ impl Held {
         which: Kills,
     ) -> Vec<Key> {
         let kills = kills_of(job, booked, which);
-        let run = run_of(job, booked).map(|(run, day, _)| (run, day));
+        let run = run_or_kill_of(job, booked).map(|(run, day, _)| (run, day));
         let runs = kills.iter().map(|kill| (kill.run, kill.day)).chain(run);
         let mut taught = Vec::new();
         for (run, day) in runs {

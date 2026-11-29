@@ -14,6 +14,9 @@ use js_types::HostId;
 use super::*;
 use crate::agent_api::job_rig::{BOOKED, placed, spec, tables};
 
+#[path = "job_retry_memory_tests.rs"]
+mod memory;
+
 /// A sink that records the retries and the exhausted attempts it is told of, and counts
 /// nothing else.
 #[derive(Debug, Default)]

@@ -254,6 +254,7 @@ mod ids;
 #[cfg(any(test, feature = "test-support"))]
 pub mod interfere;
 pub mod keys;
+mod memory_retry;
 mod node;
 mod queue;
 mod record;
@@ -281,6 +282,7 @@ pub use ids::{
     AllocationId, ClientName, ClientNameError, DEFAULT_CLIENT_NAME, IdSource, InstanceId, JobId,
     JobIdError, MAX_CLIENT_NAME_LEN, MAX_JOB_ID_LEN, MintError, RandomIds,
 };
+pub use memory_retry::{MemoryEnd, MemoryRetry, after_kill, memory_retry};
 pub use node::{
     AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Orphan,
     Retire, SessionDigest,

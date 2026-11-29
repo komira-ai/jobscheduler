@@ -151,10 +151,6 @@ impl PassMetrics for Watched<'_> {
         self.metrics.refused(host, reason);
     }
 
-    fn curve_wait_expired(&self) {
-        self.metrics.curve_wait_expired();
-    }
-
     fn queue_status_written(&self) {
         self.metrics.queue_status_written();
     }
