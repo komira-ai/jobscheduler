@@ -116,6 +116,10 @@ pub(super) struct ClassProfile {
     /// How each of the class's last successful runs did against the memory curve the class had
     /// before it (memory checks 3 and 4).
     held_out: HeldOutWindow,
+    /// Whether each of the class's last scored runs its host's memory ended held more than its
+    /// booking, a scored run that ran to its end passing (`sizes_kill`): while it holds a miss the
+    /// memory shadow reads no memory curve for the class ([`JobSizes::memory_curve_of`]).
+    kills: HeldOutWindow,
     /// The end of the latest run taught or checked, in milliseconds since the epoch.
     last_ended_ms: u64,
 }
@@ -129,6 +133,7 @@ impl ClassProfile {
             memory: Profile::new(MEMORY_UNIT),
             memory_series: SeriesWindow::default(),
             held_out: HeldOutWindow::default(),
+            kills: HeldOutWindow::default(),
             last_ended_ms: 0,
         }
     }
@@ -372,6 +377,10 @@ impl Profiles {
         );
         class.series.push(usable(cpu.status));
         class.memory_series.push(usable(memory.status));
+        // A run its class booked flat that ran to its end passes the shadow's gate.
+        if memory.checked.is_some() {
+            class.kills.push(true, true);
+        }
         (cpu, memory)
     }
 
@@ -387,6 +396,7 @@ impl Profiles {
         let missed = held > charge;
         // What it held up to the kill is in `held`: its exact peak is scored there too.
         class.held_out.push(!missed, true);
+        class.kills.push(!missed, true);
         if log {
             info!(
                 job = %job.id,
@@ -394,7 +404,7 @@ impl Profiles {
                 held_bytes = held,
                 charge_bytes = charge,
                 missed,
-                misses = class.held_out.misses(),
+                misses = class.kills.misses(),
                 "a run its host's memory ended was scored against what its class charged it"
             );
         }
@@ -490,8 +500,8 @@ impl JobSizes {
     /// The memory curve `key`'s class would hold for a job whose flat memory booking is
     /// `flat_bytes`, at `now` ([`MemoryCurve::of`]): `Some` while profiles are kept (under
     /// [`Curves::Shadow`] and [`Curves::On`]) for a class whose memory profile has scored enough
-    /// runs and none of whose last scored runs held more than it was charged (check 3: a run its
-    /// host's memory ended above its booking keeps its class flat for the next 16). Nothing
+    /// runs and none of whose last scored runs its host's memory ended held more than its
+    /// booking (such a run keeps its class flat for the next 16 scored runs). Nothing
     /// books it: only the memory shadow reads it (`crate::engine`'s `memory_shadow`). `key` is
     /// the job's own class, never its fallback or its client's.
     pub(crate) fn memory_curve_of(
@@ -501,7 +511,7 @@ impl JobSizes {
         now: FarmTime,
     ) -> Option<MemoryCurve> {
         let class = self.profiles.as_ref()?.classes.get(key)?;
-        let class = Some(class).filter(|class| class.held_out.misses() == 0)?;
+        let class = Some(class).filter(|class| class.kills.misses() == 0)?;
         MemoryCurve::of(&class.memory, flat_bytes, now.as_millis())
     }
 
