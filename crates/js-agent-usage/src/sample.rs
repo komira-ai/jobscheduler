@@ -45,6 +45,11 @@ pub struct Sample {
     /// wired pages and the compressor's). `None` when that file cannot be read or lacks a line; the
     /// rest of the sample stands.
     pub host_nonfile_bytes: Option<u64>,
+    /// The whole host's swap in use, in bytes: `SwapTotal - SwapFree` of `/proc/meminfo`, read
+    /// with `host_nonfile_bytes` from the same text. `None` when that file cannot be read or
+    /// lacks a swap line, and on a Mac, whose agent does not read it; the rest of the sample
+    /// stands.
+    pub host_swap_used_bytes: Option<u64>,
     /// The actions cgroup's `active_file`.
     pub active_file_bytes: u64,
     /// Whether the actions cgroup has a CPU limit, from its `cpu.max`. A reader that cannot

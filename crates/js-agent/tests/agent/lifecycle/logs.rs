@@ -190,6 +190,7 @@ pub(super) fn full_load() -> NodeLoad {
         working_set_bytes: MAX_MEMORY_BYTES,
         active_file_bytes: MAX_MEMORY_BYTES,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
         actions_cpu_limited: true,
         covered: (0..MAX_LOAD_LEASES).map(id).collect(),
         clocks: (0..MAX_LOAD_LEASES)

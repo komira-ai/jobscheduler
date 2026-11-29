@@ -76,6 +76,7 @@ fn table_on(hosts: &[&str], clock: ManualClock) -> Registry {
             host_id: (*host).into(),
             pool: "rack".into(),
             agent_version: "0.1.0".into(),
+            swap_bytes: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 8000,

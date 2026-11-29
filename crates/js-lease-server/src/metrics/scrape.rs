@@ -171,5 +171,6 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
         live: entry.state == Some(HostState::Live),
         cpu_pressure_some_usec: entry.cpu_pressure_some_usec,
         actions_oom_events: entry.actions_oom_events,
+        host_swap_used_bytes: entry.host_swap_used_bytes,
     }
 }

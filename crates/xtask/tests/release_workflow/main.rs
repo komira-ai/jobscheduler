@@ -5,7 +5,7 @@
 //! wait for `ci` before the release (`plan` needs nothing and no job waits for `ci`)
 //! and no concurrency group, `id-token: write` and `contents: write`
 //! only where they are meant, every attestation signed by artifacts.yml, the apt jobs'
-//! permissions, and the gamma step's shape. The fast lane's jobs (`unit-tests`, `turn`,
+//! permissions, and the gamma step's shape. The fast lane's jobs (`queue-run`, `unit-tests`, `turn`,
 //! `desired`, `deployed`, `release-red`, `release-green`) are held by `fast_lane`; the gate
 //! before the farm (`blackbox`) by `blackbox`; what GitHub does with the needs graph and the job
 //! conditions, run over release scenarios, by `skip_rule`; the shape of each apt job by
@@ -183,6 +183,7 @@ fn a_push_to_main_is_the_only_releasing_trigger() {
     let jobs = jobs(&text);
     let mut gated: Vec<String> = [
         "plan",
+        "queue-run",
         "unit-tests",
         "turn",
         "desired",

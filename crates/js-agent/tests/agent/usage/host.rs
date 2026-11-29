@@ -3,7 +3,7 @@
 
 use js_agent::usage::{
     HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_STAT, host_cpu, host_nonfile,
-    parse_meminfo_nonfile_bytes, parse_proc_stat_busy_usec,
+    parse_meminfo_nonfile_bytes, parse_meminfo_swap_used_bytes, parse_proc_stat_busy_usec,
 };
 
 use crate::support::FakeFiles;
@@ -139,4 +139,44 @@ fn the_hosts_nonfile_memory_is_read_from_proc_meminfo() {
     let short = FakeFiles::default().with(PROC_MEMINFO, "MemTotal: 1 kB\n");
     assert_eq!(host_nonfile(&short), None);
     assert_eq!(PROC_MEMINFO, "/proc/meminfo");
+}
+
+/// The swap lines of a host with 32 GiB of swap of which 24 GiB is free, so 8 GiB is in use.
+const MEMINFO_SWAP: &str = "SwapCached:        12345 kB\n\
+                            SwapTotal:      33554432 kB\n\
+                            SwapFree:       25165824 kB\n";
+
+/// Asserts swap in use read from `/proc/meminfo`: total less free, in bytes, in any line order;
+/// 0 for a host with no swap and for one with none in use; never below 0; a missing line or a
+/// non-number refused; and an overflow saturating. Catches `SwapCached` read as a swap line, free
+/// swap reported as used, a negative result wrapped round, and a missing line read as 0, which
+/// would claim a host has swap it does not report.
+#[test]
+fn meminfo_swap_used_table() {
+    let gib = 1024_u64 * 1024 * 1024;
+    let text = format!("{MEMINFO}{MEMINFO_SWAP}");
+    assert_eq!(parse_meminfo_swap_used_bytes(&text), Some(8 * gib));
+    let reversed = text.lines().rev().collect::<Vec<_>>().join("\n");
+    assert_eq!(parse_meminfo_swap_used_bytes(&reversed), Some(8 * gib));
+    let none_set_up = "SwapTotal: 0 kB\nSwapFree: 0 kB\n";
+    assert_eq!(parse_meminfo_swap_used_bytes(none_set_up), Some(0));
+    let all_free = "SwapTotal: 64 kB\nSwapFree: 64 kB\n";
+    assert_eq!(parse_meminfo_swap_used_bytes(all_free), Some(0));
+    // More free than total (a torn read): nothing in use, not negative.
+    let torn = "SwapTotal: 4 kB\nSwapFree: 9 kB\n";
+    assert_eq!(parse_meminfo_swap_used_bytes(torn), Some(0));
+    for key in ["SwapTotal:", "SwapFree:"] {
+        let without = text
+            .lines()
+            .filter(|line| !line.starts_with(key))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(parse_meminfo_swap_used_bytes(&without), None, "{key}");
+        let garbled = text.replace(key, &format!("{key} x"));
+        assert_eq!(parse_meminfo_swap_used_bytes(&garbled), None, "{key}");
+    }
+    assert_eq!(parse_meminfo_swap_used_bytes(MEMINFO), None);
+    assert_eq!(parse_meminfo_swap_used_bytes(""), None);
+    let huge = "SwapTotal: 18446744073709551615 kB\nSwapFree: 0 kB\n";
+    assert_eq!(parse_meminfo_swap_used_bytes(huge), Some(u64::MAX));
 }

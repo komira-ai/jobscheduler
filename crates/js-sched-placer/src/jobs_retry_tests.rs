@@ -71,6 +71,7 @@ fn lost() -> AttemptRecord {
         reason: None,
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     }
 }
 
