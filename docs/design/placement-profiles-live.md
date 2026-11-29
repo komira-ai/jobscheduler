@@ -304,13 +304,15 @@ curve job otherwise                         (past 128 s already, or past its rec
 - A slot no kept run reached charges 0. The class's runs had all ended by then.
 A job that books flat is charged the same way, its flat number standing for `B_j` at every slot, with the survival of
 its class's profile (`Curve::level`): every class keeps a profile under `shadow` and `on`, whatever its checks, so
-only a job that named its CPU or whose class has no profile yet is charged its flat number at every slot.
+only a job that named its CPU, whose class has no profile yet, or whose start the placer has not read yet (its age is
+unknown) is charged its flat number at every slot.
 The host's booked CPU, with the reading faded into it, is then:
 ```
 B_h    = max( 0, P_h + V_cpu - sum_j flat_j )                             what the scheduler books beyond the jobs
 E_h    = measured + V_cpu - sum_{j started} C_j(0)                         the reading beside the started jobs, now
 R_h(k) = max( B_h, max(0, E_h) x f(k) )
-D_h(k) = min( max(0, -E_h) x f(k), sum_{j started} C_j(k) )
+U_h    = what the leases no completed reading window covers book (they started inside the newest window)
+D_h(k) = min( max(0, sum_{j started} C_j(0) - U_h - measured - V_cpu) x f(k), sum_{j started} C_j(k) - U_h )
 L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 ```
 - `f(k)` is the share of a host's excess over its bookings still there `2k` seconds later (`FADE_PERMILLE` in
@@ -319,8 +321,12 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
   regression on itself, second by second, of what the jobs on a host used beyond what they booked.
 - `P_h` is every action lease of the host at its flat cost, with no reading: a reading in `B_h` would hold the host
   at the reading at every slot.
-- With no usable reading (none yet, or the host in fallback) `E_h` is the VMs' CPU beside the started jobs and lowers
-  nothing.
+- With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU beside the
+  started jobs and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
+  (`L_h(0) - sum_j flat_j`), as the scheduler charges such a host.
+- A reading lowers only the jobs it covers. Its windows are the last completed ones, so a job that started inside the
+  newest window uses CPU no reading shows yet; `U_h` (`LoadView::uncovered_cpu_millis`) is charged in full until a
+  window covers it. Without that, jobs that start together read as idle and the host looks empty.
 - `L_h(0)` is the host's charges now, with the reading in full; with every job flat, no profile and the reading
   at the jobs' charges, it is the scheduler's charge above, every job at its flat number.
 - The reading's term nets only the started jobs' charges. A job placed and not started is in no reading, so netting

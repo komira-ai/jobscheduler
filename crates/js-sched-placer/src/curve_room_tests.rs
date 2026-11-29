@@ -432,38 +432,94 @@ fn a_class_with_11_usable_series_books_flat_and_with_12_its_curve() {
 /// the scheduler books (every lease and the VMs, with no reading in it) beyond the jobs' flat
 /// numbers (`bookings - flat_sum`); the reading and the VMs beyond the started jobs' charges, and
 /// below them (one of the two is 0); with no usable
-/// reading nothing is below and only the VMs can be above; and each term saturates at 0 and at the
-/// top. Catches a term dropped, two merged, a reading that lowers nothing, a missing reading read
-/// as 0 cores busy (which would show every started job as far below its charge), and a
-/// subtraction that wraps.
+/// reading nothing is below and only the VMs can be above; each term saturates at 0 and at the
+/// top; and what the leases no completed reading window covers yet book is never lowered: of 20
+/// started and 6 read, `below` is 14 with none uncovered, 9 with 5, 0 with 14 (the covered 6 are
+/// what is read), 0 with 15, with all 20 and with more than the started (30, and the top), while
+/// `above` and `booked` do not move with it. Catches a term dropped, two merged, a reading that
+/// lowers nothing, a missing reading read as 0 cores busy (which would show every started job as
+/// far below its charge), a subtraction that wraps, and an uncovered lease netted from the
+/// reading as if it were read.
 #[test]
 fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_jobs() {
-    assert_eq!(folded(100, 40, (Some(30), 5), 20), (60, 15, 0), "above");
-    assert_eq!(folded(100, 90, (Some(80), 10), 20), (10, 70, 0), "above");
-    assert_eq!(folded(45, 40, (Some(30), 15), 40), (5, 5, 0), "both 5");
     assert_eq!(
-        folded(10, 40, (Some(3), 3), 20),
+        folded(100, 40, (Some(30), 5), (20, 0)),
+        (60, 15, 0),
+        "above"
+    );
+    assert_eq!(
+        folded(100, 90, (Some(80), 10), (20, 0)),
+        (10, 70, 0),
+        "above"
+    );
+    assert_eq!(folded(45, 40, (Some(30), 15), (40, 0)), (5, 5, 0), "both 5");
+    assert_eq!(
+        folded(10, 40, (Some(3), 3), (20, 0)),
         (0, 0, 14),
         "20 started, 6 read"
     );
     assert_eq!(
-        folded(50, 50, (Some(20), 0), 20),
+        folded(50, 50, (Some(20), 0), (20, 0)),
         (0, 0, 0),
         "read = started"
     );
     assert_eq!(
-        folded(100, 40, (None, 5), 20),
+        folded(100, 40, (None, 5), (20, 0)),
         (60, 0, 0),
         "no reading, VMs 5 of 20"
     );
     assert_eq!(
-        folded(100, 40, (None, 25), 20),
+        folded(100, 40, (None, 25), (20, 0)),
         (60, 5, 0),
         "no reading, VMs 25 of 20"
     );
     let top = u64::MAX;
-    assert_eq!(folded(0, 0, (Some(top), top), 0), (0, top, 0), "saturating");
-    assert_eq!(folded(0, top, (Some(0), 0), 5), (0, 0, 5), "booked below 0");
+    assert_eq!(
+        folded(0, 0, (Some(top), top), (0, 0)),
+        (0, top, 0),
+        "saturating"
+    );
+    assert_eq!(
+        folded(0, top, (Some(0), 0), (5, 0)),
+        (0, 0, 5),
+        "booked below 0"
+    );
+
+    for (uncovered, below) in [
+        (0, 14),
+        (5, 9),
+        (14, 0),
+        (15, 0),
+        (20, 0),
+        (30, 0),
+        (top, 0),
+    ] {
+        assert_eq!(
+            folded(10, 40, (Some(3), 3), (20, uncovered)),
+            (0, 0, below),
+            "20 started, {uncovered} uncovered, 6 read"
+        );
+    }
+    assert_eq!(
+        folded(100, 40, (Some(30), 5), (20, 20)),
+        (60, 15, 0),
+        "above does not move with the uncovered"
+    );
+    assert_eq!(
+        folded(100, 40, (None, 5), (20, 3)),
+        (60, 0, 0),
+        "no reading, some uncovered"
+    );
+    assert_eq!(
+        folded(0, 0, (Some(0), 0), (top, 0)),
+        (0, 0, top),
+        "started at the top, all covered"
+    );
+    assert_eq!(
+        folded(0, 0, (Some(0), 0), (top, top)),
+        (0, 0, 0),
+        "started at the top, all uncovered"
+    );
 }
 
 /// A host `a` holding 1000 m of one running job, a reading of `used` busy cores (millicores) over its
