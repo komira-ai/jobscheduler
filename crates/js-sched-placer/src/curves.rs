@@ -1,21 +1,15 @@
 //! The settings and the view of the live curve mode, `--placement-curves on`
 //! (`docs/design/placement-profiles-live.md`): which hosts book by curve
 //! (`server.curve_hosts`), which of them book memory by each job's remaining maximum
-//! (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), how long a job waits for
-//! its curve to fit before it is tested with its flat number (`server.curve_max_wait_seconds`),
-//! and what `/metrics` reads of it and of the memory shadow. The memory shadow runs under `shadow`
-//! and `on` and books nothing; the remaining maximum books memory on the named hosts under `on`.
+//! (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics` reads of
+//! it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books nothing;
+//! the remaining maximum books memory on the named hosts under `on`. A job whose class books by
+//! its CPU curve is placed only where its curve fits, however long it waits: no wait bound turns
+//! it flat.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use js_types::HostId;
-
-/// The wait bound a server sets unless its file names another: 30 s.
-pub const DEFAULT_CURVE_MAX_WAIT: Duration = Duration::from_secs(30);
-
-/// The longest wait bound a server accepts: 300 s.
-pub const MAX_CURVE_MAX_WAIT_SECS: u64 = 300;
 
 /// The hosts whose jobs are booked by curve under [`crate::sizes::Curves::On`]: those named,
 /// or every host when none is named.
@@ -62,28 +56,15 @@ impl MemoryCurveHosts {
     }
 }
 
-/// The settings of the live curve mode, read once at the server's start.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The settings of the live curve mode, read once at the server's start; by default, every
+/// host books by curve.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveSettings {
     /// The hosts that book by curve.
     pub hosts: CurveHosts,
-    /// How long a job of a curve class waits with no host fitting its curve before it is
-    /// tested with its flat number, from then on.
-    pub max_wait: Duration,
     /// The hosts, among those that book CPU by curve, whose memory is booked by each job's
-    /// remaining maximum.
+    /// remaining maximum; none by default.
     pub memory_hosts: MemoryCurveHosts,
-}
-
-impl Default for CurveSettings {
-    /// Every host for CPU, no host for memory, and a wait bound of [`DEFAULT_CURVE_MAX_WAIT`].
-    fn default() -> Self {
-        Self {
-            hosts: CurveHosts::default(),
-            max_wait: DEFAULT_CURVE_MAX_WAIT,
-            memory_hosts: MemoryCurveHosts::default(),
-        }
-    }
 }
 
 /// What `/metrics` reads of the curve mode: how many classes pass their checks and how many do

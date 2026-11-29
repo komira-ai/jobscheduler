@@ -3,8 +3,8 @@
 Status: design for review. Built: step 2, the memory shadow (komira-ai/jobscheduler#1254), and
 step 3, the remaining maximum on the hosts `--memory-curve-hosts` names with its checks and its own
 shadow counts; its check 3 also scores the runs a host's memory ended (step 1b,
-komira-ai/jobscheduler#1317). No host is named yet, and the agents report no swap in use yet (step 1c), so `R`
-reads the non-file memory alone. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
+komira-ai/jobscheduler#1317). No host is named yet, and the placer does not read the swap in use the agents report
+(step 1c, komira-ai/jobscheduler#1315) yet, so `R` reads the non-file memory alone. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
 question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The
 owner has since asked that placement use the memory profiles too. This page says how, and what keeps a host safe
@@ -362,7 +362,8 @@ Also flat:
 - a whole-host job;
 - a class with no profile;
 - a host not named;
-- a job past the wait bound `server.curve_max_wait_seconds`. One wait bound covers both axes.
+- nothing else: as for CPU, a job whose curve fits no host waits for one, and is never booked flat after a wait
+  (the CPU wait bound `server.curve_max_wait_seconds` was removed, and memory has none).
 
 **Compile classes.** Mojo compiles are the likeliest late or spiky runs: a link step near the end. Checks 3, 4 and
 6 are what keep such a class flat until its runs show it safe. The tail booking under-weights a short late spike

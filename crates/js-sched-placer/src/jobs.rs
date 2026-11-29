@@ -155,9 +155,6 @@ pub trait PassMetrics {
     /// A host refused a queued job for the predicate named `reason` (`cpu`, `cpu-curve`,
     /// `predicted-memory`, `booked-memory`, `cold-cap`); by default, nothing is told.
     fn refused(&self, _host: &HostId, _reason: &'static str) {}
-    /// A queued job of a curve class waited past the wait bound with no host fitting its curve,
-    /// and is tested with its flat number from now on; by default, nothing is told.
-    fn curve_wait_expired(&self) {}
     /// The queue status of a job the pass did not place was written, its own commit, because
     /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
     /// told.
@@ -490,7 +487,7 @@ impl Engine {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }
-        let curved = self.by_curve(walker, free, now);
+        let curved = self.by_curve(walker, free);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
         let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
         if only.is_empty() {
@@ -781,7 +778,6 @@ impl SchedPlacer {
         }
         let (decided, waiting) = self.engine().walk_jobs(&ready, hosts.open, now);
         self.engine().take_refused().announce(metrics);
-        self.tell_expiries(metrics);
         let mut pictured = room::Pictured::of(live);
         for (job, host, booked, mut placement) in self.sized_from_of(&ready, decided, now) {
             placement.queue = noted.placed(&job, &host);

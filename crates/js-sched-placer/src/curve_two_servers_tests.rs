@@ -61,7 +61,6 @@ fn server(runs: &[JobRecord]) -> SchedPlacer {
     let clock = ManualClock::new(Timestamp::from_millis(NOW_MS));
     let curve = CurveSettings {
         hosts: CurveHosts::new([host("a")].into_iter().collect()),
-        max_wait: Duration::from_secs(30),
         ..CurveSettings::default()
     };
     let placer = SchedPlacer::new(mode(Curves::On), clock).with_curve_settings(curve);

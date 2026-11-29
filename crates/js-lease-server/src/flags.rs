@@ -26,7 +26,6 @@ const NEED_AGENT_POOL: &[&str] = &[
     "--key-share-percent",
     "--placement-curves",
     "--curve-hosts",
-    "--curve-max-wait-seconds",
     "--memory-curve-hosts",
     "--cold-cpu-millis",
     "--cold-memory-bytes",

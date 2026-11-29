@@ -173,9 +173,6 @@ js_callback_deliveries_total{result="refused-address"} 4
 js_placement_refusals_total{host="host-a",reason="cpu"} 3
 js_placement_refusals_total{host="host-a",reason="predicted-memory"} 1
 js_placement_refusals_total{host="host-b",reason="booked-memory"} 2
-# HELP js_curve_wait_expiries_total Queued jobs of a curve class that waited past the wait bound (server.curve_max_wait_seconds) with no host fitting their curve, and were tested with their flat number from then on. A rise means curves book more than the hosts can give.
-# TYPE js_curve_wait_expiries_total counter
-js_curve_wait_expiries_total 2
 # HELP js_agent_start_refusals_total Job starts a host's agent refused, by host and refusal code (the agent's code, or other), counted when the refusal is recorded, whether the job then goes back to the queue or fails.
 # TYPE js_agent_start_refusals_total counter
 js_agent_start_refusals_total{host="host-a",code="no-capacity"} 2
@@ -362,6 +359,8 @@ js_host_load_fallback{host="host-b"} 1
 # TYPE js_host_cpu_pressure_some_seconds_total counter
 # HELP js_host_actions_oom_events_total How many times the OOM killer ran for the limit of each host's actions control group, as of its newest reading (a kill at a lease's own limit is not counted). No series for a host that reported none.
 # TYPE js_host_actions_oom_events_total counter
+# HELP js_host_swap_used_bytes The swap in use on each host, from the host's /proc/meminfo (SwapTotal less SwapFree), in bytes, as of its newest reading. Swap is never room: nothing books it. No series for a host that reported none.
+# TYPE js_host_swap_used_bytes gauge
 # HELP js_hosts_kept_empty Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.
 # TYPE js_hosts_kept_empty gauge
 js_hosts_kept_empty 0

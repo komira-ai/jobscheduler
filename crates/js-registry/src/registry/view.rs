@@ -68,6 +68,11 @@ impl Registry {
                     HostState::Lost => None,
                     _ => record.load.actions_oom_events,
                 },
+                host_swap_used_bytes: match state {
+                    HostState::Lost => None,
+                    _ => record.load.host_swap_used_bytes,
+                },
+                swap_bytes: record.swap_bytes,
                 phase: record.phase,
                 lease: None,
                 leases: Vec::new(),

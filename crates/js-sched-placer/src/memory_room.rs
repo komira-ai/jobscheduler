@@ -18,7 +18,8 @@
 //!   holds nothing the reading saw, so it adds nothing to that sum.
 //!
 //! A job's remaining maximum is at least its present figure, so `H` is never below the reading.
-//! The agents report no swap in use yet, so `R` reads the non-file memory alone.
+//! The reading the placer is given holds no swap in use (the agents report it, but the registry
+//! keeps it beside the load for the hosts listing), so `R` reads the non-file memory alone.
 //!
 //! On a named host under `on`, the room holds the host's memory to
 //! `(schedulable memory + F).saturating_sub(H)` for the rest of the pass, `F` being the flat
