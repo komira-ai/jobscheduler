@@ -280,6 +280,7 @@ fn only_the_hosts_the_settings_name_are_judged_by_curve() {
     let tables = Tables::new();
     let curve = CurveSettings {
         hosts: CurveHosts::new([host("a")].into_iter().collect()),
+        ..CurveSettings::default()
     };
     let mut engine = bursts(mode(Curves::On), curve, &["a", "b"], &tables);
     let early = queued_of(&tables, "new-early", "early");
@@ -350,6 +351,7 @@ fn a_job_whose_curve_fits_every_slot_is_placed_past_the_flat_sum_on_a_curve_host
 
     let outside = CurveSettings {
         hosts: CurveHosts::new([host("z")].into_iter().collect()),
+        ..CurveSettings::default()
     };
     for (settings, curve) in [
         (mode(Curves::Shadow), CurveSettings::default()),
