@@ -57,7 +57,8 @@ pass whose queue holds a job older than the cap orders it again at the pass's ti
 **The strict `priority` field is an operator's.** It orders before the class. A request of a `client` (every named client but an
 `operator`, [configuration.md](configuration.md)) is recorded at priority 0 whatever it asks, so no bearer can put its job ahead
 of the class the configuration gives it; an `operator` (and `default`, the token of `--token-file`) keeps the priority it sets.
-Nothing on the farm sets it today.
+Nothing on the farm sets it today. So the clients that carry a class (the release workflows' and the checks') have
+`role = "client"`: an operator's priority would still sort before every class.
 
 **Whole-host jobs** are placed by the whole-host engine (`js_sched_placer::whole_jobs`), which takes them in the order of their
 submits and does not read the class yet. Benchmark jobs on whole hosts are the next user of that path; ordering them by class is
@@ -94,13 +95,19 @@ The job service does the same, whether or not the job has a retry policy:
   submitter set a retry policy is requeued as that policy says, and `max_attempts = 1` is Slurm's `--no-requeue`: the job ends at
   its first farm fault.
 - **A kill for the host's memory, and one at the job's own memory limit**, are requeued as before, outside the bound.
+- **A requeued job keeps its age.** Its submit is unchanged, so a job lost after running for an hour or more ranks as a job
+  that waited past `MAX_AGE` and goes ahead of release work submitted since, as Slurm's requeued job keeps its priority; the
+  bound of 3 limits how often that happens.
 - **Never requeued:** a silent host's loss (the job may still be running there), and every end that is the job's own (an exit, a
   wall limit, an input failure, a cancel).
 
 This amends decision 1 of [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md) (section 0): the service
 now retries a farm fault by default, as Slurm does. A client that resubmitted such work as a new job (kbf's `LOSS_REQUEUES` and
-`NOT_STARTED_RERUNS`) no longer sees it end, so those budgets go: the job is requeued in its place, and a client that runs its own
-budget sets `max_attempts = 1`. The memory reruns were already the server's.
+`NOT_STARTED_RERUNS`) no longer sees it end until the fourth fault. The requeue runs under the same job id, so a later attempt
+writes its outputs into the same put directory under the same upload key. Until kbf allows that overwrite, it sets
+`max_attempts = 1`, which keeps its own budgets and the old behaviour exactly. If it sets neither, the two stack: the server
+requeues up to 3 times, and kbf's budget resubmits the work as a new job after the fourth fault, each new job with 3 requeues of
+its own. Once kbf allows the overwrite it drops both budgets and sets no policy. The memory reruns were already the server's.
 
 **The lease scheduler keeps the age too.** `Scheduler::requeue` (`crates/js-sched/src/scheduler.rs`) no longer sets an
 operation's `queued_at` to the give-up: every requeue reason is a give-up for the farm's fault (a lost lease,

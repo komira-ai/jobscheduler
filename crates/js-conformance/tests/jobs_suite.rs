@@ -188,11 +188,19 @@ fn a_start_failure_that_never_retries_fails_retry_on_start_failure() {
     );
 }
 
+/// A service that retries a nonzero exit fails the no-retry scenario; and since a job with no
+/// policy now has the farm's requeues left (`1 + FARM_REQUEUES` attempts), it also retries the
+/// bare jobs that exit nonzero in the state-order and result scenarios, which then see a job
+/// that should have ended go back to the queue.
 #[test]
 fn a_nonzero_exit_that_retries_fails_no_retry_on_nonzero_exit() {
     assert_eq!(
         failed_by(Defect::ExitRetries),
-        [Scenario::NoRetryOnNonzeroExit]
+        [
+            Scenario::StatesMoveInOrder,
+            Scenario::ResultIsTheRecordedOne,
+            Scenario::NoRetryOnNonzeroExit
+        ]
     );
 }
 

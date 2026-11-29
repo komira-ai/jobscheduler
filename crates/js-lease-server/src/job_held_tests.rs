@@ -355,7 +355,9 @@ fn a_held_refusal_of_a_cancelled_or_running_job_and_another_code_are_not_requeue
         assert_eq!(ended.held_refusals, Vec::<HostId>::new(), "{id}");
     }
 
-    let (running, running_booking) = placed(&jobs, "running", "host-a", spec(), BOOKED);
+    // A one-attempt policy: a job with none would be requeued by the farm's requeue on a refusal
+    // of the host's cause, which is not what this part asks.
+    let (running, running_booking) = placed(&jobs, "running", "host-a", spec_once(), BOOKED);
     jobs.transition(&running.id, JobState::Placed, JobState::Starting)
         .unwrap();
     jobs.transition(&running.id, JobState::Starting, JobState::Running)

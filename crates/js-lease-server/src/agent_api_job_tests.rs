@@ -122,7 +122,7 @@ async fn every_listed_outcome_is_recorded_as_sent() {
     let mut rig = rig("outcomes", true);
     rig.register("host-a", true);
     let mut agent = FakeAgent::new("host-a");
-    let running = rig.place("running", "host-a");
+    let running = rig.place_once("running", "host-a");
     let allocation = rig.allocation(&running).allocation_id.to_string();
     agent.hold("running", &allocation, HeldState::Running);
     rig.beat(&agent).await.unwrap();

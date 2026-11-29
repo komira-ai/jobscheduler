@@ -31,6 +31,6 @@ async fn absent_requeues_a_job_with_no_policy_until_its_fourth_attempt() {
         rig.jobs.place(&id, host, BOOKED).unwrap();
     }
     let passed = pass(&rig, NEVER, &provider);
-    assert_eq!(passed.lost, [id.clone()]);
+    assert_eq!(passed.lost, std::slice::from_ref(&id));
     assert_eq!(rig.job(&id).state, JobState::Lost);
 }
