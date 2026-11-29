@@ -551,7 +551,7 @@ New agent refusal codes, added to `refusal.rs` (add-only, `refusal_codes_snapsho
 
 | Code | When |
 |---|---|
-| `input-not-allowed` | a host path lies under no `--mount-root`/`--mount-root-ro` (after links are followed), a read-write mount lies under a read-only root, a `sub_path` leads out of its source by a link, or a host port is not in `--host-port` |
+| `input-not-allowed` | a host path lies under no `--mount-root`/`--mount-root-ro` (after links are followed), a read-write mount lies under a read-only root, a `sub_path` leads out of its source by a link, or a host port is not in `--host-port`; on macOS also a provider's tree mounted other than read-only (at admission, 5.1) and a mount that breaks the trees root's rules (5.4): the root itself, out of it once resolved, not a tree the provider answered for the run, read-write or without `no_exec`, or a mount that holds the root. That case can follow the provider's answer, and a provider answering at a path the agent does not take is refused so on every Mac |
 | `input-unavailable` | a host path, or its `sub_path`, is missing, not a directory, cannot be read, or its lookup passed its bound (4.7); a mount's source the job cannot reach (4.2) |
 | `rootfs-unsupported-here` | `layers` on an agent whose runtime has no root to replace (macOS) |
 | `mount-target-unsupported-here` | on macOS, a mount target outside `/work`, or a read-only or read-write mount at `/work` itself (5.1) |
