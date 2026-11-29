@@ -72,7 +72,7 @@ pub fn start(
     agent_port: u16,
 ) -> Agent {
     let facts = dir.join("hostkeeper/facts.json");
-    let cert = dir.join("hostkeeper/identity/host.crt");
+    let crt_path = dir.join("hostkeeper/identity/host.crt");
     let key = dir.join("hostkeeper/identity/host.key");
     let ca = dir.join("js-agent/ca.pem");
     put(
@@ -80,7 +80,7 @@ pub fn start(
         format!("{{\"schema\":1,\"host_id\":\"{HOST_ID}\"}}\n"),
         0o644,
     );
-    put(&cert, host_cert, 0o644);
+    put(&crt_path, host_cert, 0o644);
     put(&key, host_key, 0o600);
     put(&ca, ca_pem, 0o644);
     let text = |p: &Path| p.display().to_string();
@@ -92,7 +92,7 @@ pub fn start(
             ("pool", crate::server::POOL.to_owned()),
             ("facts", text(&facts)),
             ("ca_cert", text(&ca)),
-            ("host_cert", text(&cert)),
+            ("host_cert", text(&crt_path)),
             ("host_key", text(&key)),
         ]),
     )
