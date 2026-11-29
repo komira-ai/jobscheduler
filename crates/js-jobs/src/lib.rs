@@ -144,6 +144,8 @@
 //! | `hostbook/<host>` | the reservation row of `<host>`: the allocation id of the last placement made with [`JobStore::place_reserving`], whose version is what a placement's picture of the host is checked against; an earlier build has none, and a host with none is placed on as one whose row is absent |
 //! | `node/<host>` | the [`NodeRecord`] of `<host>`: its session (the epoch of its last hello and the digest of that hello's secret), what the hello announced, its phase, load and listing flags, the epoch and sequence of the last applied beat and `heard_at`, the store's clock at the last hello or applied beat; written by [`JobStore::hello_node`] and [`JobStore::beat_node`], deleted by [`JobStore::forget_node`], [`JobStore::forget_silent_nodes`] and [`JobStore::retire_node`]; a store written before nodes has none and opens unchanged |
 //! | `attempt/<id>/<n>` | the [`AttemptRow`] of attempt `<n>` (ten digits) of the job `<id>`, an attempt that ran: written in the commit that ends or retries it, read by [`JobStore::attempt_row`], deleted by the retention sweep before the job's row and, when the job's row is gone without it (an older build's sweep), by the tick's search ([`JobStore::tick`]); a store written before attempts has none and opens unchanged |
+//! | `sizes/head` | the [`SizesHead`] of the learned job sizes a server keeps: the server that writes them (a later one takes them over at the version it read) and the job allocations live at its last pass; written with the rows, last, at the version its writer read or last wrote ([`JobStore::write_sizes`]); not a job table; a store written before it has none, and its server teaches the sizes from the ended jobs |
+//! | `sizes/row/<name>` | one row of the learned job sizes, named and encoded by the placer: written and deleted only with the head; not a job table |
 //! | `meta/cordons/restored` | empty: the cordons an earlier release kept only in a server's host bindings were carried into `cordon/` ([`JobStore::restore_cordons`]); no later start carries any again |
 //! | `meta/jobs/schema` | the schema version, four bytes big-endian, written once with `Cond::Absent` by the first store to open; a higher one is accepted |
 //! | `idx/job/active/<id>` | empty: the job has not ended |
@@ -297,6 +299,7 @@ pub use result::{
 pub use store::{
     Backfill, Beside, CordonWrite, FailedPrepare, FreedPage, HeldRequeue, Inserted, JobPage,
     JobStore, MAX_PAGE, MINT_TRIES, MOST_TABLE_CHANGES, NewJob, Placement, RequeuedFor, Row,
-    SCHEMA_VERSION, Step, TableChanges, UncordonWrite, Written, queue_order,
+    SCHEMA_VERSION, SizesHead, SizesPage, SizesWrite, Step, StoredHead, TableChanges,
+    UncordonWrite, Written, queue_order,
 };
 pub use wake::{CHANNELS, HOST_CHANNEL, QUEUE_CHANNEL, Wake};

@@ -15,6 +15,7 @@ mod reference;
 mod safety;
 mod stand_in;
 mod storage;
+mod stored;
 mod swap;
 mod tail;
 
