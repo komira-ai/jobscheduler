@@ -172,7 +172,7 @@ pub(super) fn run_with(
 }
 
 /// A successful run of `class` whose CPU series is `points` and which recorded no memory series.
-pub(super) fn good(tables: &Tables, id: &str, class: &str, points: &[u16]) -> JobRecord {
+fn good(tables: &Tables, id: &str, class: &str, points: &[u16]) -> JobRecord {
     let series = Some(cpu_series(points, false));
     run_with(tables, (id, class), 0, (series, None), |_| {})
 }

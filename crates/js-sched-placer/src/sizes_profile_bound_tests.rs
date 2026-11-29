@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use js_jobs::JobRecord;
-use js_sizing::{Basis, CHECK_RUNS, Instance, Key, MAX_RUNS, PlatformClass, Shape};
+use js_sizing::{Basis, CHECK_RUNS, Instance, Key, MAX_RUNS, PlatformClass, RunSeries, Shape};
 
-use super::super::ClassProfile;
-use super::super::tests::{bk, class, cpu_series, good, memory_series, run_with, sizes_with};
+use super::super::tests::{bk, class, cpu_series, memory_series, run_with, sizes_with};
+use super::super::{ClassProfile, Profiles};
 use super::{Classes, PROFILE_BYTES, class_bytes};
 use crate::engine::rig::Tables;
 use crate::sizes::{Curves, JobSizes};
@@ -144,35 +144,41 @@ fn the_bound_holds_after_every_run_and_counts_every_class() {
 }
 
 /// Asserts that a mature class keeps its profiles while a flood of classes of one run each comes
-/// after it, as long as they all fit the bound: a class of 70 runs, then 17,000 other classes of
-/// one run (more than the 16,384 classes the profiles were once held to), and the mature class
-/// still keeps its 64 runs, with every class kept and the bytes under the bound. Catches a
-/// bound by the number of classes, which drops the mature class, whose last run is the
-/// earliest.
+/// after it, as long as they all fit the bound: a class taught 70 runs of 128 s (CPU and
+/// memory), then 17,000 other classes taught one run of 10 s (more than the 16,384 classes the
+/// profiles were once held to), through the path a run's check takes ([`Profiles::learn`]), and
+/// the mature class still keeps its 64 runs, with every class kept and the bytes under the
+/// bound. Catches a bound by the number of classes, which drops the mature class, whose last run
+/// is the earliest.
 #[test]
 fn a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() {
-    let tables = Tables::new();
-    let mut sizes = sizes_with(Curves::Shadow);
-    let long = vec![16; 128];
-    let mature: Vec<JobRecord> = (0..70)
-        .map(|at| good(&tables, &format!("m{at:02}"), "mature", &long))
-        .collect();
-    for job in &mature {
-        let _ = sizes.observe(job, bk());
+    let mut profiles = Profiles::default();
+    let teach = |profiles: &mut Profiles, n: u64, ended_ms: u64, points: &[u32]| {
+        let series = RunSeries {
+            granularity_secs: 1,
+            points,
+            run_usec: points.len() as u64 * 1_000_000,
+        };
+        profiles.learn(key(n), ended_ms, |class| {
+            class.cpu.check_and_learn(series, ended_ms, true);
+            class.memory.check_and_learn(series, ended_ms, true);
+        });
+    };
+    for at in 0..70 {
+        teach(&mut profiles, 0, at, &[16; 128]);
     }
     for at in 0..17_000 {
-        let once = good(
-            &tables,
-            &format!("o{at:05}"),
-            &format!("once-{at:05}"),
-            &[16; 10],
-        );
-        let _ = sizes.observe(&once, bk());
+        teach(&mut profiles, at + 1, 1_000 + at, &[16; 10]);
     }
-    let classes = &sizes.profiles.as_ref().expect("kept").classes;
+    let classes = &profiles.classes;
     assert_eq!(classes.len(), 17_001);
     assert!(classes.bytes() <= PROFILE_BYTES);
-    assert_eq!(class(&sizes, &mature[0]).cpu.runs(), MAX_RUNS);
+    assert_counted(classes, "after the flood");
+    let mature = classes.get(&key(0)).expect("the mature class is kept");
+    assert_eq!(
+        (mature.cpu.runs(), mature.memory.runs()),
+        (MAX_RUNS, MAX_RUNS)
+    );
 }
 
 /// The documented bound and what a class holds against it: 256 MiB; a class whose CPU and memory
