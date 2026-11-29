@@ -265,7 +265,8 @@ fn a_requeued_operation_is_dropped_after_the_retention_and_its_record_kept() {
 #[test]
 fn a_lease_given_up_for_the_farm_s_fault_keeps_its_place_and_its_age() {
     // Each gives the lease up as `reason` says, by inputs whose last is at the time returned.
-    let lose: [(RequeueReason, fn(&mut Scheduler) -> Duration); 3] = [
+    type GiveUp = fn(&mut Scheduler) -> Duration;
+    let lose: [(RequeueReason, GiveUp); 3] = [
         (RequeueReason::Reconnected, |s| {
             up(s, Duration::from_secs(10), "one");
             heartbeat(s, Duration::from_secs(11));

@@ -36,33 +36,48 @@ impl JobStarts for Told {
     fn tainted(&self, _: &HostId, _: &JobId) {}
 }
 
-/// A placer that knows of the host `a` alone (8 cores), over job tables, with both clocks the
-/// test's.
+/// A placer that knows of the hosts `names` (8 cores and 16 GiB each), over job tables, with
+/// both clocks the test's.
 struct Farm {
     placer: SchedPlacer,
     clock: ManualClock,
     tables: Tables,
+    names: Vec<&'static str>,
 }
 
 impl Farm {
+    /// A farm of the host `a` alone.
     fn new() -> Farm {
+        Farm::of(&["a"])
+    }
+
+    fn of(names: &[&'static str]) -> Farm {
         let clock = ManualClock::new(Timestamp::from_millis(0));
         let placer = SchedPlacer::new(Settings::default(), clock.clone());
-        placer.host_up(&host("a"), &candidate("a", &[]).shape);
+        for name in names {
+            placer.host_up(&host(name), &candidate(name, &[]).shape);
+        }
         Farm {
             placer,
             clock,
             tables: Tables::new(),
+            names: names.to_vec(),
         }
     }
 
-    /// A pass at `now_ms` on both clocks, with `a` open: the jobs it placed, and what it told
-    /// its metrics.
+    /// A pass at `now_ms` on both clocks, with every host open: the jobs it placed, and what it
+    /// told its metrics.
     fn pass(&self, now_ms: u64) -> (Vec<JobId>, Vec<bool>) {
         self.clock.set(Timestamp::from_millis(now_ms));
         self.tables.set_ms(now_ms);
-        let offered: BTreeMap<_, _> = [(host("a"), OpenHost::default())].into();
-        self.placer.heard(&host("a"), None);
+        let offered: BTreeMap<_, _> = self
+            .names
+            .iter()
+            .map(|name| (host(name), OpenHost::default()))
+            .collect();
+        for name in &self.names {
+            self.placer.heard(&host(name), None);
+        }
         let hello: BTreeSet<_> = offered.keys().cloned().collect();
         let tainted = BTreeSet::new();
         let hosts = JobHosts {
@@ -205,4 +220,34 @@ fn the_pass_tells_its_metrics_which_placed_jobs_had_a_lead() {
     assert_eq!(placed.len(), 2);
     led.sort();
     assert_eq!(led, [false, true]);
+}
+
+/// Asserts that a job that fits no host now holds one of the hosts it could use, and that a job
+/// behind it is placed on the other: two hosts each run a job of 6 of their 8 cores, a job of 8
+/// waits and holds `a` (both are booked alike, so the first by name), and a job of 1 queued
+/// after it goes to `b`. A walk that closed every host the waiting job could use placed
+/// nothing there, leaving 2 cores idle on each host. Catches that, and a held host given to the
+/// job behind the head.
+#[test]
+fn a_job_behind_a_waiting_one_is_placed_on_a_host_the_waiting_one_does_not_hold() {
+    let farm = Farm::of(&["a", "b"]);
+    let none = QueueHint::default();
+    farm.submit("fill-a", 1_000, 6_000, &none, None);
+    farm.submit("fill-b", 2_000, 6_000, &none, None);
+    let (filled, _) = farm.pass(3_000);
+    assert_eq!(
+        filled.len(),
+        2,
+        "the two jobs of 6 cores were not both placed"
+    );
+    farm.submit("big", 4_000, WHOLE_HOST, &none, None);
+    farm.submit("small", 5_000, 1_000, &none, None);
+    assert_eq!(farm.pass(6_000).0, [id("small")]);
+    let small = farm.tables.jobs.get_job(&id("small")).expect("reads");
+    let placed_on = small.and_then(|job| job.host);
+    assert_eq!(
+        placed_on,
+        Some(host("b")),
+        "the job behind took the held host"
+    );
 }

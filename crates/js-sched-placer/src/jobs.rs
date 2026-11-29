@@ -333,12 +333,13 @@ impl Engine {
     /// capacity, as at a lease's start; the others are left out. The walk is
     /// [`js_sched::walk_in_order`]: each job is placed by one placement round held to the hosts the
     /// walk leaves open to it (the same load placement, CPU slack and memory percent as a lease),
-    /// and a job placed nowhere closes to the jobs behind it every host it could run on with room
+    /// and the first job of a pool placed nowhere holds, closed to the jobs behind it, the least
+    /// booked of the hosts it could run on with room ([`super::jobs_walker::soonest`])
     /// (its capabilities match and it fits the host's capacity, and the host's ceiling covers the
     /// job's network level and each of its host ports, and no bar of the job keeps it off the host:
     /// [`whole_jobs::barred_hosts`]). A host that holds a port a job declares is
     /// capable of it but has no room for it until that allocation is freed: the job waits, and
-    /// closes the host to the jobs behind it as a job waiting for room does. A job with host
+    /// may hold the host as a job waiting for room does. A job with host
     /// isolation is capable only of a host that runs host jobs, and the host it is placed on is
     /// left out of the room of every job behind it in the walk. A job that books the
     /// whole host is not walked, nor is one whose constraints are no platform requirements
@@ -421,10 +422,12 @@ impl Engine {
         // (the capacity fed above, a placement held): a round with no host to try changes
         // nothing a tick would not, so it is left out ([`Engine::try_job`]).
         let mut settled = false;
+        let shares = self.booked_shares(nodes.keys());
         let placed = js_sched::walk_in_order(
             &order,
             &hosts,
             |at, host| usable[*at].contains(host),
+            |_, usable| super::jobs_walker::soonest(&shares, usable),
             |at, room| {
                 let walker = &walkers[*at];
                 let room: BTreeSet<HostId> = room.difference(&tainted).cloned().collect();

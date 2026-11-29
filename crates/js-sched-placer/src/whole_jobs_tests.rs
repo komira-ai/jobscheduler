@@ -162,6 +162,29 @@ fn a_queued_whole_host_job_is_queued_once_from_its_submit_time() {
     assert_eq!(age, Some(Duration::from_secs(3)));
 }
 
+/// Asserts that a whole-host job given an earlier place in the queue than its submit (a rerun's
+/// or a lead's, `JobRecord::queue_from`) is restored into the scheduler as queued from that
+/// place: `j`, submitted at 3 s with its place at 1 s, is marked by the pass at 5 s, and at 6 s
+/// its age in the queue is five seconds, not the three since its submit. Catches a restore that
+/// queues a whole-host job from its submit, which puts a rerun of a lost whole-host job behind
+/// the jobs submitted while it ran.
+#[test]
+fn a_whole_host_job_is_queued_from_its_place_when_it_is_earlier_than_its_submit() {
+    let tables = Tables::new();
+    tables.set_ms(3_000);
+    let mut j = tables.whole("j");
+    j.queue_from = Some(store(1_000));
+    let mut e = engine(&[("a", &[1]), ("b", &[2])]);
+    let queue = [j.clone()];
+    let steps = run(&mut e, (&queue, &[]), 5_000);
+    assert_eq!(steps.len(), 1);
+    let stored = [written(&steps[0]).clone()];
+    assert!(run(&mut e, (&queue, &stored), 6_000).is_empty());
+    assert_eq!(e.sched.queued_len(), 1);
+    let age = e.sched.queue_snapshot().oldest_age;
+    assert_eq!(age, Some(Duration::from_secs(5)));
+}
+
 /// Asserts that a whole-host job that fits nowhere marks a busy host in the first pass that
 /// sees it, whatever the deprecated `drain_after` is set to (none, 30 s, an hour): `j`,
 /// submitted at 10 s and passed at 10 s itself, has a mark written on `a` made at 10 s with

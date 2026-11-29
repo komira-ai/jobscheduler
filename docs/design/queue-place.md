@@ -1,8 +1,8 @@
-# Where a job enters the queue: reruns keep their place, release work goes first
+# Where a job waits: reruns keep their place, release work goes first, a waiting job holds one host
 
 Companion to [jobscheduler-design.md](jobscheduler-design.md), section 5.3 (submit, place, cancel), and to
 [placement-profiles-live.md](placement-profiles-live.md), section 4 (the walk in queue order). Status: sections 2 to 5 and 7 (the
-job service) are Built; section 6 (the clients) is Designed.
+job service) and 8 (the held host) are Built; section 6 (the clients) is Designed.
 
 ## 1. What was wrong
 
@@ -103,3 +103,31 @@ Until both land, nothing a build sends asks for a lead or names a rerun, and the
   release work in the queue times ten minutes, a fraction of a minute at the release share of a normal day.
 - A rerun's wait is still measured from its own submit, so `js_queue_wait_seconds` shows the effect of `rerun_of` as shorter
   waits for reruns, not as a separate series. kbf's attempt count per action (`RESUBMITS`) tells how many reruns there are.
+
+## 8. A waiting job holds one host, not every host it could use
+
+Until this page, the walk of the queue (`js_sched::walk_in_order`) closed to every job behind it **every** host a job placed
+nowhere could use. On a farm of identical hosts that is all of them: one job that fit nowhere for the moment (a large one, or
+one the load check refused) left every host with free room unused by the jobs behind it, until it was placed. The farm's
+scrapes show the result: queues of over a thousand jobs with dozens of cores idle.
+
+Now the first job of a pool placed nowhere (its pool: the hosts it could use) holds **one** host, the one where it is expected
+to start soonest, and only that host is closed to the jobs behind it. The engine names it (`jobs_walker::soonest`): of the open
+hosts the job could use, the one whose bookings take the least of its capacity at the walk's start (the larger of the CPU and
+memory shares), the first by name on a tie. The other hosts of its pool stay open to the jobs behind it.
+
+- **Only the head holds.** A job placed nowhere that could use a host an earlier waiting job holds holds nothing. Otherwise a
+  queue of waiting jobs would hold every host again. It becomes the head on a later walk, once the jobs ahead of it are
+  placed.
+- **The head still cannot starve.** Nothing behind it is placed on its held host, so the work there drains and the host comes to
+  have room for it: under booking, when enough bookings end; under load placement, when the host's readings fall. It is placed
+  there, or anywhere it fits first. A pool's head is chosen by queue order, so priority and queue time (sections 2 and 3)
+  decide who holds.
+- **Each pool has its own head.** Jobs whose hosts do not overlap (Linux and macOS, a GPU host and the rest) each have one.
+- **Nothing is recorded.** The hold lasts one walk, and the next walk chooses again from the hosts as they are then. As before,
+  a lease that does not walk behind the job can take a held host's room, and only a whole-host job is marked and drained for.
+
+This is the rule `js-sched`'s lease scheduler already follows: the first blocked request of a pool holds the worker where it
+could start first, and the others go there only as backfill. The job walk holds the host without backfill: no job behind the
+head is placed on it, since a share job's end is not known before it runs.
+

@@ -6,7 +6,7 @@
 
 mod common;
 
-use js_proto::v1::{JobSpec, SubmitJobRequest};
+use js_proto::v1::{Job, JobSpec, SubmitJobRequest};
 use prost::Message;
 
 /// The fields of the previous release's `JobSpec` this test reads: a reader that knows every
@@ -81,4 +81,45 @@ fn the_queue_lead_and_the_rerun_are_additive_on_the_wire() {
         ..JobSpec::default()
     };
     assert!(empty.encode_to_vec().is_empty(), "a default is written");
+}
+
+/// Asserts that the golden job, written before the two fields, reads with no lead and no rerun,
+/// that a job a read returns carries its spec's lead and rerun back as field 53 and 54 bytes
+/// appended to the job's spec, and that it reads back as written. Catches a read that drops
+/// either field of the spec it echoes, and a golden job that no longer reads as it did.
+#[test]
+fn a_read_job_carries_its_queue_lead_and_rerun_back() {
+    let golden = golden_bytes(include_str!("golden/job.hex"));
+    let old = Job::decode(golden.as_slice()).expect("the golden job decodes");
+    assert_eq!(old, common::job());
+    let old_spec = old.spec.clone().expect("the golden job has a spec");
+    assert_eq!(
+        (old_spec.queue_lead_seconds, old_spec.rerun_of.as_str()),
+        (0, "")
+    );
+
+    let spec = JobSpec {
+        queue_lead_seconds: 120,
+        rerun_of: "k1-7-1".to_owned(),
+        ..old_spec
+    };
+    let led = Job {
+        spec: Some(spec.clone()),
+        ..common::job()
+    };
+    let read = Job::decode(led.encode_to_vec().as_slice()).expect("the job decodes");
+    assert_eq!(read, led);
+    let echoed = read.spec.expect("the read job has a spec");
+    assert_eq!(
+        (echoed.queue_lead_seconds, echoed.rerun_of.as_str()),
+        (120, "k1-7-1")
+    );
+    let mut spec_bytes = old.spec.expect("a spec").encode_to_vec();
+    spec_bytes.extend([0xa8, 0x03, 0x78, 0xb2, 0x03, 0x06]);
+    spec_bytes.extend(b"k1-7-1");
+    assert_eq!(
+        spec.encode_to_vec(),
+        spec_bytes,
+        "other spec bytes than pinned"
+    );
 }
