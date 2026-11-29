@@ -90,6 +90,34 @@ pub(crate) fn retry_note(
     }
 }
 
+/// The note a retry for memory ([`crate::JobStore::retry_for_memory`]) records on the job whose
+/// attempt `number`, held by `host` and booked `booked` bytes, the kernel killed at its own memory
+/// limit, and whose next attempt books at least `at_least` bytes: the job waits for its retry
+/// ([`QueueCode::WaitingForRetry`]), with a [`JobEventKind::RetryScheduled`] event naming the
+/// host, and a detail that says how the attempt ended, what it booked and what the next books,
+/// each in MiB, rounded up. The next attempt may be placed at once.
+pub(crate) fn memory_retry_note(
+    host: &HostId,
+    number: u32,
+    booked: u64,
+    at_least: u64,
+) -> QueueNote {
+    let mib = |bytes: u64| bytes.div_ceil(1 << 20);
+    let next = number.saturating_add(1);
+    QueueNote {
+        code: QueueCode::WaitingForRetry,
+        detail: format!(
+            "attempt {number} on host {host} ended: the kernel killed it at its own memory limit, \
+             booked {} MiB; attempt {next} books at least {} MiB and may be placed now",
+            mib(booked),
+            mib(at_least)
+        ),
+        event: Some(JobEventKind::RetryScheduled),
+        host: Some(host.clone()),
+        attempt: false,
+    }
+}
+
 /// How one attempt ended, as the job API's `AttemptOutcome` tells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttemptOutcome {
@@ -316,6 +344,22 @@ impl AttemptTrail {
     #[must_use]
     pub fn hosts(&self) -> &BTreeSet<HostId> {
         &self.hosts
+    }
+
+    /// The number the job's retry policy counts its current attempt as: [`AttemptTrail::number`]
+    /// less the attempts the service ran again for memory outside the policy (each kept attempt
+    /// that a kill at its own memory limit ended and a retry followed, [`crate::memory_retry()`]),
+    /// and at least 1. The policy's decision and its backoff are given this number, so a retry
+    /// for memory leaves the policy its whole `max_attempts`.
+    #[must_use]
+    pub fn policy_number(&self) -> u32 {
+        let memory = self
+            .history
+            .iter()
+            .filter(|attempt| attempt.retried & (attempt.end.reason == Some(ResultReason::Memory)))
+            .count();
+        let memory = u32::try_from(memory).unwrap_or(u32::MAX);
+        self.number.saturating_sub(memory).max(1)
     }
 
     /// How many attempts ended: those kept and those dropped.

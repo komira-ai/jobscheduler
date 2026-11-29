@@ -193,6 +193,31 @@ pub struct Output {
     pub memory_series: Option<MemorySeries>,
 }
 
+impl Output {
+    /// The most memory the job held, in bytes, by either measure its host reported
+    /// ([`most_memory`]); `None` when the host reported neither.
+    #[must_use]
+    pub fn most_memory_bytes(&self) -> Option<u64> {
+        most_memory(self.usage, self.memory_series.as_ref())
+    }
+}
+
+impl JobResult {
+    /// The most memory the job held, in bytes, by either measure its host reported
+    /// ([`most_memory`]); `None` when the host reported neither.
+    #[must_use]
+    pub fn most_memory_bytes(&self) -> Option<u64> {
+        most_memory(self.usage, self.memory_series.as_ref())
+    }
+}
+
+/// The larger of the group's `memory.peak` in `usage` (page cache included, as a memory limit
+/// counts it) and the peak of the non-file memory `series`, each when reported.
+fn most_memory(usage: Option<ResourceUsage>, series: Option<&MemorySeries>) -> Option<u64> {
+    let group = usage.map(|usage| usage.peak_memory_bytes);
+    group.max(series.and_then(MemorySeries::peak_bytes))
+}
+
 /// How a job ended: what [`crate::JobStore::end_job`] records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobEnd {
@@ -568,6 +593,7 @@ mod tests {
             carried: crate::codec::Carried::default(),
             start_failure_detail: None,
             lost_cause: None,
+            retry_memory_bytes: None,
             attempt: crate::AttemptTrail::default(),
         }
     }
@@ -895,6 +921,55 @@ mod tests {
                 None,
                 "{state:?}"
             );
+        }
+    }
+    // Catches the most a job held read from one measure alone (the group's peak, which counts the
+    // page cache a memory limit counts too, or the non-file series, which a poll may miss), and a
+    // result with neither read as holding something.
+    #[test]
+    fn the_most_memory_held_is_the_larger_of_the_groups_peak_and_the_series_peak() {
+        let usage = |peak_memory_bytes| ResourceUsage {
+            cpu_time: Duration::ZERO,
+            peak_memory_bytes,
+            cpu_throttle: None,
+            cpu_pressure_some: None,
+            cpu_peak: None,
+            peak_swap_bytes: None,
+        };
+        let series = |mib| MemorySeries::new(1, vec![1, mib, 2], 3_000_000, false);
+        let cases = [
+            (None, None, None),
+            (Some(usage(5 << 20)), None, Some(5 << 20)),
+            (None, series(7), Some(7 << 20)),
+            (Some(usage(5 << 20)), series(7), Some(7 << 20)),
+            (Some(usage(9 << 20)), series(7), Some(9 << 20)),
+        ];
+        for (usage, memory_series, most) in cases {
+            let output = Output {
+                usage,
+                memory_series,
+                ..Output::default()
+            };
+            assert_eq!(output.most_memory_bytes(), most, "{output:?}");
+            let result = JobResult {
+                exit_code: Some(137),
+                reason: ResultReason::Memory,
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
+                truncated: false,
+                timing: JobTiming {
+                    queued_at: at(1),
+                    placed_at: None,
+                    started_at: None,
+                    ended_at: at(2),
+                },
+                usage: output.usage,
+                logs: None,
+                cpu_series: None,
+                memory_series: output.memory_series.clone(),
+                input_failure: None,
+            };
+            assert_eq!(result.most_memory_bytes(), most, "{result:?}");
         }
     }
 }

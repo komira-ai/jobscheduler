@@ -652,7 +652,8 @@ leasing it is level 2 (9.1). In short:
 ### 8.1 Retry policy
 The job API's retry is `JobSpec.retry`, which is not the policy below. It is opt-in: absent means one attempt. The service retries a
 job only after a start failure or a lost host, never after a job's own failure, a cancel, `NO_CAPACITY` or `EXCLUSIVE_NOT_READY`, and a
-job with a `callback` is called once after its final end. It is specified in
+job with a `callback` is called once after its final end. Outside the policy, a job whose memory the service sizes and that is killed at
+its own memory limit runs again with twice the memory while its booking can grow. It is specified in
 [design/job-retry-and-completion-callback.md](design/job-retry-and-completion-callback.md), which supersedes this section for jobs. The
 rest of this section is the generic scheduling core's policy from the lease design; none of it is in the job API.
 
