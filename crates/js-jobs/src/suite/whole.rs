@@ -10,6 +10,10 @@ use std::time::Duration;
 
 use js_state::conformance::Backend;
 use js_state::{Cond, Store, StoreError, StoreTime, Txn};
+use js_types::{
+    CpuBasis, CpuPrediction, CurveMode, HostProjection, MemoryBasis, MemoryPrediction,
+    PREDICTION_SLOTS, Prediction, Slots,
+};
 
 use super::marks::{marked, rewrite, state_of};
 use super::{Rig, cancelled, host, rig, whole_host_spec};
@@ -37,6 +41,30 @@ pub(super) fn later<S: Store>(rig: &Rig<S>, secs: u64) -> StoreTime {
         .saturating_add(Duration::from_secs(secs))
 }
 
+/// A prediction a placement carries: a named-CPU job on a host the placer projected for CPU only.
+fn sample_prediction() -> Prediction {
+    let charged = Slots::new(vec![1500; PREDICTION_SLOTS]).expect("one value per slot");
+    Prediction {
+        at_ms: 1_000,
+        mode: CurveMode::Shadow,
+        cpu: CpuPrediction {
+            flat_millis: 2000,
+            basis: CpuBasis::Named,
+            booked_by_curve: false,
+        },
+        memory: MemoryPrediction {
+            flat_mib: 512,
+            basis: MemoryBasis::NoProfile,
+        },
+        host_cpu: Some(HostProjection {
+            charged,
+            residual: 250,
+            limit: 8800,
+        }),
+        host_memory: None,
+    }
+}
+
 /// The placement the engine makes of a whole-host job: [`PREPARE`] to be ready, no wall limit
 /// of its own.
 pub(super) fn engine_placement() -> Placement {
@@ -44,6 +72,7 @@ pub(super) fn engine_placement() -> Placement {
         prepare_timeout: Some(PREPARE),
         wall_limit_secs: None,
         sized_from: None,
+        prediction: None,
         queue: Vec::new(),
         start: None,
         seen: None,
@@ -93,7 +122,8 @@ pub(super) fn queue_of<S: Store>(rig: &Rig<S>) -> Vec<JobId> {
 
 /// A placement that is given a prepare timeout and a wall limit writes the deadline (the
 /// placement's time plus the timeout) and the limit on the allocation, and deletes the job's
-/// mark, all in one commit; without them it writes neither; [`crate::JobStore::place`] leaves
+/// mark, all in one commit, and the placement's prediction is stored on the allocation; without
+/// them it writes neither and no prediction; [`crate::JobStore::place`] leaves
 /// the mark and writes neither field; a failed commit and a refused placement write nothing.
 pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(backend: &B) {
     let name = "place_with_writes_the_prepare_deadline_and_drops_the_mark";
@@ -105,6 +135,7 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         prepare_timeout: Some(PREPARE),
         wall_limit_secs: Some(1200),
         sized_from: None,
+        prediction: Some(sample_prediction()),
         queue: Vec::new(),
         start: None,
         seen: None,
@@ -132,6 +163,11 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         ),
         (now, Some(now.saturating_add(PREPARE)), Some(1200)),
         "{name}: the deadline is not the placement's time plus the timeout, or the limit is lost"
+    );
+    assert_eq!(
+        allocation.prediction,
+        Some(sample_prediction()),
+        "{name}: the placement's prediction is not on the allocation"
     );
     assert_eq!(
         rig.jobs.get_mark(&id),
@@ -163,6 +199,10 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         "{name}: a placement with no timeout and no limit wrote one"
     );
     assert_eq!(
+        bare.prediction, None,
+        "{name}: a placement with no prediction wrote one"
+    );
+    assert_eq!(
         rig.raw(&keys::mark(&plain)),
         None,
         "{name}: a mark was made"
@@ -178,6 +218,7 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         (None, None),
         "{name}: place wrote a deadline or a limit"
     );
+    assert_eq!(shared.prediction, None, "{name}: place wrote a prediction");
     assert_eq!(
         rig.jobs.get_mark(&kept),
         Ok(Some(mark)),

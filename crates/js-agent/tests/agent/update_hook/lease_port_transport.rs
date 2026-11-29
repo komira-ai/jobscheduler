@@ -2,7 +2,8 @@
 //! of) when the transport fails or the server answers what is not a reading: the request limit it
 //! is given and its range, a server that is down, one that stalls before the head, in the middle
 //! of the body or in the TLS handshake, a call answered after a timeout on the same port, the
-//! answers that are and are not the typed unknown host, and an older server's reading. The
+//! answers that are and are not the typed unknown host, an older server's reading, and a server that drops the
+//! connection while it restarts. The
 //! servers that answer wrongly are plain-HTTP stubs, which the host certificate cannot be
 //! presented to: the client over a bearer reads them, and the port itself meets the stubs that
 //! stall in the TLS handshake and the address nothing listens on. The steps that loop on the server run
@@ -18,8 +19,8 @@ use js_agent::own_host::{
 use js_agent::update_hook::{Class, Outcome, POLL_SECS, Reason, step};
 
 use super::lease_port::{
-    all_unreachable, cut_over, lease, plain_lease, reach, reach_server, short, unreachable,
-    with_lease,
+    all_unreachable, all_unusable, cut_over, lease, plain_lease, reach, reach_server, short,
+    unreachable, with_lease,
 };
 use super::lease_stub::{Reply, Stub, closed};
 use super::step_rig::Rig;
@@ -154,13 +155,13 @@ fn a_stall_at_any_point_of_a_call_is_a_timeout_and_the_same_port_is_answered_aft
 
 /// Asserts that a server nothing listens on and one that takes the connection and never
 /// answers both end each call of the port as an unreachable lease, the second as a timeout;
-/// that `prepare` over either refuses with `lease_unreachable`, class environment, and writes no
-/// record; and that `verify` over either looks once per poll and ends at its own bound on the
-/// fakes' clock: 30 s of bound is three pauses and four looks. The silent server counts every
-/// connection, so the three calls, the one look of `prepare` and the four of `verify` each
-/// reached it. It catches a port with no request limit (a step would hang on a silent server
-/// past the updater's timeout), a failure taken as an answer, and a step whose wait is not
-/// bounded by its clock.
+/// that `prepare` over either defers (75) with `lease_unreachable`, class environment, and
+/// writes no record; and that `verify` over either looks once per poll and ends at its own bound
+/// on the fakes' clock: 30 s of bound is three pauses and four looks, and it fails (it runs
+/// after the stop, so it has no deferral). The silent server counts every connection, so the
+/// three calls, the one look of `prepare` and the four of `verify` each reached it. It catches a
+/// port with no request limit (a step would hang on a silent server past the updater's timeout),
+/// a failure taken as an answer, and a step whose wait is not bounded by its clock.
 #[test]
 fn a_server_that_is_down_or_silent_is_a_bounded_unreachable_lease_and_the_steps_end_on_it() {
     let bound = 3 * POLL_SECS;
@@ -182,7 +183,7 @@ fn a_server_that_is_down_or_silent_is_a_bounded_unreachable_lease_and_the_steps_
 
         let rig = Rig::new("hook-lease-port-down-prepare");
         let done = with_lease(&rig, &port, step::prepare);
-        assert_eq!(done.outcome, Outcome::Failure, "{done:?}");
+        assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");
         assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
         assert_eq!(done.report.class, Class::Environment);
         assert!(rig.record().is_none(), "nothing was written");
@@ -235,10 +236,121 @@ fn only_a_409_unknown_host_is_the_unknown_host_and_every_other_refusal_keeps_its
     }
     let stub = Stub::start(&[Reply::Answer(200, r#"{"error":"unknown-host"}"#)]);
     let port = plain_lease(&stub.url, &token(&files), short());
-    for text in all_unreachable(&port) {
+    for text in all_unusable(&port) {
         assert!(text.starts_with("the answer is not understood: "), "{text}");
     }
     assert_eq!(stub.stop(), 3);
+}
+
+/// A reading that is also the reply to a cordon: the host, idle and live, not cordoned before.
+const CORDONABLE: &str = r#"{"id":"mac-1","state":"live","epoch":3,"session_started_ms":5000,"leases":0,"releasing":false,"agent_version":"1.4.0","runtime":"crun","already_cordoned":false}"#;
+
+/// What a deferral on a server that dropped the connection says after the client's words.
+const NO_ANSWER: &str = ": the lease server did not answer (it may be restarting); nothing was \
+     stopped, and the step can run again once it answers";
+
+/// Asserts the deferral of a `prepare` over a server that drops the connection, as the job
+/// service's server does while it restarts: exit 75, `lease_unreachable`, class environment, the
+/// params' retry, reversible, and a detail that is the client's words and then [`NO_ANSWER`].
+fn deferred_on(done: &js_agent::update_hook::Done, rig: &Rig, url: &str) {
+    assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");
+    assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
+    assert_eq!(done.report.class, Class::Environment);
+    assert_eq!(
+        done.report.retry_after_secs,
+        Some(rig.params.defer_retry_secs)
+    );
+    assert!(done.report.reversible);
+    let detail = done.report.detail.as_deref().unwrap_or_default();
+    assert!(
+        detail.starts_with(&format!("cannot talk to {url}: ")),
+        "{detail}"
+    );
+    assert!(detail.ends_with(NO_ANSWER), "{detail}");
+}
+
+/// Asserts that a server that reads the request and closes the connection without answering is
+/// an unreachable lease on each of the three calls; that `prepare` over it defers with nothing
+/// recorded, both when the first reading is dropped and when the cordon is (the record then
+/// holds the cordon marked before the ask, unconfirmed); and that a rerun over the same port,
+/// once the server answers, places the cordon, confirms it and succeeds. The server counts each
+/// connection: one dropped reading, then the reading, the cordon and the wait's reading; then a
+/// reading answered, a dropped cordon, and the cordon and the wait's reading of the rerun. It
+/// catches an update that fails, and needs a person to retry it, when the job service's server
+/// restarts in the same release as the agent.
+#[test]
+fn a_server_that_drops_the_connection_defers_prepare_and_the_rerun_succeeds_once_it_answers() {
+    let files = Scratch::new("hook-lease-dropped");
+    let dropping = Stub::start(&[Reply::Dropped]);
+    let port = plain_lease(&dropping.url, &token(&files), short());
+    for text in all_unreachable(&port) {
+        assert!(
+            text.starts_with(&format!("cannot talk to {}: ", dropping.url)),
+            "{text}"
+        );
+    }
+    assert_eq!(dropping.stop(), 3);
+
+    let stub = Stub::start(&[Reply::Dropped, Reply::Answer(200, CORDONABLE)]);
+    let port = plain_lease(&stub.url, &token(&files), short());
+    let rig = Rig::new("hook-lease-dropped-reading");
+    deferred_on(&with_lease(&rig, &port, step::prepare), &rig, &stub.url);
+    assert!(rig.record().is_none(), "nothing was written");
+    let done = with_lease(&rig, &port, step::prepare);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    let cordon = rig.record().unwrap().cordon;
+    assert!(cordon.placed && !cordon.provisional, "{cordon:?}");
+    assert_eq!(stub.stop(), 4);
+
+    let stub = Stub::start(&[
+        Reply::Answer(200, CORDONABLE),
+        Reply::Dropped,
+        Reply::Answer(200, CORDONABLE),
+    ]);
+    let port = plain_lease(&stub.url, &token(&files), short());
+    let rig = Rig::new("hook-lease-dropped-cordon");
+    deferred_on(&with_lease(&rig, &port, step::prepare), &rig, &stub.url);
+    let cordon = rig.record().unwrap().cordon;
+    assert!(cordon.placed && cordon.provisional, "{cordon:?}");
+    let done = with_lease(&rig, &port, step::prepare);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    let cordon = rig.record().unwrap().cordon;
+    assert!(cordon.placed && !cordon.provisional, "{cordon:?}");
+    assert_eq!(stub.stop(), 2 + 3);
+}
+
+/// Asserts that a server that answers `prepare`'s reading with a refusal fails the step (exit 1,
+/// `lease_unreachable`, class environment, the refusal's code in the detail) and writes no
+/// record, for a refused credential, a host the server does not know and a server error: a
+/// server that answered is not restarting, and retrying would not change its answer. It catches
+/// a deferral that would retry a live server's refusal for ever.
+#[test]
+fn a_server_that_answers_prepare_with_a_refusal_fails_it() {
+    let files = Scratch::new("hook-lease-refused-prepare");
+    for (status, body, detail) in [
+        (
+            403,
+            r#"{"error":"certificate-host-mismatch"}"#,
+            "refused: certificate-host-mismatch",
+        ),
+        (
+            409,
+            r#"{"error":"unknown-host"}"#,
+            "unknown host (409 unknown-host): the lease server has not heard this host say hello since it started",
+        ),
+        (500, "", "refused: http-500"),
+    ] {
+        let stub = Stub::start(&[Reply::Answer(status, body)]);
+        let port = plain_lease(&stub.url, &token(&files), short());
+        let rig = Rig::new("hook-lease-refused-prepare");
+        let done = with_lease(&rig, &port, step::prepare);
+        assert_eq!(done.outcome, Outcome::Failure, "{done:?}");
+        assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
+        assert_eq!(done.report.class, Class::Environment);
+        assert_eq!(done.report.detail.as_deref(), Some(detail));
+        assert!(rig.record().is_none(), "nothing was written");
+        assert_eq!(stub.stop(), 1);
+    }
 }
 
 /// Asserts that a reading from a server that sends only the fields every server has sent (a

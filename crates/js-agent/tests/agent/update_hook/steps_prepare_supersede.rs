@@ -344,7 +344,7 @@ fn a_record_of_another_target_is_kept_when_prepare_ends_before_it_writes() {
     assert_eq!(rig.record_bytes(), before);
     assert_eq!(state_files(&rig), ["record.json"]);
 
-    // An update reads the host before it writes; a server that does not answer ends it after
+    // An update reads the host before it writes; a server that does not answer defers it after
     // the record of the other target went aside, and with no record of its own.
     let rig = Rig::new("hook-supersede-order-lease");
     rig.put_record(&left_record(&rig));
@@ -352,6 +352,7 @@ fn a_record_of_another_target_is_kept_when_prepare_ends_before_it_writes() {
     let spy = Spy::new(&rig);
     spy.fail("host");
     let done = spy.prepare(&rig);
+    assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");
     assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
     assert_eq!(
         done.report

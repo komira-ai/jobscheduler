@@ -39,6 +39,9 @@ pub(super) enum Reply {
     Partial,
     /// Reads the request and answers `status` with `body`.
     Answer(u16, &'static str),
+    /// Reads the request and closes the connection without a byte of answer, as a server that
+    /// is stopping does.
+    Dropped,
 }
 
 /// A socket bound to a loopback port and never listening: a connection to it is refused, and
@@ -125,7 +128,7 @@ impl Stub {
                         Box::new(stream)
                     }
                 };
-                if !matches!(reply, Reply::Answer(..)) {
+                if matches!(reply, Reply::Silent | Reply::Partial) {
                     held.push(kept);
                 }
             }
@@ -186,6 +189,10 @@ impl Drop for Stub {
 fn serve(stream: &mut (impl Read + Write), reply: Reply) {
     let answer = match reply {
         Reply::Silent => return,
+        Reply::Dropped => {
+            read_request(stream);
+            return;
+        }
         Reply::Partial => "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{\"id\":\"m\"".to_owned(),
         Reply::Answer(status, body) => format!(
             "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",

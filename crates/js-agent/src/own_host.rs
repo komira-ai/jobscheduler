@@ -153,9 +153,17 @@ pub enum LeaseError {
     /// its code, or by `http-<status>` when it sent none.
     #[error("refused: {0}")]
     Refused(String),
-    /// The server could not be reached, or answered what is not understood.
+    /// The server could not be reached, or the connection ended before its answer was read:
+    /// the transport's failure as the client tells it (a connection refused, reset, cut short or
+    /// timed out, a name or a TLS handshake that failed), which is what a server that is down or
+    /// restarting gives. The request may or may not have reached it.
     #[error("{0}")]
     Unreachable(String),
+    /// No request could be made (the server, the credential or the CA certificate the caller
+    /// was given is unusable), or the server's answer could not be used (it is not understood,
+    /// or it is of another host).
+    #[error("{0}")]
+    Unusable(String),
 }
 
 /// The lease server's routes for the caller's own host.
@@ -262,8 +270,11 @@ fn code(body: &Value) -> Option<&str> {
 }
 
 /// The body of a 200 answer, and the error of any other: `unknown-host` for the 409 of that
-/// code, else the server's code, else `http-<status>` (an answer with no code in its body).
+/// code, else the server's code, else `http-<status>` (an answer with no code in its body). A
+/// server that was not reached, or went away before its answer was read, is
+/// [`LeaseError::Unreachable`].
 fn answer(reply: Result<Reply, ClientError>) -> Result<Value, LeaseError> {
+    // A call made answers no other error than `ClientError::Server`.
     let reply = reply.map_err(|err| LeaseError::Unreachable(err.to_string()))?;
     match (reply.status, code(&reply.body)) {
         (200, _) => Ok(reply.body),
@@ -278,7 +289,7 @@ fn answer(reply: Result<Reply, ClientError>) -> Result<Value, LeaseError> {
 /// understood.
 fn read<T: serde::de::DeserializeOwned>(body: Value) -> Result<T, LeaseError> {
     serde_json::from_value(body)
-        .map_err(|err| LeaseError::Unreachable(format!("the answer is not understood: {err}")))
+        .map_err(|err| LeaseError::Unusable(format!("the answer is not understood: {err}")))
 }
 
 impl Lease for HttpLease {

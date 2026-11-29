@@ -153,6 +153,7 @@ pub(super) fn allocation(booked: Booked) -> AllocationRecord {
         prepare_deadline: None,
         wall_limit_secs: None,
         sized_from: None,
+        prediction: None,
         carried: Carried::default(),
     }
 }

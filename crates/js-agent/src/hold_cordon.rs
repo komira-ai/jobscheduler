@@ -190,7 +190,7 @@ impl<'a> Keeper<'a> {
         let answer = lease.cordon(HOLD_LEASE_SECS);
         let named = answer.and_then(|cordoned| match cordoned.host.id == self.seams.host {
             true => Ok(cordoned),
-            false => Err(LeaseError::Unreachable(format!(
+            false => Err(LeaseError::Unusable(format!(
                 "the reply names host {:?}",
                 cordoned.host.id
             ))),

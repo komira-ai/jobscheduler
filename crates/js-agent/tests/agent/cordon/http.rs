@@ -346,7 +346,7 @@ fn an_answer_that_is_not_a_host_reading_is_not_understood() {
         lease.cordon_held(60, &holder("me"), false).unwrap_err(),
         lease.uncordon_held(&holder("me")).unwrap_err(),
     ] {
-        let LeaseError::Unreachable(text) = error else {
+        let LeaseError::Unusable(text) = error else {
             panic!("{error:?}");
         };
         assert!(text.starts_with("the answer is not understood: "), "{text}");

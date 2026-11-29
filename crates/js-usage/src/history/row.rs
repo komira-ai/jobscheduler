@@ -14,12 +14,18 @@
 //! or a byte 0 for none); then, only when the row has one or has a memory series, the attempt (a
 //! byte 1 and a varint, or a byte 0 for none); then, only when the row has one, the memory
 //! series, laid out as the CPU series is (a byte 1, the granularity, the run length, the partial
-//! flag, the number of points and each point, a point being MiB as a varint). Each field before
-//! the last one present is written, as a byte 0 when absent. A row without a series, a class, an
-//! attempt or a memory series ends after `used`, the bytes it was before those fields; a reader
+//! flag, the number of points and each point, a point being MiB as a varint); then, only when
+//! the row has one or has a prediction, when the attempt started (a byte 1 and a varint of
+//! milliseconds since the epoch, or a byte 0 for none); then, only when the row has one, the
+//! placement's prediction (a byte 1, a varint length and that many bytes of
+//! `js_types::Prediction::encode`). Each field before the last one present is written, as a
+//! byte 0 when absent. A row without a series, a class, an attempt, a memory series, a start or
+//! a prediction ends after `used`, the bytes it was before those fields; a reader
 //! that finds bytes after `used` reads a series, and a byte 0 there is an absent one, one that
 //! finds bytes after the series reads a class, one that finds bytes after the class reads an
-//! attempt, and one that finds bytes after the attempt reads a memory series.
+//! attempt, one that finds bytes after the attempt reads a memory series, one that finds bytes
+//! after the memory series reads a start, and one that finds bytes after the start reads a
+//! prediction, whose bytes it reads as a prediction or, when they are not one, as none.
 //!
 //! A text is a varint length and that many bytes of UTF-8. An optional field is a byte 0
 //! (absent) or 1 followed by the field. A varint is little-endian base 128, 7 bits a byte, high
@@ -30,7 +36,7 @@
 //! field already written changes meaning, and a row of a version this build does not read is
 //! refused with [`EndedRowError::Version`].
 
-use js_types::{CpuSeries, HostId, MemorySeries};
+use js_types::{CpuSeries, HostId, MemorySeries, Prediction};
 
 use super::{AllocationId, Booked, DrainOutcome, EndedReason, EndedRow, Used};
 use crate::codec::put_varint;
@@ -117,7 +123,9 @@ pub(crate) fn encode(row: &EndedRow) -> Vec<u8> {
         .memory_series
         .as_ref()
         .filter(|series| series.is_well_formed());
-    let memory_on = memory.is_some();
+    let prediction_on = row.prediction.is_some();
+    let started_on = row.started_ms.is_some() || prediction_on;
+    let memory_on = memory.is_some() || started_on;
     let attempt_on = attempt.is_some() || memory_on;
     let class_on = row.class.is_some() || attempt_on;
     if series.is_some() || class_on {
@@ -150,6 +158,16 @@ pub(crate) fn encode(row: &EndedRow) -> Vec<u8> {
                 series.partial,
                 points,
             );
+        });
+    }
+    if started_on {
+        put_opt(&mut out, row.started_ms, put_varint);
+    }
+    if prediction_on {
+        put_opt(&mut out, row.prediction.as_ref(), |out, prediction| {
+            let bytes = prediction.encode();
+            put_varint(out, bytes.len() as u64);
+            out.extend_from_slice(&bytes);
         });
     }
     out
@@ -209,6 +227,17 @@ impl<'a> Reader<'a> {
         let (text, rest) = self.rest.split_at(len as usize);
         self.rest = rest;
         std::str::from_utf8(text).map_err(|_| EndedRowError::Field(field))
+    }
+
+    /// A length-prefixed prediction: `None` when its bytes are not one.
+    fn prediction(&mut self) -> Result<Option<Prediction>, EndedRowError> {
+        let len = self.varint()?;
+        if len > self.rest.len() as u64 {
+            return Err(EndedRowError::Truncated);
+        }
+        let (bytes, rest) = self.rest.split_at(len as usize);
+        self.rest = rest;
+        Ok(Prediction::decode(bytes))
     }
 
     /// An optional field: absent, or read by `read`.
@@ -301,6 +330,18 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<EndedRow, EndedRowError> {
     } else {
         r.opt("memory_series", memory_series)?
     };
+    // A row from before the start ends here.
+    let started_ms = if r.rest.is_empty() {
+        None
+    } else {
+        r.opt("started_ms", Reader::varint)?
+    };
+    // A row from before the prediction ends here; bytes that are not a prediction read as none.
+    let prediction = if r.rest.is_empty() {
+        None
+    } else {
+        r.opt("prediction", Reader::prediction)?.flatten()
+    };
     Ok(EndedRow {
         id,
         profile,
@@ -319,6 +360,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<EndedRow, EndedRowError> {
         class,
         attempt,
         memory_series,
+        started_ms,
+        prediction,
     })
 }
 

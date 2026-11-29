@@ -291,10 +291,17 @@ fn the_retry_fields_are_numbered_after_the_shipped_ones() {
         pairs(&[("retry", 70), ("callback", 71)])
     );
     assert_eq!(added(&set, "JobResult", 13), pairs(&[("attempt", 13)]));
-    // The memory series came after the attempt, at the next number.
+    // The memory series came after the attempt, at the next number, and the placement's
+    // prediction, the attempt's start and the class name after it.
     assert_eq!(
         added(&set, "UsageRecord", 24),
-        pairs(&[("attempt", 24), ("memory_series", 25)])
+        pairs(&[
+            ("attempt", 24),
+            ("memory_series", 25),
+            ("prediction", 26),
+            ("started_at_ms", 27),
+            ("class_name", 28),
+        ])
     );
     assert_eq!(added(&set, "GetLogsRequest", 6), pairs(&[("attempt", 6)]));
     for name in [

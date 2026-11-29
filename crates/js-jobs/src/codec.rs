@@ -961,7 +961,8 @@ pub(crate) fn decode_allocation(row: &[u8]) -> Result<AllocationRecord, DecodeEr
     let created_at = fields.need(t::CREATED_AT, time_of)?;
     let freed_at = fields.opt(t::FREED_AT, time_of)?;
     let end_reason = fields.opt(t::END_REASON, reason_of)?;
-    let (prepare_deadline, wall_limit_secs, sized_from) = whole_fields::take_alloc(&mut fields)?;
+    let (prepare_deadline, wall_limit_secs, sized_from, prediction) =
+        whole_fields::take_alloc(&mut fields)?;
     Ok(AllocationRecord {
         job,
         allocation_id,
@@ -975,6 +976,7 @@ pub(crate) fn decode_allocation(row: &[u8]) -> Result<AllocationRecord, DecodeEr
         prepare_deadline,
         wall_limit_secs,
         sized_from,
+        prediction,
         carried: fields.carried(),
     })
 }
@@ -986,3 +988,7 @@ mod tests;
 #[cfg(test)]
 #[path = "codec_props.rs"]
 mod props;
+
+#[cfg(test)]
+#[path = "codec_props_prediction.rs"]
+mod prediction_props;

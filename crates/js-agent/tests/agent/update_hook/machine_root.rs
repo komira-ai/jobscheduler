@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use js_agent::own_host::RequestLimit;
 use js_agent::update_hook::{Class, Done, Held, Outcome, Reason, Record, Step, UpdateInfo};
 
-use super::lease_port::{all_unreachable, lease, reach};
+use super::lease_port::{all_unusable, lease, reach};
 use super::machine::Tree;
 use super::step_rig::as_root;
 use crate::host_certs::self_signed;
@@ -339,7 +339,7 @@ fn the_lease_server_of_these_tests_is_refused_before_any_socket() {
     assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
     assert_eq!(done.report.detail.as_deref(), Some(NO_SERVER_SAID));
     let params = reach(NO_SERVER, Some(self_signed(&tree.files, "mac-1")), None);
-    for text in all_unreachable(&lease(&params, RequestLimit::DEFAULT)) {
+    for text in all_unusable(&lease(&params, RequestLimit::DEFAULT)) {
         assert_eq!(text, NO_SERVER_SAID);
     }
 }

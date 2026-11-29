@@ -32,7 +32,9 @@ pub enum Reason {
     VersionMismatch,
     /// The drain bound passed with a lease still running (exit 75).
     DrainBound,
-    /// The lease server could not be reached, or refused the request.
+    /// The lease server could not be reached, or refused the request: exit 1, or exit 75 from
+    /// `prepare`, and from `cutover` before its stop, when the server was not reached or ended
+    /// the connection before its answer.
     LeaseUnreachable,
     /// `cleanup` before a `verify` succeeded.
     NotVerified,

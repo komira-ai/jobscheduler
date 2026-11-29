@@ -151,7 +151,7 @@ use super::cutover::{
 };
 use super::prepare::{place, refuse_host, refuse_host_in, refuse_taint, renew};
 use super::supersede::{for_rollback, noted};
-use super::{Env, failure, lease_failure, open_unchecked, save, state_failure, success};
+use super::{Env, OnLease, failure, lease_failure, open_unchecked, save, state_failure, success};
 use super::{helper, in_place, pf};
 use crate::cordon::CREDENTIAL_CODES;
 
@@ -230,7 +230,7 @@ fn no_work(error: &LeaseError) -> bool {
     match error {
         LeaseError::UnknownHost => true,
         LeaseError::Refused(code) => CREDENTIAL_CODES.contains(&code.as_str()),
-        LeaseError::Unreachable(_) => false,
+        LeaseError::Unreachable(_) | LeaseError::Unusable(_) => false,
     }
 }
 
@@ -488,11 +488,11 @@ fn keep_out(
 ) -> Result<(), Done> {
     if host.cordon.is_some() {
         if ours(record, env.ports.clock.now_ms()) {
-            renew(env, held, record, params)?;
+            renew(env, held, record, params, OnLease::Fail)?;
         }
         return Ok(());
     }
-    place(env, held, record, params, false)
+    place(env, held, record, params, false, OnLease::Fail)
 }
 
 /// Waits up to the drain bound for the host to hold no lease, keeping the cordon up, and marks

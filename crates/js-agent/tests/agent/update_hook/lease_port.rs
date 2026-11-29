@@ -71,7 +71,8 @@ pub(super) fn reach_server(server: &Server) -> ConnectParams {
     )
 }
 
-/// The text of a lease error the port reports as unreachable.
+/// The text of a lease error the port reports as unreachable: the server was not reached, or
+/// the connection ended before its answer.
 pub(super) fn unreachable<T: std::fmt::Debug>(got: Result<T, LeaseError>) -> String {
     match got {
         Err(LeaseError::Unreachable(text)) => text,
@@ -85,6 +86,24 @@ pub(super) fn all_unreachable(lease: &dyn Lease) -> [String; 3] {
         unreachable(lease.host()),
         unreachable(lease.cordon(60)),
         unreachable(lease.uncordon()),
+    ]
+}
+
+/// The text of a lease error the port reports as unusable: no request could be made, or the
+/// answer could not be used.
+pub(super) fn unusable<T: std::fmt::Debug>(got: Result<T, LeaseError>) -> String {
+    match got {
+        Err(LeaseError::Unusable(text)) => text,
+        other => panic!("not an unusable lease: {other:?}"),
+    }
+}
+
+/// The three calls of `lease`, each as the text of its unusable error.
+pub(super) fn all_unusable(lease: &dyn Lease) -> [String; 3] {
+    [
+        unusable(lease.host()),
+        unusable(lease.cordon(60)),
+        unusable(lease.uncordon()),
     ]
 }
 
@@ -295,7 +314,7 @@ fn a_bad_server_a_missing_ca_and_an_unusable_key_are_named_exactly_and_send_noth
 
     let off_loopback = reach("http://192.0.2.1:8443", Some(identity.clone()), None);
     assert_eq!(
-        unreachable(lease(&off_loopback, RequestLimit::DEFAULT).host()),
+        unusable(lease(&off_loopback, RequestLimit::DEFAULT).host()),
         "--server: \"http://192.0.2.1:8443\" is plain http to a host off the loopback: a bearer \
          token never crosses a network in clear, use https://"
     );
@@ -306,14 +325,14 @@ fn a_bad_server_a_missing_ca_and_an_unusable_key_are_named_exactly_and_send_noth
         Some(ca.clone()),
     );
     assert_eq!(
-        unreachable(lease(&pinned, RequestLimit::DEFAULT).host()),
+        unusable(lease(&pinned, RequestLimit::DEFAULT).host()),
         format!(
             "--ca-cert: {}: I/O error: No such file or directory (os error 2)",
             ca.display()
         )
     );
     let gone = HostIdentity::new(files.path("no-such.crt"), identity.key_path());
-    for text in all_unreachable(&lease(
+    for text in all_unusable(&lease(
         &reach(&counting.https_url(), Some(gone.clone()), None),
         RequestLimit::DEFAULT,
     )) {

@@ -182,7 +182,8 @@ impl MachineLease {
     /// Connects as the params say; `own_host_id` is asked when they name no host. Every call
     /// ends within `limit` (the machine's is [`RequestLimit::DEFAULT`]): a server that is down
     /// or does not answer is [`LeaseError::Unreachable`], and the steps that wait on the server
-    /// bound their waits by their own clock.
+    /// bound their waits by their own clock. A connection that could not be made answers every
+    /// call [`LeaseError::Unusable`], with the reason.
     #[must_use]
     pub fn connect(
         params: &ConnectParams,
@@ -221,7 +222,7 @@ impl MachineLease {
     fn client(&self) -> Result<&HttpLease, LeaseError> {
         self.client
             .as_ref()
-            .map_err(|why| LeaseError::Unreachable(why.clone()))
+            .map_err(|why| LeaseError::Unusable(why.clone()))
     }
 }
 

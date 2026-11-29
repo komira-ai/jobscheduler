@@ -309,6 +309,12 @@ fn a_kill_above_what_its_class_charged_it_keeps_the_class_flat_for_sixteen_runs(
     assert!(has_curve(&sizes), "a kill with nothing to score");
     let above = retried(&tables, "above", killed(used(5 * GIB, None)), true);
     sizes.freed_run(above, four());
+    let key = JobSizes::key_of(&queued("probe", of_class(CLASS, needs(0, 0))));
+    assert_eq!(
+        sizes.memory_basis(&key, 4 * GIB, at(0)),
+        js_types::MemoryBasis::HeldOut,
+        "the prediction says why the class has no curve"
+    );
     for n in 0..16 {
         assert!(!has_curve(&sizes), "{n} runs after the kill");
         let job = memory_run(

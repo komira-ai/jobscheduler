@@ -1,7 +1,8 @@
 //! The memory shadow (`docs/design/placement-profiles-live.md`, "Memory over time, in shadow"):
 //! under `--placement-curves shadow` and `on`, beside the flat memory booking that places every
 //! job, what a booking that follows each class's memory curve ([`js_sizing::MemoryCurve`]) would
-//! have allowed. Nothing it computes reaches a placement, a refusal, a commit or an agent.
+//! have allowed. Nothing it computes reaches a placement, a refusal or an agent; a placement's
+//! commit keeps the projection of the host the job was placed on as a record.
 //!
 //! At each walk, each open host the room holds to a memory capacity has a table of 65 slots
 //! (64 of 2 s, then one from 128 s on): `P(k) = sum_j M_j(k) + R`, where `M_j(k)` is what its
@@ -145,6 +146,12 @@ impl Engine {
         let cached = self.memory.curves.entry((key.clone(), flat));
         let curve = cached.or_insert_with(|| sizes.memory_curve_of(key, flat, now));
         curve.clone()
+    }
+
+    /// The class key of the queued `job` of the walk under way when it left its memory at 0.
+    pub(super) fn memory_key_of(&self, job: &JobId) -> Option<Key> {
+        let queued = self.memory.queued.get(job);
+        queued.and_then(|queued| queued.key.clone())
     }
 
     /// Begins the memory shadow's walk at `now` over `hosts`, with `queued` the jobs it walks:

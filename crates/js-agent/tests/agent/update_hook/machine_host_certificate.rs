@@ -37,10 +37,19 @@ fn connect(identity: Option<HostIdentity>) -> MachineLease {
     )
 }
 
-fn why(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
+/// The text of a call that was made and did not reach the server.
+fn unreached(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
     match result {
         Err(LeaseError::Unreachable(text)) => text,
         other => panic!("not an unreachable lease: {other:?}"),
+    }
+}
+
+/// The text of a call that could not be made.
+fn unusable(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
+    match result {
+        Err(LeaseError::Unusable(text)) => text,
+        other => panic!("not an unusable lease: {other:?}"),
     }
 }
 
@@ -52,12 +61,12 @@ fn why(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
 fn the_lease_presents_the_host_certificate_and_one_without_it_says_why_it_is_not_made() {
     let files = Scratch::new("hook-machine-host-cert");
     let identity = host_files(&files, 0o640);
-    let said = why(connect(Some(identity)).host());
+    let said = unreached(connect(Some(identity)).host());
     assert!(
         said.starts_with(&format!("cannot talk to {NOBODY}")),
         "{said}"
     );
-    let said = why(connect(None).host());
+    let said = unusable(connect(None).host());
     assert_eq!(
         said,
         "flags_file: the flags file names no --host-cert and --host-key: a host is identified by \
@@ -71,7 +80,7 @@ fn the_lease_presents_the_host_certificate_and_one_without_it_says_why_it_is_not
 fn a_host_key_that_others_can_read_is_refused_naming_the_flag_and_the_file() {
     let files = Scratch::new("hook-machine-loose-host-key");
     let identity = host_files(&files, 0o644);
-    let said = why(connect(Some(identity.clone())).host());
+    let said = unusable(connect(Some(identity.clone())).host());
     assert_eq!(
         said,
         format!(

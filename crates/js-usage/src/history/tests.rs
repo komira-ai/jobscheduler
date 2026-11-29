@@ -40,6 +40,8 @@ pub(crate) fn row(end: u64) -> EndedRow {
         class: Default::default(),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
     }
 }
 
@@ -63,6 +65,8 @@ fn bare(end: u64, id: &str) -> EndedRow {
         class: Default::default(),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
     }
 }
 
@@ -220,7 +224,7 @@ fn the_bytes_of_a_row_are_pinned() {
 
 /// Catches: a reader that refuses a row a later build wrote with a field added at the end,
 /// which would make every added field cost the older build its history. The bytes come after
-/// the last field this build knows, the memory series, on rows with and without a CPU series, a
+/// the last field this build knows, the prediction, on rows with and without a CPU series, a
 /// class and a memory series.
 #[test]
 fn bytes_after_the_known_fields_are_a_later_builds_fields_and_are_ignored() {
@@ -248,6 +252,8 @@ fn bytes_after_the_known_fields_are_a_later_builds_fields_and_are_ignored() {
                     // The attempt and the memory series, absent on these rows.
                     later.extend_from_slice(&[0, 0]);
                 }
+                // The attempt's start and the prediction, absent on every one of these rows.
+                later.extend_from_slice(&[0, 0]);
                 later.extend_from_slice(&[1, 0x81, 0x01, 7]);
                 assert_eq!(decode(&later), Ok(known));
             }
