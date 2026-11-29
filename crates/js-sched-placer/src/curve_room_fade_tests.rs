@@ -6,9 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use js_jobs::Needs;
+use js_jobs::{JobId, Needs};
 use js_sched::RefusalKind;
-use js_types::Resources;
+use js_types::sched::usage::NodeLoad;
+use js_types::{HostId, Resources};
 
 use super::super::faded;
 use super::{
@@ -18,7 +19,11 @@ use crate::curves::CurveSettings;
 use crate::engine::Engine;
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
-use crate::sizes::curve_rig::{busy_until, queued_of, run_booking, teach, without_series};
+use crate::sizes::curve_rig::{
+    burst_at, busy_until, queued_of, run_booking, teach, without_series,
+};
+
+const GIB: u64 = 1 << 30;
 
 /// A host `a` of three jobs of `early`, 30 s old (past its burst), that book 20 000 m each and are
 /// charged 250 m each (750 m) at every slot, under a reading of `used` busy millicores over its
@@ -259,5 +264,213 @@ fn a_job_booked_flat_is_charged_less_ahead_as_the_runs_of_its_class_end() {
         let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
         let counted = (!fits).then(|| ("named".to_owned(), 80_000, cpu, LIMIT));
         assert_eq!(refused, counted, "{cpu} m");
+    }
+}
+
+/// The same walk in each mode: the host named by `engine`'s `curves` places the jobs of a queue
+/// over three hosts (running jobs, readings above and below their bookings, a class of 10 runs that
+/// has not passed its checks, a cold class, jobs that name their CPU), and the jobs that wait.
+fn farm(curves: Curves) -> (BTreeMap<JobId, HostId>, Vec<(JobId, bool)>) {
+    let tables = Tables::new();
+    let mut engine = engine_in(mode(curves), CurveSettings::default(), &["a", "b", "c"]);
+    teach(
+        engine.sizes(),
+        &tables,
+        ("young", 10),
+        &burst_at(20, 352, 140),
+    );
+    for (on, name, flat) in [
+        ("a", "a-0", 20_000),
+        ("a", "a-1", 20_000),
+        ("b", "b-0", 10_000),
+        ("c", "c-0", 40_000),
+        ("c", "c-1", 40_000),
+    ] {
+        live(&mut engine, on, (name, flat), (None, Some(60_000)));
+    }
+    for (on, seq, used) in [("a", 1, 0), ("a", 2, 50_000), ("c", 1, 0), ("c", 2, 85_000)] {
+        let at_ms = NOW_MS - 5_000 * (2 - (seq - 1));
+        engine.heard(&host(on), Some(&reading(seq, used)), at(at_ms));
+    }
+    let named = |id: &str, cpu: u64| {
+        let needs = js_jobs::Needs::Shape(Resources::new(cpu, MIB, 0, None).unwrap());
+        tables.submit_with(id, needs, 600)
+    };
+    let queued = [
+        named("n0", 30_000),
+        named("n1", 40_000),
+        queued_of(&tables, "n2", "young"),
+        queued_of(&tables, "n3", "cold"),
+        named("n4", 50_000),
+        named("n5", 5_000),
+        named("n6", 60_000),
+    ];
+    walk(&mut engine, &queued, (&["a", "b", "c"], NOW_MS))
+}
+
+/// Asserts what `on` does with the same queue when no class has passed its checks, against
+/// `shadow` and `off`: seven jobs over three hosts of 88 cores (`a` holding 40 000 m of jobs under
+/// a reading of 50 000 m, `b` 10 000 m with no reading, `c` 80 000 m under a reading of 85 000 m)
+/// are placed alike, job for job, by `shadow` and `off`, the scheduler's pack limit choosing the
+/// host. Under `on` every host is a curve host and each job goes to the one where its fullest
+/// slot with it added is the lowest (a flat job is charged its flat number at every slot, and a
+/// reading above the jobs' charges adds its excess at slot 0, 10 000 m on `a` and 5000 m on
+/// `c`): `n0` (30 000 m) to `b` (40 000 m, against 80 000 m on `a`; `c` is full at 115 000 m),
+/// `n1` (40 000 m) to `b` again (80 000 m, against 90 000 m on `a`), `n2` and `n3` (1000 m each)
+/// to `a` (51 000 m, then 52 000 m, against 81 000 m on `b` and 86 000 m on `c`); `n4` (50 000
+/// m) fits no host (102 000 m on `a`, 130 000 m on `b`, 135 000 m on `c`), so it waits and closes
+/// every host to `n5` and `n6` behind it, which wait too. Catches a curve rule that moves a job
+/// of `shadow` or `off`, an `on` that leaves the choice among the curve hosts to the pack limit,
+/// a reading left out of the fullest slot, and a table that does not follow the walk's own
+/// placements.
+#[test]
+fn shadow_places_as_off_does_and_on_places_each_job_where_its_fullest_slot_is_lowest() {
+    let off = farm(Curves::Off);
+    assert_eq!(off.0.len() + off.1.len(), 7);
+    assert!(
+        !off.0.is_empty() & !off.1.is_empty(),
+        "some placed, some wait: {off:?}"
+    );
+    assert_eq!(farm(Curves::Shadow), off);
+
+    let (placed, waiting) = farm(Curves::On);
+    let job = |name: &str| JobId::parse(name).unwrap();
+    let expected = [("n0", "b"), ("n1", "b"), ("n2", "a"), ("n3", "a")];
+    let expected = expected.map(|(name, on)| (job(name), host(on)));
+    assert_eq!(placed, BTreeMap::from(expected));
+    let waits = ["n4", "n5", "n6"].map(|name| (job(name), true));
+    assert_eq!(waiting, waits.to_vec());
+}
+
+/// A reading numbered `seq` of a host whose working set is `working_set` bytes and whose CPU was
+/// idle since its agent started.
+fn holding(seq: u64, working_set: u64) -> NodeLoad {
+    NodeLoad {
+        seq,
+        mono_usec: seq * 5_000_000,
+        memory_working_set_bytes: working_set,
+        ..NodeLoad::default()
+    }
+}
+
+/// Hosts `a` and `b` under `curves`, `early` and `late` taught, `fuller` holding a job of no class
+/// that books 18 000 m (18 000 m at every slot) and `lighter` one that books 2000 m.
+fn unevenly_held(curves: Curves, (fuller, lighter): (&str, &str), tables: &Tables) -> Engine {
+    let mut engine = engine_in(mode(curves), CurveSettings::default(), &["a", "b"]);
+    teach_bursts(&mut engine, tables);
+    live(&mut engine, fuller, ("fuller-fill", 18_000), (None, None));
+    live(&mut engine, lighter, ("lighter-fill", 2_000), (None, None));
+    engine
+}
+
+/// Asserts that a job its curve fits on two curve hosts is offered first the one where its fullest
+/// slot is the lowest, though the pack limit would have packed the fuller one: of hosts `a` and
+/// `b`, one holding 18 000 m and the other 2000 m of a job with no class, a job of `early` (a burst
+/// of 22 000 m at the 10th and 11th slots, a quarter core elsewhere) fits both; its fullest slot
+/// is 40 000 m on the fuller and 24 000 m on the lighter, so it goes to the lighter whichever of
+/// the two is first in the walk, and the hosts' peaks after it are 18 000 m and 24 000 m. In
+/// `shadow` and `off` the pack limit (both hosts within half their cores) takes the fuller host by
+/// the flat numbers (19 000 m against 3000 m) and places the job there. Catches a walk that offers
+/// every curve host the job fits and leaves the choice to the pack limit, which packs the host
+/// where the burst lands on the 18 000 m, and a choice made by the walk's order.
+#[test]
+fn a_job_goes_to_the_curve_host_where_its_fullest_slot_is_lowest_though_the_pack_limit_packs_the_fuller()
+ {
+    for (fuller, lighter) in [("a", "b"), ("b", "a")] {
+        let tables = Tables::new();
+        let mut engine = unevenly_held(Curves::On, (fuller, lighter), &tables);
+        let early = queued_of(&tables, "new-early", "early");
+        let queued = std::slice::from_ref(&early);
+        let (placed, waiting) = walk(&mut engine, queued, (&["a", "b"], NOW_MS));
+        let expected = BTreeMap::from([(early.id.clone(), host(lighter))]);
+        assert_eq!(placed, expected, "{fuller} fuller");
+        assert_eq!(waiting, Vec::new(), "{fuller} fuller");
+        let peaks = engine.curve_view().unwrap().host_peaks;
+        let at_peak = BTreeMap::from([(host(fuller), 18_000), (host(lighter), 24_000)]);
+        assert_eq!(peaks, at_peak, "{fuller} fuller");
+
+        for curves in [Curves::Off, Curves::Shadow] {
+            let tables = Tables::new();
+            let mut flat = unevenly_held(curves, (fuller, lighter), &tables);
+            let early = queued_of(&tables, "new-early", "early");
+            let queued = std::slice::from_ref(&early);
+            let (placed, _) = walk(&mut flat, queued, (&["a", "b"], NOW_MS));
+            let expected = BTreeMap::from([(early.id.clone(), host(fuller))]);
+            assert_eq!(placed, expected, "{curves:?}, {fuller} fuller");
+        }
+    }
+}
+
+/// Asserts that a reading above a host's jobs counts in the fullest slot the walk ranks the curve
+/// hosts by. Two hosts each hold a job with no class that books 18 000 m and started a minute
+/// ago: a job of `early` has a fullest slot of 40 000 m on both (18 000 m and its burst of 22 000
+/// m at the 10th slot), a tie that goes to `a`, the first in the walk's order, whose peak after it
+/// is 40 000 m. When a reading of 30 000 m shows `a` 12 000 m above its job's charge, its fullest
+/// slot is 42 400 m (18 000 m, the 12 000 m faded to 200 thousandths at the 10th slot, which is
+/// 2400 m, and the burst) and the job goes to `b`, whose peak after it is 40 000 m while `a`'s
+/// stays at its 18 000 m of charges (a reading is no booking). Catches a fullest slot that leaves
+/// a reading out, which would put the job on `a` on the tie, and a reading added to a host's peak.
+#[test]
+fn a_reading_above_a_curve_hosts_jobs_counts_in_the_fullest_slot_the_hosts_are_ranked_by() {
+    for (used, goes_to, peaks) in [
+        (None, "a", (40_000, 18_000)),
+        (Some(30_000), "b", (18_000, 40_000)),
+    ] {
+        let tables = Tables::new();
+        let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a", "b"]);
+        teach_bursts(&mut engine, &tables);
+        for name in ["a", "b"] {
+            let fill = (&format!("{name}-fill")[..], 18_000);
+            live(&mut engine, name, fill, (None, Some(60_000)));
+        }
+        if let Some(used) = used {
+            engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
+            engine.heard(&host("a"), Some(&reading(2, used)), at(NOW_MS));
+        }
+        walk(&mut engine, &[], (&["a", "b"], NOW_MS));
+        let above = engine.book.tables[&host("a")].above;
+        assert_eq!(above, used.map_or(0, |used| used - 18_000), "{used:?}");
+        let early = queued_of(&tables, "new-early", "early");
+        let queued = std::slice::from_ref(&early);
+        let (placed, waiting) = walk(&mut engine, queued, (&["a", "b"], NOW_MS));
+        let expected = BTreeMap::from([(early.id.clone(), host(goes_to))]);
+        assert_eq!(placed, expected, "{used:?}");
+        assert_eq!(waiting, Vec::new(), "{used:?}");
+        let at_peak = BTreeMap::from([(host("a"), peaks.0), (host("b"), peaks.1)]);
+        assert_eq!(engine.curve_view().unwrap().host_peaks, at_peak, "{used:?}");
+    }
+}
+
+/// Asserts that when the scheduler refuses the curve host a job is offered first for something
+/// else than its CPU, the job goes to the next curve host it fits in the same walk: of `b`, the
+/// lighter host (24 000 m at the job's fullest slot, against 40 000 m on `a`), whose readings show
+/// 256 GiB of memory in use, the scheduler refuses the job of `early` as `predicted-memory` (once
+/// counted, though the walk asked twice) and `a` takes it, the job not waiting and no host refusing
+/// it as `cpu-curve`; with `b`'s memory free (a reading of 1 GiB) the job goes to `b`. `a` comes
+/// first in the walk, so a choice by order would not tell. Catches a job left waiting while a
+/// curve host it fits has room, which nothing would end since its curve fits, and a refusal
+/// counted for each try.
+#[test]
+fn a_job_the_best_fitting_curve_host_refuses_for_memory_goes_to_the_next_curve_host_it_fits() {
+    for (working_set, goes_to) in [(256 * GIB, "a"), (GIB, "b")] {
+        let tables = Tables::new();
+        let mut engine = unevenly_held(Curves::On, ("a", "b"), &tables);
+        for seq in [1, 2] {
+            let at_ms = NOW_MS - 5_000 * (3 - seq);
+            engine.heard(&host("b"), Some(&holding(seq, working_set)), at(at_ms));
+        }
+        let early = queued_of(&tables, "new-early", "early");
+        let queued = std::slice::from_ref(&early);
+        let (placed, waiting) = walk(&mut engine, queued, (&["a", "b"], NOW_MS));
+        let expected = BTreeMap::from([(early.id.clone(), host(goes_to))]);
+        assert_eq!(placed, expected, "{working_set}");
+        assert_eq!(waiting, Vec::new(), "{working_set}");
+        let refused = engine.take_refused();
+        let by_memory = refused.count(&host("b"), RefusalKind::PredictedMemory);
+        assert_eq!(by_memory, u64::from(goes_to == "a"), "{working_set}");
+        for on in ["a", "b"] {
+            let by_curve = refused.count(&host(on), RefusalKind::CpuCurve);
+            assert_eq!(by_curve, 0, "{working_set} on {on}");
+        }
     }
 }

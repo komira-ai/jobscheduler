@@ -217,64 +217,6 @@ fn a_host_refuses_a_second_job_whose_burst_would_meet_the_first_and_takes_one_wh
     }
 }
 
-/// The same walk in each mode: the host named by `engine`'s `curves` places the jobs of a queue
-/// over three hosts (running jobs, readings above and below their bookings, a class of 10 runs that
-/// has not passed its checks, a cold class, jobs that name their CPU), and the jobs that wait.
-fn farm(curves: Curves) -> (BTreeMap<JobId, HostId>, Vec<(JobId, bool)>) {
-    let tables = Tables::new();
-    let mut engine = engine_in(mode(curves), CurveSettings::default(), &["a", "b", "c"]);
-    teach(
-        engine.sizes(),
-        &tables,
-        ("young", 10),
-        &burst_at(20, 352, 140),
-    );
-    for (on, name, flat) in [
-        ("a", "a-0", 20_000),
-        ("a", "a-1", 20_000),
-        ("b", "b-0", 10_000),
-        ("c", "c-0", 40_000),
-        ("c", "c-1", 40_000),
-    ] {
-        live(&mut engine, on, (name, flat), (None, Some(60_000)));
-    }
-    for (on, seq, used) in [("a", 1, 0), ("a", 2, 50_000), ("c", 1, 0), ("c", 2, 85_000)] {
-        let at_ms = NOW_MS - 5_000 * (2 - (seq - 1));
-        engine.heard(&host(on), Some(&reading(seq, used)), at(at_ms));
-    }
-    let named = |id: &str, cpu: u64| {
-        let needs = js_jobs::Needs::Shape(Resources::new(cpu, MIB, 0, None).unwrap());
-        tables.submit_with(id, needs, 600)
-    };
-    let queued = [
-        named("n0", 30_000),
-        named("n1", 40_000),
-        queued_of(&tables, "n2", "young"),
-        queued_of(&tables, "n3", "cold"),
-        named("n4", 50_000),
-        named("n5", 5_000),
-        named("n6", 60_000),
-    ];
-    walk(&mut engine, &queued, (&["a", "b", "c"], NOW_MS))
-}
-
-/// Asserts that `on` with no class past its checks places as `shadow` and `off` do, job for job:
-/// seven jobs over three hosts of 88 cores (one holding 40 000 m of jobs under a reading of
-/// 50 000 m, one 10 000 m with no reading, one 80 000 m under a reading of 85 000 m) go to the
-/// same hosts, and the same ones wait. Catches a curve rule that moves a flat class, and a
-/// residual or a pack share that differs from the scheduler's own.
-#[test]
-fn on_with_every_class_flat_places_as_shadow_and_off_do() {
-    let off = farm(Curves::Off);
-    assert_eq!(off.0.len() + off.1.len(), 7);
-    assert!(
-        !off.0.is_empty() & !off.1.is_empty(),
-        "some placed, some wait: {off:?}"
-    );
-    assert_eq!(farm(Curves::Shadow), off);
-    assert_eq!(farm(Curves::On), off);
-}
-
 /// Asserts the canary: with the curve hosts naming `a` alone, `a` refuses a job of `early` by its
 /// curve (`cpu-curve`, 82 000 m counted) and `b`, identical to it, judges the job as today (its
 /// flat 1000 m beside 63 000 m of jobs) and takes it, with no `cpu-curve` refusal of its own.
@@ -885,19 +827,25 @@ fn the_view_under_shadow_counts_the_classes_and_names_no_host_peak() {
     assert!(view.host_peaks.is_empty());
 }
 
-/// Asserts that the pack limit reads the fullest booked slot of a curve host: with the limit at
-/// 44 000 m (half of 88 cores), a host holding 21 000 m and a job of `early` (a burst of 22 000 m
-/// at its 10th slot) books 44 000 m at its fullest with a new job of 1000 m, within the limit, and
-/// the job goes to it, the fuller host by its flat numbers (23 000 m against 11 000 m); with a
-/// new job of 1001 m the host's fullest slot is 44 001 m, past the limit, and the job goes to the
-/// other host. The same hosts in shadow place both jobs on the fuller one. Catches a pack limit
-/// that reads the sum of the flat numbers, and one off by a millicore.
+/// Asserts that the pack limit reads the fullest booked slot of a curve host, against a plain host:
+/// with the settings naming the fuller host alone as a curve host, the other booking flat, and the
+/// limit at 44 000 m (half of 88 cores), a curve host holding 21 000 m and a job of `early` (a
+/// burst of 22 000 m at its 10th slot) books 44 000 m at its fullest with a new job of 1000 m,
+/// within the limit, and the job (which names its CPU, so books no curve and is offered both
+/// hosts) goes to it, the fuller by its flat numbers (23 000 m against the 11 000 m of the plain
+/// host); with a new job of 1001 m the host's fullest slot is 44 001 m, past the limit, and the job
+/// goes to the plain host. The same hosts in shadow place both jobs on the fuller one. Catches a
+/// pack limit that reads the sum of the flat numbers, and one off by a millicore.
 #[test]
 fn the_pack_limit_reads_the_fullest_slot_of_a_curve_host() {
     for (full, light) in [("a", "b"), ("b", "a")] {
         for (cpu, goes_to_full) in [(1_000, true), (1_001, false)] {
             let tables = Tables::new();
-            let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a", "b"]);
+            let curve = CurveSettings {
+                hosts: CurveHosts::new([host(full)].into_iter().collect()),
+                ..CurveSettings::default()
+            };
+            let mut engine = engine_in(mode(Curves::On), curve, &["a", "b"]);
             teach_bursts(&mut engine, &tables);
             let early = queued_of(&tables, "model", "early");
             live(&mut engine, full, ("full-fill", 21_000), (None, None));

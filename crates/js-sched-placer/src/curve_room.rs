@@ -20,10 +20,11 @@
 //! replaces the CPU axis of the store's capacity check and the
 //! scheduler's CPU test on that host; memory, disk, GPUs and the rest stay as they are. A host
 //! the settings do not book, and every host under [`Curves::Off`] and [`Curves::Shadow`], is
-//! judged as ever. A job whose curve fits a curve host is offered the curve hosts it fits
-//! first, and the other hosts only when none of those takes it ([`Curved::rest`]): elsewhere
-//! it books its flat number, which a host fills more slowly than its curve's burst, so without
-//! that a host the settings do not name would take the jobs the curve hosts are named to pack.
+//! judged as ever. A job whose curve fits a curve host is offered the curve host it fits best
+//! first (where its fullest slot is the lowest, [`HostTable::fullest`]), and the other hosts only
+//! when that one does not take it ([`Curved::rest`]): elsewhere it books its flat number, which
+//! a host fills more slowly than its curve's burst, so without that a host the settings do not
+//! name would take the jobs the curve hosts are named to pack.
 //! Under [`Curves::Shadow`] the engine keeps the same live jobs and tables, and judges each flat
 //! placement round by them only to log the jobs the curve rule would place
 //! differently ([`shadow`]); nothing it places, books or refuses reads them, and a placement's
@@ -226,14 +227,19 @@ impl HostTable {
         })
     }
 
-    /// The fullest slot of the charges, as a reading below them lowers them near now, with
-    /// `booking` added: what the pack limit reads, so of two hosts the job fits it goes first to
-    /// the one where its predicted peaks overlap least with the running jobs' predicted peaks.
-    /// What a reading shows beyond the charges, and what the scheduler books beyond the jobs,
-    /// stay out of it (a reading is no booking).
+    /// The fullest slot of the host's predicted curve with `booking` added: the jobs' charges as
+    /// the reading corrects them near now, in both directions ([`HostTable::read_charge`] and the
+    /// reading's excess faded to each slot), but not what the scheduler books beyond the jobs.
+    /// The walk offers a job first the curve host where this is the lowest
+    /// ([`Engine::by_curve`]), and the pack limit reads it as the host's booked CPU.
     fn fullest(&self, booking: &[u64]) -> u64 {
         let slots = booking.iter().enumerate();
-        let at = |(slot, new): (usize, &u64)| self.read_charge(slot).saturating_add(*new);
+        let at = |(slot, new): (usize, &u64)| {
+            let read = self
+                .read_charge(slot)
+                .saturating_add(faded(self.above, slot));
+            read.saturating_add(*new)
+        };
         slots.map(at).max().unwrap_or(0)
     }
 
@@ -327,12 +333,12 @@ pub(super) fn leaves_memory(job: &JobRecord) -> bool {
 /// The hosts of a round that the curve rule leaves, and the booked CPU the pack limit reads
 /// on each curve host among them.
 pub(super) struct Curved<'a> {
-    /// The hosts to place on first: the plain hosts and the curve hosts the job fits; only the
-    /// curve hosts its curve fits when it books one and its curve fits one.
+    /// The hosts to place on first: the plain hosts and the curve host the job fits best; only
+    /// that curve host when it books a curve and its curve fits one.
     pub(super) hosts: Vec<&'a HostId>,
-    /// The plain hosts held back from [`Curved::hosts`] because the job's curve fits a curve
-    /// host: tried with them when none of those takes the job ([`Engine::or_on_the_rest`]).
-    /// Empty when nothing was held back.
+    /// The hosts held back from [`Curved::hosts`]: the plain hosts when the job's curve fits a
+    /// curve host, and the curve hosts it fits other than its best fit; tried with them when none
+    /// of those takes the job ([`Engine::or_on_the_rest`]). Empty when nothing was held back.
     pub(super) rest: Vec<&'a HostId>,
     /// For each curve host of `hosts`, the fullest slot of its booked curve with the job added.
     pub(super) judged: BTreeMap<WorkerId, u64>,
@@ -577,7 +583,12 @@ impl Engine {
     /// `free` otherwise): those that are no curve host of the walk, and the curve hosts it fits
     /// at every slot, its booking held to each host's cores. A curve host it does not fit is
     /// refused as `cpu-curve`, with the first slot over the cap. A walker with a curve that fits
-    /// none of the curve hosts is placed on none of them, however long it has waited.
+    /// none of the curve hosts is placed on none of them, however long it has waited. Of the
+    /// curve hosts it fits, it is offered first the one whose fullest slot with it added is the
+    /// lowest ([`HostTable::fullest`], the first of them in the walk's order on a tie): the
+    /// best fit, where its predicted peaks overlap least with the running jobs'. The other curve
+    /// hosts it fits are held back with [`Curved::rest`], for when the scheduler refuses that one
+    /// for something else.
     pub(super) fn by_curve<'a>(&mut self, walker: &Walker, free: Vec<&'a HostId>) -> Curved<'a> {
         let on = self.curves == Curves::On;
         let (curved, mut hosts): (Vec<&HostId>, Vec<&HostId>) = free
@@ -600,12 +611,16 @@ impl Engine {
         // A job its curve fits a curve host is offered those first: a plain host books it its
         // flat number, which looks emptier than the curve's burst to the pack limit, and would
         // take it from the hosts named to pack it by curve.
-        let rest = if by_own_curve {
+        let mut rest = if by_own_curve {
             std::mem::take(&mut hosts)
         } else {
             Vec::new()
         };
-        hosts.extend(fitted.hosts.iter().map(|(host, _)| *host));
+        let mut by_peak: Vec<&(&HostId, u64)> = fitted.hosts.iter().collect();
+        by_peak.sort_by_key(|(_, fullest)| *fullest);
+        let mut by_peak = by_peak.into_iter().map(|(host, _)| *host);
+        hosts.extend(by_peak.next());
+        rest.extend(by_peak);
         let judged = fitted
             .hosts
             .into_iter()
@@ -618,7 +633,7 @@ impl Engine {
     }
 
     /// The placement of a round's `operation`: `granted`, the first try's on `only`, unless it
-    /// placed nothing while `rest` (the plain hosts [`Engine::by_curve`] held back) is not empty;
+    /// placed nothing while `rest` (the hosts [`Engine::by_curve`] held back) is not empty;
     /// then the operation is placed again at `now` on `only` and `rest` together, so that a
     /// curve host the job's curve fits but the scheduler refuses for something else (its memory,
     /// say) never keeps it off a plain host. Answers the placement and the hosts the round

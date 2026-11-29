@@ -53,7 +53,8 @@
 //!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
 //!    within the slack instead of the CPU of both, and a job whose curve fits such a host
-//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
+//!    offered first the one where its fullest slot is the lowest, before any other host:
+//!    `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
 //!    section 5.6),

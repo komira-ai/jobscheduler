@@ -389,10 +389,14 @@ A job `n` fits host `h` when both hold:
 - **Pack limit** (default 0.5, `DEFAULT_PACK_LIMIT_PERMILLE`, `load.rs:157`):
   - It orders hosts and never refuses one (`load.rs:338-372`).
   - It reads a host's "booked share", the larger of CPU and memory with the new job added. Its CPU share becomes
-    `max over k of (sum_j C_j(k) - D_h(k) + B_n(k)) / cores_h`: the fullest slot of the host's booked curve, as a
-    reading below it lowers it near now. A reading's excess and what the scheduler books beyond the jobs (`B_h`)
-    stay out of it, as readings stay out of the share today. So of two hosts the job fits, the one where its
-    predicted peaks would meet less of the running jobs' predicted peaks ranks first.
+    `max over k of (sum_j C_j(k) - D_h(k) + max(0, E_h) x f(k) + B_n(k)) / cores_h`: the fullest slot of the
+    host's predicted curve as its reading corrects it near now. What the scheduler books beyond the jobs (`B_h`)
+    stays out of it.
+  - **Best fit.** Of the curve hosts a job fits, the walk offers it first the one where that fullest slot is the
+    lowest, the host where its predicted peaks overlap least with the running jobs' (the first in the walk's order
+    on a tie); the other curve hosts it fits are offered only when the scheduler refuses that one for something
+    else (its memory, say). So a curve host is no longer packed to half before the next one takes a job: each job
+    goes where the summed curve stays lowest, which spreads the bursts.
   - So "fill a host to half its booking" means half at its fullest booked moment, and "least full" past it means
     least full at that moment.
   - With every class flat it is today's share, since every slot is the same.
