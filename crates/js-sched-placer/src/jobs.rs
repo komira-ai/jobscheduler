@@ -218,6 +218,11 @@ impl Engine {
         here.map(|hold| hold.placed.lease)
     }
 
+    /// The engine's lease of the job allocation of `job`, when it holds one.
+    pub(super) fn job_lease(&self, job: &JobId) -> Option<SchedLeaseId> {
+        self.jobs.get(job).map(|hold| hold.placed.lease)
+    }
+
     /// Whether the engine holds a job allocation on `host` that holds one of the host ports
     /// `ports`.
     pub(super) fn port_held_on(&self, host: &HostId, ports: &[u16]) -> bool {

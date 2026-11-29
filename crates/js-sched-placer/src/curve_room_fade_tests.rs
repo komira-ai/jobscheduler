@@ -439,6 +439,93 @@ fn jobs_that_started_inside_the_newest_window_are_charged_in_full_until_a_readin
     }
 }
 
+/// A host `a` of ten jobs of `spike`, 20.5 s old, each leasing 1000 m, placed after the readings 1
+/// and 2 (windows of 5000 m busy) and before the rest of the `readings` readings, one every 5 s,
+/// the last at [`NOW_MS`], as [`started_inside_the_window`] places them. `spike` is a class taught
+/// 24 runs that burst to 4000 m in their 20th second (the 10th and 11th slots) and idle at a
+/// quarter core otherwise: a job in its 10th slot is charged 4000 m at slots 0 and 1 and 250 m
+/// after, so its charge now is four times what its lease books.
+fn spiking_inside_the_window(readings: u64, tables: &Tables) -> Engine {
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    teach(
+        engine.sizes(),
+        tables,
+        ("spike", 24),
+        &burst_at(20, 64, 140),
+    );
+    let heard = |engine: &mut Engine, seq: u64| {
+        let at_ms = NOW_MS - 5_000 * (readings - seq);
+        engine.heard(
+            &host("a"),
+            Some(&reading(seq, (seq - 1) * 5_000)),
+            at(at_ms),
+        );
+    };
+    heard(&mut engine, 1);
+    heard(&mut engine, 2);
+    let spike = queued_of(tables, "model", "spike");
+    for at in 0..10 {
+        let job = (&format!("new-{at}")[..], 1_000);
+        live(&mut engine, "a", job, (Some(&spike), Some(20_500)));
+    }
+    for seq in 3..=readings {
+        heard(&mut engine, seq);
+    }
+    engine
+}
+
+/// Asserts that jobs that started inside the newest reading window are charged their own charges
+/// in full, not their leases' flat numbers, until a window they ran whole completes. Ten jobs of
+/// `spike` (each leasing 1000 m and charged 4000 m at slots 0 and 1 and 250 m from slot 2 on:
+/// 40 000 m, 40 000 m and 2500 m ahead) under readings of 5000 m: placed after the newest reading
+/// (3 readings, the third closing a window they were not in), no reading covers them, so nothing
+/// is below their charges and the load is 40 000 m at slots 0 and 1 and 2500 m at slot 2; a job
+/// that names 60 000 m is refused as `cpu-curve` at slot 0 with 40 000 m counted, and one of
+/// 56 800 m (which fills the host to its 96 800 m) is placed. Netting their leases' 10 000 m from
+/// their charges, as the code before did, left 30 000 m of them lowerable, 25 000 m below the
+/// reading, a load of 15 000 m at slot 0 and 21 000 m at slot 1, and placed the job of 60 000 m.
+/// Once the 4th reading has closed a window they ran whole, 35 000 m are below their charges: the
+/// load is 5000 m at slot 0, 13 400 m at slot 1 (40 000 m less 35 000 m faded to 760 thousandths,
+/// 26 600 m) and 0 m at slot 2 (the 20 650 m of the shortfall faded there is more than their
+/// 2500 m), 2500 m at slot 31, and the job of 60 000 m is placed (83 400 m is the largest that
+/// fits, at slot 1; one of 83 401 m is refused there with 13 400 m counted). Catches a reading
+/// netted from jobs it has not seen by their leases' flat numbers where their charges are higher,
+/// which admits on the strength of CPU that is not used yet.
+#[test]
+fn jobs_charged_above_their_leases_that_started_inside_the_newest_window_are_charged_in_full() {
+    let cases = [
+        (3, 0, [40_000, 40_000, 2_500, 2_500], (56_800, 40_000)),
+        (4, 35_000, [5_000, 13_400, 0, 2_500], (83_400, 13_400)),
+    ];
+    for (readings, below, loads, (fit, counted)) in cases {
+        let tables = Tables::new();
+        let mut engine = spiking_inside_the_window(readings, &tables);
+        walk(&mut engine, &[], (&["a"], NOW_MS));
+        let table = engine.book.tables[&host("a")].clone();
+        let split = (table.booked, table.above, table.below);
+        assert_eq!(split, (0, 0, below), "{readings} readings");
+        assert_eq!(table.charges[0], 40_000, "{readings} readings");
+        assert_eq!(table.charges[1], 40_000, "{readings} readings");
+        assert_eq!(table.charges[2], 2_500, "{readings} readings");
+        let slots = [0usize, 1, 2, 31];
+        let found: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
+        assert_eq!(found, loads, "{readings} readings");
+
+        for cpu in [60_000, fit, fit + 1] {
+            let tables = Tables::new();
+            let mut engine = spiking_inside_the_window(readings, &tables);
+            let needs = Needs::Shape(Resources::new(cpu, MIB, 0, None).unwrap());
+            let job = tables.submit_with("named", needs, 600);
+            let (placed, _) = walk(&mut engine, std::slice::from_ref(&job), (&["a"], NOW_MS));
+            let fits = cpu <= fit;
+            assert_eq!(placed.contains_key(&job.id), fits, "{readings}: {cpu} m");
+            let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
+            let figures = (!fits).then(|| ("named".to_owned(), counted, cpu, LIMIT));
+            assert_eq!(refused, figures, "{readings}: {cpu} m");
+        }
+    }
+}
+
 /// The same walk in each mode: the host named by `engine`'s `curves` places the jobs of a queue
 /// over three hosts (running jobs, readings above and below their bookings, a class of 10 runs that
 /// has not passed its checks, a cold class, jobs that name their CPU), and the jobs that wait.

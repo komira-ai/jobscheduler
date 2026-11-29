@@ -311,8 +311,7 @@ The host's booked CPU, with the reading faded into it, is then:
 B_h    = max( 0, P_h + V_cpu - sum_j flat_j )                             what the scheduler books beyond the jobs
 E_h    = measured + V_cpu - sum_{j started} C_j(0)                         the reading beside the started jobs, now
 R_h(k) = max( B_h, max(0, E_h) x f(k) )
-U_h    = what the leases no completed reading window covers book (they started inside the newest window)
-D_h(k) = min( max(0, sum_{j started} C_j(0) - U_h - measured - V_cpu) x f(k), sum_{j started} C_j(k) - U_h )
+D_h(k) = min( max(0, sum_{j covered} C_j(0) - measured - V_cpu) x f(k), sum_{j covered} C_j(k) )
 L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 ```
 - `f(k)` is the share of a host's excess over its bookings still there `2k` seconds later (`FADE_PERMILLE` in
@@ -324,9 +323,11 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 - With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU beside the
   started jobs and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
   (`L_h(0) - sum_j flat_j`), as the scheduler charges such a host.
-- A reading lowers only the jobs it covers. Its windows are the last completed ones, so a job that started inside the
-  newest window uses CPU no reading shows yet; `U_h` (`LoadView::uncovered_cpu_millis`) is charged in full until a
-  window covers it. Without that, jobs that start together read as idle and the host looks empty.
+- A reading lowers only the jobs it covers: `j covered` is a started job whose lease the newest accepted reading lists
+  as running for its whole window (`js_sched::Scheduler::covered_leases`). A job that started inside the newest window
+  uses CPU no reading shows yet, so its own charges, at every slot, are never lowered until a window covers it.
+  Without that, jobs that start together read as idle and the host looks empty; and a flat sum of their bookings would
+  not do, since a job's slot-0 curve charge can be above its flat booking.
 - `L_h(0)` is the host's charges now, with the reading in full; with every job flat, no profile and the reading
   at the jobs' charges, it is the scheduler's charge above, every job at its flat number.
 - The reading's term nets only the started jobs' charges. A job placed and not started is in no reading, so netting
