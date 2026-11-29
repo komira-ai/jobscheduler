@@ -49,8 +49,7 @@ pub(crate) struct AgentSetup {
     /// operating system they name, in place of `cold`'s.
     pub(crate) cold_on: ColdOn,
     /// `--placement-curves`, or `server.placement_curves`: whether the engine learns profiles
-    /// and books by them, with `--curve-hosts` and `--curve-max-wait-seconds` (or
-    /// `server.curve_hosts` and `server.curve_max_wait_seconds`) for the mode `on`.
+    /// and books by them, with `--curve-hosts` (or `server.curve_hosts`) for the mode `on`.
     pub(crate) curves: CurveSetting,
     /// `--backfill-bounds-enforced` and `--backfill-margin`, or `server.backfill_bounds_enforced`
     /// and `server.backfill_margin`, with the most a job's wall limit may be as the ceiling:

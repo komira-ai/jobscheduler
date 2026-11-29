@@ -58,7 +58,8 @@
 //!    that the link is on the previous release (`rb.link_restored`, first), the start
 //!    (`rb.start_issued` first, and before it, on a launchd host whose previous release's tree
 //!    carries the retired root helper's plist, the helper booted out and bootstrapped from that
-//!    tree and started, see `helper`) and the wait for the previous agent's hello, and then
+//!    tree and started, see `helper`, and then, with a `pf_unit` whose plist that tree carries,
+//!    the pf job booted out and bootstrapped from it, see `pf`) and the wait for the previous agent's hello, and then
 //!    `rb.hello_ok`, after it;
 //!    An update that hands the runs over in place (the record's `in_place`, see `prepare`)
 //!    does not stop the new agent when it runs: the record gets `rb.stop_begun` and
@@ -152,7 +153,7 @@ use super::cutover::{
 use super::prepare::{place, refuse_host, refuse_host_in, refuse_taint, renew};
 use super::supersede::{for_rollback, noted};
 use super::{Env, failure, lease_failure, open_unchecked, save, state_failure, success};
-use super::{helper, in_place};
+use super::{helper, in_place, pf};
 use crate::cordon::CREDENTIAL_CODES;
 
 /// Runs `rollback`.
@@ -340,10 +341,12 @@ fn restore(
         mark_act(env, params, held, record, set_link_restored)?;
     }
     refuse_host_in(env, record.handover)?;
-    // The helper of a previous release that still had one runs before its agent starts; a rerun
-    // that finds the start issued has done this already.
+    // The helper of a previous release that still had one runs before its agent starts, and then
+    // the previous release's pf job replaces the staged one; a rerun that finds the start issued
+    // has done this already.
     if !record.rb.start_issued {
         helper::restore(env, held, record, params, previous)?;
+        pf::restore(env, params, previous)?;
     }
     refuse_host_in(env, record.handover)?;
     if !record.rb.start_issued {

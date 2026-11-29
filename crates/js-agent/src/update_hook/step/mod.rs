@@ -88,9 +88,9 @@ pub struct Env<'a> {
     /// The unit manager, the release link, the lease server, the agent's state root, time and
     /// the kill points.
     pub ports: Ports<'a>,
-    /// Runs the staged agent's `--version`, the staged `js-mac-provision` that loads the pool's
-    /// pf anchor on a Mac, `launchctl bootstrap` (the pf job's, and the retired helper's on a
-    /// rollback to a release that still had one), and `systemctl` where the unit manager is
+    /// Runs the staged agent's `--version`, the staged `js-agent __pf-anchor` that loads the pool's
+    /// pf anchor on a Mac, `launchctl bootstrap` (the pf job's, on a rollback the previous release's, and the
+    /// retired helper's on a rollback to a release that still had one), and `systemctl` where the unit manager is
     /// systemd.
     pub runner: &'a dyn CommandRunner,
     /// Which unit manager runs the agent, and so which unit file a release carries.

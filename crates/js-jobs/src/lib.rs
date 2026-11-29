@@ -188,7 +188,7 @@
 //! | [`JobStore::place`] | put `job/<id>` at its version (queued to placed), put `alloc/<id>` if absent or at the version of a freed one (booked, with the job's declared host ports); for a host-isolation job ([`Isolation::Host`]) also put `taint/<host>` if absent, and for a contained job check it absent, so a host already tainted makes the placement [`JobStoreError::Stale`]; and check `cordon/<host>` and `hostmark/<host>` absent, so a cordoned or marked host makes it [`JobStoreError::Stale`] |
 //! | [`JobStore::place_with`] | as [`JobStore::place`], with the allocation's prepare deadline (the store's time now plus [`Placement::prepare_timeout`]) and wall limit, and delete `mark/<id>` at its version, or check it absent |
 //! | [`JobStore::place_reserving`] | as [`JobStore::place_with`], and put `hostbook/<host>` if absent or at the version the caller's picture of the host was read at ([`JobStore::host_books`]), so a placement made since, by this server or another, makes it stale |
-//! | [`JobStore::place_claimed`] | as [`JobStore::place_with`], decided on the rows the transaction locked; it reads `cordon/<host>`, `taint/<host>`, `hosts/binding/<host>`, `hostmark/<host>` and the host's live allocations, answers [`JobStoreError::HostCordoned`], [`JobStoreError::HostTainted`], [`JobStoreError::HostMarked`] or [`JobStoreError::PortTaken`] when one closes the host to the job, and checks the cordon, the taint and the mark absent and the binding at the version read in the commit |
+//! | [`JobStore::place_claimed`] | as [`JobStore::place_with`], decided on the rows the transaction locked; it reads `cordon/<host>`, `taint/<host>`, `hosts/binding/<host>`, `hostmark/<host>` and the host's live allocations, answers [`JobStoreError::HostCordoned`], [`JobStoreError::HostTainted`], [`JobStoreError::HostMarked`] or [`JobStoreError::PortTaken`] when one closes the host to the job and [`JobStoreError::HostMoved`] when the host holds a live allocation its [`Placement::seen`] does not name, and checks the cordon, the taint and the mark absent and the binding at the version read in the commit |
 //! | [`JobStore::cordon_host`] | put `cordon/<host>` with the time left as its time to live, if absent or at the version read; nothing when the cordon in force is another holder's |
 //! | [`JobStore::uncordon_host`] | delete `cordon/<host>` at the version read when the rule lifts it; nothing otherwise |
 //! | [`JobStore::restore_cordon`] | put `cordon/<host>` with the time given as its time to live, if absent |
@@ -267,8 +267,8 @@ mod wake;
 pub use ids::ScriptedIds;
 
 pub use attempt::{
-    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, MAX_ATTEMPT_HISTORY,
-    RETRY_HOST_BAR,
+    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage,
+    MAX_ATTEMPT_HISTORY, RETRY_HOST_BAR,
 };
 pub use callback::{
     CallbackClaim, CallbackKey, CallbackState, CallbackStatus, JobCallback, KeyDigest,

@@ -23,6 +23,10 @@
 //! 64 is, and kept the same way by a build from before it. Its value has the same 11-byte head,
 //! then each point (`u32`, MiB), big-endian: 523 bytes for 128 points.
 //!
+//! The reason is a byte: 0 an exit, 1 the wall limit, 2 the job's memory, 3 a cancel, 4 a failed
+//! input and 5 its host's memory. A build from before a code reads a row with it as a later
+//! build's ([`DecodeError::Newer`]).
+//!
 //! Tag 74 is the usage's swap peak (a `u64` of bytes), written and read as tags 60 to 62 are:
 //! only for a usage that has it, and read only beside tag 40. A usage without it, as every one
 //! written before it, reads with `None`; a build from before it keeps it as a field it does not
@@ -125,11 +129,7 @@ pub(super) fn put_result(row: &mut Writer, result: Option<&JobResult>) {
     );
     row.put_opt(
         RESULT_MEMORY_SERIES,
-        result
-            .memory_series
-            .as_ref()
-            .filter(|series| series.is_well_formed())
-            .map(memory_series),
+        memory_series_value(result.memory_series.as_ref()),
     );
     row.put_opt(INPUT_FAILURE, result.input_failure.as_deref().map(text));
 }
@@ -235,6 +235,13 @@ fn series_of(tag: u16, value: Vec<u8>) -> Result<CpuSeries, DecodeError> {
     .ok_or(DecodeError::BadValue { tag })
 }
 
+/// The value of `series` when it is well formed: a series that is not is not written.
+pub(super) fn memory_series_value(series: Option<&MemorySeries>) -> Option<Vec<u8>> {
+    series
+        .filter(|series| series.is_well_formed())
+        .map(memory_series)
+}
+
 /// A memory series value: the head of a [`series`] value, then each point (`u32`), all
 /// big-endian.
 fn memory_series(series: &MemorySeries) -> Vec<u8> {
@@ -248,7 +255,7 @@ fn memory_series(series: &MemorySeries) -> Vec<u8> {
     out
 }
 
-fn memory_series_of(tag: u16, value: Vec<u8>) -> Result<MemorySeries, DecodeError> {
+pub(super) fn memory_series_of(tag: u16, value: Vec<u8>) -> Result<MemorySeries, DecodeError> {
     let (head, points) = value
         .split_first_chunk::<SERIES_HEAD_LEN>()
         .ok_or(DecodeError::BadLength { tag })?;
@@ -329,6 +336,7 @@ pub(super) fn reason_code(reason: ResultReason) -> u8 {
         ResultReason::Memory => 2,
         ResultReason::Cancelled => 3,
         ResultReason::InputFailed => 4,
+        ResultReason::HostMemory => 5,
     }
 }
 
@@ -339,6 +347,7 @@ pub(super) fn reason_of(tag: u16, value: Vec<u8>) -> Result<ResultReason, Decode
         2 => Ok(ResultReason::Memory),
         3 => Ok(ResultReason::Cancelled),
         4 => Ok(ResultReason::InputFailed),
+        5 => Ok(ResultReason::HostMemory),
         _ => Err(DecodeError::Newer),
     }
 }

@@ -103,6 +103,7 @@ impl World {
             phase,
             agent_process: None,
             agent_version: None,
+            swap_bytes: None,
         };
         self.jobs.hello_node(&host(host_name), &hello).unwrap()
     }
@@ -427,6 +428,7 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
             phase: Phase::Serving,
             agent_process: None,
             agent_version: None,
+            swap_bytes: None,
         };
         w.jobs.hello_node(&host(name), &hello).unwrap();
     }
@@ -467,6 +469,7 @@ fn a_host_with_no_claim_is_offered_the_shapes_capacity_without_slack() {
         phase: Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
     };
     w.jobs.hello_node(&host("far-bare"), &hello).unwrap();
     let offered = w.offered().unwrap();

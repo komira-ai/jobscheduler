@@ -102,7 +102,7 @@ What the disclaim gives: the program is its own responsible process, and what it
 
 `cargo test -p xtask --test spawn_sites_keepers` holds the second rule: a call of `keep_responsibility` or a use of `disclaim::Kept` outside the files listed in the constant `KEEPERS` in `crates/xtask/src/spawn_sites.rs` is a site, and the test fails. `KEEPERS` lists the supervisor's two starts and nothing else: `crates/js-agent/src/mac_supervisor/launch.rs` (the agent's start of the supervisor) and `crates/js-agent/src/mac_supervisor/run.rs` (the supervisor's start of the job). A listed file that the walk does not reach is an error, as a missing module is, so a stale entry cannot stand.
 
-`js-mac-provision`'s `pfctl` and `launchctl` runners go through `Program` too: the agent starts `pfctl` through them, disclaimed.
+`js-mac-provision`'s `pfctl` and `launchctl` runners go through `Program` too: the agent starts `pfctl` through them, disclaimed, and so does the pf job's verb `js-agent __pf-anchor`.
 
 ## Public interface
 

@@ -181,7 +181,6 @@ fn on_a_canary_the_curve_moves_a_job_to_a_host_it_does_not_judge() {
         let tables = Tables::new();
         let curve = CurveSettings {
             hosts: CurveHosts::new([host(named)].into_iter().collect()),
-            ..CurveSettings::default()
         };
         let mut engine = engine_in(mode(Curves::Shadow), curve, &["a", "b"]);
         teach_bursts(&mut engine, &tables);

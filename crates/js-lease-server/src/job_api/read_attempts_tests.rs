@@ -17,7 +17,9 @@ use js_state::Clock;
 use js_types::{HostId, RetryPolicy};
 
 use super::read::view;
-use super::read_tests::{BOOKED, Rig, clock, json_of, over_fake, place, queue, run, spec, start};
+use super::read_tests::{
+    BOOKED, Rig, clock, json_of, over_fake, place, queue, run, running, spec, start,
+};
 
 /// The host called `name`.
 fn host(name: &str) -> HostId {
@@ -60,6 +62,7 @@ fn exited_with_seven() -> AttemptRecord {
         reason: Some(ResultReason::Exit),
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     }
 }
 
@@ -71,6 +74,7 @@ fn lost_host() -> AttemptRecord {
         reason: None,
         start_failure: None,
         start_failure_detail: None,
+        usage: None,
     }
 }
 
@@ -280,6 +284,7 @@ async fn the_next_placement_counts_the_next_attempt_and_hides_the_wait() {
         reason: None,
         start_failure: Some(StartFailure::AgentRefused),
         start_failure_detail: Some("disk-full".to_owned()),
+        usage: None,
     };
     let not_before = rig.clock.now().saturating_add(Duration::from_secs(5));
     jobs.retry_txn(&job, refused, not_before).expect("retries");
@@ -337,6 +342,7 @@ fn mapped() -> Vec<Mapped> {
             reason,
             start_failure,
             start_failure_detail: detail.map(str::to_owned),
+            usage: None,
         };
         let attempt = v1::Attempt {
             outcome: shown.into(),
@@ -643,4 +649,34 @@ async fn the_spec_echoes_the_retry_policy_in_seconds() {
             max_backoff_seconds: Some(u32::MAX),
         })
     );
+}
+
+/// Asserts that a result whose reason is its host's memory shows
+/// `RESULT_REASON_HOST_MEMORY`, its exit code kept, and that the same result with the job's own
+/// memory as its reason shows `RESULT_REASON_MEMORY`. Catches the host's memory shown as the
+/// job's own, as an exit, or as no reason.
+#[test]
+fn a_result_ended_for_its_hosts_memory_shows_that_reason() {
+    let clock = clock();
+    let jobs = over_fake(&clock);
+    let job = running(&jobs, "host-memory-1");
+    let end = JobEnd::Exited {
+        exit_code: 137,
+        output: Output::default(),
+    };
+    jobs.end_job(&job, end).expect("the job ends");
+    let mut record = jobs.get_job(&job).expect("read").expect("recorded");
+    let cases = [
+        (ResultReason::HostMemory, v1::ResultReason::HostMemory),
+        (ResultReason::Memory, v1::ResultReason::Memory),
+    ];
+    for (stored, shown) in cases {
+        record.result.as_mut().expect("a result").reason = stored;
+        let result = view::result(&record);
+        assert_eq!(
+            (result.reason, result.exit_code),
+            (i32::from(shown), Some(137)),
+            "{stored:?}"
+        );
+    }
 }

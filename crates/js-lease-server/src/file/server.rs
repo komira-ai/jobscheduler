@@ -13,7 +13,7 @@ use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize};
 
 use super::{Load, Section};
 use crate::config::backfill::BackfillSetting;
-use crate::config::placement_curves::{hosts as curve_hosts, max_wait as curve_max_wait};
+use crate::config::placement_curves::{WAIT_BOUND_REMOVED, hosts as curve_hosts};
 use crate::config::{
     BALANCE, BootMode, CpuSlack, CurveSetting, DEFAULT_LEASE_SECS, DEFAULT_RECHECK_MS,
     DispatchTimes, FeedRetention, JOB_FEED_RETENTION_MUST, JOB_RETENTION_MUST, JobListen,
@@ -69,7 +69,6 @@ const SERVER_KEYS: &[&str] = &[
     "cold_cpu_millis_on",
     "placement_curves",
     "curve_hosts",
-    "curve_max_wait_seconds",
     "usage_db",
     "usage_off",
     "profile_store_bytes",
@@ -247,8 +246,7 @@ impl AgentKeys {
     }
 
     /// The placement engine's curves mode the file gives (`placement_curves`; `off` when
-    /// the key is absent) with its hosts and wait bound (`curve_hosts` and
-    /// `curve_max_wait_seconds`).
+    /// the key is absent) with its hosts (`curve_hosts`).
     pub(crate) fn curves(&self) -> CurveSetting {
         self.curves.clone()
     }
@@ -285,6 +283,11 @@ impl Server {
 
 pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let mut s = Section::open(table, "server.".to_owned());
+    // The removed wait bound before the known keys, so that an old file is told it is gone
+    // rather than that it is unknown.
+    if s.map.contains_key("curve_max_wait_seconds") {
+        return Err(s.fail("curve_max_wait_seconds", WAIT_BOUND_REMOVED));
+    }
     s.only(SERVER_KEYS)?;
     let listen = s.address("listen")?;
     let listen = listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 7300)));
@@ -612,21 +615,18 @@ fn read_tunings(s: &mut Section) -> Result<Tunings, StartupError> {
 
 /// `placement_curves`, the key of `--placement-curves`: `"off"`, `"shadow"` or `"on"`, read as
 /// the flag reads its text; absent, `off`. With it `curve_hosts`, an array of host ids (absent:
-/// every host), and `curve_max_wait_seconds`, a whole number from 0 to 300 (absent: 30), the
-/// keys of `--curve-hosts` and `--curve-max-wait-seconds`, read and refused by the code the flags
-/// take ([`curve_hosts`] and [`curve_max_wait`]) in every mode, booking only under `on`
-/// (`shadow` judges the hosts `curve_hosts` names by curve, for its log line alone).
+/// every host), the key of `--curve-hosts`, read and refused by the code the flag takes
+/// ([`curve_hosts`]) in every mode, booking only under `on` (`shadow` judges the hosts
+/// `curve_hosts` names by curve, for its log line alone).
 fn read_curves(s: &mut Section) -> Result<CurveSetting, StartupError> {
     let text = s.string("placement_curves")?;
     let read = text.as_deref().map(parse_curves).transpose();
     let mode = read.map_err(|said| s.fail("placement_curves", &said))?;
     let names = read_strings(s, "curve_hosts")?;
     let hosts = curve_hosts(names.as_deref()).map_err(|said| s.fail("curve_hosts", &said))?;
-    let wait = s.integer("curve_max_wait_seconds")?;
-    let max_wait = curve_max_wait(wait).map_err(|said| s.fail("curve_max_wait_seconds", &said))?;
     Ok(CurveSetting {
         mode: mode.unwrap_or_default(),
-        settings: CurveSettings { hosts, max_wait },
+        settings: CurveSettings { hosts },
     })
 }
 

@@ -16,7 +16,8 @@
 //!   residual of the host's readings carried to every slot. Under shadow they follow the flat
 //!   placements, since those are the placements made.
 //! - **The flat host is kept** when the job's curve booking (its curve, or its flat number at
-//!   every slot) fits its table at every slot, or when it is no curve host: no line.
+//!   every slot, held to the host's cores as `on` holds it) fits its table at every slot, or when
+//!   it is no curve host: no line.
 //! - **Otherwise the curve's host** is one of the round's open hosts (capable, allowed, with no
 //!   port of the job held) other than the flat host, the least full at its fullest booked slot with
 //!   the job added (as the pack limit ranks hosts past it), the host id breaking a tie: a curve
@@ -33,10 +34,10 @@
 //! pack limit's fullest slot might order the hosts otherwise, nor one the flat placement put on a
 //! host the settings do not name while its curve fits a named host, where `on` would place it
 //! first, [`super::Curved::rest`]), its refusals that carry no kind
-//! (a lease cap, a request larger than the host), and the wait bound: under `on` a job whose curve
-//! fits no host waits at most `server.curve_max_wait_seconds` and is then tested with its flat
-//! number, so a line with no `curve_host` is a delay of at most that bound, not a job that never
-//! starts. Nothing here changes what the flat placement places, books, refuses or tells the
+//! (a lease cap, a request larger than the host), and how long a job waits: under `on` a job whose
+//! curve fits no host waits until one has room for its curve and is never tested with its flat
+//! number, so a line with no `curve_host` is a delay until a host has that room, not a job that
+//! never starts. Nothing here changes what the flat placement places, books, refuses or tells the
 //! queue status.
 
 use std::collections::BTreeSet;
@@ -101,7 +102,7 @@ impl Engine {
         let flat = walker.request.resources.cpu_millis;
         let booking = booking_of(walker.curve.as_ref().map(|own| &own.curve), flat);
         let table = round.placed.and_then(|host| self.book.tables.get(host));
-        let slot = table.and_then(|table| table.first_slot_over(&booking));
+        let slot = table.and_then(|table| table.first_slot_over(&table.held(&booking)));
         let differs = match round.placed {
             Some(_) => slot.is_some(),
             None => !self.book.shadowed.contains(&walker.job),
@@ -140,11 +141,12 @@ impl Engine {
         let fullest = |host: &HostId| -> Option<(u64, u64)> {
             match self.book.tables.get(host) {
                 Some(table) => {
+                    let booking = table.held(booking);
                     let not_cpu = round.kinds(host).any(|kind| kind != RefusalKind::Cpu);
                     let fits = !not_cpu
                         & self.room.fits_without_cpu(host, walker.booked)
-                        & table.first_slot_over(booking).is_none();
-                    fits.then(|| (table.fullest(booking), table.limit))
+                        & table.first_slot_over(&booking).is_none();
+                    fits.then(|| (table.fullest(&booking), table.limit))
                 }
                 None => {
                     let worker = map::worker(host);
@@ -154,7 +156,7 @@ impl Engine {
                     let view = taken.then(|| self.sched.load_view(&worker)).flatten();
                     view.map(|view| {
                         let booked = view.left_cpu_millis.saturating_add(flat);
-                        (booked, self.limit_of(&worker))
+                        (booked, self.limit_of(&worker).1)
                     })
                 }
             }
