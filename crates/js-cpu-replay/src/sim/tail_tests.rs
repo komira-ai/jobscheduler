@@ -45,21 +45,17 @@ fn replayed(bookings: Bookings) -> Outcome {
 /// Asserts that a burst of a heavy-tail class spreads over the farm when its runs are taught
 /// with their peaks, and piles onto one host when they are not: at the median of its means
 /// (2.75 cores) every one of the 24 jobs fits the first host (66 cores booked) and that host
-/// is asked past its cores; at the cover of its bursts the median mean 2750 m, the median of
-/// the twenty peaks 18_000 m and a host of 88_000 m give 2750 + 2750 * 1.645 * 0.416 = 4631 m
-/// (under the 90th percentile of the peaks, 52_000 m), booked as 4750 m. The first host takes
-/// 18 of the burst (85_500 m, within the 88_880 m of its cores and a hundredth); a 19th would
-/// put it at 90_250 m, so the other six go to the second host (28_500 m booked), the CPU asked
-/// past the cores falls, and the 20 earlier runs, alone on the first host, make it 38 started
-/// there. Catches the burst cover missing from the replay's sizing.
+/// is asked past its cores; at the 90th percentile of its peaks (held to a quarter of a host,
+/// 22 cores) four go to each host, no host is booked past its cores, and the CPU asked past
+/// the cores falls. Catches the heavy-tail booking missing from the replay's sizing.
 #[test]
 fn a_burst_of_a_heavy_tail_class_spreads_when_its_peaks_are_booked() {
     let median = replayed(Bookings::Learned);
     let tailed = replayed(Bookings::Tailed);
     assert_eq!(median.booked_peak, 66_000);
     assert_eq!(median.placed, [44, 0, 0, 0, 0, 0]);
-    assert_eq!(tailed.booked_peak, 85_500);
-    assert_eq!(tailed.placed, [38, 6, 0, 0, 0, 0]);
+    assert_eq!(tailed.booked_peak, 88_000);
+    assert_eq!(tailed.placed, [24, 4, 4, 4, 4, 4]);
     assert!(median.over_excess > 0);
     assert!(tailed.over_excess < median.over_excess);
 }

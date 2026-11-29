@@ -144,57 +144,44 @@ fn burst(
     by_host
 }
 
-/// Asserts that a burst of a class whose runs burst far over their mean books the cover of
-/// its bursts when the runs reported their peaks, and its mean when they did not, and is
-/// spread by the pack limit either way: the class's ten runs averaged 2.75 cores and peaked at
-/// 16 to 70. Without peaks (an agent from before them) each of the 24 jobs books the median of
-/// the means (2.75 cores): the pack limit fills the first host to half its cores (16 jobs, 44
-/// cores booked) and the other 8 go to the second (22 cores). With peaks the key has a heavy
-/// tail (the 90th percentile of the peaks, 52 cores, is over twice the 2.75 cores booked) and
-/// each job books 4.75 cores: the mean 2750 raised by 1.645 * sqrt((18000 - 2750) / 88000)
-/// (the median peak is 18 cores, the root 416 thousandths), 4631, rounded up to 4750, under
-/// the 52-core 90th percentile of the peaks and the 22-core quarter of the host. Nine jobs
-/// fill a host to the half of its cores (42.75 of 44 cores; a tenth would book 47.5), so the
-/// 24 jobs fill two hosts with nine and a third with six: 42,750, 42,750 and 28,500
-/// millicores, the order of the hosts after the first being the score's tie-break. Catches the
-/// peaks booked again (52 cores held to the 22 of a quarter host: four jobs on each of six
-/// hosts), and the burst cover left out (2.75 cores a job, which ran a full host past its cores
-/// whenever a few jobs burst at once).
+/// Asserts that a burst of a class whose runs burst far over their mean books the class's mean
+/// and is spread by the pack limit, not by its peaks: the class's ten runs averaged 2.75 cores
+/// and peaked at 16 to 70, and each of the 24 jobs books the median of the means (2.75 cores)
+/// whether the runs reported their peaks or not. The pack limit fills the first host to half
+/// its cores (16 jobs, 44 cores booked) and the other 8 go to the second (22 cores), each host
+/// well under its cores by booking; a burst that uses its peaks at once shares the host's CPU
+/// by weight and the measured load holds the next pass. Catches the peaks booked again (the 90th
+/// percentile, 52 cores, held to a quarter of the host: four jobs of 22 cores on each host).
 #[test]
-fn a_burst_of_a_class_with_high_peaks_books_the_cover_of_its_bursts_and_without_them_its_mean() {
+fn a_burst_of_a_class_with_high_peaks_books_its_mean_and_is_spread_by_the_pack_limit() {
     let half = HOST.0 / 2;
-    let without = burst((CPU_TIME, &PEAKS), false, BURST);
-    assert_eq!(
-        without,
-        BTreeMap::from([
-            ("a".to_owned(), half),
-            ("b".to_owned(), 2750 * BURST as u64 - half),
-        ]),
-        "no peaks reported"
-    );
-    let with = burst((CPU_TIME, &PEAKS), true, BURST);
-    let mut totals: Vec<u64> = with.values().copied().collect();
-    totals.sort_unstable();
-    assert_eq!(totals, [28_500, 42_750, 42_750], "peaks reported: {with:?}");
+    let two_hosts = BTreeMap::from([
+        ("a".to_owned(), half),
+        ("b".to_owned(), 2750 * BURST as u64 - half),
+    ]);
+    for reported in [true, false] {
+        assert_eq!(
+            burst((CPU_TIME, &PEAKS), reported, BURST),
+            two_hosts,
+            "peaks reported: {reported}"
+        );
+    }
 }
 
 /// Asserts that a compile shaped like the farm's Mojo compiles, whose ten runs averaged 3.6
-/// cores and peaked at 16 to 66 cores over five seconds, books 6.5 cores on the farm's 88-core
-/// hosts when its runs reported their peaks, and 3.75 cores (its mean rounded up to a quarter
-/// core) when they reported none. With peaks the key has a heavy tail (the 90th percentile of
-/// the peaks, 38 cores, is over twice the 3.75 cores of the median) and books the cover of its
-/// bursts: the mean 3600 raised by 1.645 * sqrt((24000 - 3600) / 88000) (the median peak is
-/// 24 cores, the root 481 thousandths), 6448, rounded up to 6500: not the mean, not the 90th
-/// percentile of the peaks and not the 22-core quarter of the host. Catches the compile booked
-/// at 22 cores, which held each host to four of them while they used about 15 of its 88, and
-/// the compile booked at its mean, which let a host full of them run past its cores.
+/// cores and peaked at 16 to 66 cores over five seconds, books 3.75 cores (its mean rounded up
+/// to a quarter core) on the farm's 88-core hosts, the same as when its runs reported no peak.
+/// The boundaries: the median of the means (3.6 cores) is what is booked, not the 90th
+/// percentile of the peaks (38 cores, over twice the mean) held to the quarter of the host
+/// (22 cores), and a peak that is reported changes nothing. Catches the compile booked at
+/// 22 cores, which held each host to four of them while they used about 15 of its 88.
 #[test]
-fn a_compile_averaging_3_6_cores_with_high_five_second_peaks_books_6_5_cores_and_3_75_without() {
-    for (reported, cores) in [(true, 6500), (false, 3750)] {
+fn a_compile_averaging_3_6_cores_with_high_five_second_peaks_books_3_75_cores_not_22() {
+    for reported in [true, false] {
         let booked = burst((COMPILE_CPU_TIME, &COMPILE_PEAKS), reported, 1);
         assert_eq!(
             booked,
-            BTreeMap::from([("a".to_owned(), cores)]),
+            BTreeMap::from([("a".to_owned(), 3750)]),
             "peaks reported: {reported}"
         );
     }

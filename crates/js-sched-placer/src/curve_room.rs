@@ -136,7 +136,7 @@ pub(super) struct CurveBook {
 /// How much of what a host's reading shows beyond or below its started jobs' charges is still
 /// there `k` slots (2 s each) ahead, in thousandths, for `k` from 0 to 30; nothing from 60 s on.
 /// MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts
-/// (`docs/design/sizing.md`, 7.12): the regression on itself of what the jobs on a host used
+/// (`docs/design/placement-profiles-live.md`, "The packing rule"): the regression on itself of what the jobs on a host used
 /// beyond what they booked, second by second, at lags of 2 to 60 s (0.76 at 2 s, 0.48 at 6 s,
 /// 0.20 at 16 s, 0.10 at 30 and 40 s, 0.02 at 60 s), joined by straight lines.
 pub(super) const FADE_PERMILLE: [u64; 31] = [

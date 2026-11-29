@@ -135,13 +135,9 @@
 //!   its booking used to set), when its mean CPU came within 5% of its booked CPU. A held run's
 //!   CPU is a lower bound and may only raise its class's CPU: the history a server rebuilds
 //!   at its start from runs taken under a ceiling therefore never holds a class down at it;
-//! - its CPU sample is its mean, its CPU time over its wall time, taught with the most cores its
-//!   group used over five seconds (`cpu_peak`, as its host reported it; none from an agent
-//!   before it). A class whose peaks are a heavy tail books the cover of its bursts, its mean
-//!   raised so that a host full of its jobs stays within its cores at the 95th percentile of
-//!   their use ([`js_sizing::Summaries::cpu`]), not its peak: a booking of the peaks held a host to
-//!   a few jobs whose peaks fill it while their use left most of it idle, and a booking of the
-//!   mean ran a host full of them past its cores whenever a few burst at once.
+//! - its CPU sample is its mean, its CPU time over its wall time. The most cores its group used
+//!   over five seconds (`cpu_peak`, as its host reported it) is not taught: a booking of the
+//!   peaks held a host to a few jobs whose peaks fill it while their use left most of it idle.
 //!
 //! # The fit
 //!
@@ -771,12 +767,10 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
         cpu_held: result
             .usage
             .is_some_and(|usage| held(usage, (cpu, wall), cpu_millis)),
-        // The sample is the run's mean CPU, taught with its five-second peak: a class whose
-        // peaks are a heavy tail books the cover of its bursts (the module docs).
-        cpu_peak_millis: result
-            .usage
-            .and_then(|usage| usage.cpu_peak)
-            .map(|peak| u32::try_from(peak.millicores).unwrap_or(u32::MAX)),
+        // The sample is the run's mean CPU, and the class books the median of them. The
+        // five-second peak is not taught: a booking of the peaks held a host to four compiles
+        // averaging a few cores, while CPU is a share a burst can wait for, not a limit.
+        cpu_peak_millis: None,
     };
     Some((run, day_of_millis(millis(ended.as_duration())), cpu_millis))
 }

@@ -119,48 +119,22 @@ impl Reference {
         Self::booked(last[last.len().div_ceil(2) - 1], b)
     }
 
-    /// The CPU estimate by scanning the last 32 samples: when five or more have a peak and
-    /// the 90th percentile of the peaks is over twice the median booking, the cover of the
-    /// bursts, `m + m * 1.645 * sqrt((p - m) / node)` in integers (the square root of the
-    /// gap in millionths over the node, rounded down) for the median mean `m` and the median
-    /// peak `p`, held to that 90th percentile; else the median booking.
+    /// The CPU estimate by scanning the last 32 samples: the 90th percentile of their
+    /// peaks when five or more have one and it is over twice the median booking, else
+    /// the median booking.
     fn cpu_estimate(&self, b: &Bounds) -> u32 {
         let median = self.cpu_median(b);
-        let last: Vec<&(u32, u32)> = self.cpu.iter().rev().take(32).collect();
-        let mut peaks: Vec<u32> = last.iter().map(|(_, p)| *p).filter(|p| *p > 0).collect();
+        let mut peaks: Vec<u32> = (self.cpu.iter().rev().take(32))
+            .map(|(_, p)| *p)
+            .filter(|p| *p > 0)
+            .collect();
         peaks.sort_unstable();
-        let n = peaks.len();
-        if n < 5 {
-            return median;
-        }
-        let tail = peaks[(n * 9).div_ceil(10) - 1];
-        if tail <= 2 * median {
-            return median;
-        }
-        let mut means: Vec<u32> = last.iter().map(|(m, _)| *m).collect();
-        means.sort_unstable();
-        let mean = u128::from(means[means.len().div_ceil(2) - 1]);
-        let peak = u128::from(peaks[n.div_ceil(2) - 1]);
-        let gap = peak.saturating_sub(mean);
-        let node = u128::from(b.node_cpu_millis);
-        // The streams' nodes have cores (500 to 64,000), so the division is defined.
-        let root = Self::isqrt(gap * 1_000_000 / node);
-        let cover = mean + mean * 1645 * root / 1_000_000;
-        Self::booked(u32::try_from(cover).unwrap_or(u32::MAX).min(tail), b)
-    }
-
-    /// The largest `r` with `r * r <= x`, by binary search.
-    fn isqrt(x: u128) -> u128 {
-        let (mut lo, mut hi) = (0u128, 1u128 << 40);
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            if mid * mid <= x {
-                lo = mid;
-            } else {
-                hi = mid - 1;
+        match peaks.len() {
+            n if n >= 5 && peaks[(n * 9).div_ceil(10) - 1] > 2 * median => {
+                Self::booked(peaks[(n * 9).div_ceil(10) - 1], b)
             }
+            _ => median,
         }
-        lo
     }
 
     fn booked(millis: u32, b: &Bounds) -> u32 {

@@ -131,21 +131,16 @@ fn a_run_under_contention_or_held_at_a_ceiling_only_raises_the_class_cpu() {
     }
 }
 
-/// Asserts that a class books the median of its runs' mean CPU (CPU time over wall time) unless
-/// their five-second peaks are a heavy tail, which it books the cover of: five runs that used a
-/// core over their ten seconds, on a host of 32 cores, book a core when their host reported a
-/// peak of two cores (the 90th percentile of the peaks, 2000, is not over twice the 1000
-/// booked) or no peak at all (an agent from before it), and 1.75 cores when it reported a peak
-/// of six: the mean 1000 raised by 1.645 * sqrt((6000 - 1000) / 32000) (the root is 395
-/// thousandths), 1649, rounded up to 1750, under the 6000 of the peaks. A run with no peak is
-/// not taken as held. Catches a class booked at its runs' peaks (six cores), a class booked at
-/// its mean whatever its bursts (a core for the six-core peaks), and a run with no peak
-/// reported that teaches its class nothing.
+/// Asserts that a class books the mean CPU of its runs (CPU time over wall time), the median of
+/// them, whatever their five-second peaks: five runs that used a core over their ten seconds
+/// book a core when their host reported a peak of six cores, of two, or no peak at all (an
+/// agent from before it). A run with no peak is not taken as held. Catches a class booked at
+/// its runs' peaks, and a run with no peak reported that teaches its class nothing.
 #[test]
-fn a_class_books_the_cover_of_its_bursts_only_when_its_peaks_are_a_heavy_tail() {
+fn a_class_books_the_mean_cpu_of_its_runs_whatever_their_peaks() {
     let tables = Tables::new();
     for (class, peak, books) in [
-        ("peaked", Some(6000), 1750),
+        ("peaked", Some(6000), 1000),
         ("steady", Some(2000), 1000),
         ("no-peak", None, 1000),
     ] {

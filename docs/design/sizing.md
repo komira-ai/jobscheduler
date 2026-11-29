@@ -87,8 +87,8 @@ of its class gives (`crates/js-sched-placer/src/sizes.rs`). A dimension the job 
 - **partition**: the client that submitted the job; **platform**: the job's `os` and `arch` as it names them; **basis**: cgroup.
 
 The estimator is `js-sizing`: memory is `1.2 x` the high end of the recent peaks plus 128 MiB (at least 1 GiB), CPU the median of
-its runs' mean CPU (CPU time over wall time) rounded up to a quarter core, except that a class whose five-second peaks are a heavy
-tail books the cover of its bursts (7.12; the 90th percentile of the peaks of 7.10 books no job of the placer). A class with a fresh memory sample of its own books what its own runs ask for
+its runs' mean CPU (CPU time over wall time) rounded up to a quarter core, whatever its runs' five-second peaks (7.11; the
+heavy-tail rule of 7.10, which booked the 90th percentile of the peaks, books no job of the placer). A class with a fresh memory sample of its own books what its own runs ask for
 (`Summaries::peak_memory`: `1.2 x` the nearest-rank 95th percentile of the peaks of its last 32 runs, which is their largest under
 20 runs and the second largest from 20 on, plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, at least the same figure of a run of
 its last 256 that reached its booking, and its kill floor), from its first run on, whatever their number or spread. The kind's maximum and the client's no longer apply to it, and the
@@ -199,8 +199,7 @@ once, when a pass frees the attempt or when a start reads the job's history, and
 A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
 group's `memory.peak`, exact whatever the run's length) and no CPU sample: the placer hands the estimator a one-second wall and no CPU time for it. A run's CPU sample is its mean: its CPU time over its wall time, which every run
 reports. The most cores its group used over any five seconds of the run, which the agent measures from the group's `cpu.stat` every
-second and reports beside the CPU time (`cpu_peak`), is reported with the run's usage and is not the sample: the placer teaches it beside the
-sample, and it moves a class's booking only when the class's peaks are a heavy tail (7.12). A run's sample is a measurement only when its own contention is low and nothing held it: its
+second and reports beside the CPU time (`cpu_peak`), is reported with the run's usage and is not the sample: the placer does not teach it to the estimator, so it books no class (7.11). A run's sample is a measurement only when its own contention is low and nothing held it: its
 contention is how long some task of its group waited for a CPU (the `some` total of the group's `cpu.pressure`, which the agent
 reports beside the CPU time) per unit of wall time, and below a tenth the sample is kept as measured. At or above a tenth the run
 used less than it would have alone, and its CPU may only raise its class's CPU. A run with no pressure reported (an agent from
@@ -308,7 +307,7 @@ of its booked CPU (0.25 to 1.25 cores) and was throttled almost all the time, an
 a job's booked CPU as its `cpu.weight`, a share of the host's CPU. Nor is a job's memory booking a limit: it is what placement
 counts, and the bound is the pool's `memory_schedulable_percent` per host.
 
-**What the CPU booking is: the median of the runs' mean CPU**, unless the runs' five-second peaks are a heavy tail (7.12). A class books the median (the nearest-rank 50th percentile) of its
+**What the CPU booking is: the median of the runs' mean CPU**, whatever the runs' five-second peaks (7.11). A class books the median (the nearest-rank 50th percentile) of its
 recent runs' mean CPU: the CPU time of a run over its wall time, the cores it used on average. The mean is what placement needs.
 Placement admits a host by its measured load (`placement-by-load.md`), and the CPU slack (1.1x by default) bounds that measured load,
 not the sum of the bookings; so a booking that is a job's average, packed to the slack, fills a host with the work it does, where a
@@ -317,7 +316,7 @@ booking uses what its host has idle or shares by weight (`cpu.weight`, from the 
 does not fail, and a host whose measured load reaches the slack takes no new job until it falls. The median books what half of the
 runs of a class use or less: half the runs burst above their booking, and one outlier run does not hold the class high for the next
 32. The most cores a run used over five seconds (`cpu_peak`) is measured, stored with the run's usage and shown by `GetUsage`,
-and raises only the booking of a class whose peaks are a heavy tail (7.12). A run that waited for a CPU (contention of a tenth or more) or was held at a ceiling can only raise its
+and sizes no class (7.11). A run that waited for a CPU (contention of a tenth or more) or was held at a ceiling can only raise its
 class, never hold it down: its sample is kept only when it exceeds the class's current estimate, which is the median. So the floor of a
 quarter core absorbs nothing. A class books at most a quarter of the most cores a host has (22 of 88): no class's history books a host
 alone, and a job of that class that waits for room (the walk holds a host for the first job that waits on it) leaves at most a quarter
@@ -328,9 +327,8 @@ core-seconds) and its peak (20 cores). The next run of its class books 2 cores. 
 takes twelve such compiles at once (24 cores booked, the measured 10 and the bookings placed since within the 96.8 cores of the 1.1x
 slack), where a booking of the peak took four (80 cores). When the host is measured at 95 cores busy, another compile waits, although
 the bookings on it sum to 24 cores: the slack bounds the measured load, and 95 + 2 is above 96.8. When several compiles burst at once
-they use up to what the host has and share it by weight, so each is slower, not killed. Its peaks are a heavy tail (20 is over
-twice 2), so since 7.12 it books the cover of its bursts on these hosts: `2 x (1 + 1.645 x sqrt(18 / 88))` = 3.49 cores, rounded
-up to 3.5, and the 96.8 cores of the slack hold 27 of them by booking where they held 48.
+they use up to what the host has and share it by weight, so each is slower, not killed. The peaks book nothing however far they
+are above the mean (7.11).
 
 **What placement packs.** Placement packs these bookings with the load-based admission of `placement-by-load.md` and the CPU slack
 (default 1.1x), both unchanged. A host is charged the larger of its measured CPU and the bookings of the jobs it ran through the last
@@ -347,7 +345,7 @@ its kind's or its client's median run with the margin (7.8), else the cold 4 GiB
 
 **The history from before.** Every run a server rebuilds at its first start after the change has a mean: its CPU time over its wall
 time, from its job record. A server re-derives each run's sample from its job record as the run's mean when it reads the ended jobs after its start; there
-is no conversion; the `cpu_peak` an agent reported with a run, if any, is taught beside it (7.12). The runs taken under a `cpu.max` stay
+is no conversion; the `cpu_peak` an agent reported with a run, if any, is not taught (7.11). The runs taken under a `cpu.max` stay
 what they were: a run whose mean came within 5% of its booked CPU (or throttled in at least one period in 20) was held at its ceiling
 and can only raise its class, so a class whose runs were all held at a quarter core has no CPU sample: its jobs book its fallback's or
 its client's learned CPU, else the cold CPU, and its first run that was not held books its mean, even on a busy host. Runs from before
@@ -407,8 +405,7 @@ three times the peaks (16 GiB bookings against peaks of 0.6 to 3.2 GB were five 
 hours, and memory kills are not above their level before.
 
 ## 7.10 Classes whose CPU has a heavy tail
-The placer no longer books by this rule: 7.11, then 7.12. The heavy tail is still judged as below; what such a class books is
-7.12's cover of its bursts, not the 90th percentile of its peaks.
+The placer no longer books by this rule: 7.11. The estimator keeps it, and `js-cpu-replay` replays it as an arm.
 
 **Why.** Booking the median of the runs' means (7.9) is right on average and wrong in the tail. Over one busy hour of the farm, the
 CPU booked on its busiest host matched the CPU it used (11.7 cores booked, 11.6 used), yet 2.6% of the runs peaked at 8 cores or
@@ -418,16 +415,15 @@ one host and runs it far past its cores while the others stay idle.
 
 **The rule** (`js-sizing`, `Summary::cpu`). Each CPU sample keeps its run's five-second peak (`cpu_peak`) beside its mean. A class
 has a heavy tail when at least five of its last 32 samples carry a peak and the nearest-rank 90th percentile of those peaks is over
-twice its median booking (the median of the means rounded up to a quarter core). Such a class booked that percentile, rounded up to
-a quarter core, held to the node's cores and, by the placer, to a quarter of the largest host (22 of 88); since 7.12 it books the
-cover of its bursts, held to that percentile. Every other class books
+twice its median booking (the median of the means rounded up to a quarter core). Such a class books that percentile, rounded up to
+a quarter core, held to the node's cores and, by the placer, to a quarter of the largest host (22 of 88); every other class books
 its median exactly as before, so a class whose peaks stay within twice its mean (a steady job, a small one) is not booked above its
 use. A run with no peak reported (an agent from before it) counts toward no tail. A pressured or held run is kept, with its peak,
 only when its mean exceeds the median of the means, as before. The tail is of the last 32 samples: a class whose bursts stop
 books its median again once 32 runs without them have replaced them. The stored summary (version 3) adds the ring of peaks after
 the minute ring; a version 1 or 2 row still decodes, with no peaks.
 
-**Why the 90th percentile, twice and five runs** (the test of the tail; what it books is 7.12's). A class's peaks are its burst; the median of them would leave half the
+**Why the 90th percentile, twice and five runs.** A class's peaks are its burst; the median of them would leave half the
 bursts over their booking, which is the tail that overloads a host, and the maximum (the 100th) lets one outlier run hold the
 class high for the next 32. The 90th books what nine runs in ten burst to and leaves the tenth to the slack and the measured load.
 Twice the median separates a burst from noise: a run's five-second peak is at least its mean, a steady class's peaks are close to
@@ -446,14 +442,11 @@ row books its median). `crates/js-cpu-replay/src/sim/tail_tests.rs`
 (`a_burst_of_a_heavy_tail_class_spreads_when_its_peaks_are_booked`) replays a burst of such a class with its runs taught their
 peaks. While the placer taught the peaks, a class of ten runs averaging 2.75 cores and peaking at 16 to 70 booked 22 cores (its
 52-core 90th percentile held to a quarter of a host), and a burst of 24 of its jobs over six 88-core hosts booked four on each
-host; the placer's and the replay's tests of that burst now assert the cover of 7.12. `js-cpu-replay` replays a trace with the arm `A burst cover, 1.1` (7.12; it was the 90th percentile of the peaks) beside `A median, 1.1` and reports, per arm, the
+host; the placer's test of that burst now asserts the mean booking of 7.11. `js-cpu-replay` replays a trace with the arm `A heavy tail p90, 1.1` beside `A median, 1.1` and reports, per arm, the
 most CPU booked on a host at once, the Gini coefficient of the jobs placed per host and the core-seconds the hosts were asked for
 past their cores.
 
 ## 7.11 CPU is booked at the mean, whatever the peaks
-7.12 changes what a class whose peaks are a heavy tail books: the placer teaches the peaks again, and such a class books the cover
-of its bursts. Every other class books the median of its runs' means, as below.
-
 **Why.** The rule of 7.10 booked a farm's Mojo compiles at 22 cores, the quarter-host cap: their runs used 3.6 cores on average
 (time-weighted, 1,803 runs over 139 minutes of the six-host farm) and peaked at 20.8 cores over five seconds at the median and 37.6
 at the 90th percentile, so every one of their classes had a heavy tail. A host took four of them. MEASURED over that window, from
@@ -477,70 +470,10 @@ past half its cores, and when the jobs burst at once they share the CPU by weigh
 class booked the median of its runs' means: about 0.67 million core-seconds booked where 3.65 million were, about 16 cores per host
 on average against 15 used, and each Mojo compile booked 3 to 5.5 cores (its own class's median) where it was booked 22.
 
-**Proof.** The legs without peaks of `crates/js-sched-placer/src/sizes_burst_tests.rs`
-`a_compile_averaging_3_6_cores_with_high_five_second_peaks_books_6_5_cores_and_3_75_without` (ten runs averaging 3.6 cores book
-3.75 cores on an 88-core host when they report no peak) and
-`a_burst_of_a_class_with_high_peaks_books_the_cover_of_its_bursts_and_without_them_its_mean` (the burst above, 44 and 22 cores).
-`crates/js-sched-placer/src/sizes_client_tests.rs`: `a_class_books_the_cover_of_its_bursts_only_when_its_peaks_are_a_heavy_tail`
-(its steady and peakless classes). With peaks, these tests prove 7.12.
+**Proof.** `crates/js-sched-placer/src/sizes_burst_tests.rs`:
+`a_compile_averaging_3_6_cores_with_high_five_second_peaks_books_3_75_cores_not_22` (ten runs averaging 3.6 cores and peaking at 16
+to 66 book 3.75 cores on an 88-core host, with or without their peaks reported) and
+`a_burst_of_a_class_with_high_peaks_books_its_mean_and_is_spread_by_the_pack_limit` (the burst above).
+`crates/js-sched-placer/src/sizes_client_tests.rs`: `a_class_books_the_mean_cpu_of_its_runs_whatever_their_peaks`.
+`crates/js-sched-placer/src/sizes_farm_tests.rs`: `a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind` (7.9).
 
-## 7.12 A class whose peaks are a heavy tail books the cover of its bursts
-**Why.** MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts (17,918 records of `js usage --json`,
-each with its per-second CPU series and what placement predicted for it, komira-ai/jobscheduler#1325): the jobs on a host used 65
-cores on average (the sum of their series), 85 at the 90th percentile of the seconds and 100 at the 99th, and 88 or more in about 6%
-of the seconds, while placement booked them 68 on average. The bookings were right on average and short at the bursts. The CPU the
-runs used above their prediction summed to 1.51 million core-seconds, and the Mojo compiles were 98.6% of it; they were also 97% of
-the memory runs used above their own booking. Of the 9,210 compile runs, 8,366 booked their flat number because their class's
-curve failed only its shape check (`placement-profiles-live.md`): a compile runs at one or two cores for most of its run and at 20
-to 40 for 5 to 10 seconds near its end, and its wall time varies (45 s to 280 s within one class), so its burst falls in another
-slot each run and no curve indexed from the start beats the flat level. The flat number was the median of the means, 3.3 cores at
-the median, against a median five-second peak of 22. The kind's curve (`--placement-kind-curves`, shadow) was there for 196 of the
-18,000 runs. Nor did the measured load brake the bursts: a compile shows its one or two cores for its first tens of seconds, so a
-host fills with them by its readings before their bursts come.
-
-**The rule** (`js-sizing`, `Summary::cpu`). A class has a heavy tail as in 7.10: five of its last 32 samples carry a peak and the
-nearest-rank 90th percentile of them is over twice its median booking. Such a class books `m x (1 + z x sqrt((p - m) / c))`, for
-`m` the median of its last 32 means, `p` the median of their peaks, `c` the node's CPUs (the largest live host's) and `z` = 1.645,
-held to the 90th percentile of its peaks, rounded up to a quarter core and, by the placer, held to a quarter of the host as before.
-Every other class books its median as before. The placer teaches each run its five-second peak again (`run_of`), which 7.11 stopped.
-
-**Why this number.** A run between 0 and its peak `p` with mean `m` has a variance of at most `m x (p - m)` (the Bhatia-Davis
-inequality). A host of `c` cores holds `n = c / m` such runs at their mean: they use `c` on average, with a standard deviation of at
-most `sqrt(n x m x (p - m))`. Booked at `m x (1 + e)` each, a host holds `c / (1 + e)` of them, and their sum stays within its cores
-at the `z`-quantile when `e = z x sqrt((p - m) / c)`, to first order. `z` = 1.645 is the 95th percentile, and the CPU slack (1.1x)
-is on top of it. A steady class (`p` near `m`) books near its median, the cover grows with a class's burst and falls on a larger
-host, where more runs share the bursts. A compile shaped like the farm's (`m` = 3.25 cores, `p` = 22, on 88 cores) books 5.75 cores,
-where the median booked 3.25 and the 90th percentile of 7.10 booked 22 (the quarter of the host).
-
-**What a replay of the records said.** EXPECTED, from the same records, packing a host with the runs' own series under a fixed
-booking limit (a model with no measured load): with each class booked its median, its jobs asked for more than 96.8 cores in 9.2% of
-the seconds and used 66 cores on average; with this rule, 0.8% and 38 cores at the same limit, and 1.9% and 47 cores with the limit
-raised by the 16 cores that the measured load beyond the bookings held (the residual of `placement-profiles-live.md`, which falls as
-the bookings cover the bursts). Every other rule tried (the median times 1.5, a per-second percentile of the class's use, the mean
-plus a share of its standard deviation) lay on the same curve of overload against work done, so the choice among them is how much
-overload is taken, which this rule states as `z`. Over the same records, the rule raised the Mojo compiles' bookings by 1.45 times
-(3.4 to 4.9 cores, weighted by runs) and moved no other kind's.
-
-**What it costs.** A host takes fewer compiles at once, so jobs wait longer for a host while the farm is short of them, and each
-compile's burst runs at the speed of the host's cores.
-
-**The load average.** A compile starts a thread per core for its burst, so two compiles bursting at once put about 176 threads in
-the run queue of an 88-core host: the load average stays above the cores whenever two burst together, whatever the bookings. The
-measure of an overcommitted host is the CPU its jobs use and the time their tasks wait for one, not its load average.
-
-**Compatibility.** The stored summary is unchanged (version 3 keeps the ring of peaks). A server that rebuilds its history at its
-start teaches the ended jobs their peaks, so a class with a heavy tail books its cover from the first pass. A run from an agent
-before `cpu_peak` teaches no peak, and a class with fewer than five peaks books its median. Memory is unchanged: MEASURED on the
-same hosts and records, the jobs held 65 GiB on average and 140 GiB at the 99th percentile of the seconds, against bookings of
-about 195 GiB on hosts of 250 GiB scheduled to 90%, and 2.6% of the runs used more than their own booking.
-
-**Proof.** `crates/js-sizing/src/tests/tail.rs`: `a_key_with_a_heavy_tail_books_the_cover_of_its_bursts`,
-`a_farm_shaped_compile_books_its_cover_not_its_median_or_its_peak` (3.25 cores at the median, peaks of 20 to 25 on 88 cores: 5.75),
-`the_cover_is_held_to_the_90th_percentile_of_the_peaks`, `the_cover_grows_with_the_gap_and_shrinks_with_the_host`, and the
-boundaries of 7.10 kept with the new bookings; `crates/js-sizing/src/tests/reference.rs` checks random streams against a reference
-model of the rule written apart from the crate. `crates/js-sched-placer/src/sizes_burst_tests.rs`: the compile books 6.5 cores
-with its peaks reported and 3.75 without, and the burst of 24 jobs books 4.75 cores each and is spread 9, 9 and 6.
-`crates/js-sched-placer/src/sizes_farm_tests.rs`:
-`a_class_whose_runs_report_five_second_peaks_books_the_cover_of_its_bursts_not_its_mean` (the placer teaches the peak) and
-`a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind` (the compile kind now books 10 cores: 14 jobs fill a host where 19
-did). `crates/js-cpu-replay/src/sim/tail_tests.rs`: the burst books 18 jobs on the first host and 6 on the second.
