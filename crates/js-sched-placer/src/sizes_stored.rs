@@ -194,7 +194,11 @@ impl JobSizes {
             .held
             .as_ref()
             .map_or(&self.summaries, |held| &held.interim);
-        let mut rows = Vec::new();
+        // The rows a load could not read are deleted first, so a row of the same name this write
+        // puts is kept.
+        let unread = std::mem::take(&mut self.stored.unread);
+        let mut rows: Vec<(String, Option<Vec<u8>>)> =
+            unread.iter().map(|name| (name.clone(), None)).collect();
         let summaries = changed_rows(
             (summaries, &mut self.stored.summaries, sizing.len()),
             (SUMMARY, |key| sizing.get(key).is_some()),
@@ -210,8 +214,6 @@ impl JobSizes {
             |key| class_of(key).map(|class| class.stored().encode()),
             &mut rows,
         );
-        let unread = std::mem::take(&mut self.stored.unread);
-        rows.extend(unread.iter().map(|name| (name.clone(), None)));
         let unchanged = self.stored.live.as_ref() == Some(&self.live);
         if rows.is_empty() & unchanged {
             return None;

@@ -24,8 +24,9 @@
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
 //! no memory curve for the class. A class's profiles are kept for at most [`MAX_PROFILES`] classes.
-//! A restart rebuilds them from the job records the store keeps; the runs freed while it reads
-//! them are held, and once the ended jobs are taught one line says the checks start
+//! A restart loads them from the sizes the last server kept in the store (`sizes_stored`); one
+//! that finds none kept rebuilds them from the job records the store keeps; the runs freed while
+//! it reads them are held, and once the ended jobs are taught one line says the checks start
 //! ([`JobSizes::log_checks_start`]), before the held runs' checks. Every line of this module is
 //! logged under the target `js_sched_placer::sizes::profile`.
 

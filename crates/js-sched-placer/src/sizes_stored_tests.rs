@@ -407,23 +407,40 @@ fn rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write() {
 
 /// Asserts that a head this build cannot read (a later build's) loads nothing, so the start
 /// teaches the sizes from the ended jobs, but is taken over, and that the first write deletes
-/// the rows that were written beside it. Catches a start that fails on a later build's head, or
-/// that loads rows of a head it cannot read.
+/// the rows that were written beside it but for the row of a key its teaching taught, which it
+/// writes again and keeps. Catches a start that fails on a later build's head, one that loads
+/// rows of a head it cannot read, and a write that deletes after it puts the same row.
 #[test]
 fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     let tables = Tables::new();
+    let end = || exited(0, 2 * GIB, Duration::from_secs(30));
+    let built = runs(&tables, "build", 1, "build", booked(2000, 4 * GIB), end).remove(0);
     put(&tables, HEAD, vec![9, 9]);
     let (good, bytes) = summary_row("good");
-    put(&tables, &row_key(&row_name(SUMMARY, &good)), bytes);
+    put(&tables, &row_key(&row_name(SUMMARY, &good)), bytes.clone());
     put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
     put(&tables, &row_key("x"), vec![]);
+    // A row of a key the start's teaching also teaches: rewritten, not deleted.
+    let build = row_name(SUMMARY, &JobSizes::key_of(&built));
+    put(&tables, &row_key(&build), bytes);
     tables.set_ms(10_000);
-    let placer = placer_in(Curves::On);
+    let placer = placer_in(Curves::Off);
     let teaching = start(&placer, &tables).expect("nothing loaded: a teaching");
     placer.teach(teaching);
     pass(&placer, &tables);
     assert_eq!(head_of(&tables).0, secs(10));
-    assert_eq!(row_names(&tables), Vec::<String>::new());
+    let mut held: Vec<String> = {
+        let mut engine = placer.engine();
+        let keys = engine
+            .sizes()
+            .summaries
+            .keys()
+            .map(|key| row_name(SUMMARY, key));
+        keys.collect()
+    };
+    held.sort();
+    assert!(held.contains(&build), "{held:?}");
+    assert_eq!(row_names(&tables), held);
 }
 
 /// Asserts that a server with curves off, which keeps no profiles, loads the summaries and none of
