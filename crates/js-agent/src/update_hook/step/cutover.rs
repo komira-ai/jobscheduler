@@ -324,7 +324,9 @@ fn hold(
         return Ok(None);
     }
     let on = OnLease::defer(params);
-    let looked = env.ports.lease.host().map_err(|why| on.end(why))?;
+    // Both readings end the step the same way on a server that does not answer.
+    let read = || env.ports.lease.host().map_err(|why| on.end(why));
+    let looked = read()?;
     let now = env.ports.clock.now_ms();
     let host = if looked.cordon.is_some() {
         if record.cordon.placed && record.cordon.provisional {
@@ -342,7 +344,7 @@ fn hold(
         looked
     } else {
         replace(env, held, record, params, now)?;
-        env.ports.lease.host().map_err(|why| on.end(why))?
+        read()?
     };
     // The records after the host, and the taint after the records: a check that failed before
     // its record went has its taint on disk already.

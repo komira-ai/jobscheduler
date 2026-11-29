@@ -179,7 +179,7 @@ fn lease_failure(error: LeaseError) -> Done {
 }
 
 /// How a step ends when the lease server does not answer as asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) enum OnLease {
     /// Every error fails the step ([`lease_failure`]): `rollback`, which has no deferral, and
     /// `cutover` once its stop is begun.
