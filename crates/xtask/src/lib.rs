@@ -124,9 +124,9 @@
 //!   payload (it has no script), laid down for `pkgbuild`, and the built package read back with
 //!   `pkgutil` and `lsbom` and refused unless it is exactly that.
 //! - `pkg build-macos --version <X.Y.Z>` ([`macpkg::build`]): the package of a stamped checkout
-//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: the two
-//!   programs, their version lines, the plists, the stage, `pkgbuild` and
-//!   `productbuild`, the read-back, and the sums of the package and of the programs.
+//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: `js-agent`
+//!   and its version line, the stage (which renders the two plists) and the plists' lint,
+//!   `pkgbuild` and `productbuild`, the read-back, and the sums of the package and of the program.
 //! - `site-demo [--out <path>] [--bin-dir <dir>] [--port <n>] [--job-port <n>] [--ready-timeout <s>]` ([`site_demo`]):
 //!   records the demonstration on the landing page of jobscheduler.dev, `site/test/demo.transcript`:
 //!   builds the server and the client, starts the server with the job service on and a pool no agent
@@ -537,7 +537,7 @@ enum PkgVerb {
     /// Refuse a macOS package that is not exactly the js-agent package (a Mac only).
     #[command(name = "check-macos")]
     Check(macpkg::CheckArgs),
-    /// Build the macOS package of the stamped checkout here, on a Mac: programs, plists, stage,
+    /// Build the macOS package of the stamped checkout here, on a Mac: the program, stage,
     /// `pkgbuild`, `productbuild`, the read-back and the sums.
     #[command(name = "build-macos")]
     Build(macpkg::build::BuildArgs),

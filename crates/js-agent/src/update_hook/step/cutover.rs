@@ -45,7 +45,7 @@
 //!    the start not issued yet, on a launchd host the retired root helper job is booted out and
 //!    its plist removed (see `helper`), and then, with a `pf_unit` (the job that keeps the pool's
 //!    pf anchor loaded, see `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
-//!    release's `js-mac-provision`, and the job is bootstrapped from the staged release's tree;
+//!    release's `js-agent __pf-anchor`, and the job is bootstrapped from the staged release's tree;
 //!    then the record gets `start_issued`, and the unit is started and waited for. A start that fails is the
 //!    release's fault only if the unit ran and died (`failed`, or `auto-restart` after a crash,
 //!    at any look); a unit still waiting in `start` is not.

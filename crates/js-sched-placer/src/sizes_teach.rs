@@ -2,38 +2,36 @@
 //! (`docs/design/sizing.md`, "Where the history lives").
 //!
 //! A teaching is begun ([`SchedPlacer::begin_teaching`]) when the server starts: that reads the
-//! live allocations, takes them as those of the last pass, and from then on holds every run a pass
-//! frees instead of teaching it to the history. It also reads the runs of the newest freed
-//! allocations, at most [`BRIDGE_PAGES`] pages of them at a start, and teaches them, in the order
-//! the jobs ended, to an interim history that the passes size from until the teaching is taught,
-//! and that is taught each run a pass frees as the pass frees it (a run learned before any host is
-//! known, once one is). So after a start a job books from its class's recent runs, else its
-//! fallback's, else its client's, at the first pass, and the cold size only for a class, a fallback
-//! and a client with no run among them. With profiles kept, the begin also teaches those runs to
-//! the profiles the passes judge curves by, so a class whose newest runs pass its four checks has
-//! its curve at the first pass, not only once every ended job is read; the runs the passes hold
-//! meanwhile reach the profiles once the teaching is taught. The reads of the ended jobs come
-//! later, a page at a time ([`Teaching::read_page`]): the freed allocations oldest free first, one
-//! scan of their entries and batched reads of their rows a page, outside the engine's lock, while
-//! the passes place. Each page is taught as it is read, under the lock for that page alone, in the
-//! order its jobs ended (and of two that ended at once, of their ids), to the teaching's own copy
-//! of the history (the history as the teaching began, its summaries, its profiles and the runs it
-//! waits for a host to judge), which no pass sizes from; the page is then dropped. So a teaching
-//! holds one page of ended jobs at most, whatever the history the store keeps (seven days of a
-//! farm's jobs held at once came to gigabytes), and the passes are never held for more than a page.
-//! [`SchedPlacer::teach`] drops the interim history, makes the copy the history, and teaches after
-//! it the runs the passes held, in the order the passes freed them. The ended jobs are taught in
-//! the order they were freed, page by page, which is the order they ended but for a job freed a
-//! page or more after jobs that ended later (a host that reported its end late), taught where its
-//! free came; the passes of a server that saw it freed teach it there too.
+//! live allocations, takes them as those of the last pass, and from then on holds every run a
+//! pass frees instead of teaching it to the history. It also reads the runs of the newest freed
+//! allocations, at most [`BRIDGE_PAGES`] pages of them at a start, and teaches them, in the
+//! order the jobs ended, to an interim history that the passes size from until the teaching is
+//! taught, and that is taught each run a pass frees as the pass frees it (a run learned before
+//! any host is known, once one is). So after a start a job books from its class's recent runs,
+//! else its fallback's, else its client's, at the first pass, and the cold size only for a
+//! class, a fallback and a client with no run among them. The reads of the ended jobs come
+//! later, a page at a time ([`Teaching::read_page`]): the freed allocations oldest free first,
+//! one scan of their entries and batched reads of their rows a page, outside the engine's lock,
+//! while the passes place. Each page is taught as it is read, under the lock for that page
+//! alone, in the order its jobs ended (and of two that ended at once, of their ids), to the
+//! teaching's own copy of the history (the history as the teaching began, its summaries, its
+//! profiles and the runs it waits for a host to judge), which no pass sizes from; the page is
+//! then dropped. So a teaching holds one page of ended jobs at most, whatever the history the
+//! store keeps (seven days of a farm's jobs held at once came to gigabytes), and the passes are
+//! never held for more than a page. [`SchedPlacer::teach`] drops the interim history, makes the
+//! copy the history, and teaches after it the runs the passes held, in the order the passes
+//! freed them. The ended jobs are taught in the order they were freed, page by page, which is
+//! the order they ended but for a job freed a page or more after jobs that ended later (a host
+//! that reported its end late), taught where its free came; the passes of a server that saw it
+//! freed teach it there too.
 //!
 //! A job the passes follow when its page is taught (its allocation is live at the last pass, or
 //! a pass named it freed since the teaching began, its run held) is left out of the page, which
 //! may have found it already freed: the passes teach it, once. A job freed after the teaching
 //! began is followed from its begin until the passes hand its run over, so a page never teaches
 //! it. A teaching whose read failed or stopped before its last page teaches none of what it
-//! read (its copy is dropped), as a start whose read failed does, and still teaches the runs the
-//! passes held.
+//! read (its copy is dropped) and keeps the interim history the passes sized from as the
+//! history, so no size changes, and teaches the runs the passes held to the profiles.
 //!
 //! With the profiles in shadow, the runs the passes held are checked against their classes'
 //! profiles only when they are taught, so a teaching logs, after the ended jobs and before the
@@ -52,7 +50,8 @@ use js_sizing::Bounds;
 
 use super::kill::{Kills, kills_of};
 use super::profile::Profiles;
-use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run, run_of};
+use super::retried::run_or_kill_of;
+use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run};
 use crate::place::SchedPlacer;
 
 /// The freed jobs a teaching of the ended jobs holds until it is taught ([`Teaching`]).
@@ -66,8 +65,9 @@ pub(super) struct Held {
     pub(super) named: BTreeSet<JobId>,
     /// What the passes size from until the teaching is taught: the history as it stood when the
     /// teaching began, taught the runs of the newest freed allocations the begin read and each
-    /// held run as a pass frees it. Dropped once the teaching is taught, which teaches the ended
-    /// jobs and the held runs to the history, so it never changes the history that is kept.
+    /// held run as a pass frees it. Dropped once a teaching read through is taught, which
+    /// teaches the ended jobs and the held runs to the history; the history itself once a
+    /// teaching whose read did not end is taught.
     pub(super) interim: Summaries,
     /// The runs the interim history is taught once bounds are known, in the order they came:
     /// those learned before any host was known.
@@ -76,31 +76,46 @@ pub(super) struct Held {
 
 impl Held {
     /// Holds the run of `job`, freed booked as `booked`, and teaches it to the interim history
-    /// ([`Held::learn`]).
-    pub(super) fn hold(&mut self, job: JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        self.learn(&job, booked, bounds, Kills::Freed);
+    /// ([`Held::learn`]); answers the keys it taught (or holds until bounds are known).
+    pub(super) fn hold(
+        &mut self,
+        job: JobRecord,
+        booked: Booked,
+        bounds: Option<Bounds>,
+    ) -> Vec<Key> {
+        let taught = self.learn(&job, booked, bounds, Kills::Freed);
         self.runs.push((job, booked));
+        taught
     }
 
     /// Teaches the interim history the kills of `job` a reading of `which` teaches, then its run,
     /// booked as `booked`, to the keys [`JobSizes::observe`] teaches them to, in the same order:
     /// at once against `bounds`, or, while no bounds are known, once they are
     /// ([`JobSizes::set_bounds`]), as the history holds such a run. A job that teaches the
-    /// history nothing teaches it nothing.
-    fn learn(&mut self, job: &JobRecord, booked: Booked, bounds: Option<Bounds>, which: Kills) {
+    /// history nothing teaches it nothing. Answers the keys it taught or holds.
+    fn learn(
+        &mut self,
+        job: &JobRecord,
+        booked: Booked,
+        bounds: Option<Bounds>,
+        which: Kills,
+    ) -> Vec<Key> {
         let kills = kills_of(job, booked, which);
-        let run = run_of(job, booked).map(|(run, day, _)| (run, day));
+        let run = run_or_kill_of(job, booked).map(|(run, day, _)| (run, day));
         let runs = kills.iter().map(|kill| (kill.run, kill.day)).chain(run);
+        let mut taught = Vec::new();
         for (run, day) in runs {
             for key in keys_of_run(job, &run) {
                 match bounds {
                     Some(bounds) => {
                         let _ = self.interim.observe(&key, &run, day, &bounds);
                     }
-                    None => self.pending.push((key, run, day)),
+                    None => self.pending.push((key.clone(), run, day)),
                 }
+                taught.push(key);
             }
         }
+        taught
     }
 }
 
@@ -249,20 +264,6 @@ fn newest_runs<S: js_state::Store, I: IdSource>(
     runs
 }
 
-/// The profiles of `sizes` taught `runs`, in their order, as a read of the history teaches them
-/// ([`JobSizes::observe`], no check logged); `sizes` is left as it was. `None` while profiles are
-/// not kept (`Curves::Off`).
-fn bridged_profiles(sizes: &mut JobSizes, runs: &[(JobRecord, Booked)]) -> Option<Profiles> {
-    sizes.profiles.as_ref()?;
-    let mut scratch = History::of(sizes);
-    scratch.exchange(sizes);
-    for (job, booked) in runs {
-        let _ = sizes.observe(job, *booked);
-    }
-    scratch.exchange(sizes);
-    scratch.profiles
-}
-
 /// The order the runs are taught in: the order the jobs ended, and of two that ended at once,
 /// that of their ids.
 fn end_order(a: &(JobRecord, Booked), b: &(JobRecord, Booked)) -> Ordering {
@@ -277,12 +278,8 @@ impl SchedPlacer {
     /// newest `bridge` pages of freed allocations at most ([`BRIDGE_PAGES`] at a server's start)
     /// and teaches them the interim history the passes size from, in the order the jobs ended,
     /// so a class with a recent run is sized from it at the first pass; what it reads is set by
-    /// the live allocations and `bridge`, not by the history the store keeps. With profiles kept,
-    /// it also teaches those runs to the profiles the passes judge curves by, so a class whose
-    /// newest runs pass its four checks is judged by its curve from the first pass; the read of
-    /// every ended job is taught to the profiles as they stood before, and replaces these once
-    /// taught. A read of those runs that fails is logged, and the interim history is taught the
-    /// runs read before it.
+    /// the live allocations and `bridge`, not by the history the store keeps. A read of those
+    /// runs that fails is logged, and the interim history is taught the runs read before it.
     ///
     /// # Errors
     /// The [`JobStoreError`] of the read of the live allocations: nothing is begun, and the
@@ -300,23 +297,19 @@ impl SchedPlacer {
         let mut engine = self.engine();
         let sizes = engine.sizes();
         let _ = sizes.freed(&live);
-        // The read of every ended job is taught to the profiles as they stand now; the passes
-        // judge by the newest runs' profiles until it is taught.
-        let history = History::of(sizes);
-        let bridged = bridged_profiles(sizes, &newest);
         let mut held = Held {
             interim: sizes.summaries.clone(),
             ..Held::default()
         };
         for (job, booked) in &newest {
-            held.learn(job, *booked, sizes.bounds, Kills::Every);
+            let taught = held.learn(job, *booked, sizes.bounds, Kills::Every);
+            taught
+                .iter()
+                .for_each(|key| sizes.stored.summary_changed(key));
         }
         sizes.held = Some(held);
-        if bridged.is_some() {
-            sizes.profiles = bridged;
-        }
         Ok(Teaching {
-            history,
+            history: History::of(sizes),
             ended: (0, 0),
             resume: None,
             pages: 0,
@@ -329,7 +322,8 @@ impl SchedPlacer {
     /// Teaches the history `teaching` (the module docs): when it was read through, its history,
     /// taught each ended job it read that the passes did not follow, page by page, becomes the
     /// history; then each run the passes held since it was begun is taught, in the order they
-    /// freed them. From then on each pass
+    /// freed them. When it was not, the interim history the passes sized from becomes the
+    /// history, and the held runs teach the profiles and the fit alone. From then on each pass
     /// teaches what it frees. With profiles kept (`Curves::Shadow`) it logs, between the two,
     /// that the shadow checks start: the classes profiled, the ended jobs taught and the
     /// seconds since the teaching was begun, on the placer's clock. Answers how many of the
@@ -342,6 +336,7 @@ impl SchedPlacer {
         let (ended, taught) = match teaching.read {
             true => {
                 teaching.history.exchange(sizes);
+                sizes.all_changed();
                 teaching.ended
             }
             false => (0, 0),
@@ -350,6 +345,13 @@ impl SchedPlacer {
         sizes.log_checks_start(ended, took);
         for (job, booked) in &held.runs {
             let _ = sizes.observe_logged(job, *booked, true);
+        }
+        if !teaching.read {
+            // The read did not end: the history is the interim one the passes sized from, which
+            // holds the newest runs the start read and every held run, with the runs it holds
+            // until bounds are known.
+            sizes.summaries = held.interim;
+            sizes.pending = held.pending;
         }
         taught
     }
@@ -382,7 +384,3 @@ impl SchedPlacer {
 #[cfg(test)]
 #[path = "sizes_teach_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "sizes_bridge_tests.rs"]
-mod bridge_tests;

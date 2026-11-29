@@ -1,7 +1,7 @@
 //! `cargo xtask pkg build-macos`, run as the built binary in a scratch checkout (a `LICENSE` and
 //! the stand-in programs, small shell scripts in the scratch directory). Every stand-in appends
 //! its name and arguments to `commands.log` in the checkout, so a test reads the commands in the
-//! order they ran. The stand-in `cargo` copies the stand-in programs to `target/release`; the
+//! order they ran. The stand-in `cargo` copies the stand-in program to `target/release`; the
 //! stand-in `pkgbuild` and `productbuild` write their last argument; the stand-in `pkgutil` and `lsbom` make and list
 //! the expanded package the test chooses. Nothing is built and the real tools are never started.
 
@@ -11,7 +11,8 @@ use std::process::Command;
 
 use js_testkit::dir::TestDir;
 use js_testkit::spawn::install_script;
-use xtask::macpkg::{Kind, entries};
+use sha2::{Digest, Sha256};
+use xtask::macpkg::{Kind, entries, plists};
 
 const VERSION: &str = "1.2.3";
 const PKG: &str = "js-agent-1.2.3-macos-arm64.pkg";
@@ -29,8 +30,8 @@ struct Rig {
     dir: TestDir,
     /// The stand-in that fails (exits 3 with `boom` on its standard error), by name.
     fail: &'static str,
-    /// The first `--version` line of `js-mac-provision`.
-    provision_line: String,
+    /// The first `--version` line of `js-agent`.
+    agent_line: String,
     /// The shell commands of the stand-in `pkgutil` after it is asked to expand into `$3`.
     expand: String,
     /// The shell commands of the stand-in `lsbom`.
@@ -62,7 +63,7 @@ impl Rig {
         Rig {
             dir,
             fail: "",
-            provision_line: format!("js-mac-provision {VERSION}"),
+            agent_line: format!("js-agent {VERSION}"),
             expand: "mkdir -p \"$3\"\ncp pkginfo.txt \"$3/PackageInfo\"\n: > \"$3/Bom\"\n"
                 .to_owned(),
             list: "cat bom.txt\n".to_owned(),
@@ -110,17 +111,9 @@ impl Rig {
 
     /// Runs the verb with `more` flags after the stand-ins, in the scratch checkout.
     fn run_with(&self, more: &[&str]) -> Ran {
-        self.program("js-agent", "printf 'js-agent 1.2.3\\nsecond line\\n'\n");
         self.program(
-            "js-mac-provision",
-            &format!(
-                "case \"$1\" in\n\
-                   --version) printf '%s\\n' '{}';;\n\
-                   agent-plist) echo agent-plist-body;;\n\
-                   pf-pool-plist) echo pf-pool-plist-body;;\n\
-                 esac\n",
-                self.provision_line
-            ),
+            "js-agent",
+            &format!("printf '%s\\nsecond line\\n' '{}'\n", self.agent_line),
         );
         let cargo = self.stand_in(
             "cargo",
@@ -203,12 +196,8 @@ fn read(path: &Path) -> String {
 fn commands(through: usize) -> Vec<String> {
     let all = [
         "cargo|build --locked --release -p js-agent --bin js-agent",
-        "cargo|build --locked --release -p js-mac-provision --bin js-mac-provision",
         "js-agent|--version",
-        "js-mac-provision|--version",
-        "js-mac-provision|agent-plist",
-        "js-mac-provision|pf-pool-plist",
-        "plutil|-lint inputs/agent.plist inputs/pf-pool.plist",
+        "plutil|-lint stage/root/Library/LaunchDaemons/js-agent.plist stage/root/Library/LaunchDaemons/js-agent.pf-pool.plist",
         "pkgbuild|--root stage/root --identifier com.komira.js-agent --version 1.2.3 --install-location / --ownership recommended stage/component.pkg",
         "productbuild|--package stage/component.pkg --version 1.2.3 dist/js-agent-1.2.3-macos-arm64.pkg",
         "pkgutil|--expand-full dist/js-agent-1.2.3-macos-arm64.pkg",
@@ -222,45 +211,42 @@ fn the_package_is_built_checked_and_summed_with_the_commands_of_the_action_in_or
     let rig = Rig::new("build-passes");
     let ran = rig.run();
     assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{}", ran.stdout);
-    assert_eq!(rig.log(), commands(11));
+    assert_eq!(rig.log(), commands(7));
     assert_eq!(
         ran.stdout.lines().collect::<Vec<_>>(),
         [
             "js-agent built",
-            "js-mac-provision built",
             "js-agent prints \"js-agent 1.2.3\"",
-            "js-mac-provision prints \"js-mac-provision 1.2.3\"",
-            "staged js-agent 1.2.3 with 5 files and 7 directories in stage",
-            "dist/js-agent-1.2.3-macos-arm64.pkg: js-agent 1.2.3 with 12 entries",
-            "summed js-agent-1.2.3-macos-arm64.pkg and js-agent, js-mac-provision",
+            "staged js-agent 1.2.3 with 4 files and 7 directories in stage",
+            "dist/js-agent-1.2.3-macos-arm64.pkg: js-agent 1.2.3 with 11 entries",
+            "summed js-agent-1.2.3-macos-arm64.pkg and js-agent",
         ]
     );
-    let mut inputs: Vec<String> = fs::read_dir(rig.path("inputs"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    inputs.sort();
-    assert_eq!(inputs, ["agent.plist", "pf-pool.plist"]);
-    assert_eq!(read(&rig.path("inputs/agent.plist")), "agent-plist-body\n");
-    assert_eq!(
-        read(&rig.path("inputs/pf-pool.plist")),
-        "pf-pool-plist-body\n"
+    assert!(
+        !rig.path("inputs").exists(),
+        "no plist is written outside the stage"
     );
+    for (path, text) in plists() {
+        assert_eq!(
+            read(&rig.path(&format!("stage/root/{path}"))),
+            text,
+            "{path}"
+        );
+    }
     assert_eq!(read(&rig.path("stage/component.pkg")), "component");
     assert_eq!(read(&rig.path(&format!("dist/{PKG}"))), "package bytes");
     assert_eq!(
         read(&rig.path("dist/SHA256SUMS")),
         format!("2e547448dcd0f2fcd9dbc386d33f1553369883451898177559bcf3e3b1083d16  {PKG}\n")
     );
+    let built = fs::read(rig.path("target/release/js-agent")).unwrap();
     assert_eq!(
         read(&rig.path("target/release/PROGRAMS.SHA256SUMS")),
-        "ced37c426b001ac38c56ce85c94eb005819cda357d4ce59e32e5a3f340c5f9a8  js-agent\n\
-         ab4737b2d0a8b5431b1c3c52ebfca589d05e4b8acf4f3e6a2a70cb1ec9f996ef  js-mac-provision\n"
+        format!("{}  js-agent\n", hex::encode(Sha256::digest(&built)))
     );
-    let staged = rig.path(STAGED_AGENT);
     assert_eq!(
-        read(&staged),
-        read(&rig.path("target/release/js-agent")),
+        fs::read(rig.path(STAGED_AGENT)).unwrap(),
+        built,
         "the staged js-agent is the built one"
     );
 }
@@ -273,7 +259,7 @@ fn a_package_expanded_with_its_component_in_a_directory_of_its_own_passes() {
             .to_owned();
     let ran = rig.run();
     assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{}", ran.stdout);
-    assert_eq!(rig.log(), commands(11));
+    assert_eq!(rig.log(), commands(7));
 }
 
 #[test]
@@ -306,75 +292,64 @@ fn a_cargo_that_does_not_start_is_named() {
 #[test]
 fn a_program_that_prints_another_version_ends_the_run() {
     let mut rig = Rig::new("build-wrong-version");
-    rig.provision_line = "js-mac-provision 1.2.4".to_owned();
-    assert_eq!(
-        rig.failed(),
-        "js-mac-provision prints 'js-mac-provision 1.2.4', not 1.2.3"
-    );
-    assert_eq!(rig.log(), commands(4));
+    rig.agent_line = "js-agent 1.2.4".to_owned();
+    assert_eq!(rig.failed(), "js-agent prints 'js-agent 1.2.4', not 1.2.3");
+    assert_eq!(rig.log(), commands(2));
+    assert!(!rig.path("stage").exists());
 }
 
 #[test]
 fn a_program_that_prints_nothing_is_not_the_version() {
     let mut rig = Rig::new("build-no-version-line");
-    rig.provision_line = String::new();
-    assert_eq!(rig.failed(), "js-mac-provision prints '', not 1.2.3");
+    rig.agent_line = String::new();
+    assert_eq!(rig.failed(), "js-agent prints '', not 1.2.3");
 }
 
 #[test]
-fn an_inputs_directory_that_exists_ends_the_run_before_the_plists() {
-    let rig = Rig::new("build-inputs-exists");
-    fs::create_dir(rig.path("inputs")).unwrap();
-    let message = rig.failed();
-    assert_eq!(message, "inputs: File exists (os error 17)");
-    assert_eq!(rig.log(), commands(4));
-}
-
-#[test]
-fn a_plutil_that_fails_ends_the_run_before_the_stage() {
-    let mut rig = Rig::new("build-plutil-fails");
-    rig.fail = "plutil";
-    assert_eq!(
-        rig.failed(),
-        format!(
-            "`{} -lint inputs/agent.plist inputs/pf-pool.plist` ended with exit status: 3: boom",
-            rig.stand_in_path("plutil")
-        )
-    );
-    assert_eq!(rig.log(), commands(7));
-    assert!(!rig.path("stage").exists());
-}
-
-#[test]
-fn a_stage_directory_that_exists_ends_the_run() {
+fn a_stage_directory_that_exists_ends_the_run_before_the_plists_are_linted() {
     let rig = Rig::new("build-stage-exists");
     fs::create_dir(rig.path("stage")).unwrap();
     assert_eq!(
         rig.failed(),
         "stage: exists; stage into a directory that is not there"
     );
-    assert_eq!(rig.log(), commands(7));
+    assert_eq!(rig.log(), commands(2));
 }
 
-/// Catches a run refused because `dist` is there before it starts: a farm Mac's runner makes the
-/// parent directory of every output the action declares, `dist` among them.
+#[test]
+fn a_plutil_that_fails_ends_the_run_before_the_package_is_built() {
+    let mut rig = Rig::new("build-plutil-fails");
+    rig.fail = "plutil";
+    assert_eq!(
+        rig.failed(),
+        format!(
+            "`{} -lint stage/root/Library/LaunchDaemons/js-agent.plist stage/root/Library/LaunchDaemons/js-agent.pf-pool.plist` ended with exit status: 3: boom",
+            rig.stand_in_path("plutil")
+        )
+    );
+    assert_eq!(rig.log(), commands(3));
+    assert!(!rig.path("dist").exists());
+}
+
+/// A farm Mac's runner makes the parent directory of every output the action declares, `dist`
+/// among them, before the run starts, and the run must not refuse that.
 #[test]
 fn a_dist_directory_made_before_the_run_holds_the_package() {
     let rig = Rig::new("build-dist-made");
     fs::create_dir(rig.path("dist")).unwrap();
     let ran = rig.run();
     assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{}", ran.stdout);
-    assert_eq!(rig.log(), commands(11));
+    assert_eq!(rig.log(), commands(7));
     assert!(rig.path(&format!("dist/{PKG}")).is_file());
 }
 
-/// Catches a `dist` that is a file taken as the directory: the run ends before `pkgbuild`.
+/// A `dist` that is a file is not taken as the directory: the run ends before `pkgbuild`.
 #[test]
 fn a_dist_that_is_a_file_ends_the_run_before_pkgbuild() {
     let rig = Rig::new("build-dist-file");
     fs::write(rig.path("dist"), "").unwrap();
     assert_eq!(rig.failed(), "dist: File exists (os error 17)");
-    assert_eq!(rig.log(), commands(7));
+    assert_eq!(rig.log(), commands(3));
 }
 
 #[test]
@@ -388,7 +363,7 @@ fn a_pkgbuild_that_fails_ends_the_run_before_productbuild() {
         ),
         "{message}"
     );
-    assert_eq!(rig.log(), commands(8));
+    assert_eq!(rig.log(), commands(4));
 }
 
 #[test]
@@ -400,7 +375,7 @@ fn a_productbuild_that_fails_ends_the_run_before_the_package_is_read() {
         message.ends_with(&format!("dist/{PKG}` ended with exit status: 3: boom")),
         "{message}"
     );
-    assert_eq!(rig.log(), commands(9));
+    assert_eq!(rig.log(), commands(5));
     assert!(!rig.path("dist/SHA256SUMS").exists());
 }
 
@@ -538,15 +513,12 @@ fn the_cargo_builds_and_the_package_commands_are_the_composite_actions() {
     };
     for (program, prefix) in [
         ("cargo", "cargo build "),
+        ("plutil", "plutil "),
         ("pkgbuild", "pkgbuild "),
         ("productbuild", "productbuild "),
     ] {
         let wanted = action_lines(&action, prefix);
-        assert_eq!(
-            wanted.len(),
-            if program == "cargo" { 2 } else { 1 },
-            "{program}: {wanted:?}"
-        );
+        assert_eq!(wanted.len(), 1, "{program}: {wanted:?}");
         assert_eq!(logged(program), wanted, "{program}");
     }
 }
