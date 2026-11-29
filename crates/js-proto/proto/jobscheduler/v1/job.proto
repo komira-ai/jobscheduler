@@ -193,9 +193,9 @@ message JobSpec {
   // a larger value to 600, so a job never goes ahead of one of its priority submitted more than
   // ten minutes before it, and a stream of such jobs cannot keep the others waiting for ever. 0
   // when not given: queued at its submit. A release build asks for it so that its jobs go ahead
-  // of pull-request checks. Like the priority, it is not part of the job a same-id resubmit is
-  // compared on, and such a resubmit does not change it. A server released before this field
-  // skips it and queues the job at its submit.
+  // of pull-request checks. A read of the job shows the lead given, cut. Like the priority, it is
+  // not part of the job a same-id resubmit is compared on, and such a resubmit does not change
+  // it. A server released before this field skips it and queues the job at its submit.
   uint32 queue_lead_seconds = 53;
   // The id of an earlier job of the same client whose work this job does again because the farm
   // ended it (LOST, or FAILED_TO_START): this job takes that job's place in the queue instead of

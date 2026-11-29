@@ -431,8 +431,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// records; a stored job answered is as it was recorded, whatever the hint.
     ///
     /// # Errors
-    /// As [`JobStore::insert_queued`], and [`JobStoreError::UnknownRow`] when the row of the
-    /// job `hint.rerun_of` names is one a later build wrote.
+    /// As [`JobStore::insert_queued`]. The job `hint.rerun_of` names is never a cause: when its
+    /// row cannot be read, the job is queued as though the hint named none.
     pub fn insert_queued_hinted(
         &self,
         job: NewJob,
@@ -445,8 +445,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             priority,
             client,
         } = job;
+        // The earlier job is read only for a job this call may record; a row that cannot be
+        // read (a later build's, or a failed read) hands over nothing: the hint never refuses.
         let earlier = match (&stored, &hint.rerun_of) {
-            (None, Some(earlier)) => self.get_job(earlier)?,
+            (None, Some(earlier)) => self.get_job(earlier).ok().flatten(),
             _ => None,
         };
         let entry = Entry::of(hint, earlier.as_ref(), client.as_ref());
@@ -886,7 +888,6 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     }
 }
 
-/// The record of the job `id` as it is queued, submitted at `submitted_at`.
 /// The record of the job `(spec, priority, entry)` recorded as `id` at `submitted_at`, queued
 /// from the place `entry` gives it.
 fn queued_record(

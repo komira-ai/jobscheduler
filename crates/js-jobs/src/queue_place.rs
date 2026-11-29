@@ -11,9 +11,10 @@
 //! - A **rerun**: the job does again the work of an earlier job of the same client that the farm
 //!   lost (it ended lost, or failed to start). It takes the earlier job's place, so work sent
 //!   back by the farm's fault is not queued behind work submitted after it. A job that names an
-//!   earlier job that is not such a job (unknown, deleted, another client's, still live, or
-//!   ended by its own run or a cancel) is queued as though it named none: the hint only moves a
-//!   job forward, and never refuses one.
+//!   earlier job that is not such a job (unknown, deleted, unreadable, another client's, still
+//!   live, or ended by its own run or a cancel) is queued as though it named none: the hint only
+//!   moves a job forward, and never refuses one. Jobs recorded with no client (none the server
+//!   records through `SubmitJob`, which names each job's client) hand over only to each other.
 //!
 //! The place is decided once, when the job is recorded, and kept in its row
 //! ([`crate::JobRecord::queue_from`]): every later return to the queue keeps it.
@@ -71,6 +72,16 @@ impl Entry {
         let led = StoreTime::from_duration(now.as_duration().saturating_sub(lead));
         let from = self.inherited.map_or(led, |inherited| inherited.min(led));
         (from < now).then_some(from)
+    }
+}
+
+impl JobRecord {
+    /// The time the queue orders the job by ([`crate::queue_order`]): [`JobRecord::queue_from`],
+    /// what its lead or the job it reruns gave it when it was recorded, kept through every return
+    /// to the queue; else its submit.
+    #[must_use]
+    pub fn queued_since(&self) -> StoreTime {
+        self.queue_from.unwrap_or(self.submitted_at)
     }
 }
 

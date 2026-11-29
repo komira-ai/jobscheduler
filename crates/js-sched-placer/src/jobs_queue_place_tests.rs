@@ -87,7 +87,7 @@ impl Farm {
         &self,
         name: &str,
         at_ms: u64,
-        cpu_millis: u32,
+        cpu_millis: u64,
         hint: &QueueHint,
         client: Option<&ClientName>,
     ) -> JobRecord {
@@ -143,7 +143,7 @@ fn rerun(earlier: &str) -> QueueHint {
 }
 
 /// The cores one job books so that the farm's one host has room for exactly one of them.
-const WHOLE_HOST: u32 = 8000;
+const WHOLE_HOST: u64 = 8000;
 
 /// Runs the farm-lost scenario: `old` is submitted, placed by a pass and lost, then `young` is
 /// submitted, then `zz-old-2` (an id that sorts after `young`, so the id never decides) with

@@ -464,7 +464,10 @@ answer from what the commit returned; neither holds anything of its own outside 
    refused naming `spec.env`, with the wire's code: `spec.env: invalid-env`); the files are
    checked as a start's files are; the labels as a caller's labels are (`Labels::from_caller`);
    the history key (`historyKey`) is empty or 1 to 512 bytes of printable ASCII, kept as sent,
-   else refused naming `spec.historyKey: bad-length` or `spec.historyKey: not-printable-ascii`. The retry policy
+   else refused naming `spec.historyKey: bad-length` or `spec.historyKey: not-printable-ascii`. The queue lead
+   (`queueLeadSeconds`) is never refused and is cut to 600; the rerun (`rerunOf`) is empty or a job id, else refused naming
+   `spec.rerunOf`, and an id that names no job the farm ended for the same client is not refused: the job is queued at its own
+   submit ([design/queue-place.md](design/queue-place.md)). The retry policy
    (`spec.retry`, `docs/design/job-retry-and-completion-callback.md`, section 3.1) is any `maxAttempts` (0 or 1 is one
    attempt; there is no ceiling); a `maxBackoffSeconds` below the effective initial wait (`initialBackoffSeconds`, 10 when absent,
    cut to 3600) is refused naming `spec.retry.maxBackoffSeconds`. The completion callback (`spec.callback`, section 5.2 of that
@@ -497,7 +500,7 @@ answer from what the commit returned; neither holds anything of its own outside 
    refusal never repeats a value of the request. Every check runs before the id is looked
    up, so a retry of a job the ceiling now refuses is refused, not answered.
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the
-   priority, compared on the job as recorded; the retry policy and the callback are part of the job, the callback's key
+   priority, the queue lead and the rerun, which say where the job waits and keep the place it was recorded with, compared on the job as recorded; the retry policy and the callback are part of the job, the callback's key
    compared by its SHA-256 digest, so a resubmit with another policy, URL or key is `job-id-conflict`), is answered with that job as it is now, in
    whatever state, with its own priority, and the same answer as a new job's (OK, 201): a
    retry cannot tell. A different job is `job-id-conflict`. An id is held for as long as its

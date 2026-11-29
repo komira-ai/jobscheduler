@@ -147,9 +147,7 @@ fn a_lead_is_cut_to_the_cap_and_orders_by_it<B: Backend>(backend: &B) {
 /// A lead shorter than the cap is kept as asked, and a lead that reaches back before the
 /// store's clock began is kept in `queue_lead_secs` but queued from the submit (`queue_from`
 /// unset) rather than refused.
-fn a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit<B: Backend>(
-    backend: &B,
-) {
+fn a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit<B: Backend>(backend: &B) {
     let name = "a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit";
     let young = rig(backend);
     let cut = submit(&young, "young-lead", None, &lead(300));
@@ -170,9 +168,7 @@ fn a_short_lead_is_kept_and_a_lead_past_the_origin_queues_at_the_submit<B: Backe
 
 /// A rerun of a job of its client that ended lost is queued from that job's submit: ahead of
 /// a job submitted between the two, and a rerun of that rerun keeps the first job's place.
-fn a_rerun_of_a_lost_job_takes_its_place_and_a_second_rerun_keeps_it<B: Backend>(
-    backend: &B,
-) {
+fn a_rerun_of_a_lost_job_takes_its_place_and_a_second_rerun_keeps_it<B: Backend>(backend: &B) {
     let name = "a_rerun_of_a_lost_job_takes_its_place_and_a_second_rerun_keeps_it";
     let rig = rig(backend);
     after(&rig, 1000);
@@ -211,9 +207,7 @@ fn a_rerun_of_a_lost_job_takes_its_place_and_a_second_rerun_keeps_it<B: Backend>
 
 /// A rerun of a job that failed to start inherits its place as one of a lost job does, and a
 /// rerun that also asks for a lead takes the earlier of the two times.
-fn a_rerun_of_a_job_that_failed_to_start_takes_its_place_and_the_earlier_time_wins<
-    B: Backend,
->(
+fn a_rerun_of_a_job_that_failed_to_start_takes_its_place_and_the_earlier_time_wins<B: Backend>(
     backend: &B,
 ) {
     let name = "a_rerun_of_a_job_that_failed_to_start_takes_its_place_and_the_earlier_time_wins";
@@ -249,9 +243,7 @@ fn a_rerun_of_a_job_that_failed_to_start_takes_its_place_and_the_earlier_time_wi
 /// refused: the job is recorded and queued at its own submit (`queue_from` unset). That is an
 /// unknown id, another client's lost job, a job still queued, and a job that succeeded,
 /// failed or was cancelled.
-fn a_rerun_of_a_job_that_cannot_hand_over_is_queued_at_its_own_submit<B: Backend>(
-    backend: &B,
-) {
+fn a_rerun_of_a_job_that_cannot_hand_over_is_queued_at_its_own_submit<B: Backend>(backend: &B) {
     let name = "a_rerun_of_a_job_that_cannot_hand_over_is_queued_at_its_own_submit";
     let rig = rig(backend);
     after(&rig, 1000);
@@ -299,9 +291,7 @@ fn a_rerun_of_a_job_that_cannot_hand_over_is_queued_at_its_own_submit<B: Backend
 
 /// A resubmit of a stored id with another hint answers the stored record as it was recorded:
 /// not created, its place unchanged, whether the first submit had a place or not.
-fn a_resubmit_with_another_hint_answers_the_stored_record_unchanged<B: Backend>(
-    backend: &B,
-) {
+fn a_resubmit_with_another_hint_answers_the_stored_record_unchanged<B: Backend>(backend: &B) {
     let name = "a_resubmit_with_another_hint_answers_the_stored_record_unchanged";
     let rig = rig(backend);
     after(&rig, 1000);

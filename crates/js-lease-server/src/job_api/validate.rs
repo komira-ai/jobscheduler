@@ -23,6 +23,8 @@
 //! | `spec.files` | as a start's run files are (`js_agent_wire::validate_files`) | `field: spec.files` |
 //! | `spec.labels` | as a lease's labels are (`Labels::from_caller`) | `field: spec.labels` |
 //! | `spec.historyKey` | empty, or 1 to 512 bytes of printable ASCII (`0x20` to `0x7e`), kept as sent ([`HistoryKey`]) | `field: spec.historyKey: bad-length`, `field: spec.historyKey: not-printable-ascii` |
+//! | `spec.queueLeadSeconds` | any; the store cuts it to [`js_jobs::MAX_QUEUE_LEAD`] | never refused |
+//! | `spec.rerunOf` | empty, or a job id as `spec.jobId` is one | `field: spec.rerunOf` |
 //! | `spec.layers`, `spec.mounts` | the rules of `rootfs` | `field: spec.layers[i].<name>`, `spec.mounts[i].<name>` |
 //! | `spec.retry` | a `maxBackoffSeconds` given below the effective initial wait (`initialBackoffSeconds`, 10 when absent, cut to 3600) is refused, and nothing else is: `maxAttempts` has no ceiling | `field: spec.retry.maxBackoffSeconds` |
 //! | `spec.callback` | the rules of `callback_check` | `field: spec.callback.url: <code>`, `spec.callback.signingKey: bad-length` |
@@ -59,8 +61,7 @@ use js_agent_wire::{Layer, RunFile, check_env, is_xcode_build, validate_files};
 use js_callback::AddressRule;
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, mount_provider_key};
 use js_jobs::{
-    Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy,
-    QueueHint,
+    Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy, QueueHint,
 };
 use js_proto::v1;
 use js_types::{
@@ -129,11 +130,7 @@ pub(crate) fn job(
     callbacks: &AddressRule,
 ) -> Result<Valid, Fault> {
     let spec = spec.ok_or(Fault::Field("spec"))?;
-    let hint = QueueHint {
-        lead: Duration::from_secs(u64::from(spec.queue_lead_seconds)),
-        rerun_of: id(&spec.rerun_of, "spec.rerunOf")?,
-    };
-    let id = id(&spec.job_id, "spec.jobId")?;
+    let job_id = id(&spec.job_id, "spec.jobId")?;
     let image = Some(spec.image.as_str())
         .filter(|image| !image.is_empty())
         .map(ImageDigestRef::parse)
@@ -150,6 +147,10 @@ pub(crate) fn job(
     let files = files(&spec.files)?;
     let labels = labels(&spec.labels)?;
     let history_key = history_key(&spec.history_key)?;
+    let hint = QueueHint {
+        lead: Duration::from_secs(u64::from(spec.queue_lead_seconds)),
+        rerun_of: id(&spec.rerun_of, "spec.rerunOf")?,
+    };
     let layers = rootfs::layers(&spec.layers)?;
     let mounts = rootfs::mounts(&spec.mounts)?;
     let retry = retry(spec.retry.as_ref())?;
@@ -224,7 +225,7 @@ pub(crate) fn job(
         callback,
     };
     Ok(Valid {
-        id,
+        id: job_id,
         spec: job,
         priority: spec.priority,
         hint,

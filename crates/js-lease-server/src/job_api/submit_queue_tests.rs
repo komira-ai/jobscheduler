@@ -79,9 +79,10 @@ fn lose(writes: &Writes, named: &str) {
 
 /// Asserts that a job asking for 900 seconds of lead, over gRPC and over JSON, is recorded with
 /// a lead of 600 (the cap) and queued from 600 seconds before its submit, that a lead of 120 is
-/// kept whole, and that a job asking for none records a lead of 0 and no queue time. Catches a
-/// lead that is not cut to the cap, one that is dropped between the request and the row, one
-/// measured from another time than the job's submit, and a job without a lead given a place.
+/// kept whole, that the answer shows the lead given, and that a job asking for none records a
+/// lead of 0 and no queue time. Catches a lead that is not cut to the cap, one that is dropped
+/// between the request and the row or the answer, one measured from another time than the job's
+/// submit, and a job without a lead given a place.
 #[tokio::test]
 async fn a_queue_lead_is_cut_to_600_seconds_and_recorded_before_the_submit() {
     let (_, writes) = served().await;
@@ -95,6 +96,8 @@ async fn a_queue_lead_is_cut_to_600_seconds_and_recorded_before_the_submit() {
             .await
             .expect("the job is accepted");
         assert_eq!(job.id, named);
+        let shown = job.spec.as_ref().map(|spec| spec.queue_lead_seconds);
+        assert_eq!(shown, Some(kept), "{named}: the answer shows another lead");
         let record = stored(&writes, named);
         assert_eq!(record.queue_lead_secs, kept, "{named}");
         let from = before(record.submitted_at, u64::from(kept));

@@ -41,8 +41,8 @@
 //!    refusal `no-capable-host` (`FAILED_PRECONDITION`, 422) and nothing is recorded: no row,
 //!    no id.
 //! 4. **Commit before the answer.** The job is inserted as queued in one transaction of the
-//!    store ([`js_jobs::JobStore::insert_queued_after_get`], handed what step 2 read, so the
-//!    id is read once), with the name of the client the bearer layer named (never a value of
+//!    store ([`js_jobs::JobStore::insert_queued_hinted`], handed what step 2 read, so the id
+//!    is read once, and the place in the queue the job asks for), with the name of the client the bearer layer named (never a value of
 //!    the request) and the store's clock as that transaction reads it as its submit time;
 //!    only after it returns is the answer built, from the record it returns, with its
 //!    callback's status when it has one (read in the same call of the tables; a status that

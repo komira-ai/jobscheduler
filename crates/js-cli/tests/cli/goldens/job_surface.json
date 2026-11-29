@@ -412,7 +412,7 @@
         "required": false
       },
       {
-        "doc": "How many seconds earlier than its submit the job is queued: it goes ahead of the jobs of its priority submitted up to that long before it. The service gives at most 600 seconds and cuts a larger value to 600, so a job never goes ahead of one of its priority submitted more than ten minutes before it, and a stream of such jobs cannot keep the others waiting for ever. 0 when not given: queued at its submit. A release build asks for it so that its jobs go ahead of pull-request checks. Like the priority, it is not part of the job a same-id resubmit is compared on, and such a resubmit does not change it. A server released before this field skips it and queues the job at its submit.",
+        "doc": "How many seconds earlier than its submit the job is queued: it goes ahead of the jobs of its priority submitted up to that long before it. The service gives at most 600 seconds and cuts a larger value to 600, so a job never goes ahead of one of its priority submitted more than ten minutes before it, and a stream of such jobs cannot keep the others waiting for ever. 0 when not given: queued at its submit. A release build asks for it so that its jobs go ahead of pull-request checks. A read of the job shows the lead given, cut. Like the priority, it is not part of the job a same-id resubmit is compared on, and such a resubmit does not change it. A server released before this field skips it and queues the job at its submit.",
         "field": [
           "spec",
           "queue_lead_seconds"

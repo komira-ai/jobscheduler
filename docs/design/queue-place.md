@@ -1,8 +1,8 @@
 # Where a job enters the queue: reruns keep their place, release work goes first
 
 Companion to [jobscheduler-design.md](jobscheduler-design.md), section 5.3 (submit, place, cancel), and to
-[placement-profiles-live.md](placement-profiles-live.md), section 4 (the walk in queue order). Status: the job service's part
-(sections 2 to 5) is built in the pull request that adds this page. The clients' part (section 6) is designed, not built.
+[placement-profiles-live.md](placement-profiles-live.md), section 4 (the walk in queue order). Status: sections 2 to 5 and 7 (the
+job service) are Built; section 6 (the clients) is Designed.
 
 ## 1. What was wrong
 
@@ -55,11 +55,14 @@ day, and costs a check at most ten minutes on top of its own wait.
 A job that names `rerun_of` takes the earlier job's queue time only when all of these hold:
 
 - the earlier job's row is in the store (it has not been deleted after its retention);
-- it was submitted by the same client (`JobRecord::client`), so a client cannot jump the queue with another client's job;
+- it was submitted by the same client (`JobRecord::client`), so a client cannot jump the queue with another client's job.
+  Every job the server records through `SubmitJob` names its client (the bearer token's); a job recorded with no client
+  (a store's own tests, rows written before clients were named) hands its place only to another job with no client;
 - it ended `LOST` or `FAILED_TO_START`: the farm ended it, not its own run (`SUCCEEDED`, `FAILED`) or a cancel. A job that
   has not ended does not hand over its place either.
 
-Anything else is not refused. The job is queued as though it named no earlier job (with its own lead, if it asked for one).
+Anything else is not refused, and neither is an earlier row the store cannot read (one a later build wrote, or a failed
+read): it hands over nothing. The job is queued as though it named no earlier job (with its own lead, if it asked for one).
 The hint only moves a job forward. A rerun that also asks for a lead gets the earlier of the two times. The earlier job's queue
 time is its own `queue_from` when it has one, so a second rerun keeps the place of the first submit.
 
