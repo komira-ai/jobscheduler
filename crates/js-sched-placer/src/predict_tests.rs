@@ -405,21 +405,22 @@ fn the_placements_of_a_walk_take_their_predictions() {
 /// basis is the kind's curve slot by slot, it is booked by curve and its kind curve is that
 /// curve; with `shadow` its basis says its class has no profile, it is booked flat, and its kind
 /// curve is still recorded; with `off` nothing of the kind is recorded. Each placement with a
-/// kind curve logs one line naming its class and kind and whether the kind booked it. Catches a
+/// kind curve logs one line naming its class, its kind, the kind mode and whether its host
+/// booked it by curve. Catches a
 /// thin class that books flat though its kind passes, a shadow that books the kind's curve, and
 /// a placement that records nothing of the curve its kind would book.
 #[test]
 fn a_thin_class_with_a_passing_kind_is_booked_or_recorded_by_the_kind_mode() {
-    let tables = Tables::new();
-    let cold = queued_falling_back(&tables, "next", ("cold", "steady"));
     for (kinds, booked, recorded) in [
         (KindCurves::On, true, true),
         (KindCurves::Shadow, false, true),
         (KindCurves::Off, false, false),
     ] {
+        let tables = Tables::new();
+        let cold = queued_falling_back(&tables, "next", ("cold", "steady"));
         let mut engine = engine_with_kinds(Curves::On, &["a"], kinds);
         teach_steady(&mut engine, &tables);
-        let model = queued_of(&tables, &format!("model-{}", kinds.as_str()), "steady");
+        let model = queued_of(&tables, "model", "steady");
         let (lines, guard) = capture_targets();
         let decided = walk(&mut engine, std::slice::from_ref(&cold), true);
         drop(guard);
@@ -445,8 +446,7 @@ fn a_thin_class_with_a_passing_kind_is_booked_or_recorded_by_the_kind_mode() {
         assert_eq!(logged.len(), usize::from(recorded), "{kinds:?}: {logged:?}");
         for line in logged {
             let fields = format!(
-                "job=next class=cold kind=steady host=a kind_mode={} booked_by_kind={booked} \
-                 booked_by_curve={booked}",
+                "job=next class=cold kind=steady host=a kind_mode={} booked_by_curve={booked}",
                 kinds.as_str()
             );
             assert!(line.contains(&fields), "{line}");
@@ -461,24 +461,19 @@ fn a_thin_class_with_a_passing_kind_is_booked_or_recorded_by_the_kind_mode() {
 /// kind's curve its flat number, and a shadow that charges by the kind's curve.
 #[test]
 fn a_live_job_of_a_thin_class_is_charged_its_kinds_curve_only_under_on() {
-    let tables = Tables::new();
-    let cold = queued_falling_back(&tables, "old", ("cold", "steady"));
-    let model = queued_of(&tables, "model", "steady");
     for (kinds, by_kind) in [(KindCurves::On, true), (KindCurves::Shadow, false)] {
+        let tables = Tables::new();
+        let cold = queued_falling_back(&tables, "old", ("cold", "steady"));
+        let model = queued_of(&tables, "model", "steady");
         let mut engine = engine_with_kinds(Curves::On, &["a"], kinds);
         teach_steady(&mut engine, &tables);
         live(&mut engine, "old", (3_000, GIB));
         let held = engine.book.live.get_mut(&cold.id).unwrap();
         held.key = Some(JobSizes::key_of(&cold));
         held.kind = JobSizes::fallback_key_of(&cold);
-        let next = named_of(
-            &tables,
-            &format!("next-{}", kinds.as_str()),
-            "x",
-            (1_000, MIB),
-        );
-        let decided = walk(&mut engine, &[next.clone()], false);
-        let got = predicted(&decided, next.id.as_str());
+        let next = named_of(&tables, "next", "x", (1_000, MIB));
+        let decided = walk(&mut engine, std::slice::from_ref(&next), false);
+        let got = predicted(&decided, "next");
         let charged = got.host_cpu.unwrap().charged;
         let key = JobSizes::key_of(&model);
         let curve = engine.sizes().curve_of(&key, 3_000, at(NOW_MS)).unwrap();

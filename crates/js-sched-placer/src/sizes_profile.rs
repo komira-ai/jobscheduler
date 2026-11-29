@@ -5,12 +5,14 @@
 //! Each run the history observes is checked against its class's profiles as they stand, then
 //! learned; while the kind mode is not off (`super::kind`) it is checked and learned by its
 //! kind's profiles too (the class its `size-fallback` label names, when that is not its own),
-//! whose checks are counted and logged nowhere. A run freed while serving (not one read from the history at the start) logs one
-//! line with what the profiles predicted and what the run did. The sizes a job books
+//! whose checks are counted and logged nowhere. A run freed while serving (not one read from
+//! the history at the start) logs one line with what the profiles predicted and what the run
+//! did. The sizes a job books
 //! ([`JobSizes::sized`]) are the same in every mode, and no profile is read by anything that
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
 //! reads a class's CPU profile when the class passes its four checks ([`JobSizes::curve_of`]), to
-//! book the job's CPU by curve on the curve hosts (`docs/design/placement-profiles-live.md`);
+//! book the job's CPU by curve on the curve hosts (`docs/design/placement-profiles-live.md`), and
+//! its kind's when the class has none that passes and the kind mode says so (`super::kind`);
 //! under [`Curves::Shadow`] it reads the same curve only to log each job the curve would place
 //! differently from the flat placement it makes; the checks' state,
 //! the window of whether each run carried a usable CPU series (check 4), is kept here beside

@@ -158,7 +158,10 @@
 //! hosts by the class's CPU over the job's age, not by its sized number alone
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
-//! the job (`Engine::judge_in_shadow`), and places by the sized number.
+//! the job (`Engine::judge_in_shadow`), and places by the sized number. A job whose class has
+//! no passing curve has its kind's curve when that passes (`sizes_kind.rs`, under
+//! `--placement-kind-curves`): recorded with its placement under `shadow`, read as its class's
+//! would be under `on`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;

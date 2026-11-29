@@ -33,6 +33,9 @@ mod tag {
     pub(super) const CPU_KIND_CURVE: u8 = 12;
 }
 
+/// One more than the last tag this release reads: the size of the table decoding fills.
+const FIELDS: usize = tag::CPU_KIND_CURVE as usize + 1;
+
 /// One value per slot, exactly [`PREDICTION_SLOTS`] of them: slot `k < 64` covers the two
 /// seconds from `2k` s on, and slot 64 everything from 128 s on. A job's slots count from its
 /// start; a host's from the moment of the prediction.
@@ -323,7 +326,7 @@ impl Prediction {
         if format != FORMAT {
             return None;
         }
-        let mut fields: [Option<&[u8]>; 13] = [None; 13];
+        let mut fields: [Option<&[u8]>; FIELDS] = [None; FIELDS];
         while !rest.is_empty() {
             let (&tag, after) = rest.split_first()?;
             let (len, after) = read_varint(after)?;

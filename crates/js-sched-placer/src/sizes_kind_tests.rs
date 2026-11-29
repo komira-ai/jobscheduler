@@ -38,18 +38,18 @@ fn bursting(start: usize) -> Vec<u16> {
 /// No target has more than one run, so none passes its checks.
 fn teach_kind(sizes: &mut JobSizes, tables: &Tables, (kind, runs): (&str, usize), points: &[u16]) {
     let series = [(points.to_vec(), 2)];
-    teach_kind_by(sizes, tables, (kind, runs), &series);
+    teach_kind_by(sizes, tables, (kind, 0..runs), &series);
 }
 
-/// [`teach_kind`] with run `n` recording the `n`-th of `series` in turn, each a series and the
-/// seconds of each of its points.
+/// [`teach_kind`] of the runs numbered `runs`, run `n` recording the `n`-th of `series` in turn,
+/// each a series and the seconds of each of its points.
 fn teach_kind_by(
     sizes: &mut JobSizes,
     tables: &Tables,
-    (kind, runs): (&str, usize),
+    (kind, runs): (&str, std::ops::Range<usize>),
     series: &[(Vec<u16>, u32)],
 ) {
-    for n in 0..runs {
+    for n in runs {
         let (id, class) = (format!("{kind}-run-{n:02}"), format!("thin-{n:02}"));
         let spec = spec_falling_back(&class, kind);
         let (points, granularity) = &series[n % series.len()];
@@ -60,7 +60,7 @@ fn teach_kind_by(
 
 /// The curves of the queued job of `class` that falls back to `kind`, booking 750 m flat.
 fn curves_of(sizes: &JobSizes, tables: &Tables, (class, kind): (&str, &str)) -> JobCurve {
-    let job = queued_falling_back(tables, &format!("next-{class}"), (class, kind));
+    let job = queued_falling_back(tables, &format!("next-{class}-{kind}"), (class, kind));
     let key = JobSizes::key_of(&job);
     let fallback = JobSizes::fallback_key_of(&job);
     sizes.job_curve(&key, fallback.as_ref(), 750, now())
@@ -107,7 +107,7 @@ fn a_thin_class_whose_kind_fails_its_checks_books_flat() {
     let mut sizes = sizes_in(KindCurves::On);
     teach_kind(&mut sizes, &tables, ("short", 23), &bursting(20));
     let level = [16_u16, 32].map(|level| (vec![level; 10], 1));
-    teach_kind_by(&mut sizes, &tables, ("level", 24), &level);
+    teach_kind_by(&mut sizes, &tables, ("level", 0..24), &level);
     let flat = JobCurve {
         booked: None,
         kind: None,
@@ -115,7 +115,8 @@ fn a_thin_class_whose_kind_fails_its_checks_books_flat() {
     for kind in ["short", "level", "unknown"] {
         assert_eq!(curves_of(&sizes, &tables, ("cold", kind)), flat, "{kind}");
     }
-    teach_kind(&mut sizes, &tables, ("short", 1), &bursting(20));
+    let series = [(bursting(20), 2)];
+    teach_kind_by(&mut sizes, &tables, ("short", 23..24), &series);
     let passes = curves_of(&sizes, &tables, ("cold", "short"));
     assert!(passes.booked.is_some(), "the 24th run of the kind");
 }

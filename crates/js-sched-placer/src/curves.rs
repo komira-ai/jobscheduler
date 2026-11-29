@@ -48,7 +48,7 @@ pub struct CurveSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveView {
     /// Classes passing all four checks, which book their curve under
-    /// [`crate::sizes::Curves::On`].
+    /// [`crate::sizes::Curves::On`]; a kind's profile counts as the class it is keyed as.
     pub curve_classes: u64,
     /// Classes with a profile that fail a check, which book their flat number under
     /// [`crate::sizes::Curves::On`].

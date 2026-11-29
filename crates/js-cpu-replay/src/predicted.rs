@@ -30,10 +30,11 @@
 //!
 //! A class-curve placement has the basis curve and no kind curve. A kind-curve placement has a
 //! kind curve (`kindCurveMillis`): the kind's passing curve, present when the job's class has
-//! none, which booked the job when the basis is the curve and booked nothing otherwise. A run
-//! overran a curve when its peak CPU over its seconds is more than 25% above the curve's peak
-//! over the slots those seconds reach, the 25% of the profiles' calibrated check. A kind curve
-//! of a wrong length is left off its prediction, which stays readable.
+//! none, which booked the job when its host booked it by curve (`judgedByCurve`) and booked
+//! nothing otherwise. A run overran a curve when its peak CPU over its seconds is more than 25%
+//! above the curve's peak over the slots those seconds reach, the 25% of the profiles'
+//! calibrated check. A kind curve of a wrong length is left off its prediction, which stays
+//! readable.
 //!
 //! A job's CPU is short by the sum over its seconds of what it used above its prediction at the
 //! second's slot, and spare by the sum of what the prediction held above its use. Its worst

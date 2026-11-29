@@ -4,8 +4,9 @@
 //!
 //! A host the settings book by curve ([`crate::curves::CurveHosts::books`]) has, for each walk,
 //! a table of 65 slots: `L(k) = sum_j C_j(k) + R`, where `C_j(k)` is what its live job `j`
-//! is charged `k` slots ahead at its age ([`js_sizing::Curve::charge`], its flat number when
-//! its class books flat), and `R` is the residual, what the host's readings and the
+//! is charged `k` slots ahead at its age ([`js_sizing::Curve::charge`] of the curve it books,
+//! its class's or under `--placement-kind-curves on` its kind's; its flat number when it books
+//! flat), and `R` is the residual, what the host's readings and the
 //! scheduler's charge show beyond those charges ([`residual`]), carried to every slot. A job
 //! fits the host when, at every slot, `L(k) + B(k)` is within the host's cores times the CPU
 //! slack, `B` being the job's own booking per slot ([`booking_of`]): its curve, or its flat
@@ -26,8 +27,8 @@
 //! A job allocated and not yet started is age 0, and no reading can hold its use yet, so the
 //! residual nets only the started jobs' charges from the readings ([`residual`]): a job placed
 //! and not started stays booked at its whole charge however far the running jobs are above
-//! their curves. The engine learns each live job's class and start from the job table once a
-//! pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
+//! their curves. The engine learns each live job's class, kind and start from the job table once
+//! a pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
 //! flat number and, its start unknown, is netted from no reading.
 //!
 //! The store holds a placement on a curve host to every axis but its CPU
@@ -100,7 +101,7 @@ pub(super) struct Shaped {
 }
 
 /// The curve of a queued job's kind, when its class has no passing curve and its kind's passes
-/// ([`crate::sizes::JobCurve::kind`]), for the prediction its placement keeps.
+/// (`JobCurve::kind` of `crate::sizes`), for the prediction its placement keeps.
 pub(super) struct KindCurve {
     /// The kind's name, its `size-fallback` label.
     pub(super) name: String,
@@ -483,11 +484,11 @@ impl Engine {
             (_, false) => CpuBasis::Named,
             (_, true) => self.sizes.cpu_basis(&key, booked.as_ref()),
         };
-        let kind_curve = kind.and_then(|curve| {
-            let name = job.spec.labels.get(SIZE_FALLBACK_LABEL)?.to_owned();
-            let slots = Slots::new((0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect())?;
-            Some(KindCurve { name, slots })
-        });
+        let name = job.spec.labels.get(SIZE_FALLBACK_LABEL).map(str::to_owned);
+        let slots = kind.and_then(|c| Slots::new((0..CURVE_SLOTS).map(|s| c.booking(s)).collect()));
+        let kind_curve = name
+            .zip(slots)
+            .map(|(name, slots)| KindCurve { name, slots });
         let curve = booked.map(|curve| Shaped { curve });
         let class = (self.curves != Curves::Off).then(|| class_name(job));
         Walker {
