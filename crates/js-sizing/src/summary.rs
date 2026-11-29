@@ -235,7 +235,7 @@ impl Summary {
     }
 
     /// Whether this summary holds safety state (a floor or a raise-only window) that
-    /// must outlive the least-recently-seen eviction.
+    /// must outlive the main table's eviction by last run.
     pub fn holds_safety_state(&self) -> bool {
         self.oom_floor > 0 || self.raise_only(self.last_seen)
     }

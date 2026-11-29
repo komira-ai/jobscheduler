@@ -120,7 +120,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
    owner (question 7).
 8. The pack limit reads the largest booked slot: yes.
 9. Gate `on` on a replay that shows no loss against the flat step: yes.
-10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour (question 10).
+10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour, and since bounded by bytes, not by a count: 256 MiB (`PROFILE_BYTES`) (question 10).
 
 ## 2. What the live mode books
 
@@ -182,7 +182,8 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   - a class that fails any of the four checks, including one with fewer than 16 scored runs, so while a class is
     gated it books flat;
   - a class with fewer than 8 kept profile runs;
-  - a class evicted past `MAX_PROFILES` (2048 at that commit, 16,384 since);
+  - a class evicted past `MAX_PROFILES` (2048 at that commit, 16,384 later; the profiles are now bounded by 256 MiB of
+    bytes, `PROFILE_BYTES`, and the classes whose last run ended earliest go first);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
   - every class while the mode is `off` or `shadow`.
@@ -654,7 +655,7 @@ against them, not built in this one.
   replaces the flat CPU checks.
 - **`MAX_PROFILES`.** It is 2048, against 5,335 classes seen in 4 h. Only 330 of them had 16 lines, and eviction
   takes the earliest last run, so the classes that can pass check 1 are the ones kept (INFERRED). Question 10.
-  The canary measured otherwise, and the cap is now 16,384 (question 10).
+  The canary measured otherwise, and the cap became 16,384, then a bound of 256 MiB of bytes (question 10).
 
 ## 8. Open questions for the owner
 1. **A margin per job on the flat number?**
@@ -706,6 +707,17 @@ against them, not built in this one.
     run, and compile classes of 64 runs were evicted while serving. The server
     held 110 MiB in all with 2048 classes. A class's two profiles hold at most 64 kept runs each, about 330 bytes
     a run, so 16,384 classes are 690 MB at the most (INFERRED; most classes keep one to three runs).
+    **Since bounded by bytes, not by a count.** A count bounds no memory: a class holds about 1 KB with one run and
+    about 42 KB with 64 runs of 128 s or more (COMPUTED from the structs, `class_bytes` in
+    `crates/js-sched-placer/src/sizes_profile_bound.rs`; before the windows stopped doubling their buffer on the run past
+    their size, about 53 KB), so 16,384 classes were anything from about 20 MiB to about 830 MiB. The profiles now hold
+    at most `PROFILE_BYTES`, 256 MiB, each class's bytes counted as it learns; past it the classes whose last run ended
+    earliest go, found through an index by last run (`O(log n)`, not a scan of every class). The 27,579 classes of the
+    farm's last three days need about 140 MiB, and all 70,219 of its seven-day job store about 273 MiB, a third of them
+    classes no job names any more (COMPUTED, with the allocator's rounding); 256 MiB still holds about 6,000 classes at
+    the most a class holds, four times the 1,467 classes that ran 24 times or more in a day (MEASURED from the job
+    store). The flat summaries are bounded the same way (`js_sizing::MAX_BYTES`, a quarter of it per client, about
+    60,000 keys), trimmed by last run rather than by the day last seen and the key's order.
 
 ## 9. Considered and not chosen
 - **Keep today's peak booking and use the curve only to hold jobs back** (this document's first version, and
