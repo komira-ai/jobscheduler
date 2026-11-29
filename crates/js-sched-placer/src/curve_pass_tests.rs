@@ -303,10 +303,11 @@ fn a_job_whose_curve_does_not_fit_is_never_placed_by_its_flat_number_and_is_plac
 /// after it: on the crowded host, `next` (of `early`, submitted first) waits, and the jobs
 /// `small-1` to `small-3`, each naming 1000 m (which fits the host's 6800 m left by its flat
 /// number), submitted after it, one before each pass, wait behind it at every pass,
-/// since a job that waits closes to the jobs behind it the hosts it could run on; once two of the
-/// running jobs are freed, one pass places `next` first and the small jobs after it, in their
-/// submit order. Catches a walk that lets later small jobs take the room a waiting curve job
-/// needs, which would keep the host from ever having room for its burst.
+/// since a job that waits holds a host it could run on (here the one host), closed to the jobs
+/// behind it; once two of the running jobs are freed, one pass places `next` first and the
+/// small jobs after it, in their submit order. Catches a walk that lets later small jobs take
+/// the room a waiting curve job needs, which would keep the host from ever having room for its
+/// burst.
 #[test]
 fn a_waiting_curve_job_is_placed_before_the_smaller_jobs_submitted_after_it() {
     let (placer, tables, clock) = crowded();
