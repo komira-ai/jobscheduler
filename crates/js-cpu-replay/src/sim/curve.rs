@@ -2,6 +2,11 @@
 //! a class that passes the four checks book it (`docs/design/placement-profiles-live.md`
 //! sections 2 to 4).
 //!
+//! This models the placer's earlier rule, not its present one: a residual carried to every slot,
+//! and a job that books flat charged its flat number at every slot. `js-sched-placer` now charges
+//! such a job by the survival of its class's runs and fades the host's reading into the slots
+//! ahead; the replay does neither.
+//!
 //! Each class learns as the job service's history does (`sizes_profile.rs` in
 //! `js-sched-placer`): at each successful run's end, the series its host recorded
 //! ([`crate::trace::Job::cpu_series`]) teaches the class's `js_sizing::Profile` when it is

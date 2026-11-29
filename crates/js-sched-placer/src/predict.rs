@@ -72,7 +72,7 @@ impl Engine {
             basis,
         };
         let host_cpu = self.book.tables.get(host);
-        let host_cpu = host_cpu.and_then(|t| projection(&t.charges, t.residual, t.limit));
+        let host_cpu = host_cpu.and_then(|t| projection(&t.projected(), t.booked, t.limit));
         let host_memory = self.memory.tables.get(host).and_then(|table| {
             let held: Vec<u64> = table.held.iter().map(|bytes| bytes.div_ceil(MIB)).collect();
             projection(

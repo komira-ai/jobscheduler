@@ -12,7 +12,7 @@ use js_sizing::{CURVE_SLOTS, TAIL_SLOT};
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
-use super::{LiveJob, leaves_cpu, residual};
+use super::{LiveJob, leaves_cpu, reading as folded};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host};
@@ -22,6 +22,9 @@ use crate::sizes::curve_rig::{
     burst_at, busy_until, queued_falling_back, queued_of, run_booking, spec_of_class, teach,
     without_series,
 };
+
+#[path = "curve_room_fade_tests.rs"]
+mod fade;
 
 /// The farm time of the walks, in milliseconds.
 pub(super) const NOW_MS: u64 = 5_000_000;
@@ -378,9 +381,10 @@ fn a_job_whose_curve_fits_every_slot_is_placed_past_the_flat_sum_on_a_curve_host
 /// 0 from the 16th slot on and in the slot from 128 s on, which none reached; a job
 /// allocated and not yet started is charged as one at age 0 (its burst at the 10th slot); one 30
 /// s old, past its class's burst, a quarter core at every slot; a job whose record is not read
-/// (no class) and one whose class fails a check (11 usable series of 16) its flat number at
-/// every slot. Catches the survival weight lost (a job charged past the end of its runs), an
-/// unstarted job aged, and a flat class charged a curve.
+/// (no class) its flat number at every slot, and one whose class fails a check (11 usable series
+/// of 16) its flat number weighted by its class's survival, which is the flat number at every slot
+/// as all 24 runs of the class last past 128 s. Catches the survival weight lost (a job charged
+/// past the end of its runs), an unstarted job aged, and a flat class charged a curve.
 #[test]
 fn a_running_job_is_charged_at_its_age_by_how_many_of_its_class_ran_on() {
     let tables = Tables::new();
@@ -482,25 +486,42 @@ fn a_class_with_11_usable_series_books_flat_and_with_12_its_curve() {
     }
 }
 
-/// Asserts the pure parts of the residual, each term on its own: the scheduler's slot-0 charge
-/// beyond the jobs' flat numbers, the reading and the VMs beyond the jobs' charges, and the
-/// larger of the two, with no term below 0. Catches a term dropped, two summed, and a
+/// Asserts the pure parts of the reading as `(booked, above, below)`, each term on its own: what
+/// the scheduler books (every lease and the VMs, with no reading in it) beyond the jobs' flat
+/// numbers (`bookings - flat_sum`); the reading and the VMs beyond the started jobs' charges, and
+/// below them (one of the two is 0); with no usable
+/// reading nothing is below and only the VMs can be above; and each term saturates at 0 and at the
+/// top. Catches a term dropped, two merged, a reading that lowers nothing, a missing reading read
+/// as 0 cores busy (which would show every started job as far below its charge), and a
 /// subtraction that wraps.
 #[test]
-fn the_residual_is_the_larger_of_what_the_scheduler_and_the_reading_show_beyond_the_jobs() {
-    assert_eq!(residual(100, 40, (30, 5), 20), 60, "the scheduler's charge");
+fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_jobs() {
+    assert_eq!(folded(100, 40, (Some(30), 5), 20), (60, 15, 0), "above");
+    assert_eq!(folded(100, 90, (Some(80), 10), 20), (10, 70, 0), "above");
+    assert_eq!(folded(45, 40, (Some(30), 15), 40), (5, 5, 0), "both 5");
     assert_eq!(
-        residual(100, 90, (80, 10), 20),
-        70,
-        "the reading and the VMs"
+        folded(10, 40, (Some(3), 3), 20),
+        (0, 0, 14),
+        "20 started, 6 read"
     );
-    assert_eq!(residual(45, 40, (30, 15), 40), 5, "both 5");
-    assert_eq!(residual(10, 40, (3, 3), 20), 0, "both below");
     assert_eq!(
-        residual(0, 0, (u64::MAX, u64::MAX), 0),
-        u64::MAX,
-        "saturating"
+        folded(50, 50, (Some(20), 0), 20),
+        (0, 0, 0),
+        "read = started"
     );
+    assert_eq!(
+        folded(100, 40, (None, 5), 20),
+        (60, 0, 0),
+        "no reading, VMs 5 of 20"
+    );
+    assert_eq!(
+        folded(100, 40, (None, 25), 20),
+        (60, 5, 0),
+        "no reading, VMs 25 of 20"
+    );
+    let top = u64::MAX;
+    assert_eq!(folded(0, 0, (Some(top), top), 0), (0, top, 0), "saturating");
+    assert_eq!(folded(0, top, (Some(0), 0), 5), (0, 0, 5), "booked below 0");
 }
 
 /// A host `a` holding 1000 m of one running job, a reading of `used` busy cores (millicores) over its
@@ -514,55 +535,65 @@ fn read_at(used: u64, tables: &Tables) -> Engine {
     engine
 }
 
-/// Asserts that a reading above the jobs' charges is carried at every slot: a host holding a
-/// job of 1000 m under a reading of 80 000 m has a residual of 79 000 m, so a job of `early`,
-/// whose curve fits the 1000 m (a burst of 22 000 m) with 80 000 m over every slot, is refused
-/// as `cpu-curve` at the 10th slot with 80 000 m counted; the same host with a reading of
-/// 60 000 m places it (82 000 m at the burst). Catches a residual that fades, one dropped, and
-/// one added to the jobs' charges twice.
+/// The lease `name` of `flat` millicores on `on` that no live job accounts for: what the
+/// scheduler books beyond the jobs.
+pub(super) fn leased(engine: &mut Engine, on: &str, (name, flat): (&str, u64)) {
+    live(engine, on, (name, flat), (None, Some(60_000)));
+    engine.book.live.remove(&JobId::parse(name).unwrap());
+}
+
+/// A host `a` with `beyond` millicores leased beyond its live jobs, `early` taught.
+fn leased_beyond(beyond: u64, tables: &Tables) -> Engine {
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    teach_bursts(&mut engine, tables);
+    leased(&mut engine, "a", ("lease", beyond));
+    engine
+}
+
+/// Asserts that what the scheduler books beyond the jobs is carried at every slot, and a reading
+/// is not. A host with 80 000 m leased beyond its live jobs (and no reading) has 80 000 m booked
+/// at every slot, so a job of `early` (a burst of 22 000 m at the 10th slot) is refused as
+/// `cpu-curve` at the 10th slot with 80 000 m counted (102 000 m of 96 800), and with 60 000 m
+/// leased it is placed (82 000 m at the burst). A host holding one job of 1000 m under a reading
+/// of 80 000 m has nothing booked beyond its job and 79 000 m above its charge: its load is
+/// 80 000 m at slot 0, 61 040 m at slot 1 (1000 m and 79 000 x 760 / 1000), 16 800 m at slot 10,
+/// 2580 m at slot 30 and its 1000 m from slot 31 on, so the same job of `early` is placed (38 800
+/// m at the burst), where a reading carried to every slot, as the code before did, refused it at
+/// the 10th slot with 80 000 m counted. Catches a fade applied to what the scheduler books, a
+/// reading carried to every slot, one dropped, and one added to the jobs' charges twice.
 #[test]
-fn what_a_reading_shows_beyond_the_jobs_is_carried_at_every_slot() {
+fn what_the_scheduler_books_beyond_the_jobs_is_carried_and_a_reading_fades() {
+    for (beyond, placed) in [(80_000, false), (60_000, true)] {
+        let tables = Tables::new();
+        let mut engine = leased_beyond(beyond, &tables);
+        let table = engine.table_of(&host("a"), at(NOW_MS));
+        assert_eq!((table.booked, table.above, table.below), (beyond, 0, 0));
+        assert_eq!(
+            (table.load(0), table.load(40)),
+            (beyond, beyond),
+            "{beyond} m"
+        );
+        let early = queued_of(&tables, "new-early", "early");
+        let (done, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
+        let expected = placed.then(|| (early.id.clone(), host("a")));
+        assert_eq!(done, expected.into_iter().collect(), "{beyond} m");
+        let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
+        let counted = (!placed).then(|| ("new-early".to_owned(), 80_000, 22_000, LIMIT));
+        assert_eq!(refused, counted, "{beyond} m");
+    }
+
     let tables = Tables::new();
     let mut engine = read_at(80_000, &tables);
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!(
-        (table.residual, table.charges[0], table.limit),
-        (79_000, 1_000, LIMIT)
-    );
+    assert_eq!((table.booked, table.above, table.below), (0, 79_000, 0));
+    assert_eq!((table.charges[0], table.limit), (1_000, LIMIT));
+    let slots = [0usize, 1, 10, 30, 31, 40];
+    let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
+    assert_eq!(loads, [80_000, 61_040, 16_800, 2_580, 1_000, 1_000]);
     let early = queued_of(&tables, "new-early", "early");
-    let (placed, _) = walk(&mut engine, &[early], (&["a"], NOW_MS));
-    assert_eq!(placed, BTreeMap::new());
-    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-    assert_eq!(
-        figures,
-        Some(("new-early".to_owned(), 80_000, 22_000, LIMIT))
-    );
-
-    let tables = Tables::new();
-    let mut engine = read_at(60_000, &tables);
-    let early = queued_of(&tables, "new-early", "early");
-    let (placed, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
-    assert_eq!(placed, BTreeMap::from([(early.id, host("a"))]));
-}
-
-/// Asserts that a reading below the jobs' charges leaves no residual: a host holding 60 000 m of
-/// jobs and a job of `early` a second old (82 000 m at the burst), under a reading of 2000 m, is
-/// charged only its jobs: the refusal of a second job of `early` counts 82 000 m, as it does with
-/// no reading. Catches a residual that goes negative or that adds the reading to the charges.
-#[test]
-fn a_reading_below_the_charges_adds_nothing() {
-    let tables = Tables::new();
-    let mut engine = bursts(mode(Curves::On), CurveSettings::default(), &["a"], &tables);
-    engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
-    engine.heard(&host("a"), Some(&reading(2, 2_000)), at(NOW_MS));
-    assert_eq!(engine.table_of(&host("a"), at(NOW_MS)).residual, 0);
-    let early = queued_of(&tables, "new-early", "early");
-    walk(&mut engine, &[early], (&["a"], NOW_MS));
-    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-    assert_eq!(
-        figures,
-        Some(("new-early".to_owned(), 82_000, 22_000, LIMIT))
-    );
+    let (done, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
+    assert_eq!(done, BTreeMap::from([(early.id, host("a"))]));
+    assert_eq!(refusal(&mut engine, "a", RefusalKind::CpuCurve), None);
 }
 
 /// A host `a` holding 1000 m of one running job, a window of 87 000 m busy (87 of its 88 cores) in which
@@ -590,17 +621,20 @@ fn saturated(waited: u64, tables: &Tables) -> (Engine, JobRecord) {
 }
 
 /// Asserts that a curve host at 87 of 88 cores busy with a long run queue (some task waiting
-/// 950 thousandths of the window) is full: it demanded 87 000 m busy and 82 650 m waiting, its
-/// residual is the 168 650 m of that beyond its 1000 m of jobs, and a job of 2000 m is refused as
-/// `cpu-curve` with 169 650 m counted; the same host where nothing waited counts 87 000 m and
-/// places it (89 000 m of 96 800). Catches a residual read from busy cores, which cannot exceed
-/// the host's cores, so that only the flat sum could fill a saturated host.
+/// 950 thousandths of the window) is full: it demanded 87 000 m busy and 82 650 m waiting, 169 650
+/// m, so 168 650 m above its 1000 m of jobs and nothing booked beyond them; its load is 169 650 m
+/// at slot 0 and 129 174 m at slot 1, and a job of 2000 m is refused as `cpu-curve` at slot 0 with
+/// 169 650 m counted; the same host where nothing waited has 86 000 m above its job, counts 87 000
+/// m and places it (89 000 m of 96 800). Catches a reading taken from busy cores, which cannot
+/// exceed the host's cores, so that only the flat sum could fill a saturated host.
 #[test]
 fn a_curve_host_at_87_of_88_busy_with_a_long_run_queue_is_full() {
     let tables = Tables::new();
     let (mut engine, job) = saturated(4_750_000, &tables);
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.residual, table.charges[0]), (168_650, 1_000));
+    assert_eq!((table.booked, table.above, table.below), (0, 168_650, 0));
+    assert_eq!(table.charges[0], 1_000);
+    assert_eq!((table.load(0), table.load(1)), (169_650, 129_174));
     let (placed, _) = walk(&mut engine, &[job], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
     let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
@@ -608,7 +642,11 @@ fn a_curve_host_at_87_of_88_busy_with_a_long_run_queue_is_full() {
 
     let tables = Tables::new();
     let (mut engine, job) = saturated(0, &tables);
-    assert_eq!(engine.table_of(&host("a"), at(NOW_MS)).residual, 86_000);
+    let table = engine.table_of(&host("a"), at(NOW_MS));
+    assert_eq!(
+        (table.booked, table.above, table.load(0)),
+        (0, 86_000, 87_000)
+    );
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&job), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(job.id, host("a"))]));
 }
@@ -793,7 +831,7 @@ fn a_job_leaves_its_cpu_at_0_unless_it_names_it_or_books_the_whole_host() {
 /// Asserts the view: the classes that pass their four checks and those that book flat (`early`,
 /// `late` and a class of 3 runs), and the fullest booked slot of each curve host as the last walk
 /// ended; and that it is `None` under `off`. Catches a count that reads the wrong
-/// side of the checks and a peak that includes the residual.
+/// side of the checks and a peak that includes a reading.
 #[test]
 fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
     let tables = Tables::new();
