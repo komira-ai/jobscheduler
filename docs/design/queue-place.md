@@ -28,7 +28,7 @@ part of the job a same-id resubmit is compared on: like `priority`, they say whe
 | Field | Number | Type | Meaning |
 | --- | --- | --- | --- |
 | `queue_lead_seconds` | 53 | `uint32` | Queue the job as though it had been submitted this many seconds earlier, at most 600. |
-| `rerun_of` | 54 | `string` | The id of an earlier job of the same client, ended by the farm, whose work this job does again. It takes that job's place. |
+| `rerun_of` | 54 | `string` | The id of an earlier job of the same client, ended by the farm, whose work this job does again. It takes that job's place, once, if recorded within ten minutes of that job's end. |
 
 The store decides the place once, when it records the job (`JobStore::insert_queued_hinted`, `crates/js-jobs/src/queue_place.rs`),
 and keeps it in the job's row as `queue_from` (tag 78) with the lead (tag 79). Every later return to the queue (a retry, a
@@ -46,6 +46,11 @@ after it, however many there are. A stream of release work can delay a pull-requ
 work submitted after it, never for ever, as a higher `priority` could. The cap is a constant, not a setting: it is part of what
 the field means to every client.
 
+**Who may ask for a lead.** Anyone with a bearer token: the field is not authorised, as `priority` is not. A pull-request
+check that asked for 600 s would go ahead of the checks of the last ten minutes, as a release does. The cap is the bound, not
+who asks: no job, whoever sent it, goes ahead of a job of its priority submitted more than ten minutes before it. The clients
+that set it are ours (kbf, from the `x-kbf-qos: release` header the release workflows send, section 6).
+
 Ten minutes was chosen from the wait that started this: release jobs waited 12 to 19 minutes, and the average wait over all
 jobs was about 12 minutes. A ten-minute lead puts a release's jobs ahead of nearly all the checks queued before them on a busy
 day, and costs a check at most ten minutes on top of its own wait.
@@ -59,12 +64,20 @@ A job that names `rerun_of` takes the earlier job's queue time only when all of 
   Every job the server records through `SubmitJob` names its client (the bearer token's); a job recorded with no client
   (a store's own tests, rows written before clients were named) hands its place only to another job with no client;
 - it ended `LOST` or `FAILED_TO_START`: the farm ended it, not its own run (`SUCCEEDED`, `FAILED`) or a cancel. A job that
-  has not ended does not hand over its place either.
+  has not ended does not hand over its place either;
+- it ended at most `RERUN_WINDOW` (600 seconds) before the rerun is recorded. A client sends lost work again at once; a job
+  that names one lost longer ago would put new work ahead of everything queued since the loss, so it gets nothing;
+- no rerun has taken its place yet (`JobRecord::rerun_taken`, row tag 80). The commit that records the rerun puts the earlier
+  job with its place marked taken, at the version it read, so one lost job hands its place to one rerun: every build of kbf
+  shares one client, and without this any number of jobs could name the same lost job and all go first. When the earlier row
+  changed between the read and the commit (another rerun took the place first), the commit is stale and the job is recorded
+  again as though it named no earlier job.
 
 Anything else is not refused, and neither is an earlier row the store cannot read (one a later build wrote, or a failed
 read): it hands over nothing. The job is queued as though it named no earlier job (with its own lead, if it asked for one).
 The hint only moves a job forward. A rerun that also asks for a lead gets the earlier of the two times. The earlier job's queue
-time is its own `queue_from` when it has one, so a second rerun keeps the place of the first submit.
+time is its own `queue_from` when it has one, so a rerun of a rerun (a chain, each lost in turn) keeps the place of the first
+submit.
 
 An id that is not a job id is refused, naming `spec.rerunOf`, as a bad `job_id` is refused naming `spec.jobId`.
 

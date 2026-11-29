@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use js_state::StoreTime;
 
-use super::{Entry, MAX_QUEUE_LEAD, QueueHint};
+use super::{Entry, MAX_QUEUE_LEAD, QueueHint, RERUN_WINDOW};
 use crate::codec::Carried;
 use crate::ids::{ClientName, JobId};
 use crate::record::{JobRecord, JobState, StartFailure};
@@ -20,7 +20,8 @@ fn client(name: &str) -> ClientName {
     ClientName::parse(name).expect("a client name")
 }
 
-/// A job of `client` submitted at 100 s, in `state`, queued from `from` when that is given.
+/// A job of `client` submitted at 100 s and ended at 900 s, in `state`, queued from `from` when
+/// that is given.
 fn earlier(state: JobState, client: Option<ClientName>, from: Option<StoreTime>) -> JobRecord {
     JobRecord {
         id: JobId::parse("k1-7-1").expect("an id"),
@@ -30,7 +31,7 @@ fn earlier(state: JobState, client: Option<ClientName>, from: Option<StoreTime>)
         submitted_at: at(100),
         placed_at: None,
         started_at: None,
-        ended_at: None,
+        ended_at: Some(at(900)),
         host: None,
         cancel_requested: false,
         cancel_requested_at: None,
@@ -49,6 +50,7 @@ fn earlier(state: JobState, client: Option<ClientName>, from: Option<StoreTime>)
         retry_memory_bytes: None,
         queue_from: from,
         queue_lead_secs: 0,
+        rerun_taken: false,
         carried: Carried::default(),
     }
 }
@@ -170,4 +172,48 @@ fn a_rerun_of_any_other_job_is_queued_at_its_own_time() {
     let entry = Entry::of(&hint, Some(&unclaimed), None);
     assert_eq!(entry.queue_from(now), Some(at(100)), "both of no client");
     assert_eq!(Entry::of(&hint, None, ci.as_ref()).queue_from(now), None);
+}
+
+// Catches a rerun that takes the place of a job lost longer ago than the window (an old loss
+// would put new work ahead of everything queued since), one that does not take it at the
+// window's end, one that takes the place of a job whose place a rerun already took or that has
+// no end time, and an entry without its rerun that keeps the earlier job's place.
+#[test]
+fn a_rerun_takes_a_place_only_once_and_only_within_the_window_after_the_loss() {
+    let ci = Some(client("ci"));
+    let hint = QueueHint {
+        lead: Duration::ZERO,
+        rerun_of: Some(JobId::parse("k1-7-1").expect("an id")),
+    };
+    assert_eq!(RERUN_WINDOW, Duration::from_secs(600));
+    let lost = earlier(JobState::Lost, ci.clone(), None);
+    let entry = Entry::of(&hint, Some(&lost), ci.as_ref());
+    assert_eq!(entry.taken(at(1_500)), Some(at(100)), "at the window's end");
+    assert_eq!(entry.queue_from(at(1_500)), Some(at(100)));
+    assert_eq!(entry.taken(at(1_501)), None, "past the window");
+    assert_eq!(entry.queue_from(at(1_501)), None, "past the window");
+    let led = QueueHint {
+        lead: Duration::from_secs(60),
+        ..hint.clone()
+    };
+    let led = Entry::of(&led, Some(&lost), ci.as_ref());
+    assert_eq!(led.queue_from(at(2_000)), Some(at(1_940)), "the lead alone");
+    assert_eq!(
+        led.without_rerun().queue_from(at(1_000)),
+        Some(at(940)),
+        "without its rerun"
+    );
+    assert_eq!(led.without_rerun().taken(at(1_000)), None);
+    let taken = JobRecord {
+        rerun_taken: true,
+        ..lost.clone()
+    };
+    let entry = Entry::of(&hint, Some(&taken), ci.as_ref());
+    assert_eq!(entry, Entry::default(), "a place handed over twice");
+    let unended = JobRecord {
+        ended_at: None,
+        ..lost
+    };
+    let entry = Entry::of(&hint, Some(&unended), ci.as_ref());
+    assert_eq!(entry, Entry::default(), "a job with no end time");
 }

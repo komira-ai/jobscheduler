@@ -10,10 +10,15 @@
 //!   for ever, as a higher priority can.
 //! - A **rerun**: the job does again the work of an earlier job of the same client that the farm
 //!   lost (it ended lost, or failed to start). It takes the earlier job's place, so work sent
-//!   back by the farm's fault is not queued behind work submitted after it. A job that names an
-//!   earlier job that is not such a job (unknown, deleted, unreadable, another client's, still
-//!   live, or ended by its own run or a cancel) is queued as though it named none: the hint only
-//!   moves a job forward, and never refuses one. Jobs recorded with no client (none the server
+//!   back by the farm's fault is not queued behind work submitted after it. Two bounds keep a
+//!   rerun from going ahead of more than the work it was sent back from: the earlier job hands
+//!   its place over only to a job recorded at most [`RERUN_WINDOW`] after it ended (a client
+//!   sends the work again at once), and only once (the commit that records the rerun marks the
+//!   earlier job's place taken, [`crate::JobRecord::rerun_taken`], so a second job naming it
+//!   gets nothing). A job that names an earlier job that is not such a job (unknown, deleted,
+//!   unreadable, another client's, still live, ended by its own run or a cancel, ended longer
+//!   ago than the window, or whose place was already taken) is queued as though it named none:
+//!   the hint only moves a job forward, and never refuses one. Jobs recorded with no client (none the server
 //!   records through `SubmitJob`, which names each job's client) hand over only to each other.
 //!
 //! The place is decided once, when the job is recorded, and kept in its row
@@ -28,6 +33,11 @@ use crate::record::{JobRecord, JobState};
 
 /// The longest queue lead a job is given: a longer one asked for is cut to it.
 pub const MAX_QUEUE_LEAD: Duration = Duration::from_secs(600);
+
+/// How long after an earlier job ended a rerun of it may still take its place: a rerun recorded
+/// later is queued as though it named none, so an old loss cannot put new work ahead of
+/// everything queued since.
+pub(crate) const RERUN_WINDOW: Duration = Duration::from_secs(600);
 
 /// What a submit asks of the job's place in the queue (see the module documentation). The
 /// default asks for nothing: the job is queued when it is recorded.
@@ -45,8 +55,17 @@ pub struct QueueHint {
 pub(crate) struct Entry {
     /// The lead, in whole seconds, at most [`MAX_QUEUE_LEAD`].
     pub(crate) lead_secs: u32,
-    /// The queue time of the earlier job it reruns, when that job may hand it over.
-    pub(crate) inherited: Option<StoreTime>,
+    /// The place of the earlier job it reruns, when that job may hand it over.
+    pub(crate) inherited: Option<Inherited>,
+}
+
+/// The place an earlier job may hand over: its queue time, and when it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Inherited {
+    /// The time the earlier job is queued from ([`JobRecord::queued_since`]).
+    pub(crate) from: StoreTime,
+    /// The time it ended.
+    pub(crate) ended: StoreTime,
 }
 
 impl Entry {
@@ -62,7 +81,31 @@ impl Entry {
             lead_secs: u32::try_from(lead).unwrap_or(u32::MAX),
             inherited: earlier
                 .filter(|earlier| hands_over(earlier, client))
-                .map(JobRecord::queued_since),
+                .and_then(|earlier| {
+                    let from = earlier.queued_since();
+                    earlier.ended_at.map(|ended| Inherited { from, ended })
+                }),
+        }
+    }
+
+    /// The earlier job's queue time, when a job recorded at `now` takes it: the earlier job
+    /// ended at most [`RERUN_WINDOW`] before `now`.
+    pub(crate) fn taken(self, now: StoreTime) -> Option<StoreTime> {
+        let recent = |inherited: &Inherited| {
+            now.as_duration()
+                .saturating_sub(inherited.ended.as_duration())
+                <= RERUN_WINDOW
+        };
+        self.inherited
+            .filter(recent)
+            .map(|inherited| inherited.from)
+    }
+
+    /// The entry with no place handed over: its lead alone.
+    pub(crate) fn without_rerun(self) -> Self {
+        Self {
+            inherited: None,
+            ..self
         }
     }
 
@@ -70,7 +113,7 @@ impl Entry {
     pub(crate) fn queue_from(self, now: StoreTime) -> Option<StoreTime> {
         let lead = Duration::from_secs(u64::from(self.lead_secs));
         let led = StoreTime::from_duration(now.as_duration().saturating_sub(lead));
-        let from = self.inherited.map_or(led, |inherited| inherited.min(led));
+        let from = self.taken(now).map_or(led, |inherited| inherited.min(led));
         (from < now).then_some(from)
     }
 }
@@ -86,10 +129,12 @@ impl JobRecord {
 }
 
 /// Whether `earlier` may hand its place to a rerun submitted by `client`: it is that client's,
-/// and the farm ended it (lost, or failed to start) rather than its own run or a cancel.
+/// the farm ended it (lost, or failed to start) rather than its own run or a cancel, and no rerun
+/// has taken its place yet.
 fn hands_over(earlier: &JobRecord, client: Option<&ClientName>) -> bool {
     earlier.client.as_ref() == client
         && matches!(earlier.state, JobState::Lost | JobState::FailedToStart(_))
+        && !earlier.rerun_taken
 }
 
 #[cfg(test)]

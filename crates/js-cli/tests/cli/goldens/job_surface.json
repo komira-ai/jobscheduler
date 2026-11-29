@@ -412,7 +412,7 @@
         "required": false
       },
       {
-        "doc": "How many seconds earlier than its submit the job is queued: it goes ahead of the jobs of its priority submitted up to that long before it. The service gives at most 600 seconds and cuts a larger value to 600, so a job never goes ahead of one of its priority submitted more than ten minutes before it, and a stream of such jobs cannot keep the others waiting for ever. 0 when not given: queued at its submit. A release build asks for it so that its jobs go ahead of pull-request checks. A read of the job shows the lead given, cut. Like the priority, it is not part of the job a same-id resubmit is compared on, and such a resubmit does not change it. A server released before this field skips it and queues the job at its submit.",
+        "doc": "How many seconds earlier than its submit the job is queued: it goes ahead of the jobs of its priority submitted up to that long before it. The service gives at most 600 seconds and cuts a larger value to 600, so a job never goes ahead of one of its priority submitted more than ten minutes before it, and a stream of such jobs cannot keep the others waiting for ever. 0 when not given: queued at its submit. A release build asks for it so that its jobs go ahead of pull-request checks. Any client may ask for it, as for the priority: the cap, not who asks, bounds what it costs the other jobs. A read of the job shows the lead given, cut. Like the priority, it is not part of the job a same-id resubmit is compared on, and such a resubmit does not change it. A server released before this field skips it and queues the job at its submit.",
         "field": [
           "spec",
           "queue_lead_seconds"
@@ -424,7 +424,7 @@
         "required": false
       },
       {
-        "doc": "The id of an earlier job of the same client whose work this job does again because the farm ended it (LOST, or FAILED_TO_START): this job takes that job's place in the queue instead of going behind the jobs submitted since. An id that names no such job (unknown, deleted, another client's, not ended, or ended by its own run or a cancel) is not refused: the job is queued as though it named none. Empty: none. Refused naming spec.rerunOf when it is not a job id. Not part of the job a same-id resubmit is compared on. A server released before this field skips it and queues the job at its submit.",
+        "doc": "The id of an earlier job of the same client whose work this job does again because the farm ended it (LOST, or FAILED_TO_START): this job takes that job's place in the queue instead of going behind the jobs submitted since. A job hands its place to one rerun, recorded at most ten minutes after it ended. An id that names no such job (unknown, deleted, another client's, not ended, ended by its own run or a cancel, ended more than ten minutes before, or already rerun) is not refused: the job is queued as though it named none. Empty: none. Refused naming spec.rerunOf when it is not a job id. Not part of the job a same-id resubmit is compared on. A server released before this field skips it and queues the job at its submit.",
         "field": [
           "spec",
           "rerun_of"

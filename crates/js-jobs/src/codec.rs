@@ -1,5 +1,4 @@
-//! The bytes of the job, allocation, mark, taint, node, dispatch and callback rows (most in
-//! `*_fields`).
+//! The bytes of the job, allocation, mark, taint, node, dispatch and callback rows (`*_fields`).
 //!
 //! A row is a format byte ([`FORMAT`]) and then fields, each a tag (two bytes, big-endian),
 //! a length (four bytes, big-endian) and that many bytes of value:
@@ -412,7 +411,7 @@ pub(crate) fn encode_job(job: &JobRecord) -> Result<Vec<u8>, JobStoreError> {
     queue_fields::put_job(&mut row, &job.queue);
     attempt_fields::put_job(&mut row, &job.attempt)?;
     memory_retry_fields::put_job(&mut row, job.retry_memory_bytes);
-    queue_place_fields::put_job(&mut row, job.queue_from, job.queue_lead_secs);
+    queue_place_fields::put_job(&mut row, job);
     let format = rootfs_fields::format_of(job.spec.image.as_ref());
     row.finish_as(format, &job.carried)
 }
@@ -907,7 +906,7 @@ pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
     let start_failure_detail = rootfs_fields::take_detail(&mut fields)?;
     let client = fields.opt(t::CLIENT, client_of)?;
     let whole = whole_fields::take_job(&mut fields)?;
-    let (queue_from, queue_lead_secs) = queue_place_fields::take_job(&mut fields);
+    let (queue_from, queue_lead_secs, rerun_taken) = queue_place_fields::take_job(&mut fields);
     Ok(JobRecord {
         id,
         spec,
@@ -935,6 +934,7 @@ pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
         retry_memory_bytes: memory_retry_fields::take_job(&mut fields),
         queue_from,
         queue_lead_secs,
+        rerun_taken,
         carried: fields.carried(),
     })
 }

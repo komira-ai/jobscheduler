@@ -113,18 +113,22 @@ async fn a_queue_lead_is_cut_to_600_seconds_and_recorded_before_the_submit() {
 /// Asserts that a job that reruns a job the same client submitted and the farm lost is queued
 /// from the lost job's submit, not its own, and keeps that place beside a queue lead (the
 /// earlier of the two); and that a job that reruns a job of another client, whose job the farm
-/// lost too, is queued at its own submit with no place taken. Catches a rerun that is ignored,
-/// one that takes a place the client does not own, and one that is queued after the jobs
-/// submitted since the lost job.
+/// lost too, is queued at its own submit with no place taken; and that a second rerun of the
+/// same lost job is queued at its own submit. Catches a rerun that is ignored, one that takes a
+/// place the client does not own, one that is queued after the jobs submitted since the lost
+/// job, and a lost job that hands its place to more than one rerun.
 #[tokio::test]
 async fn a_rerun_of_the_clients_lost_job_takes_its_place_and_another_clients_does_not() {
     let (clock, writes) = served().await;
     submit_as(&writes, CI, wire("ci-first")).await;
+    submit_as(&writes, CI, wire("ci-second")).await;
     submit_as(&writes, TOKEN, wire("default-first")).await;
     let first = stored(&writes, "ci-first").submitted_at;
+    assert_eq!(stored(&writes, "ci-second").submitted_at, first);
     clock.advance(Duration::from_secs(100));
     submit_as(&writes, CI, wire("ci-later")).await;
     lose(&writes, "ci-first");
+    lose(&writes, "ci-second");
     lose(&writes, "default-first");
     clock.advance(Duration::from_secs(100));
 
@@ -135,7 +139,14 @@ async fn a_rerun_of_the_clients_lost_job_takes_its_place_and_another_clients_doe
     assert!(again.submitted_at > first);
     assert_eq!(again.queue_lead_secs, 0);
 
-    submit_as(&writes, CI, asking("ci-led", 30, "ci-first")).await;
+    submit_as(&writes, CI, asking("ci-twice", 0, "ci-first")).await;
+    let twice = stored(&writes, "ci-twice");
+    assert_eq!(
+        twice.queue_from, None,
+        "a lost job's place is handed over twice"
+    );
+
+    submit_as(&writes, CI, asking("ci-led", 30, "ci-second")).await;
     let led = stored(&writes, "ci-led");
     assert_eq!(led.queue_from, Some(first), "the earlier place wins");
     assert_eq!(led.queue_lead_secs, 30);

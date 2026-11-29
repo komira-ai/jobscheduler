@@ -46,6 +46,7 @@ fn job(host_id: Option<&str>, placed_at: Option<StoreTime>, trail: AttemptTrail)
         retry_memory_bytes: None,
         queue_from: None,
         queue_lead_secs: 0,
+        rerun_taken: false,
         retention_ends: None,
         deadline_floor: None,
         client: None,

@@ -251,3 +251,39 @@ fn a_job_behind_a_waiting_one_is_placed_on_a_host_the_waiting_one_does_not_hold(
         "the job behind took the held host"
     );
 }
+
+/// The host the job `name` was placed on, if any.
+fn host_of(farm: &Farm, name: &str) -> Option<HostId> {
+    let job = farm.tables.jobs.get_job(&id(name)).expect("reads");
+    job.and_then(|job| job.host)
+}
+
+/// Asserts that a large share job waiting for room is not starved by small jobs that keep
+/// arriving behind it: on two hosts each running a job of 6 of their 8 cores, a job of 8 waits
+/// and holds `a`; three passes each place a small job submitted after it, every one on `b` and
+/// none on `a`; once `a`'s job ends, the next pass places the large job on `a`, and a small job
+/// submitted before that pass beside it. Catches a held host given to the jobs
+/// behind the head (the large job would wait for ever while small jobs keep `a` busy), and a
+/// head that holds another host than the one it can start on first.
+#[test]
+fn a_large_job_is_not_starved_by_small_jobs_filling_the_other_hosts() {
+    let farm = Farm::of(&["a", "b"]);
+    let none = QueueHint::default();
+    farm.submit("fill-a", 1_000, 6_000, &none, None);
+    farm.submit("fill-b", 2_000, 6_000, &none, None);
+    assert_eq!(farm.pass(3_000).0.len(), 2, "the two fills were not placed");
+    farm.submit("big", 4_000, WHOLE_HOST, &none, None);
+    for n in 0..3u64 {
+        let name = format!("small-{n}");
+        farm.submit(&name, 5_000 + n * 1_000, 500, &none, None);
+        let (placed, _) = farm.pass(5_500 + n * 1_000);
+        assert_eq!(placed, [id(&name)], "pass {n}");
+        assert_eq!(host_of(&farm, &name), Some(host("b")), "pass {n}");
+    }
+    farm.lose("fill-a", 9_000);
+    farm.submit("small-late", 9_500, 500, &none, None);
+    let (mut placed, _) = farm.pass(10_000);
+    placed.sort();
+    assert_eq!(placed, [id("big"), id("small-late")]);
+    assert_eq!(host_of(&farm, "big"), Some(host("a")), "the large job");
+}

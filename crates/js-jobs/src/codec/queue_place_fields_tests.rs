@@ -1,11 +1,12 @@
-//! Where a job entered the queue (tags 78 and 79 of a job row): their round trip, what a job
-//! without them writes, and values a later build might write, which read as none and are kept.
+//! Where a job entered the queue (tags 78, 79 and 80 of a job row): their round trip, what a
+//! job without them writes, and values a later build might write, which read as none and are
+//! kept.
 
 use std::time::Duration;
 
 use js_state::StoreTime;
 
-use super::job_queue_place_tag::{QUEUE_FROM, QUEUE_LEAD};
+use super::job_queue_place_tag::{QUEUE_FROM, QUEUE_LEAD, RERUN_TAKEN};
 use crate::codec::tests::{at, bare_job, full_job, job_row, with, without};
 use crate::codec::{decode_job, field_of};
 use crate::record::JobRecord;
@@ -90,4 +91,31 @@ fn a_value_this_build_does_not_read_is_none_and_is_written_back() {
         assert_eq!(read.queue_lead_secs, 0, "{value:?}");
         assert_eq!(job_row(&read), later, "{value:?}: the field was not kept");
     }
+}
+
+// Catches the taken mark written under another tag or with a value, written for a job whose
+// place no rerun took (its row would then differ from the bytes a build before the tag wrote),
+// not read back, or read from a value a later build might write (which must be kept, and read
+// as not taken, as a build before the tag reads it).
+#[test]
+fn a_taken_place_is_tag_80_empty_and_a_later_value_is_kept() {
+    let taken = JobRecord {
+        rerun_taken: true,
+        ..full_job()
+    };
+    let row = job_row(&taken);
+    assert_eq!(field_of(&row, RERUN_TAKEN), Some(Vec::new()));
+    assert_eq!(decode_job(&row), Ok(taken));
+    for job in [full_job(), bare_job()] {
+        assert_eq!(field_of(&job_row(&job), RERUN_TAKEN), None);
+    }
+    let older = decode_job(&without(&row, RERUN_TAKEN)).expect("an older row reads");
+    assert!(!older.rerun_taken, "a row without the tag reads as taken");
+    let later = with(&job_row(&full_job()), RERUN_TAKEN, &[1]);
+    let read = decode_job(&later).expect("a later build's mark reads");
+    assert!(
+        !read.rerun_taken,
+        "a value this build does not read is taken"
+    );
+    assert_eq!(job_row(&read), later, "the field was not kept");
 }

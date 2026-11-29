@@ -38,6 +38,7 @@ mod live;
 mod marks;
 mod nodes;
 mod queue;
+mod rerun;
 mod sizes;
 mod status;
 mod table_changes;
@@ -428,11 +429,16 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStore::insert_queued_after_get`], with the place in the queue `hint` asks for
     /// ([`QueueHint`]): a job this call records is queued from that place, kept in its row
     /// ([`JobRecord::queue_from`]). The job `hint.rerun_of` names is read only for a job this call
-    /// records; a stored job answered is as it was recorded, whatever the hint.
+    /// records; a stored job answered is as it was recorded, whatever the hint. When the job takes
+    /// the earlier job's place, the same commit marks that place taken
+    /// ([`JobRecord::rerun_taken`]) at the version read, so one earlier job hands its place to one
+    /// rerun; when the earlier row changed before the commit (another rerun took the place
+    /// first), the job is recorded again as though the hint named no earlier job.
     ///
     /// # Errors
     /// As [`JobStore::insert_queued`]. The job `hint.rerun_of` names is never a cause: when its
-    /// row cannot be read, the job is queued as though the hint named none.
+    /// row cannot be read or changes before the commit, the job is queued as though the hint
+    /// named none.
     pub fn insert_queued_hinted(
         &self,
         job: NewJob,
@@ -448,15 +454,20 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         // The earlier job is read only for a job this call may record; a row that cannot be
         // read (a later build's, or a failed read) hands over nothing: the hint never refuses.
         let earlier = match (&stored, &hint.rerun_of) {
-            (None, Some(earlier)) => self.get_job(earlier).ok().flatten(),
+            (None, Some(earlier)) => self.read_job(earlier).ok().flatten(),
             _ => None,
         };
-        let entry = Entry::of(hint, earlier.as_ref(), client.as_ref());
+        let named = earlier.as_ref().map(|(record, _)| record);
+        let entry = Entry::of(hint, named, client.as_ref());
         let job = (spec, priority, entry);
-        match id {
-            Some(id) => self.insert_with_id(id, job, client, stored),
-            None => self.insert_minted(&job, client.as_ref()),
+        let first = self.insert_entered(id.clone(), &job, client.clone(), stored, earlier.as_ref());
+        if earlier.is_none() || !matches!(first, Err(JobStoreError::Stale { .. })) {
+            return first;
         }
+        // The earlier job's row moved between the read and the commit, most often because
+        // another rerun took its place first: recorded as though it named no earlier job.
+        let job = (job.0, job.1, entry.without_rerun());
+        self.insert_entered(id, &job, client, None, None)
     }
 
     /// The stored job `id` when it is the same job as `spec`, `None` when there is none.
@@ -469,16 +480,17 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     fn insert_with_id(
         &self,
         id: JobId,
-        job: (JobSpec, i32, Entry),
+        job: &(JobSpec, i32, Entry),
         client: Option<ClientName>,
         stored: Option<JobRecord>,
+        earlier: Option<&(JobRecord, Version)>,
     ) -> Result<Inserted, JobStoreError> {
         if let Some(record) = stored {
             return held(record, &id, &job.0);
         }
         let (record, written) = self.write_stamped(&mut |now| {
-            let record = queued_record(id.clone(), &job, client.clone(), now);
-            self.recorded(record)
+            let record = queued_record(id.clone(), job, client.clone(), now);
+            self.recorded_taking(record, job.2, earlier, now)
         })?;
         match written {
             Ok((_, step)) => Ok(Inserted {
@@ -486,7 +498,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 created: true,
                 step: Some(step),
             }),
-            // Another writer recorded the id between the read and the commit.
+            // Another writer recorded the id between the read and the commit, or the earlier
+            // job's row moved (answered stale, and recorded again without its place).
             Err(_) => self
                 .same_job(&record.id, &record.spec)?
                 .ok_or(JobStoreError::Stale {
@@ -499,12 +512,13 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         &self,
         job: &(JobSpec, i32, Entry),
         client: Option<&ClientName>,
+        earlier: Option<&(JobRecord, Version)>,
     ) -> Result<Inserted, JobStoreError> {
         for _ in 0..MINT_TRIES {
             let id = JobId::minted(self.ids.mint()?);
             let (record, written) = self.write_stamped(&mut |now| {
                 let record = queued_record(id.clone(), job, client.cloned(), now);
-                self.recorded(record)
+                self.recorded_taking(record, job.2, earlier, now)
             })?;
             if let Ok((_, step)) = written {
                 return Ok(Inserted {
@@ -512,6 +526,11 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                     created: true,
                     step: Some(step),
                 });
+            }
+            // A commit that read the earlier job lost to its row's move rather than to a minted
+            // id taken: answered stale, so the job is recorded again without the place.
+            if earlier.is_some() {
+                return Err(JobStoreError::Stale { id: record.id });
             }
         }
         Err(JobStoreError::IdSpaceExhausted { tries: MINT_TRIES })
@@ -924,6 +943,7 @@ fn queued_record(
         retry_memory_bytes: None,
         queue_from: entry.queue_from(submitted_at),
         queue_lead_secs: entry.lead_secs,
+        rerun_taken: false,
     }
 }
 

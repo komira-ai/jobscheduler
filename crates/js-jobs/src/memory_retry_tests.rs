@@ -45,6 +45,7 @@ fn job(needs: Needs, asked: Option<u64>) -> JobRecord {
         attempt: AttemptTrail::default(),
         queue_from: None,
         queue_lead_secs: 0,
+        rerun_taken: false,
         carried: Carried::default(),
     }
 }

@@ -465,6 +465,9 @@ pub struct JobRecord {
     pub queue_from: Option<StoreTime>,
     /// Its queue lead in whole seconds, at most [`crate::MAX_QUEUE_LEAD`]; `0` for none.
     pub queue_lead_secs: u32,
+    /// Whether a rerun has taken its place in the queue ([`crate::QueueHint::rerun_of`]): a job
+    /// hands its place over once, so it hands over nothing after that. `false` on old rows.
+    pub rerun_taken: bool,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }

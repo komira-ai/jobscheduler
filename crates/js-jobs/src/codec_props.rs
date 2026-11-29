@@ -431,6 +431,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
             proptest::option::of(any::<u64>()),
             proptest::option::of(store_time()),
             any::<u32>(),
+            any::<bool>(),
         ),
     )
         .prop_map(
@@ -439,7 +440,15 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 (placed_at, started_at, ended_at, host, cancel_requested, cancel_requested_at),
                 (result, retention_ends, deadline_floor, client, start_failure_detail),
                 (failed_prepares, prepare_bars, held_refusals, capacity_refusals),
-                (queue, attempt, lost_cause, retry_memory_bytes, queue_from, queue_lead_secs),
+                (
+                    queue,
+                    attempt,
+                    lost_cause,
+                    retry_memory_bytes,
+                    queue_from,
+                    queue_lead_secs,
+                    rerun_taken,
+                ),
             )| JobRecord {
                 id: JobId::parse(&id).expect("an id"),
                 spec,
@@ -467,6 +476,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 retry_memory_bytes,
                 queue_from,
                 queue_lead_secs,
+                rerun_taken,
                 attempt,
             },
         )
