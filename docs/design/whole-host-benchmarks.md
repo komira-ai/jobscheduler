@@ -12,8 +12,10 @@ not run; **ASSUMED**, a choice not yet tested.
 ## 1. What is asked, and what was missing
 
 The owner's direction: build a way to run benchmarks through the job scheduler, which means reserving the whole
-node, so that the competitive benchmark harness can be run against pandas and polars with the Python SDK. Running
-benchmarks is not part of it.
+node. What is run there is komira's existing competitive benchmark runner, which will gain Python (pandas, polars)
+and TypeScript (nodejs-polars) lanes. The Buck2 target that runs it reserves a whole host, so that no other job runs
+beside it and the host's other activity is recorded, and the numbers carry no noise. Running benchmarks is not part
+of it.
 
 What existed (READ):
 
@@ -152,11 +154,11 @@ wait that is too short is fixed in the pool's file (B20).
 
 **The record.** The run itself writes `quiet.json` beside its results. The scheduler reads, stores and judges none of
 it (whole-node.md section 5, item 5, and section 9: measurement is the consumer's). A recorder program runs the
-benchmark command as its child, and samples the host in three windows:
+benchmark's runs as its children, one after another (section 5), and samples the host in three windows:
 
-- **before**: the ten seconds before the command starts, one sample a second;
-- **during**: one sample a second while the command runs;
-- **after**: the ten seconds after it ends, one sample a second.
+- **before**: the ten seconds before the first run starts, one sample a second;
+- **during**: one sample a second while the runs run, each sample naming the run it fell in;
+- **after**: the ten seconds after the last run ends, one sample a second.
 
 Each sample holds the following:
 
@@ -169,8 +171,8 @@ Each sample holds the following:
 | CPU pressure (`some`) | `/proc/pressure/cpu` | none (absent) |
 
 The file is one JSON object of the form `bench-quiet/1`. It holds the platform, the host's core count and memory, the
-three windows' samples, a summary per window (mean and maximum of each field), and a verdict. The verdict is quiet
-when each of these is within the bounds the target gives:
+three windows' samples, a summary per window (mean and maximum of each field), and a verdict. There is one verdict for the
+whole action and one for each run. A verdict is quiet when each of these is within the bounds the target gives:
 
 - the mean and maximum of other CPU during the run;
 - the 1-minute load average before the run less the run's own cores;
@@ -194,28 +196,77 @@ allows the host statistics call (ASSUMED, checked the same way). The bounds' def
 0.25 of a core on average and one core at peak, load before the run at most 0.5 above the run's own, and no swap
 growth. A target sets its own.
 
-## 5. The Buck2 side (Designed)
+## 5. The Buck2 side, around komira's benchmark runner (Designed)
+
+**What it runs.** The target reserves a whole host for komira's competitive benchmark runner,
+`komira_bench_runner_main` (komira `src/bench_runner`, with `src/bench_duckdb`, `src/bench_data` and
+`src/bench_corpus`). Its Python lanes (pandas, polars) and its TypeScript lane (nodejs-polars) are arms of that
+runner. These facts about the runner shape the rule (READ, komira `src/bench_runner/README.md`):
+
+- **One query per process.** Each process checks the query's answer against the pinned DuckDB before it times
+  anything, and exits 0 only when the values match. A suite is many processes. One reservation serves them all: the
+  action runs every query of the target, in order, on the one reserved host. It never drains a host per query.
+- **Every value is a flag; nothing is read from the environment.**
+  - The runner does not detect `--cores`, `--mem-bytes`, `--cpu-model` and `--os`; the caller asserts them. On a
+    whole host the recorder (section 4) reads them from the host it is on and passes them, so they describe the
+    host that ran the query. `--hostclass` is the target's attribute, a label and never a host name.
+  - `--threads` defaults to the core count, which on a whole host is all of them.
+- **Its inputs are files.**
+  - The pinned DuckDB binary, which the runner checks against its pin before it starts it.
+  - The query texts, the corpus's files.
+  - The dataset directory, which the runner verifies against its manifest. If the directory holds no lock, the
+    runner writes one into `<cache-dir>/locks/`.
+  - Each lane's runtime: the Python environment with pandas and polars, Node with nodejs-polars. Each is a pinned
+    build output.
+
+  All of them are inputs of the action, so they become the job's tree: a provider layer from tierstore on Linux, a
+  read-only provider mount on a Mac.
+- **The dataset is staged in an action of its own.** `komira-bench-stage` generates TPC-H, and ClickBench's file is
+  fetched at build time pinned by URL and sha256 (B23: never shipped). Both run in an ordinary, cacheable action on
+  an ordinary host. Staging is not the measurement, and its output is checked against the manifest. The staging
+  action also writes the dataset's lock, so the reserved run only reads the tree, which is read-only there.
+- **Its outputs.** `warm/result.json` (`komira-bench-result/2`, every run with its page faults), `cold/result.json`
+  when cold was measured, `comparison.txt`, `queries.sha256`, and the `js-measure-result` line on standard output.
+  The action keeps them under `out/<suite>/<query>/`, beside one `quiet.json` for the whole run (section 4).
+- **Cold runs need a cache drop the job cannot make.** The runner drops the file cache by writing to
+  `--drop-caches-file`, which needs root. A whole-host job runs as an unprivileged user in its container (Linux) or
+  slot account (Mac). The runner then measures no cold result and says why. Warm is unaffected and is what this
+  design delivers. A sanctioned drop (an operator-allowed command the agent runs for the exclusive allocation) is
+  left to its own design. Running the job with host isolation is not that drop: it taints a registered host
+  (whole-node.md section 8).
+
+`js-measure`'s plan `plans/whole-host-noise` (this repository) runs the same runner cell on a shared node and on a
+whole host, to measure the noise the reservation removes. It is the paper's experiment, submitted straight to the job
+service. This target is the way the benchmark itself is run.
 
 **The rule.** `whole_host_benchmark`, in buildrules (`rules/bench/`). buildrules is generic and names no product
-(B19), so komira's harness uses the rule and does not define it. Its attributes:
+(B19), so it knows nothing of the runner; komira wraps it in a macro of its own. The rule's attributes:
 
 - `platform`: `linux-x86_64` or `darwin-arm64`; any other value fails at load.
-- `runner`: the benchmark's executable.
-- `args`.
+- `runs`: the list of runs, each an executable with its arguments and a directory name for its outputs. The runs
+  happen one after another in one action.
+- `facts`: the flags through which the recorder passes the host's core count, memory, CPU model and operating
+  system. For the runner these are `--cores`, `--mem-bytes`, `--cpu-model` and `--os`.
 - `srcs` and `data`: the inputs, which become the action's tree.
-- `out`: the results file's name.
 - `quiet`: the bounds of section 4.
-- `timeout`: the wall limit.
+- `timeout`: the wall limit of the whole action, every run included.
 
-It makes one action. The action runs the recorder of section 4, which runs the runner, and its outputs are the
-results file and `quiet.json`.
+The action runs the recorder, and the recorder runs each run in turn. Its outputs are the runs' output directories
+and `quiet.json`.
 
-**The whole host.** Each named platform gets a second execution platform, its worker properties plus
+**komira's macro.** `bench_runner_benchmark` (komira `src/bench_runner/defs.bzl`) builds the `runs` from a suite of
+`bench_corpus` (one run of `komira_bench_runner_main` per query, with `--sql-file`, `--order-key`, `--suite` and
+`--query` from the corpus), the dataset from a staging target, `--duckdb` from the pin, the lanes' runtimes, and
+`--hostclass`. It passes `--js-measure-result` so each run's summary line lands in the recorder's log, and it gives no
+`--drop-caches-file`. A run that exits 1 (a refused or wrong answer) is recorded and the next run goes on. Exit 2 (a
+fault) ends the action, keeping what was written.
+
+**The whole host.** Each named platform gets a second execution platform: its worker properties plus
 `kbf-lease=whole_machine`. On Linux the properties are `[buildrules_re] linux_x86_64_properties`; on a Mac they are
 the darwin property set. The second platform is selected by a constraint of the rule's own
 (`buildrules//rules/bench:whole_host`) through the action's `exec_compatible_with`. Only the benchmark's action asks
-for that constraint, so no compile or test action is ever sent to a whole host. kbf already parses the property and
-sends `needs.whole_host`.
+for that constraint, so no compile, staging or test action is ever sent to a whole host. kbf already parses the
+property and sends `needs.whole_host`.
 
 **Never cached as a pass.** A benchmark result is data, not a cache hit:
 
@@ -232,10 +283,10 @@ sends `needs.whole_host`.
   skips it in every pattern, and refuses it by name when it is named.
 - The pull request check builds `//:ci` and named targets only. It sets no run id, and so it never builds a
   benchmark.
-- The id goes into `quiet.json` and the results file, so a result names its run.
+- The id goes into `quiet.json` and beside every run's results, so a result names its run.
 
-**What the harness does with it** (komira's harness, not designed here). It runs its pandas and polars arms on the
-reserved host through this target, reads `quiet.json`, and keeps a result only when the verdict is quiet.
+**What reads the results** (komira, not designed here). The board reads each `warm/result.json`, and keeps a run's
+numbers only when the run's `quiet.json` verdict is quiet.
 
 ## 6. Tests
 
@@ -263,8 +314,9 @@ property on the action's platform, no cache lookup or upload, and the verdict of
    docs that state the refusal (`docs/platform-properties.md`, `docs/deploy/kbf-modes.md`,
    `docs/design/actions-as-jobs.md`). It lands after slice 1 is released.
 3. **buildrules.** The rule, the whole-host execution platforms and the recorder (sections 4 and 5), with their tests.
-4. **komira.** The pandas and polars arms of the harness on the rule. That is the harness's own task. It runs nothing
-   until the owner says so.
+4. **komira.** `bench_runner_benchmark` over `komira_bench_runner_main`: the staging target, the runs of a suite, the
+   lanes' runtimes as inputs (section 5). The pandas, polars and nodejs-polars lanes are the runner's own work. None
+   of it runs until the owner says so.
 
 ## 8. Decisions
 
@@ -279,3 +331,10 @@ property on the action's platform, no cache lookup or upload, and the verdict of
   it with a refusal. Too short a wait is a pool's configuration (B20).
 - **One rule in buildrules, two platforms.** buildrules already owns execution platforms and their properties.
   Putting the rule there keeps komira's harness a user of it.
+- **One reservation per target run, not per query.** The runner is one query per process. Draining a host for each
+  query would cost a drain each time and let other work in between, so the action runs the whole suite on the one
+  host.
+- **The dataset is staged outside the reservation.** Generating or fetching data is not the measurement and is
+  deterministic, so it is a cacheable action on an ordinary host. The reserved run only reads and verifies it.
+- **Warm only.** The runner's cold result needs a cache drop that only root can make, and the job is unprivileged.
+  Cold waits for a design of a sanctioned drop, and host isolation is not used to get one.
