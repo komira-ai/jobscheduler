@@ -1,0 +1,20 @@
+# The shape of the farm's Linux hosts' flags file, its connection and identity part: the file a
+# config package of the host group puts at /etc/js-agent/flags, which the packaged
+# js-agent-crun.service reads with --flags-file. The same flags in the same order, with the same
+# kinds of value. What is the farm's own (the server's name and port, the pool) and where the
+# files lie (on the farm, hostkeeper's /var/lib/hostkeeper/facts.json and identity/host.crt and
+# host.key, and the config package's /etc/js-agent/ca.pem) are placeholders the black-box driver
+# fills in. The rest of the farm's file is js-agent-jobs.flags.
+#
+# When the farm's file gains, loses or changes a flag, change this file or js-agent-jobs.flags in
+# the same way.
+#
+# The server, by name over TLS, trusted through the config package's CA file.
+--server=https://{server_name}:{agent_port}
+--pool={pool}
+# The host id from hostkeeper's facts file, and the host's hostkeeper certificate and key, which
+# the agent presents in its TLS handshake in place of a join token.
+--host-id-from-facts={facts}
+--ca-cert={ca_cert}
+--host-cert={host_cert}
+--host-key={host_key}
