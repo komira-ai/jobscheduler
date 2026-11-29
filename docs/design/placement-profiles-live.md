@@ -485,15 +485,14 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   below its bursts, so a job tested by it after a wait is placed exactly where its bursts do not fit. (A bound of
   30 s, after which the job was tested flat, was built first and removed: on a busy farm the jobs that waited were
   the ones placed flat, and curve placement became flat placement.)
-  - **It cannot starve.** The walk takes the queue in its order: the higher priority first, then the earlier queue
-    time, the submit or the bounded earlier place a job was given ([queue-place.md](queue-place.md); `js_jobs::queue_order`). The first job of a pool placed nowhere holds one host it could run on, the least booked,
-    which is closed to every job behind it in the walk (`js_sched::walk_in_order`; [queue-place.md](queue-place.md),
-    section 8), so a job submitted later, of any size, takes none of the room on that host; a job placed nowhere behind
-    it holds nothing and becomes the head once the jobs ahead of it are placed. Each slot of its booking is held to each host's cores (section 3), so every host it can run on fits it once
+  - **It cannot starve.** The walk takes the queue in its order: the higher priority first, then the earlier submit
+    less the job's class credit (`js_jobs::queue_order`, [queue-place.md](queue-place.md)). A job placed nowhere closes every host it could run on to every job behind it in the
+    walk (`js_sched::walk_in_order`), so a job submitted later, of any size, takes none of the room it waits
+    for. Each slot of its booking is held to each host's cores (section 3), so every host it can run on fits it once
     the host's other bookings and readings leave room, an empty host first of all. A job of higher priority queued
     after it is placed in front of it, as for any job; and nothing is marked or drained for it, so work
     that does not walk behind it (a lease) can keep a host from ever having room.
-  - **What it costs.** While it waits, the host it holds takes no job behind it, so it drains toward room,
+  - **What it costs.** While it waits, the hosts it could run on take no job behind it, so they drain toward room,
     as for a flat job that does not fit. The wait is at most that of a flat job booking its fullest slot at every
     slot, in the same place in the queue: wherever that job fits, the curve does.
 

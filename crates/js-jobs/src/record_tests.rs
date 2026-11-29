@@ -1,4 +1,4 @@
-//! Tests of the records a job store keeps.
+//! Tests of the job, allocation, mark and dispatch records.
 
 use super::*;
 

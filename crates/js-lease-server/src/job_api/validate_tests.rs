@@ -153,7 +153,6 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
         id: Some(JobId::parse("job-1").unwrap()),
         spec: recorded,
         priority: 7,
-        hint: js_jobs::QueueHint::default(),
         wanted,
     };
     assert_eq!(checked, expected);

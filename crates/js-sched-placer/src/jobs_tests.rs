@@ -38,7 +38,7 @@ struct Recorder {
 }
 
 impl PassMetrics for Recorder {
-    fn job_placed(&self, waited: Duration, _: bool) {
+    fn job_placed(&self, waited: Duration) {
         self.placed.lock().unwrap().push(waited);
     }
 

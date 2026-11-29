@@ -586,3 +586,63 @@ fn a_reload_replaces_the_whole_set_or_nothing() {
     );
     assert_eq!(named(&live.now(), STRANGER).as_deref(), Some("ci"));
 }
+
+/// Asserts that a `[[client]]` table's `class` is the class of the client's jobs (`release`,
+/// `pr-check`, or `default` when the table gives none), that a class that is no class, or no
+/// string, is refused at start at its `class` key without repeating the value, and that a reload
+/// of the tokens keeps every client's class. Catches a class read and dropped, a misspelt class
+/// let through as another, a refusal that echoes what was given, and a reload that puts every
+/// client back in the default class.
+#[test]
+fn a_named_client_is_of_the_class_its_table_gives() {
+    let rig = ClientsRig::new("classes");
+    let table = |name: &str, token: &str, class: &str| {
+        let path = rig.token_file(name, token);
+        format!(
+            "[[client]]\nname = {name:?}\ntoken_file = {:?}\n{class}\n",
+            path.display().to_string()
+        )
+    };
+    let tables = [
+        table("ci", CI, "class = \"pr-check\""),
+        table("rel", STRANGER, "class = \"release\""),
+        table("ops", OPS, ""),
+    ]
+    .concat();
+    let text = rig.file("job_listen = \"127.0.0.1:0\"", &tables);
+    let config = rig.config_of_file(&text).expect("the file starts");
+    let wants = BTreeMap::from([
+        (name("ci"), JobClass::PrCheck),
+        (name("ops"), JobClass::Default),
+        (name("rel"), JobClass::Release),
+    ]);
+    assert_eq!(config.clients.now().classes(), wants);
+    let read = |path: &Path| std::fs::read(path).map_err(|error| error.to_string());
+    let free = |_: &Token| None;
+    assert_eq!(config.clients.reload(&read, &free), Ok(false));
+    assert_eq!(config.clients.now().classes(), wants, "the reload");
+
+    for (class, wants) in [
+        (
+            "class = \"urgent\"",
+            "client \"ci\": class: must be \"default\", \"pr-check\" or \"release\"",
+        ),
+        (
+            "class = \"Release\"",
+            "client \"ci\": class: must be \"default\", \"pr-check\" or \"release\"",
+        ),
+        ("class = 3", "client \"ci\": class:"),
+    ] {
+        let text = rig.file("job_listen = \"127.0.0.1:0\"", &table("ci", CI, class));
+        let refused = rig
+            .config_of_file(&text)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(refused.contains(wants), "{class}: {refused}");
+        assert!(
+            !refused.contains("urgent") && !refused.contains("Release\""),
+            "{refused}"
+        );
+    }
+}

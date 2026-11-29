@@ -21,7 +21,7 @@ use crate::place::SchedPlacer;
 struct Unmetered;
 
 impl PassMetrics for Unmetered {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
 
     fn store_write_failed(&self) {}
 }

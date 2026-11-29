@@ -1,7 +1,7 @@
 //! A queued job as a walk offers it to the engine ([`Walker`]): its request, what it books,
 //! the hosts its bars keep it off and what else the walk needs of it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use js_jobs::{Booked, Isolation, JobId, JobRecord, Needs};
@@ -12,8 +12,7 @@ use tracing::warn;
 
 use super::curve_room::{KindCurve, Shaped};
 use super::jobs::{job_network, job_request};
-use super::{Engine, whole_jobs};
-use crate::map;
+use super::whole_jobs;
 
 /// A queued job, as a pass offers it to the engine.
 pub(super) struct Walker {
@@ -85,46 +84,3 @@ pub(super) fn walker(job: &JobRecord, now: FarmTime) -> Option<Walker> {
         kind_curve: None,
     })
 }
-
-impl Engine {
-    /// The share of each of `hosts` its bookings take at the walk's start, in thousandths of its
-    /// capacity (the larger of its CPU and memory shares): the lower it is, the sooner a waiting
-    /// head is expected to start there ([`soonest`]). A host the scheduler has no capacity for
-    /// reads as full.
-    pub(super) fn booked_shares<'a>(
-        &self,
-        hosts: impl Iterator<Item = &'a HostId>,
-    ) -> BTreeMap<HostId, u64> {
-        let share = |booked: u64, capacity: u64| {
-            booked
-                .saturating_mul(1000)
-                .checked_div(capacity)
-                .unwrap_or(u64::MAX)
-        };
-        let of = |host: &HostId| {
-            let worker = map::worker(host);
-            let booked = self.sched.booked(&worker).unwrap_or_default();
-            let capacity = self.sched.capacity(&worker).unwrap_or_default();
-            let cpu = share(booked.cpu_millis, capacity.cpu_millis);
-            cpu.max(share(booked.memory_bytes, capacity.memory_bytes))
-        };
-        hosts.map(|host| (host.clone(), of(host))).collect()
-    }
-}
-
-/// The host of `usable` a waiting head holds ([`js_sched::walk_in_order`]): the one where it is
-/// expected to start soonest, the least booked by `shares` (a host it has no share for last),
-/// the first by name on a tie; `None` when `usable` is empty.
-pub(super) fn soonest(shares: &BTreeMap<HostId, u64>, usable: &BTreeSet<HostId>) -> Option<HostId> {
-    let share = |host: &&HostId| {
-        (
-            shares.get(*host).copied().unwrap_or(u64::MAX),
-            (*host).clone(),
-        )
-    };
-    usable.iter().min_by_key(share).cloned()
-}
-
-#[cfg(test)]
-#[path = "jobs_walker_tests.rs"]
-mod tests;

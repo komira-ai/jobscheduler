@@ -371,7 +371,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// host, since no container was made). In one transaction:
     ///
     /// - the job row, at its version, takes `failed`'s count and bars; when `failed` is not
-    ///   terminal it goes back to queued with no host and no placement time (its queue time
+    ///   terminal it goes back to queued with no host and no placement time (its submit time
     ///   is kept, so it keeps its place in the queue), and when it is terminal it ends failed to
     ///   start with [`StartFailure::ExclusiveNotReady`], as [`JobStore::end_job`] ends a job;
     /// - the allocation row, at its version, becomes freed with [`EndReason::FailedPrepare`];

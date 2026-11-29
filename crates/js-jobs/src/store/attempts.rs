@@ -44,7 +44,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///   [`RETRY_HOST_BAR`], unless a bar it already has keeps it off at least as long
     ///   ([`retry_barred`]);
     /// - the job is queued again with `not_before` as its
-    ///   [`AttemptTrail::retry_not_before`], keeping its priority and its queue time, so its
+    ///   [`AttemptTrail::retry_not_before`], keeping its priority and its submit time, so its
     ///   place in the queue, and its queue status says it waits for its retry
     ///   (`WAITING_FOR_RETRY`), with a `RETRY_SCHEDULED` event that names the attempt's host and
     ///   says how the attempt ended and how long the wait is (from now to `not_before`);

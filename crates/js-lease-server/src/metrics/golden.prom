@@ -31,20 +31,34 @@ js_queue_wait_seconds_bucket{le="86400"} 2
 js_queue_wait_seconds_bucket{le="+Inf"} 2
 js_queue_wait_seconds_sum 46
 js_queue_wait_seconds_count 2
-# HELP js_queue_wait_led_seconds How long each placed job that had a queue lead waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.
-# TYPE js_queue_wait_led_seconds histogram
-js_queue_wait_led_seconds_bucket{le="1"} 0
-js_queue_wait_led_seconds_bucket{le="5"} 0
-js_queue_wait_led_seconds_bucket{le="30"} 0
-js_queue_wait_led_seconds_bucket{le="60"} 1
-js_queue_wait_led_seconds_bucket{le="300"} 1
-js_queue_wait_led_seconds_bucket{le="900"} 1
-js_queue_wait_led_seconds_bucket{le="3600"} 1
-js_queue_wait_led_seconds_bucket{le="14400"} 1
-js_queue_wait_led_seconds_bucket{le="86400"} 1
-js_queue_wait_led_seconds_bucket{le="+Inf"} 1
-js_queue_wait_led_seconds_sum 45
-js_queue_wait_led_seconds_count 1
+# HELP js_queue_wait_release_seconds How long each placed job of the class release waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.
+# TYPE js_queue_wait_release_seconds histogram
+js_queue_wait_release_seconds_bucket{le="1"} 0
+js_queue_wait_release_seconds_bucket{le="5"} 0
+js_queue_wait_release_seconds_bucket{le="30"} 0
+js_queue_wait_release_seconds_bucket{le="60"} 1
+js_queue_wait_release_seconds_bucket{le="300"} 1
+js_queue_wait_release_seconds_bucket{le="900"} 1
+js_queue_wait_release_seconds_bucket{le="3600"} 1
+js_queue_wait_release_seconds_bucket{le="14400"} 1
+js_queue_wait_release_seconds_bucket{le="86400"} 1
+js_queue_wait_release_seconds_bucket{le="+Inf"} 1
+js_queue_wait_release_seconds_sum 45
+js_queue_wait_release_seconds_count 1
+# HELP js_queue_wait_pr_check_seconds How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.
+# TYPE js_queue_wait_pr_check_seconds histogram
+js_queue_wait_pr_check_seconds_bucket{le="1"} 1
+js_queue_wait_pr_check_seconds_bucket{le="5"} 1
+js_queue_wait_pr_check_seconds_bucket{le="30"} 1
+js_queue_wait_pr_check_seconds_bucket{le="60"} 1
+js_queue_wait_pr_check_seconds_bucket{le="300"} 1
+js_queue_wait_pr_check_seconds_bucket{le="900"} 1
+js_queue_wait_pr_check_seconds_bucket{le="3600"} 1
+js_queue_wait_pr_check_seconds_bucket{le="14400"} 1
+js_queue_wait_pr_check_seconds_bucket{le="86400"} 1
+js_queue_wait_pr_check_seconds_bucket{le="+Inf"} 1
+js_queue_wait_pr_check_seconds_sum 1
+js_queue_wait_pr_check_seconds_count 1
 # HELP js_job_start_failures_total Jobs that failed to start, by failure code.
 # TYPE js_job_start_failures_total counter
 js_job_start_failures_total{code="no-capacity"} 1

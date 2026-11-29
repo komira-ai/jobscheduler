@@ -12,14 +12,11 @@ use crate::codec::{DecodeError, FORMAT, LATER_FORMAT};
 use crate::interfere::INJECTED;
 use crate::{AllocationRecord, AllocationStep, EndReason, JobStoreError, NewJob, keys};
 
-mod place;
-pub use place::*;
-
 fn injected() -> JobStoreError {
     JobStoreError::Store(StoreError::Failed(INJECTED.to_owned()))
 }
 
-/// The queue is every queued job, the higher priority first, then the earlier queue time, then
+/// The queue is every queued job, the higher priority first, then the earlier submit, then
 /// the lower id; a placed or ended job is not in it; a row a later build wrote is left out,
 /// a row that does not parse is an error, and so is a failed read.
 pub fn queued_lists_the_queue_in_order<B: Backend>(backend: &B) {

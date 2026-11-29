@@ -115,8 +115,8 @@
 //!   capable host (one whose advertised network ceiling covers the job's level and host
 //!   ports, [`ceiling`]) or a machine provider's catalog could ever serve it, else the
 //!   refusal `no-capable-host`.
-//! - the binding order of a queue of jobs ([`walk_in_order`]): the first entry of a pool that
-//!   waits holds one host it could use, closed to the entries behind it.
+//! - the binding order of a queue of jobs ([`walk_in_order`]): an entry that waits closes
+//!   to the entries behind it every host it could use.
 //! - the order of the machine providers of a platform, pass 1 of design 5.6
 //!   ([`Scheduler::set_provider_rank`], [`ProviderRank`]): of the workers that could take a
 //!   request now, those of the first provider in its platform's order, and the score or the

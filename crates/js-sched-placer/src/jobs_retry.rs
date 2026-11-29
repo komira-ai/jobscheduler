@@ -76,7 +76,3 @@ pub(super) fn placeable<'a>(
 #[cfg(test)]
 #[path = "jobs_retry_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "jobs_queue_place_tests.rs"]
-mod queue_place_tests;

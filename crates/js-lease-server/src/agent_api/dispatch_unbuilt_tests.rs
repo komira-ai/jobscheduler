@@ -53,7 +53,7 @@ async fn a_start_that_breaks_a_wire_rule_ends_its_job_failed_to_start() {
 struct Failures(Mutex<Vec<StartFailure>>);
 
 impl crate::metrics::MetricsSink for Failures {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
     fn start_failed(&self, failure: StartFailure) {
         self.0.lock().unwrap().push(failure);
     }

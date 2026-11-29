@@ -18,11 +18,12 @@
 //! valid. The names, roles and paths are the configuration's, read once at start; the token
 //! of `default` is the lease routes' token, read once at start with them.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use js_jobs::ClientName;
+use js_jobs::{ClientName, JobClass};
 use js_registry::Credential;
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq;
@@ -147,6 +148,9 @@ struct Client {
 #[derive(Clone)]
 pub(crate) struct Clients {
     each: Vec<Client>,
+    /// The priority class of each client the configuration gives one ([`JobClass`]); a client
+    /// not here is of the default class.
+    classes: BTreeMap<ClientName, JobClass>,
 }
 
 impl Clients {
@@ -162,7 +166,19 @@ impl Clients {
         };
         Clients {
             each: vec![default],
+            classes: BTreeMap::new(),
         }
+    }
+
+    /// Puts the jobs of the client `name` in `class` ([`Clients::classes`]).
+    pub(crate) fn classify(&mut self, name: ClientName, class: JobClass) {
+        self.classes.insert(name, class);
+    }
+
+    /// The priority class of each client the configuration gives one: the class the server
+    /// records on each job the client submits. A client not here is of the default class.
+    pub(crate) fn classes(&self) -> BTreeMap<ClientName, JobClass> {
+        self.classes.clone()
     }
 
     /// Adds the client `entry` names, whose token is `token`, read from the entry's file.
@@ -197,6 +213,7 @@ impl Clients {
     ) -> Result<Clients, String> {
         let mut again = Clients {
             each: Vec::with_capacity(self.each.len()),
+            classes: self.classes.clone(),
         };
         for client in &self.each {
             let Some(file) = &client.file else {

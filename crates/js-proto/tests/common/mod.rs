@@ -64,8 +64,6 @@ pub fn spec(contents: &str) -> JobSpec {
         layers: Vec::new(),
         mounts: Vec::new(),
         history_key: Default::default(),
-        queue_lead_seconds: 0,
-        rerun_of: String::new(),
         retry: None,
         callback: None,
     }

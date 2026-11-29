@@ -51,7 +51,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// capacity or while it fetches the job's bundle, goes back to queued, in one transaction:
     ///
     /// - the job row, at its version, becomes queued with no host and no placement time (its
-    ///   queue time is kept, so it keeps its place in the queue), takes `requeue`'s bars and
+    ///   submit time is kept, so it keeps its place in the queue), takes `requeue`'s bars and
     ///   queue note, and appends the allocation's host to [`JobRecord::held_refusals`] when
     ///   `requeue` is for [`RequeuedFor::Held`] and to [`JobRecord::capacity_refusals`] when
     ///   it is for [`RequeuedFor::Capacity`], and to neither when it is for

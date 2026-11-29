@@ -41,9 +41,7 @@ fn job(text: &str, state: JobState, retention_ends: Option<StoreTime>) -> JobRec
         start_failure_detail: None,
         lost_cause: None,
         retry_memory_bytes: None,
-        queue_from: None,
-        queue_lead_secs: 0,
-        rerun_taken: false,
+        class: crate::JobClass::Default,
         attempt: crate::AttemptTrail::default(),
     }
 }

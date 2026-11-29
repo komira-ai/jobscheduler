@@ -15,14 +15,16 @@ use crate::ids::IdSource;
 use crate::keys;
 use crate::record::{AllocationRecord, AllocationStep, JobRecord, JobState};
 
-/// The queue order of two jobs: the higher priority first, then the one queued first (by the
-/// store's clock: its submit, or the earlier time its queue lead or the job it reruns gave it,
-/// [`JobRecord::queued_since`]), then the lower job id, so no two jobs tie.
+/// The queue order of two jobs: the higher priority first; then, of one priority, the one whose
+/// class and age rank it first ([`JobRecord::queue_key`]: its submit by the store's clock, less
+/// [`crate::CLASS_STEP`] for each class it is above the other's), so a job of a higher class goes
+/// ahead of a lower one submitted less than the steps between them before it; then the lower job
+/// id, so no two jobs tie. Two jobs of one class are in submit order.
 #[must_use]
 pub fn queue_order(a: &JobRecord, b: &JobRecord) -> Ordering {
     b.priority
         .cmp(&a.priority)
-        .then(a.queued_since().cmp(&b.queued_since()))
+        .then(a.queue_key().cmp(&b.queue_key()))
         .then(a.id.cmp(&b.id))
 }
 
@@ -97,5 +99,5 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 mod reads_tests;
 
 #[cfg(test)]
-#[path = "queue_order_tests.rs"]
-mod order_tests;
+#[path = "queue_class_tests.rs"]
+mod class_tests;

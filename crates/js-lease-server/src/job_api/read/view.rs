@@ -355,10 +355,6 @@ fn spec(id: &str, spec: &JobSpec, priority: i32) -> v1::JobSpec {
             .history_key
             .as_ref()
             .map_or_else(String::new, |class| class.as_str().to_owned()),
-        // Neither is part of the spec a job keeps: the record holds the lead given, which the
-        // view sets beside the priority, and the rerun only as the place it gave.
-        queue_lead_seconds: 0,
-        rerun_of: String::new(),
         retry: spec.retry.as_ref().map(retry),
         callback: spec.callback.as_ref().map(callback),
     }
@@ -418,10 +414,7 @@ fn cancel_requested(job: &JobRecord) -> bool {
 pub(crate) fn job(job: &JobRecord) -> v1::Job {
     v1::Job {
         id: job.id.to_string(),
-        spec: Some(v1::JobSpec {
-            queue_lead_seconds: job.queue_lead_secs,
-            ..spec(job.id.as_str(), &job.spec, job.priority)
-        }),
+        spec: Some(spec(job.id.as_str(), &job.spec, job.priority)),
         state: state(job.state).into(),
         start_failure: start_failure(job.state).into(),
         start_failure_detail: job.start_failure_detail.clone().unwrap_or_default(),

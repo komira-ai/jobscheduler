@@ -564,7 +564,7 @@ fn an_input_failure_on_a_job_that_never_ran_is_ignored() {
 struct Failures(Mutex<Vec<StartFailure>>);
 
 impl MetricsSink for Failures {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
     fn start_failed(&self, failure: StartFailure) {
         self.0.lock().unwrap().push(failure);
     }

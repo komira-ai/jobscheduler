@@ -142,7 +142,8 @@ fn full_shown() -> v1::JobSpec {
             protocol: v1::PortProtocol::Tcp.into(),
         }],
         history_key: Default::default(),
-        ..v1::JobSpec::default()
+        retry: None,
+        callback: None,
     }
 }
 

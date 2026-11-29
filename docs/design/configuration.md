@@ -58,7 +58,13 @@ table:
 name       = "ci"                             # 1 to 40 bytes of letters, digits, '.', '_' and '-'; unique; not "default"
 token_file = "/run/credentials/js/ci-token"   # owner-only (0600 or 0400), one token of at least 32 bytes, as client_token_file
 role       = "client"                         # optional: "client" (the default) or "operator"; anything else is refused
+class      = "pr-check"                       # optional: "default" (the default), "pr-check" or "release"; anything else is refused
 ```
+
+The `class` is the priority class of every job the client submits ([queue-place.md](queue-place.md)): a release job goes ahead of
+the pull-request checks submitted less than ten minutes before it, and a check ahead of the default class's jobs likewise. No
+request names a class, so a client's jobs are raised only by its entry here; give release workflows a client of their own. A
+change of class takes a restart, as a change of role does, and applies to the jobs submitted after it.
 
 A start is refused, naming the entry and never the token, for two clients of one name, a client named `default`, a name that is not
 one, a short token, a token file others can read, the same token in two entries, and a client token that the join token file of the
@@ -224,7 +230,8 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 | `js_callback_pending` | gauge | | the completion callbacks of ended jobs not yet delivered, abandoned or expired, claimed or not, read from the store's due entries; one past its deadline counts until a try finds it expired; only with the job service on |
 | `js_job_placements_total` | counter | | the queued jobs placed on a host |
 | `js_queue_wait_seconds` | histogram | | each placed job's wait from its submit to its placement |
-| `js_queue_wait_led_seconds` | histogram | | the waits of the placed jobs that had a queue lead (`JobSpec.queue_lead_seconds`, a release build's jobs), from submit to placement: a part of `js_queue_wait_seconds`, so the waits of the jobs without a lead are the difference of the two |
+| `js_queue_wait_release_seconds` | histogram | | the waits of the placed jobs of the class `release` ([queue-place.md](queue-place.md)), a part of `js_queue_wait_seconds` |
+| `js_queue_wait_pr_check_seconds` | histogram | | the waits of the placed jobs of the class `pr-check`, a part of `js_queue_wait_seconds` |
 | `js_job_start_failures_total` | counter | `code` | the jobs that failed to start, by code (`no-capacity`, `start-timeout`, `exclusive-not-ready`, `agent-refused`, `input-unavailable`); a start failure that a job's retry policy follows with another attempt is a retry, not counted here |
 | `js_jobs_lost_total` | counter | | the jobs lost: their host read gone by the job pass, or their container missing from the first listing after a new hello; a loss that a job's retry policy follows with another attempt is a retry, not counted here |
 | `js_job_retries_total` | counter | `outcome` | the attempts of jobs that ended in a way that retries and were followed by another attempt, by how they ended: `start-failed` (a start failure of the host's: a start timeout, an input the host could not read, a refusal with a code of the host), `host-lost`, or `host-memory` (the kernel ended the attempt for its host's memory, retried whatever the job's retry policy) (`docs/design/job-retry-and-completion-callback.md`, section 3.3) |

@@ -9,12 +9,12 @@ use js_state::{Cond, ResumeToken, ScanRange, Store, StoreTime, Txn, TxnRead, Ver
 use js_types::HostId;
 
 use crate::attempt::AttemptTrail;
+use crate::class::JobClass;
 use crate::codec::{Carried, DecodeError, decode_allocation, decode_job};
 use crate::error::JobStoreError;
 use crate::ids::{AllocationId, ClientName, IdSource, JobId, RandomIds};
 use crate::keys;
 use crate::queue::QueueTrail;
-use crate::queue_place::{Entry, QueueHint};
 use crate::record::{
     AllocationRecord, AllocationStep, Booked, EndReason, HostBooking, JobRecord, JobSpec, JobState,
     may_move,
@@ -38,7 +38,6 @@ mod live;
 mod marks;
 mod nodes;
 mod queue;
-mod rerun;
 mod sizes;
 mod status;
 mod table_changes;
@@ -423,26 +422,20 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         job: NewJob,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
-        self.insert_queued_hinted(job, &QueueHint::default(), stored)
+        self.insert_queued_classed(job, JobClass::Default, stored)
     }
 
-    /// [`JobStore::insert_queued_after_get`], with the place in the queue `hint` asks for
-    /// ([`QueueHint`]): a job this call records is queued from that place, kept in its row
-    /// ([`JobRecord::queue_from`]). The job `hint.rerun_of` names is read only for a job this call
-    /// records; a stored job answered is as it was recorded, whatever the hint. When the job takes
-    /// the earlier job's place, the same commit marks that place taken
-    /// ([`JobRecord::rerun_taken`]) at the version read, so one earlier job hands its place to one
-    /// rerun; when the earlier row changed before the commit (another rerun took the place
-    /// first), the job is recorded again as though the hint named no earlier job.
+    /// [`JobStore::insert_queued_after_get`] for a job of `class`, the class its submitter's
+    /// client is of ([`JobClass`]): a job this call records is of that class, kept in its row
+    /// ([`JobRecord::class`]); a stored job answered is as it was recorded, whatever the class.
+    /// Like the priority, the class is not part of the job a same-id resubmit is compared on.
     ///
     /// # Errors
-    /// As [`JobStore::insert_queued`]. The job `hint.rerun_of` names is never a cause: when its
-    /// row cannot be read or changes before the commit, the job is queued as though the hint
-    /// named none.
-    pub fn insert_queued_hinted(
+    /// As [`JobStore::insert_queued`].
+    pub fn insert_queued_classed(
         &self,
         job: NewJob,
-        hint: &QueueHint,
+        class: JobClass,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
         let NewJob {
@@ -451,23 +444,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             priority,
             client,
         } = job;
-        // The earlier job is read only for a job this call may record; a row that cannot be
-        // read (a later build's, or a failed read) hands over nothing: the hint never refuses.
-        let earlier = match (&stored, &hint.rerun_of) {
-            (None, Some(earlier)) => self.read_job(earlier).ok().flatten(),
-            _ => None,
-        };
-        let named = earlier.as_ref().map(|(record, _)| record);
-        let entry = Entry::of(hint, named, client.as_ref());
-        let job = (spec, priority, entry);
-        let first = self.insert_entered(id.clone(), &job, client.clone(), stored, earlier.as_ref());
-        if earlier.is_none() || !matches!(first, Err(JobStoreError::Stale { .. })) {
-            return first;
+        match id {
+            Some(id) => self.insert_with_id(id, spec, (priority, class), client, stored),
+            None => self.insert_minted(&spec, (priority, class), client.as_ref()),
         }
-        // The earlier job's row moved between the read and the commit, most often because
-        // another rerun took its place first: recorded as though it named no earlier job.
-        let job = (job.0, job.1, entry.without_rerun());
-        self.insert_entered(id, &job, client, None, None)
     }
 
     /// The stored job `id` when it is the same job as `spec`, `None` when there is none.
@@ -480,17 +460,17 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     fn insert_with_id(
         &self,
         id: JobId,
-        job: &(JobSpec, i32, Entry),
+        spec: JobSpec,
+        rank: (i32, JobClass),
         client: Option<ClientName>,
         stored: Option<JobRecord>,
-        earlier: Option<&(JobRecord, Version)>,
     ) -> Result<Inserted, JobStoreError> {
         if let Some(record) = stored {
-            return held(record, &id, &job.0);
+            return held(record, &id, &spec);
         }
         let (record, written) = self.write_stamped(&mut |now| {
-            let record = queued_record(id.clone(), job, client.clone(), now);
-            self.recorded_taking(record, job.2, earlier, now)
+            let record = queued_record(id.clone(), spec.clone(), rank, client.clone(), now);
+            self.recorded(record)
         })?;
         match written {
             Ok((_, step)) => Ok(Inserted {
@@ -498,8 +478,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 created: true,
                 step: Some(step),
             }),
-            // Another writer recorded the id between the read and the commit, or the earlier
-            // job's row moved (answered stale, and recorded again without its place).
+            // Another writer recorded the id between the read and the commit.
             Err(_) => self
                 .same_job(&record.id, &record.spec)?
                 .ok_or(JobStoreError::Stale {
@@ -510,15 +489,15 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 
     fn insert_minted(
         &self,
-        job: &(JobSpec, i32, Entry),
+        spec: &JobSpec,
+        rank: (i32, JobClass),
         client: Option<&ClientName>,
-        earlier: Option<&(JobRecord, Version)>,
     ) -> Result<Inserted, JobStoreError> {
         for _ in 0..MINT_TRIES {
             let id = JobId::minted(self.ids.mint()?);
             let (record, written) = self.write_stamped(&mut |now| {
-                let record = queued_record(id.clone(), job, client.cloned(), now);
-                self.recorded_taking(record, job.2, earlier, now)
+                let record = queued_record(id.clone(), spec.clone(), rank, client.cloned(), now);
+                self.recorded(record)
             })?;
             if let Ok((_, step)) = written {
                 return Ok(Inserted {
@@ -526,12 +505,6 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                     created: true,
                     step: Some(step),
                 });
-            }
-            // A commit of a job that named an earlier job lost, to the earlier row's move or to a
-            // minted id taken (the two are not told apart): answered stale, so the job is recorded
-            // again without the place.
-            if earlier.is_some() {
-                return Err(JobStoreError::Stale { id: record.id });
             }
         }
         Err(JobStoreError::IdSpaceExhausted { tries: MINT_TRIES })
@@ -908,18 +881,18 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     }
 }
 
-/// The record of the job `(spec, priority, entry)` recorded as `id` at `submitted_at`, queued
-/// from the place `entry` gives it.
+/// The record of the job `id` as it is queued, submitted at `submitted_at`.
 fn queued_record(
     id: JobId,
-    (spec, priority, entry): &(JobSpec, i32, Entry),
+    spec: JobSpec,
+    (priority, class): (i32, JobClass),
     client: Option<ClientName>,
     submitted_at: StoreTime,
 ) -> JobRecord {
     JobRecord {
         id,
-        spec: spec.clone(),
-        priority: *priority,
+        spec,
+        priority,
         state: JobState::Queued,
         submitted_at,
         placed_at: None,
@@ -942,9 +915,7 @@ fn queued_record(
         start_failure_detail: None,
         lost_cause: None,
         retry_memory_bytes: None,
-        queue_from: entry.queue_from(submitted_at),
-        queue_lead_secs: entry.lead_secs,
-        rerun_taken: false,
+        class,
     }
 }
 

@@ -138,8 +138,8 @@ struct Watched<'a> {
 }
 
 impl PassMetrics for Watched<'_> {
-    fn job_placed(&self, waited: Duration, led: bool) {
-        self.metrics.job_placed(waited, led);
+    fn job_placed(&self, waited: Duration) {
+        self.metrics.job_placed(waited);
     }
 
     fn store_write_failed(&self) {

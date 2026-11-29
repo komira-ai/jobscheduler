@@ -53,7 +53,7 @@ fn dispatch_of<S: Store>(rig: &Rig<S>, on: &str) -> Vec<(crate::DispatchKind, Jo
 }
 
 /// A placed job of a share of `host-a` whose start the host refused as held goes back to
-/// queued in one commit: no host and no placement time, its queue time and so its place in
+/// queued in one commit: no host and no placement time, its submit time and so its place in
 /// the queue kept, the bars and the note given, the host appended to its held refusals and its
 /// failed prepares not counted; its allocation is freed with `Refused` at the commit's time,
 /// with the rows given beside it, and its start leaves the host's dispatch queue with no stop
@@ -387,7 +387,7 @@ where
 }
 
 /// A job whose start `host-a` refused for capacity goes back to queued as after a held refusal
-/// (its queue time kept, its allocation freed with `Refused` at once, its start gone from the
+/// (its submit time kept, its allocation freed with `Refused` at once, its start gone from the
 /// dispatch queue with no stop, the bars and the note given, no failed prepare counted) but
 /// the host is appended to its capacity refusals and not to its held refusals. A later held
 /// refusal on another host is appended to the held refusals and leaves the capacity refusals

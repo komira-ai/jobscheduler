@@ -27,7 +27,7 @@ struct Counts {
 }
 
 impl MetricsSink for Counts {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
     fn start_failed(&self, _: StartFailure) {}
     fn job_lost(&self) {}
     fn store_write_failed(&self) {}

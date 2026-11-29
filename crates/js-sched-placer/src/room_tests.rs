@@ -79,7 +79,7 @@ struct Rig {
 struct Quiet;
 
 impl PassMetrics for Quiet {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
 
     fn store_write_failed(&self) {}
 }

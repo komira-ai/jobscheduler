@@ -151,7 +151,7 @@ fn process_sink() {
 struct Told(Mutex<Vec<(HostId, &'static str)>>);
 
 impl PassMetrics for Told {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
 
     fn store_write_failed(&self) {}
 

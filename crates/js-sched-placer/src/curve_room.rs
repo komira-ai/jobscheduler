@@ -41,10 +41,10 @@
 //! A job of a curve class that no curve host fits waits, however long, and is never tested with
 //! its flat number instead: its flat number is its class's sustained level, below its bursts.
 //! It cannot starve. The walk takes the queue in its order (the higher priority first, then the
-//! earlier queue time), the first job of a pool placed nowhere holds one host it could run on,
-//! closed to every job behind it ([`js_sched::walk_in_order`]), so a job submitted later takes
-//! none of the room on it; and since its booking is held to each host's cores, the host fits it
-//! once its other bookings and readings leave room. A job behind it becomes the head in turn.
+//! earlier submit) and a job placed nowhere closes to every job behind it each host it could run
+//! on ([`js_sched::walk_in_order`]), so a job submitted later takes none of the room it waits
+//! for; and since its booking is held to each host's cores, every host it can run on fits it
+//! once the host's other bookings and readings leave room, an empty host first of all.
 
 use std::collections::{BTreeMap, BTreeSet};
 

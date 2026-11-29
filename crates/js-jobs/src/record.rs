@@ -461,13 +461,9 @@ pub struct JobRecord {
     pub attempt: AttemptTrail,
     /// The least memory later attempts book after a kill at its own limit ([`crate::after_kill`]).
     pub retry_memory_bytes: Option<u64>,
-    /// Its queue time when earlier than its submit ([`crate::QueueHint`]); `None` on old rows.
-    pub queue_from: Option<StoreTime>,
-    /// Its queue lead in whole seconds, at most [`crate::MAX_QUEUE_LEAD`]; `0` for none.
-    pub queue_lead_secs: u32,
-    /// Whether a rerun has taken its place in the queue ([`crate::QueueHint::rerun_of`]): a job
-    /// hands its place over once, so it hands over nothing after that. `false` on old rows.
-    pub rerun_taken: bool,
+    /// Its priority class, from its submitter's client ([`crate::JobClass`]); the default on rows
+    /// recorded before classes.
+    pub class: crate::JobClass,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }

@@ -83,7 +83,7 @@ use std::time::Duration;
 
 use js_callback::{CallbackAnswer, FailureClass};
 use js_elastic::{Acquired, Refusal, RefusalCode};
-use js_jobs::StartFailure;
+use js_jobs::{JobClass, StartFailure};
 use js_sched_placer::engine::TablesFrom;
 use js_state::{Clock, StoreTime};
 use js_types::{HostId, Monotonic};
@@ -96,9 +96,13 @@ pub(crate) use scrape::router;
 /// Told of each event the metrics count. Called on the paths that make the event happen, so
 /// a method neither blocks nor calls back into the server: it bumps a counter.
 pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
-    /// A queued job was placed, `waited` after it was submitted; `led` when it had a queue lead
-    /// ([`js_jobs::JobRecord::queue_lead_secs`]).
-    fn job_placed(&self, waited: Duration, led: bool);
+    /// A queued job was placed, `waited` after it was submitted.
+    fn job_placed(&self, waited: Duration);
+    /// [`MetricsSink::job_placed`] for a job of `class` ([`js_jobs::JobRecord::class`]); by
+    /// default the class is not counted.
+    fn job_placed_as(&self, waited: Duration, _class: JobClass) {
+        self.job_placed(waited);
+    }
     /// A job failed to start, for `failure`.
     fn start_failed(&self, failure: StartFailure);
     /// A job was lost.
@@ -261,7 +265,7 @@ fn code_label(detail: &str) -> &str {
 pub(crate) struct NoMetrics;
 
 impl MetricsSink for NoMetrics {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
     fn start_failed(&self, _: StartFailure) {}
     fn job_lost(&self) {}
     fn store_write_failed(&self) {}
@@ -277,8 +281,12 @@ pub(crate) struct PassSink<'a>(pub(crate) &'a dyn MetricsSink);
 // The pass's trait is named by its path, so that its methods never meet the sink's own in a
 // call here.
 impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
-    fn job_placed(&self, waited: Duration, led: bool) {
-        self.0.job_placed(waited, led);
+    fn job_placed(&self, waited: Duration) {
+        self.0.job_placed(waited);
+    }
+
+    fn job_placed_as(&self, waited: Duration, class: JobClass) {
+        self.0.job_placed_as(waited, class);
     }
 
     fn store_write_failed(&self) {
@@ -299,7 +307,7 @@ impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
 }
 
 impl js_sched_placer::engine::jobs::PassMetrics for NoMetrics {
-    fn job_placed(&self, _: Duration, _: bool) {}
+    fn job_placed(&self, _: Duration) {}
     fn store_write_failed(&self) {}
 }
 
@@ -633,8 +641,10 @@ fn fails_over(answer: &Acquired) -> bool {
 pub(crate) struct Recorder {
     placed: AtomicU64,
     queue_wait: Histogram,
-    /// The queue waits of the placed jobs that had a queue lead, a part of `queue_wait`.
-    queue_wait_led: Histogram,
+    /// The queue waits of the placed jobs of the class `release`, a part of `queue_wait`.
+    queue_wait_release: Histogram,
+    /// The queue waits of the placed jobs of the class `pr-check`, a part of `queue_wait`.
+    queue_wait_pr_check: Histogram,
     start_failures: [AtomicU64; 5],
     lost: AtomicU64,
     store_write_failures: AtomicU64,
@@ -661,7 +671,8 @@ impl Default for Recorder {
         Self {
             placed: AtomicU64::new(0),
             queue_wait: Histogram::new(QUEUE_WAIT),
-            queue_wait_led: Histogram::new(QUEUE_WAIT),
+            queue_wait_release: Histogram::new(QUEUE_WAIT),
+            queue_wait_pr_check: Histogram::new(QUEUE_WAIT),
             start_failures: Default::default(),
             lost: AtomicU64::new(0),
             store_write_failures: AtomicU64::new(0),
@@ -684,11 +695,17 @@ impl Default for Recorder {
 }
 
 impl MetricsSink for Recorder {
-    fn job_placed(&self, waited: Duration, led: bool) {
+    fn job_placed(&self, waited: Duration) {
         self.placed.fetch_add(1, Ordering::Relaxed);
         self.queue_wait.observe(waited);
-        if led {
-            self.queue_wait_led.observe(waited);
+    }
+
+    fn job_placed_as(&self, waited: Duration, class: JobClass) {
+        self.job_placed(waited);
+        match class {
+            JobClass::Release => self.queue_wait_release.observe(waited),
+            JobClass::PrCheck => self.queue_wait_pr_check.observe(waited),
+            JobClass::Default => {}
         }
     }
 

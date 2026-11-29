@@ -12,7 +12,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
-use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
+use js_jobs::{Booked, JobClass, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
 use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
 use js_types::HostId;
 use tower::ServiceExt;
@@ -120,8 +120,8 @@ async fn fixture(name: &str) -> Fixture {
         .drain(&HostId::new("host-d").unwrap())
         .unwrap();
     let recorder = Arc::new(Recorder::default());
-    recorder.job_placed(Duration::from_secs(1), false);
-    recorder.job_placed(Duration::from_secs(45), true);
+    recorder.job_placed_as(Duration::from_secs(1), JobClass::PrCheck);
+    recorder.job_placed_as(Duration::from_secs(45), JobClass::Release);
     for failure in [
         StartFailure::NoCapacity,
         StartFailure::StartTimeout,
@@ -923,4 +923,27 @@ async fn a_failed_read_of_the_job_tables_answers_503() {
         );
         assert!(line.contains("error="), "{line}");
     }
+}
+
+/// Asserts that a placed job's wait counts in `js_queue_wait_seconds` whatever its class, and in
+/// the family of its class only: release in `js_queue_wait_release_seconds`, pr-check in
+/// `js_queue_wait_pr_check_seconds`, the default class in neither. Catches a wait counted in the
+/// wrong class's family, or a default-class job counted as one of them.
+#[test]
+fn a_placed_jobs_wait_counts_in_the_family_of_its_class_only() {
+    let recorder = Recorder::default();
+    let counts = |recorder: &Recorder| {
+        (
+            recorder.queue_wait.read().1,
+            recorder.queue_wait_release.read().1,
+            recorder.queue_wait_pr_check.read().1,
+        )
+    };
+    recorder.job_placed_as(Duration::from_secs(2), JobClass::Default);
+    assert_eq!(counts(&recorder), (1, 0, 0));
+    recorder.job_placed_as(Duration::from_secs(2), JobClass::Release);
+    assert_eq!(counts(&recorder), (2, 1, 0));
+    recorder.job_placed_as(Duration::from_secs(2), JobClass::PrCheck);
+    assert_eq!(counts(&recorder), (3, 1, 1));
+    assert_eq!(recorder.placed.load(Ordering::Relaxed), 3);
 }
