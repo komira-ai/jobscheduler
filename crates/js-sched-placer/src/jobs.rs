@@ -48,9 +48,9 @@
 //!    against each pass's time, so a cordon placed through another server keeps the host out
 //!    too), each as an [`OpenHost`]:
 //!    the network ceiling its hello advertises, whether it reported that it runs host jobs and
-//!    the machine provider it is of, read again on every pass. Of the hosts that could take a
-//!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
-//!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
+//!    the machine provider it is of, read again on every pass. Of the hosts that could take a job
+//!    now (capable, within the unread bound, `unread`, with room under the CPU slack and the memory
+//!    percent and in the host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
 //!    within the slack instead of the CPU of both, and a job whose curve fits such a host
 //!    offered first the one where its fullest slot is the lowest, before any other host:

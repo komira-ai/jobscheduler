@@ -44,7 +44,7 @@ impl Engine {
     /// charged every job's prediction in full), it holds a job no reading covers yet, and their
     /// predictions with the job's (held to the host's cores) are above the bound. A host with
     /// nothing unread takes any one job, however large, so a job above the bound still runs.
-    fn unread_refusal(&self, host: &HostId, cpu_millis: u64) -> Option<Refusal> {
+    pub(super) fn unread_refusal(&self, host: &HostId, cpu_millis: u64) -> Option<Refusal> {
         let worker = map::worker(host);
         let capacity = self.sched.capacity(&worker);
         let cores = capacity.map_or(0, |capacity| capacity.cpu_millis);
