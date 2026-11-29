@@ -229,6 +229,14 @@ pub const CWD_IN_TREE: &str = "cwd-in-tree";
 /// `--host-port`. Nothing was created. A mistake of the host's
 /// configuration, not of the job or the host's state; an image layer outside every
 /// `--image-allow` entry is [`IMAGE_NOT_ALLOWED`] instead.
+///
+/// The macOS native runtime also gives it for a mount that breaks the rules of its trees
+/// root (`--native-trees-root`): a directory that is the root, that resolves out of it, that
+/// is not a tree the provider answered for the start's own run, or that is mounted read-write
+/// or without `no_exec`, and a mount that holds the root. There the provider may have
+/// answered already (the agent releases what it prepared), and the cause need not be the
+/// host's configuration: a provider that answers its trees at a path the agent does not take
+/// as one of the run's has every start that mounts one refused on every Mac.
 pub const INPUT_NOT_ALLOWED: &str = "input-not-allowed";
 /// As the detail of a `failed_to_start` result: a host path of a layer or a mount, or a
 /// mount's `sub_path`, that is missing, is not a directory, cannot be read, or whose lookup
