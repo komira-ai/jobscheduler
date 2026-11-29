@@ -174,6 +174,7 @@ mod memory_curve;
 mod profile;
 mod run;
 mod store;
+mod stored;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -194,6 +195,7 @@ pub use store::{
     CpuCounts, Estimate, Fallback, MAX_KEYS, MAX_KEYS_PER_INSTANCE, MAX_PINNED, STALE_DAYS,
     Summaries,
 };
+pub use stored::StoredClass;
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,

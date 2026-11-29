@@ -79,13 +79,15 @@
 //! The estimator learns from a job when its allocation is freed: [`JobSizes::freed`] names
 //! the jobs whose live allocations are gone since the last pass, and
 //! [`JobSizes::observe`] feeds each one that ended with a result, with what its allocation
-//! booked. After a server's start, [`JobSizes::observe`] is fed every ended job the job store
-//! still holds, oldest free first and each page in the order its jobs ended, and then the runs the passes freed meanwhile, which
-//! were held for it ([`Teaching`]): the job records are the history, and nothing else is
-//! stored. Until then a job is sized from an interim history ([`Teaching`]): the runs of the
-//! newest freed allocations the start read, and the runs the passes freed since (the cold size
-//! only for a class, a fallback and a client with no run among them), which the teaching then
-//! drops. A run is taught to the job's class and, when the job names one, to its fallback class
+//! booked. What the passes size from is kept in the store after each pass (`stored`), and a
+//! server's start loads it before it listens, so its first pass sizes every job as the last
+//! server did ([`SchedPlacer::load_sizes`]). A start with nothing kept to load feeds
+//! [`JobSizes::observe`] every ended job the job store still holds, oldest free first and each
+//! page in the order its jobs ended, and then the runs the passes freed meanwhile, which were
+//! held for it ([`Teaching`]). Until then a job is sized from an interim history ([`Teaching`]):
+//! the runs of the newest freed allocations the start read, and the runs the passes freed since
+//! (the cold size only for a class, a fallback and a client with no run among them), which the
+//! teaching then drops, or keeps as the history when its read did not end. A run is taught to the job's class and, when the job names one, to its fallback class
 //! (once, when the two are one class), and, unless it is a memory kill, to its client's whole
 //! history on its platform ([`JobSizes::client_key_of`]).
 //!
@@ -181,6 +183,7 @@ use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
 pub use profile::Curves;
+pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
 
 #[cfg(test)]
@@ -192,6 +195,8 @@ mod kill;
 mod profile;
 #[path = "sizes_retried.rs"]
 mod retried;
+#[path = "sizes_stored.rs"]
+mod stored;
 #[path = "sizes_teach.rs"]
 mod teach;
 
@@ -337,6 +342,8 @@ pub struct JobSizes {
     /// [`Curves::Off`]. Nothing the sizes book reads them; [`JobSizes::curve_of`] reads them,
     /// for the placer to book by under [`Curves::On`] and to judge by under [`Curves::Shadow`].
     profiles: Option<profile::Profiles>,
+    /// What the store holds of these sizes and what changed since they were last written.
+    stored: stored::Stored,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).
     fit: RunFit,
 }
@@ -424,10 +431,12 @@ impl JobSizes {
         self.bounds = Some(bounds);
         for (key, run, day) in std::mem::take(&mut self.pending) {
             let _ = self.summaries.observe(&key, &run, day, &bounds);
+            self.stored.summary_changed(&key);
         }
         if let Some(held) = &mut self.held {
             for (key, run, day) in std::mem::take(&mut held.pending) {
                 let _ = held.interim.observe(&key, &run, day, &bounds);
+                self.stored.summary_changed(&key);
             }
         }
     }
@@ -627,7 +636,12 @@ impl JobSizes {
     /// while a teaching of the ended jobs is begun and not taught ([`Teaching`]).
     fn freed_run(&mut self, job: JobRecord, booked: Booked) {
         match &mut self.held {
-            Some(held) => held.hold(job, booked, self.bounds),
+            Some(held) => {
+                let taught = held.hold(job, booked, self.bounds);
+                taught
+                    .iter()
+                    .for_each(|key| self.stored.summary_changed(key));
+            }
             None => {
                 let _ = self.observe_logged(&job, booked, true);
             }

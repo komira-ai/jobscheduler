@@ -3,6 +3,10 @@
 //! store still holds, in the order they were freed, so that a restart forgets no size the store's
 //! retention keeps. Each pass teaches the jobs it sees freed.
 //!
+//! A start that finds the sizes the last server kept in the store loads them instead
+//! ([`begin`], [`SchedPlacer::load_sizes`]) and teaches nothing: its first pass sizes every job
+//! as that server did.
+//!
 //! The start does not wait for it. It begins the teaching ([`begin`]), which reads the live
 //! allocations and the runs of the newest freed allocations, at most [`BRIDGE_PAGES`] pages of
 //! them, so what it reads is set by the jobs running and that bound, not by the history the
@@ -43,8 +47,8 @@ pub(crate) enum Taught {
         /// The ended jobs that taught a class a memory sample.
         classes: usize,
     },
-    /// No teaching was begun and none failed: the server keeps no job tables, or the teaching
-    /// was taught already.
+    /// No teaching was begun and none failed: the server keeps no job tables, it loaded the
+    /// sizes the last server kept in the store, or the teaching was taught already.
     Nothing,
     /// The start's read of the live allocations failed, so no teaching was begun.
     AllocationsUnread,
@@ -84,14 +88,33 @@ struct Begun {
     jobs: Arc<ServerJobs>,
 }
 
-/// Begins the teaching of the ended jobs of `jobs` to `placer`
-/// ([`SchedPlacer::begin_teaching`]): reads the live allocations, and the runs of the newest
-/// [`BRIDGE_PAGES`] pages of freed allocations at most, which the jobs placed before the
+/// Loads the job sizes the last server kept in the store ([`SchedPlacer::load_sizes`]), so the
+/// first pass sizes every job as that server did, and begins no teaching; with none to load (or
+/// a load that fails, which is logged), begins the teaching of the ended jobs of `jobs` to
+/// `placer` ([`SchedPlacer::begin_teaching`]): reads the live allocations, and the runs of the
+/// newest [`BRIDGE_PAGES`] pages of freed allocations at most, which the jobs placed before the
 /// ended jobs are taught are sized from. A read of the live allocations that fails is
 /// logged, and the server starts with no history: every class books its cold size until its
 /// jobs run again, which is what a server with an empty store does, so the start is not
 /// refused for it.
 pub(crate) fn begin(placer: &Arc<SchedPlacer>, jobs: &Arc<ServerJobs>) -> Sizes {
+    match placer.load_sizes(jobs.as_ref()) {
+        Ok(Some(loaded)) => {
+            info!(
+                summaries = loaded.summaries,
+                classes = loaded.classes,
+                unread = loaded.unread,
+                live = loaded.live,
+                writes = loaded.writes,
+                "the job sizes were loaded from the store: the first pass sizes every job as the last server did"
+            );
+            return Sizes::default();
+        }
+        Ok(None) => {}
+        Err(error) => {
+            warn!(%error, "the job sizes kept in the store were not read: they are taught from the ended jobs");
+        }
+    }
     match placer.begin_teaching(jobs.as_ref(), BRIDGE_PAGES) {
         Ok(teaching) => Sizes {
             begun: Mutex::new(Some(Begun {
