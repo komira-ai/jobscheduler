@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use crate::MIB;
 use crate::curve::{CURVE_SLOTS, TAIL_SLOT, age_slot};
 use crate::profile::{CHECK_RUNS, MIN_SLOT_RUNS, Profile};
+use crate::stored::{Reader, Writer};
 use crate::summary::sized;
 
 /// What a class would hold at each slot of a job's age, and how many kept runs reached each slot.
@@ -101,6 +102,20 @@ pub struct HeldOut {
 }
 
 impl HeldOut {
+    /// Writes the window's stored form ([`crate::StoredClass`]): each scored run's flag, oldest
+    /// first.
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.len(self.missed.len());
+        self.missed.iter().for_each(|missed| out.flag(*missed));
+    }
+
+    /// Reads a window [`HeldOut::write`] wrote: at most [`CHECK_RUNS`] scored runs.
+    pub(crate) fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            missed: input.list(CHECK_RUNS, Reader::flag)?,
+        })
+    }
+
     /// Records one scored run, `missed` when it held more than its charge; the window keeps the
     /// last [`CHECK_RUNS`].
     pub fn push(&mut self, missed: bool) {

@@ -30,8 +30,8 @@
 //! may have found it already freed: the passes teach it, once. A job freed after the teaching
 //! began is followed from its begin until the passes hand its run over, so a page never teaches
 //! it. A teaching whose read failed or stopped before its last page teaches none of what it
-//! read (its copy is dropped), as a start whose read failed does, and still teaches the runs the
-//! passes held.
+//! read (its copy is dropped) and keeps the interim history the passes sized from as the
+//! history, so no size changes, and teaches the runs the passes held to the profiles.
 //!
 //! With the profiles in shadow, the runs the passes held are checked against their classes'
 //! profiles only when they are taught, so a teaching logs, after the ended jobs and before the
@@ -50,7 +50,8 @@ use js_sizing::Bounds;
 
 use super::kill::{Kills, kills_of};
 use super::profile::Profiles;
-use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run, run_of};
+use super::retried::run_or_kill_of;
+use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run};
 use crate::place::SchedPlacer;
 
 /// The freed jobs a teaching of the ended jobs holds until it is taught ([`Teaching`]).
@@ -64,8 +65,9 @@ pub(super) struct Held {
     pub(super) named: BTreeSet<JobId>,
     /// What the passes size from until the teaching is taught: the history as it stood when the
     /// teaching began, taught the runs of the newest freed allocations the begin read and each
-    /// held run as a pass frees it. Dropped once the teaching is taught, which teaches the ended
-    /// jobs and the held runs to the history, so it never changes the history that is kept.
+    /// held run as a pass frees it. Dropped once a teaching read through is taught, which
+    /// teaches the ended jobs and the held runs to the history; the history itself once a
+    /// teaching whose read did not end is taught.
     pub(super) interim: Summaries,
     /// The runs the interim history is taught once bounds are known, in the order they came:
     /// those learned before any host was known.
@@ -74,31 +76,46 @@ pub(super) struct Held {
 
 impl Held {
     /// Holds the run of `job`, freed booked as `booked`, and teaches it to the interim history
-    /// ([`Held::learn`]).
-    pub(super) fn hold(&mut self, job: JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        self.learn(&job, booked, bounds, Kills::Freed);
+    /// ([`Held::learn`]); answers the keys it taught (or holds until bounds are known).
+    pub(super) fn hold(
+        &mut self,
+        job: JobRecord,
+        booked: Booked,
+        bounds: Option<Bounds>,
+    ) -> Vec<Key> {
+        let taught = self.learn(&job, booked, bounds, Kills::Freed);
         self.runs.push((job, booked));
+        taught
     }
 
     /// Teaches the interim history the kills of `job` a reading of `which` teaches, then its run,
     /// booked as `booked`, to the keys [`JobSizes::observe`] teaches them to, in the same order:
     /// at once against `bounds`, or, while no bounds are known, once they are
     /// ([`JobSizes::set_bounds`]), as the history holds such a run. A job that teaches the
-    /// history nothing teaches it nothing.
-    fn learn(&mut self, job: &JobRecord, booked: Booked, bounds: Option<Bounds>, which: Kills) {
+    /// history nothing teaches it nothing. Answers the keys it taught or holds.
+    fn learn(
+        &mut self,
+        job: &JobRecord,
+        booked: Booked,
+        bounds: Option<Bounds>,
+        which: Kills,
+    ) -> Vec<Key> {
         let kills = kills_of(job, booked, which);
-        let run = run_of(job, booked).map(|(run, day, _)| (run, day));
+        let run = run_or_kill_of(job, booked).map(|(run, day, _)| (run, day));
         let runs = kills.iter().map(|kill| (kill.run, kill.day)).chain(run);
+        let mut taught = Vec::new();
         for (run, day) in runs {
             for key in keys_of_run(job, &run) {
                 match bounds {
                     Some(bounds) => {
                         let _ = self.interim.observe(&key, &run, day, &bounds);
                     }
-                    None => self.pending.push((key, run, day)),
+                    None => self.pending.push((key.clone(), run, day)),
                 }
+                taught.push(key);
             }
         }
+        taught
     }
 }
 
@@ -285,7 +302,10 @@ impl SchedPlacer {
             ..Held::default()
         };
         for (job, booked) in &newest {
-            held.learn(job, *booked, sizes.bounds, Kills::Every);
+            let taught = held.learn(job, *booked, sizes.bounds, Kills::Every);
+            taught
+                .iter()
+                .for_each(|key| sizes.stored.summary_changed(key));
         }
         sizes.held = Some(held);
         Ok(Teaching {
@@ -302,7 +322,8 @@ impl SchedPlacer {
     /// Teaches the history `teaching` (the module docs): when it was read through, its history,
     /// taught each ended job it read that the passes did not follow, page by page, becomes the
     /// history; then each run the passes held since it was begun is taught, in the order they
-    /// freed them. From then on each pass
+    /// freed them. When it was not, the interim history the passes sized from becomes the
+    /// history, and the held runs teach the profiles and the fit alone. From then on each pass
     /// teaches what it frees. With profiles kept (`Curves::Shadow`) it logs, between the two,
     /// that the shadow checks start: the classes profiled, the ended jobs taught and the
     /// seconds since the teaching was begun, on the placer's clock. Answers how many of the
@@ -315,6 +336,7 @@ impl SchedPlacer {
         let (ended, taught) = match teaching.read {
             true => {
                 teaching.history.exchange(sizes);
+                sizes.all_changed();
                 teaching.ended
             }
             false => (0, 0),
@@ -323,6 +345,13 @@ impl SchedPlacer {
         sizes.log_checks_start(ended, took);
         for (job, booked) in &held.runs {
             let _ = sizes.observe_logged(job, *booked, true);
+        }
+        if !teaching.read {
+            // The read did not end: the history is the interim one the passes sized from, which
+            // holds the newest runs the start read and every held run, with the runs it holds
+            // until bounds are known.
+            sizes.summaries = held.interim;
+            sizes.pending = held.pending;
         }
         taught
     }

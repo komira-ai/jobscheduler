@@ -37,6 +37,7 @@ mod live;
 mod marks;
 mod nodes;
 mod queue;
+mod sizes;
 mod status;
 mod table_changes;
 mod taints;
@@ -50,6 +51,7 @@ pub use held::{HeldRequeue, RequeuedFor};
 
 pub use index::Backfill;
 pub use queue::queue_order;
+pub use sizes::{SizesHead, SizesPage, SizesWrite, StoredHead};
 pub use table_changes::{MOST_TABLE_CHANGES, TableChanges};
 
 pub use whole::{FailedPrepare, Placement};
@@ -896,6 +898,7 @@ fn queued_record(
         carried: Carried::default(),
         start_failure_detail: None,
         lost_cause: None,
+        retry_memory_bytes: None,
     }
 }
 

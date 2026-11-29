@@ -462,7 +462,7 @@ jobs:
           # A draft for this version at this commit (tag_name and target_commitish).
           new_draft() {
             gh api "$api/releases" -f tag_name="$TAG" -f target_commitish="$COMMIT" -f name="jobscheduler $VERSION" \
-              -f body="js-lease-server, js, js-agent, js-bundle, js-mdm and the Mac host tools $VERSION, the js-agent .deb packages for amd64 and arm64, and the js-lease-server container images (.oci.tar) for amd64 and arm64, with the bundle of each one's provenance. The macOS archives (aarch64-apple-darwin) are added when the beta stage has passed. Verify the files with SHA256SUMS (sha256sum --check --ignore-missing, until the macOS archives are added) and gh attestation verify; see docs/release.md." \
+              -f body="js-lease-server, js, js-agent, js-bundle and js-mdm $VERSION, the js-agent .deb packages for amd64 and arm64, and the js-lease-server container images (.oci.tar) for amd64 and arm64, with the bundle of each one's provenance. The macOS archives (aarch64-apple-darwin) are added when the beta stage has passed. Verify the files with SHA256SUMS (sha256sum --check --ignore-missing, until the macOS archives are added) and gh attestation verify; see docs/release.md." \
               -F draft=true -F generate_release_notes=true --jq .id
           }
           # `plan` found no tag for this version: one that exists now was made since, and

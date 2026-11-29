@@ -25,20 +25,22 @@
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
 //! no memory curve for the class. The profiles of all classes hold at most
 //! [`bound::PROFILE_BYTES`], each class's bytes counted as it learns; past it the classes whose
-//! last run ended earliest go ([`bound`]). A restart rebuilds them from the job records the store
-//! keeps; the runs freed while it reads them are held, and once the ended jobs are taught one line
-//! says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks. Every
-//! line of this module is logged under the target `js_sched_placer::sizes::profile`.
+//! last run ended earliest go ([`bound`]). A restart loads them from the sizes the last server
+//! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
+//! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
+//! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
+//! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checked, Checks, Clamp, Curve, HeldOut, Key, MEMORY_UNIT,
-    MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow, series_agrees,
+    MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow, StoredClass, series_agrees,
 };
 use js_types::sched::FarmTime;
 use tracing::info;
 
 use super::kill::Kill;
+use super::stored::Stored;
 use super::{CPU_STEP, JobSizes, class_name, day_of_millis, host_share, micros, millis};
 use crate::telemetry::CurveChecks;
 
@@ -105,6 +107,28 @@ pub(super) struct ClassProfile {
 }
 
 impl ClassProfile {
+    /// What this class learned, as a server keeps it in its store.
+    pub(super) fn stored(&self) -> StoredClass {
+        StoredClass {
+            cpu: self.cpu.clone(),
+            series: self.series.clone(),
+            memory: self.memory.clone(),
+            held_out: self.held_out.clone(),
+            last_ended_ms: self.last_ended_ms,
+        }
+    }
+
+    /// The class a server kept as `stored`.
+    pub(super) fn of_stored(stored: StoredClass) -> Self {
+        Self {
+            cpu: stored.cpu,
+            series: stored.series,
+            memory: stored.memory,
+            held_out: stored.held_out,
+            last_ended_ms: stored.last_ended_ms,
+        }
+    }
+
     /// A class that has seen no run.
     fn new() -> Self {
         Self {
@@ -255,6 +279,29 @@ fn part(
 }
 
 impl Profiles {
+    /// How many classes have profiles.
+    pub(super) fn len(&self) -> usize {
+        self.classes.len()
+    }
+
+    /// The profiles of the class `key`, if it has them.
+    pub(super) fn get(&self, key: &Key) -> Option<&ClassProfile> {
+        self.classes.get(key)
+    }
+
+    /// Every class that has profiles, in key order.
+    pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.classes.keys()
+    }
+
+    /// Holds `class` as the profiles of the class `key`, in place of any it had, then drops the
+    /// classes whose last run ended earliest while the profiles hold more than their bound, as
+    /// after a class's run.
+    pub(super) fn insert(&mut self, key: Key, class: ClassProfile) {
+        self.classes.take(&key);
+        self.classes.put(key, class);
+    }
+
     /// Teaches the class `key` (made when it has none) a run that ended at `ended_ms` by `teach`,
     /// then counts its bytes again and, when the profiles now hold more than their bound, drops
     /// the classes whose last run ended earliest (the module docs): this one too, when its own
@@ -479,6 +526,7 @@ impl JobSizes {
     pub(super) fn profile_kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
         if let Some(profiles) = self.profiles.as_mut() {
             profiles.kill(job, kill, log);
+            class_changed(&mut self.stored, profiles, job);
         }
     }
 
@@ -492,6 +540,7 @@ impl JobSizes {
         job.result
             .iter()
             .for_each(|result| profiles.feed(job, result, run, log));
+        class_changed(&mut self.stored, profiles, job);
     }
 
     /// Logs, when profiles are kept, that the checks start: a start's teaching of the ended jobs
@@ -508,6 +557,15 @@ impl JobSizes {
             took_secs = took.as_secs(),
             "placement curves: the shadow checks start, the profiles learned from the ended jobs"
         );
+    }
+}
+
+/// Counts the profiles of `job`'s class changed in `stored`, when `profiles` hold them (a run that
+/// made no class changed none).
+fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord) {
+    let key = JobSizes::key_of(job);
+    if profiles.classes.get(&key).is_some() {
+        stored.class_changed(&key);
     }
 }
 

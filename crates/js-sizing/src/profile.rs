@@ -9,6 +9,8 @@
 
 use std::collections::VecDeque;
 
+use crate::stored::{Reader, Writer};
+
 /// A profile slot is this many seconds of a run's age.
 pub const SLOT_SECS: u32 = 2;
 /// Slots of ages 0 to 128 s.
@@ -199,6 +201,45 @@ pub struct Profile {
     scores: VecDeque<(u64, u64, bool)>,
 }
 
+impl Kept {
+    /// Writes this run's stored form ([`crate::StoredClass`]).
+    fn write(&self, out: &mut Writer) {
+        out.varint(self.ended_ms);
+        out.len(self.slots.len());
+        self.slots
+            .iter()
+            .for_each(|slot| out.varint(u64::from(*slot)));
+        out.varint(u64::from(self.covered_last));
+        out.varint(self.start_sum);
+        out.varint(self.tail_sum);
+        out.varint(self.tail_secs);
+        out.varint(u64::from(self.tail_peak));
+    }
+
+    /// Reads a run [`Kept::write`] wrote: at most [`START_SLOTS`] slots, the last of them
+    /// covering at most [`SLOT`] seconds.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        let ended_ms = input.varint()?;
+        let slots = input.list(START_SLOTS, Reader::u32)?;
+        let covered_last = input.u8().filter(|covered| u64::from(*covered) <= SLOT)?;
+        Some(Self {
+            ended_ms,
+            slots,
+            covered_last,
+            start_sum: input.varint()?,
+            tail_sum: input.varint()?,
+            tail_secs: input.varint()?,
+            tail_peak: input.u32()?,
+        })
+    }
+}
+
+/// Reads one score [`Profile::write`] wrote: the curve's error, the flat level's and whether the
+/// run overran.
+fn read_score(input: &mut Reader<'_>) -> Option<(u64, u64, bool)> {
+    Some((input.varint()?, input.varint()?, input.flag()?))
+}
+
 impl Profile {
     /// An empty profile.
     pub fn new(unit: Unit) -> Self {
@@ -277,6 +318,29 @@ impl Profile {
         self.runs.capacity() * size_of::<Kept>()
             + slots
             + self.scores.capacity() * size_of::<(u64, u64, bool)>()
+    }
+
+    /// Writes the profile's stored form, its unit aside ([`crate::StoredClass`]): its kept runs,
+    /// oldest first, and its scores, oldest first.
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.len(self.runs.len());
+        self.runs.iter().for_each(|run| run.write(out));
+        out.len(self.scores.len());
+        for (curve, flat, overran) in &self.scores {
+            out.varint(*curve);
+            out.varint(*flat);
+            out.flag(*overran);
+        }
+    }
+
+    /// Reads a profile in `unit` that [`Profile::write`] wrote: at most [`MAX_RUNS`] runs and
+    /// [`CHECK_RUNS`] scores.
+    pub(crate) fn read(unit: Unit, input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            unit,
+            runs: input.list(MAX_RUNS, Kept::read)?,
+            scores: input.list(CHECK_RUNS, read_score)?,
+        })
     }
 
     /// Kept runs.

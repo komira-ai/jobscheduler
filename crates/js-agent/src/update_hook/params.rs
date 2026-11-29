@@ -13,7 +13,7 @@
 //!   must have, and the updater's bound on each step);
 //! - `pf_unit` (optional, launchd only): the label of the job that keeps the pool's pf anchor
 //!   loaded, carried as `tree/Library/LaunchDaemons/<pf_unit>.plist`; `cutover` boots it out,
-//!   loads the anchor of the host's flags file with the staged release's `js-mac-provision` and
+//!   loads the anchor of the host's flags file with the staged release's `js-agent __pf-anchor` and
 //!   bootstraps it again before the agent starts (a file name: no `/`);
 //! - `scratch_root` (optional, launchd only): the agent's `--scratch-root`, which `prepare` makes
 //!   on a volume of its own, mounted on the scratch root's parent when that shares the state

@@ -4,7 +4,8 @@
 //! again; and [`Step`]: what one commit of the job store's own moved them by, so a caller that
 //! knows what the commit wrote can bring the tables it read up to date without reading them
 //! again. A host's node row (`node/<host>`) is not a job table: every heartbeat writes its
-//! host's row, and those writes alone leave a reading as it was.
+//! host's row, and those writes alone leave a reading as it was. Nor is a row of the learned
+//! sizes (`sizes/`), which a server writes after its passes.
 
 use std::collections::BTreeSet;
 use std::sync::PoisonError;
@@ -289,8 +290,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 
     /// The store's head at the last commit that changed a job table, as far as the store's feed
     /// tells, or `None` for a store that tells no head. When the head moved since the last
-    /// reading, the feed's rows since are read: a page whose every row is a node row leaves the
-    /// answer as it was; a row of any other key, more rows than one page, or a feed that cannot
+    /// reading, the feed's rows since are read: a page whose every row is a node row or a row of
+    /// the learned sizes leaves the answer as it was; a row of any other key, more rows than one page, or a feed that cannot
     /// be read (trimmed past the last reading) moves it to the head now. Only ever moved too
     /// often, never too seldom: a reader then reads the tables again for nothing.
     fn tables_head(&self) -> Result<Option<Revision>, JobStoreError> {
@@ -301,7 +302,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let moved = match heads.seen {
             Some(seen) if seen == head => false,
             Some(seen) => self.store.changes(seen, FEED_PAGE).map_or(true, |page| {
-                let tables = page.rows.iter().any(|row| !row.key.starts_with(keys::NODE));
+                let tables = page.rows.iter().any(|row| is_table(&row.key));
                 tables || page.cursor < head
             }),
             None => true,
@@ -312,6 +313,12 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         heads.seen = Some(head);
         Ok(heads.tables)
     }
+}
+
+/// Whether a row of `key` is a job table's: not a host's node row, nor a row of the learned
+/// sizes (`sizes/`), which a pass does not read either.
+fn is_table(key: &str) -> bool {
+    !(key.starts_with(keys::NODE) | key.starts_with(keys::SIZES))
 }
 
 #[cfg(test)]

@@ -14,6 +14,9 @@ use js_types::HostId;
 use super::*;
 use crate::agent_api::job_rig::{BOOKED, placed, spec, tables};
 
+#[path = "job_retry_memory_tests.rs"]
+mod memory;
+
 /// A sink that records the retries and the exhausted attempts it is told of, and counts
 /// nothing else.
 #[derive(Debug, Default)]
@@ -173,8 +176,10 @@ fn attempt_end_classes_every_end() {
 
 /// Asserts that a refusal is classed by the agent's code, the part of its detail before the
 /// first colon: a plain code as it is, a requeue-bound detail naming hosts by its code, a
-/// detail with no code as the empty code, and the other failures of a refusal by their kind
-/// whatever the detail. Catches a code read with its host list, which no table names.
+/// provider's refusal by its code whatever reason follows it (a reason with colons of its
+/// own included), a detail with no code as the empty code, and the other failures of a
+/// refusal by their kind whatever the detail. Catches a code read with its host list or its
+/// reason, which no table names.
 #[test]
 fn attempt_end_reads_a_refusal_by_its_code() {
     let cases = [
@@ -189,6 +194,13 @@ fn attempt_end_reads_a_refusal_by_its_code() {
         (
             refused(StartFailure::AgentRefused, "no-capacity: h1"),
             refused_with("no-capacity"),
+        ),
+        (
+            refused(
+                StartFailure::AgentRefused,
+                "provider-refused: tree list not supported: missing_sidecar",
+            ),
+            refused_with("provider-refused"),
         ),
         (
             refused(StartFailure::AgentRefused, ": h1"),
@@ -315,8 +327,9 @@ fn next_ends_the_last_attempt_as_exhausted() {
 }
 
 /// Asserts that an end that never retries ends the job with attempts left and is not
-/// exhaustion, and that a refusal naming the job's own fault does not retry either. Catches
-/// an exit or a job's fault counted as attempts run out.
+/// exhaustion, and that a refusal naming the job's own fault does not retry either, with or
+/// without text after its code (a provider's reason). Catches an exit or a job's fault
+/// counted as attempts run out, and a provider's refusal retried for the reason after it.
 #[test]
 fn next_ends_an_end_that_never_retries() {
     let (_store, jobs) = tables();
@@ -328,6 +341,11 @@ fn next_ends_an_end_that_never_retries() {
         JobEnd::FailedToStart(StartFailure::ExclusiveNotReady),
         refused(StartFailure::AgentRefused, "invalid-job"),
         refused(StartFailure::AgentRefused, "invalid-job: why"),
+        refused(StartFailure::AgentRefused, "provider-refused"),
+        refused(
+            StartFailure::AgentRefused,
+            "provider-refused: tree list not supported: missing_sidecar",
+        ),
     ];
     for end in ends {
         assert_eq!(next(&job, &end), Next::End { exhausted: false }, "{end:?}");
@@ -335,13 +353,18 @@ fn next_ends_an_end_that_never_retries() {
 }
 
 /// Asserts that refusals of the host's cause retry, with a code this server does not know, with
-/// none and with hosts named after the code, and an input that could not be read does too.
-/// Catches a code read whole so a requeue-bound refusal never retries.
+/// none, with hosts named after the code and with a provider's reason after `provider-failed`,
+/// and an input that could not be read does too. Catches a code read whole so a requeue-bound
+/// refusal, or a provider's state with its reason, never retries.
 #[test]
 fn next_retries_a_refusal_of_the_hosts_cause() {
     let (_store, jobs) = tables();
     let job = on_h1(&jobs, "job-host", Some(policy(5)));
     let ends = [
+        refused(
+            StartFailure::AgentRefused,
+            "provider-failed: tree list not supported: missing_sidecar",
+        ),
         refused(StartFailure::AgentRefused, "image-pull-failed"),
         refused(StartFailure::AgentRefused, "host-held: h1, h2"),
         refused(StartFailure::AgentRefused, ""),

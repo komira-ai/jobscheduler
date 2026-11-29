@@ -16,8 +16,8 @@
 //!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`), and each job start a host's agent
 //!   refused, by host and refusal code, each try of a job's completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
-//!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed` or
-//!   `host-lost`), and each job that ended so with no attempt left under its retry policy
+//!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed`,
+//!   `host-lost` or `memory`), and each job that ended so with no attempt left under its retry policy
 //!   (`js_job_attempts_exhausted_total`) (`docs/design/job-retry-and-completion-callback.md`,
 //!   section 4), and how long each phase of each `SubmitJob` call took
 //!   (`js_submit_phase_seconds`, by `phase`, [`SubmitPhase`]), and each hello or heartbeat
@@ -218,24 +218,30 @@ pub(crate) enum RetryOutcome {
     StartFailed,
     /// The attempt's host was lost.
     HostLost,
+    /// The kernel killed the attempt at its own memory limit, and the service ran the job again
+    /// with more memory, outside its retry policy.
+    Memory,
 }
 
 /// The retry outcomes, in the order they are written, as the metric spells them.
-const RETRY_OUTCOMES: [&str; 2] = ["start-failed", "host-lost"];
+const RETRY_OUTCOMES: &[&str] = &["start-failed", "host-lost", "memory"];
 
 fn retry_slot(outcome: RetryOutcome) -> usize {
     match outcome {
         RetryOutcome::StartFailed => 0,
         RetryOutcome::HostLost => 1,
+        RetryOutcome::Memory => 2,
     }
 }
 
 /// The longest refusal code of an agent that is kept as a metric label value.
 const CODE_LABEL_MAX: usize = 64;
 
-/// The label value an agent's refusal `code` is counted under: the code itself when it is 1 to
+/// The label value an agent's refusal `detail` is counted under: its code, the part before the
+/// first `:` (a provider's refusal carries the provider's reason after it), when that is 1 to
 /// [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and `-`, and `other` otherwise.
-fn code_label(code: &str) -> &str {
+fn code_label(detail: &str) -> &str {
+    let code = detail.split(':').next().unwrap_or_default();
     let plain = (1..=CODE_LABEL_MAX).contains(&code.len())
         && code
             .bytes()
@@ -629,7 +635,7 @@ pub(crate) struct Recorder {
     acquires: Mutex<BTreeMap<String, Acquires>>,
     refusals: Mutex<BTreeMap<(String, &'static str), u64>>,
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
-    retries: [AtomicU64; 2],
+    retries: [AtomicU64; RETRY_OUTCOMES.len()],
     attempts_exhausted: AtomicU64,
     callbacks: [AtomicU64; 4],
     submit_phases: [Histogram; 6],

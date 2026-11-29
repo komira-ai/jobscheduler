@@ -86,6 +86,11 @@ impl Classes {
         self.map.len()
     }
 
+    /// Every class that has profiles, in key order.
+    pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.map.keys()
+    }
+
     /// Every class's profiles, in key order.
     pub(super) fn values(&self) -> impl Iterator<Item = &ClassProfile> + Clone {
         self.map.values()

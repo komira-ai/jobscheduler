@@ -261,6 +261,13 @@ impl Summaries {
         (self.lru.bytes, self.pinned.bytes)
     }
 
+    /// Every key that has a summary, those of the main table in key order and then those of
+    /// the safety table in key order: what a server that keeps the summaries in its store
+    /// compares with the rows it wrote, to delete the rows of the keys an eviction dropped.
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.lru.map.keys().chain(self.pinned.map.keys())
+    }
+
     /// The summary of `key`, if held.
     pub fn get(&self, key: &Key) -> Option<&Summary> {
         self.lru.get(key).or_else(|| self.pinned.get(key))

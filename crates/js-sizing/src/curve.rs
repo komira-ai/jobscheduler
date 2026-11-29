@@ -6,6 +6,7 @@
 //! All arithmetic is integer, so every architecture agrees.
 
 use crate::profile::{CHECK_RUNS, MIN_SLOT_RUNS, Profile, SLOT_SECS, START_SLOTS};
+use crate::stored::{Reader, Writer};
 use std::collections::VecDeque;
 
 /// The slots of a curve: the start slots of 2 s, then the slot from 128 s on.
@@ -34,6 +35,19 @@ pub struct SeriesWindow {
 }
 
 impl SeriesWindow {
+    /// Writes the window's stored form ([`crate::StoredClass`]): each run's flag, oldest first.
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.len(self.runs.len());
+        self.runs.iter().for_each(|usable| out.flag(*usable));
+    }
+
+    /// Reads a window [`SeriesWindow::write`] wrote: at most [`CHECK_RUNS`] runs.
+    pub(crate) fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            runs: input.list(CHECK_RUNS, Reader::flag)?,
+        })
+    }
+
     /// Records one run; the window keeps the last [`CHECK_RUNS`].
     pub fn push(&mut self, usable: bool) {
         if self.runs.len() == CHECK_RUNS {

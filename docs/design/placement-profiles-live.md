@@ -135,8 +135,9 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
     (`profile.rs:25-27`, `shaped`, `:337`). No run is scored before 8 kept runs (`:21`).
   - At most 2048 classes are kept (`MAX_PROFILES`, `crates/js-sched-placer/src/sizes_profile.rs:30`; 16,384 since,
     question 10). They are
-    rebuilt from the job records at a start, and records are kept 7 days by default
-    (`crates/js-lease-server/src/config/retention.rs:11`).
+    kept in the state store and loaded at a start, or rebuilt from the job records, which are kept 7 days
+    by default (`crates/js-lease-server/src/config/retention.rs:11`), when none were kept (`sizing.md`,
+    "Where the history lives").
   - Shadow books nothing. The test `the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow`
     (`crates/js-sched-placer/src/sizes_profile_tests.rs:663`) pins it, and it keeps pinning `shadow` against `off`.
 
@@ -382,7 +383,7 @@ A class books its curve only while all four hold. While any fails, the class is 
   per-class state in `js-sizing`:
   - a ring of the last 16 scored runs' peak-overrun flags;
   - a ring of the last 16 runs' CPU series status, scored or not.
-  Both are rebuilt with the profile from the job records at a start.
+  Both are kept and loaded with the profile at a start, or rebuilt with it from the job records.
 - `js-cpu-replay shadow` computes the same four from the log, so an operator reads in its table what the service
   decides.
 
@@ -409,7 +410,8 @@ A class books its curve only while all four hold. While any fails, the class is 
 ### Farm-wide, before `on`
 1. **A day of check lines.** At least 24 h of normal builds, from every server task, sorted by time
    (`cpu-over-time.md` section 10).
-   - A server start logs no check until it has taught its ended jobs: minutes on the farm's store. The line
+   - A server start that loads the profiles the last server kept checks from its first pass. One that finds
+     none logs no check until it has taught its ended jobs: minutes on the farm's store. The line
      komira-ai/jobscheduler#1083 added marks when the checks begin.
    - The one window measured so far is 4 h 10 min. A class needs 16 scored runs, and most classes run less often
      than that.
@@ -473,7 +475,8 @@ The live mode books today's memory figure, so its fallback is today's:
 - **A run that reached its booking** is a held sample, sized with the same margin. Its class books a step above the
   booking next time, and keeps stepping while its runs reach it (komira-ai/jobscheduler#1024). The placer judges
   whether a run reached its booking (`limit_hits` from `reached`, `sizes.rs:649-653`).
-- **A run killed for its own limit** raises its class's floor to twice the booking it died at (`sizes.rs:86-89`).
+- **A run killed for its own limit** raises its class's floor to twice the larger of the booking it died at and the most it held
+  (`sizes.rs`, `run_of`), and the job service runs the job again with that much (`js_jobs::memory_retry`).
 - **For a later memory step (question 4):** booking memory below today's figure would need, per class, no run over
   64 runs whose peak exceeded the profile's booking. It would also need a farm signal for host OOM kills. Neither
   `/metrics` nor any class sees those today (`spec.rs:225-241`).
