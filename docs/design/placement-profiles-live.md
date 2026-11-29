@@ -172,7 +172,9 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
 ### Every other class: one flat number
 - **What it is.** `flat` is the class's sustained level: the median of its last 32 runs' mean CPU, rounded up to a
   quarter core and held to a quarter of the host (`median_cpu` and `booking`, `summary.rs:539-556`). The step-one change makes it
-  every class's booking, in place of the heavy-tail p90 of five-second peaks.
+  every class's booking, in place of the heavy-tail p90 of five-second peaks. A class whose five-second peaks are a heavy tail
+  has the cover of its bursts as its flat number instead (`sizing.md`, 7.12): a class whose burst moves from run to run, which
+  no curve passes for, books enough that a host full of it stays within its cores.
   - If that change lands with another sustained-level rule (for example the profile's `level`, or a margin), `flat`
     here is that rule. This design depends on `flat` being near the sustained level, not on which estimator gives
     it.

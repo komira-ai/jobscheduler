@@ -43,7 +43,7 @@ pub const ARMS: [Arm; 15] = [
     FLAT_STEP,
     CURVE_MODE,
     Arm {
-        name: "A heavy tail p90, 1.1",
+        name: "A burst cover, 1.1",
         bookings: Bookings::Tailed,
         rule: Rule::Booked,
         limit_permille: 1100,

@@ -36,10 +36,13 @@ pub const CPU_PRESSURE_MAX_PERMILLE: u16 = 100;
 pub const MIXED_RATIO: u64 = 4;
 /// A key's CPU has a heavy tail when the 90th percentile of its runs' peaks
 /// ([`Run::cpu_peak_millis`]) is over this many times the median of their means: such a
-/// key books that percentile of its peaks ([`Summary::cpu`]).
+/// key books the cover of its bursts ([`Summary::cpu`]).
 pub const TAIL_RATIO: u32 = 2;
-/// The percentile of the peaks a heavy-tail key books, in thousandths: the 90th.
+/// The percentile of the peaks that judges a heavy tail, in thousandths: the 90th.
 pub const TAIL_PERMILLE: usize = 900;
+/// The one-sided normal quantile, in thousandths, at which a heavy-tail key's booking covers a
+/// host full of its runs ([`Summary::cpu`]): 1.645, the 95th percentile.
+pub(crate) const BURST_Z_PERMILLE: u128 = 1645;
 /// The percentile of a key's last 32 memory samples its own booking follows
 /// ([`Summaries::peak_memory`](crate::Summaries::peak_memory)), in thousandths: the 95th,
 /// nearest-rank. Under 20 samples that is the largest; from 20 on, the second largest, so one
@@ -81,6 +84,27 @@ fn percentile(values: &mut [u32], permille: usize) -> u32 {
     values.sort_unstable();
     let rank = (values.len() * permille).div_ceil(1000);
     values.get(rank.saturating_sub(1)).copied().unwrap_or(0)
+}
+
+/// The booking that covers the bursts of a host full of a key's runs, before rounding: `mean *
+/// (1 + z * sqrt((peak - mean) / host))`, with `z` [`BURST_Z_PERMILLE`], for the median of the
+/// runs' means `mean`, the median of their peaks `peak` and a host of `host` millicores, all in
+/// millicores and in integer arithmetic (the square root in thousandths, rounded down); `mean`
+/// for a peak at or below it, or a host of none.
+///
+/// Why: a run between 0 and its peak `p` with mean `m` has a variance of at most `m * (p - m)`
+/// (Bhatia-Davis), and the `n = host / m` such runs a host holds use about `n * m` with a
+/// standard deviation of `sqrt(n * m * (p - m))`. Booking each at `m * (1 + e)` puts
+/// `host / (1 + e)` of use on the host, and its `z`-quantile is within the host when `e` is
+/// `z * sqrt((p - m) / host)`, to first order.
+fn burst_cover(mean: u32, peak: u32, host: u32) -> u32 {
+    let gap = u128::from(peak.saturating_sub(mean));
+    let root = (gap * 1_000_000)
+        .checked_div(u128::from(host))
+        .unwrap_or(0)
+        .isqrt();
+    let extra = u128::from(mean) * BURST_Z_PERMILLE * root / 1_000_000;
+    u32::try_from(u128::from(mean) + extra).unwrap_or(u32::MAX)
 }
 
 /// The last minute (0-indexed) a run reached: its wall time in whole minutes, saturating
@@ -576,11 +600,13 @@ impl Summary {
     }
 
     /// The CPU estimate in millicores: [`COLD_CPU_MILLIS`] while there is no CPU sample;
-    /// else, for a key with a heavy tail, the 90th percentile of its recent runs' peaks
-    /// ([`TAIL_PERMILLE`]), and for any other key the median (P50) of their means; rounded up
-    /// to 250 m, between [`CPU_MIN_MILLIS`] and the node's CPUs. A key has a heavy tail when
-    /// at least [`TAIL_MIN_PEAKS`] of its last 32 samples carry a peak and the percentile of
-    /// those peaks is over [`TAIL_RATIO`] times the median booking.
+    /// else, for a key with a heavy tail, the cover of its bursts ([`burst_cover`]: its
+    /// median mean raised for the median of its peaks against the node's CPUs), held to the
+    /// 90th percentile of its peaks ([`TAIL_PERMILLE`]), and for any other key the median
+    /// (P50) of its runs' means; rounded up to 250 m, between [`CPU_MIN_MILLIS`] and the node's
+    /// CPUs. A key has a heavy tail when at least [`TAIL_MIN_PEAKS`] of its last 32 samples
+    /// carry a peak and the percentile of those peaks is over [`TAIL_RATIO`] times the median
+    /// booking.
     pub(crate) fn cpu(&self, bounds: &Bounds) -> u32 {
         let median = self.median_cpu(bounds);
         let kept = self.cpu_n.min(RING as u64) as usize;
@@ -594,7 +620,12 @@ impl Summary {
         }
         let tail = percentile(&mut peaks, TAIL_PERMILLE);
         if tail > median.saturating_mul(TAIL_RATIO) {
-            Self::booking(tail, bounds)
+            let mean = percentile(&mut self.cpu_ring[..kept].to_vec(), 500);
+            let peak = percentile(&mut peaks, 500);
+            Self::booking(
+                burst_cover(mean, peak, bounds.node_cpu_millis).min(tail),
+                bounds,
+            )
         } else {
             median
         }

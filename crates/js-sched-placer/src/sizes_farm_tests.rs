@@ -66,6 +66,10 @@ const KINDS: [Kind; 3] = [
     },
 ];
 
+/// What a target of the compile kind `zig-cc` books: its runs' mean (6 cores) raised to the
+/// cover of their bursts (peaks of 20 cores).
+const COMPILE_BOOKING: u64 = 10_000;
+
 /// Targets of each kind in the replay.
 const TARGETS: usize = 40;
 
@@ -346,19 +350,23 @@ fn farm_placer() -> SchedPlacer {
 /// Asserts what one pass of the placer puts on one farm host, with no load reading yet, once
 /// the history has seen each kind run with a new agent: from 240 queued steps of the mix (a
 /// link step that uses 30 cores, booked a quarter of the host, first among every ten), each
-/// class books its runs' mean CPU, a compile too, whose runs average 6 cores and burst to 20
-/// (its peaks book nothing), and the host is charged to within one compile's mean (6 cores) of
-/// its CPU slack limit (96.8 cores), within its memory, and holds every kind. Worked by hand
-/// from the bookings: 19 jobs are placed (a link step of 22 cores, three each of a test of 2,
-/// a genrule of 0.5 and a compile of 6, the next link step, then three genrules, three
-/// compiles and two tests), booked 93.0 cores and charged 96.0 (a host with no reading charges
-/// a lease at least a core, so each of the six genrules counts 1; the next job of the queue, a
-/// test, needs 2 and waits for the room, holding the host), and 36 GiB of memory: each is a new
-/// target, booked from its kind's median run with the margin (a link step 2.75 GiB, a test
-/// 2.5, a compile 1.75, a genrule 1.25), not its kind's largest peak (45.5 GiB). Catches CPU
-/// bookings that leave the host short of full, a compile booked at its five-second peak (which
-/// places 10 jobs and leaves the host to four compiles), one class's jobs taking the host
-/// alone, and a kind that never gets a place.
+/// class books its kind's CPU: the mean of its runs for a test (2 cores) and a genrule (0.5),
+/// and for a compile, whose runs average 6 cores and burst to 20 over five seconds, the cover
+/// of its bursts, 10 cores (the 90th percentile of the peaks, 20 cores, is over twice the 6
+/// booked; 6000 raised by 1.645 * sqrt((20000 - 6000) / 88000), the root 398 thousandths, is
+/// 9928, rounded up to 10,000), not its peak; the host is charged to within one compile's
+/// booking (10 cores) of its CPU slack limit (96.8 cores), within its memory, and holds every
+/// kind. Worked by hand from the bookings: 14 jobs are placed (a link step of 22 cores, three
+/// each of a test of 2, a genrule of 0.5 and a compile of 10, the next link step, then a
+/// genrule, a compile and a test), booked 94.0 cores and charged 96.0 (a host with no reading
+/// charges a lease at least a core, so each of the four genrules counts 1; the next job of the
+/// queue, a genrule, is charged 1 and waits for the room, holding the host), and 27.5 GiB of
+/// memory: each is a new target, booked from its kind's median run with the margin (a link step
+/// 2.75 GiB, a test 2.5, a compile 1.75, a genrule 1.25), not its kind's largest peak
+/// (45.5 GiB). Catches CPU bookings that leave the host short of full, a compile booked at its
+/// five-second peak (20 cores, which places fewer jobs and leaves the host to four compiles),
+/// a compile booked at its mean while its peaks are a heavy tail, one class's jobs taking the
+/// host alone, and a kind that never gets a place.
 #[test]
 fn a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind() {
     let tables = Tables::new();
@@ -433,14 +441,14 @@ fn a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind() {
     assert!(left <= HOST.0 * 11 / 10, "{left}");
     assert!(cpu <= left, "{cpu} booked, {left} charged");
     assert!(
-        left > HOST.0 * 11 / 10 - KINDS[0].cores,
-        "{left}: within one compile of the slack limit"
+        left > HOST.0 * 11 / 10 - COMPILE_BOOKING,
+        "{left}: within one compile's booking of the slack limit"
     );
     assert!(memory <= HOST.1, "{memory}");
     assert_eq!(kinds.len(), 4, "{kinds:?}");
     assert_eq!(
         (placed.len(), cpu, memory),
-        (19, 93_000, 36 * GIB),
+        (14, 94_000, 27 * GIB + GIB / 2),
         "jobs placed, CPU and memory booked"
     );
 }
@@ -578,6 +586,64 @@ fn a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room
     assert!(pass_by_load(&placer, &tables).is_empty(), "95 + 2 > 96.8");
     let late = tables.jobs.get_job(&JobId::parse("late").unwrap()).unwrap();
     assert_eq!(late.unwrap().state, js_jobs::JobState::Queued);
+}
+
+/// Asserts, end to end through the placer on one farm host (88 cores), what a class shaped
+/// like the farm's Mojo compiles books once its ten ended runs have been taught: each averaged
+/// 3 cores over its ten seconds and peaked over five seconds at 14 to 60 cores (20.8 at the
+/// median and 37.6 at the 90th percentile, as the farm's did), and its host reported them. Its
+/// next job books 5.25 cores, the cover of its bursts: the 90th percentile of the peaks (37.6
+/// cores) is over twice the 3 booked, so the mean 3000 is raised by 1.645 * sqrt((20800 - 3000)
+/// / 88000), the root 449 thousandths, to 5215, rounded up to 5250 (1.75 times the mean), under
+/// the 37.6 cores of the peaks and the 22-core quarter of the host. The same ten runs from an
+/// agent before peaks (none reported) book their mean, 3 cores. Catches the compile booked at
+/// its mean (3 cores) while a host full of them ran past its cores whenever a few burst at
+/// once, at its peak or the quarter of the host (22 cores: four to a host), and a peak the
+/// placer reads from the run but does not teach its class.
+#[test]
+fn a_class_whose_runs_report_five_second_peaks_books_the_cover_of_its_bursts_not_its_mean() {
+    const PEAKS: [u64; 10] = [
+        14_000, 16_000, 18_000, 19_000, 20_800, 21_000, 24_000, 30_000, 37_600, 60_000,
+    ];
+    let tables = Tables::new();
+    let placer = farm_placer();
+    for (class, reported) in [("zig-cc.mojo", true), ("zig-cc.old-agent", false)] {
+        for (run, peak_cores) in PEAKS.iter().enumerate() {
+            let end = ended(
+                2 * GIB,
+                3000,
+                reported.then_some(*peak_cores),
+                UNCAPPED,
+                Some(0),
+            );
+            ran(
+                &tables,
+                (&format!("{class}-seen-{run}"), None),
+                step_spec(class, class),
+                booked(22_000, 4 * GIB),
+                end,
+            );
+        }
+        let new = NewJob {
+            id: Some(JobId::parse(&format!("{class}-next")).unwrap()),
+            spec: step_spec(class, class),
+            priority: 0,
+            client: None,
+        };
+        tables.jobs.insert_queued(new).unwrap();
+    }
+    placer.learn_ended(&tables.jobs).unwrap();
+    let placed = pass(&placer, &tables);
+    assert_eq!(placed.len(), 2, "both next jobs fit the host");
+    for (class, cpu) in [("zig-cc.mojo", 5250), ("zig-cc.old-agent", 3000)] {
+        let id = JobId::parse(&format!("{class}-next")).unwrap();
+        let Booked::Shape { cpu_millis, .. } =
+            tables.jobs.get_allocation(&id).unwrap().unwrap().booked
+        else {
+            panic!("a share")
+        };
+        assert_eq!(cpu_millis, cpu, "{class}");
+    }
 }
 
 /// Asserts the source and size of a young target when its kind gives no figure: a kind (and so

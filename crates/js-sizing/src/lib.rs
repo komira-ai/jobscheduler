@@ -69,8 +69,11 @@
 //!   ([`Run::cpu_peak_millis`]) beside it when measured. A key with a **heavy tail** (at
 //!   least [`TAIL_MIN_PEAKS`] of its last 32 samples carry a peak, and the nearest-rank
 //!   90th percentile of those peaks, [`TAIL_PERMILLE`], is over [`TAIL_RATIO`] times the
-//!   median booking) books `round_up_250m(P90(peak))` instead, with the same clamp: its runs
-//!   burst far above their mean, and a host filled by its median runs them over its cores.
+//!   median booking) books the cover of its bursts instead, `round_up_250m(m * (1 + 1.645 *
+//!   sqrt((p - m) / node cpus)))` for the median mean `m` and the median peak `p`, held to
+//!   the 90th percentile of the peaks and with the same clamp: its runs burst far above their
+//!   mean, a host filled by its median runs them over its cores, and a host filled by this
+//!   booking stays within its cores at the 95th percentile of their summed use.
 //!   A sample taken at or
 //!   above [`CPU_PRESSURE_MAX_PERMILLE`] node pressure, with no pressure reading, or
 //!   from a run held at a ceiling ([`Run::cpu_held`]: its mean is a lower bound), is
