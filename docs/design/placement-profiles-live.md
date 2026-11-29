@@ -135,7 +135,13 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
   - At most 2048 classes are kept (`MAX_PROFILES`, `crates/js-sched-placer/src/sizes_profile.rs:30`; 16,384 since,
     question 10). They are
     rebuilt from the job records at a start, and records are kept 7 days by default
-    (`crates/js-lease-server/src/config/retention.rs:11`).
+    (`crates/js-lease-server/src/config/retention.rs:11`). Since a start reads every ended job
+    after it serves (minutes on the farm), the newest 10,000 runs the start reads first
+    (`BRIDGE_PAGES`, `crates/js-sched-placer/src/sizes_teach.rs`) teach the profiles too, so a
+    class whose recent runs pass the four checks is judged by its curve from the first pass;
+    before that change a server held no profile until the whole read was done, and booked every
+    job flat after each start (MEASURED on the farm: `js_curve_classes` 0 and 0, five minutes
+    after a start).
   - Shadow books nothing. The test `the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow`
     (`crates/js-sched-placer/src/sizes_profile_tests.rs:663`) pins it, and it keeps pinning `shadow` against `off`.
 
