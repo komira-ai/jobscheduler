@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -74,7 +73,10 @@ fn exited(code: i32) -> JobEnd {
 /// each code, two losses, a failed write, two job passes, a submit's validation of 50 us and
 /// its insert's transaction of 2 ms, three launches of the pool `gpu`,
 /// one of them refused for capacity, and callback tries answered once delivered, twice
-/// abandoned, three times failed and four times refused by the address rule.
+/// abandoned, three times failed and four times refused by the address rule, three requests of
+/// two routes (two heartbeats of 3 ms and 40 ms that sent 31 and 27 statements with 4 and 3
+/// hand-offs, and one `GetJob` of 2 ms that sent 1 with 1) and three placement passes (an
+/// `always` of 20 ms and two `if-changed` of 1 ms and 3 ms).
 async fn fixture(name: &str) -> Fixture {
     let rig = clocked_rig(name, true, JobLimits::default());
     let mut rig = rig;
@@ -161,7 +163,6 @@ async fn fixture(name: &str) -> Fixture {
     }
     (0..2).for_each(|_| recorder.start_refused(&host_a, "no-capacity"));
     recorder.start_refused(&host_b, "input-not-allowed");
-    (0..2).for_each(|_| recorder.curve_wait_expired());
     recorder.agent_body_too_large(AgentRoute::Hello);
     (0..2).for_each(|_| recorder.agent_body_too_large(AgentRoute::Heartbeat));
     recorder.unknown_jobs_found(&host_a, 3);
@@ -183,6 +184,17 @@ async fn fixture(name: &str) -> Fixture {
     recorder.acquire_answered("gpu", &capacity);
     recorder.acquire_answered("gpu", &Acquired::Unknown);
     recorder.acquire_answered("gpu", &Acquired::Unknown);
+    let bill = |statements, hand_offs| Bill {
+        statements,
+        hand_offs,
+    };
+    let beat = "/v1/agent/heartbeat";
+    recorder.request_served(beat, Duration::from_millis(3), bill(31, 4));
+    recorder.request_served("GetJob", Duration::from_millis(2), bill(1, 1));
+    recorder.request_served(beat, Duration::from_millis(40), bill(27, 3));
+    recorder.placement_pass_took(PlacementPass::Always, Duration::from_millis(20));
+    recorder.placement_pass_took(PlacementPass::IfChanged, Duration::from_millis(1));
+    recorder.placement_pass_took(PlacementPass::IfChanged, Duration::from_millis(3));
     let mut ids = Vec::new();
     let named = [
         queued, placed_job, starting, cancelled, refused, whole, young,
@@ -196,11 +208,9 @@ async fn fixture(name: &str) -> Fixture {
     }
 }
 
-/// The text of a scrape of `fixture`, reading the job tables two jobs at a time, so the read
-/// crosses pages.
+/// The text of a scrape of `fixture`.
 async fn scraped(fixture: &Fixture) -> String {
-    let page = NonZeroUsize::new(2).unwrap();
-    let mut seen = snapshot(&fixture.shared, page).await.unwrap();
+    let mut seen = snapshot(&fixture.shared).await.unwrap();
     // The placer's own figures are asserted in `telemetry_tests`; here they are fixed, so the
     // text of the placement families is known whatever the rig's scheduler has heard.
     assert!(seen.telemetry.is_some());
@@ -211,19 +221,19 @@ async fn scraped(fixture: &Fixture) -> String {
 /// The text a scrape of `fixture` renders with every figure as read, the placer's included:
 /// what the route serves.
 async fn scraped_as_served(fixture: &Fixture) -> String {
-    let page = NonZeroUsize::new(2).unwrap();
-    let seen = snapshot(&fixture.shared, page).await.unwrap();
+    let seen = snapshot(&fixture.shared).await.unwrap();
     render(&seen, &fixture.recorder)
 }
 
-/// Asserts the whole text of a scrape of a known state: the jobs by state (the job that
-/// failed to start counted under `failed-to-start`), the older queued job's wait (not the
+/// Asserts the whole text of a scrape of a known state: the jobs that have not ended by state
+/// (the ended ones, succeeded, failed, lost, cancelled and failed to start, are not read), the
+/// older queued job's wait (not the
 /// younger's, which is listed after it), each host's
 /// CPU and memory booked and free (`host-a` with its six allocations, booked past its shape for
 /// CPU, so none free; `host-c` booked whole by a job; `host-b` and `host-d` free), `host-d`'s `draining`
 /// mark, and
 /// every event the recorder was told, histograms cumulative, and the placement families of a
-/// fixed telemetry (the hosts told no load, so no pressure and no OOM series, and `host-b`
+/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series, and `host-b`
 /// the one host kept empty). It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.
@@ -232,6 +242,18 @@ async fn the_text_of_a_known_state_is_the_golden() {
     let fixture = fixture("golden").await;
     let text = scraped(&fixture).await;
     assert_eq!(text, include_str!("golden.prom"), "the scrape now:\n{text}");
+}
+
+/// Asserts that a job that ended is counted under no state and leaves the oldest queued wait as
+/// it was: a scrape writes no ended state, and an ended job handed to the count writes nothing.
+/// It catches a count that puts an ended job in a slot of a state that has not ended.
+#[test]
+fn an_ended_job_is_counted_under_no_state() {
+    let mut seen = super::render::JobsSeen::default();
+    seen.count(JobState::Succeeded, Duration::from_secs(9));
+    let failed = JobState::FailedToStart(StartFailure::NoCapacity);
+    seen.count(failed, Duration::from_secs(9));
+    assert_eq!(seen, super::render::JobsSeen::default());
 }
 
 /// Asserts that the text names none of the fixture's job ids, the client token or the agents'
@@ -311,7 +333,7 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
     let mut rig = crate::agent_api::job_rig::rig("metrics_no_tables", false);
     rig.register("host-a", true);
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     let free = |total| super::render::Split::of(total, 0);
     let host = super::render::HostSeen {
         host: HostId::new("host-a").unwrap(),
@@ -321,6 +343,7 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         live: true,
         cpu_pressure_some_usec: None,
         actions_oom_events: None,
+        host_swap_used_bytes: None,
     };
     let expected = super::render::Snapshot {
         jobs: None,
@@ -423,29 +446,6 @@ fn a_refusal_is_written_with_its_host_and_reason_labels() {
     let text = render(&seen, &recorder);
     let line = "\njs_placement_refusals_total{host=\"h\",reason=\"cpu\"} 1\n";
     assert!(text.contains(line), "{line} is not in:\n{text}");
-}
-
-/// Asserts that the curve wait expiry counter is written at zero before any expiry, as one
-/// line under its HELP and TYPE, and that it reads each expiry the pass sink forwards: three
-/// calls through the sink give 3. Catches a counter written only after its first event, a pass
-/// sink that does not forward the expiry, and one that counts it twice.
-#[test]
-fn the_pass_sink_counts_each_curve_wait_expiry_and_zero_is_written() {
-    use js_sched_placer::engine::jobs::PassMetrics;
-    let recorder = Recorder::default();
-    let seen = super::render::Snapshot {
-        jobs: None,
-        hosts: Vec::new(),
-        curves: None,
-        telemetry: None,
-        memory: None,
-    };
-    let zero = "# TYPE js_curve_wait_expiries_total counter\njs_curve_wait_expiries_total 0\n";
-    assert!(render(&seen, &recorder).contains(zero));
-    let sink = PassSink(&recorder);
-    (0..3).for_each(|_| sink.curve_wait_expired());
-    let three = "\njs_curve_wait_expiries_total 3\n";
-    assert!(render(&seen, &recorder).contains(three));
 }
 
 /// Asserts the two curve families of a scrape that read a view: `js_curve_classes` has its
@@ -600,7 +600,7 @@ async fn a_scrape_reads_the_memory_shadow_view_of_a_placer_in_shadow() {
     let mut rig = crate::agent_api::job_rig::rig("metrics_memory_view", false);
     rig.register("host-a", true);
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.memory, None);
     let settings = Settings {
         curves: Curves::Shadow,
@@ -611,7 +611,7 @@ async fn a_scrape_reads_the_memory_shadow_view_of_a_placer_in_shadow() {
     let agents = Arc::try_unwrap(rig.agents).ok().unwrap();
     let agents = Arc::new(agents.with_placer(Arc::new(placer)));
     let shared = Arc::new(Shared::new(parse_token(&TOKEN).unwrap(), agents));
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.memory, Some(MemoryShadowView::default()));
     // Under shadow the curve view carries the class counts (none learned yet) and no host peak.
     assert_eq!(seen.curves, Some(CurveView::default()));
@@ -629,7 +629,7 @@ async fn a_scrape_reads_the_curve_view_of_a_placer_at_on_and_none_otherwise() {
     let mut rig = crate::agent_api::job_rig::rig("metrics_curve_view", false);
     rig.register("host-a", true);
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.curves, None);
     let settings = Settings {
         curves: Curves::On,
@@ -642,7 +642,7 @@ async fn a_scrape_reads_the_curve_view_of_a_placer_at_on_and_none_otherwise() {
     let agents = Arc::try_unwrap(rig.agents).ok().unwrap();
     let agents = Arc::new(agents.with_placer(Arc::new(placer)));
     let shared = Arc::new(Shared::new(parse_token(&TOKEN).unwrap(), agents));
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.curves, expected);
 }
 
@@ -790,20 +790,6 @@ fn a_label_value_escapes_backslash_quote_and_line_feed() {
 fn the_off_meter_times_nothing() {
     let (done, took) = Meter::off().timed(|| 7);
     assert_eq!((done, took), (7, Duration::ZERO));
-}
-
-/// Asserts that a sink with no counter of its own for the curve wait expiry (the sink of a
-/// server without `--metrics-listen`) takes the event and counts nothing, and the recorder
-/// beside it, told through the same trait object, counts it once. Catches an expiry that
-/// panics where no one counts it, and a recorder that is not reached through the trait.
-#[test]
-fn a_sink_without_a_counter_takes_a_curve_wait_expiry_and_the_recorder_counts_it() {
-    let recorder = Recorder::default();
-    let sinks: [&dyn MetricsSink; 2] = [&NoMetrics, &recorder];
-    for sink in sinks {
-        sink.curve_wait_expired();
-    }
-    assert_eq!(recorder.curve_wait_expiries.load(Ordering::Relaxed), 1);
 }
 
 /// A request for `path` from `peer`, as the listener hands it on.

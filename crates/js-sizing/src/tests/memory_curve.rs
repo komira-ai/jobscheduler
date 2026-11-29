@@ -141,3 +141,22 @@ fn a_job_in_its_tail_holds_the_high_end_of_the_tails() {
     assert_eq!(curve.charge(100_000, 0), margined(2000));
     assert_eq!(curve.charge(100_000, TAIL_SLOT), margined(8000));
 }
+
+/// Rule: check 3's window holds while none of its runs missed, fails on the first miss, and
+/// holds again once 16 later runs have pushed the miss out; the 16 runs after a miss keep it in.
+/// Catches a window that forgets a miss early, keeps it forever, or allows one.
+#[test]
+fn a_held_out_miss_fails_the_check_for_the_next_sixteen_runs() {
+    let mut window = HeldOut::default();
+    assert!(window.pass(), "an empty window");
+    window.push(false);
+    assert_eq!((window.misses(), window.pass()), (0, true), "one pass");
+    window.push(true);
+    assert_eq!((window.misses(), window.pass()), (1, false), "one miss");
+    for run in 1..CHECK_RUNS {
+        window.push(false);
+        assert!(!window.pass(), "{run} runs after the miss");
+    }
+    window.push(false);
+    assert_eq!((window.misses(), window.pass()), (0, true), "pushed out");
+}

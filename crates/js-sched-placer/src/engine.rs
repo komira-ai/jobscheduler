@@ -155,8 +155,8 @@ pub struct Engine {
     /// The CPU slack of the load settings, in thousandths: a curve host holds its booked CPU at
     /// every slot to its cores times one plus this ([`curve_room`]).
     cpu_slack_permille: u32,
-    /// What the curve mode keeps beside the scheduler: the live jobs it charges, the waits of
-    /// the jobs whose curve fits no host and the tables of the curve hosts ([`curve_room`]).
+    /// What the curve mode keeps beside the scheduler: the live jobs it charges and the tables of
+    /// the curve hosts ([`curve_room`]).
     book: curve_room::CurveBook,
     /// What the memory shadow keeps under `shadow` and `on`: each host's projected memory, the
     /// queued jobs its curve fitted sooner and its counts (`memory_shadow`).
@@ -200,7 +200,7 @@ impl Engine {
     }
 
     /// The same engine, booking by curve under [`Curves::On`] as `curve` says: on the hosts it
-    /// names, with its wait bound.
+    /// names.
     #[must_use]
     pub fn with_curve_settings(mut self, curve: CurveSettings) -> Self {
         self.curve = curve;
@@ -422,6 +422,24 @@ impl Engine {
         self.sched.set_cost(operation, charge);
         self.sched.place_only_on(operation, only);
         self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// Places `operation`, submitted by [`Engine::place_one`] at `now` and placed nowhere, again
+    /// at `now`, held to `only` now: the lease the scheduler granted and the worker it is on.
+    pub(crate) fn place_again(
+        &mut self,
+        operation: OperationId,
+        only: BTreeSet<js_types::sched::WorkerId>,
+        now: FarmTime,
+    ) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
+        self.sched.place_only_on(operation, only);
+        self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// The lease `operation` holds and the worker it is on, once the scheduler granted one.
+    fn leased(&self, operation: OperationId) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
         match self.sched.state(operation) {
             Some(OpState::Leased { lease, worker, .. }) => Some((*lease, worker.clone())),
             _ => None,

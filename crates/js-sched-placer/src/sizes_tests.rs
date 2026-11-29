@@ -934,6 +934,9 @@ mod cold;
 #[path = "sizes_fallback_tests.rs"]
 mod fallback;
 
+#[path = "sizes_kill_tests.rs"]
+mod kill;
+
 #[path = "sizes_named_tests.rs"]
 mod named;
 

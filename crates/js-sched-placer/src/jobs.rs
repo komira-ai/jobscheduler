@@ -52,7 +52,8 @@
 //!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
 //!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
-//!    within the slack instead of the CPU of both: `Engine::by_curve`; under `shadow` the
+//!    within the slack instead of the CPU of both, and a job whose curve fits such a host
+//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
 //!    section 5.6),
@@ -73,28 +74,27 @@
 //!    host a whole-host job marks (backfill) only if its wall limit ends, with the backfill
 //!    margin to spare, by the start the mark expects, so its own wall limit is the one it is
 //!    given.
-//! 5. **Commits each placement** with [`js_jobs::JobStore::place_with`]: in one transaction the
-//!    job becomes placed on the host and its allocation is written as booked, with the host
-//!    ports the job declares and the wall limit of step 4. Only after the store reports the
-//!    commit is the host's start handed on ([`JobStarts::placed`]), and for a host-isolation
-//!    job the host's taint after it ([`JobStarts::tainted`]); the taint itself is a row of the
-//!    same transaction (written by the job store). A failed commit lets the engine's hold go
-//!    ([`Engine::job_failed`]): nothing is booked, the job stays queued and the next pass
-//!    places it. A job that books the whole host and runs on the host itself, or names
-//!    layers, mounts or host ports, is not marked or committed by the whole-host pass: it
-//!    stays queued.
-//! 6. **Records why each job waits** (`docs/design/queue-status.md`): what pass 2 told of a
-//!    job since the last pass ([`SchedPlacer::note_outcomes`]), then the pass's own outcome
-//!    for it, decided by [`js_sched::queue_status::notes`] against the code the job showed.
-//!    A placement's notes ride in its commit ([`Placement::queue`]); a job the walk placed
-//!    nowhere waits for capacity, and a whole-host job that was not committed waits for a
-//!    whole host, naming the host its mark holds. A job whose status the notes would not
-//!    change is not written ([`js_jobs::QueueTrail::changed_by`]); the others are written
-//!    with [`js_jobs::JobStore::note_queue`], and one that fails is logged and counted and
-//!    written by a later pass: what pass 2 told of a job whose placement or status write did
-//!    not land is given back, for the job's status write after it in the pass or for the next
-//!    pass, before what pass 2 told since. The pass is the one writer of a job's queue status: pass 2
-//!    writes none.
+//! 5. **Commits each placement** with [`js_jobs::JobStore::place_claimed`]: in one transaction the
+//!    job becomes placed on the host and its allocation is written as booked, with the host ports
+//!    the job declares and the wall limit of step 4, refused when the host holds a live allocation
+//!    the pass did not decide on (`room::Pictured`), so two servers never book one room. Only after
+//!    the store reports the commit is the host's start handed on ([`JobStarts::placed`]), and for a
+//!    host-isolation job the host's taint after it ([`JobStarts::tainted`]); the taint itself is a
+//!    row of the same transaction (written by the job store). A failed commit lets the engine's
+//!    hold go ([`Engine::job_failed`]): nothing is booked, the job stays queued and the next pass
+//!    places it. A job that books the whole host and runs on the host itself, or names layers,
+//!    mounts or host ports, is not marked or committed by the whole-host pass: it stays queued.
+//! 6. **Records why each job waits** (`docs/design/queue-status.md`): what pass 2 told of a job
+//!    since the last pass ([`SchedPlacer::note_outcomes`]), then the pass's own outcome for it,
+//!    decided by [`js_sched::queue_status::notes`] against the code the job showed. A placement's
+//!    notes ride in its commit ([`Placement::queue`]); a job the walk placed nowhere waits for
+//!    capacity, and a whole-host job that was not committed waits for a whole host, naming the host
+//!    its mark holds. A job whose status the notes would not change is not written
+//!    ([`js_jobs::QueueTrail::changed_by`]); the others are written with
+//!    [`js_jobs::JobStore::note_queue`], and one that fails is logged and counted and written by a
+//!    later pass: what pass 2 told of a job whose placement or status write did not land is given
+//!    back, for the job's status write after it in the pass or for the next pass, before what pass
+//!    2 told since. The pass is the one writer of a job's queue status: pass 2 writes none.
 //!
 //! The start rides on the host's next heartbeat reply, built from the job table
 //! (the server's `per_job`): so the server's [`JobStarts`] hands no start on (it only collects
@@ -102,10 +102,9 @@
 //! whose start was never delivered (the server stopped after the commit) is started from the
 //! table after a restart all the same.
 //!
-//! A job that books the whole host is not walked: step 3 places it, and the allocation it
-//! books holds the whole host in the scheduler, so no job with a port is placed beside it
-//! and a request for the whole host waits for every holder. A lease is never in the queue: it
-//! is placed on arrival by the registry's placer, which sees the job allocations too.
+//! A job that books the whole host is not walked: step 3 places it, and the allocation it books
+//! holds the whole host in the scheduler, so no job with a port is placed beside it and a request
+//! for the whole host waits for every holder. The engine places jobs alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -156,9 +155,6 @@ pub trait PassMetrics {
     /// A host refused a queued job for the predicate named `reason` (`cpu`, `cpu-curve`,
     /// `predicted-memory`, `booked-memory`, `cold-cap`); by default, nothing is told.
     fn refused(&self, _host: &HostId, _reason: &'static str) {}
-    /// A queued job of a curve class waited past the wait bound with no host fitting its curve,
-    /// and is tested with its flat number from now on; by default, nothing is told.
-    fn curve_wait_expired(&self) {}
     /// The queue status of a job the pass did not place was written, its own commit, because
     /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
     /// told.
@@ -491,8 +487,9 @@ impl Engine {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }
-        let curved = self.by_curve(walker, free, now);
+        let curved = self.by_curve(walker, free);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
+        let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
         if only.is_empty() {
             let round = ShadowRound::new(&open, &only, None, &[]);
             self.judge_in_shadow(walker, &round);
@@ -511,6 +508,7 @@ impl Engine {
         let request = (operation, walker.request.clone());
         self.judge_cpu(operation, curved.judged);
         let granted = self.place_one(request, (walker.wall, walker.charge), only.clone(), now);
+        let (granted, only) = self.or_on_the_rest((operation, granted), (only, rest), now);
         let refused = self.book_refusals(&walker.job);
         // A placement held below changes the scheduler; a round that placed nothing ticked it
         // at `now` and changed nothing after.
@@ -780,13 +778,15 @@ impl SchedPlacer {
         }
         let (decided, waiting) = self.engine().walk_jobs(&ready, hosts.open, now);
         self.engine().take_refused().announce(metrics);
-        self.tell_expiries(metrics);
+        let mut pictured = room::Pictured::of(live);
         for (job, host, booked, mut placement) in self.sized_from_of(&ready, decided, now) {
             placement.queue = noted.placed(&job, &host);
+            placement.seen = Some(pictured.on(&host));
             let capacity = self.commit_capacity_of(hosts, &host);
             let booked = room::booked_on(hosts.open, &host, booked);
             match jobs.place_claimed(&job, &host, booked, &placement, capacity.as_ref()) {
-                Ok((record, _)) => {
+                Ok((record, allocation)) => {
+                    pictured.add(&allocation);
                     self.log_sized(&record, &host, now);
                     told(&record, &host, (starts, metrics));
                     placed.push(job);

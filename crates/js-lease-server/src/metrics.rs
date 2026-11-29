@@ -13,9 +13,8 @@
 //!   provider is called included) and each that failed over (a `capacity` or `quota` refusal,
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
-//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`), and each job whose wait for
-//!   its CPU curve ran out so that it was tested flat, and each job start a host's agent refused,
-//!   by host and refusal code, each try of a job's completion callback whose answer was
+//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`), and each job start a host's agent
+//!   refused, by host and refusal code, each try of a job's completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
 //!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed` or
 //!   `host-lost`), and each job that ended so with no attempt left under its retry policy
@@ -27,14 +26,17 @@
 //!   holds no record of, once, at the beat that first listed it
 //!   (`js_unknown_jobs_found_total`), and each heartbeat whose listing was mostly such jobs,
 //!   so that the host was told to stop nothing (`js_unknown_listing_guarded_total`,
-//!   [`crate::orphans`]). A start failure or a loss is
+//!   [`crate::orphans`]), and each request the server answered, by route, with how long it
+//!   took, the store statements it sent and the tasks it ran on the pool for blocking calls
+//!   (`js_requests_total` and its kin, [`crate::cost`]), and how long each placement pass took
+//!   (`js_placement_pass_duration_seconds`, by `pass`). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
 //!   a [`MetricsSink`], and do not know the exporter: without `--metrics-listen` the sink is
 //!   [`NoMetrics`], which counts nothing.
 //! - **Snapshots**, read at each scrape from the state `GET /v1/hosts` and the job service
-//!   read ([`scrape`]): the jobs by state, the age of the oldest queued job, the completion
+//!   read ([`scrape`]): the jobs that have not ended by state (a scrape reads no ended job), the age of the oldest queued job, the completion
 //!   callbacks still pending, and for each host
 //!   the CPU and memory booked and free and its whole-host mark, and under
 //!   `--placement-curves shadow` and `on` the classes booking by curve and flat and, under `on`,
@@ -60,13 +62,15 @@
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, a decision key, a reading's result, a resource, a check's status, a memory-shadow
-//! verdict, an agent's route and a bucket bound,
+//! verdict, an agent's route, a route of the server's (a path template or a call's name), a
+//! placement pass's kind and a bucket bound,
 //! and nothing else. The route takes no
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
 mod placement;
 mod render;
+mod requests;
 mod scrape;
 mod work;
 
@@ -83,6 +87,9 @@ use js_sched_placer::engine::TablesFrom;
 use js_state::{Clock, StoreTime};
 use js_types::{HostId, Monotonic};
 
+use crate::cost::Bill;
+
+pub(crate) use requests::PlacementPass;
 pub(crate) use scrape::router;
 
 /// Told of each event the metrics count. Called on the paths that make the event happen, so
@@ -110,9 +117,6 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// the code when it is 1 to 64 characters of `a-z`, `0-9` and `-`, and under `other`
     /// otherwise, so an agent's text never makes a label value of its own choosing.
     fn start_refused(&self, _host: &HostId, _code: &str) {}
-    /// A queued job of a curve class waited past the wait bound with no host fitting its
-    /// curve, and is tested with its flat number from then on; by default, nothing is counted.
-    fn curve_wait_expired(&self) {}
     /// A pass wrote the queue status of a job it did not place, in a commit of its own; by
     /// default, nothing is counted.
     fn queue_status_written(&self) {}
@@ -138,6 +142,11 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// host was told to stop nothing but an operator's orphans ([`crate::orphans`]); by
     /// default, nothing is counted.
     fn unknown_listing_guarded(&self, _host: &HostId) {}
+    /// A request of `route` was answered: it took `took` and spent `bill`; by default,
+    /// nothing is counted.
+    fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
+    /// A placement pass of kind `pass` took `took`; by default, nothing is counted.
+    fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration) {}
 }
 
 /// An agent route whose body is read whole and held to the cap: the label of
@@ -272,10 +281,6 @@ impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
 
     fn refused(&self, host: &HostId, reason: &'static str) {
         self.0.placement_refused(host, reason);
-    }
-
-    fn curve_wait_expired(&self) {
-        self.0.curve_wait_expired();
     }
 
     fn queue_status_written(&self) {
@@ -626,7 +631,6 @@ pub(crate) struct Recorder {
     acquires: Mutex<BTreeMap<String, Acquires>>,
     refusals: Mutex<BTreeMap<(String, &'static str), u64>>,
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
-    curve_wait_expiries: AtomicU64,
     retries: [AtomicU64; 2],
     attempts_exhausted: AtomicU64,
     callbacks: [AtomicU64; 4],
@@ -637,6 +641,7 @@ pub(crate) struct Recorder {
     /// The queue statuses of unplaced jobs the passes wrote, served with the server's own work
     /// ([`work`]).
     queue_status_writes: AtomicU64,
+    requests: requests::Requests,
 }
 
 impl Default for Recorder {
@@ -652,7 +657,6 @@ impl Default for Recorder {
             acquires: Mutex::default(),
             refusals: Mutex::default(),
             start_refusals: Mutex::default(),
-            curve_wait_expiries: AtomicU64::new(0),
             retries: Default::default(),
             attempts_exhausted: AtomicU64::new(0),
             callbacks: Default::default(),
@@ -661,6 +665,7 @@ impl Default for Recorder {
             unknown_found: Mutex::default(),
             unknown_guarded: Mutex::default(),
             queue_status_writes: AtomicU64::new(0),
+            requests: requests::Requests::default(),
         }
     }
 }
@@ -717,10 +722,6 @@ impl MetricsSink for Recorder {
         *seen += 1;
     }
 
-    fn curve_wait_expired(&self) {
-        self.curve_wait_expiries.fetch_add(1, Ordering::Relaxed);
-    }
-
     fn queue_status_written(&self) {
         self.queue_status_writes.fetch_add(1, Ordering::Relaxed);
     }
@@ -760,6 +761,14 @@ impl MetricsSink for Recorder {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         *guarded.entry(host.as_str().to_owned()).or_default() += 1;
+    }
+
+    fn request_served(&self, route: &str, took: Duration, bill: Bill) {
+        self.requests.served(route, took, bill);
+    }
+
+    fn placement_pass_took(&self, pass: PlacementPass, took: Duration) {
+        self.requests.placement_pass(pass, took);
     }
 }
 
@@ -833,6 +842,10 @@ mod events_tests;
 #[cfg(test)]
 #[path = "metrics/retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "metrics/swap_tests.rs"]
+mod swap_tests;
 
 #[cfg(test)]
 #[path = "metrics/telemetry_tests.rs"]

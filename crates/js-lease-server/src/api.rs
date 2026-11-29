@@ -233,16 +233,24 @@ pub(crate) fn router(shared: Arc<Shared>, with_agents: bool) -> Router {
         Some(scaler) => app.merge(crate::brake_api::router(shared.clone(), scaler.clone())),
         None => app,
     };
-    match shared.usage() {
+    let app = match shared.usage() {
         Some(usage) => app.merge(usage_api::router(shared.clone(), usage.clone())),
         None => app,
-    }
+    };
+    counted(app, &shared)
+}
+
+/// `app` with each request of its routes counted by route, with what it cost, by the meter of
+/// `shared`'s agent side ([`crate::cost::route`]).
+fn counted(app: Router, shared: &Shared) -> Router {
+    let meter = shared.agents.meter().clone();
+    app.route_layer(from_fn_with_state(meter, crate::cost::route))
 }
 
 /// The router of the agent routes alone, for the port `server.agent_listen` names. It
 /// serves nothing else: a host listing or operator route answers 404 here.
 pub(crate) fn agent_router(shared: &Shared) -> Router {
-    agent_api::router(shared.agents.clone())
+    counted(agent_api::router(shared.agents.clone()), shared)
 }
 
 /// Refuses a request that lacks `Authorization: Bearer <token>`, with a 401 that says

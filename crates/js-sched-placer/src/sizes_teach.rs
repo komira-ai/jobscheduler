@@ -46,9 +46,61 @@ use js_state::ResumeToken;
 use js_types::sched::FarmTime;
 use tracing::warn;
 
+use js_sizing::Bounds;
+
+use super::kill::{Kills, kills_of};
 use super::profile::Profiles;
-use super::{Day, Held, JobSizes, Key, Run, Summaries};
+use super::{Day, JobSizes, Key, Run, Summaries, keys_of_run, run_of};
 use crate::place::SchedPlacer;
+
+/// The freed jobs a teaching of the ended jobs holds until it is taught ([`Teaching`]).
+#[derive(Debug, Default)]
+pub(super) struct Held {
+    /// Each job a pass freed, with what it booked, in the order the passes freed them: taught
+    /// after the ended jobs.
+    pub(super) runs: Vec<(JobRecord, Booked)>,
+    /// Every job [`JobSizes::freed`] named since the teaching began, its run held or not yet:
+    /// the passes teach them, so the teaching leaves them out of the ended jobs it read.
+    pub(super) named: BTreeSet<JobId>,
+    /// What the passes size from until the teaching is taught: the history as it stood when the
+    /// teaching began, taught the runs of the newest freed allocations the begin read and each
+    /// held run as a pass frees it. Dropped once the teaching is taught, which teaches the ended
+    /// jobs and the held runs to the history, so it never changes the history that is kept.
+    pub(super) interim: Summaries,
+    /// The runs the interim history is taught once bounds are known, in the order they came:
+    /// those learned before any host was known.
+    pub(super) pending: Vec<(Key, Run, Day)>,
+}
+
+impl Held {
+    /// Holds the run of `job`, freed booked as `booked`, and teaches it to the interim history
+    /// ([`Held::learn`]).
+    pub(super) fn hold(&mut self, job: JobRecord, booked: Booked, bounds: Option<Bounds>) {
+        self.learn(&job, booked, bounds, Kills::Freed);
+        self.runs.push((job, booked));
+    }
+
+    /// Teaches the interim history the kills of `job` a reading of `which` teaches, then its run,
+    /// booked as `booked`, to the keys [`JobSizes::observe`] teaches them to, in the same order:
+    /// at once against `bounds`, or, while no bounds are known, once they are
+    /// ([`JobSizes::set_bounds`]), as the history holds such a run. A job that teaches the
+    /// history nothing teaches it nothing.
+    fn learn(&mut self, job: &JobRecord, booked: Booked, bounds: Option<Bounds>, which: Kills) {
+        let kills = kills_of(job, booked, which);
+        let run = run_of(job, booked).map(|(run, day, _)| (run, day));
+        let runs = kills.iter().map(|kill| (kill.run, kill.day)).chain(run);
+        for (run, day) in runs {
+            for key in keys_of_run(job, &run) {
+                match bounds {
+                    Some(bounds) => {
+                        let _ = self.interim.observe(&key, &run, day, &bounds);
+                    }
+                    None => self.pending.push((key, run, day)),
+                }
+            }
+        }
+    }
+}
 
 /// A teaching of the ended jobs, begun ([`SchedPlacer::begin_teaching`]) and not yet taught
 /// ([`SchedPlacer::teach`]): the history taught the pages read so far, and where the next page
@@ -233,7 +285,7 @@ impl SchedPlacer {
             ..Held::default()
         };
         for (job, booked) in &newest {
-            held.learn(job, *booked, sizes.bounds);
+            held.learn(job, *booked, sizes.bounds, Kills::Every);
         }
         sizes.held = Some(held);
         Ok(Teaching {

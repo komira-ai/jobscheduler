@@ -317,8 +317,8 @@ pub struct Hello {
     pub labels: BTreeMap<String, String>,
     /// The host's phase.
     pub phase: Phase,
-    /// The runs the agent already holds, listed first by an agent that restarted so the
-    /// server never sees a gap that would make it requeue running work.
+    /// The runs the agent already holds. It stays on the wire because every previous
+    /// release sends and reads it; an agent of this release always sends it empty.
     #[serde(default)]
     pub held: Vec<HeldRun>,
     /// Whether the agent keeps a [`HostCredential`] it is given: it has a durable place to
@@ -349,6 +349,13 @@ pub struct Hello {
     /// the field, and a server from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_process: Option<String>,
+    /// The host's swap size, in bytes, as the agent read it when it started: `SwapTotal` of
+    /// `/proc/meminfo`, 0 for a host with no swap. At most [`limits::MAX_MEMORY_BYTES`]. Swap
+    /// is never room: nothing books it. Absent from an agent that predates the field, from one
+    /// that could not read the figure, and from a Mac's agent, which does not read it; a server
+    /// from before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_bytes: Option<u64>,
 }
 
 /// The wire form of [`Hello::identity`]: the object `{"document", "signature"}`. The type is
@@ -464,8 +471,8 @@ impl Hello {
 
     /// Checks the hello against every bound of [`crate::limits`]: the protocol range, the
     /// ids, the shape, GPU facts, labels and capabilities (the network ceiling among them, as
-    /// [`NetworkCeiling::from_capabilities`] reads it), the held runs (no run id twice) and
-    /// the size of the signed identity (its signature is the provider's to check). The
+    /// [`NetworkCeiling::from_capabilities`] reads it), the held runs (no run id twice), the
+    /// swap size and the size of the signed identity (its signature is the provider's to check). The
     /// server calls it on every hello before it looks at the pool or the
     /// credential; `validate` reads no state.
     pub fn validate(&self) -> Result<(), ValidationError> {
@@ -490,6 +497,9 @@ impl Hello {
         crate::heartbeat::check_held(at.field("held"), &self.held)?;
         if let Some(process) = &self.agent_process {
             check::ident(at.field("agent_process"), process)?;
+        }
+        if let Some(swap) = self.swap_bytes {
+            check::range(at.field("swap_bytes"), swap, 0, limits::MAX_MEMORY_BYTES)?;
         }
         match &self.identity {
             Some(identity) => check_identity(at, identity),

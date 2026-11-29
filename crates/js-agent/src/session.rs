@@ -83,12 +83,12 @@
 //! A session given a [`Worker`] ([`Session::with_jobs`]) carries what the worker holds. It
 //! never calls the container runtime and never waits for the worker:
 //!
-//! - Every heartbeat carries the worker's published [`Snapshot`]: the held runs, the
-//!   results not yet acknowledged, the jobs a job start began (with their results) and the
-//!   retired job ids, the taint to report, and whether the host is tainted at all (`tainted`,
-//!   which the server reads as the agent's word that it holds none when it is false). Every
-//!   hello carries the held runs as its held list, so a server that restarted learns what the
-//!   agent still runs. A new epoch keeps the worker and everything it holds.
+//! - Every heartbeat carries the worker's published [`Snapshot`]: the jobs a job start began
+//!   (with their results) and the retired job ids, the taint to report, and whether the host
+//!   is tainted at all (`tainted`, which the server reads as the agent's word that it holds
+//!   none when it is false). The heartbeat's `held` and `results` lists, and the hello's
+//!   `held` list, are always empty: they are fields an older server reads, and this agent
+//!   holds no run keyed by a lease. A new epoch keeps the worker and everything it holds.
 //! - Every accepted reply that says anything (a command, an acknowledgement of a result or
 //!   a retired job id, a `taint_ack`) is handed to the worker, which checks it as a whole
 //!   and acts on each command in order; a command it refuses is logged by its place in the
@@ -113,13 +113,18 @@
 //!   heartbeat it answers carried the cleared taint, for the same reason: the acknowledgement
 //!   of a taint report that was in flight when the agent began to clear it must not end the
 //!   taint before the server has heard of the clear.
-//! - Every welcome and every reply the session accepts (decoded, after a success) is
-//!   contact: the session stamps it on the worker's clock ([`Worker::heard`]) before it
-//!   hands the reply over, so a reply the worker had no room for counts too. The worker's
-//!   lifecycle stops every job once the server has not been heard for the silence bound.
+//! - Every answer of the server to a hello or a heartbeat whose body is a JSON object is
+//!   contact, whatever its status: a welcome, a reply, and a refusal such as a 503 with its
+//!   `error` code all prove the server is there. The session stamps it on the worker's clock
+//!   ([`Worker::heard`]) before it reads the answer, so a reply the worker had no room for
+//!   counts too. An answer with an empty or non-JSON body (a proxy's, in front of a server
+//!   that is down) and an answer that never came (a transport error, a reply later than the
+//!   transport's limit) are not. Once the server has not been heard for the silence bound
+//!   the worker's lifecycle stops starting work (it ends the jobs that wait to start and
+//!   refuses new starts) and keeps its running jobs.
 //!   A welcome whose grace plus the stop grace the bound does not outlast ends the session
 //!   with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]): such a bound
-//!   could stop the jobs of a host the server still counts as present.
+//!   could refuse the starts of a host the server still counts as present.
 //! - A worker that has ended ends the session with [`Step::Failed`]. So does one that is
 //!   found gone without having said so (a reply that finds nobody to read the queue), and
 //!   one that has been inside a single order or step for longer than its calls can take
@@ -594,15 +599,16 @@ impl<'a> Session<'a> {
         self.jobs.as_ref().map(|jobs| jobs.drain)
     }
 
-    /// Whether the worker holds a run or a result the server has not acknowledged.
+    /// Whether the worker holds a job, a result or a retired job id the server has not
+    /// acknowledged.
     pub fn jobs_left(&self) -> bool {
         self.jobs
             .iter()
             .any(|jobs| !jobs.worker.snapshot().is_empty())
     }
 
-    /// Whether a drain still waits: the worker holds something a wait can see end, a run or
-    /// job that is not `Blocked` ([`Snapshot::blocked`]), a result or a retired job id.
+    /// Whether a drain still waits: the worker holds something a wait can see end, a job that
+    /// is not `Blocked` ([`Snapshot::blocked`]), a job's result or a retired job id.
     pub fn drain_left(&self) -> bool {
         self.jobs
             .iter()
@@ -651,14 +657,10 @@ impl<'a> Session<'a> {
     }
 
     fn hello_message(&self) -> Result<Value, ValidationError> {
-        let mut hello = self.hello.clone();
-        let held = self.jobs.as_ref().map(|jobs| jobs.worker.snapshot().held);
-        if let Some(held) = held {
-            hello.held = held;
-        }
+        let hello = &self.hello;
         hello
             .validate()
-            .map(|()| serde_json::to_value(&hello).unwrap_or_default())
+            .map(|()| serde_json::to_value(hello).unwrap_or_default())
     }
 
     /// Sends a heartbeat carrying the outbox's load, and tells the outbox how it went.
@@ -699,8 +701,8 @@ impl<'a> Session<'a> {
             epoch: live.epoch,
             session: live.secret.0.clone(),
             phase,
-            held: jobs.held,
-            results: jobs.results,
+            held: Vec::new(),
+            results: Vec::new(),
             taint: jobs.taint,
             taint_cleared: jobs.taint_cleared,
             tainted: jobs.tainted,
@@ -740,6 +742,7 @@ impl<'a> Session<'a> {
     }
 
     fn after_hello(&mut self, answer: &Answer) -> Step {
+        self.heard_in(answer);
         let code = code_of(&answer.body);
         match verdict(answer.status, &code) {
             Verdict::Done => match welcome(&answer.body) {
@@ -765,11 +768,9 @@ impl<'a> Session<'a> {
     }
 
     fn registered(&mut self, welcome: &Welcome) -> Step {
-        if let Some(jobs) = &self.jobs {
-            if let Err(why) = jobs.worker.check_grace(welcome.grace_ms) {
-                return Step::Failed(why);
-            }
-            jobs.worker.heard();
+        let grace = |jobs: &Jobs<'_>| jobs.worker.check_grace(welcome.grace_ms);
+        if let Some(Err(why)) = self.jobs.as_ref().map(grace) {
+            return Step::Failed(why);
         }
         let credential = self.keep_credential(welcome.host_credential.as_ref());
         if let Some(cell) = self.dispatch {
@@ -819,6 +820,7 @@ impl<'a> Session<'a> {
     }
 
     fn after_beat(&mut self, live: Live, answer: &Answer) -> Step {
+        self.heard_in(answer);
         let code = code_of(&answer.body);
         let verdict = verdict(answer.status, &code);
         let interval = live.interval;
@@ -840,7 +842,6 @@ impl<'a> Session<'a> {
                 self.proven = true;
                 self.lost_young = false;
                 self.backoff.reset();
-                self.jobs.iter().for_each(|jobs| jobs.worker.heard());
                 // `None` when the lease id the reply names is not acceptable: the agent
                 // then changes nothing.
                 let lease = reply
@@ -882,6 +883,16 @@ impl<'a> Session<'a> {
                 }
             }
             Err(_) => self.retry("heartbeat", Reason::Unusable(refusal::INVALID_REPLY), None),
+        }
+    }
+
+    /// Stamps contact for the silence bound when `answer` is the server's own: its body is a
+    /// JSON object, whatever the status (a welcome, a reply, a refusal with its `error` code).
+    /// A body that is empty or not JSON (what a proxy in front of a server that is down
+    /// answers) is not contact, and nor is an answer that never came.
+    fn heard_in(&self, answer: &Answer) {
+        if answer.body.is_object() {
+            self.jobs.iter().for_each(|jobs| jobs.worker.heard());
         }
     }
 

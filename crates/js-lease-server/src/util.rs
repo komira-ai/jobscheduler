@@ -22,9 +22,15 @@ pub(crate) async fn or_pending<T>(value: Option<T>) -> T {
 /// Runs `work` on the runtime's pool for blocking calls and waits for it without holding
 /// up a worker: for file writes and syncs, store calls, and any other call that blocks,
 /// which an async handler must not make itself. A panic in `work` is raised again in the
-/// caller.
+/// caller. Made while a request is served ([`crate::cost`]), the hand-off and the statements
+/// `work` sends are counted as that request's.
 pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     BLOCKING_TASKS.fetch_add(1, Ordering::Relaxed);
+    let spent = crate::cost::handing_off();
+    let work = move || {
+        let _open = crate::cost::open(spent);
+        work()
+    };
     match spawn_blocking(work).await {
         Ok(done) => done,
         Err(failed) => std::panic::resume_unwind(failed.into_panic()),

@@ -62,18 +62,10 @@ impl RegistryImages {
 
     /// Keeps `config` (the verified blob) of the image `digest`, if configs are kept.
     async fn keep(&self, digest: &str, config: &[u8]) -> Result<(), FetchError> {
-        let Some(dir) = &self.configs else {
-            return Ok(());
-        };
-        let path = config_path(dir, digest);
-        let staged = path.with_extension("tmp");
-        tokio::fs::create_dir_all(dir).await.map_err(failed)?;
-        tokio::fs::write(&staged, config).await.map_err(failed)?;
-        let readable = std::fs::Permissions::from_mode(0o644);
-        tokio::fs::set_permissions(&staged, readable)
-            .await
-            .map_err(failed)?;
-        tokio::fs::rename(&staged, &path).await.map_err(failed)
+        match &self.configs {
+            Some(dir) => keep_config(dir, digest, config).await,
+            None => Ok(()),
+        }
     }
 
     /// The layers of `image` into `blobs`, appending the path of each file it created to
@@ -137,8 +129,23 @@ impl RegistryImages {
     }
 }
 
+/// Writes `config` as the kept config of the image `digest` in `dir` ([`config_path`]):
+/// staged beside it, made readable by all, then renamed into place, so a file that exists
+/// is a complete one.
+pub(super) async fn keep_config(dir: &Path, digest: &str, config: &[u8]) -> Result<(), FetchError> {
+    let path = config_path(dir, digest);
+    let staged = path.with_extension("tmp");
+    tokio::fs::create_dir_all(dir).await.map_err(failed)?;
+    tokio::fs::write(&staged, config).await.map_err(failed)?;
+    let readable = std::fs::Permissions::from_mode(0o644);
+    tokio::fs::set_permissions(&staged, readable)
+        .await
+        .map_err(failed)?;
+    tokio::fs::rename(&staged, &path).await.map_err(failed)
+}
+
 /// A failure in words for an operator.
-fn failed(why: impl std::fmt::Display) -> FetchError {
+pub(super) fn failed(why: impl std::fmt::Display) -> FetchError {
     FetchError::Failed(why.to_string())
 }
 

@@ -23,9 +23,12 @@ pub(super) struct Record {
     /// has said hello. It is what an awaiting host's retention counts from.
     pub(super) seated: Option<Timestamp>,
     pub(super) agent_version: Option<String>,
+    /// The swap size the hello that began this epoch reported, in bytes; `None` for a host
+    /// that has not said hello since a restart and for an agent that reports none.
+    pub(super) swap_bytes: Option<u64>,
     pub(super) labels: BTreeMap<String, String>,
     /// The run ids the host listed as held in its last hello or heartbeat: runs of the
-    /// previous release's lease protocol, each answered with a cancel.
+    /// previous release's lease protocol, which the registry reads and does not answer.
     pub(super) held: BTreeSet<String>,
     /// The heartbeats taken in this session.
     pub(super) beats: u64,
@@ -85,6 +88,7 @@ impl Record {
             heard: None,
             seated: Some(seated),
             agent_version: None,
+            swap_bytes: None,
             labels: BTreeMap::new(),
             held: BTreeSet::new(),
             beats: 0,

@@ -251,12 +251,15 @@ fn with_every_job_flat_packed_fits_what_booked_fits() {
     assert_eq!(read.figure(Rule::Booked, &new, 12_000), Some(8000));
 }
 
-/// Asserts the wait bound: a job whose curve fits no host is tested flat (2000 at every slot,
-/// 6000 at its fullest) from 30 s after it first found none, to the millisecond: at 29 s and
-/// 29.999 s it still waits, at 30 s it is placed beside the first job with no curve.
+/// Asserts that a job whose curve fits no host waits at the head by its curve, however long, and
+/// is placed by its curve once a host fits it: beside a job of its class at age 0 (their bursts at
+/// 20 s meet, 8000 at slot 10 over the 7200 limit, where its flat 2000 would fit) it waits at 0,
+/// 29.999 s, 30 s (the old wait bound), 31 s and 99.999 s; at 102 s, the first job 2 s into its
+/// run and their bursts apart (7000 at their fullest), it is placed with its curve. Catches a job
+/// tested flat after a wait at the head.
 #[test]
-fn a_curve_job_waiting_thirty_seconds_at_the_head_is_tested_flat() {
-    // The first job's start takes 100 s, so it stays at age 0 throughout.
+fn a_curve_job_waits_at_the_head_by_its_curve_until_a_host_fits_it() {
+    // The first job's start takes 100 s, so it stays at age 0 until then.
     let jobs = [
         Job {
             start_ms: 100_000,
@@ -268,52 +271,17 @@ fn a_curve_job_waiting_thirty_seconds_at_the_head_is_tested_flat() {
     world.queue.push_back(0);
     world.place(0);
     assert_eq!(world.hosts[0].runs.len(), 1);
-    assert_eq!(world.curves.stalled, None);
     world.queue.push_back(1);
-    for now in [0, 29_000, 29_999] {
+    for now in [0, 29_999, 30_000, 31_000, 99_999] {
         world.place(now);
         assert_eq!(world.queue, [1], "at {now}");
-        assert_eq!(world.curves.stalled, Some(0), "at {now}");
+        assert_eq!(world.hosts[0].runs.len(), 1, "at {now}");
     }
-    world.place(30_000);
+    world.place(102_000);
     assert!(world.queue.is_empty());
-    assert_eq!(world.hosts[0].runs.len(), 2);
-    assert!(world.hosts[0].runs[1].curve.is_none());
-    assert_eq!(world.hosts[0].runs[1].start, 30_000);
-    assert_eq!(world.curves.stalled, None);
-}
-
-/// Asserts the bound counts from the first pass that found no host and not from the job's
-/// arrival: a job that reaches the head late is tested by its curve first, and bound from then
-/// (29 s on is still its curve, 30 s flat); a job that is flat anyway starts no wait.
-#[test]
-fn the_wait_bound_starts_when_the_job_first_finds_no_host() {
-    let jobs = [
-        Job {
-            start_ms: 100_000,
-            ..of(1)
-        },
-        of(1),
-        of(9),
-    ];
-    let mut world = world(&jobs, 1);
-    world.queue.push_back(0);
-    world.place(100_000);
-    world.queue.push_back(1);
-    // Long after its arrival, its first attempt is by its curve.
-    world.place(100_000);
-    assert_eq!(world.queue, [1]);
-    assert_eq!(world.curves.stalled, Some(100_000));
-    world.place(129_000);
-    assert_eq!(world.queue, [1]);
-    world.place(130_000);
-    assert!(world.queue.is_empty());
-    // A job of an unlearned class is flat: it books 4000 at every slot and, with the host
-    // taken, no wait is recorded for it.
-    world.queue.push_back(2);
-    world.place(131_000);
-    assert_eq!(world.queue, [2]);
-    assert_eq!(world.curves.stalled, None);
+    let placed = &world.hosts[0].runs[1];
+    assert_eq!((placed.job, placed.start), (1, 102_000));
+    assert!(placed.curve.is_some(), "placed by its curve");
 }
 
 /// Asserts a class books its curve only while it passes the four checks: at 23 runs it books

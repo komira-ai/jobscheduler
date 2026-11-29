@@ -131,6 +131,14 @@ its ack or with its job's end, so a redelivery comes within one `claim_until` of
 - *A paused placer.* A placement transaction whose instance stalls is cut by the store's own timeouts
   (`js-state/src/postgres/timeouts.rs`) and rolls back.
 
+- *Two placers judging one host from their own pictures.* The store holds a placement to the host's capacity, but a host whose
+  CPU is booked by curve (`placement-profiles-live.md`) is held to no CPU there, and the curve table each server judges it by
+  is its own. During the overlap both could fill one slot's room. Each placement therefore carries the host's live allocations
+  its pass decided on (`js_jobs::Placement::seen`), and the placing transaction refuses it (`HostMoved`) when the host holds
+  another, so the second server's job stays queued and its next pass judges the host with the first's job in. This needs no row
+  and no lease: it is the placement's own transaction, on the allocations it already reads, and it holds for every axis a pass
+  judges and the store does not.
+
 None of these starts a job twice, books a host past its room or loses a job, so none needs a fence. If a race is found that does,
 the row is added then (B20).
 
@@ -619,10 +627,10 @@ on every update now, whatever section 9 has built.
 
 An agent whose connection was closed or refused retries with its backoff. Today the instance it reaches holds no session for it, so a
 beat is answered `409 unknown-host` or `403 session-mismatch` and the agent says hello there (`js-agent/src/session.rs:32-45`); after G15 it serves the beat from the `node/` row and no hello is repeated.
-Its jobs run on throughout: an agent keeps its jobs without a server for up to `--silence-stop` with no accepted reply (300 s by
-default, `js-agent/src/cli.rs:311-316`), far more than the drain hold and drain timeout (25 s), and on the server's side silence
-ends no job before the server's `silence_limit` (10 minutes by default) and frees nothing before grace plus retention
-([absence.md](absence.md)).
+Its jobs run on throughout: an agent keeps its running jobs through any silence of the server, and stops only starting work once it
+has heard no answer for `--silence-stop` (300 s by default, `js-agent/src/cli.rs`), far more than the drain hold and drain timeout
+(25 s); any answer an instance writes, a refusal included, is hearing it. On the server's side silence ends no job before the
+server's `silence_limit` (10 minutes by default) and frees nothing before grace plus retention ([absence.md](absence.md)).
 
 **The update, by the two rules of section 0.1.** Heartbeats, the job API and dispatch go through the edge to any instance, old or
 new, all the time; nothing is routed by version, and no state lives in an instance.
