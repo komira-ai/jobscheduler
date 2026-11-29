@@ -184,7 +184,7 @@ pub(crate) struct Extra {
     pub(crate) whole: Option<WholePool>,
     /// The placer's `--placement-curves` mode; `off` by default.
     pub(crate) curves: js_sched_placer::sizes::Curves,
-    /// The placer's curve hosts and wait bound; every host and 30 s by default.
+    /// The placer's curve hosts; every host by default.
     pub(crate) curve_settings: js_sched_placer::curves::CurveSettings,
 }
 
@@ -281,7 +281,7 @@ pub(crate) fn clocked_curve_rig(name: &str) -> Rig {
     curve_rig(name, on)
 }
 
-/// [`clocked_rig`] placing, its placer in the curve mode `curves` with its hosts and wait bound.
+/// [`clocked_rig`] placing, its placer in the curve mode `curves` with its hosts.
 pub(crate) fn curve_rig(name: &str, curves: crate::config::CurveSetting) -> Rig {
     let clock = Arc::new(StoreClock::default());
     clock.advance(std::time::Duration::from_millis(START_MS));
