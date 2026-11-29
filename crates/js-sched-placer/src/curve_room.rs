@@ -31,7 +31,7 @@
 //! commit keeps the projection of its host as a record of what the placer saw ([`predict`]).
 //!
 //! A job allocated and not yet started is age 0, and no reading can hold its use yet, so the
-//! residual nets only the started jobs' charges from the readings ([`residual`]): a job placed
+//! residual nets only the started jobs' charges from the readings ([`reading`]): a job placed
 //! and not started stays booked at its whole charge however far the running jobs are above
 //! their curves. The engine learns each live job's class, kind and start from the job table once
 //! a pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
@@ -138,11 +138,12 @@ pub(super) struct CurveBook {
 /// there `k` slots (2 s each) ahead, in thousandths, for `k` from 0 to 30; nothing from 60 s on.
 /// MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts
 /// (`docs/design/placement-profiles-live.md`, "The packing rule"): the regression on itself of what the jobs on a host used
-/// beyond what they booked, second by second, at lags of 2 to 60 s (0.76 at 2 s, 0.48 at 6 s,
-/// 0.20 at 16 s, 0.10 at 30 and 40 s, 0.02 at 60 s), joined by straight lines.
+/// beyond what they booked, second by second, at lags of 2 to 60 s (0.76 at 2 s, 0.59 at 4 s,
+/// 0.48 at 6 s, 0.39 at 8 s, 0.34 at 10 s, 0.29 at 12 s, 0.20 at 16 s, 0.15 at 20 s, 0.10 at 30
+/// and 40 s, 0.02 at 60 s), joined by straight lines: slot `k` is the lag of `2k` seconds.
 pub(super) const FADE_PERMILLE: [u64; 31] = [
-    1000, 760, 590, 480, 390, 340, 290, 268, 245, 223, 200, 188, 175, 163, 150, 140, 130, 120, 110,
-    105, 100, 100, 100, 100, 100, 100, 84, 68, 52, 36, 20,
+    1000, 760, 590, 480, 390, 340, 290, 245, 200, 175, 150, 140, 130, 120, 110, 100, 100, 100, 100,
+    100, 100, 92, 84, 76, 68, 60, 52, 44, 36, 28, 20,
 ];
 
 /// `value` faded to `slot` ([`FADE_PERMILLE`]), rounded up: 0 from slot 31 on.
@@ -340,7 +341,8 @@ pub(super) struct Curved<'a> {
     /// curve host, and the curve hosts it fits other than its best fit; tried with them when none
     /// of those takes the job ([`Engine::or_on_the_rest`]). Empty when nothing was held back.
     pub(super) rest: Vec<&'a HostId>,
-    /// For each curve host of `hosts`, the fullest slot of its booked curve with the job added.
+    /// For each curve host the job fits, the fullest slot of its predicted curve with the job added
+    /// ([`HostTable::fullest`]).
     pub(super) judged: BTreeMap<WorkerId, u64>,
 }
 
@@ -608,9 +610,9 @@ impl Engine {
         for (host, refusal) in fitted.refused {
             self.book_refusal(&walker.job, map::worker(host), refusal);
         }
-        // A job its curve fits a curve host is offered those first: a plain host books it its
-        // flat number, which looks emptier than the curve's burst to the pack limit, and would
-        // take it from the hosts named to pack it by curve.
+        // A job its curve fits a curve host is offered its best fit among those first: a plain host
+        // books it its flat number, which looks emptier than the curve's burst to the pack limit,
+        // and would take it from the hosts named to pack it by curve.
         let mut rest = if by_own_curve {
             std::mem::take(&mut hosts)
         } else {

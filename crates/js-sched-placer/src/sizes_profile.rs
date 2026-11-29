@@ -506,8 +506,9 @@ impl JobSizes {
     /// (under [`Curves::Shadow`] and [`Curves::On`]), whatever its checks; `None` otherwise, and
     /// the job is charged its flat number at every slot.
     pub(crate) fn life_of(&self, key: &Key, flat_millis: u64) -> Option<Curve> {
-        let class = self.profiles.as_ref()?.classes.get(key)?;
-        Some(Curve::level(&class.cpu, flat_millis))
+        let profiles = self.profiles.as_ref();
+        let class = profiles.and_then(|profiles| profiles.classes.get(key));
+        class.map(|class| Curve::level(&class.cpu, flat_millis))
     }
 
     /// The CPU curve `key`'s class books under [`Curves::On`] for a job whose flat CPU is

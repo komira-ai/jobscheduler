@@ -44,8 +44,8 @@ fn past_burst(used: u64, tables: &Tables) -> Engine {
 /// Asserts the fade: a reading of 30 000 m over three jobs charged 750 m (and booked 60 000 m
 /// flat, so the scheduler books nothing beyond them) is 29 250 m above their charges, charged
 /// in full at slot 0 and faded after it to `ceil(29 250 * f / 1000)` with `f` of the table of
-/// the design (760 at slot 1, 480 at slot 3, 200 at slot 10, 20 at slot 30, 0 from slot 31):
-/// the host's load is 30 000 m at slot 0, 14 790 m at slot 3, 6 600 m at 10, 1 335 m at 30 and
+/// the design (760 at slot 1, 480 at slot 3, 150 at slot 10, 20 at slot 30, 0 from slot 31):
+/// the host's load is 30 000 m at slot 0, 14 790 m at slot 3, 5 138 m at 10, 1 335 m at 30 and
 /// its 750 m from slot 31 on; so a job that names 66 800 m fits slot 0 (96 800 m, the limit)
 /// and one of 66 801 m is refused as `cpu-curve` with 30 000 m counted, as the reading says the
 /// host uses 30 000 m now. The fade itself and `faded` (rounded up, 0 from slot 31, saturating
@@ -61,7 +61,7 @@ fn a_reading_above_the_started_jobs_is_charged_in_full_now_and_fades_over_the_ne
     assert_eq!((table.started[0], table.charges[0]), (750, 750));
     let slots = [0usize, 3, 10, 30, 31, 64];
     let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
-    assert_eq!(loads, [30_000, 14_790, 6_600, 1_335, 750, 750]);
+    assert_eq!(loads, [30_000, 14_790, 5_138, 1_335, 750, 750]);
 
     for (cpu, fits) in [(66_800, true), (66_801, false)] {
         let tables = Tables::new();
@@ -86,7 +86,7 @@ fn a_reading_above_the_started_jobs_is_charged_in_full_now_and_fades_over_the_ne
 /// Asserts that a reading fades out, so a burst late in the horizon fits under it: the same three
 /// jobs under a reading of 80 000 m have nothing booked beyond them (the scheduler books their
 /// 60 000 m and no more) and 79 250 m above their charges; the load is 80 000 m at slot 0, 60 980
-/// m at slot 1, 38 790 m at slot 3, 16 600 m at slot 10, 2335 m at slot 30 and the jobs' 750 m
+/// m at slot 1, 38 790 m at slot 3, 12 638 m at slot 10, 2335 m at slot 30 and the jobs' 750 m
 /// from slot 31 on. A job of `late` (a burst of 22 000 m at the 30th slot) is placed, with no
 /// `cpu-curve` refusal, as 24 335 m at its burst fit; a reading carried to every slot, the code
 /// before, put 80 000 m at every slot and refused it there (102 000 m of 96 800). A job that names
@@ -101,7 +101,7 @@ fn a_reading_fades_out_so_a_burst_late_in_the_horizon_fits() {
     assert_eq!((table.booked, table.above, table.below), (0, 79_250, 0));
     let slots = [0usize, 1, 3, 10, 30, 31, 64];
     let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
-    assert_eq!(loads, [80_000, 60_980, 38_790, 16_600, 2_335, 750, 750]);
+    assert_eq!(loads, [80_000, 60_980, 38_790, 12_638, 2_335, 750, 750]);
     let late = queued_of(&tables, "new-late", "late");
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&late), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(late.id, host("a"))]));
@@ -124,8 +124,9 @@ fn a_reading_fades_out_so_a_burst_late_in_the_horizon_fits() {
 /// no further: the same three jobs and a lease of 20 000 m that no live job accounts for, under a
 /// reading of 80 000 m, have 20 000 m booked beyond the jobs and 79 250 m above their charges;
 /// the load is 80 000 m at slot 0, 60 980 m at slot 1, 38 790 m at slot 3 and 20 750 m (750 m of
-/// jobs and the 20 000 m booked) from slot 10 on, where the fade of 79 250 m (15 850 m) is below
-/// what is booked. A job of `late` is placed (20 750 m and its burst fit), as the 20 000 m are
+/// jobs and the 20 000 m booked) from slot 10 on (from slot 7, where the fade of 79 250 m is 19 416
+/// m, below what is booked; it is 11 888 m at slot 10). A job of `late` is placed (20 750 m and
+/// its burst fit), as the 20 000 m are
 /// the larger of the two and not added to the reading's; a job that names 16 800 m is placed at
 /// slot 0 and one of 16 801 m refused with 80 000 m counted. Catches a reading faded below what
 /// the scheduler books, and one added to it instead of the larger of the two.
@@ -172,9 +173,9 @@ fn a_reading_fades_to_what_the_scheduler_books_beyond_the_jobs_and_no_further() 
 /// and never lowers a job placed and not started: a host with 60 250 m of started jobs (60 000 m
 /// of no class and a job of `early` a second old) under a reading of 2000 m has 58 250 m below
 /// their charges and nothing booked or above; its load is 2000 m at slot 0, 32 290 m at slot 3,
-/// 70 350 m at slot 10 (the burst of 82 000 m less 11 650 m) and 60 250 m from slot 31 on. Two
-/// jobs of `early` are then walked: the first is placed (70 350 m and its burst of 22 000 m fit
-/// the 96 800 m), the second is refused as `cpu-curve` at the 10th slot with 92 350 m counted
+/// 73 262 m at slot 10 (the burst of 82 000 m less 8 738 m) and 60 250 m from slot 31 on. Two
+/// jobs of `early` are then walked: the first is placed (73 262 m and its burst of 22 000 m fit
+/// the 96 800 m), the second is refused as `cpu-curve` at the 10th slot with 95 262 m counted
 /// (the first job's 22 000 m is not lowered by the reading, as it has not started), the table
 /// holding 104 000 m of charges there of which 82 000 m are the started jobs'. The old rule, a
 /// reading below the charges lowering nothing, counted 82 000 m and refused the first job.
@@ -192,7 +193,7 @@ fn a_reading_below_the_started_jobs_lowers_their_charges_near_now_and_fades_back
     assert_eq!(table.started[0], 60_250);
     let slots = [0usize, 3, 10, 31, 64];
     let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
-    assert_eq!(loads, [2_000, 32_290, 70_350, 60_250, 60_250]);
+    assert_eq!(loads, [2_000, 32_290, 73_262, 60_250, 60_250]);
 
     let queued = [
         queued_of(&tables, "new-a", "early"),
@@ -203,7 +204,7 @@ fn a_reading_below_the_started_jobs_lowers_their_charges_near_now_and_fades_back
     let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
     assert_eq!(
         figures.map(|f| (f.1, f.2, f.3)),
-        Some((92_350, 22_000, LIMIT))
+        Some((95_262, 22_000, LIMIT))
     );
     let table = engine.book.tables[&host("a")].clone();
     assert_eq!((table.charges[10], table.started[10]), (104_000, 82_000));
@@ -406,8 +407,8 @@ fn a_job_goes_to_the_curve_host_where_its_fullest_slot_is_lowest_though_the_pack
 /// ago: a job of `early` has a fullest slot of 40 000 m on both (18 000 m and its burst of 22 000
 /// m at the 10th slot), a tie that goes to `a`, the first in the walk's order, whose peak after it
 /// is 40 000 m. When a reading of 30 000 m shows `a` 12 000 m above its job's charge, its fullest
-/// slot is 42 400 m (18 000 m, the 12 000 m faded to 200 thousandths at the 10th slot, which is
-/// 2400 m, and the burst) and the job goes to `b`, whose peak after it is 40 000 m while `a`'s
+/// slot is 41 800 m (18 000 m, the 12 000 m faded to 150 thousandths at the 10th slot, which is
+/// 1800 m, and the burst) and the job goes to `b`, whose peak after it is 40 000 m while `a`'s
 /// stays at its 18 000 m of charges (a reading is no booking). Catches a fullest slot that leaves
 /// a reading out, which would put the job on `a` on the tie, and a reading added to a host's peak.
 #[test]

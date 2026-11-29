@@ -498,8 +498,8 @@ fn leased_beyond(beyond: u64, tables: &Tables) -> Engine {
 /// `cpu-curve` at the 10th slot with 80 000 m counted (102 000 m of 96 800), and with 60 000 m
 /// leased it is placed (82 000 m at the burst). A host holding one job of 1000 m under a reading
 /// of 80 000 m has nothing booked beyond its job and 79 000 m above its charge: its load is
-/// 80 000 m at slot 0, 61 040 m at slot 1 (1000 m and 79 000 x 760 / 1000), 16 800 m at slot 10,
-/// 2580 m at slot 30 and its 1000 m from slot 31 on, so the same job of `early` is placed (38 800
+/// 80 000 m at slot 0, 61 040 m at slot 1 (1000 m and 79 000 x 760 / 1000), 12 850 m at slot 10,
+/// 2580 m at slot 30 and its 1000 m from slot 31 on, so the same job of `early` is placed (34 850
 /// m at the burst), where a reading carried to every slot, as the code before did, refused it at
 /// the 10th slot with 80 000 m counted. Catches a fade applied to what the scheduler books, a
 /// reading carried to every slot, one dropped, and one added to the jobs' charges twice.
@@ -531,7 +531,7 @@ fn what_the_scheduler_books_beyond_the_jobs_is_carried_and_a_reading_fades() {
     assert_eq!((table.charges[0], table.limit), (1_000, LIMIT));
     let slots = [0usize, 1, 10, 30, 31, 40];
     let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
-    assert_eq!(loads, [80_000, 61_040, 16_800, 2_580, 1_000, 1_000]);
+    assert_eq!(loads, [80_000, 61_040, 12_850, 2_580, 1_000, 1_000]);
     let early = queued_of(&tables, "new-early", "early");
     let (done, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
     assert_eq!(done, BTreeMap::from([(early.id, host("a"))]));
