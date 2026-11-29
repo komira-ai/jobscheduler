@@ -409,6 +409,7 @@ fn beat_at_every_cap() -> (NodeLoad, Heartbeat) {
         working_set_bytes: MAX_MEMORY_BYTES,
         active_file_bytes: MAX_MEMORY_BYTES,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
         actions_cpu_limited: true,
         covered: (0..MAX_LOAD_LEASES as u64).map(worst_id).collect(),
         clocks: (0..MAX_LOAD_LEASES as u64)

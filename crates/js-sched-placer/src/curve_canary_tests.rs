@@ -21,11 +21,10 @@ use crate::sizes::curve_rig::queued_of;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// The settings that book by curve on `a` alone, with the default wait bound.
+/// The settings that book by curve on `a` alone.
 fn canary() -> CurveSettings {
     CurveSettings {
         hosts: CurveHosts::new([host("a")].into_iter().collect()),
-        ..CurveSettings::default()
     }
 }
 
@@ -129,7 +128,7 @@ fn holding(seq: u64, working_set: u64) -> NodeLoad {
 /// 1 GiB) the job goes to `a`; and with `b` full as well (a further 46 000 m of jobs, so its flat
 /// 1000 m is over the limit) the job waits. `a`'s refusal for memory is counted once, though the
 /// walk asked it twice. Catches a preference that leaves the job waiting while a plain host has
-/// room, which no wait bound would end since its curve fits, a second try that places the job
+/// room, which nothing would end since its curve fits, a second try that places the job
 /// where nothing has room, and a refusal counted for each try.
 #[test]
 fn a_job_the_curve_host_refuses_for_memory_goes_to_a_plain_host_in_the_same_walk() {

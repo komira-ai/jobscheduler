@@ -3,18 +3,16 @@
 //! whether it books by them. `off` learns nothing; `shadow` learns and logs one line per run
 //! it checks, and places as `off` does; `on` learns and logs as `shadow` does and books a
 //! class that passes its checks by its CPU curve, on the hosts `--curve-hosts` or
-//! `server.curve_hosts` names (or every host), for at most `--curve-max-wait-seconds` or
-//! `server.curve_max_wait_seconds` of a job's wait. The mode is read by
-//! [`js_sched_placer::sizes::Curves::parse`]; this is where its refusal is worded, and where
-//! the host list and the wait bound are read and refused, for the flags and the keys alike.
+//! `server.curve_hosts` names (or every host), however long a job waits for its curve to fit.
+//! The mode is read by [`js_sched_placer::sizes::Curves::parse`]; this is where its refusal is
+//! worded, where the host list is read and refused, for the flag and the key alike, and where
+//! the removed wait bound (`--curve-max-wait-seconds`, `server.curve_max_wait_seconds`) is
+//! refused.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use clap::Args;
-use js_sched_placer::curves::{
-    CurveHosts, CurveSettings, DEFAULT_CURVE_MAX_WAIT, MAX_CURVE_MAX_WAIT_SECS,
-};
+use js_sched_placer::curves::{CurveHosts, CurveSettings};
 use js_sched_placer::sizes::Curves;
 use js_types::HostId;
 
@@ -23,20 +21,19 @@ use crate::error::StartupError;
 
 /// The curve mode of the placement engine: its `mode` (`--placement-curves`, or
 /// `server.placement_curves`) and the `settings` that book under `on` and that `shadow` judges
-/// by (`--curve-hosts` and `--curve-max-wait-seconds`, or `server.curve_hosts` and
-/// `server.curve_max_wait_seconds`).
+/// by (`--curve-hosts`, or `server.curve_hosts`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CurveSetting {
     /// `off` unless given.
     pub(crate) mode: Curves,
-    /// The hosts that book by curve and the wait bound, read in every mode.
+    /// The hosts that book by curve, read in every mode.
     pub(crate) settings: CurveSettings,
 }
 
-/// The flags of the live curve mode's canary and wait bound, the flags of `server.curve_hosts`
-/// and `server.curve_max_wait_seconds`. Both are read in every mode and book only under
-/// `--placement-curves on` (under `shadow`, `--curve-hosts` names the hosts its log line judges
-/// by curve); both need `--agent-pool-config`.
+/// The flag of the live curve mode's canary, the flag of `server.curve_hosts`, read in every mode
+/// and booking only under `--placement-curves on` (under `shadow`, `--curve-hosts` names the
+/// hosts its log line judges by curve); it needs `--agent-pool-config`. Beside it, the removed
+/// `--curve-max-wait-seconds`, kept only to be refused at start.
 #[derive(Debug, Clone, Default, Args)]
 pub struct CurveFlags {
     /// The hosts that book by curve under `--placement-curves on`, as host ids separated by
@@ -46,18 +43,19 @@ pub struct CurveFlags {
     /// `_` and `-`) are refused at start, naming it. Needs `--agent-pool-config`.
     #[arg(long, value_name = "HOST,...", value_delimiter = ',')]
     pub curve_hosts: Option<Vec<String>>,
-    /// How long, in whole seconds from 0 to 300, a queued job of a class booked by curve waits
-    /// with no host fitting its curve before it is tested with its flat number, under
-    /// `--placement-curves on`; 30 without the flag, and at 0 a curve never delays a job. Needs
-    /// `--agent-pool-config`.
-    #[arg(long, value_name = "SECONDS")]
-    pub curve_max_wait_seconds: Option<u64>,
+    /// Removed: a job whose class books by its curve waits until its curve fits, however long.
+    /// Given with any value, the server refuses to start ([`WAIT_BOUND_REMOVED`]).
+    #[arg(long, hide = true, value_name = "SECONDS")]
+    pub curve_max_wait_seconds: Option<String>,
 }
 
+/// Why `--curve-max-wait-seconds` and `server.curve_max_wait_seconds` are refused: the wait
+/// bound is gone, and nothing takes its place.
+pub(crate) const WAIT_BOUND_REMOVED: &str = "the curve wait bound was removed: a job whose class books by its curve now waits until its curve fits a host, and is never booked by its flat number instead (drop the setting)";
+
 impl Config {
-    /// The hosts that book by curve and the wait bound (`--curve-hosts` and
-    /// `--curve-max-wait-seconds`, or `server.curve_hosts` and `server.curve_max_wait_seconds`):
-    /// every host and 30 s unless the flags or the file name others. They book only when
+    /// The hosts that book by curve (`--curve-hosts`, or `server.curve_hosts`): every host
+    /// unless the flag or the file names some. They book only when
     /// [`Config::placement_curves`] is `on`; under `shadow` the hosts are the ones its log line
     /// judges by curve.
     #[must_use]
@@ -96,28 +94,27 @@ pub(crate) fn hosts(names: Option<&[String]>) -> Result<CurveHosts, String> {
     }
 }
 
-/// The wait bound `secs` gives, the value of `--curve-max-wait-seconds` or
-/// `server.curve_max_wait_seconds`: [`DEFAULT_CURVE_MAX_WAIT`] when it is not given, and refused
-/// above [`MAX_CURVE_MAX_WAIT_SECS`].
-pub(crate) fn max_wait(secs: Option<u64>) -> Result<Duration, String> {
-    match secs {
-        None => Ok(DEFAULT_CURVE_MAX_WAIT),
-        Some(secs) if secs <= MAX_CURVE_MAX_WAIT_SECS => Ok(Duration::from_secs(secs)),
-        Some(_) => Err(format!("must be from 0 to {MAX_CURVE_MAX_WAIT_SECS}")),
+/// Refuses the removed `--curve-max-wait-seconds` when `cli` gives it, whatever its value and
+/// whatever else is given, `--config` among them: an old command line fails loudly at start.
+pub(crate) fn refuse_wait_bound(cli: &Cli) -> Result<(), StartupError> {
+    match cli.curve.curve_max_wait_seconds {
+        Some(_) => Err(StartupError::new(
+            "--curve-max-wait-seconds",
+            WAIT_BOUND_REMOVED,
+        )),
+        None => Ok(()),
     }
 }
 
-/// The curve mode the flags of `cli` give (`--placement-curves`, `--curve-hosts` and
-/// `--curve-max-wait-seconds`), or the refusal naming the flag.
+/// The curve mode the flags of `cli` give (`--placement-curves` and `--curve-hosts`), or the
+/// refusal naming the flag.
 pub(crate) fn of_flags(cli: &Cli) -> Result<CurveSetting, StartupError> {
     let flags = &cli.curve;
     let hosts = hosts(flags.curve_hosts.as_deref())
         .map_err(|said| StartupError::new("--curve-hosts", said))?;
-    let max_wait = max_wait(flags.curve_max_wait_seconds)
-        .map_err(|said| StartupError::new("--curve-max-wait-seconds", said))?;
     Ok(CurveSetting {
         mode: cli.placement_curves,
-        settings: CurveSettings { hosts, max_wait },
+        settings: CurveSettings { hosts },
     })
 }
 
@@ -202,42 +199,52 @@ mod tests {
         })
     }
 
-    /// Asserts what the command line gives: the mode with every host and 30 s without the two
-    /// flags, the hosts and the wait given with them, and each flag's refusal naming the flag, as
-    /// its text and as the refusal's flag. Catches a flag read from the other's value and a
-    /// refusal naming the key, or the configuration file, not the flag.
+    /// Asserts what the command line gives: the mode with every host without `--curve-hosts`,
+    /// the hosts given with it, and its refusal naming the flag, as its text and as the
+    /// refusal's flag. Catches a refusal naming the key, or the configuration file, not the flag.
     #[test]
-    fn the_command_line_gives_the_mode_hosts_and_wait_or_names_the_flag() {
+    fn the_command_line_gives_the_mode_and_hosts_or_names_the_flag() {
         let none = of_line(&[]).unwrap();
         let on = CurveSetting {
             mode: Curves::On,
             settings: CurveSettings::default(),
         };
         assert_eq!(none, on);
-        let given = of_line(&["--curve-hosts", "h-1", "--curve-max-wait-seconds", "0"]).unwrap();
+        let given = of_line(&["--curve-hosts", "h-1"]).unwrap();
         let hosts = CurveHosts::new([HostId::new("h-1").unwrap()].into_iter().collect());
-        let settings = CurveSettings {
-            hosts,
-            max_wait: Duration::ZERO,
-        };
-        assert_eq!(given.settings, settings);
+        assert_eq!(given.settings, CurveSettings { hosts });
         let said = of_line(&["--curve-hosts", "h-1,h-1"]).unwrap_err();
         assert_eq!(said, "--curve-hosts: names \"h-1\" twice");
-        let said = of_line(&["--curve-max-wait-seconds", "301"]).unwrap_err();
-        assert_eq!(said, "--curve-max-wait-seconds: must be from 0 to 300");
     }
 
-    /// Asserts the wait bound's answers: none is 30 s, 0 and 300 are read as given, and 301 and
-    /// the largest number are refused with the whole text naming the range. Catches a range off
-    /// by one at its top and a default other than 30 s.
+    /// Asserts that the removed `--curve-max-wait-seconds` is refused with its whole text naming
+    /// the flag, for every value it once took (0, 30, 300) and for values it never took (301, a
+    /// word), and that a command line without it is not refused. Catches an
+    /// old command line that starts with the flag ignored, and one refused by the command line's
+    /// own parser with a message that does not say the flag is gone.
     #[test]
-    fn the_wait_bound_is_read_from_0_to_300_by_one_path() {
-        assert_eq!(max_wait(None), Ok(Duration::from_secs(30)));
-        assert_eq!(max_wait(Some(0)), Ok(Duration::ZERO));
-        assert_eq!(max_wait(Some(300)), Ok(Duration::from_secs(300)));
-        for bad in [301, u64::MAX] {
-            let said = "must be from 0 to 300".to_owned();
-            assert_eq!(max_wait(Some(bad)), Err(said), "{bad}");
+    fn the_removed_wait_bound_flag_is_refused_whatever_its_value() {
+        let line = |extra: &[&str]| {
+            let mut line = vec![
+                "js-lease-server",
+                "--state-file",
+                "state",
+                "--boot",
+                "resume",
+            ];
+            line.extend(["--token-file", "token"]);
+            line.extend_from_slice(extra);
+            Cli::try_parse_from(line).unwrap()
+        };
+        assert!(refuse_wait_bound(&line(&[])).is_ok());
+        for value in ["0", "30", "300", "301", "soon"] {
+            let said = refuse_wait_bound(&line(&["--curve-max-wait-seconds", value])).unwrap_err();
+            assert_eq!(said.flag(), "--curve-max-wait-seconds", "{value}");
+            assert_eq!(
+                said.to_string(),
+                format!("--curve-max-wait-seconds: {WAIT_BOUND_REMOVED}"),
+                "{value}"
+            );
         }
     }
 }

@@ -119,6 +119,10 @@ message Host {
   // it lists one, the host takes no new job. The jobs keep running; an operator lists them
   // with GET /v1/hosts/{host}/orphans. 0: none.
   uint32 orphans = 13;
+  // The host's swap size in bytes, as its agent reported it when its session began. Swap is
+  // never room: nothing books it. Absent: the agent reported none (an agent from before the
+  // field, one that could not read it, or a Mac's).
+  optional uint64 swap_bytes = 14;
 }
 
 // Whether a pool or a machine provider can serve.

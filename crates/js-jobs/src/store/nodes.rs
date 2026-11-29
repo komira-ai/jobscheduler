@@ -510,6 +510,7 @@ fn hello_record(
         labels: hello.labels.clone(),
         agent_process: hello.agent_process.clone(),
         agent_version: hello.agent_version.clone(),
+        swap_bytes: hello.swap_bytes,
         state: NodeState {
             phase: hello.phase,
             load: None,

@@ -159,6 +159,7 @@ where
     a_node_row_without_the_optional_fields_reads_and_keeps_a_later_builds_field(backend);
     forget_node_deletes_only_the_row_it_read_and_a_failed_write_changes_nothing(backend);
     a_claimed_placement_books_only_what_the_host_has_room_for(backend);
+    a_claimed_placement_refuses_a_host_placed_on_since_its_picture(backend);
     a_whole_host_and_a_share_exclude_each_other_in_the_placement(backend);
     a_job_another_writer_placed_is_not_placed_again(backend);
     a_claimed_placement_moves_the_hosts_reservation_row(backend);
@@ -396,6 +397,7 @@ macro_rules! job_store_tests {
             a_node_row_without_the_optional_fields_reads_and_keeps_a_later_builds_field,
             forget_node_deletes_only_the_row_it_read_and_a_failed_write_changes_nothing,
             a_claimed_placement_books_only_what_the_host_has_room_for,
+            a_claimed_placement_refuses_a_host_placed_on_since_its_picture,
             a_whole_host_and_a_share_exclude_each_other_in_the_placement,
             a_job_another_writer_placed_is_not_placed_again,
             a_claimed_placement_moves_the_hosts_reservation_row,

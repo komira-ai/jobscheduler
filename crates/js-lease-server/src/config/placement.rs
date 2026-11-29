@@ -143,7 +143,7 @@ impl Config {
 /// the pack limit), the share
 /// `memory` of each host's memory, the `cold` size of a job class with no estimate (and
 /// `cold_on`, the cold memory and the cold CPU of the jobs of each operating system the server
-/// names), the `curves` mode (`--placement-curves`) and its hosts and wait bound, and
+/// names), the `curves` mode (`--placement-curves`) and its hosts, and
 /// `backfill`: whether work may backfill a host a whole-node request has set aside, up to
 /// which wall time and with which margin ([`BackfillSetting::engine`]). `clock` is the
 /// registry's.
@@ -338,8 +338,8 @@ mod tests {
     }
 
     /// Asserts that the placer the server builds reports a curve view (as `/metrics` reads
-    /// it) exactly when its mode is `shadow` or `on`, with the hosts and the wait bound given,
-    /// and none under `off`, whatever hosts and wait bound are given. Catches a mode that
+    /// it) exactly when its mode is `shadow` or `on`, with the hosts given, and none under
+    /// `off`, whatever hosts are given. Catches a mode that
     /// does not reach the placer and curve settings that turn the mode on by themselves.
     #[test]
     fn the_placer_reports_a_curve_view_only_at_shadow_and_on() {
@@ -351,7 +351,6 @@ mod tests {
             hosts: js_sched_placer::curves::CurveHosts::new(
                 [js_types::HostId::new("h-1").unwrap()].into(),
             ),
-            max_wait: Duration::from_secs(0),
         };
         for (mode, viewed) in [
             (Curves::Off, false),

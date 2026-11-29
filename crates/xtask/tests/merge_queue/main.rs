@@ -11,8 +11,12 @@
 //! - a concurrency key that a merge group shares with another run, or a cancel of a run that
 //!   is not a pull request's;
 //! - no job `all-passed`, or one that does not need every other job, does not run `always()`,
-//!   or whose step does not fail on every result but success;
-//! - a job condition other than `!cancelled()`, a job that may fail without failing the
+//!   or whose step does not fail on every result but success (a skip passes only where
+//!   `queue-run` answered `reused=true`);
+//! - a `queue-run` that runs on anything but a push, or whose lookup does not ask the merge
+//!   group's run for every job a push runs or does not key the reuse on the files the caches
+//!   are keyed on; a job condition other than `!cancelled()` and the check of `queue-run`'s
+//!   answer, or a job that does not need `queue-run`; a job that may fail without failing the
 //!   aggregate (`continue-on-error`), a step condition that reads the event without running for
 //!   a merge group, or one that reads the ref and does not save a cache;
 //! - a read of the pull request's event (`github.event.pull_request`, `github.head_ref`) in a

@@ -360,7 +360,8 @@ Also flat:
 - a whole-host job;
 - a class with no profile;
 - a host not named;
-- a job past the wait bound `server.curve_max_wait_seconds`. One wait bound covers both axes.
+- nothing else: as for CPU, a job whose curve fits no host waits for one, and is never booked flat after a wait
+  (the CPU wait bound `server.curve_max_wait_seconds` was removed, and memory has none).
 
 **Compile classes.** Mojo compiles are the likeliest late or spiky runs: a link step near the end. Checks 3, 4 and
 6 are what keep such a class flat until its runs show it safe. The tail booking under-weights a short late spike

@@ -35,6 +35,7 @@ fn minimal() -> NodeLoad {
         working_set_bytes: 4,
         active_file_bytes: 0,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
         actions_cpu_limited: false,
         covered: Vec::new(),
         clocks: Vec::new(),
