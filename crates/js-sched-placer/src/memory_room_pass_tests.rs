@@ -337,7 +337,8 @@ fn a_second_placement_in_a_pass_is_tested_at_the_first_flat_booking() {
 /// Asserts that a job another instance committed after the pass read the store makes the
 /// store's test stricter than the engine's: on a host of 7120 MiB the engine places both queued
 /// jobs, but a third job booking 2528 MiB lands on the host between the two commits, so the
-/// second is refused by the store (10176 MiB of capacity against 12704 MiB of bookings): the pass
+/// second is refused by the store (its host holds an allocation the pass did not see, and its
+/// bookings, 12704 MiB, are above the 10176 MiB of capacity it was handed): the pass
 /// places the first, counts one failed write, tells no refusal (the engine chose the second), and
 /// leaves it queued with no allocation, while the other job's allocation stands.
 /// Catches a store capacity that is not the host's room, and a refused commit that is not left
