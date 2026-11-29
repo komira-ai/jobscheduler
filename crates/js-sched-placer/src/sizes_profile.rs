@@ -34,10 +34,12 @@ use std::collections::BTreeMap;
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checked, Checks, Clamp, Curve, HeldOut, Key, MEMORY_UNIT,
-    MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow, StoredClass, series_agrees,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checked, Checks, Clamp, Curve, HeldOut, Key,
+    MEMORY_UNIT, MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow, StoredClass,
+    series_agrees,
 };
 use js_types::sched::FarmTime;
+use js_types::{CpuBasis, MemoryBasis, Slots};
 use tracing::info;
 
 use super::kill::Kill;
@@ -496,6 +498,56 @@ impl JobSizes {
         let class = self.profiles.as_ref()?.classes.get(key)?;
         let class = Some(class).filter(|class| class.held_out.pass())?;
         MemoryCurve::of(&class.memory, flat_bytes, now.as_millis())
+    }
+
+    /// What `key`'s class predicts of a job's CPU, for a job that left its CPU at 0, given
+    /// `curve`, the curve [`JobSizes::curve_of`] gave the class: that curve when there is one;
+    /// else [`CpuBasis::NoProfile`] while no profiles are kept or the hosts' bounds are not
+    /// known, or for a class with no profile; else [`CpuBasis::Gated`] with the four checks, one
+    /// of which fails.
+    pub(crate) fn cpu_basis(&self, key: &Key, curve: Option<&Curve>) -> CpuBasis {
+        let slots = curve.and_then(|curve| {
+            Slots::new((0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect())
+        });
+        if let Some(slots) = slots {
+            return CpuBasis::Curve(slots);
+        }
+        let profiles = self.profiles.as_ref().filter(|_| self.bounds.is_some());
+        let Some(class) = profiles.and_then(|profiles| profiles.classes.get(key)) else {
+            return CpuBasis::NoProfile;
+        };
+        let checks = Checks::of(&class.cpu, &class.series);
+        CpuBasis::Gated(js_types::CurveChecks {
+            scored: checks.scored,
+            shaped: checks.shaped,
+            calibrated: checks.calibrated,
+            usable: checks.usable,
+        })
+    }
+
+    /// What `key`'s class predicts of a job's memory, for a job that left its memory at 0 and
+    /// whose flat memory booking is `flat_bytes`, at `now`: [`MemoryBasis::NoProfile`] while no
+    /// profiles are kept or for a class with no profile; [`MemoryBasis::HeldOut`] while one of its
+    /// last scored runs held more than it was charged; [`MemoryBasis::Unscored`] while its memory
+    /// profile has no curve ([`JobSizes::memory_curve_of`]); else its curve in MiB per slot,
+    /// rounded up.
+    pub(crate) fn memory_basis(&self, key: &Key, flat_bytes: u64, now: FarmTime) -> MemoryBasis {
+        let known = self
+            .profiles
+            .as_ref()
+            .and_then(|profiles| profiles.classes.get(key));
+        let Some(class) = known else {
+            return MemoryBasis::NoProfile;
+        };
+        if !class.held_out.pass() {
+            return MemoryBasis::HeldOut;
+        }
+        let curve = self.memory_curve_of(key, flat_bytes, now);
+        let slots = curve.and_then(|curve| {
+            let mib = |slot| curve.booking(slot).div_ceil(1 << 20);
+            Slots::new((0..CURVE_SLOTS).map(mib).collect())
+        });
+        slots.map_or(MemoryBasis::Unscored, MemoryBasis::Curve)
     }
 
     /// How many classes with a profile pass their four checks (book their curve under

@@ -12,6 +12,7 @@ use flate2::write::GzEncoder;
 
 use crate::convert::{ConvertError, convert, results};
 use crate::gate::{MIN_LEARN_DAYS, gate};
+use crate::predicted::{self, PredictedError};
 use crate::report::report;
 use crate::rows::{self, RowsError};
 use crate::shadow::{self, ShadowError};
@@ -75,6 +76,19 @@ pub enum Command {
         #[arg(long)]
         hide_classes: bool,
     },
+    /// Lays what the job service predicted at each placement against the CPU and memory its
+    /// agents recorded, from the records `js usage --json` prints.
+    Predicted {
+        /// The records, one `GetUsage` page or one usage record per line; a name ending in
+        /// `.gz` is read compressed.
+        records: PathBuf,
+        /// How many rows each table of the largest misses keeps.
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        /// Names the classes `class 1`, `class 2` and so on instead of as recorded.
+        #[arg(long)]
+        hide_classes: bool,
+    },
 }
 
 /// What can go wrong between the files and the report.
@@ -108,6 +122,9 @@ pub enum Error {
     /// A check line of the server's log does not read.
     #[error("the log: {0}")]
     Shadow(#[from] ShadowError),
+    /// A line of the usage records does not read.
+    #[error("the records: {0}")]
+    Predicted(#[from] PredictedError),
     /// The output cannot be written.
     #[error("cannot write the output: {0}")]
     Output(#[from] io::Error),
@@ -212,6 +229,14 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
         } => {
             let checks = shadow::parse(&read(log)?)?;
             out.write_all(shadow::table(&checks, *min_runs, *hide_classes).as_bytes())?;
+        }
+        Command::Predicted {
+            records,
+            top,
+            hide_classes,
+        } => {
+            let input = predicted::parse(&read(records)?)?;
+            out.write_all(predicted::report(&input, *top, *hide_classes).as_bytes())?;
         }
     }
     Ok(())

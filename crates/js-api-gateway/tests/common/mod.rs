@@ -335,6 +335,7 @@ impl JobService for Stub {
                         run_usec: 5_500_000,
                         partial: false,
                     }),
+                    ..UsageRecord::default()
                 }],
                 next_page_token: "usage-page-2".to_owned(),
             },

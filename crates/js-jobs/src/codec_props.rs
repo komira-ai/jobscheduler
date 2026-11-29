@@ -572,6 +572,7 @@ fn allocation_record() -> impl Strategy<Value = AllocationRecord> {
                 SizedFrom::Cold,
                 SizedFrom::OverCap,
             ])),
+            proptest::option::of(super::prediction_props::prediction()),
         ),
     )
         .prop_map(
@@ -579,7 +580,7 @@ fn allocation_record() -> impl Strategy<Value = AllocationRecord> {
                 (job, bits, host, booked),
                 ports,
                 (step, created_at, freed_at, end_reason),
-                (prepare_deadline, wall_limit_secs, sized_from),
+                (prepare_deadline, wall_limit_secs, sized_from, prediction),
             )| {
                 AllocationRecord {
                     job: JobId::parse(&job).expect("an id"),
@@ -594,6 +595,7 @@ fn allocation_record() -> impl Strategy<Value = AllocationRecord> {
                     prepare_deadline,
                     wall_limit_secs,
                     sized_from,
+                    prediction,
                     carried: Carried::default(),
                 }
             },

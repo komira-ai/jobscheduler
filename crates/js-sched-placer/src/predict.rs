@@ -1,0 +1,90 @@
+//! What each placement of a walk predicts, kept for its commit (`js_types::Prediction`): under
+//! `--placement-curves shadow` and `on`, when the walk places a job on a host, the job's own CPU
+//! and memory (its class's curve, or its flat number and why) and the host's CPU and memory
+//! tables as the walk held them before the job was added. Nothing is predicted under `off`.
+//! The prediction places, books and refuses nothing: it rides in the placement's commit.
+
+use js_jobs::{Booked, JobId, Placement};
+use js_types::sched::FarmTime;
+use js_types::{
+    CurveMode, HostId, HostProjection, MemoryBasis, MemoryPrediction, Prediction as Predicted,
+    Slots,
+};
+
+use super::{Engine, Walker};
+use crate::sizes::Curves;
+
+/// One mebibyte.
+const MIB: u64 = 1 << 20;
+
+/// A table of `charges` with its `residual` and `limit` as a projection; `None` unless it has
+/// the prediction's slots.
+fn projection(charges: &[u64], residual: u64, limit: u64) -> Option<HostProjection> {
+    Slots::new(charges.to_vec()).map(|charged| HostProjection {
+        charged,
+        residual,
+        limit,
+    })
+}
+
+impl Engine {
+    /// Keeps the prediction of `walker`'s placement on `host` at `now`, to be committed with it
+    /// ([`Engine::decided`]). Called before the job is added to the host's tables. Nothing under
+    /// [`Curves::Off`].
+    pub(super) fn predict(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
+        let mode = match self.curves {
+            Curves::Off => return,
+            Curves::Shadow => CurveMode::Shadow,
+            Curves::On => CurveMode::On,
+        };
+        let booked_by_curve = self.books_by_curve(host) & walker.curve.is_some();
+        let cpu = js_types::CpuPrediction {
+            flat_millis: walker.request.resources.cpu_millis,
+            basis: walker.cpu_basis.clone(),
+            booked_by_curve,
+        };
+        let flat_bytes = walker.charge.memory_bytes;
+        let basis = match self.memory_key_of(&walker.job) {
+            Some(key) => self.sizes.memory_basis(&key, flat_bytes, now),
+            None => MemoryBasis::Named,
+        };
+        let memory = MemoryPrediction {
+            flat_mib: flat_bytes.div_ceil(MIB),
+            basis,
+        };
+        let host_cpu = self.book.tables.get(host);
+        let host_cpu = host_cpu.and_then(|t| projection(&t.charges, t.residual, t.limit));
+        let host_memory = self.memory.tables.get(host).and_then(|table| {
+            let held: Vec<u64> = table.held.iter().map(|bytes| bytes.div_ceil(MIB)).collect();
+            projection(
+                &held,
+                table.residual.div_ceil(MIB),
+                table.limit.div_ceil(MIB),
+            )
+        });
+        let prediction = Predicted {
+            at_ms: now.as_millis(),
+            mode,
+            cpu,
+            memory,
+            host_cpu,
+            host_memory,
+        };
+        self.book.predictions.insert(walker.job.clone(), prediction);
+    }
+
+    /// The placement of the walk's `walker` on `host` as the commit takes it: the job, its host,
+    /// what it books and the prediction made of it, when one was.
+    pub(in super::super) fn decided(
+        &mut self,
+        walker: Walker,
+        host: HostId,
+    ) -> (JobId, HostId, Booked, Placement) {
+        let prediction = self.book.predictions.remove(&walker.job);
+        let placement = Placement {
+            prediction,
+            ..Placement::default()
+        };
+        (walker.job, host, walker.booked, placement)
+    }
+}

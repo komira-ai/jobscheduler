@@ -175,7 +175,9 @@ pub(crate) fn lose_on_absent<S: Store, I: IdSource>(
 /// ([`js_sched_placer::sizes::class_name`]: a full build target's name kept byte for byte),
 /// under that name as its profile when it is a profile key ([`profile_of`]), and with the job's
 /// attempt when it is not the first: the allocation is the job's current attempt's, since the
-/// next attempt is placed only once it is freed.
+/// next attempt is placed only once it is freed. The row also carries when the attempt started
+/// ([`attempt_times`]; none for an attempt that never ran or a job whose row is gone) and the
+/// prediction the allocation kept from its placement.
 pub(crate) fn history(job: Option<&JobRecord>, freed: &AllocationRecord) -> Vec<Row> {
     let end = freed.freed_at.unwrap_or(freed.created_at);
     let ran = |job: &JobRecord| {
@@ -205,6 +207,10 @@ pub(crate) fn history(job: Option<&JobRecord>, freed: &AllocationRecord) -> Vec<
             .map(|job| job.attempt.number())
             .filter(|number| *number > 1),
         memory_series: job.and_then(memory_series_of),
+        started_ms: job
+            .and_then(|job| attempt_times(job).0)
+            .map(|started| millis(started.as_duration())),
+        prediction: freed.prediction.clone(),
     };
     let rows = named.map(|id| js_usage::ended_writes(&row(id)).to_vec());
     rows.unwrap_or_default()

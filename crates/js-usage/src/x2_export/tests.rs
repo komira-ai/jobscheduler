@@ -55,6 +55,8 @@ fn run_row(id: &str, end: u64, run_ms: u64, granularity: u32, points: Vec<u16>) 
         class: Some("build:a".to_string()),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
     }
 }
 
