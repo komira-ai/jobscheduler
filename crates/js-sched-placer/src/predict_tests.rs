@@ -1,7 +1,8 @@
 //! What a walk predicts of each job it places (`js_types::Prediction`), read from the placements
 //! it decides over host `a` of 88 cores (96 800 m at the default CPU slack) at [`NOW_MS`]. The
 //! class `steady` is taught 24 runs of a burst of 64 sixteenths for the first 100 s, which is
-//! what a class needs to pass its four checks; `short` is taught a memory series.
+//! what a class needs to pass its four checks (a curve it has from its first run); `short` is
+//! taught a memory series.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,8 @@ use crate::engine::rig::{Tables, at, host, hosts};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{
-    busy_until, capture_targets, queued_falling_back, queued_of, spec_of_class, teach, teach_memory,
+    busy_until, capture_targets, queued_falling_back, queued_of, run_booking, spec_of_class, teach,
+    teach_memory, without_series,
 };
 use crate::sizes::{Curves, JobSizes, KindCurves};
 
@@ -251,23 +253,37 @@ fn a_job_that_named_its_cpu_and_memory_is_predicted_at_what_it_named() {
     assert_eq!((got.cpu_at(9), got.memory_at(9)), (2_000, 64));
 }
 
-/// Asserts the basis of a class whose profile fails a check, and of one with no profile: a
-/// class taught 8 runs (it scores none) is Gated with its `scored` check false and booked flat;
-/// a class never taught is NoProfile for its CPU and its memory. Catches a class that fails its
-/// checks predicted by a curve, and an unknown class reported as gated.
+/// Asserts the basis of a class with a profile but no curve, of a young class, and of one with
+/// no profile: a class whose 8 runs recorded no CPU series is Gated, with its `scored` check
+/// false, and booked flat; a class taught 8 runs with a series (it scores none and fails its
+/// `scored` check) has its curve as its basis and is booked by it; a class never taught is
+/// NoProfile for its CPU and its memory. Catches a class with no CPU run predicted by a curve,
+/// a curve the checks still gate, and an unknown class reported as gated.
 #[test]
 fn a_gated_class_names_the_checks_it_failed_and_an_unknown_class_has_no_profile() {
     let tables = Tables::new();
     let mut engine = engine_in(Curves::On, &[]);
+    for at in 0..8 {
+        let run = without_series(&tables, &format!("gated-{at}"), "gated");
+        assert!(engine.sizes().observe(&run, run_booking()));
+    }
     teach(
         engine.sizes(),
         &tables,
-        ("gated", 8),
+        ("young", 8),
         &busy_until(100, 64, 140),
     );
     let gated = queued_of(&tables, "gated-next", "gated");
+    let young = queued_of(&tables, "young-next", "young");
     let unknown = queued_of(&tables, "unknown-next", "unknown");
-    let decided = walk(&mut engine, &[gated, unknown], false);
+    let decided = walk(&mut engine, &[gated, young, unknown], false);
+    let got = predicted(&decided, "young-next");
+    assert!(
+        matches!(got.cpu.basis, CpuBasis::Curve(_)),
+        "{:?}",
+        got.cpu.basis
+    );
+    assert!(got.cpu.booked_by_curve);
     let got = predicted(&decided, "gated-next");
     let CpuBasis::Gated(checks) = got.cpu.basis else {
         panic!("{:?}", got.cpu.basis)

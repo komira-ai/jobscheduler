@@ -16,14 +16,16 @@
 //!   so, as the server said;
 //! - **CPU peak over**: of the class's last 16 scored lines, the share whose peak was more than
 //!   25% above the predicted peak (a scored line with no predicted peak did not overrun);
-//!   check 3 of the four a class passes to book its curve;
+//!   check 3 of the four that measure a class's curve (each overrun past 3 widens its margin);
 //! - **CPU series usable**: of the class's last 16 lines, the share whose CPU status is
 //!   `learned` or `not-learned`, as against a missing or disagreeing series; check 4;
-//! - **CPU curve**: `yes` when all four checks hold at the class's last line (the shaped
+//! - **CPU checks hold**: `yes` when all four checks hold at the class's last line (the shaped
 //!   column is checks 1 and 2, as the server said; at most 3 of the last scored lines
 //!   overran; at least 12 of the last lines were usable, a count, so a class of fewer than
-//!   16 lines needs 12), as the job service decides it; else `no`. A log of a release that
-//!   does not log the predicted peak prints `-` for the overruns and `no`;
+//!   16 lines needs 12), as the job service measures them; else `no`. The checks gate nothing:
+//!   a class books its curve from its first kept run either way (a server of a release before
+//!   booked it only on `yes`). A log of a release that does not log the predicted peak prints
+//!   `-` for the overruns and `no`;
 //! - **CPU error removed**: the flat level's CPU error minus the curve's, in core-seconds, over
 //!   the scored runs. The line holds no booking, so this is what the curve would have predicted
 //!   better than the flat line, not CPU a booking would have given back.
@@ -320,7 +322,7 @@ pub fn table(checks: &[Check], min_runs: usize, hide_classes: bool) -> String {
     );
     out.push_str(
         "\n| class | lines | CPU scored | CPU mean error % | CPU peak error % | CPU curve/flat % \
-         | CPU shaped | CPU peak over % | CPU series usable % | CPU curve \
+         | CPU shaped | CPU peak over % | CPU series usable % | CPU checks hold \
          | CPU error removed (core-s) | memory scored | memory mean error % \
          | memory peak error % | memory curve/flat % | memory shaped |\n\
          |---|--:|--:|--:|--:|--:|---|--:|--:|---|--:|--:|--:|--:|--:|---|\n",
@@ -344,7 +346,7 @@ pub fn table(checks: &[Check], min_runs: usize, hide_classes: bool) -> String {
             said(cpu.shaped),
             window.over_share(),
             window.usable_share(),
-            window.books_curve(cpu.shaped),
+            window.all_hold(cpu.shaped),
             core_seconds(cpu.removed()),
             memory.scored,
             share(memory.mean_error, memory.means),

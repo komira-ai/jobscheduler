@@ -258,18 +258,21 @@ fn shadow_learns_each_class_and_logs_one_line_per_run_freed() {
     let expected = [
         format!(
             "{PREFIX} job=a0 class=a cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
-             cpu_mean_millicores=1000 cpu_peak_millicores=1000 memory=\"learned\" \
+             cpu_mean_millicores=1000 cpu_peak_millicores=1000 cpu_overruns=0 \
+             cpu_usable_series=1 cpu_margin_slots=8 memory=\"learned\" \
              memory_runs=1 memory_shaped=false memory_mean_mib=1024 memory_peak_mib=1024"
         ),
         format!(
             "{PREFIX} job=a1 class=a cpu=\"learned\" cpu_runs=2 cpu_shaped=false \
              cpu_mean_millicores=1000 cpu_level_millicores=1000 cpu_peak_millicores=1000 \
+             cpu_overruns=0 cpu_usable_series=2 cpu_margin_slots=4 \
              memory=\"learned\" memory_runs=2 memory_shaped=false memory_mean_mib=1024 \
              memory_level_mib=1024 memory_peak_mib=1024"
         ),
         format!(
             "{PREFIX} job=b0 class=b cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
-             cpu_mean_millicores=2000 cpu_peak_millicores=2000 memory=\"learned\" \
+             cpu_mean_millicores=2000 cpu_peak_millicores=2000 cpu_overruns=0 \
+             cpu_usable_series=1 cpu_margin_slots=8 memory=\"learned\" \
              memory_runs=1 memory_shaped=false memory_mean_mib=2048 memory_peak_mib=2048"
         ),
     ];
@@ -572,7 +575,8 @@ fn a_run_checked_against_eight_runs_logs_its_predicted_level_and_peak_and_both_e
             "{PREFIX} job=p8 class=p cpu=\"learned\" cpu_runs=9 cpu_shaped=false \
              cpu_mean_millicores=375 cpu_level_millicores=250 cpu_peak_millicores=3000 \
              cpu_predicted_peak_millicores=2000 cpu_curve_error=4000 cpu_flat_error=17500 \
-             cpu_fit_permille=228 memory=\"no-series\""
+             cpu_fit_permille=228 cpu_overruns=1 cpu_usable_series=9 cpu_margin_slots=0 \
+             memory=\"no-series\""
         )
     );
 }

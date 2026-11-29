@@ -2,7 +2,7 @@
 //! compile that runs 120 s at a mean of 4.25 cores and bursts to 55 cores for about 9 s,
 //! arriving every 4 s beside a steady class, on two hosts of 88 cores, each job with the CPU
 //! series its host recorded. It replays the flat step (every class booked at its median) and
-//! the curve mode (a class that passes its checks booked by its curve, packed slot by slot),
+//! the curve mode (a class that has kept a run booked by its curve, packed slot by slot),
 //! every job living its recorded series, and prints booked against used, the CPU asked past the
 //! hosts' cores, the slowdown and the wait of each.
 
@@ -67,7 +67,8 @@ fn same(_: usize) -> usize {
     20
 }
 
-/// Each compile bursts at another point of its run: the class has no shape.
+/// Each compile bursts at another point of its run: the class has no shape, and its curve, the
+/// mean of each slot, spreads the bursts thin.
 fn moving(k: usize) -> usize {
     k * 7 % 55
 }
@@ -107,9 +108,11 @@ fn replayed(at: fn(usize) -> usize, arm: Arm) -> Outcome {
 /// is shaped), the curve mode books compiles by their curve and keeps their bursts apart, so it
 /// asks the hosts for less CPU past their cores than the flat step, whose flat booking lets the
 /// bursts meet, and slows the jobs less. With the burst at another point of each compile, the
-/// class fails its checks and the curve mode books no job by curve. Every job is placed in each.
-/// Catches a curve arm that books the flat number on a shaped class, one that books by curve a
-/// class whose bursts move, and a packing that lets the bursts of a shaped class meet.
+/// class fails its checks and still books its curve, which spreads the bursts thin: the curve
+/// mode books the compiles by it, and cannot keep their bursts apart, so it asks the hosts for
+/// more past their cores than for the shaped class. Every job is placed in each. Catches a curve
+/// arm that books the flat number on a shaped class, one the checks still gate, and a packing
+/// that lets the bursts of a shaped class meet.
 #[test]
 fn the_curve_mode_keeps_a_shaped_compiles_bursts_apart() {
     let flat = replayed(same, FLAT_STEP);
@@ -125,6 +128,12 @@ fn the_curve_mode_keeps_a_shaped_compiles_bursts_apart() {
     assert!(curve.slowed_ms < flat.slowed_ms);
     assert_eq!((flat.waits.len(), curve.waits.len()), (920, 920));
     let moved = replayed(moving, CURVE_MODE);
-    assert!(moved.curved.iter().all(|curved| !*curved));
+    assert!(moved.curved.iter().any(|curved| *curved));
+    assert!(
+        moved.over_excess > curve.over_excess,
+        "{} against {}",
+        moved.over_excess,
+        curve.over_excess
+    );
     assert_eq!(moved.waits.len(), 920);
 }

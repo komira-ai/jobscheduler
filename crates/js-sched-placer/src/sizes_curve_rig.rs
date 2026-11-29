@@ -127,8 +127,9 @@ pub(crate) fn series_run_of(
 }
 
 /// Teaches `sizes` `runs` runs of `class` whose CPU series is `points` at [`GRANULARITY`]
-/// seconds a point; 24 runs score 16 (a profile scores none of its first eight), which is what a
-/// class needs to book its curve.
+/// seconds a point. One run gives the class its curve, widened by 8 slots; from nine its curve
+/// has no margin, and 24 runs score 16 (a profile scores none of its first eight), which fills
+/// the window of its checks.
 pub(crate) fn teach(
     sizes: &mut JobSizes,
     tables: &Tables,
@@ -145,8 +146,12 @@ pub(crate) fn teach(
 
 /// A run of `class` that succeeded and recorded no CPU series.
 pub(crate) fn without_series(tables: &Tables, id: &str, class: &str) -> JobRecord {
+    without_series_of(tables, id, of_class(class, needs(0, 0)))
+}
+
+/// A run of the spec `spec` that succeeded and recorded no CPU series.
+pub(crate) fn without_series_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     let end = exited(0, GIB, Duration::from_secs(10));
-    let spec = of_class(class, needs(0, 0));
     ran_for(
         tables,
         (id, None),

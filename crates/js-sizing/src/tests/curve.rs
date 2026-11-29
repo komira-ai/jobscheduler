@@ -1,5 +1,5 @@
-//! The booked curve of a class: the slot an age falls in, the four checks, what each slot
-//! books and what a running job is still charged ahead of it.
+//! The booked curve of a class: the slot an age falls in, the four checks, the margin, what
+//! each slot books and what a running job is still charged ahead of it.
 
 use super::*;
 
@@ -210,37 +210,152 @@ fn two_cores(long: usize) -> Profile {
     p
 }
 
-/// A slot reached by 3 kept runs books the flat number, one reached by 4 books its 90th
-/// percentile (32 sixteenths, 2000 m); a slot no run reached books flat.
+/// A slot that a single kept run reached books its mean (32 sixteenths, 2000 m),
+/// as one that 8 reached does. With 8 runs the margin is one slot: slot 3, which no run
+/// reached, books slot 2's; slot 4, whose neighbours no run reached either, books flat, as
+/// does the tail no run lasted into.
 #[test]
-fn a_slot_books_its_percentile_from_four_runs() {
-    let three = Curve::of(&two_cores(3), 1500, WIDE, E);
-    let four = Curve::of(&two_cores(4), 1500, WIDE, E);
-    assert_eq!((three.booking(0), three.booking(1)), (2000, 2000));
-    assert_eq!((three.booking(2), four.booking(2)), (1500, 2000));
-    assert_eq!((three.reach(2), four.reach(2)), (3, 4));
-    assert_eq!((three.reach(0), three.reach(3)), (8, 0));
-    assert_eq!(four.booking(3), 1500);
-    assert_eq!(four.booking(TAIL_SLOT), 1500);
-    assert_eq!(four.reach(TAIL_SLOT), 0);
+fn a_slot_books_its_mean_from_one_run() {
+    let one = Curve::of(&two_cores(1), 1500, WIDE, E);
+    assert_eq!(
+        (one.booking(0), one.booking(1), one.booking(2)),
+        (2000, 2000, 2000)
+    );
+    assert_eq!((one.reach(0), one.reach(2), one.reach(3)), (8, 1, 0));
+    assert_eq!(one.margin(), 1);
+    assert_eq!((one.booking(3), one.booking(4)), (2000, 1500));
+    assert_eq!(one.booking(TAIL_SLOT), 1500);
+    assert_eq!(one.reach(TAIL_SLOT), 0);
 }
 
-/// The tail books its mean past 128 s with 4 runs that lasted that long, flat with 3; a
-/// run of exactly 128 s is not one of them.
+/// A slot books the decayed mean of the runs that reached it, not their 90th percentile: eight
+/// runs at one core and a ninth at ten book (8 x 16 + 160) / 9 = 32 sixteenths, 2000 m, where the
+/// 90th percentile by load is the ninth's 10 000 m. Nine runs leave no margin, and the ninth's
+/// one overrun widens nothing.
 #[test]
-fn the_tail_books_its_mean_from_four_runs() {
+fn a_slot_books_the_mean_of_its_runs_not_their_percentile() {
+    let mut p = class(&[16, 16], 8);
+    learn(&mut p, &[160, 160], 1);
+    assert_eq!((p.runs(), p.overruns(), margin_slots(&p)), (9, 1, 0));
+    assert_eq!(p.slot_p90(0, E), Some(160));
+    let c = Curve::of(&p, 1500, WIDE, E);
+    assert_eq!(c.booking(0), 2000);
+}
+
+/// The tail books its mean past 128 s from the first run that lasted that long, flat while
+/// none has; a run of exactly 128 s is not one of them.
+#[test]
+fn the_tail_books_its_mean_from_one_run() {
     let tail = |long: usize, exact: usize| {
         let mut p = class(&[32; 128], exact);
         learn(&mut p, &[32; 130], long);
         Curve::of(&p, 1500, WIDE, E)
     };
-    let (three, four) = (tail(3, 5), tail(4, 4));
-    assert_eq!(three.booking(TAIL_SLOT), 1500);
-    assert_eq!(four.booking(TAIL_SLOT), 2000);
-    assert_eq!((three.reach(TAIL_SLOT), four.reach(TAIL_SLOT)), (3, 4));
+    let one = tail(1, 7);
+    assert_eq!(one.booking(TAIL_SLOT), 2000);
+    assert_eq!(one.reach(TAIL_SLOT), 1);
     assert_eq!(tail(0, 8).booking(TAIL_SLOT), 1500);
-    assert_eq!(four.booking(63), 2000);
-    assert_eq!(four.reach(63), 8);
+    assert_eq!(tail(0, 8).reach(TAIL_SLOT), 0);
+    assert_eq!(one.booking(63), 2000);
+    assert_eq!(one.reach(63), 8);
+}
+
+/// A run of 0.5 cores, a burst of 6 cores at 20 s to 24 s (slots 10 and 11), and 0.5 cores
+/// again to 60 s; `shift` seconds later in each run of `shifted`.
+fn burst_at(shift: usize) -> Vec<u32> {
+    let mut points = vec![8; 60];
+    points[20 + shift..24 + shift].fill(96);
+    points
+}
+
+/// A class's first clean run books a curve, not its flat number: its quiet slots book the
+/// run's 0.5 cores and its burst 6 cores, widened by 8 slots on either side (16 s), so slots
+/// 2 to 19 book the burst and slot 1 and slot 20 on do not; past the run's last slot (29) the
+/// margin carries its quiet level to slot 37, and slot 38 books flat.
+#[test]
+fn a_class_with_one_clean_run_books_a_curve() {
+    let c = Curve::of(&class(&burst_at(0), 1), 1500, WIDE, E);
+    assert_eq!(c.margin(), WIDEN_RUNS);
+    assert_eq!((c.booking(0), c.booking(1)), (500, 500));
+    for slot in 2..=19 {
+        assert_eq!(c.booking(slot), 6000, "slot {slot}");
+    }
+    assert_eq!((c.booking(20), c.booking(29)), (500, 500));
+    assert_eq!(c.booking(37), 500);
+    assert_eq!(
+        c.booking(38),
+        1500,
+        "no run reached slot 38 or the 8 before it"
+    );
+    assert_eq!(c.peak(), 6000);
+}
+
+/// A second run whose burst lands 16 s later than the first's (slots 18 and 19) is still
+/// covered by the curve of the first run alone; one 18 s later (slots 19 and 20) is covered
+/// in slot 19 and not in slot 20, past the margin. Unwidened, the curve of one run would have
+/// covered neither.
+#[test]
+fn a_shifted_burst_is_covered_by_the_one_run_curve() {
+    let c = Curve::of(&class(&burst_at(0), 1), 1500, WIDE, E);
+    let covered = |second: &[u32]| {
+        second
+            .chunks(2)
+            .enumerate()
+            .all(|(slot, two)| two.iter().all(|&v| millis(v) <= c.booking(slot)))
+    };
+    assert!(covered(&burst_at(16)));
+    assert!(!covered(&burst_at(18)));
+    assert_eq!((c.booking(19), c.booking(20)), (6000, 500));
+}
+
+/// Sixteenths of a core as millicores.
+fn millis(sixteenths: u32) -> u64 {
+    u64::from(sixteenths) * 1000 / 16
+}
+
+/// The margin narrows as runs are kept: 8 slots with one run, 4 with two, 2 with three and
+/// four, 1 with five to eight, and none from nine; a profile with none reads as one. The burst
+/// of one run widened by it books 6 cores over 18 slots with one run, 10 with two, 6 with three
+/// and with four, 4 with five to eight, and its own 2 from nine.
+#[test]
+fn the_margin_narrows_as_runs_are_added() {
+    assert_eq!(margin_slots(&Profile::new(CPU_UNIT)), WIDEN_RUNS);
+    let mut p = Profile::new(CPU_UNIT);
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        learn(&mut p, &burst_at(0), 1);
+        let c = Curve::of(&p, 1500, WIDE, E);
+        let wide = (0..START_SLOTS).filter(|&s| c.booking(s) == 6000).count();
+        seen.push((margin_slots(&p), c.margin(), wide));
+    }
+    let want: Vec<(usize, usize, usize)> = [8, 4, 2, 2, 1, 1, 1, 1, 0, 0]
+        .into_iter()
+        .map(|m| (m, m, 2 + 2 * m))
+        .collect();
+    assert_eq!(seen, want);
+}
+
+/// A class whose scored runs keep overrunning their predicted peak widens its margin by a slot
+/// for each overrun past 3, and keeps its curve: 3 overruns leave the margin of its 8 kept runs
+/// (1 slot), 4 make it 2 and 5 make it 3, while check 3 fails. Its curve still books the burst
+/// of its runs (180 sixteenths, 11 250 m, at slot 1) and carries it 3 slots on, to slot 4,
+/// where with 3 overruns it carried it to slot 2; past that it books flat.
+#[test]
+fn an_overrunning_class_widens_its_margin_and_keeps_its_curve() {
+    let margins: Vec<usize> = [(13, 3), (12, 4), (11, 5)]
+        .into_iter()
+        .map(|(fits, spikes)| margin_slots(&scored(fits, spikes)))
+        .collect();
+    assert_eq!(margins, [1, 2, 3]);
+    let p = scored(11, 5);
+    assert!(!Checks::of(&p, &series(16)).calibrated);
+    let c = Curve::of(&p, 1500, WIDE, E);
+    assert_eq!(c.margin(), 3);
+    let wide = (c.booking(1), c.booking(4), c.booking(5));
+    assert_eq!(wide, (11_250, 11_250, 1500));
+    let calm = Curve::of(&scored(13, 3), 1500, WIDE, E);
+    let narrow = (calm.booking(1), calm.booking(2), calm.booking(3));
+    assert_eq!(narrow, (11_250, 11_250, 1500));
 }
 
 /// A slot past the tail slot reads the tail slot, for the booking and for the reach.
@@ -255,7 +370,7 @@ fn a_slot_past_the_tail_reads_the_tail() {
     assert_eq!(c.reach(usize::MAX), 4);
 }
 
-/// Every slot is held to the clamp: a 90th percentile above the most books the most, one
+/// Every slot is held to the clamp: a mean above the most books the most, one
 /// below the least books the least, equal to either bound books it, and the flat number
 /// is held to the clamp as well.
 #[test]
@@ -336,15 +451,23 @@ fn the_charge_rounds_up() {
     assert_eq!(c.charge(0, 1, 777), 63);
 }
 
-/// A job whose own slot fewer than 4 kept runs reached has outlived the record and is
-/// charged its flat number at every slot ahead, the tail slot included; with 4 runs it is
-/// weighted, and a job one slot younger sees the runs of its own slot.
+/// A job whose own slot no kept run reached has outlived the record and is charged its flat
+/// number at every slot ahead, the tail slot included. One whose own slot 1 to 3 kept runs
+/// reached is charged each slot's booking unweighted: slot 2 and slot 3 (within the margin, a
+/// slot) book 2000, slot 4 the flat 1500, the tail 1500. With 4 runs it is weighted, and a job
+/// one slot younger sees the runs of its own slot.
 #[test]
 fn a_job_past_the_recorded_runs_is_charged_flat() {
-    let three = Curve::of(&two_cores(3), 1500, WIDE, E);
+    let gone = Curve::of(&two_cores(3), 1500, WIDE, E);
     for k in [0, 1, 5, TAIL_SLOT, TAIL_SLOT + 7] {
-        assert_eq!(three.charge(4000, k, 777), 777, "k {k}");
+        assert_eq!(gone.charge(6000, k, 777), 777, "k {k}");
     }
+    let three = Curve::of(&two_cores(3), 1500, WIDE, E);
+    assert_eq!(three.reach(2), 3);
+    assert_eq!(three.charge(4000, 0, 777), 2000);
+    assert_eq!(three.charge(4000, 1, 777), 2000);
+    assert_eq!(three.charge(4000, 2, 777), 1500);
+    assert_eq!(three.charge(4000, TAIL_SLOT, 777), 1500);
     let four = Curve::of(&two_cores(4), 1500, WIDE, E);
     assert_eq!(four.charge(4000, 0, 777), 2000);
     assert_eq!(four.charge(4000, 1, 777), 0);
@@ -366,8 +489,14 @@ fn a_job_past_128_seconds_is_charged_the_tail() {
             assert_eq!(c.charge(age, k, 777), 2000, "age {age} k {k}");
         }
     }
-    let thin = Curve::of(&class(&[32; 130], 3), 1500, WIDE, E);
-    assert_eq!(thin.charge(200_000, 0, 777), 1500);
+    let thin = Curve::of(&class(&[32; 130], 1), 1500, WIDE, E);
+    assert_eq!(thin.charge(200_000, 0, 777), 2000);
+    let short = Curve::of(&class(&[32; 100], 1), 1500, WIDE, E);
+    assert_eq!(
+        short.charge(200_000, 0, 777),
+        1500,
+        "no run lasted past 128 s"
+    );
 }
 
 /// The slot ahead is the tail from slot 64 on, weighted by the share of the runs at the

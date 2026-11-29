@@ -84,7 +84,7 @@ pub(super) struct LiveJob {
     pub(super) key: Option<Key>,
     /// Its kind, once its record is read, when it left its CPU at 0 and names one: under
     /// `--placement-kind-curves on` it is charged its kind's curve while its class has no
-    /// passing curve ([`JobSizes::job_curve`]).
+    /// curve ([`JobSizes::job_curve`]).
     pub(super) kind: Option<Key>,
     /// Its class, once its record is read, when it left its memory at 0 ([`leaves_memory`]):
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
@@ -100,7 +100,7 @@ pub(super) struct Shaped {
     pub(super) curve: Curve,
 }
 
-/// The curve of a queued job's kind, when its class has no passing curve and its kind's passes
+/// The curve of a queued job's kind, when its class has no curve and its kind has one
 /// (`JobCurve::kind` of `crate::sizes`), for the prediction its placement keeps.
 pub(super) struct KindCurve {
     /// The kind's name, its `size-fallback` label.
@@ -324,7 +324,7 @@ impl Engine {
     /// hosts' peaks, under [`Curves::Shadow`] the class counts alone (nothing is booked by
     /// curve, so no host has a peak), and `None` under [`Curves::Off`].
     pub(super) fn curve_view_of(&self) -> Option<CurveView> {
-        let (curve_classes, flat_classes) = self.sizes.curve_counts();
+        let (curve_classes, flat_classes, checks) = self.sizes.curve_counts();
         let host_peaks = match self.curves {
             Curves::On => self.book.peaks.clone(),
             Curves::Shadow | Curves::Off => BTreeMap::new(),
@@ -332,6 +332,7 @@ impl Engine {
         let view = CurveView {
             curve_classes,
             flat_classes,
+            checks,
             host_peaks,
         };
         (self.curves != Curves::Off).then_some(view)
@@ -468,10 +469,10 @@ impl Engine {
 
     /// `walker` with the curve it books, when it books one: its job left its CPU at 0 (it is
     /// `job`'s sized form), the mode is on (or shadow, which only judges by it) and its class
-    /// passes its four checks, or (under `--placement-kind-curves on`) its class has no passing
-    /// curve and its kind's passes ([`JobSizes::job_curve`]), however long the job has waited;
-    /// with its kind's curve when that is the one that passes, booked or not; and with its
-    /// class's name unless the mode is off.
+    /// has a curve (it has kept a CPU run), or (under `--placement-kind-curves on`) its class
+    /// has none and its kind has one ([`JobSizes::job_curve`]), however long the job has waited;
+    /// with its kind's curve when that is the one it has, booked or not; and with its class's
+    /// name unless the mode is off.
     pub(super) fn shaped(&self, walker: Walker, job: &JobRecord, now: FarmTime) -> Walker {
         let leaves = leaves_cpu(job);
         let flat = walker.request.resources.cpu_millis;
