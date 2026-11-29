@@ -6,7 +6,8 @@ The job API's retry policy (`JobSpec.retry`) is specified in [job-retry-and-comp
 which supersedes section 8.1 for jobs (that page, section 2.1). It is opt-in, retries only a start failure or a lost host, and keeps an
 attempt history and each attempt's logs. The text of 8.1 below is the generic core's `RetryPolicy` from the lease design. None of its
 budgets is in the job API. Only two axes have a counterpart there: not started is a start failure, and loss is a lost host. Task
-failure and the own-limit ladder stay with the client. Eviction is not built.
+failure stays with the client. The own-limit ladder is the service's, outside the policy: a job whose memory it sizes and that is
+killed at its own limit runs again with twice the memory (that page, section 3.3). Eviction is not built.
 
 ## 8.1 Retry policy
 Four budgets exist (4.1). The generic core gets `RetryPolicy` with those four axes by name: *own-limit* (sizing ladder, spends nothing

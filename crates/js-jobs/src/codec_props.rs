@@ -427,6 +427,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
             queue_trail(),
             attempt_trail(),
             proptest::option::of(Just(crate::result::LostCause::HostSilent)),
+            proptest::option::of(any::<u64>()),
         ),
     )
         .prop_map(
@@ -435,7 +436,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 (placed_at, started_at, ended_at, host, cancel_requested, cancel_requested_at),
                 (result, retention_ends, deadline_floor, client, start_failure_detail),
                 (failed_prepares, prepare_bars, held_refusals, capacity_refusals),
-                (queue, attempt, lost_cause),
+                (queue, attempt, lost_cause, retry_memory_bytes),
             )| JobRecord {
                 id: JobId::parse(&id).expect("an id"),
                 spec,
@@ -460,6 +461,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 carried: Carried::default(),
                 start_failure_detail,
                 lost_cause,
+                retry_memory_bytes,
                 attempt,
             },
         )

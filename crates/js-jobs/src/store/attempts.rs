@@ -5,22 +5,29 @@
 //! The retry is the one move of a live job back to queued after it was placed for a run, an
 //! operation of its own beside [`JobStore::end_job`] and outside the moves a job's state
 //! allows, as the requeues before a run are: nothing else moves a job that ran back to the
-//! queue, and only a job whose retry policy has attempts left can take it. The decision of
-//! whether an attempt retries is the caller's (`js_types::decide`); the store carries it out
-//! in one commit, so the job never reads as ended between two attempts.
+//! queue, and only a job whose retry policy has attempts left ([`JobStore::retry_txn`]) or whose
+//! attempt the kernel killed at its own memory limit ([`JobStore::retry_for_memory`]) can take it.
+//! The decision of whether an attempt retries is the caller's (`js_types::decide`,
+//! [`crate::memory_retry()`]); the store carries it out in one commit, so the job never reads as
+//! ended between two attempts.
 
-use js_state::{Cond, Store, StoreTime, Txn};
+use std::collections::BTreeMap;
+
+use js_state::{Cond, Store, StoreTime, Txn, Version};
+use js_types::{HostId, QueueNote};
 
 use super::index::put_job;
 use super::{JobStore, ensure};
 use crate::attempt::{
-    AttemptRecord, AttemptRow, AttemptTrail, RETRY_HOST_BAR, retry_barred, retry_note,
+    AttemptRecord, AttemptRow, AttemptTrail, RETRY_HOST_BAR, memory_retry_note, retry_barred,
+    retry_note,
 };
 use crate::codec::decode_attempt_row;
 use crate::error::JobStoreError;
 use crate::ids::{IdSource, JobId};
 use crate::keys;
-use crate::record::{JobRecord, JobState};
+use crate::record::{Exclusion, JobRecord, JobState};
+use crate::result::ResultReason;
 
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// Ends the current attempt of the job `id` as `end` says and queues its next attempt,
@@ -51,9 +58,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::NotFound`] when there is no job `id`;
     /// [`JobStoreError::IllegalTransition`] from the job's state to queued when the job is not
     /// placed, starting or running, a cancel was asked for (a cancel wins: the job never starts
-    /// another attempt), or its retry policy leaves no attempt after the current one (a job
-    /// without a policy has one attempt); [`JobStoreError::Stale`] when the job or its
-    /// allocation changed before the commit; as for any read and write.
+    /// another attempt), or its retry policy leaves no attempt after the current one (counted by
+    /// [`AttemptTrail::policy_number`]; a job without a policy has one attempt);
+    /// [`JobStoreError::Stale`] when the job or its allocation changed before the commit; as for
+    /// any read and write.
     pub fn retry_txn(
         &self,
         id: &JobId,
@@ -65,27 +73,84 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             job.state,
             JobState::Placed | JobState::Starting | JobState::Running
         );
-        let number = job.attempt.number();
         let left = job
             .spec
             .retry
-            .is_some_and(|policy| policy.max_attempts > number);
-        let retryable = live & left & !job.cancel_requested;
-        let Some(host) = job.host.as_ref().filter(|_| retryable) else {
-            return Err(JobStoreError::IllegalTransition {
-                id: id.clone(),
-                from: job.state,
-                to: JobState::Queued,
-            });
-        };
+            .is_some_and(|policy| policy.max_attempts > job.attempt.policy_number());
+        let host = retryable_host(&job, live & left)?;
         let now = self.store.now()?;
-        let stop = !end.told_by_host();
         let until = now.saturating_add(RETRY_HOST_BAR);
-        let prepare_bars = retry_barred(job.prepare_bars.clone(), host, until);
-        let note = retry_note(host, &end, number, not_before.since(now));
+        let prepare_bars = retry_barred(job.prepare_bars.clone(), &host, until);
+        let note = retry_note(&host, &end, job.attempt.number(), not_before.since(now));
+        let retry = Requeue {
+            end,
+            not_before,
+            note,
+            prepare_bars,
+            retry_memory_bytes: job.retry_memory_bytes,
+        };
+        self.requeue(job, version, retry, now)
+    }
+
+    /// Ends the current attempt of the job `id`, which the kernel killed at its own memory limit
+    /// while it booked `booked` bytes, as `end` says, and queues its next attempt, placeable at
+    /// once and booking at least `at_least` bytes ([`JobRecord::retry_memory_bytes`]): what
+    /// [`crate::memory_retry()`] decided. The commit is [`JobStore::retry_txn`]'s, except that
+    /// the retry needs no retry policy and leaves it every attempt (a later
+    /// [`AttemptTrail::policy_number`] does not count this one), the attempt's host is not barred
+    /// (the kill was the booking's, not the host's) and the queue note says what the attempt
+    /// booked and what the next books ([`memory_retry_note`]).
+    ///
+    /// # Errors
+    /// [`JobStoreError::NotFound`] when there is no job `id`;
+    /// [`JobStoreError::IllegalTransition`] from the job's state to queued when the job is not
+    /// placed, starting or running, a cancel was asked for, `end` is not a kill at the job's own
+    /// memory limit (its reason is not `Memory`), or `at_least` is not above what an earlier
+    /// retry for memory asked for (the booking of each retry for memory grows, which bounds them);
+    /// [`JobStoreError::Stale`] when the job or its allocation changed before the commit; as for
+    /// any read and write.
+    pub fn retry_for_memory(
+        &self,
+        id: &JobId,
+        end: AttemptRecord,
+        booked: u64,
+        at_least: u64,
+    ) -> Result<JobRecord, JobStoreError> {
+        let (job, version) = self.job_row(id)?;
+        let live = matches!(
+            job.state,
+            JobState::Placed | JobState::Starting | JobState::Running
+        );
+        let memory = end.reason == Some(ResultReason::Memory);
+        let grows = job.retry_memory_bytes.is_none_or(|asked| at_least > asked);
+        let host = retryable_host(&job, live & memory & grows)?;
+        let now = self.store.now()?;
+        let note = memory_retry_note(&host, job.attempt.number(), booked, at_least);
+        let retry = Requeue {
+            end,
+            not_before: now,
+            note,
+            prepare_bars: job.prepare_bars.clone(),
+            retry_memory_bytes: Some(at_least),
+        };
+        self.requeue(job, version, retry, now)
+    }
+
+    /// The commit of a retry of `job`, read at `version`, as `retry` says at `now` (the list of
+    /// [`JobStore::retry_txn`]): the job queued again with its attempt closed as retried and its
+    /// allocation released, a stop queued where the start may have reached the host for an end
+    /// the server decided.
+    fn requeue(
+        &self,
+        job: JobRecord,
+        version: Version,
+        retry: Requeue,
+        now: StoreTime,
+    ) -> Result<JobRecord, JobStoreError> {
+        let stop = !retry.end.told_by_host();
         let mut queue = job.queue.clone();
-        queue.apply(&note, now);
-        let attempt = AttemptTrail::closed(&job, end, now, true).waiting(not_before);
+        queue.apply(&retry.note, now);
+        let attempt = AttemptTrail::closed(&job, retry.end, now, true).waiting(retry.not_before);
         let queued = JobRecord {
             state: JobState::Queued,
             host: None,
@@ -94,16 +159,17 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             result: None,
             start_failure_detail: None,
             failed_prepares: 0,
-            prepare_bars,
+            prepare_bars: retry.prepare_bars,
             held_refusals: Vec::new(),
             capacity_refusals: Vec::new(),
             attempt,
             queue,
+            retry_memory_bytes: retry.retry_memory_bytes,
             ..job.clone()
         };
         let txn = put_job(Txn::new(), Some(&job), &queued, Cond::Version(version))?;
         let txn = self.released(txn, &job, stop, now)?;
-        self.commit(id, txn)?;
+        self.commit(&job.id, txn)?;
         Ok(queued)
     }
 
@@ -140,4 +206,35 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         ensure((named == *id) & (number == attempt), corrupt)?;
         Ok((found.placed_at >= job.submitted_at).then_some(found))
     }
+}
+
+/// What a retry writes beside the job's move to queued ([`JobStore::requeue`]).
+struct Requeue {
+    /// How the attempt ended.
+    end: AttemptRecord,
+    /// When the next attempt may be placed.
+    not_before: StoreTime,
+    /// The queue note the retry records.
+    note: QueueNote,
+    /// The hosts the job is kept off from now on.
+    prepare_bars: BTreeMap<HostId, Exclusion>,
+    /// The least memory the job's later attempts book.
+    retry_memory_bytes: Option<u64>,
+}
+
+/// The host of `job`'s current attempt when `retryable` and no cancel was asked for (a cancel
+/// wins: the job never starts another attempt).
+///
+/// # Errors
+/// [`JobStoreError::IllegalTransition`] from the job's state to queued otherwise, or when the job
+/// holds no host.
+fn retryable_host(job: &JobRecord, retryable: bool) -> Result<HostId, JobStoreError> {
+    job.host
+        .clone()
+        .filter(|_| retryable & !job.cancel_requested)
+        .ok_or_else(|| JobStoreError::IllegalTransition {
+            id: job.id.clone(),
+            from: job.state,
+            to: JobState::Queued,
+        })
 }

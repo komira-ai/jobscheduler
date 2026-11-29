@@ -43,6 +43,7 @@ fn job(host_id: Option<&str>, placed_at: Option<StoreTime>, trail: AttemptTrail)
         result: None,
         start_failure_detail: None,
         lost_cause: None,
+        retry_memory_bytes: None,
         retention_ends: None,
         deadline_floor: None,
         client: None,
@@ -704,6 +705,76 @@ fn a_retry_note_says_how_the_attempt_ended_and_how_long_it_waits() {
                 attempt: false,
             },
             "{outcome:?}"
+        );
+    }
+}
+
+/// An ended attempt numbered `number`, its end `reason` (a failure), followed by a retry when
+/// `retried`.
+fn ended_as(number: u32, reason: ResultReason, retried: bool) -> Attempt {
+    Attempt {
+        end: record(AttemptOutcome::Failed, Some(137), Some(reason), None, None),
+        retried,
+        ..entry(number)
+    }
+}
+
+// Catches a retry for memory counted against the policy (the number not lowered), another end
+// left out of the count (a lost host, an exit), a kill for memory that ended the job counted, and
+// the number taken below 1.
+#[test]
+fn the_policy_number_leaves_out_the_attempts_run_again_for_memory() {
+    let lost = entry;
+    let memory = |number| ended_as(number, ResultReason::Memory, true);
+    let cases = [
+        (1, Vec::new(), 1),
+        (3, vec![memory(1), memory(2)], 1),
+        (4, vec![memory(1), lost(2), memory(3)], 2),
+        (3, vec![lost(1), ended_as(2, ResultReason::Exit, true)], 3),
+        (
+            2,
+            vec![memory(1), ended_as(2, ResultReason::Memory, false)],
+            1,
+        ),
+        (1, vec![memory(1), memory(2)], 1),
+    ];
+    for (number, history, policy) in cases {
+        let trail = AttemptTrail::from_parts(number, history.clone(), 0, None, BTreeSet::new());
+        assert_eq!(trail.policy_number(), policy, "{number} {history:?}");
+    }
+}
+
+// Catches a note for a retry for memory that says another end, a booking in bytes or rounded
+// down, a wait, or another queue code, event or host.
+#[test]
+fn a_memory_retry_note_says_both_bookings_and_that_the_next_attempt_may_be_placed_now() {
+    let host = host("host-a");
+    let cases = [
+        (
+            1,
+            1 << 30,
+            2 << 30,
+            "attempt 1 on host host-a ended: the kernel killed it at its own memory limit, booked \
+             1024 MiB; attempt 2 books at least 2048 MiB and may be placed now",
+        ),
+        (
+            u32::MAX,
+            (1 << 20) + 1,
+            1,
+            "attempt 4294967295 on host host-a ended: the kernel killed it at its own memory \
+             limit, booked 2 MiB; attempt 4294967295 books at least 1 MiB and may be placed now",
+        ),
+    ];
+    for (number, booked, at_least, detail) in cases {
+        assert_eq!(
+            memory_retry_note(&host, number, booked, at_least),
+            QueueNote {
+                code: QueueCode::WaitingForRetry,
+                detail: detail.to_owned(),
+                event: Some(JobEventKind::RetryScheduled),
+                host: Some(host.clone()),
+                attempt: false,
+            }
         );
     }
 }
