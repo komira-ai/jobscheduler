@@ -36,10 +36,17 @@ pub struct SeriesWindow {
 impl SeriesWindow {
     /// Records one run; the window keeps the last [`CHECK_RUNS`].
     pub fn push(&mut self, usable: bool) {
-        self.runs.push_back(usable);
-        if self.runs.len() > CHECK_RUNS {
+        if self.runs.len() == CHECK_RUNS {
             self.runs.pop_front();
         }
+        self.runs.push_back(usable);
+    }
+
+    /// The bytes the window holds outside itself: its buffer, by its capacity, which never
+    /// grows past [`CHECK_RUNS`] runs.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.runs.capacity() * size_of::<bool>()
     }
 
     /// Runs in the window whose series was usable.

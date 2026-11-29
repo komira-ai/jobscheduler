@@ -1,6 +1,6 @@
 //! The summaries of all keys and the estimate over them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::key::{Day, Instance, Key, Level};
 use crate::run::{Bounds, CpuSample, Hint, Observed, Run};
@@ -9,12 +9,17 @@ use crate::summary::{MAX_DAY, N_MIN, Summary};
 /// A key idle for more than this many days is stale: no estimate, dropped by
 /// [`Summaries::expire`].
 pub const STALE_DAYS: u32 = 60;
-/// Most keys kept in the least-recently-seen map; beyond it the least recently seen go.
-pub const MAX_KEYS: usize = 65_536;
-/// Most keys one instance may hold in that map.
-pub const MAX_KEYS_PER_INSTANCE: usize = MAX_KEYS / 4;
-/// Most keys kept in the safety map (see [`Summaries`]).
-pub const MAX_PINNED: usize = 4096;
+/// Most bytes the main map holds, every instance's keys together; beyond it the keys whose last
+/// run is the oldest go. A key takes [`Summaries::entry_bytes`] (about 1.1 KB for a short client
+/// and platform name), so this is about 240,000 keys.
+pub const MAX_BYTES: usize = 256 << 20;
+/// Most bytes one instance's keys may hold in that map: a quarter of it, so that one tenant
+/// cannot flush the others. At about 1.1 KB a key that is about 60,000 keys, past the 27,579
+/// classes the farm's one client ran in three days and near its whole week (each class is one
+/// key; its kind and its client add a few hundred more).
+pub const MAX_BYTES_PER_INSTANCE: usize = MAX_BYTES / 4;
+/// Most bytes the safety map holds (see [`Summaries`]): about 4,000 keys.
+pub const MAX_PINNED_BYTES: usize = 4 << 20;
 
 /// Why there is no estimate. The caller books what it books today and counts the reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,109 +63,185 @@ pub struct CpuCounts {
     pub dropped: u64,
 }
 
-/// Summaries keyed by `Key`, with per-instance counts.
+/// When a key last took a run, the order its table trims in: the day the store had reached, then
+/// the order the runs came in. The store hands out each stamp once, so no two keys tie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Stamp {
+    /// The latest day the store had seen when the key took its run; for a row loaded from the
+    /// durable store, the day its summary was last seen.
+    day: Day,
+    /// How many stamps the store had handed out before this one.
+    seq: u64,
+}
+
+/// A key's summary and its stamp.
+#[derive(Clone, Debug)]
+struct Entry {
+    stamp: Stamp,
+    summary: Summary,
+}
+
+/// The keys of one instance in a table: what they hold, and their stamps, oldest first.
+#[derive(Clone, Debug, Default)]
+struct Share {
+    bytes: usize,
+    stamps: BTreeSet<Stamp>,
+}
+
+/// Summaries keyed by `Key`, with the bytes they hold in all and per instance, and an index of
+/// their stamps, so that the key with the oldest stamp (of all, or of one instance) is found in
+/// `O(log n)`.
 #[derive(Clone, Debug, Default)]
 struct Table {
-    map: BTreeMap<Key, Summary>,
-    counts: BTreeMap<Instance, usize>,
+    map: BTreeMap<Key, Entry>,
+    by_stamp: BTreeMap<Stamp, Key>,
+    shares: BTreeMap<Instance, Share>,
+    bytes: usize,
 }
 
 impl Table {
     fn get(&self, key: &Key) -> Option<&Summary> {
-        self.map.get(key)
+        self.map.get(key).map(|entry| &entry.summary)
     }
 
     fn take(&mut self, key: &Key) -> Option<Summary> {
-        let summary = self.map.remove(key)?;
-        self.counts
-            .entry(key.instance().clone())
-            .and_modify(|count| *count -= 1);
-        Some(summary)
+        let entry = self.map.remove(key)?;
+        let bytes = Summaries::entry_bytes(key);
+        self.by_stamp.remove(&entry.stamp);
+        self.bytes -= bytes;
+        let share = self.shares.entry(key.instance().clone()).or_default();
+        share.bytes -= bytes;
+        share.stamps.remove(&entry.stamp);
+        if share.stamps.is_empty() {
+            self.shares.remove(key.instance());
+        }
+        Some(entry.summary)
     }
 
     /// Callers `take` a key before they `put` it, so a put is always a new key.
-    fn put(&mut self, key: Key, summary: Summary) {
-        *self.counts.entry(key.instance().clone()).or_insert(0) += 1;
-        self.map.insert(key, summary);
+    fn put(&mut self, key: Key, summary: Summary, stamp: Stamp) {
+        let bytes = Summaries::entry_bytes(&key);
+        let share = self.shares.entry(key.instance().clone()).or_default();
+        share.bytes += bytes;
+        share.stamps.insert(stamp);
+        self.bytes += bytes;
+        self.by_stamp.insert(stamp, key.clone());
+        self.map.insert(key, Entry { stamp, summary });
     }
 
     fn len(&self) -> usize {
         self.map.len()
     }
 
-    fn count(&self, instance: &Instance) -> usize {
-        self.counts.get(instance).copied().unwrap_or(0)
+    /// The bytes the keys of `instance` hold.
+    fn bytes_of(&self, instance: &Instance) -> usize {
+        self.shares.get(instance).map_or(0, |share| share.bytes)
     }
 
-    /// Drops the least recently seen keys (of `instance` if given; never `keep`) until
-    /// at most `limit` remain in scope; ties go to the smaller key.
-    fn trim(&mut self, instance: Option<&Instance>, limit: usize, keep: [&Key; 2]) {
-        let in_scope = instance.map_or(self.len(), |instance| self.count(instance));
-        for _ in limit..in_scope {
-            let oldest = self
-                .map
-                .iter()
-                .filter(|(key, _)| instance.is_none_or(|instance| key.instance() == instance))
-                .filter(|(key, _)| !keep.contains(key))
-                .min_by_key(|(key, summary)| (summary.last_seen(), *key))
-                .map(|(key, _)| (*key).clone());
-            oldest.iter().for_each(|key| {
-                self.take(key);
-            });
+    /// The key with the oldest stamp of those of `instance`, or of all with none, while they
+    /// hold more than `limit` bytes.
+    fn oldest_over(&self, instance: Option<&Instance>, limit: usize) -> Option<Key> {
+        let (bytes, oldest) = match instance {
+            Some(instance) => {
+                let share = self.shares.get(instance);
+                let oldest = share.and_then(|share| share.stamps.first());
+                (self.bytes_of(instance), oldest)
+            }
+            None => (self.bytes, self.by_stamp.keys().next()),
+        };
+        let oldest = oldest.filter(|_| bytes > limit)?;
+        self.by_stamp.get(oldest).cloned()
+    }
+
+    /// Drops the keys whose stamp is the oldest (of `instance` if given) until those in scope
+    /// hold at most `limit` bytes.
+    fn trim(&mut self, instance: Option<&Instance>, limit: usize) {
+        while let Some(oldest) = self.oldest_over(instance, limit) {
+            self.take(&oldest);
         }
     }
 
     fn expire(&mut self, now: Day) {
-        self.map.retain(|_, summary| {
-            let keep = fresh(summary, now) || summary.oom_floor() > 0;
-            if !fresh(summary, now) {
-                summary.strip_samples();
-            }
-            keep
-        });
-        self.counts.clear();
-        for key in self.map.keys() {
-            *self.counts.entry(key.instance().clone()).or_insert(0) += 1;
+        let gone: Vec<Key> = self
+            .map
+            .iter_mut()
+            .filter_map(|(key, entry)| {
+                let summary = &mut entry.summary;
+                let keep = fresh(summary, now) || summary.oom_floor() > 0;
+                if !fresh(summary, now) {
+                    summary.strip_samples();
+                }
+                (!keep).then(|| key.clone())
+            })
+            .collect();
+        for key in &gone {
+            self.take(key);
         }
     }
 }
 
 /// The summaries of every key.
 ///
-/// Two tables: the main one is least-recently-seen bounded, with a quota per instance
-/// so that one tenant cannot flush another's keys; a key that holds safety state (a
-/// floor or a raise-only window) lives in a separate small table that the main table's
-/// eviction never touches.
+/// Two tables, each bounded by the bytes its keys hold ([`Summaries::entry_bytes`]): the main
+/// one drops the keys whose last run is the oldest, with a quota per instance so that one tenant
+/// cannot flush another's keys; a key that holds safety state (a floor or a raise-only window)
+/// lives in a separate small table that the main table's eviction never touches.
+///
+/// A key's last run is the latest run fed to it, in the order the runs came: a server feeds its
+/// runs in the order they ended. The trim never reads the key's name, nor the day alone: of two
+/// keys last run on one day, the one run earlier goes first. A row loaded from the durable store
+/// ([`Summaries::insert_encoded`]) holds no time finer than the day its summary was last seen, so
+/// it counts as run before every key run since on a later day, after every key run on an earlier
+/// one, and after the rows loaded before it on its own day.
 #[derive(Clone, Debug)]
 pub struct Summaries {
     lru: Table,
     pinned: Table,
-    max_keys: usize,
+    max_bytes: usize,
     per_instance: usize,
     max_pinned: usize,
+    /// The stamp the next key that takes a run gets: the latest day seen, and the stamps
+    /// handed out.
+    next: Stamp,
     unpinned: u64,
     cpu_counts: CpuCounts,
 }
 
 impl Default for Summaries {
     fn default() -> Self {
-        Self::with_limits(MAX_KEYS, MAX_KEYS_PER_INSTANCE, MAX_PINNED)
+        Self::with_limits(MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES)
     }
 }
 
 impl Summaries {
-    /// Tables bounded by `max_keys` (all instances), `per_instance` (one instance) and
-    /// `max_pinned` (safety table). Each is at least two: a key and its L2.
-    pub fn with_limits(max_keys: usize, per_instance: usize, max_pinned: usize) -> Self {
+    /// Tables bounded by `max_bytes` (the main table, all instances), `per_instance` (one
+    /// instance's keys in it) and `max_pinned` (the safety table), each in the bytes of
+    /// [`Summaries::entry_bytes`]. A limit below one key's bytes holds no key of it: the main
+    /// table drops each such key as it is taught, and the safety table takes none.
+    pub fn with_limits(max_bytes: usize, per_instance: usize, max_pinned: usize) -> Self {
         Self {
             lru: Table::default(),
             pinned: Table::default(),
-            max_keys: max_keys.max(2),
-            per_instance: per_instance.max(2),
-            max_pinned: max_pinned.max(2),
+            max_bytes,
+            per_instance,
+            max_pinned,
+            next: Stamp {
+                day: Day(0),
+                seq: 0,
+            },
             unpinned: 0,
             cpu_counts: CpuCounts::default(),
         }
+    }
+
+    /// The bytes one key takes in a table, which its bounds count: its summary, its name twice
+    /// (once in the table and once in the index of last runs) with the names of its instance and
+    /// platform class, and its stamp in both indexes. Every summary is the same size, so it
+    /// depends only on the names. The allocator's rounding and the trees' spare slots are not
+    /// counted.
+    #[must_use]
+    pub fn entry_bytes(key: &Key) -> usize {
+        2 * (size_of::<Key>() + key.heap_bytes()) + size_of::<Entry>() + 2 * size_of::<Stamp>()
     }
 
     /// Keys held, in both tables.
@@ -173,13 +254,20 @@ impl Summaries {
         self.len() == 0
     }
 
+    /// The bytes held by the keys of the main table and of the safety table, as their bounds
+    /// count them ([`Summaries::entry_bytes`]).
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> (usize, usize) {
+        (self.lru.bytes, self.pinned.bytes)
+    }
+
     /// The summary of `key`, if held.
     pub fn get(&self, key: &Key) -> Option<&Summary> {
         self.lru.get(key).or_else(|| self.pinned.get(key))
     }
 
-    /// Feeds a finished run into `key`'s summary and into its L2 summary. Returns what
-    /// the L1 (or only) summary did with it.
+    /// Feeds a finished run into `key`'s summary and into its L2 summary, then trims the main
+    /// table to its bounds. Returns what the L1 (or only) summary did with it.
     pub fn observe(&mut self, key: &Key, run: &Run, now: Day, bounds: &Bounds) -> Observed {
         let l2 = key.l2();
         if key.has_cfg() {
@@ -192,7 +280,7 @@ impl Summaries {
             CpuSample::Dropped => self.cpu_counts.dropped += 1,
             CpuSample::Skipped => {}
         }
-        self.evict(key, &l2);
+        self.evict(key.instance());
         observed
     }
 
@@ -203,23 +291,34 @@ impl Summaries {
             .or_else(|| self.pinned.take(key))
             .unwrap_or_else(|| Summary::new(key.basis(), now.min(Day(MAX_DAY))));
         let observed = summary.observe(run, now, bounds);
-        self.place(key.clone(), summary);
+        let stamp = self.stamp(summary.last_seen());
+        self.place(key.clone(), summary, stamp);
         observed
     }
 
+    /// The stamp of a key that takes a run on `day`: the latest day the store has seen, and
+    /// the next place in the order.
+    fn stamp(&mut self, day: Day) -> Stamp {
+        self.next.day = self.next.day.max(day);
+        let stamp = self.next;
+        self.next.seq += 1;
+        stamp
+    }
+
     /// Puts a summary where it belongs. A key with safety state goes to the safety
-    /// table, which is never evicted from and holds at most a quarter of its slots per
+    /// table, which is never evicted from and holds at most a quarter of its bytes per
     /// instance; when the table or the instance's share is full the key stays in
     /// the main table (still answering, but evictable) and the refusal is counted in
     /// [`Summaries::unpinned`]: a floor is never dropped silently.
-    fn place(&mut self, key: Key, summary: Summary) {
-        let room = self.pinned.len() < self.max_pinned
-            && self.pinned.count(key.instance()) < (self.max_pinned / 4).max(1);
+    fn place(&mut self, key: Key, summary: Summary, stamp: Stamp) {
+        let bytes = Self::entry_bytes(&key);
+        let room = self.pinned.bytes + bytes <= self.max_pinned
+            && self.pinned.bytes_of(key.instance()) + bytes <= self.max_pinned / 4;
         if summary.holds_safety_state() && room {
-            self.pinned.put(key, summary);
+            self.pinned.put(key, summary, stamp);
         } else {
             self.unpinned += u64::from(summary.holds_safety_state());
-            self.lru.put(key, summary);
+            self.lru.put(key, summary, stamp);
         }
     }
 
@@ -233,7 +332,7 @@ impl Summaries {
         [&self.lru, &self.pinned]
             .iter()
             .flat_map(|table| table.map.values())
-            .filter(|summary| !summary.has_cpu_sample())
+            .filter(|entry| !entry.summary.has_cpu_sample())
             .count()
     }
 
@@ -243,11 +342,11 @@ impl Summaries {
         self.unpinned
     }
 
-    fn evict(&mut self, keep: &Key, keep_too: &Key) {
-        let keep = [keep, keep_too];
-        self.lru
-            .trim(Some(keep[0].instance()), self.per_instance, keep);
-        self.lru.trim(None, self.max_keys, keep);
+    /// Trims the main table: `instance`'s keys to its quota, then every key to the table's
+    /// bound, the keys whose last run is the oldest first.
+    fn evict(&mut self, instance: &Instance) {
+        self.lru.trim(Some(instance), self.per_instance);
+        self.lru.trim(None, self.max_bytes);
     }
 
     /// Drops every summary idle for more than [`STALE_DAYS`] days on `now`, except
@@ -260,7 +359,8 @@ impl Summaries {
 
     /// Stores a row read back from the durable store, replacing the in-memory row of
     /// the key unconditionally: the caller must not load a stored row over a newer
-    /// in-memory floor. A row that does not decode, or
+    /// in-memory floor. Its last run is the day its summary was last seen (the type docs),
+    /// and the main table is trimmed to its bounds after it. A row that does not decode, or
     /// whose basis is not the key's, is not stored (the key stays cold) and is reported
     /// as [`Fallback::Corrupt`].
     pub fn insert_encoded(&mut self, key: &Key, bytes: &[u8]) -> Result<(), Fallback> {
@@ -268,7 +368,13 @@ impl Summaries {
             Some(summary) if summary.basis() == key.basis() => {
                 self.lru.take(key);
                 self.pinned.take(key);
-                self.place(key.clone(), summary);
+                let day = summary.last_seen();
+                let stamp = Stamp {
+                    day,
+                    seq: self.stamp(day).seq,
+                };
+                self.place(key.clone(), summary, stamp);
+                self.evict(key.instance());
                 Ok(())
             }
             _ => Err(Fallback::Corrupt),

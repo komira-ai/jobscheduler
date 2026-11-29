@@ -23,13 +23,12 @@
 //! slowed run may only raise its class). It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
-//! no memory curve for the class. A class's profiles are kept for at most [`MAX_PROFILES`] classes.
-//! A restart rebuilds them from the job records the store keeps; the runs freed while it reads
-//! them are held, and once the ended jobs are taught one line says the checks start
-//! ([`JobSizes::log_checks_start`]), before the held runs' checks. Every line of this module is
-//! logged under the target `js_sched_placer::sizes::profile`.
-
-use std::collections::BTreeMap;
+//! no memory curve for the class. The profiles of all classes hold at most
+//! [`bound::PROFILE_BYTES`], each class's bytes counted as it learns; past it the classes whose
+//! last run ended earliest go ([`bound`]). A restart rebuilds them from the job records the store
+//! keeps; the runs freed while it reads them are held, and once the ended jobs are taught one line
+//! says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks. Every
+//! line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
@@ -43,11 +42,8 @@ use super::kill::Kill;
 use super::{CPU_STEP, JobSizes, class_name, day_of_millis, host_share, micros, millis};
 use crate::telemetry::CurveChecks;
 
-/// The most classes whose profiles are kept: a class that starts beyond it evicts the class
-/// whose last run ended earliest. The farm ran about 2,000 classes an hour, most of them once,
-/// so at 2048 a class that runs less often than hourly lost its profile before its next run;
-/// 16,384 keeps the classes of several hours' builds.
-pub const MAX_PROFILES: usize = 16_384;
+#[path = "sizes_profile_bound.rs"]
+mod bound;
 
 /// Whether the history learns profiles, and whether it books from them: the server's
 /// `--placement-curves`. Placement is the same with [`Curves::Off`] and [`Curves::Shadow`];
@@ -121,27 +117,12 @@ impl ClassProfile {
     }
 }
 
-/// The profiles of every class, at most [`MAX_PROFILES`] of them.
+/// The profiles of every class, holding at most [`bound::PROFILE_BYTES`] bytes in all.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Profiles {
-    classes: BTreeMap<Key, ClassProfile>,
+    classes: bound::Classes,
     /// How the checks of the runs freed while serving came out.
     pub(super) checks: CurveChecks,
-}
-
-/// Makes room in `classes` for `key` under `cap` classes: when `key` is new and the map is full,
-/// removes the class whose last run ended earliest (the smallest key of those that tie).
-fn evict_for(classes: &mut BTreeMap<Key, ClassProfile>, key: &Key, cap: usize) {
-    if classes.contains_key(key) | (classes.len() < cap) {
-        return;
-    }
-    let oldest = classes
-        .iter()
-        .min_by_key(|(_, class)| class.last_ended_ms)
-        .map(|(oldest, _)| oldest.clone());
-    if let Some(oldest) = oldest {
-        classes.remove(&oldest);
-    }
 }
 
 /// A series as a result records it, with its points in the profile's unit.
@@ -274,19 +255,39 @@ fn part(
 }
 
 impl Profiles {
-    /// The profiles of the class `key`, made when it has none (and room made first); its latest
-    /// run ended at `ended_ms` or later.
-    fn class_mut(&mut self, key: Key, ended_ms: u64) -> &mut ClassProfile {
-        evict_for(&mut self.classes, &key, MAX_PROFILES);
-        let class = self.classes.entry(key).or_insert_with(ClassProfile::new);
+    /// Teaches the class `key` (made when it has none) a run that ended at `ended_ms` by `teach`,
+    /// then counts its bytes again and, when the profiles now hold more than their bound, drops
+    /// the classes whose last run ended earliest (the module docs): this one too, when its own
+    /// last run ended before every other's. Answers what `teach` answers.
+    fn learn<R>(
+        &mut self,
+        key: Key,
+        ended_ms: u64,
+        teach: impl FnOnce(&mut ClassProfile) -> R,
+    ) -> R {
+        let mut class = self.classes.take(&key).unwrap_or_else(ClassProfile::new);
         class.last_ended_ms = class.last_ended_ms.max(ended_ms);
-        class
+        let learned = teach(&mut class);
+        self.classes.put(key, class);
+        learned
     }
 
     /// Checks and learns both dimensions of the successful run of `job` that `result` records.
     fn check(&mut self, job: &JobRecord, result: &JobResult, run: &Run) -> (Part, Part) {
         let ended_ms = millis(result.timing.ended_at.as_duration());
-        let class = self.class_mut(JobSizes::key_of(job), ended_ms);
+        self.learn(JobSizes::key_of(job), ended_ms, |class| {
+            Self::check_class(class, result, run, ended_ms)
+        })
+    }
+
+    /// Checks and learns both dimensions of `class` from the successful run `result` records,
+    /// which ended at `ended_ms`.
+    fn check_class(
+        class: &mut ClassProfile,
+        result: &JobResult,
+        run: &Run,
+        ended_ms: u64,
+    ) -> (Part, Part) {
         // A run slowed by contention or held at a ceiling may only raise its class.
         let quiet = run
             .node_cpu_pressure_permille
@@ -338,10 +339,12 @@ impl Profiles {
         let Some(held) = kill.held() else {
             return;
         };
-        let class = self.class_mut(JobSizes::key_of(job), kill.ended_ms);
         let charge = kill.run.booked_memory_bytes;
         let missed = held > charge;
-        class.held_out.push(missed);
+        let misses = self.learn(JobSizes::key_of(job), kill.ended_ms, |class| {
+            class.held_out.push(missed);
+            class.held_out.misses()
+        });
         if log {
             info!(
                 job = %job.id,
@@ -349,7 +352,7 @@ impl Profiles {
                 held_bytes = held,
                 charge_bytes = charge,
                 missed,
-                misses = class.held_out.misses(),
+                misses,
                 "a run its host's memory ended was scored against what its class charged it"
             );
         }
@@ -373,9 +376,12 @@ impl Profiles {
             self.check(job, result, run)
         } else {
             // A run that is no success starts no class; one of a class that exists is a run
-            // with no usable series.
-            let class = self.classes.get_mut(&JobSizes::key_of(job));
-            class.into_iter().for_each(|class| class.series.push(false));
+            // with no usable series. It leaves the end of the class's last run as it was.
+            let key = JobSizes::key_of(job);
+            if let Some(mut class) = self.classes.take(&key) {
+                class.series.push(false);
+                self.classes.put(key, class);
+            }
             (
                 Part::skipped("not-a-success"),
                 Part::skipped("not-a-success"),

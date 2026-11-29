@@ -91,8 +91,9 @@
 //!   expire by idleness: a summary idle over 60 days gives [`Fallback::Stale`] for
 //!   its samples, but [`Summaries::key_floor`] still returns its floor and
 //!   [`Summaries::expire`] keeps the floor and drops only the samples. Keys holding a
-//!   floor live in a separate table the least-recently-seen eviction never touches
-//!   (per-instance quota on the main table); if that table is full the key stays in
+//!   floor live in a separate table the main table's eviction (the keys whose last run is
+//!   the oldest, beyond [`MAX_BYTES`] in all or [`MAX_BYTES_PER_INSTANCE`] for one
+//!   instance) never touches; if that table is full ([`MAX_PINNED_BYTES`]) the key stays in
 //!   the main table and [`Summaries::unpinned`] counts the refusal. Missing, stale or
 //!   undecodable summaries are a [`Fallback`], never a guess. Time is an input and
 //!   never runs backward inside a summary.
@@ -107,7 +108,7 @@
 //!   3. A floor never leaves by idleness (`expire` strips samples only), so the safety
 //!      table fills slowly, over months. [`Summaries::unpinned`] counts the refusals and
 //!      is the signal. An idle horizon for floors (for example 365 days) is a follow-up,
-//!      not done here. The safety table holds at most a quarter of its slots per
+//!      not done here. The safety table holds at most a quarter of its bytes per
 //!      instance.
 //!   4. [`Summaries::insert_encoded`] replaces the in-memory row unconditionally; do not
 //!      load a stored row over a newer in-memory floor.
@@ -191,7 +192,7 @@ pub use profile::{
 };
 pub use run::{Bounds, CpuSample, Discard, Hint, Observed, Outcome, Run};
 pub use store::{
-    CpuCounts, Estimate, Fallback, MAX_KEYS, MAX_KEYS_PER_INSTANCE, MAX_PINNED, STALE_DAYS,
+    CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,
 };
 pub use summary::{

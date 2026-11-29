@@ -1,5 +1,7 @@
 //! The stored form, staleness, and the bounds on the map.
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::codec::{LEN, checksum};
 
@@ -219,13 +221,25 @@ fn shape_key(instance: &str, shape: u64) -> Key {
     )
 }
 
-/// Rule 3.2: at most `max_keys` keys; the least recently seen go, ties by key, and the
-/// key just observed is never the one dropped.
+/// The bytes `n` keys named like `key` take in a table.
+fn room(n: usize, key: &Key) -> usize {
+    n * Summaries::entry_bytes(key)
+}
+
+/// Rule 3.2: the main table holds at most its bytes; the key whose last run is the oldest goes,
+/// whatever its name or its day. Asserts that a fifth key at room for four drops the first; that
+/// a key just run is kept even when its day is older than every other's (the key run longest ago
+/// goes); that of keys run on one day the one run first goes, not the smallest; and that a key
+/// with a configuration takes the room of two (its own and its L2's), so another configuration of
+/// the shape, run later, drops the first configuration and keeps the L2 both share. Catches
+/// a trim by day then key order (it drops the smallest key of the oldest day) and one that drops
+/// the key just taught.
 #[test]
-fn the_oldest_keys_are_evicted() {
+fn the_keys_whose_last_run_is_the_oldest_are_evicted() {
     let b = Bounds::default();
-    let mut s = Summaries::with_limits(4, 4, 4);
     let none = |shape| shape_key("main", shape);
+    let four = room(4, &none(0));
+    let mut s = Summaries::with_limits(four, four, four);
     for (shape, day) in [(5, 10), (6, 11), (7, 12), (8, 13)] {
         s.observe(&none(shape), &success(GIB), Day(day), &b);
     }
@@ -233,56 +247,202 @@ fn the_oldest_keys_are_evicted() {
     s.observe(&none(9), &success(GIB), Day(14), &b);
     assert_eq!(s.len(), 4);
     assert!(s.get(&none(5)).is_none() && s.get(&none(9)).is_some());
-    // A new key that is older than every other is still kept; the oldest other goes.
     s.observe(&none(1), &success(GIB), Day(1), &b);
     assert!(s.get(&none(1)).is_some() && s.get(&none(6)).is_none());
-    // Equal days: the smaller key goes.
-    let mut tie = Summaries::with_limits(2, 2, 2);
+    let two = room(2, &none(0));
+    let mut tie = Summaries::with_limits(two, two, two);
     for shape in [3, 2, 4] {
         tie.observe(&none(shape), &success(GIB), Day(1), &b);
     }
     assert!(
-        tie.get(&none(2)).is_none() && tie.get(&none(3)).is_some() && tie.get(&none(4)).is_some()
+        tie.get(&none(3)).is_none() && tie.get(&none(2)).is_some() && tie.get(&none(4)).is_some(),
+        "the key run first goes, not the smallest"
     );
-    // A key with a configuration needs two slots; a limit under two is raised to two.
-    let mut two = Summaries::with_limits(0, 0, 0);
-    two.observe(&linux(1), &success(GIB), DAY, &b);
-    assert_eq!(two.len(), 2);
-    two.observe(&linux(2), &success(GIB), Day(DAY.0 + 1), &b);
-    assert_eq!(two.len(), 2);
-    assert!(two.get(&linux(2)).is_some() && two.get(&linux(2).l2()).is_some());
+    let two = room(2, &linux(1));
+    let mut cfg = Summaries::with_limits(two, two, two);
+    cfg.observe(&linux(1), &success(GIB), DAY, &b);
+    assert_eq!(cfg.len(), 2);
+    cfg.observe(&linux(2), &success(GIB), Day(DAY.0 + 1), &b);
+    assert_eq!(cfg.len(), 2);
+    assert!(cfg.get(&linux(2)).is_some() && cfg.get(&linux(2).l2()).is_some());
+    assert!(cfg.get(&linux(1)).is_none());
 }
 
-/// The documented bound: 65,536 keys, and no more than a quarter of them one
-/// instance's.
+/// Asserts that a key run again moves to the newest place: of three keys at room for three, the
+/// first run again, a fourth drops the second, not the first. Catches an order kept by the first
+/// run of a key, or by its day alone (all four run on one day).
 #[test]
-fn the_map_is_bounded_at_65536_keys() {
-    assert_eq!((MAX_KEYS, MAX_KEYS_PER_INSTANCE), (65_536, 16_384));
+fn a_run_of_a_held_key_makes_it_the_last_to_go() {
+    let b = Bounds::default();
+    let key = |shape| shape_key("main", shape);
+    let three = room(3, &key(0));
+    let mut s = Summaries::with_limits(three, three, three);
+    for shape in [1, 2, 3, 1, 4] {
+        s.observe(&key(shape), &success(GIB), DAY, &b);
+    }
+    let held: Vec<u64> = (1..=4).filter(|n| s.get(&key(*n)).is_some()).collect();
+    assert_eq!(held, [1, 3, 4]);
+}
+
+/// Asserts the order of rows loaded from the durable store, which keep only the day their key
+/// was last seen: a row of an earlier day goes before a key run on a later one; a key run after
+/// a row of a later day loaded is newer than that row; of a row and a key on one day, the one
+/// put first goes first; and a load is trimmed to the bound too. Catches a loaded row taken as
+/// the newest (a load of old rows would drop every key run since) or as the oldest whatever its
+/// day.
+#[test]
+fn a_loaded_row_counts_as_last_run_on_the_day_it_was_last_seen() {
+    let b = Bounds::default();
+    let key = |shape| shape_key("main", shape);
+    let row = |day| Summary::new(Basis::Cgroup, Day(day)).encode();
+    let three = room(3, &key(0));
+    let mut s = Summaries::with_limits(three, three, three);
+    s.observe(&key(1), &success(GIB), Day(10), &b);
+    assert_eq!(s.insert_encoded(&key(2), &row(4)), Ok(()));
+    assert_eq!(s.insert_encoded(&key(3), &row(12)), Ok(()));
+    s.observe(&key(4), &success(GIB), Day(11), &b);
+    let held =
+        |s: &Summaries| -> Vec<u64> { (1..=6).filter(|n| s.get(&key(*n)).is_some()).collect() };
+    assert_eq!(held(&s), [1, 3, 4], "the row of day 4 went first");
+    s.observe(&key(5), &success(GIB), Day(12), &b);
+    assert_eq!(held(&s), [3, 4, 5], "then the key run on day 10");
+    assert_eq!(s.insert_encoded(&key(6), &row(12)), Ok(()));
+    assert_eq!(
+        held(&s),
+        [4, 5, 6],
+        "then the row of day 12 put before the keys run after it"
+    );
+}
+
+/// Asserts that the bytes each table counts are the sum of its keys' bytes, and that every bound
+/// holds, after every run and every load: keys of instances whose names differ in length (so in
+/// bytes), keys with and without a configuration, kills that pin a floor, rows loaded, and an
+/// expiry. Catches a count that drifts from the keys held (a take or a put that forgets its
+/// bytes, a share left behind) and a bound passed by one key.
+#[test]
+fn the_bytes_counted_are_the_keys_bytes_and_stay_under_the_bounds() {
+    let b = Bounds::default();
+    let instances = ["a", "bb", "a-much-longer-client-name"];
+    let key = |i: usize, shape: u64, cfg: bool| {
+        Key::new(
+            Instance::new(instances[i % 3]),
+            PlatformClass::new("linux/x86_64"),
+            Basis::Cgroup,
+            Shape(shape),
+            cfg.then_some(Cfg(shape)),
+        )
+    };
+    let unit = Summaries::entry_bytes(&key(0, 0, false));
+    let (max, per, pinned) = (40 * unit, 16 * unit, 8 * unit);
+    let mut s = Summaries::with_limits(max, per, pinned);
+    let mut seen = BTreeSet::new();
+    let mut rng = Rng(11);
+    for step in 0..2000u32 {
+        let k = key(rng.below(3) as usize, rng.below(60), rng.below(2) == 0);
+        let day = Day(DAY.0 + step / 50);
+        match rng.below(20) {
+            0 => {
+                s.observe(&k, &heavy_kill(), day, &b);
+            }
+            1 => {
+                let row = Summary::new(Basis::Cgroup, day).encode();
+                assert_eq!(s.insert_encoded(&k.l2(), &row), Ok(()));
+            }
+            2 => s.expire(Day(day.0 + STALE_DAYS + 1)),
+            _ => {
+                s.observe(&k, &success(GIB), day, &b);
+            }
+        }
+        seen.insert(k.clone());
+        seen.insert(k.l2());
+        let held: usize = seen
+            .iter()
+            .filter(|k| s.get(k).is_some())
+            .map(Summaries::entry_bytes)
+            .sum();
+        let (main, safety) = s.bytes();
+        assert_eq!(main + safety, held, "step {step}");
+        assert!(main <= max && safety <= pinned, "step {step}");
+    }
+    assert!(s.unpinned() > 0 && !s.is_empty());
+}
+
+/// Asserts that one instance's keys never hold more than its quota, after every run, while the
+/// table's other instances keep theirs: the quota's keys of a long name are fewer than those of
+/// a short one. Catches a quota counted in keys rather than bytes.
+#[test]
+fn an_instance_is_held_to_its_quota_in_bytes() {
+    let b = Bounds::default();
+    let short = |shape| shape_key("s", shape);
+    let long = |shape| shape_key(&"l".repeat(200), shape);
+    let per = room(4, &long(0));
+    let mut s = Summaries::with_limits(4 * per, per, 0);
+    let fits = |key: &Key| per / Summaries::entry_bytes(key);
+    assert!(fits(&short(0)) > fits(&long(0)));
+    for shape in 0..40 {
+        s.observe(&short(shape), &success(GIB), DAY, &b);
+        s.observe(&long(shape), &success(GIB), DAY, &b);
+        assert!(s.bytes().0 <= 2 * per);
+    }
+    let held = |of: &dyn Fn(u64) -> Key| (0..40).filter(|n| s.get(&of(*n)).is_some()).count();
+    assert_eq!((held(&short), held(&long)), (fits(&short(0)), 4));
+    assert!(s.get(&short(39)).is_some() && s.get(&long(39)).is_some());
+}
+
+/// Asserts that a bound below one key's bytes holds no key, and that a run is still observed:
+/// the main table drops the key as it is taught, and the safety table refuses a floor (counted).
+/// Catches a limit raised under the caller (the old count bound raised a limit under two to two).
+#[test]
+fn a_bound_below_one_key_holds_none() {
+    let b = Bounds::default();
+    let mut s = Summaries::with_limits(0, 0, 0);
+    let observed = s.observe(&linux(1), &success(GIB), DAY, &b);
+    assert_eq!(observed.memory, Ok(()));
+    s.observe(&shape_key("main", 1), &heavy_kill(), DAY, &b);
+    assert_eq!((s.len(), s.unpinned(), s.bytes()), (0, 1, (0, 0)));
+}
+
+/// The documented bound: 256 MiB of keys in the main table and a quarter of it one instance's,
+/// 4 MiB in the safety table; a key of the farm's one client takes about 1.1 KB, so its quarter
+/// holds at least 60,000 keys (more than twice the 27,579 classes it ran in three days). Asserts
+/// that filling one instance past its quarter keeps it at the quarter, the keys run first going,
+/// and the key run last kept. Catches a bound back at 16,384 keys an instance.
+#[test]
+fn an_instance_holds_a_quarter_of_256_mib() {
+    assert_eq!(
+        (MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES),
+        (256 << 20, 64 << 20, 4 << 20)
+    );
+    let farm = |shape| {
+        Key::new(
+            Instance::new("kbf"),
+            PlatformClass::new("linux/x86_64"),
+            Basis::Cgroup,
+            Shape(shape),
+            None,
+        )
+    };
+    let fits = MAX_BYTES_PER_INSTANCE / Summaries::entry_bytes(&farm(0));
+    assert!(fits >= 60_000, "{fits}");
     let b = Bounds::default();
     let mut s = Summaries::default();
-    for instance in 0..8 {
-        for shape in 0..8192 {
-            let key = shape_key(&format!("i{instance}"), shape);
-            s.observe(&key, &success(GIB), DAY, &b);
-        }
+    let total = fits as u64 + 10;
+    for shape in 0..total {
+        s.observe(&farm(shape), &success(GIB), DAY, &b);
     }
-    assert_eq!(s.len(), MAX_KEYS);
-    s.observe(&shape_key("i9", 0), &success(GIB), DAY, &b);
-    assert_eq!(s.len(), MAX_KEYS);
-    assert!(
-        s.get(&shape_key("i0", 0)).is_none(),
-        "the oldest, by key, went"
-    );
-    assert!(s.get(&shape_key("i9", 0)).is_some());
+    assert_eq!(s.len(), fits);
+    assert!(s.bytes().0 <= MAX_BYTES_PER_INSTANCE);
+    assert!(s.get(&farm(9)).is_none() && s.get(&farm(10)).is_some());
+    assert!(s.get(&farm(total - 1)).is_some());
 }
 
-/// S13: a key holding a floor lives in a separate table that the least-recently-seen
+/// S13: a key holding a floor lives in a separate table that the main table's
 /// eviction never touches.
 #[test]
 fn a_key_with_a_floor_outlives_eviction() {
     let b = Bounds::default();
-    let mut s = Summaries::with_limits(3, 3, 4);
     let first = shape_key("main", 1);
+    let mut s = Summaries::with_limits(room(3, &first), room(3, &first), room(4, &first));
     s.observe(&first, &heavy_kill(), Day(1), &b);
     for shape in 2..12 {
         s.observe(
@@ -302,7 +462,8 @@ fn a_key_with_a_floor_outlives_eviction() {
 #[test]
 fn a_full_safety_table_refuses_and_counts_never_drops() {
     let b = Bounds::default();
-    let mut s = Summaries::with_limits(10, 10, 8);
+    let unit = shape_key("main", 0);
+    let mut s = Summaries::with_limits(room(10, &unit), room(10, &unit), room(8, &unit));
     for shape in 1..=3 {
         s.observe(
             &shape_key("main", shape),
@@ -327,7 +488,8 @@ fn a_full_safety_table_refuses_and_counts_never_drops() {
 #[test]
 fn an_instance_cannot_flush_another() {
     let b = Bounds::default();
-    let mut s = Summaries::with_limits(6, 3, 4);
+    let unit = shape_key("a", 0);
+    let mut s = Summaries::with_limits(room(6, &unit), room(3, &unit), room(4, &unit));
     s.observe(&shape_key("b", 1), &success(GIB), Day(1), &b);
     s.observe(&shape_key("b", 2), &success(GIB), Day(2), &b);
     for shape in 0..20 {
@@ -347,11 +509,12 @@ fn an_instance_cannot_flush_another() {
 }
 
 /// One tenant cannot fill the safety table: an instance holds at most a quarter of its
-/// slots, so another instance's new floor is still pinned (and survives eviction).
+/// bytes, so another instance's new floor is still pinned (and survives eviction).
 #[test]
 fn an_instance_cannot_fill_the_safety_table() {
     let b = Bounds::default();
-    let mut s = Summaries::with_limits(3, 3, 8);
+    let unit = shape_key("a", 0);
+    let mut s = Summaries::with_limits(room(3, &unit), room(3, &unit), room(8, &unit));
     for shape in 0..8 {
         s.observe(
             &shape_key("a", shape),
@@ -375,12 +538,13 @@ fn an_instance_cannot_fill_the_safety_table() {
     assert_eq!(s.key_floor(&theirs, &b), 16 * GIB);
 }
 
-/// When every slot is taken, by several instances within their shares, one more
+/// When the safety table is full, by several instances within their shares, one more
 /// instance's floor is refused and counted, not dropped.
 #[test]
 fn a_full_table_refuses_another_instance() {
     let b = Bounds::default();
-    let mut s = Summaries::with_limits(10, 10, 8);
+    let unit = shape_key("a", 0);
+    let mut s = Summaries::with_limits(room(10, &unit), room(10, &unit), room(8, &unit));
     for (instance, shape) in [
         ("a", 0),
         ("a", 1),

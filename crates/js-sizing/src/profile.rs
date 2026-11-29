@@ -239,10 +239,12 @@ impl Profile {
         if let Some((curve, flat, peak)) = scored.then(|| self.score(&parsed, &weights, level)) {
             let overran = peak
                 .is_some_and(|p| u64::from(parsed.peak) * 1000 > u64::from(p) * OVERRUN_PERMILLE);
-            self.scores.push_back((curve, flat, overran));
-            if self.scores.len() > CHECK_RUNS {
+            // The oldest leaves before the newest enters, so the window never holds more than
+            // CHECK_RUNS and its buffer never grows past them.
+            if self.scores.len() == CHECK_RUNS {
                 self.scores.pop_front();
             }
+            self.scores.push_back((curve, flat, overran));
             out.curve_error = Some(curve);
             out.flat_error = Some(flat);
             out.predicted_peak = peak;
@@ -251,15 +253,30 @@ impl Profile {
         let raises = level.is_some_and(|l| out.actual_mean > l);
         out.learned = clean | raises;
         if out.learned {
-            self.runs.push_back(parsed.kept);
-            if self.runs.len() > MAX_RUNS {
+            if self.runs.len() == MAX_RUNS {
                 self.runs.pop_front();
             }
+            self.runs.push_back(parsed.kept);
         }
         out.runs = self.runs.len();
         out.window = self.window();
         out.shaped = self.shaped();
         out
+    }
+
+    /// The bytes the profile holds outside itself: the buffers of its kept runs and of its
+    /// scores, by their capacity, and each kept run's start slots. A run keeps at most
+    /// [`START_SLOTS`] slots and the profile at most [`MAX_RUNS`] runs and [`CHECK_RUNS`]
+    /// scores, so this is bounded, and it changes only when the profile learns or scores a run.
+    pub fn heap_bytes(&self) -> usize {
+        let slots: usize = self
+            .runs
+            .iter()
+            .map(|run| run.slots.capacity() * size_of::<u32>())
+            .sum();
+        self.runs.capacity() * size_of::<Kept>()
+            + slots
+            + self.scores.capacity() * size_of::<(u64, u64, bool)>()
     }
 
     /// Kept runs.

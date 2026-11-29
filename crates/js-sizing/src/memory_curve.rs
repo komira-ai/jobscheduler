@@ -104,10 +104,17 @@ impl HeldOut {
     /// Records one scored run, `missed` when it held more than its charge; the window keeps the
     /// last [`CHECK_RUNS`].
     pub fn push(&mut self, missed: bool) {
-        self.missed.push_back(missed);
-        if self.missed.len() > CHECK_RUNS {
+        if self.missed.len() == CHECK_RUNS {
             self.missed.pop_front();
         }
+        self.missed.push_back(missed);
+    }
+
+    /// The bytes the window holds outside itself: its buffer, by its capacity, which never
+    /// grows past [`CHECK_RUNS`] runs.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.missed.capacity() * size_of::<bool>()
     }
 
     /// Runs in the window that held more than their charge.
