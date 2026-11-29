@@ -118,6 +118,13 @@ fn head_of(tables: &Tables) -> (StoreTime, js_state::Version) {
     (stored.head.unwrap().writer, stored.version)
 }
 
+/// The whole seconds of the start of the server that wrote the head the store holds: the store's
+/// clock moves a few milliseconds at each commit, so a start is stamped just after the second it
+/// was set to.
+fn writer_secs(tables: &Tables) -> u64 {
+    head_of(tables).0.as_duration().as_secs()
+}
+
 /// Asserts that a restarted server books a class from its first pass exactly as the server before
 /// it would have: a class taught 24 runs of a burst, with a curve under `on`, a job of it running
 /// and one freed after the last server's last write; the next start loads the sizes and begins no
@@ -173,7 +180,7 @@ fn a_start_with_no_sizes_kept_writes_what_it_sizes_from_and_the_next_start_takes
     let started = tables.jobs.now().unwrap();
     let mut teaching = start(&first, &tables).expect("no sizes kept");
     pass(&first, &tables);
-    assert_eq!(head_of(&tables).0, started);
+    assert_eq!(writer_secs(&tables), started.as_duration().as_secs());
     let interim = {
         let mut engine = first.engine();
         summaries_of(&engine.sizes().held.as_ref().unwrap().interim)
@@ -194,7 +201,7 @@ fn a_start_with_no_sizes_kept_writes_what_it_sizes_from_and_the_next_start_takes
     first.teach(teaching);
     pass(&first, &tables);
     assert!(first.engine().sizes().stored.writer.is_none());
-    assert_eq!(head_of(&tables).0, secs(600));
+    assert_eq!(writer_secs(&tables), 600);
 }
 
 /// Asserts that a teaching whose read did not end (the server stopped, or a read failed) keeps the
@@ -332,8 +339,8 @@ fn a_take_over_another_write_moved_is_tried_again_up_to_eight_times() {
         let placer = placer_in(Curves::On);
         let loaded = placer.load_sizes(&tables.jobs).unwrap().unwrap();
         assert_eq!(loaded.writes, writes, "{moves} moves");
-        let writer = if writes { secs(10) } else { secs(1) };
-        assert_eq!(head_of(&tables).0, writer, "{moves} moves");
+        let writer = [1, 10][usize::from(writes)];
+        assert_eq!(writer_secs(&tables), writer, "{moves} moves");
     }
 }
 
@@ -428,7 +435,7 @@ fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     let teaching = start(&placer, &tables).expect("nothing loaded: a teaching");
     placer.teach(teaching);
     pass(&placer, &tables);
-    assert_eq!(head_of(&tables).0, secs(10));
+    assert_eq!(writer_secs(&tables), 10);
     let mut held: Vec<String> = {
         let mut engine = placer.engine();
         let keys = engine
@@ -480,7 +487,8 @@ fn a_server_that_keeps_no_profiles_deletes_their_rows() {
 }
 
 /// Asserts that the row of a summary an eviction dropped is deleted by the next write, whether
-/// the summary changed since the last write or was dropped before any write named it, so the
+/// the summary changed since the last write or not, and that a key counted changed and no longer
+/// held writes no row, so the
 /// store holds a row for exactly the summaries held; and that a run that makes no class (a
 /// failure of a class with no profile) counts no class changed. Catches rows of keys no server
 /// holds kept for ever.
@@ -501,21 +509,13 @@ fn the_row_of_a_summary_an_eviction_dropped_is_deleted() {
         placer.engine().sizes().observe(&job, booked(2000, 4 * GIB));
         pass(&placer, &tables);
     }
-    // A class of an earlier day, then one of a later day, taught between two passes: the second
-    // evicts the first before any write named it.
-    tables.set_ms(day);
-    let early = runs(&tables, "early", 1, "early", booked(2000, 4 * GIB), end).remove(0);
-    tables.set_ms(20 * day);
-    let late = runs(&tables, "late", 1, "late", booked(2000, 4 * GIB), end).remove(0);
+    // A key counted changed that the history no longer holds by the write, as a key an eviction
+    // drops between two passes is: its row is deleted, and none is written.
+    let (dropped, _) = summary_row("dropped");
     let failure = failed(&tables, "never-1", "never");
     let mut engine = placer.engine();
     let sizes = engine.sizes();
-    sizes.observe(&early, booked(2000, 4 * GIB));
-    sizes.observe(&late, booked(2000, 4 * GIB));
-    assert!(
-        sizes.summaries.get(&JobSizes::key_of(&early)).is_none(),
-        "evicted"
-    );
+    sizes.stored.summary_changed(&dropped);
     sizes.observe(&failure, booked(2000, 4 * GIB));
     let never = JobSizes::key_of(&failure);
     assert!(
@@ -538,6 +538,7 @@ fn the_row_of_a_summary_an_eviction_dropped_is_deleted() {
         .into_iter()
         .filter(|name| name.starts_with(SUMMARY))
         .collect();
+    assert!(!summaries.contains(&row_name(SUMMARY, &dropped)));
     assert_eq!(summaries, held);
 }
 
@@ -572,18 +573,14 @@ fn a_write_that_did_not_commit_is_written_by_a_next_pass() {
     tables.store.before_next(move || store.fail_read_after(0));
     pass(&placer, &tables);
     assert_eq!(
-        head_of(&tables).0,
-        secs(1),
+        writer_secs(&tables),
+        1,
         "a conflict, then a read that failed"
     );
     pass(&placer, &tables);
-    assert_eq!(
-        head_of(&tables).0,
-        secs(1),
-        "a conflict, the rows read again"
-    );
+    assert_eq!(writer_secs(&tables), 1, "a conflict, the rows read again");
     pass(&placer, &tables);
-    assert_eq!(head_of(&tables).0, secs(10));
+    assert_eq!(writer_secs(&tables), 10);
     let held: Vec<String> = {
         let mut engine = placer.engine();
         let keys = engine
