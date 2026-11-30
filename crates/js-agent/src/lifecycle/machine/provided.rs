@@ -224,22 +224,16 @@ impl Attached {
         pace.asked(now_ms);
         let sent_ms = pace.sent_at().unwrap_or(now_ms);
         let answer = self.providers.ask(provider, call);
-        let mount = matches!(call, ProviderCall::Mount { .. });
-        match &answer {
-            ProviderAnswer::Unavailable(said) if prepare || mount => {
+        match (call, &answer) {
+            (
+                ProviderCall::Prepare { .. } | ProviderCall::Mount { .. },
+                ProviderAnswer::Unavailable(said),
+            ) => {
                 let (gate, why) = self.gates.entry(provider.to_owned()).or_default();
                 gate.failed(sent_ms, provider);
                 said.clone_into(why);
             }
-            ProviderAnswer::Done(Some(_)) if mount => {
-                if self
-                    .gates
-                    .get_mut(provider)
-                    .is_some_and(|(gate, _)| gate.served())
-                {
-                    self.gates.remove(provider);
-                }
-            }
+            (ProviderCall::Mount { .. }, ProviderAnswer::Done(Some(_))) => self.served(provider),
             _ => {}
         }
         if prepare && !matches!(answer, ProviderAnswer::Done(_) | ProviderAnswer::Pending) {
@@ -252,6 +246,18 @@ impl Attached {
         };
         let step = pace.answered(paced, now_ms, seed);
         (answer, step)
+    }
+
+    /// The provider `provider` answered a `Mount` with a directory: its gate, if it has one,
+    /// counts one more served, and is removed at the end of a run of them.
+    fn served(&mut self, provider: &str) {
+        let removed = self
+            .gates
+            .get_mut(provider)
+            .is_some_and(|(gate, _)| gate.served());
+        if removed {
+            self.gates.remove(provider);
+        }
     }
 
     /// The one `provider-backoff` line of the run `run_id` for the calls of it that failed in

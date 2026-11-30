@@ -14,8 +14,9 @@
 //!   once.
 //! - **Per provider** ([`Gate`]): once a provider has answered a `Prepare` or a `Mount`
 //!   unavailable (tierstore takes every `Prepare` and refuses at `Mount`, at its placement
-//!   limit or while it cannot read its store), the `Prepare`s of every source that is not out
-//!   yet go to it one at a time, each after the wait of the provider's failures in a row. A
+//!   limit or while it cannot read its store), the `Prepare`s of the starts whose sources are
+//!   not out yet go to it one start at a time (the sources of one start together), each after
+//!   the wait of the provider's failures in a row. A
 //!   new start's `Prepare` waits its turn with the rest, so a host with many starts waiting
 //!   sends a provider that turns them away one `Prepare` per wait, not one for each start. A
 //!   `Prepare` it takes changes nothing (it says nothing of the `Mount` after it); a `Mount`
