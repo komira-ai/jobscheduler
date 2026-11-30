@@ -16,16 +16,20 @@
 //! series, laid out as the CPU series is (a byte 1, the granularity, the run length, the partial
 //! flag, the number of points and each point, a point being MiB as a varint); then, only when
 //! the row has one or has a prediction, when the attempt started (a byte 1 and a varint of
-//! milliseconds since the epoch, or a byte 0 for none); then, only when the row has one, the
-//! placement's prediction (a byte 1, a varint length and that many bytes of
-//! `js_types::Prediction::encode`). Each field before the last one present is written, as a
-//! byte 0 when absent. A row without a series, a class, an attempt, a memory series, a start or
-//! a prediction ends after `used`, the bytes it was before those fields; a reader
+//! milliseconds since the epoch, or a byte 0 for none); then, only when the row has one or has
+//! a run end, the placement's prediction (a byte 1, a varint length and that many bytes of
+//! `js_types::Prediction::encode`, or a byte 0 for none); then, only when the row has one, how
+//! the attempt ended (a byte 1, the run state's name as text and the run reason's name as text,
+//! empty for none). Each field before the last one present is written, as a byte 0 when absent.
+//! A row without a series, a class, an attempt, a memory series, a start, a prediction or a run
+//! end ends after `used`, the bytes it was before those fields; a reader
 //! that finds bytes after `used` reads a series, and a byte 0 there is an absent one, one that
 //! finds bytes after the series reads a class, one that finds bytes after the class reads an
 //! attempt, one that finds bytes after the attempt reads a memory series, one that finds bytes
-//! after the memory series reads a start, and one that finds bytes after the start reads a
-//! prediction, whose bytes it reads as a prediction or, when they are not one, as none.
+//! after the memory series reads a start, one that finds bytes after the start reads a
+//! prediction, whose bytes it reads as a prediction or, when they are not one, as none, and one
+//! that finds bytes after the prediction reads a run end, a state name it does not know reading
+//! as no run end and a reason name it does not know as no reason.
 //!
 //! A text is a varint length and that many bytes of UTF-8. An optional field is a byte 0
 //! (absent) or 1 followed by the field. A varint is little-endian base 128, 7 bits a byte, high
@@ -38,7 +42,9 @@
 
 use js_types::{CpuSeries, HostId, MemorySeries, Prediction};
 
-use super::{AllocationId, Booked, DrainOutcome, EndedReason, EndedRow, Used};
+use super::{
+    AllocationId, Booked, DrainOutcome, EndedReason, EndedRow, RunEnd, RunReason, RunState, Used,
+};
 use crate::codec::put_varint;
 use crate::key::ProfileKey;
 
@@ -123,7 +129,8 @@ pub(crate) fn encode(row: &EndedRow) -> Vec<u8> {
         .memory_series
         .as_ref()
         .filter(|series| series.is_well_formed());
-    let prediction_on = row.prediction.is_some();
+    let end_on = row.end.is_some();
+    let prediction_on = row.prediction.is_some() || end_on;
     let started_on = row.started_ms.is_some() || prediction_on;
     let memory_on = memory.is_some() || started_on;
     let attempt_on = attempt.is_some() || memory_on;
@@ -168,6 +175,12 @@ pub(crate) fn encode(row: &EndedRow) -> Vec<u8> {
             let bytes = prediction.encode();
             put_varint(out, bytes.len() as u64);
             out.extend_from_slice(&bytes);
+        });
+    }
+    if end_on {
+        put_opt(&mut out, row.end, |out, end| {
+            put_text(out, end.state.name());
+            put_text(out, end.reason.map_or("", RunReason::name));
         });
     }
     out
@@ -342,6 +355,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<EndedRow, EndedRowError> {
     } else {
         r.opt("prediction", Reader::prediction)?.flatten()
     };
+    // A row from before the run end ends here.
+    let end = if r.rest.is_empty() {
+        None
+    } else {
+        r.opt("end", run_end)?.flatten()
+    };
     Ok(EndedRow {
         id,
         profile,
@@ -362,7 +381,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<EndedRow, EndedRowError> {
         memory_series,
         started_ms,
         prediction,
+        end,
     })
+}
+
+/// The run end at the reader: its state's name and its reason's name (empty for none). `None`
+/// for a state this build does not know; a reason it does not know reads as none.
+fn run_end(r: &mut Reader) -> Result<Option<RunEnd>, EndedRowError> {
+    let state = r.text("end")?;
+    let reason = r.text("end")?;
+    Ok(RunState::from_name(state).map(|state| RunEnd {
+        state,
+        reason: RunReason::from_name(reason),
+    }))
 }
 
 /// A series at the reader as its parts: granularity, run length, partial flag, then the

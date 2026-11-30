@@ -158,6 +158,112 @@ impl EndedReason {
     }
 }
 
+/// How the attempt an allocation booked for ended, as the job's record said when the
+/// allocation was freed: the state the attempt ended in and the reason its result gives. The
+/// row stores the stable names of both ([`RunState::name`], [`RunReason::name`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunEnd {
+    /// The state the attempt ended in.
+    pub state: RunState,
+    /// The reason the attempt's result gives; `None` for an attempt without a result (one
+    /// lost, or that failed to start) and for a reason this build does not know.
+    pub reason: Option<RunReason>,
+}
+
+/// The state an attempt ended in.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunState {
+    /// Its process exited 0.
+    Succeeded,
+    /// It exited nonzero, or was stopped at its wall limit or for memory.
+    Failed,
+    /// The client cancelled it.
+    Cancelled,
+    /// Its host was lost: it ended without a result.
+    Lost,
+    /// It did not get to run.
+    FailedToStart,
+}
+
+/// Every run state, in the order of the enum.
+const RUN_STATES: [RunState; 5] = [
+    RunState::Succeeded,
+    RunState::Failed,
+    RunState::Cancelled,
+    RunState::Lost,
+    RunState::FailedToStart,
+];
+
+impl RunState {
+    /// The name the row stores; it never changes once released.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Lost => "lost",
+            Self::FailedToStart => "failed-to-start",
+        }
+    }
+
+    /// The state named `name`, or `None` for a name this build does not know.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        RUN_STATES.into_iter().find(|state| state.name() == name)
+    }
+}
+
+/// The reason an attempt's result gives for its end.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunReason {
+    /// Its process exited by itself.
+    Exit,
+    /// It was stopped at its wall limit.
+    WallLimit,
+    /// It was stopped for its own memory.
+    Memory,
+    /// The client cancelled it.
+    Cancelled,
+    /// A host path or host port it named failed while it ran.
+    InputFailed,
+    /// The kernel ended it because its host ran short of memory.
+    HostMemory,
+}
+
+/// Every run reason, in the order of the enum.
+const RUN_REASONS: [RunReason; 6] = [
+    RunReason::Exit,
+    RunReason::WallLimit,
+    RunReason::Memory,
+    RunReason::Cancelled,
+    RunReason::InputFailed,
+    RunReason::HostMemory,
+];
+
+impl RunReason {
+    /// The name the row stores; it never changes once released.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Exit => "exit",
+            Self::WallLimit => "wall-limit",
+            Self::Memory => "memory",
+            Self::Cancelled => "cancelled",
+            Self::InputFailed => "input-failed",
+            Self::HostMemory => "host-memory",
+        }
+    }
+
+    /// The reason named `name`, or `None` for a name this build does not know.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        RUN_REASONS.into_iter().find(|reason| reason.name() == name)
+    }
+}
+
 /// What became of the host a whole-node request had set aside for it (its mark), as far as
 /// the allocation's writer saw it; the row stores the stable [`DrainOutcome::name`].
 #[non_exhaustive]
@@ -301,6 +407,13 @@ pub struct EndedRow {
     /// after `started_ms` and written only when present, so a row without one is the bytes it
     /// was before the field.
     pub prediction: Option<Prediction>,
+    /// How the attempt the allocation booked for ended, as the job's record said when the
+    /// allocation was freed; `None` when its writer could not tell (no job, a job whose row
+    /// was gone, an end its record does not say) and for a row from before the field, whose
+    /// [`Self::ended_reason`] is then all that says how it ended. Stored after the prediction
+    /// and written only when present, so a row without one is the bytes it was before the
+    /// field.
+    pub end: Option<RunEnd>,
 }
 
 /// The key of the row of allocation `id`, which ended at `ended_at_ms`.
@@ -484,6 +597,8 @@ mod class_tests;
 mod memory_series_tests;
 #[cfg(test)]
 mod prediction_tests;
+#[cfg(test)]
+mod run_end_tests;
 #[cfg(test)]
 mod series_tests;
 #[cfg(test)]

@@ -66,10 +66,15 @@ message UsageRecord {
   // How long the job ran, from running to its end, in milliseconds. 0 for a job that did
   // not run.
   uint64 run_ms = 4;
-  // The job's state when the booking ended: its ended state, or queued for a booking freed
-  // by a failed whole-host prepare.
+  // How the attempt the booking was for ended: succeeded, failed, cancelled, lost, or failed
+  // to start (a booking freed by a failed whole-host prepare, a start that timed out or was
+  // refused, whether or not the job is queued again). Never queued, placed, starting or running.
+  // Unspecified only for a booking given back whose record does not say how it ended: a
+  // lease's, one recorded by a server from before the attempt's end was kept with the booking,
+  // or one whose job the server no longer held when the booking was freed.
   JobState end_state = 5;
-  // How the job ended, as its result says. Unspecified for a job without a result.
+  // How the attempt ended, as its result says. Unspecified for an attempt without a result
+  // (lost, or failed to start), and wherever end_state is.
   ResultReason ended_reason = 6;
   // When the booking ended, in milliseconds since the Unix epoch. A usage window selects
   // records by it.

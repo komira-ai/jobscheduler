@@ -14,7 +14,7 @@ use js_state::{Cond, ManualClock, Store, StoreTime, Txn};
 use js_types::{CpuSeries, HostId, MemorySeries};
 use js_usage::{
     AllocationId, Booked as UsageBooked, DrainOutcome, EndedHistory, EndedReason, EndedRow,
-    ProfileKey, Used,
+    ProfileKey, RunEnd, RunReason, RunState, Used,
 };
 
 use super::{Freed, answer_retired, ended_reason, free_allocation, profile_of, reason_of, used_of};
@@ -393,6 +393,12 @@ fn a_freed_job_allocation_writes_one_usage_row() {
             memory_series: None,
             started_ms: Some(ms(job.started_at.unwrap().as_duration())),
             prediction: None,
+            // The job exited 0 before its host was confirmed gone or read absent: its row
+            // says so either way.
+            end: Some(RunEnd {
+                state: RunState::Succeeded,
+                reason: Some(RunReason::Exit),
+            }),
         };
         assert_eq!(history_rows(&store), [row], "{freed:?}");
         assert_eq!(usage_keys(), 2, "{freed:?}: the row and its index entry");

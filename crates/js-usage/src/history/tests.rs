@@ -42,6 +42,7 @@ pub(crate) fn row(end: u64) -> EndedRow {
         memory_series: None,
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 
@@ -67,6 +68,7 @@ fn bare(end: u64, id: &str) -> EndedRow {
         memory_series: None,
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 

@@ -28,7 +28,8 @@ use js_jobs::{
 use js_state::{Store, StoreTime};
 use js_types::{CpuSeries, HostId, MemorySeries};
 use js_usage::{
-    AllocationId, Booked as UsageBooked, DrainOutcome, EndedReason, EndedRow, ProfileKey, Used,
+    AllocationId, Booked as UsageBooked, DrainOutcome, EndedReason, EndedRow, ProfileKey, RunEnd,
+    RunReason, RunState, Used,
 };
 
 use crate::per_job::attempt_over;
@@ -176,8 +177,8 @@ pub(crate) fn lose_on_absent<S: Store, I: IdSource>(
 /// under that name as its profile when it is a profile key ([`profile_of`]), and with the job's
 /// attempt when it is not the first: the allocation is the job's current attempt's, since the
 /// next attempt is placed only once it is freed. The row also carries when the attempt started
-/// ([`attempt_times`]; none for an attempt that never ran or a job whose row is gone) and the
-/// prediction the allocation kept from its placement.
+/// ([`attempt_times`]; none for an attempt that never ran or a job whose row is gone), the
+/// prediction the allocation kept from its placement, and how the attempt ended ([`run_end`]).
 pub(crate) fn history(job: Option<&JobRecord>, freed: &AllocationRecord) -> Vec<Row> {
     let end = freed.freed_at.unwrap_or(freed.created_at);
     let ran = |job: &JobRecord| {
@@ -211,6 +212,7 @@ pub(crate) fn history(job: Option<&JobRecord>, freed: &AllocationRecord) -> Vec<
             .and_then(|job| attempt_times(job).0)
             .map(|started| millis(started.as_duration())),
         prediction: freed.prediction.clone(),
+        end: run_end(job, freed.end_reason),
     };
     let rows = named.map(|id| js_usage::ended_writes(&row(id)).to_vec());
     rows.unwrap_or_default()
@@ -314,6 +316,79 @@ fn ended_reason(reason: Option<EndReason>) -> EndedReason {
     }
 }
 
+/// How the attempt that an allocation freed for `reason` booked for ended, for its usage
+/// history row: a booking freed because its start failed (a whole-host prepare that failed, a
+/// start that timed out or was refused) failed to start, whatever the job does next; otherwise
+/// the end the job's record gives the attempt ([`recorded_end`]); otherwise the end the free's
+/// reason says ([`freed_end`]). `None` when none of these tells (an exit of a job whose row is
+/// gone, a free with no reason).
+fn run_end(job: Option<&JobRecord>, reason: Option<EndReason>) -> Option<RunEnd> {
+    let freed = reason.and_then(freed_end);
+    let never_ran = freed.filter(|end| end.state == RunState::FailedToStart);
+    never_ran.or_else(|| job.and_then(recorded_end)).or(freed)
+}
+
+/// The end an allocation's free for `reason` says its attempt came to: a failed start, a stop
+/// at the wall limit or for memory, a cancel or a lost host; `None` for an exit, which only the
+/// job's result tells apart (succeeded or failed).
+fn freed_end(reason: EndReason) -> Option<RunEnd> {
+    let (state, reason) = match reason {
+        EndReason::FailedPrepare | EndReason::StartTimeout | EndReason::Refused => {
+            (RunState::FailedToStart, None)
+        }
+        EndReason::WallLimit => (RunState::Failed, Some(RunReason::WallLimit)),
+        EndReason::Memory => (RunState::Failed, Some(RunReason::Memory)),
+        EndReason::Cancelled => (RunState::Cancelled, Some(RunReason::Cancelled)),
+        EndReason::HostAbsent => (RunState::Lost, None),
+        EndReason::Exited => return None,
+    };
+    Some(RunEnd { state, reason })
+}
+
+/// How `job`'s current attempt ended, as its record says: the entry its history closed for the
+/// attempt (an attempt a retry followed keeps its end there, not on the job), else the job's
+/// own end and its result's reason. `None` while the attempt has not ended (a job about to be
+/// ended lost or cancelled in the commit that frees its allocation).
+fn recorded_end(job: &JobRecord) -> Option<RunEnd> {
+    let number = job.attempt.number();
+    let closed = job.attempt.history().last();
+    if let Some(closed) = closed.filter(|attempt| attempt.number == number) {
+        let state = match closed.end.outcome {
+            AttemptOutcome::Succeeded => RunState::Succeeded,
+            AttemptOutcome::Failed => RunState::Failed,
+            AttemptOutcome::HostLost => RunState::Lost,
+            AttemptOutcome::StartFailed => RunState::FailedToStart,
+            AttemptOutcome::Cancelled => RunState::Cancelled,
+        };
+        let reason = closed.end.reason.map(run_reason);
+        return Some(RunEnd { state, reason });
+    }
+    let state = match job.state {
+        JobState::Succeeded => RunState::Succeeded,
+        JobState::Failed => RunState::Failed,
+        JobState::Cancelled => RunState::Cancelled,
+        JobState::Lost => RunState::Lost,
+        JobState::FailedToStart(_) => RunState::FailedToStart,
+        JobState::Queued | JobState::Placed | JobState::Starting | JobState::Running => {
+            return None;
+        }
+    };
+    let reason = job.result.as_ref().map(|result| run_reason(result.reason));
+    Some(RunEnd { state, reason })
+}
+
+/// The usage history's name of a result's reason.
+fn run_reason(reason: ResultReason) -> RunReason {
+    match reason {
+        ResultReason::Exit => RunReason::Exit,
+        ResultReason::WallLimit => RunReason::WallLimit,
+        ResultReason::Memory => RunReason::Memory,
+        ResultReason::Cancelled => RunReason::Cancelled,
+        ResultReason::InputFailed => RunReason::InputFailed,
+        ResultReason::HostMemory => RunReason::HostMemory,
+    }
+}
+
 /// `duration` in whole milliseconds, saturating.
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
@@ -369,6 +444,9 @@ fn retried_reason(end: &AttemptRecord) -> EndReason {
     }
 }
 
+#[cfg(test)]
+#[path = "job_alloc_end_tests.rs"]
+mod end_tests;
 #[cfg(test)]
 #[path = "job_alloc_tests.rs"]
 mod tests;
