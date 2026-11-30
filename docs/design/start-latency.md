@@ -874,7 +874,14 @@ The provider's share, 193 of the 307 ms the medians of the segments add to, is t
   segment of the p90 but the worker's.
   Asked in komira-ai/tierstore#662.
 - **The create's sidecar sync.** `begin` to `recorded` is 13 ms p50, 402 ms p90 and 9.3 s p99,
-  on the node's disk and off the worker (part 2). It is the create's p90.
+  on the node's disk and off the worker (part 2). It is the create's p90. The ledger syncs a start's
+  record four times (`crun/ledger.rs`); one sync for the records of the starts made at once would
+  keep what a restart reads, and is a change of its own.
+- **The dispatch poller's hold.** While the worker's queue is full, the poller holds the answer it
+  has and posts no poll until the worker takes an order (`dispatch/poller.rs`), so placements
+  meanwhile reach the host together in a later answer: the tail of placement to the reply's
+  arrival (p90 155 ms, p99 4.4 s above). This part shortens the time the queue stays full; a
+  poller that polls on while it holds messages would remove the hold.
 - **Checks of several finished jobs in one read.** At about 780 ms a read, one thread checks about
   1.3 jobs a second. This is inferred from the measured read, not measured. A host that finishes
   more holds their slots booked in their checks, as the worker held them before. One reading
