@@ -1396,5 +1396,7 @@ Each is decided here; the owner may overturn any.
   8 measures it short of what the uploads it is built for need, the next step is `splice(2)` between the two sockets,
   then host sockets (2.4, build item 12) for providers that offer one: the job then connects to the provider's socket,
   and the agent copies nothing. Neither changes a shipped field.
-- **Q3. Retrying a start that failed `input-unavailable`** on another host is the client's today (a start failure ends
-  the job). Whether the server should place it again belongs with `retries-and-runs.md`, not here.
+- **Q3. Retrying a start that failed `input-unavailable`** on another host is the client's (or its retry policy's) for a
+  host path that is not there. A start whose node-local provider did not mount a source within the agent's wait fails
+  `input-unavailable: provider-wait`, and the server places the job again on another host, at most three times, before
+  it ends (`js-lease-server` `job_held.rs`).

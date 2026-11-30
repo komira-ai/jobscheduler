@@ -114,6 +114,17 @@ fn refusal_codes_snapshot() {
     );
 }
 
+/// Asserts the exact text of the word a provider's wait puts after `input-unavailable` and the
+/// detail it makes: a server reads the word to send the job back to the queue, so a rename would
+/// end the jobs a deployed agent's provider kept waiting.
+#[test]
+fn provider_wait_snapshot() {
+    assert_eq!(
+        format!("{}: {}", refusal::INPUT_UNAVAILABLE, refusal::PROVIDER_WAIT),
+        "input-unavailable: provider-wait"
+    );
+}
+
 /// The constants the first column of a table in the `refusal` module's documentation names,
 /// in order: the rows that start `//! | [`.
 fn table_codes(source: &str) -> Vec<&str> {

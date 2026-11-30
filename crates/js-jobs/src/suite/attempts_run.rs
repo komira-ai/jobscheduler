@@ -272,7 +272,7 @@ pub fn a_resubmit_with_another_policy_conflicts<B: Backend>(backend: &B) {
 }
 
 /// A retry of a running whole-host job that was refused and requeued before (a failed prepare,
-/// a held and a capacity refusal) is one commit that answers, and stores, the job as queued
+/// a held, a capacity and an input refusal) is one commit that answers, and stores, the job as queued
 /// with no host and no placement or start time, no result, its failed prepares and refusals
 /// none, its host's bar of an hour kept (it outlasts the retry's own) and its other bars
 /// kept, its next placement not before the time given, its attempt
@@ -314,6 +314,11 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
     place(&rig);
     start(&rig);
     rig.jobs
+        .requeue_held(&id, refused_as(&rig, RequeuedFor::Input), &history)
+        .expect("an input refusal requeues");
+    place(&rig);
+    start(&rig);
+    rig.jobs
         .transition(&id, JobState::Starting, JobState::Running)
         .expect("starting to running");
     rig.tick();
@@ -325,9 +330,15 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
         (
             before.failed_prepares,
             before.held_refusals.clone(),
-            before.capacity_refusals.clone()
+            before.capacity_refusals.clone(),
+            before.input_refusals.clone()
         ),
-        (1, vec![host("host-a")], vec![host("host-a")]),
+        (
+            1,
+            vec![host("host-a")],
+            vec![host("host-a")],
+            vec![host("host-a")]
+        ),
         "{name}: the job holds no counts to reset"
     );
     let allocation = allocation_of(&rig, &id);
@@ -364,6 +375,7 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
         ]),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         attempt: first_ended(&before, now, end, true).waiting(not_before),
         queue: {
             let mut queue = before.queue.clone();

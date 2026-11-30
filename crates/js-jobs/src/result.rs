@@ -610,6 +610,7 @@ mod tests {
             prepare_bars: std::collections::BTreeMap::new(),
             held_refusals: Vec::new(),
             capacity_refusals: Vec::new(),
+            input_refusals: Vec::new(),
             queue: crate::QueueTrail::default(),
             carried: crate::codec::Carried::default(),
             start_failure_detail: None,

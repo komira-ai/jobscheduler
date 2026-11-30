@@ -84,8 +84,8 @@ What does not change:
 - Polling keeps working and still says the truth: a job that will be retried is live, and a job that has ended has its final state.
 - The wall limit, the start timeout and the pool's maximum queue wait bound each attempt, as they bound the one run today. The retention
   window counts from the job's final end.
-- The placement-time requeues stay as they are: a failed whole-host prepare, and a start refused `host-held`, `no-capacity` or
-  `bundle-pending`. None of them is an attempt (section 3.2).
+- The placement-time requeues stay as they are: a failed whole-host prepare, and a start refused `host-held`, `no-capacity`,
+  `bundle-pending` or `input-unavailable: provider-wait`. None of them is an attempt (section 3.2).
 - Silence never starts a retry. A host silent for less than the server's `silence_limit` ends nothing; one silent past it has its jobs
   ended lost with the cause `host-silent` (section 6.3 of the design), and that loss is never retried, whatever the job's policy: the
   attempt may still run on the host, and a retry would place it a second time.
@@ -105,8 +105,9 @@ What does not change:
 - **Requeues before a run.** `requeue_failed_prepare` (`crates/js-jobs/src/store.rs`) and `fail_prepare_with`
   (`crates/js-jobs/src/store/whole.rs`) handle a failed whole-host prepare, bounded by `max_replace` (3). `held_or_end`
   (`crates/js-lease-server/src/job_held.rs`) handles the refusals `host-held` (counted, at most 3), `no-capacity` (counted, at most the
-  pool's `capacity_requeues`) and `bundle-pending` (not counted; only the pool's `max_queue_wait` bounds it). Each bars the host in the
-  record's `prepare_bars`, which is the existing way to keep a job off one host.
+  pool's `capacity_requeues`), `bundle-pending` (not counted; only the pool's `max_queue_wait` bounds it) and
+  `input-unavailable: provider-wait` (counted, at most 3; the host barred for 300 s). Each bars the host in the record's
+  `prepare_bars`, which is the existing way to keep a job off one host.
 - **Counting.** `Job.attempts` counts placements and machines refused for the job (`crates/js-sched/src/queue_status.rs`), and a requeue
   is not one. `Job.events` keeps the newest 32 events.
 - **One allocation per job at a time**, keyed `alloc/<job id>`. Its history row (`usage/ended/...`, one `UsageRecord` per booking) is
@@ -200,9 +201,10 @@ An **attempt** is one placement of the job, from the placement until the outcome
 `retry_not_before_ms` is set. A job that ends while it waits (a cancel, or its queue wait running out) ends with no new attempt counted.
 Its `attempt_history` keeps the attempts that ran.
 
-The requeues before a run (a failed whole-host prepare, and a start refused `host-held`, `no-capacity` or `bundle-pending`) stay inside
-the attempt they happen in. They keep their own bounds, as today, and are not counted against `max_attempts`. Each attempt gets its
-own pre-run counters (`failed_prepares`, `held_refusals`, `capacity_refusals`). They are reset when the job is queued for its next
+The requeues before a run (a failed whole-host prepare, and a start refused `host-held`, `no-capacity`, `bundle-pending` or
+`input-unavailable: provider-wait`) stay inside the attempt they happen in. They keep their own bounds, as today, and are not counted
+against `max_attempts`. Each attempt gets its own pre-run counters (`failed_prepares`, `held_refusals`, `capacity_refusals`,
+`input_refusals`). They are reset when the job is queued for its next
 attempt, so attempt 2 gets its own `max_replace`.
 
 **Lifetime.** A job's life is at most `(max_attempts + m + 3) × (max_queue_wait + start_timeout + wall limit + 3600 s)`. The first
@@ -246,7 +248,9 @@ own memory limit, which the job service runs again outside the policy by a rule 
   state (a source it does not hold as prepared, as after its restart; one prepared with another ref; a tree it will not make here):
   `provider-failed`, a code of the host, retried on another host. Each code is followed by `: ` and the provider's reason
   (one line, host paths as `<path>`, at most 256 bytes), which the retry does not read. Every other answer, and none within the call's bound, is asked
-  again until the agent's `--mount-provider-wait` and then fails `input-unavailable`, also the host's. An agent from before
+  again until the agent's `--mount-provider-wait` and then fails `input-unavailable: provider-wait` and the provider's last reason,
+  also the host's: before any retry, the server sends the job back to the queue and keeps it off that host for 300 s, at most 3 times
+  (`job_held.rs`), and only the refusal after that ends the attempt, `input-unavailable` naming the hosts. An agent from before
   `provider-failed` sends `provider-refused` for both, which this server still ends as the job's.
 - **A stop the agent made.** A `killed` result whose detail is `silence-stop` or `host-stop` is the agent's own stop for its host's
   sake, not one the server asked for: the job ends `LOST` (its output is not kept) and retries. Any other `killed` result without

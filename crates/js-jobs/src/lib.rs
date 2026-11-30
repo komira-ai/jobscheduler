@@ -29,11 +29,13 @@
 //! A start that a **held host** refused (the agent's code `host-held`: the host is held for
 //! maintenance and made nothing) or that a host refused for **capacity** (the agent's code
 //! `no-capacity`: the job's booking did not fit what the host holds) or that a host refused
-//! while it **fetches the job's bundle** (the agent's code `bundle-pending`) sends its job back
-//! to the queue: [`JobStore::requeue_held`] frees the allocation, keeps the job off the host
-//! with a bar in [`JobRecord::prepare_bars`] and appends the host to
-//! [`JobRecord::held_refusals`] or [`JobRecord::capacity_refusals`] (as [`RequeuedFor`] says;
-//! a bundle-pending refusal to neither), in one transaction, counting no failure.
+//! while it **fetches the job's bundle** (the agent's code `bundle-pending`) or because its
+//! **input provider** did not mount a source of the job within the agent's wait (the agent's
+//! detail `input-unavailable: provider-wait`) sends its job back to the queue:
+//! [`JobStore::requeue_held`] frees the allocation, keeps the job off the host with a bar in
+//! [`JobRecord::prepare_bars`] and appends the host to [`JobRecord::held_refusals`],
+//! [`JobRecord::capacity_refusals`] or [`JobRecord::input_refusals`] (as [`RequeuedFor`] says;
+//! a bundle-pending refusal to none), in one transaction, counting no failure.
 //!
 //! A **taint** is the mark a host-isolation job's placement puts on its host ([`HostTaint`],
 //! reason [`HOST_JOB_TAINT`]): [`JobStore::place`] and [`JobStore::place_with`] write it in the

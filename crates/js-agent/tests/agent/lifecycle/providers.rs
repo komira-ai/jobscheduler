@@ -109,10 +109,11 @@ fn a_mount_answered_late_still_starts_the_job() {
 }
 
 /// Asserts that a provider that never gives the directory fails the start
-/// `input-unavailable` once `--mount-provider-wait` has passed since its admission, naming
-/// the provider, the source and the last reason, and not a moment before; and that its
-/// source is released. Catches a start held for ever by a provider that is down, and one
-/// failed early.
+/// `input-unavailable: provider-wait` once `--mount-provider-wait` has passed since its
+/// admission, with the last reason on the wire and the provider, the source and that reason
+/// in the finding, and not a moment before; and that its source is released. Catches a start
+/// held for ever by a provider that is down, one failed early, and a provider's wait sent as
+/// the bare code, which the server cannot tell from an input that is not there.
 #[test]
 fn a_provider_that_never_mounts_fails_the_start_input_unavailable() {
     let (mut h, providers) = rig("prov-never", |_| {});
@@ -127,7 +128,10 @@ fn a_provider_that_never_mounts_fails_the_start_input_unavailable() {
     h.life.step();
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("input-unavailable: provider-wait: not ready")
+    );
     assert_eq!(
         finding(&h, "j1", "start-failed"),
         "the provider tier did not mount source 0 within 30 s: not ready"
@@ -537,7 +541,13 @@ fn a_provider_whose_sweep_is_unanswered_holds_the_start_until_it_answers() {
     late.clock.advance(WAIT_MS);
     late.life.step();
     let result = listing(&late, "j2").result.expect("a result");
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some(
+            "input-unavailable: provider-wait: the provider tier has not answered its sweep \
+             since the agent started"
+        )
+    );
     assert_eq!(
         finding(&late, "j2", "start-failed"),
         "the provider tier did not mount source 0 within 30 s: the provider tier has not \
