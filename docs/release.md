@@ -840,6 +840,39 @@ runs no job and refuses the farm's job runtime flags, kept in
 The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
 build of that suite (`buck2 build`) runs no `blackbox_test`.
 
+## The install smoke
+
+`.github/workflows/install-smoke.yml` installs a published release from its release assets on a
+clean machine of each platform the release ships the agent for, every day, after every run of
+`release.yml` on main, and by hand (`workflow_dispatch`, with a tag or none for the latest). It
+holds nothing back: it measures the release after the fact, and its red is its own run's. Each
+platform is a job on a fresh hosted runner: Linux amd64 (`ubuntu-24.04`), Linux arm64
+(`ubuntu-24.04-arm`) and macOS on Apple silicon (`macos-15`). `gh release download` takes
+`SHA256SUMS` and the platform's files, and `cargo xtask channels install-smoke`
+(`crates/xtask/src/channels/smoke.rs`), as root, runs these steps; the first that fails ends the run:
+
+| Step | Passes when |
+|---|---|
+| `assets` | `SHA256SUMS` names one js-agent archive of the platform's target (the release's version), and each file the run installs is listed there with its bytes' digest |
+| `package` | (Linux) the `.deb`'s tmpfiles.d file (`/usr/lib/tmpfiles.d/js-agent-crun.conf`, read out of the package's own bytes) gives `/var/lib/js-agent`, the scratch mount point and the scratch root a mode others can search (`x`): a crun job's ids walk down them to their run directory |
+| `unpack` | the client's archive, the lease server's and (macOS) the agent's unpack |
+| `install` | (Linux) a 4 GiB XFS image is mounted with project quota on `/var/lib/js-agent/scratch`, `dpkg --install` installs the `.deb`, `systemd-tmpfiles --create` applies its tmpfiles.d file as boot does, and every directory from `/var` down to the scratch root then lets others search it |
+| `server` | the throwaway lease server starts on the loopback (`127.0.0.1:7300`, the job service on `127.0.0.1:7301`) with a pool of one host the agent joins by a join token |
+| `agent` | (Linux) the join token and the flags file (`--server`, `--pool`, `--host-id`) are written to `/etc/js-agent` and `js-agent-crun.service`, the unit hostkeeper runs, is started; (macOS) the archive's `js-agent --no-jobs` is started |
+| `live` | within 180 s the release's client (`js --json host list`) lists the host live at the release's version and the agent's health route (`127.0.0.1:7311/healthz`) answers 200 |
+
+The lease server is the release's archive on Linux. The release ships none for macOS, so there the
+workflow builds `js-lease-server` from its own commit; that and xtask are all it builds. Each job
+uploads the artifact `install-smoke-<platform>`: the status file `<platform>.json`, one JSON object
+(`platform`, `version`, `passed`, `exit`, `step`, `detail`) written whatever the outcome, and the
+server's and the agent's logs. On Linux a host that is never live adds the unit's last journal lines
+to the detail.
+
+What it does not run: a job. The install page's "Submit a job" example needs an image the agent may
+pull, and the agent refuses Docker Hub (its token realm is another host) while the release publishes
+no Linux image of its own. On macOS the agent runs no job either (`--no-jobs`: a native job needs
+the package's update hook to set the host up).
+
 ## The smoke bundle
 
 A darwin bundle of one program that prints the host name, the user and uid it runs as, the macOS

@@ -19,6 +19,9 @@
 //!   hostkeeper's coordinator reads to find the package; nothing else in it is changed.
 //! - `channels check-apt --arch <arch> --version <X.Y.Z> ...` ([`check`]): the release installed
 //!   from the `testing` suite in a clean Ubuntu system, as a host does.
+//! - `channels install-smoke --platform <p> --assets <dir> --work <dir> --status <file> ...`
+//!   ([`smoke`]): a published release installed from its release assets on a clean machine and
+//!   its agent heard by a throwaway server; `.github/workflows/install-smoke.yml` runs it daily.
 //!
 //! The programs that talk to the outside (`aws`, `gpg`, `apt-get`, `dpkg`, `curl`) are flags, so a
 //! test hands a stand-in ([`aws::Aws`], [`apt::sign::Gpg`], [`check::Host`]).
@@ -33,6 +36,7 @@ pub mod check;
 pub mod descriptor;
 pub mod gate;
 pub mod pkg;
+pub mod smoke;
 pub mod sums;
 
 use std::io::Write;
@@ -194,6 +198,28 @@ pub enum Verb {
         #[arg(long, default_value = "curl")]
         curl: PathBuf,
     },
+    /// A published release installed from its release assets on this clean machine, as root,
+    /// and its agent heard by a throwaway server.
+    InstallSmoke {
+        /// The platform of this machine.
+        #[arg(long, value_enum)]
+        platform: smoke::Platform,
+        /// The release's assets, `SHA256SUMS` among them.
+        #[arg(long)]
+        assets: PathBuf,
+        /// A directory of the run's own: the unpacked archives, the server's files, the logs.
+        #[arg(long)]
+        work: PathBuf,
+        /// The installed system; `/` on the runner.
+        #[arg(long, default_value = "/")]
+        root: PathBuf,
+        /// The lease server to run, in place of the release's archive.
+        #[arg(long)]
+        server_bin: Option<PathBuf>,
+        /// Where the status file is written, whatever the outcome.
+        #[arg(long)]
+        status: PathBuf,
+    },
     /// The apt repository: read the index, merge the packages, sign it, write it.
     Apt {
         /// Which step.
@@ -265,6 +291,24 @@ pub fn run(verb: Verb) -> Result<Vec<String>, Error> {
                 dpkg_query: &dpkg_query,
                 dpkg: &dpkg,
                 curl: &curl,
+            },
+        ),
+        Verb::InstallSmoke {
+            platform,
+            assets,
+            work,
+            root,
+            server_bin,
+            status,
+        } => smoke::install_smoke(
+            &smoke::RealMachine::new(),
+            &smoke::Smoke {
+                platform,
+                assets: &assets,
+                work: &work,
+                root: &root,
+                server_bin: server_bin.as_deref(),
+                status: &status,
             },
         ),
         Verb::Apt { verb } => apt::run(verb),

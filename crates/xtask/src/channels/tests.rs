@@ -172,6 +172,29 @@ fn the_verbs_are_dispatched_with_their_flags() {
     }));
     assert!(what.ends_with("no-dpkg"), "{what}");
 
+    let status = dir.join("smoke-status.json");
+    let smoke = run(Verb::InstallSmoke {
+        platform: smoke::Platform::LinuxArm64,
+        assets: absent(&dir, "no-assets"),
+        work: dir.join("smoke-work"),
+        root: dir.to_path_buf(),
+        server_bin: None,
+        status: status.clone(),
+    });
+    let Err(Error::Failed(why)) = smoke else {
+        panic!("an install smoke without assets fails");
+    };
+    assert!(
+        why.starts_with("install-smoke assets: read ") && why.contains("no-assets/SHA256SUMS"),
+        "{why}"
+    );
+    assert!(
+        std::fs::read_to_string(&status)
+            .expect("the status file")
+            .contains("\"platform\":\"linux-arm64\""),
+        "the status names the platform the flag gave"
+    );
+
     let what = missing(run(Verb::Apt {
         verb: apt::Verb::Read {
             suite: apt::Suite::Testing,

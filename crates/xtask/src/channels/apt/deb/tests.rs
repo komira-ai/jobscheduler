@@ -72,3 +72,43 @@ fn a_control_tar_without_control_or_with_a_binary_control_is_refused() {
         "Package: x\n"
     );
 }
+
+#[test]
+fn a_file_the_package_installs_is_read_back_out_of_its_data_tar() {
+    // Catches: a check of the installed files that reads the repository's copy, not the package's
+    // own bytes, or that takes a package without the file or a broken data archive.
+    let bytes = package("1.2.3");
+    assert_eq!(
+        data_file_of(&bytes, "/usr/share/doc/js-agent/copyright").expect("copyright"),
+        "notice"
+    );
+    let why = |bytes: &[u8], path: &str| data_file_of(bytes, path).unwrap_err().to_string();
+    assert_eq!(
+        why(&bytes, "/usr/lib/none.conf"),
+        "not a Debian package: no /usr/lib/none.conf in data.tar.gz"
+    );
+    assert_eq!(
+        why(&ar(&[("debian-binary", b"2.0\n")]), "/x"),
+        "not a Debian package: no data.tar.gz"
+    );
+    assert_eq!(
+        why(&ar(&[("data.tar.gz", b"")]), "/x"),
+        "not a Debian package: data.tar.gz is not a tar, or is cut short"
+    );
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(2);
+    header.set_mode(0o644);
+    header.set_cksum();
+    builder
+        .append_data(&mut header, "./x", &[0xff_u8, 0xfe][..])
+        .expect("append");
+    let tar = builder.into_inner().expect("tar");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, &tar).expect("gz");
+    let binary = gz.finish().expect("finish");
+    assert_eq!(
+        why(&ar(&[("data.tar.gz", &binary)]), "/x"),
+        "not a Debian package: /x is not UTF-8"
+    );
+}
