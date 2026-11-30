@@ -1,6 +1,6 @@
 //! What placement predicted for one attempt of a job when it placed it ([`Prediction`]): the
 //! job's own CPU and memory, by its class's curve (or its kind's) or as one flat number and why,
-//! its kind's curve when its class has none that passes, and the host's
+//! its kind's curve when its class has none, and the host's
 //! CPU and memory as the placer projected them over the next 128 s, beside which a report lays
 //! what the job and its host then used.
 //!
@@ -68,7 +68,7 @@ impl Slots {
 pub enum CurveMode {
     /// `shadow`: every job is booked flat; the curves are only judged by.
     Shadow,
-    /// `on`: a job whose class passes its checks is booked by its curve on a curve host.
+    /// `on`: a job whose class has a curve is booked by it on a curve host.
     On,
 }
 
@@ -83,8 +83,10 @@ impl CurveMode {
     }
 }
 
-/// The four checks a class passes to book its CPU curve, each `true` when it held
-/// (`docs/design/placement-profiles-live.md`, section 4).
+/// The four checks of a class's CPU curve, each `true` when it held
+/// (`docs/design/placement-profiles-live.md`, section 4). A record of a release before they
+/// became measurements was made while they gated the curve: a class booked its curve only
+/// while all four held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CurveChecks {
     /// Check 1: the profile scored 16 runs.
@@ -136,15 +138,18 @@ impl CurveChecks {
 /// What a job's CPU was predicted from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuBasis {
-    /// Its class passes its four checks, or its class has no passing curve and its kind's curve
-    /// books it ([`CpuPrediction::kind_curve`]): that curve, in millicores per slot of its age.
+    /// Its class has a curve (it has kept a CPU run; in a record of a release before, it passed
+    /// its four checks), or its class has none and its kind's curve books it
+    /// ([`CpuPrediction::kind_curve`]): that curve, in millicores per slot of its age.
     Curve(Slots),
     /// The job named its CPU: it is predicted to use what it named.
     Named,
     /// Its class keeps no profile (no run learned yet, evicted, or no host known): its flat
     /// number.
     NoProfile,
-    /// Its class's profile fails at least one of the four checks: its flat number.
+    /// Its class's profile has no curve, so it fails at least one of the four checks, which are
+    /// given: its flat number. From the release that books a curve from a class's first CPU run,
+    /// that is a profile that has kept no CPU run.
     Gated(CurveChecks),
 }
 
@@ -159,11 +164,13 @@ pub struct CpuPrediction {
     /// for a class that books its curve. Otherwise the host judged its flat number.
     pub booked_by_curve: bool,
     /// The curve of its kind (the class its `size-fallback` label names), in millicores per
-    /// slot of its age, when its own class has no curve that passes its four checks and its
-    /// kind's passes them: the curve its kind would book it by. With a [`CpuBasis::Curve`] basis
-    /// that curve is this one, and booked it (`--placement-kind-curves on`); with any other
-    /// basis it booked nothing (`shadow`). `None` for a job whose class passes, that names no
-    /// kind or whose kind does not pass, and in a prediction of a release before the field.
+    /// slot of its age, when its own class has no curve and its kind has one (in a record of a
+    /// release before curves were booked from a class's first run: no curve that passed its four
+    /// checks, and a kind's that did): the curve its kind would book it by. With a
+    /// [`CpuBasis::Curve`] basis that curve is this one, and booked it
+    /// (`--placement-kind-curves on`); with any other basis it booked nothing (`shadow`). `None`
+    /// for a job whose class has a curve, that names no kind or whose kind has none, and in a
+    /// prediction of a release before the field.
     pub kind_curve: Option<Slots>,
 }
 

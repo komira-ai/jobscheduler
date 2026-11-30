@@ -19,9 +19,12 @@ pub const START_SLOTS: usize = 64;
 pub const MAX_RUNS: usize = 64;
 /// A run's weight halves every 6 h of age, by its end.
 pub const HALF_LIFE_MS: u64 = 21_600_000;
-/// With fewer kept runs the class is flat and no run is scored.
+/// With fewer kept runs no run is scored: the checks have nothing to measure yet. The class
+/// books its curve from its first kept run all the same.
 pub const MIN_RUNS: usize = 8;
-/// A slot that fewer runs reached predicts the level.
+/// In a run's score a slot that fewer runs reached predicts the level, and in a
+/// [`crate::MemoryCurve`] it books the flat memory booking. The CPU curve does not read it: a
+/// slot any run reached is booked from the runs that reached it ([`crate::Curve::of`]).
 pub const MIN_SLOT_RUNS: usize = 4;
 /// The self-check's window of scored runs.
 pub const CHECK_RUNS: usize = 16;
@@ -373,6 +376,14 @@ impl Profile {
         let weights = self.weights(at_ms);
         (0..START_SLOTS)
             .map(|slot| self.p90_with(&weights, slot))
+            .collect()
+    }
+
+    /// [`Profile::slot_mean`] of every start slot at `at_ms`, the runs weighed once.
+    pub(crate) fn slot_means(&self, at_ms: u64) -> Vec<Option<u32>> {
+        let weights = self.weights(at_ms);
+        (0..START_SLOTS)
+            .map(|slot| self.mean_with(&weights, slot))
             .collect()
     }
 
