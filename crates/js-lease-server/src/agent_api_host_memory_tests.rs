@@ -17,9 +17,9 @@ use crate::job_api::read::view;
 use crate::job_expiry::JobLimits;
 
 /// How many attempts of the job the kernel ends for their host's memory in
-/// [`a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_succeeds`]: more than
-/// a few, so a bound on them shows.
-const HOST_MEMORY_ENDS: u32 = 5;
+/// [`a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_succeeds`]: one on each
+/// host of the rig's pool (it admits 4), more than the 3 an earlier release ran again.
+const HOST_MEMORY_ENDS: u32 = 4;
 
 /// How long a round of beats steps the clock: below the registry's grace, so a host that beats
 /// each round is never silent.
@@ -77,16 +77,17 @@ async fn run_on(rig: &Rig, agent: &mut FakeAgent, id: &JobId) {
 /// host's memory is queued again at once, its attempt shown failed with the host-memory reason
 /// and exit status 137 and marked retried, and, once the host lists it no more, placed again
 /// in that same beat under a new allocation on another host, with no wait; that this repeats
-/// [`HOST_MEMORY_ENDS`] times, each attempt on a host none of the earlier ones held, the job
-/// never shown failed; and that the attempt after them runs and succeeds, so the job, as a client
+/// [`HOST_MEMORY_ENDS`] times, each attempt on a host none of the earlier ones held; that once
+/// every host is barred the job waits queued, never failed, until the first host's bar lapses
+/// and it is placed there; and that this attempt runs and succeeds, so the job, as a client
 /// reads it, ends succeeded with that attempt's result, every kill in its history, and its
 /// allocation freed for an exit. Catches a host-memory kill that fails a job with no policy, one
-/// that fails it after a count of such kills, one run again on the host that ran short, one held
-/// back by a backoff, one shown as the job's own memory stop or a plain exit, and a final read
-/// that is not the last attempt's.
+/// that fails it after a count of such kills, one run again on the host that ran short while it
+/// is barred, one held back by a backoff, one shown as the job's own memory stop or a plain
+/// exit, and a final read that is not the last attempt's.
 #[tokio::test]
 async fn a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_succeeds() {
-    let hosts = usize::try_from(HOST_MEMORY_ENDS).unwrap() + 1;
+    let hosts = usize::try_from(HOST_MEMORY_ENDS).unwrap();
     let (rig, mut agents) = farm("unbounded", hosts);
     let id = placed(&rig.jobs, "job-hm", "host-0", once(), BOOKED).0.id;
     let mut used = Vec::new();
@@ -129,9 +130,13 @@ async fn a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_
         );
 
         // The host lists the job no more: its allocation is freed, and the job, which waits
-        // for nothing, is placed again in the same beat, under an allocation of its own.
+        // for nothing, is placed again in the same beat, under an allocation of its own, while a
+        // host is left that it has not been ended on.
         let before = rig.allocation(&id).allocation_id;
         beat(&rig, &mut agents[at]).await;
+        if attempt == HOST_MEMORY_ENDS {
+            break;
+        }
         let next = rig.allocation(&id);
         assert_ne!(next.allocation_id, before, "attempt {attempt}");
         assert_eq!(next.step, AllocationStep::Booked, "attempt {attempt}");
@@ -144,11 +149,26 @@ async fn a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_
         );
         assert_eq!(again.attempt.number(), attempt + 1);
     }
-    let at = holder(&rig, &agents, &id);
+    // Every host is barred: the job waits queued, never failed, until the bar of the host it was
+    // first ended on lapses, and is placed there.
+    let mut rounds = 0;
+    while rig.job(&id).state == JobState::Queued {
+        rounds += 1;
+        assert!(rounds <= 200, "the job was never placed again");
+        round(&rig, &mut agents).await;
+    }
+    let placed_again = rig.job(&id);
     assert!(
-        !used.contains(&at),
-        "the last attempt is on a host used before"
+        matches!(placed_again.state, JobState::Placed | JobState::Starting),
+        "{:?}",
+        placed_again.state
     );
+    assert!(
+        STEP * rounds >= js_jobs::RETRY_HOST_BAR / 2,
+        "placed after {rounds} rounds, before the bars lapsed"
+    );
+    let at = holder(&rig, &agents, &id);
+    assert_eq!(at, used[0], "the first host's bar lapses first");
     run_on(&rig, &mut agents[at], &id).await;
     agents[at].end(id.as_str(), Outcome::Succeeded, Some(0));
     beat(&rig, &mut agents[at]).await;
