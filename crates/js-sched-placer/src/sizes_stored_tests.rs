@@ -12,16 +12,16 @@ use js_jobs::interfere::Interfere;
 use js_jobs::{JobRecord, SizesHead, SizesWrite};
 use js_sizing::{
     Basis, CPU_UNIT, Day, HeldOut, Instance, Key, MEMORY_UNIT, PlatformClass, Profile,
-    SeriesWindow, StoredClass, Summaries, Summary,
+    SeriesWindow, StoredClass, StoredMemoryChecks, Summaries, Summary,
 };
 use js_state::fake::Fake;
 use js_state::{Cond, Store as _, StoreTime, Txn};
 use js_types::{ManualClock, Resources, Shape, Timestamp};
 
-use super::super::curve_rig::{burst_at, failed, queued_of, teach};
+use super::super::curve_rig::{burst_at, failed, queued_of, teach, teach_memory};
 use super::super::tests::{GIB, Quiet, booked, exited, finish_at, pass, runs, submit};
 use super::super::{BRIDGE_PAGES, Curves, JobSizes, Teaching, day_of};
-use super::{CLASS, LoadedSizes, SUMMARY, row_name};
+use super::{CLASS, LoadedSizes, MEMORY_CHECKS, SUMMARY, row_name};
 use crate::engine::Settings;
 use crate::engine::rig::{Tables, at, host};
 use crate::place::SchedPlacer;
@@ -368,6 +368,146 @@ fn class_row() -> Vec<u8> {
     .encode()
 }
 
+/// What a class's memory checks row holds: two runs of its whole-series window and two of its
+/// held-out window, one of each a miss.
+fn memory_checks() -> StoredMemoryChecks {
+    let mut checks = StoredMemoryChecks::default();
+    checks.series.push(true);
+    checks.series.push(false);
+    checks.scored.push(false, true);
+    checks.scored.push(true, false);
+    checks
+}
+
+/// The key of the class `class`, as a job of it is keyed.
+fn key_of_class(class: &str) -> Key {
+    let tables = Tables::new();
+    JobSizes::key_of(&queued_of(&tables, "probe", class))
+}
+
+/// What `placer` holds of the memory checks of the class `key`.
+fn memory_of(placer: &SchedPlacer, key: &Key) -> StoredMemoryChecks {
+    let mut engine = placer.engine();
+    let sizes = engine.sizes();
+    let class = sizes.profiles.as_ref().unwrap().get(key);
+    class.expect("the class is held").stored_memory()
+}
+
+/// Asserts that a class's memory checks are written in a row of their own beside its class row,
+/// and that a restarted server loads them as the last server held them: a class taught 24 runs
+/// with a whole memory series (16 runs in each window) has one row of each kind, and the next
+/// start loads the class with the same windows and no row unread. Catches a row that is not written, a load that gives the class empty windows, and a
+/// window that is not kept as it was.
+#[test]
+fn a_classs_memory_checks_are_written_beside_its_class_row_and_loaded_with_it() {
+    let tables = Tables::new();
+    let first = placer_in(Curves::On);
+    let teaching = start(&first, &tables).unwrap();
+    first.teach(teaching);
+    pass(&first, &tables);
+    teach_memory(
+        first.engine().sizes(),
+        &tables,
+        ("link", 24),
+        &[512, 1024, 2048],
+    );
+    pass(&first, &tables);
+    let key = key_of_class("link");
+    let names = row_names(&tables);
+    let of_kind = |kind: char| names.iter().filter(|name| name.starts_with(kind)).count();
+    assert_eq!(
+        (of_kind(CLASS), of_kind(MEMORY_CHECKS)),
+        (1, 1),
+        "{names:?}"
+    );
+    assert!(names.contains(&row_name(MEMORY_CHECKS, &key)), "{names:?}");
+    let held = memory_of(&first, &key);
+    assert_eq!((held.series.runs(), held.scored.runs()), (16, 16));
+    assert!(held.series.usable() >= 12, "{held:?}");
+    tables.set_ms(600_000);
+    let second = placer_in(Curves::On);
+    let loaded = second.load_sizes(&tables.jobs).unwrap().unwrap();
+    assert_eq!((loaded.classes, loaded.unread), (1, 0));
+    assert_eq!(memory_of(&second, &key), held);
+}
+
+/// Asserts that a memory checks row of a class with no class row is unread: a load counts it
+/// with the rows it cannot read, gives no class its windows, and the first write deletes it while
+/// the rows of the class that has both stay, and that a row that does not decode is unread the
+/// same. Catches a load that keeps a row of a class it does not hold, one that fails on a damaged
+/// row, and a class given the windows of another's row.
+#[test]
+fn a_memory_checks_row_of_a_class_with_no_class_row_is_unread_and_deleted() {
+    let tables = Tables::new();
+    put(
+        &tables,
+        HEAD,
+        SizesHead {
+            writer: secs(1),
+            live: BTreeMap::new(),
+        }
+        .encode(),
+    );
+    let (good, bytes) = summary_row("good");
+    let (orphan, _) = summary_row("orphan");
+    let (damaged, _) = summary_row("damaged");
+    put(&tables, &row_key(&row_name(SUMMARY, &good)), bytes);
+    put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
+    let checks = memory_checks();
+    let row = |key: &Key| row_key(&row_name(MEMORY_CHECKS, key));
+    put(&tables, &row(&good), checks.encode());
+    put(&tables, &row(&orphan), checks.encode());
+    put(&tables, &row(&damaged), vec![1, 2]);
+    tables.set_ms(10_000);
+    let placer = placer_in(Curves::On);
+    let loaded = placer.load_sizes(&tables.jobs).unwrap();
+    let expected = LoadedSizes {
+        summaries: 1,
+        classes: 1,
+        unread: 2,
+        live: 0,
+        writes: true,
+    };
+    assert_eq!(loaded, Some(expected));
+    assert_eq!(memory_of(&placer, &good), checks);
+    pass(&placer, &tables);
+    let kept = [
+        row_name(CLASS, &good),
+        row_name(MEMORY_CHECKS, &good),
+        row_name(SUMMARY, &good),
+    ];
+    assert_eq!(row_names(&tables), kept);
+}
+
+/// Asserts that a class row with no memory checks row (a server of a build before the row kept
+/// none) loads with its two windows empty, with nothing unread, and the first write writes no
+/// memory checks row for it. Catches a load that fails on a class with no such row, and windows
+/// given a class from nowhere.
+#[test]
+fn a_class_row_with_no_memory_checks_row_loads_with_empty_windows() {
+    let tables = Tables::new();
+    put(
+        &tables,
+        HEAD,
+        SizesHead {
+            writer: secs(1),
+            live: BTreeMap::new(),
+        }
+        .encode(),
+    );
+    let (good, bytes) = summary_row("good");
+    put(&tables, &row_key(&row_name(SUMMARY, &good)), bytes);
+    put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
+    tables.set_ms(10_000);
+    let placer = placer_in(Curves::On);
+    let loaded = placer.load_sizes(&tables.jobs).unwrap().unwrap();
+    assert_eq!((loaded.classes, loaded.unread), (1, 0));
+    assert_eq!(memory_of(&placer, &good), StoredMemoryChecks::default());
+    pass(&placer, &tables);
+    let kept = [row_name(CLASS, &good), row_name(SUMMARY, &good)];
+    assert_eq!(row_names(&tables), kept);
+}
+
 /// Asserts that a load reads every row, a page at a time, takes the summaries and classes that
 /// decode, leaves out every other row (a summary or a class whose bytes do not decode, a name of
 /// no kind this build writes, one that is not hex, and 1001 more that fill a second page) and
@@ -414,9 +554,10 @@ fn rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write() {
 
 /// Asserts that a head this build cannot read (a later build's) loads nothing, so the start
 /// teaches the sizes from the ended jobs, but is taken over, and that the first write deletes
-/// the rows that were written beside it but for the row of a key its teaching taught, which it
-/// writes again and keeps. Catches a start that fails on a later build's head, one that loads
-/// rows of a head it cannot read, and a write that deletes after it puts the same row.
+/// the rows that were written beside it (a class's memory checks row among them) but for the row
+/// of a key its teaching taught, which it writes again and keeps. Catches a start that fails on a
+/// later build's head, one that loads rows of a head it cannot read (a memory checks row
+/// included), and a write that deletes after it puts the same row.
 #[test]
 fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     let tables = Tables::new();
@@ -426,6 +567,8 @@ fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     let (good, bytes) = summary_row("good");
     put(&tables, &row_key(&row_name(SUMMARY, &good)), bytes.clone());
     put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
+    let checks = memory_checks().encode();
+    put(&tables, &row_key(&row_name(MEMORY_CHECKS, &good)), checks);
     put(&tables, &row_key("x"), vec![]);
     // A row of a key the start's teaching also teaches: rewritten, not deleted.
     let build = row_name(SUMMARY, &JobSizes::key_of(&built));
@@ -451,8 +594,8 @@ fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
 }
 
 /// Asserts that a server with curves off, which keeps no profiles, loads the summaries and none of
-/// the classes, and its first write deletes the classes' rows. Catches rows of profiles kept that
-/// no server holds.
+/// the classes, and its first write deletes the classes' rows and their memory checks rows.
+/// Catches rows of profiles kept that no server holds.
 #[test]
 fn a_server_that_keeps_no_profiles_deletes_their_rows() {
     let tables = Tables::new();
@@ -470,6 +613,10 @@ fn a_server_that_keeps_no_profiles_deletes_their_rows() {
     let names = row_names(&tables);
     assert!(
         names.iter().any(|name| name.starts_with(CLASS)),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.starts_with(MEMORY_CHECKS)),
         "{names:?}"
     );
     tables.set_ms(600_000);

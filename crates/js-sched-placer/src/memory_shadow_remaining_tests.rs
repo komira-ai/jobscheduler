@@ -2,9 +2,9 @@
 //! section 2) beside the per-slot curve's counts: placements the remaining maximum would have made
 //! at the same walk, sooner, or not at all, and each host's charge `H` compared with its readings.
 //! Walked at farm times the tests set over a host whose room holds it to 20 GiB of memory. A class
-//! `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is taught 24 runs, which
-//! passes all six memory checks; a class `short` holds 2 GiB throughout, so it is not shaped and
-//! books flat. A queued job here names its memory (10 GiB), so its flat booking and its age-0
+//! `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is taught 24 runs; a class
+//! `short` holds 2 GiB throughout its 20 s, so its curve is flat. Both are charged their remaining
+//! maximum from their first kept run. A queued job here names its memory (10 GiB), so its flat booking and its age-0
 //! charge are the same figure.
 
 use std::collections::BTreeMap;
@@ -55,7 +55,7 @@ fn engine_in(curves: Curves) -> Engine {
     engine
 }
 
-/// Teaches the classes `rise` (passes its six memory checks) and `short` (flat) 24 runs each.
+/// Teaches the classes `rise` (shaped) and `short` (flat) 24 runs each.
 fn taught(engine: &mut Engine, tables: &Tables) {
     let mut rise = vec![512; 60];
     rise[40..].fill(2048);
@@ -163,13 +163,14 @@ fn verdicts(engine: &Engine) -> ((u64, u64, u64), u64) {
 }
 
 /// Asserts the sooner placement: a running job of `rise`, 50 s old, books 12 GiB flat on a host of
-/// 20 GiB, so a queued job naming 10 GiB waits by the flat booking; the class passes its six
-/// checks, so the job is charged its remaining maximum (about 2.5 GiB), the host's charge `H` is
+/// 20 GiB, so a queued job naming 10 GiB waits by the flat booking; the class has kept runs, so
+/// the job is charged its remaining maximum (about 2.5 GiB), the host's charge `H` is
 /// the 3 GiB its fresh reading shows, and 3 + 10 GiB fits: the first walk places nothing and
 /// counts nothing, but starts the job's time. Ten seconds on, the running job has ended and the
 /// placement is counted sooner by 10 000 ms and logged with the job, its class and its host, and
-/// the host's charge then includes the new job's age-0 charge (its 10 GiB). `short`, which is not
-/// shaped, is charged flat. Catches a running job charged at its flat booking to its end, a
+/// the host's charge then includes the new job's age-0 charge (its 10 GiB). `short`, whose curve is
+/// flat, is charged 2 GiB with the margin at age 0 and its flat booking once a job has outlived
+/// its runs. Catches a running job charged at its flat booking to its end, a
 /// placement that is not counted, and a time that is not kept from the first walk.
 #[test]
 fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_sooner() {
@@ -185,7 +186,10 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
             .memory_charge_of(&key, RUNNING_FLAT, at(NOW_MS))
     };
     assert!(charged(&mut engine, &rise).is_some());
-    assert!(charged(&mut engine, &short).is_none());
+    let short_curve = charged(&mut engine, &short).unwrap();
+    let margined = 2 * GIB + (2 * GIB).div_ceil(5) + 128 * (1 << 20);
+    assert_eq!(short_curve.age0(), margined);
+    assert_eq!(short_curve.remaining_max(50_000), RUNNING_FLAT);
     let waiting = named(&tables, "named-job");
     let (lines, _guard) = capture_targets();
     let booked = running(&mut engine, "rise-running", &rise, 50_000);

@@ -1,10 +1,11 @@
 //! The memory curve of a class: what a job of the class would hold at each 2 s slot of its age,
 //! with the usual memory margin, and what a running job of the class is still projected to hold
 //! at each slot ahead of it. The job service books the remaining maximum
-//! ([`MemoryCurve::remaining_max`]) of a class that passes the six memory checks on the hosts
-//! `--memory-curve-hosts` names, and reads the same figures in shadow elsewhere
-//! (`docs/design/memory-over-time.md`). Where one to three kept runs reached a slot, the figure
-//! is their own largest value with the margin rather than the flat booking, and never above it.
+//! ([`MemoryCurve::remaining_max`]) of a class from its first kept run
+//! ([`MemoryCurve::from_first_run`]) on its curve hosts, and reads the same figures in shadow
+//! elsewhere (`docs/design/memory-over-time.md`). Where one to three kept runs reached a slot, the
+//! figure is their own largest value with the margin rather than the flat booking, and never above
+//! it.
 //!
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and is in
 //! bytes. All arithmetic is integer, so every architecture agrees.
@@ -28,8 +29,8 @@ pub struct MemoryCurve {
 
 impl MemoryCurve {
     /// The memory curve of `profile` at `at_ms` for a class whose flat memory booking is
-    /// `flat_bytes`; `None` while the profile has scored fewer than [`CHECK_RUNS`] runs (a class
-    /// with too little history books flat). A start slot holds the load-weighted 90th percentile
+    /// `flat_bytes`, as the per-slot memory shadow reads it; `None` while the profile has scored
+    /// fewer than [`CHECK_RUNS`] runs (the booking waits for none: [`MemoryCurve::from_first_run`]). A start slot holds the load-weighted 90th percentile
     /// of its runs' largest second ([`Profile::slot_p90`]) and [`TAIL_SLOT`] that of their peaks
     /// after 128 s ([`Profile::tail_p90`]), each with the margin of the flat memory booking
     /// (`1.2 x p90 + 128 MiB`), while at least [`MIN_SLOT_RUNS`] kept runs reached it; else, and
@@ -38,9 +39,24 @@ impl MemoryCurve {
     /// `flat_bytes`, and `flat_bytes` where none did.
     #[must_use]
     pub fn of(profile: &Profile, flat_bytes: u64, at_ms: u64) -> Option<Self> {
-        if profile.window().runs < CHECK_RUNS {
-            return None;
-        }
+        let scored = profile.window().runs >= CHECK_RUNS;
+        scored.then(|| Self::read(profile, flat_bytes, at_ms))
+    }
+
+    /// The memory curve of `profile` at `at_ms` for a class whose flat memory booking is
+    /// `flat_bytes`, from its first kept run, as the job service books it: read as
+    /// [`MemoryCurve::of`] reads it, with no count of scored runs to wait for; `None` only for a
+    /// profile that has kept no run. A slot one to three kept runs reached is charged their own
+    /// largest value with the margin ([`MemoryCurve::remaining_max`]), so one run is enough to
+    /// charge a job.
+    #[must_use]
+    pub fn from_first_run(profile: &Profile, flat_bytes: u64, at_ms: u64) -> Option<Self> {
+        let kept = profile.runs() > 0;
+        kept.then(|| Self::read(profile, flat_bytes, at_ms))
+    }
+
+    /// The curve of `profile` at `at_ms` for a flat booking of `flat_bytes`, whatever its runs.
+    fn read(profile: &Profile, flat_bytes: u64, at_ms: u64) -> Self {
         let held = |own: Option<u32>, runs: usize| {
             let own = own.filter(|_| runs >= MIN_SLOT_RUNS);
             own.map_or(flat_bytes, |mib| {
@@ -65,12 +81,12 @@ impl MemoryCurve {
         booking.push(held(profile.tail_p90(at_ms), runs));
         reach.push(runs);
         top.push(top_of(profile.tail_max()));
-        Some(Self {
+        Self {
             booking,
             reach,
             top,
             flat_bytes,
-        })
+        }
     }
 
     /// What a job of the class would hold at `slot` of its age; a slot past [`TAIL_SLOT`] reads
@@ -194,7 +210,8 @@ impl MemoryCurve {
 
 /// Check 3's window of a class's memory (`docs/design/memory-over-time.md`, section 4): whether
 /// each of its last [`CHECK_RUNS`] scored runs held more memory than its class charged it before
-/// it. A class whose window holds a miss books its memory flat. The caller judges each run: one
+/// it. While its window holds a miss the per-slot memory shadow reads no curve for the class (the
+/// booking by remaining maximum reads it for no gate). The caller judges each run: one
 /// its class booked flat that ran to its end passes, and one its host's memory ended misses when
 /// it held more than its charge up to the end.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

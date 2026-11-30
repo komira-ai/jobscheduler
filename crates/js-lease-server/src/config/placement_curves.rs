@@ -58,7 +58,8 @@ pub struct CurveFlags {
     pub curve_max_wait_seconds: Option<String>,
     /// The hosts, among those `--curve-hosts` names (any, without it), that book memory by each
     /// job's remaining maximum under `--placement-curves on` (`docs/design/memory-over-time.md`),
-    /// as host ids separated by commas (or the flag given again). Without the flag no host does.
+    /// as host ids separated by commas (or the flag given again). Without the flag every host that
+    /// books by curve does; a list narrows it.
     /// Refused at start are the names `--curve-hosts` refuses, and a host that a given
     /// `--curve-hosts` does not name. Read in every mode. Needs `--agent-pool-config`.
     #[arg(long, value_name = "HOST,...", value_delimiter = ',')]
@@ -129,7 +130,8 @@ fn named_hosts(names: &[String]) -> Result<BTreeSet<HostId>, String> {
 }
 
 /// The hosts that book memory by remaining maximum, the list of `--memory-curve-hosts` or
-/// `server.memory_curve_hosts`: no host when the list is not given (`None`). A list given is
+/// `server.memory_curve_hosts`: every curve host when the list is not given (`None`), as
+/// [`MemoryCurveHosts::default`] books every host. A list given is
 /// read and refused as [`hosts`] refuses it; then the first host it names that `curve` does not
 /// book (a non-empty `--curve-hosts` list does not name it) is refused, naming it and
 /// `curve_name`, the flag or the key of that list.
@@ -264,11 +266,11 @@ mod tests {
         }
     }
 
-    /// Asserts the memory host list's answers: no list is no host; a list is the hosts it names;
+    /// Asserts the memory host list's answers: no list is every host; a list is the hosts it names;
     /// with no curve list any name is accepted; with a curve list a name inside it is accepted
     /// and the first name outside it, in id order, is refused by its whole text naming the
     /// curve list as given; the same refusals as the curve list's (empty name, twice, not a
-    /// host id, empty list) come first. Catches a memory list that books every host when
+    /// host id, empty list) come first. Catches a memory list that books no host when
     /// absent, a check against the curve list that is skipped when there is none or reads the
     /// wrong host, and a refusal that does not name the curve list.
     #[test]
@@ -277,9 +279,11 @@ mod tests {
         let any = CurveHosts::default();
         let none = memory_hosts(None, &any, "--curve-hosts").unwrap();
         assert_eq!(none, MemoryCurveHosts::default());
-        assert!(!none.books(&h1));
+        assert!(none.books(&h1));
+        assert_eq!(none.named().count(), 0);
         let named = memory_hosts(Some(list(&["h-9"]).as_slice()), &any, "--curve-hosts").unwrap();
         assert!(named.books(&HostId::new("h-9").unwrap()));
+        assert!(!named.books(&h1));
         let curve = hosts(Some(list(&["h-1", "h-2"]).as_slice())).unwrap();
         let inside = memory_hosts(Some(list(&["h-2"]).as_slice()), &curve, "--curve-hosts");
         assert!(inside.unwrap().books(&HostId::new("h-2").unwrap()));

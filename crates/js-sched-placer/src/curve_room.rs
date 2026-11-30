@@ -424,7 +424,8 @@ impl Engine {
     /// curve, so no host has a peak), and `None` under [`Curves::Off`].
     pub(super) fn curve_view_of(&self) -> Option<CurveView> {
         let (curve_classes, flat_classes, checks) = self.sizes.curve_counts();
-        let (memory_curve_classes, memory_flat_classes) = self.sizes.memory_curve_counts();
+        let (memory_curve_classes, memory_flat_classes, memory_checks) =
+            self.sizes.memory_curve_counts();
         let host_peaks = match self.curves {
             Curves::On => self.book.peaks.clone(),
             Curves::Shadow | Curves::Off => BTreeMap::new(),
@@ -436,6 +437,7 @@ impl Engine {
             host_peaks,
             memory_curve_classes,
             memory_flat_classes,
+            memory_checks,
         };
         (self.curves != Curves::Off).then_some(view)
     }

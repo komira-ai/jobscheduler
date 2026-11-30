@@ -13,7 +13,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
 use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
-use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
+use js_sched_placer::curves::CurveView;
 use js_testkit::dir::TestDir;
 use js_types::HostId;
 use tower::ServiceExt;
@@ -475,7 +475,9 @@ fn a_refusal_is_written_with_its_host_and_reason_labels() {
 /// with its own count; and `js_host_cpu_booked_peak_millicores` has a line for each host in the
 /// view in host order, with a host id written escaped; all under their HELP and TYPE as gauges.
 /// Catches counts that are swapped, a check or a host left out or given another's count, and a
-/// label left unescaped.
+/// label left unescaped; and `js_memory_curve_class_checks` has the six memory checks and `all`
+/// in label order, each with its own count (9, 8, 6, 5, 4, 3 and 2), so a check
+/// given another's count shows. Catches a memory check left out or swapped.
 #[test]
 fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
     let view = CurveView {
@@ -490,6 +492,15 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
         },
         memory_curve_classes: 7,
         memory_flat_classes: 11,
+        memory_checks: js_sched_placer::curves::MemoryClassChecks {
+            scored: 9,
+            shaped: 8,
+            held_out: 6,
+            exact_peak: 5,
+            series_whole: 4,
+            spread: 3,
+            all: 2,
+        },
         host_peaks: BTreeMap::from([
             (HostId::new("host-b").unwrap(), 0),
             (HostId::new("host-a").unwrap(), 12_250),
@@ -518,6 +529,15 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
         js_memory_curve_classes{state=\"curve\"} 7\n\
         js_memory_curve_classes{state=\"flat\"} 11\n";
     assert!(text.contains(memory), "{text}");
+    let memory_checks = "# TYPE js_memory_curve_class_checks gauge\n\
+        js_memory_curve_class_checks{check=\"all\"} 2\n\
+        js_memory_curve_class_checks{check=\"exact_peak\"} 5\n\
+        js_memory_curve_class_checks{check=\"held_out\"} 6\n\
+        js_memory_curve_class_checks{check=\"scored\"} 9\n\
+        js_memory_curve_class_checks{check=\"series_whole\"} 4\n\
+        js_memory_curve_class_checks{check=\"shaped\"} 8\n\
+        js_memory_curve_class_checks{check=\"spread\"} 3\n";
+    assert!(text.contains(memory_checks), "{text}");
     let peaks = "# TYPE js_host_cpu_booked_peak_millicores gauge\n\
         js_host_cpu_booked_peak_millicores{host=\"host-a\"} 12250\n\
         js_host_cpu_booked_peak_millicores{host=\"host-b\"} 0\n";
@@ -560,6 +580,10 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
         "{text}"
     );
     assert!(
+        text.contains("js_memory_curve_class_checks{check=\"all\"} 0\n"),
+        "{text}"
+    );
+    assert!(
         text.contains(
             "js_memory_curve_classes{state=\"curve\"} 0\njs_memory_curve_classes{state=\"flat\"} 0\n"
         ),
@@ -573,100 +597,6 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
         !text.contains("js_host_cpu_booked_peak_millicores{"),
         "{text}"
     );
-}
-
-/// Asserts the memory shadow's families of a scrape that read its view: the placements by
-/// verdict (2, 3 and 1, so a swap shows), the milliseconds the sooner ones would have gained,
-/// and for each host in host order its projected memory, its last reading (left out for a host
-/// with none), its comparisons, and those too low and by how much; the same for the remaining
-/// maximum (verdicts 5, 8 and 4, 9000 ms, the host's charge, checks, low and short); and that a scrape with no view writes none of them. Catches a verdict given another's count, a
-/// reading written for a host that has none, and a family written while the shadow is off.
-#[test]
-fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
-    let seen = HostMemoryShadow {
-        projected_bytes: 3 << 30,
-        measured_bytes: Some(5 << 30),
-        checks: 4,
-        too_low: 1,
-        short_bytes: 1 << 30,
-        remaining_bytes: Some(2 << 30),
-        remaining_checks: 6,
-        remaining_too_low: 2,
-        remaining_short_bytes: 1 << 20,
-    };
-    let view = MemoryShadowView {
-        same: 2,
-        sooner: 3,
-        later: 1,
-        sooner_ms: 45_000,
-        remaining_same: 5,
-        remaining_sooner: 8,
-        remaining_later: 4,
-        remaining_sooner_ms: 9_000,
-        hosts: BTreeMap::from([
-            (HostId::new("host-b").unwrap(), HostMemoryShadow::default()),
-            (HostId::new("host-a").unwrap(), seen),
-        ]),
-    };
-    let none = super::render::Snapshot {
-        jobs: None,
-        hosts: Vec::new(),
-        curves: None,
-        telemetry: None,
-        memory: None,
-    };
-    let text = render(&none, &Recorder::default());
-    assert!(!text.contains("js_memory_curve"), "{text}");
-    assert!(!text.contains("js_host_memory_projected_bytes"), "{text}");
-    assert!(!text.contains("js_memory_remaining_max"), "{text}");
-    assert!(!text.contains("js_host_memory_remaining_max"), "{text}");
-    let seen = super::render::Snapshot {
-        memory: Some(view),
-        ..none
-    };
-    let text = render(&seen, &Recorder::default());
-    let wanted = [
-        "# TYPE js_memory_curve_placements_total counter\n\
-            js_memory_curve_placements_total{verdict=\"same\"} 2\n\
-            js_memory_curve_placements_total{verdict=\"sooner\"} 3\n\
-            js_memory_curve_placements_total{verdict=\"later\"} 1\n",
-        "# TYPE js_memory_curve_sooner_milliseconds_total counter\n\
-            js_memory_curve_sooner_milliseconds_total 45000\n",
-        "# TYPE js_host_memory_projected_bytes gauge\n\
-            js_host_memory_projected_bytes{host=\"host-a\"} 3221225472\n\
-            js_host_memory_projected_bytes{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_measured_bytes gauge\n\
-            js_host_memory_measured_bytes{host=\"host-a\"} 5368709120\n# HELP",
-        "# TYPE js_host_memory_projection_checks_total counter\n\
-            js_host_memory_projection_checks_total{host=\"host-a\"} 4\n\
-            js_host_memory_projection_checks_total{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_projection_low_total counter\n\
-            js_host_memory_projection_low_total{host=\"host-a\"} 1\n\
-            js_host_memory_projection_low_total{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_projection_short_bytes_total counter\n\
-            js_host_memory_projection_short_bytes_total{host=\"host-a\"} 1073741824\n\
-            js_host_memory_projection_short_bytes_total{host=\"host-b\"} 0\n",
-        "# TYPE js_memory_remaining_max_placements_total counter\n\
-            js_memory_remaining_max_placements_total{verdict=\"same\"} 5\n\
-            js_memory_remaining_max_placements_total{verdict=\"sooner\"} 8\n\
-            js_memory_remaining_max_placements_total{verdict=\"later\"} 4\n",
-        "# TYPE js_memory_remaining_max_sooner_milliseconds_total counter\n\
-            js_memory_remaining_max_sooner_milliseconds_total 9000\n",
-        "# TYPE js_host_memory_remaining_max_bytes gauge\n\
-            js_host_memory_remaining_max_bytes{host=\"host-a\"} 2147483648\n# HELP",
-        "# TYPE js_host_memory_remaining_max_checks_total counter\n\
-            js_host_memory_remaining_max_checks_total{host=\"host-a\"} 6\n\
-            js_host_memory_remaining_max_checks_total{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_remaining_max_low_total counter\n\
-            js_host_memory_remaining_max_low_total{host=\"host-a\"} 2\n\
-            js_host_memory_remaining_max_low_total{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_remaining_max_short_bytes_total counter\n\
-            js_host_memory_remaining_max_short_bytes_total{host=\"host-a\"} 1048576\n\
-            js_host_memory_remaining_max_short_bytes_total{host=\"host-b\"} 0\n",
-    ];
-    for part in wanted {
-        assert!(text.contains(part), "{part}\n{text}");
-    }
 }
 
 /// Asserts that a scrape reads the placer's memory shadow view: over a server whose placer is at

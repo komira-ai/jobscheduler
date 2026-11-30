@@ -1,6 +1,7 @@
 //! Memory booked by each running job's remaining maximum (`docs/design/memory-over-time.md`,
-//! sections 2, 3 and 5): under `--placement-curves on`, on the hosts `--memory-curve-hosts` names
-//! ([`crate::curves::MemoryCurveHosts`]), a host's memory is judged by its memory charge, not by
+//! sections 2, 3 and 5): under `--placement-curves on`, on the memory curve hosts (every host that
+//! books CPU by curve, unless `--memory-curve-hosts` narrows them:
+//! [`crate::curves::MemoryCurveHosts`]), a host's memory is judged by its memory charge, not by
 //! the sum of its jobs' flat memory bookings; under `shadow` and `on` the memory shadow counts
 //! what that charge would have placed, on every host ([`super::memory_shadow`]).
 //!
@@ -8,8 +9,8 @@
 //! most [`FRESH_MS`] old has a charge `H = S + L + R` ([`HostCharge`]):
 //! - `S`, its live jobs' remaining maxima ([`js_sizing::MemoryCurve::remaining_max`] at each job's
 //!   age; the age-0 charge for a job placed and not started), each the job's flat memory booking
-//!   when its class fails one of its six memory checks ([`crate::sizes::JobSizes::memory_charge_of`])
-//!   or the job named its memory;
+//!   when its class has kept no memory run ([`crate::sizes::JobSizes::memory_charge_of`]) or the
+//!   job named its memory;
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;
@@ -21,15 +22,16 @@
 //! The reading the placer is given holds no swap in use (the agents report it, but the registry
 //! keeps it beside the load for the hosts listing), so `R` reads the non-file memory alone.
 //!
-//! On a named host under `on`, the room holds the host's memory to
+//! On a memory curve host under `on`, the room holds the host's memory to
 //! `(schedulable memory + F).saturating_sub(H)` for the rest of the pass, `F` being the flat
 //! bookings its line held ([`crate::room::Room::judge_memory`]), and the store is handed the same
 //! capacity ([`Engine::commit_capacity`]): the store's own test of its flat sum is then
 //! `H + the walk's placements + the new flat booking <= schedulable memory`. A queued job is tested
 //! by its flat booking, and a host it fills is refused as `memory-curve`. The scheduler is told
 //! that it does not judge such a host's memory ([`js_sched::Scheduler::set_memory_judged`]): none
-//! of its memory tests of the job is made there, the flat memory guard included. A named host
-//! with no fresh reading, a host not named, and every host under `shadow` keep the flat test. The
+//! of its memory tests of the job is made there, the flat memory guard included. A memory curve
+//! host with no fresh reading, a host the settings do not book for memory, and every host under
+//! `shadow` keep the flat test. The
 //! stored booking stays the flat one in every mode.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,7 +100,7 @@ struct Held {
 
 impl Engine {
     /// Whether the walk judges `host`'s memory by remaining maximum when it has a fresh reading:
-    /// the mode is on, the settings name it for memory and it books CPU by curve.
+    /// the mode is on, the settings book it for memory and it books CPU by curve.
     fn books_memory_by_curve(&self, host: &HostId) -> bool {
         let named = self.curve.memory_hosts.books(host) & self.curve.hosts.books(host);
         (self.curves == Curves::On) & named

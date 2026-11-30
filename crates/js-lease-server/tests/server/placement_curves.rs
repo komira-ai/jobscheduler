@@ -476,21 +476,27 @@ fn the_kind_key_refuses_any_other_value() {
     }
 }
 
-/// Asserts the memory host list through the file: absent is no host in every mode; a list names
-/// the hosts that book memory by remaining maximum, in every mode, and a named host with no
-/// `curve_hosts` is accepted (any host books by curve then); a name inside a given `curve_hosts`
-/// is accepted. Catches a list read only under `on`, an absent list that names every host, and a
-/// check against `curve_hosts` that fires when there is none.
+/// Asserts the memory host list through the file: absent is every host in every mode; a list
+/// narrows the hosts that book memory by remaining maximum to those it names, in every mode, and
+/// a named host with no `curve_hosts` is accepted (any host books by curve then); a name inside
+/// a given `curve_hosts` is accepted. Catches a list read only under `on`, an absent list that
+/// names no host, a list that does not narrow, and a check against `curve_hosts` that fires
+/// when there is none.
 #[test]
 fn the_memory_host_list_names_the_hosts_that_book_memory_by_remaining_maximum() {
     let default = curve_settings("memory_hosts_default", "").unwrap();
-    assert!(!default.memory_hosts.books(&HostId::new("h-1").unwrap()));
+    assert!(default.memory_hosts.books(&HostId::new("h-1").unwrap()));
+    assert!(default.memory_hosts.books(&HostId::new("h-9").unwrap()));
     assert_eq!(default.memory_hosts.named().count(), 0);
     for mode in ["off", "shadow", "on"] {
         let extra = format!("placement_curves = \"{mode}\"\nmemory_curve_hosts = [\"h-9\"]");
         let alone = curve_settings("memory_hosts_alone", &extra).unwrap();
         assert!(
             alone.memory_hosts.books(&HostId::new("h-9").unwrap()),
+            "{mode}"
+        );
+        assert!(
+            !alone.memory_hosts.books(&HostId::new("h-1").unwrap()),
             "{mode}"
         );
         assert!(alone.hosts.books(&HostId::new("h-1").unwrap()), "{mode}");
@@ -561,7 +567,7 @@ fn the_memory_host_list_refuses_what_the_curve_list_refuses_and_a_host_outside_i
 }
 
 /// Asserts that the flag gives what the key gives: `--memory-curve-hosts h-1,h-2` and the flag
-/// given once for each host are `memory_curve_hosts = ["h-1", "h-2"]`, absent is no host, and
+/// given once for each host are `memory_curve_hosts = ["h-1", "h-2"]`, absent is every host, and
 /// without `--agent-pool-config` the flag is refused naming it. Catches a flag that is not read,
 /// a repeated flag that keeps only its last value, and a flag accepted where nothing reads it.
 #[test]
@@ -577,6 +583,7 @@ fn the_memory_curve_flag_gives_what_the_key_gives() {
     }
     let none = flag_settings("memory_flags_none", &[]).unwrap();
     assert_eq!(none.memory_hosts.named().count(), 0);
+    assert!(none.memory_hosts.books(&HostId::new("h-1").unwrap()));
     let scratch = Scratch::new("memory_flag_no_pool");
     let mut bare = crate::support::without_agent_pool(&scratch);
     bare.extend(["--memory-curve-hosts", "h-1"].map(OsString::from));

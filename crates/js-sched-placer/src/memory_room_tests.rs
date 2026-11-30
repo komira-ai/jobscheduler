@@ -1,5 +1,6 @@
 //! What the walk does with a host's memory charge by remaining maximum under `--placement-curves
-//! on` on the hosts `--memory-curve-hosts` names: the charge each running job is booked
+//! on` on the hosts that book memory by curve (every curve host, or those `--memory-curve-hosts`
+//! names): the charge each running job is booked
 //! (`docs/design/memory-over-time.md`, sections 2, 3, 5 and 7), what it lets a queued job do
 //! beside it, and which hosts it judges. Every walk is a whole walk over open hosts at a farm time
 //! the test sets, as the memory shadow's tests make it.
@@ -8,11 +9,13 @@
 //! - `compile` holds 10 GiB for 20 s, then 1 GiB to its 60th second (its peak is early);
 //! - `link` holds 1 GiB for 40 s, then 10 GiB to its 60th second (its peak is late);
 //! - `spike` holds 1 GiB for 20 s, 10 GiB for the next 10 s, then 1 GiB to its 100th second;
-//! - `short` holds 2 GiB for 20 s, so its memory has no shape and it books flat.
+//! - `short` holds 2 GiB for 20 s, so its curve is flat: its charge is 2 GiB with the margin for
+//! its first 20 s and its flat booking after.
 //!
-//! `compile`, `link` and `spike` pass the six memory checks. A job of them books 12.25 GiB flat
-//! (the 10 GiB peak with the margin, rounded to a step); a running job of `compile` past its 20th
-//! second is charged `1 GiB` with the margin, and before it the peak with the margin.
+//! Every class is charged its remaining maximum from its first kept run, whatever the six memory
+//! checks measure. A job of `compile`, `link` or `spike` books 12.25 GiB flat (the 10 GiB peak with
+//! the margin, rounded to a step); a running job of `compile` past its 20th second is charged
+//! `1 GiB` with the margin, and before it the peak with the margin.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -291,14 +294,17 @@ impl Scene {
     }
 }
 
-/// Asserts the rig of these tests: the three shaped classes are charged their remaining maximum
-/// and `short`, whose memory has no shape, is not. A job of `compile` is charged the peak with the
+/// Asserts the rig of these tests: the three shaped classes and `short`, whose memory has no
+/// shape, are charged their remaining maximum from their first kept run, and a class with no
+/// profile is charged nothing. A job of `short` is charged 2 GiB with the margin (below its flat
+/// booking) up to its 20th second and its flat booking past it. A job of `compile` is charged the peak with the
 /// margin up to its 20th second, 1 GiB with the margin from there to its 60th, and flat past it
 /// (it has outlived every kept run); a job of `link` is charged the peak at every age it can
 /// have, and one of `spike` its peak until its 30th second and 1 GiB after. Catches a test class
-/// that fails a memory check, so that the tests below would read a flat booking for a curve.
+/// that books a flat line where a curve is read, a class held to a gate on its checks, and a class
+/// with no profile charged a curve.
 #[test]
-fn the_shaped_classes_are_charged_their_remaining_maximum_and_the_flat_class_is_not() {
+fn every_class_with_a_kept_run_is_charged_its_remaining_maximum() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     let flat = flat_of("compile", BIG);
     let now = at(NOW_MS);
@@ -318,7 +324,14 @@ fn the_shaped_classes_are_charged_their_remaining_maximum_and_the_flat_class_is_
     assert_eq!(spike.remaining_max(20_000), peak());
     assert_eq!(spike.remaining_max(30_000), low());
     assert_eq!(spike.remaining_max(45_000), low());
-    assert_eq!(curve("short"), None);
+    let short = curve("short").unwrap();
+    let short_flat = flat_of("short", BIG);
+    assert!(margined(2_048) < short_flat);
+    assert_eq!(short.age0(), margined(2_048));
+    assert_eq!(short.remaining_max(10_000), margined(2_048));
+    assert_eq!(short.present(10_000), margined(2_048));
+    assert_eq!(short.remaining_max(30_000), short_flat);
+    assert_eq!(curve("untaught"), None);
 }
 
 /// Asserts a job past its peak: a job of `compile` 30 s old (its peak ended at 20 s) is charged
@@ -635,8 +648,10 @@ fn canary(
 /// Asserts which hosts are judged: with host `a` named for memory under `on` and a reading of it
 /// 1 s old, a queued job of `compile` is placed on `a` beside the running job (the charge fits it)
 /// and the second is refused there; naming `b` instead places the first job on `b` and none on
-/// `a`; and every host with a reading and a capacity has a charge whether it is named or not.
-/// Catches a judgement that reaches a host not named and one that reaches none.
+/// `a`; and every host with a reading and a capacity has a charge whether it is named or not. With
+/// no host named, both hosts are judged, so the second job is placed on the host the first did not
+/// fill, and the two hosts hold one job each. Catches a judgement that reaches a host not named,
+/// one that reaches none, and an absent list that judges no host.
 #[test]
 fn only_the_named_host_is_judged_by_its_charge() {
     let fresh = (NOW_MS - 1_000, Some(ROOM));
@@ -645,10 +660,19 @@ fn only_the_named_host_is_judged_by_its_charge() {
     assert_eq!((placed, charges), (vec!["c-1@a".to_owned()], both));
     let (placed, charges) = canary((Curves::On, naming(&["b"])), fresh);
     assert_eq!((placed, charges), (vec!["c-1@b".to_owned()], both));
+
+    let (placed, charges) = canary((Curves::On, CurveSettings::default()), fresh);
+    assert_eq!(charges, both);
+    assert_eq!(placed.len(), 2);
+    let hosts: BTreeSet<&str> = placed
+        .iter()
+        .map(|line| line.split('@').nth(1).unwrap())
+        .collect();
+    assert_eq!(hosts, BTreeSet::from(["a", "b"]));
 }
 
-/// Asserts what leaves a host on its flat booking: a host not named (no memory host at all, or
-/// another host named, or a name that no host answers to), a named host that books no CPU by curve
+/// Asserts what leaves a host on its flat booking: a host not named (another host named, or a
+/// name that no host answers to), a named host that books no CPU by curve
 /// (the curve hosts name `b` alone), a named host under `shadow` and under `off`, and a named host
 /// whose last reading is older than 15 s (15 001 ms) each place nothing, as the flat bookings
 /// (12.25 GiB and 12.25 GiB on 20 GiB) leave no room; a reading exactly 15 s old is fresh. The
@@ -664,7 +688,6 @@ fn a_host_not_named_or_not_fresh_or_not_booking_by_curve_is_booked_flat() {
     };
     let none = (Vec::<String>::new(), (true, true));
     for (label, curves, curve) in [
-        ("no memory host", Curves::On, CurveSettings::default()),
         ("another host", Curves::On, naming(&["z"])),
         ("not a curve host", Curves::On, flat_hosts),
         ("shadow", Curves::Shadow, naming(&["a"])),
@@ -681,18 +704,20 @@ fn a_host_not_named_or_not_fresh_or_not_booking_by_curve_is_booked_flat() {
     assert_eq!(stale, (Vec::new(), (false, true)));
 }
 
-/// Asserts a named host the room does not hold to a memory capacity: with no capacity offered
-/// for `a`, it has no charge and no memory judgement, so both queued jobs are placed on it (the
-/// room does not limit it, and the flat bookings of `b` leave it no room), as they are without a
-/// memory host. Catches a charge made for a host with no capacity to hold it to.
+/// Asserts a host the room does not hold to a memory capacity: with no capacity offered for `a`,
+/// it has no charge and no memory judgement, so both queued jobs are placed on it when only `a` is
+/// named (the room does not limit it, and the flat bookings of `b` leave it no room). With no host
+/// named, `b` is judged too and has its charge while `a` has none, and both jobs are placed.
+/// Catches a charge made for a host with no capacity to hold it to.
 #[test]
 fn a_named_host_with_no_capacity_has_no_charge() {
     let unheld = (NOW_MS - 1_000, None);
     let (placed, charges) = canary((Curves::On, naming(&["a"])), unheld);
     assert_eq!(placed, ["c-1@a", "c-2@a"]);
     assert_eq!(charges, (false, true));
-    let (placed, _) = canary((Curves::On, CurveSettings::default()), unheld);
-    assert_eq!(placed, ["c-1@a", "c-2@a"]);
+    let (placed, charges) = canary((Curves::On, CurveSettings::default()), unheld);
+    assert_eq!(placed.len(), 2);
+    assert_eq!(charges, (false, true));
 }
 
 /// The walk of a queue of five jobs of four classes over hosts `a` and `b`, each held to 40 GiB
@@ -727,13 +752,13 @@ fn queue_under(curve: CurveSettings) -> Vec<(String, String, u64)> {
     placed.into_iter().map(line).collect()
 }
 
-/// Asserts that no named host leaves placement as it was: with `memory_hosts` absent, with the
-/// curve hosts named and no memory host, and with a memory host no host answers to, the queue of
-/// five jobs is placed job for job as with the default settings, each on the same host with the
-/// same flat booking, and the queue is not empty. Catches a placement that changes when the new
-/// setting is absent.
+/// Asserts that an absent memory host list is every host: with `memory_hosts` absent, with the
+/// curve hosts named and no memory host, and with both hosts named for memory, the queue of five
+/// jobs is placed job for job as with the default settings, each on the same host with the same
+/// flat booking, and the queue is not empty. Catches an absent list that judges fewer hosts than
+/// naming every one.
 #[test]
-fn with_no_memory_host_the_placement_is_that_of_the_default_settings() {
+fn with_no_memory_host_every_curve_host_is_judged_as_when_all_are_named() {
     let base = queue_under(CurveSettings::default());
     assert!(!base.is_empty());
     let named = CurveHosts::new(BTreeSet::from([host("a"), host("b")]));
@@ -742,7 +767,7 @@ fn with_no_memory_host_the_placement_is_that_of_the_default_settings() {
         ..CurveSettings::default()
     };
     assert_eq!(queue_under(curve_hosts), base);
-    assert_eq!(queue_under(naming(&["z"])), base);
+    assert_eq!(queue_under(naming(&["a", "b"])), base);
 }
 
 /// The walk of two queued jobs of `compile` over hosts `a` and `b`, each of 16 GiB at the
@@ -788,28 +813,29 @@ fn squeeze(curve: CurveSettings) -> (Vec<String>, (u64, u64)) {
 /// with the room holding each to 40 GiB, a queued job of `compile` that the scheduler's flat
 /// memory guard would refuse on either host (24.5 GiB on 16 GiB) is placed on `a` when `a` is
 /// named, both jobs of the walk with it, while `b`, not named, still refuses each for memory at
-/// the scheduler. With no host named the scheduler refuses both hosts and nothing is placed.
-/// Catches a scheduler told to skip a host the walk does not judge, and one never told.
+/// the scheduler. With no host named both hosts are judged: both jobs are placed and the
+/// scheduler refuses neither host for memory. Catches a scheduler told to skip a host the walk
+/// does not judge, and one never told.
 #[test]
 fn the_scheduler_leaves_memory_to_the_walk_only_on_the_hosts_the_walk_judges() {
     let (placed, (on_a, on_b)) = squeeze(naming(&["a"]));
     assert_eq!(placed, ["c-1@a", "c-2@a"]);
     assert_eq!((on_a, on_b > 0), (0, true));
-    let (placed, (on_a, on_b)) = squeeze(CurveSettings::default());
-    assert!(placed.is_empty());
-    assert_eq!((on_a > 0, on_b > 0), (true, true));
+    let (placed, refused) = squeeze(CurveSettings::default());
+    assert_eq!(placed.len(), 2);
+    assert_eq!(refused, (0, 0));
 }
 
 /// Asserts the jobs the charge counts as the pass holds them: on a host `a` named for memory, a
-/// job of `compile` 30 s old (1 GiB with the margin), a job of `short` 10 s old (its class books
-/// flat, so it is charged and seen at its flat booking), a job that names its memory (1 GiB, 5 s
+/// job of `compile` 30 s old (1 GiB with the margin), a job of `short` 10 s old (charged and seen
+/// at 2 GiB with the margin, below its flat booking), a job that names its memory (1 GiB, 5 s
 /// old, charged and seen at 1 GiB) and a job of `compile` placed and not started (its peak with the
 /// margin, and nothing seen of it in the reading) make `S`, and a reading 512 MiB above what the
 /// started jobs show makes the residual 512 MiB. Catches a job with no class or no start dropped
-/// from the charge, a class that books flat charged by a curve, and an unstarted job counted in
-/// what the reading has seen.
+/// from the charge, a flat-shaped class charged its flat booking while it holds less, and an
+/// unstarted job counted in what the reading has seen.
 #[test]
-fn a_job_with_no_class_or_no_start_or_a_flat_class_is_charged_as_the_pass_holds_it() {
+fn a_job_with_no_class_or_no_start_or_a_flat_shaped_class_is_charged_as_the_pass_holds_it() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     let flat = flat_of("compile", BIG);
     let short_flat = flat_of("short", BIG);
@@ -825,12 +851,14 @@ fn a_job_with_no_class_or_no_start_or_a_flat_class_is_charged_as_the_pass_holds_
     for (name, held, age_ms) in jobs {
         booked.push(("a", running(&mut engine, ("a", name), held, age_ms)));
     }
-    let seen = low() + short_flat + GIB;
+    let short_held = margined(2_048);
+    assert!(short_held < short_flat);
+    let seen = low() + short_held + GIB;
     hear(&mut engine, "a", (1, seen + 512 * MIB), NOW_MS - 1_000);
     let open = open_of(&[("a", Some(2 * ROOM))]);
     assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
     let held = HostCharge {
-        jobs: low() + short_flat + GIB + peak(),
+        jobs: low() + short_held + GIB + peak(),
         leases: 0,
         residual: 512 * MIB,
         limit: 2 * ROOM,

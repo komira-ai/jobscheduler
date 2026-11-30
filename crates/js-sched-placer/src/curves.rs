@@ -33,23 +33,23 @@ impl CurveHosts {
 }
 
 /// The hosts whose memory is booked by each job's remaining maximum under
-/// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 5): those named, and
-/// none when none is named. Unlike [`CurveHosts`], an empty list names no host.
+/// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 5), among the hosts
+/// that book CPU by curve: those named, or every host when none is named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryCurveHosts(BTreeSet<HostId>);
 
 impl MemoryCurveHosts {
-    /// The hosts `named` names; no host when it names none.
+    /// The hosts `named` names; every host when it names none.
     #[must_use]
     pub fn new(named: BTreeSet<HostId>) -> Self {
         Self(named)
     }
 
     /// Whether `host` books memory by remaining maximum under [`crate::sizes::Curves::On`]: it
-    /// is named.
+    /// is named, or no host is.
     #[must_use]
     pub fn books(&self, host: &HostId) -> bool {
-        self.0.contains(host)
+        self.0.is_empty() || self.0.contains(host)
     }
 
     /// The hosts named, in id order.
@@ -69,7 +69,7 @@ pub struct CurveSettings {
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
     /// The hosts, among those that book CPU by curve, whose memory is booked by each job's
-    /// remaining maximum; none by default.
+    /// remaining maximum; every such host by default.
     pub memory_hosts: MemoryCurveHosts,
 }
 
@@ -90,13 +90,37 @@ pub struct CurveView {
     /// The fullest slot of each curve host's booked curve, in millicores, as the last walk
     /// found it; empty under [`crate::sizes::Curves::Shadow`].
     pub host_peaks: BTreeMap<HostId, u64>,
-    /// Classes passing all six memory checks, whose running jobs are charged their remaining
-    /// maximum on the hosts [`CurveSettings::memory_hosts`] names under
-    /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 4).
+    /// Classes whose memory profile has kept a run, whose running jobs are charged their remaining
+    /// maximum on the hosts [`CurveSettings::memory_hosts`] books under
+    /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 2).
     pub memory_curve_classes: u64,
-    /// Classes with a profile that fail a memory check, whose jobs are charged their flat memory
-    /// booking everywhere.
+    /// Classes with a profile that has kept no memory run, whose jobs are charged their flat
+    /// memory booking.
     pub memory_flat_classes: u64,
+    /// How many classes with a profile pass each of the six memory checks, which measure their
+    /// memory curves and gate none of them.
+    pub memory_checks: MemoryClassChecks,
+}
+
+/// How many classes with a profile pass each of the six checks of their memory curve
+/// (`js_sizing::MemoryChecks`, `docs/design/memory-over-time.md` section 4), and all six; they
+/// measure the curves and gate none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryClassChecks {
+    /// Check 1: the memory profile scored 16 runs.
+    pub scored: u64,
+    /// Check 2: the curve's error is at most 80% of the flat line's.
+    pub shaped: u64,
+    /// Check 3: none of the last 16 runs held more than its remaining maximum.
+    pub held_out: u64,
+    /// Check 4: none of the last 16 runs' exact peak passed its age-0 charge.
+    pub exact_peak: u64,
+    /// Check 5: at least 12 of the last 16 runs recorded a whole memory series.
+    pub series_whole: u64,
+    /// Check 6: the 95th percentile of the kept runs' peaks is at most twice their median.
+    pub spread: u64,
+    /// All six, and no run its host's memory ended above its booking among the last 16.
+    pub all: u64,
 }
 
 /// How many classes with a profile pass each of the four checks of their CPU curve

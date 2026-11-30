@@ -5,7 +5,7 @@
 //! placer's are the test's, both at [`NOW_MS`] when a pass runs.
 //!
 //! The class `fall` holds 2000 MiB for its first 20 s and 500 MiB until its 60th second, and is
-//! taught 24 runs, so it passes its six memory checks. A running job of it is booked `FLAT`
+//! taught 24 runs, so it is charged by its curve (as it would be from its first run). A running job of it is booked `FLAT`
 //! (2000 MiB with the margin of the flat memory booking: 2528 MiB), a queued one `QUEUED` (that
 //! rounded up to 256 MiB: 2560 MiB); once 20 s old, a job is charged `LOW` (500 MiB with
 //! the margin: 728 MiB) as its remaining maximum. Host `a` runs two jobs of it, each 30 s old
@@ -245,8 +245,8 @@ fn memory_of(booked: Booked) -> u64 {
     }
 }
 
-/// Asserts the figures the other tests of this module rest on: after 24 runs `fall` passes its
-/// six memory checks, so its memory curve is charged (counted among the memory curve classes),
+/// Asserts the figures the other tests of this module rest on: after 24 runs `fall` has kept
+/// memory runs, so its memory curve is charged (counted among the memory curve classes),
 /// and the curve for a booking of [`FLAT`] reads [`FLAT`] at age 0 and for a job 19.9 s old, and
 /// [`LOW`] for a job 20 s or more old, both as its remaining maximum and as its present figure.
 /// Catches a class built here that books flat, or figures these tests derive their capacities
@@ -424,6 +424,26 @@ fn a_host_whose_charge_is_above_the_sum_gets_a_capacity_of_zero_and_takes_nothin
         assert_eq!(handed(&placer, 6_000).memory_bytes, 0, "{charge}");
         assert_eq!(told.failed.get(), 0);
     }
+}
+
+/// Asserts that a host is judged when the settings name no memory host: with the list empty (every
+/// curve host books memory by curve), 6000 MiB bookable and `H` of 2000 MiB, the job is placed
+/// though the flat sum (7616 MiB) is above 6000 MiB, the capacity handed is 9056 MiB with the CPU
+/// lifted, and no write failed and no host refused.
+/// Catches an absent list that names no host and leaves the flat test on every one.
+#[test]
+fn a_host_is_judged_when_no_memory_host_is_named() {
+    let (placer, _, tables) = crowded(named(&[]), 1);
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, jobs(&["next-1"]));
+    assert_eq!(state(&tables, "next-1"), JobState::Placed);
+    let capacity = handed(&placer, 6_000);
+    assert_eq!(capacity.memory_bytes, 9_056 * MIB);
+    assert_eq!(capacity.cpu_millis, u64::MAX);
+    assert_eq!(told.failed.get(), 0);
+    assert_eq!(told.refusals(), Vec::new());
 }
 
 /// Asserts that a host the settings do not name commits with its own capacity, its CPU lifted as

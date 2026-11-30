@@ -574,7 +574,7 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     let name = "js_memory_curve_classes";
-    let help = "Job classes with a profile, by whether they pass all six memory checks: curve (charged their remaining maximum on the hosts --memory-curve-hosts names under `on`) or flat (failing a check, charged their flat memory booking).";
+    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their remaining maximum on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
     family(out, name, "gauge", help);
     let _ = writeln!(
         out,
@@ -582,6 +582,21 @@ fn curves(out: &mut String, view: &CurveView) {
         view.memory_curve_classes
     );
     let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.memory_flat_classes);
+    let name = "js_memory_curve_class_checks";
+    let help = "Job classes with a profile that pass each of the six checks of their memory curve (scored, shaped, held_out, exact_peak, series_whole, spread) and all six with the kill window (all); the checks measure the curves and gate none.";
+    family(out, name, "gauge", help);
+    let checks = &view.memory_checks;
+    for (check, classes) in [
+        ("all", checks.all),
+        ("exact_peak", checks.exact_peak),
+        ("held_out", checks.held_out),
+        ("scored", checks.scored),
+        ("series_whole", checks.series_whole),
+        ("shaped", checks.shaped),
+        ("spread", checks.spread),
+    ] {
+        let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
+    }
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
     family(out, name, "gauge", help);

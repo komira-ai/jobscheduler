@@ -1,10 +1,11 @@
-//! The six checks a class passes to be booked its remaining maximum on the hosts that name it:
-//! scored, shaped, held out, an exact peak, whole series and a bounded spread. While any fails
-//! the class books flat.
-//! All arithmetic is integer.
+//! The six checks of a class's memory curve: scored, shaped, held out, an exact peak, whole
+//! series and a bounded spread. They gate nothing: a class is charged its remaining maximum from
+//! its first kept run whatever they say, and they measure how well its curve fits, for tuning
+//! (as the four checks of a CPU curve do). All arithmetic is integer.
 
 use crate::curve::SeriesWindow;
 use crate::profile::{CHECK_RUNS, Profile};
+use crate::stored::{Reader, Writer};
 use std::collections::VecDeque;
 
 /// Check 5: at least this many of the last 16 runs carried a whole memory series.
@@ -21,6 +22,11 @@ pub struct HeldOutWindow {
     runs: VecDeque<(bool, bool)>,
 }
 
+/// One run of a [`HeldOutWindow`] as [`HeldOutWindow::write`] wrote it: its two flags.
+fn held_run(input: &mut Reader<'_>) -> Option<(bool, bool)> {
+    Some((input.flag()?, input.flag()?))
+}
+
 impl HeldOutWindow {
     /// Records one run; the window keeps the last [`CHECK_RUNS`].
     pub fn push(&mut self, held: bool, under_peak: bool) {
@@ -28,6 +34,23 @@ impl HeldOutWindow {
         if self.runs.len() > CHECK_RUNS {
             self.runs.pop_front();
         }
+    }
+
+    /// Writes the window's stored form ([`crate::StoredMemoryChecks`]): each run's two flags,
+    /// oldest first.
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.len(self.runs.len());
+        for (held, under_peak) in &self.runs {
+            out.flag(*held);
+            out.flag(*under_peak);
+        }
+    }
+
+    /// Reads a window [`HeldOutWindow::write`] wrote: at most [`CHECK_RUNS`] runs.
+    pub(crate) fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            runs: input.list(CHECK_RUNS, held_run)?,
+        })
     }
 
     /// The bytes the window's buffer holds.

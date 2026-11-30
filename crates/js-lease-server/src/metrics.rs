@@ -969,6 +969,10 @@ mod swap_tests;
 mod telemetry_tests;
 
 #[cfg(test)]
+#[path = "metrics/memory_shadow_tests.rs"]
+mod memory_shadow_tests;
+
+#[cfg(test)]
 #[path = "metrics/orphan_tests.rs"]
 mod orphan_tests;
 
