@@ -54,7 +54,10 @@ logs `taken`, `admitted`, `dirs`, `provided` (only when it has providers), `reso
 
 A start whose image is still being pulled, or whose providers or file system are being prepared,
 waits between `admitted` and `ready` (`provided` and `resolved` fall in between). The work it waits on wakes the agent's worker
-when it is done, so the wait is the work's own time, not the worker's step interval.
+when it is done, so the wait is the work's own time, not the worker's step interval. An assembly
+the runtime answers at once is taken in the step that asked for it: on a Mac, whose native runtime
+assembles nothing, `resolved`, `ready` and `created` fall in the same step, and `resolved` to
+`ready` is the time it took to ask.
 
 ## The runtime's steps (`runtime`)
 

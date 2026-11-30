@@ -49,6 +49,8 @@
 //!    shown gone) and marks the lease done (`native/remove.rs`). An account the pool cannot
 //!    show gone is held: the removal fails, and the lifecycle treats it as a failed removal.
 //!    Outputs that could not be copied fail it only as [`RuntimeError`] of its outputs.
+//!    The lifecycle has the removal made on a thread of its own (`native/removing.rs`), never
+//!    on its worker.
 //!
 //! A run whose start carried a sink, on a runtime given [`LiveLogs`]
 //! ([`NativeRuntime::with_live_logs`]), has its two log files uploaded while it runs and
@@ -160,6 +162,7 @@ mod pf;
 mod profile;
 mod put;
 mod remove;
+mod removing;
 mod run;
 mod settings;
 mod start;
@@ -184,8 +187,8 @@ use js_mac_session::full_disk_access::FullDiskAccess;
 use crate::bundle::Placer;
 use crate::egress::NetworkRefusal;
 use crate::lifecycle::{
-    Found, FsPrepared, JobFs, NativeRefusal, OutputsReport, RunHandle, RunSpec, Runtime,
-    RuntimeError, Status,
+    Found, FsPrepared, JobFs, NativeRefusal, OutputsReport, Removal, RunHandle, RunSpec, Runtime,
+    RuntimeError, Status, Wake,
 };
 use crate::logs::LiveLogs;
 use crate::mac_accounts::{Pool, Retired};
@@ -319,6 +322,8 @@ pub struct NativeRuntime {
     /// What unmounts the file systems mounted at or below a run's directory when the run is
     /// removed ([`NativeRuntime::with_unmounter`]); the pool's by default.
     unmounter: Unmounter,
+    /// The removals under way off the lifecycle's worker (`native/removing.rs`).
+    removals: removing::Removals,
 }
 
 /// Finds an account's own per-user temporary and cache folders (its uid's, below
@@ -400,7 +405,7 @@ impl NativeRuntime {
     ///
     /// # Errors
     ///
-    /// None today; the signature is that of the other constructors.
+    /// The thread of the removal pool could not be made.
     #[doc(hidden)]
     pub fn open_ungated(
         pool: Option<Arc<Pool>>,
@@ -410,6 +415,7 @@ impl NativeRuntime {
     ) -> Result<Self, RuntimeError> {
         let journal = Journal::new(&config.journal);
         let unmounter = pool_unmounter(pool.clone());
+        let removals = removing::Removals::new().map_err(|why| fail(&"the removal pool", &why))?;
         Ok(Self {
             pool,
             launcher,
@@ -439,6 +445,7 @@ impl NativeRuntime {
             mono_us: system_mono_clock(),
             start_of: Arc::new(crate::mac_supervisor::macos::start_of),
             unmounter,
+            removals,
         })
     }
 
@@ -651,9 +658,19 @@ impl Runtime for NativeRuntime {
     }
 
     /// Ends the run's processes, copies its outputs, retires its account, and only then
-    /// reports outputs that could not be copied (`native/remove.rs`).
+    /// reports outputs that could not be copied (`native/remove.rs`), on the caller's thread.
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
         self.remove_run(id)
+    }
+
+    /// As [`Runtime::remove`], on the thread of the removal pool (`native/removing.rs`).
+    fn removing(&mut self, id: &RunHandle) -> Removal {
+        self.remove_off_worker(id)
+    }
+
+    /// The removal pool rings `wake` once a removal answered.
+    fn set_wake(&mut self, wake: Wake) {
+        self.removals.set_wake(wake);
     }
 
     /// Drops the leases an earlier process left whose job never started (`native/adopt.rs`).

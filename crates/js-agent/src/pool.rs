@@ -5,7 +5,8 @@
 //! - `js-lookups`: the lookups of a job's host paths (`crun`'s file systems);
 //! - `js-paths`: the mounts of an assembly and the check of a job's sources after it ended;
 //! - `js-create`: the make and start of a lease (`crun`'s creates);
-//! - `js-remove`: the removal of a lease once its job ended (`crun`'s removals);
+//! - `js-remove`: the removal of a lease once its job ended (`crun`'s removals, and the
+//!   native runtime's on a Mac, `native/removing.rs`);
 //! - `js-scratch`: the removal of a finished run's scratch directory and the directories
 //!   beside it (the lifecycle's own, [`Lifecycle::with_cleanup_threads`]).
 //!

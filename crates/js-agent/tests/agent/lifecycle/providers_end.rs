@@ -281,9 +281,9 @@ fn a_run_releases_its_sources_one_by_one_and_keeps_its_record_until_the_last() {
 /// lookups of the file system that holds the provider's directory (the Mac's native runtime
 /// refuses there a tree its rule does not take) and when it refuses the assembly (where a
 /// Linux runtime refuses). Each start fails with a `start-failed` finding that carries the
-/// runtime's reason, and makes no container. Catches a refused start whose source stays alive
-/// at the provider until the provider's own collection, which on a host whose starts are all
-/// refused fills the provider's placements.
+/// runtime's reason, and makes no container; a refused assembly was asked for once. Catches a
+/// refused start whose source stays alive at the provider until the provider's own collection,
+/// which on a host whose starts are all refused fills the provider's placements.
 #[test]
 fn a_start_refused_after_its_provider_answered_releases_its_source() {
     let why = "not a tree the provider answered for the run";
@@ -345,6 +345,17 @@ fn a_start_refused_after_its_provider_answered_releases_its_source() {
             .collect();
         assert_eq!(failed, [why], "{at}");
         assert!(h.fake.created().is_empty(), "{at}: no container");
+        let assembled = h
+            .log
+            .borrow()
+            .iter()
+            .filter(|l| *l == "assemble j1")
+            .count();
+        assert_eq!(
+            assembled,
+            usize::from(at == "assembly"),
+            "{at}: the assembly is asked once, and its refusal ends the start at once"
+        );
         assert_eq!(
             providers.sent("release"),
             ["provider release tier j1#0"],
