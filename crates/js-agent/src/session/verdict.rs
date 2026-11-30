@@ -4,9 +4,10 @@
 //! The answers that end the agent, each a refusal of a hello or a heartbeat that only the
 //! operator can resolve:
 //!
-//! - 401, with any code: the server holds no such bearer (a revoked or mistyped token, a
-//!   credential it never issued). A server that could not read its store of bearers
-//!   answers 503, which is retried, so a 401 is the server's word that the token is wrong.
+//! - 401, with any code: the request presented no host certificate the server verified
+//!   (`host-certificate-required`): the agent runs without `--host-cert` and `--host-key`
+//!   over a listener that takes them, or with a certificate the server's `--agent-client-ca`
+//!   does not sign. The flags, the certificate or the server's CA must change.
 //! - 403 `unknown-pool` (the server serves no such pool), `host-bound` (the host id was
 //!   admitted with another credential), `host-listed` (the operator lists the id in a
 //!   static pool), `shape-not-accepted` (the pool does not take the host's shape; the
@@ -14,12 +15,8 @@
 //!   `host-contract` and `execution-mismatch` (the host lacks what the pool's execution
 //!   mode requires; the refusal names the capability at fault): the pool's settings or the
 //!   host's flags must change.
-//! - 403 `join-token-expired`, `join-token-used`, `join-token-instance`,
-//!   `join-token-not-admitted` and `join-token-credential-required`: the one-time token
-//!   cannot admit this host (past its time, spent on another host, bound to another
-//!   instance, not the token that registered the host, or the server requires a kept
-//!   credential and the agent has no state root to keep one in); a new token or a state
-//!   root is the operator's to give.
+//! - 403 `certificate-host-mismatch`: the host certificate names another host than the one
+//!   the message is for; the host's certificate or its `--host-id` is the operator's to fix.
 //! - 400 `unsupported-protocol`: the server speaks no protocol major the agent does; one
 //!   of the two must be updated.
 //!
@@ -42,18 +39,14 @@ pub(super) enum Verdict {
 
 /// The 403 codes that end the agent: each names something only the operator can change (see
 /// the module documentation). Every other 403 is retried.
-const OPERATOR_403: [&str; 11] = [
+const OPERATOR_403: [&str; 7] = [
     refusal::UNKNOWN_POOL,
     refusal::HOST_BOUND,
     refusal::HOST_LISTED,
     refusal::SHAPE_NOT_ACCEPTED,
     refusal::HOST_CONTRACT,
     refusal::EXECUTION_MISMATCH,
-    "join-token-expired",
-    "join-token-used",
-    "join-token-instance",
-    "join-token-not-admitted",
-    "join-token-credential-required",
+    "certificate-host-mismatch",
 ];
 
 /// The verdict on an answer of `status` whose body carries `code`.

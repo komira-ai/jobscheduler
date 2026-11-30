@@ -12,9 +12,15 @@ use js_agent::update_hook::{Class, Done, Outcome, Reason, Step};
 
 use super::machine::Tree;
 
-/// The flags file of `tree`: a server, the pool and `lines`, owner-only.
+/// The flags file of `tree`: a server, the pool, the host's certificate and key (at the paths
+/// the tree's own flags name) and `lines`, owner-only.
 fn flags(tree: &Tree, lines: &[String]) {
     let mut text = "--server=https://leases.example:7300\n--pool=farm\n".to_owned();
+    text.push_str(&format!(
+        "--host-cert={}\n--host-key={}\n",
+        tree.root.join("host.crt").display(),
+        tree.root.join("host.key").display()
+    ));
     for line in lines {
         text.push_str(line);
         text.push('\n');

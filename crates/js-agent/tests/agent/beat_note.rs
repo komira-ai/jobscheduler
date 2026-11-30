@@ -77,10 +77,6 @@ impl Transport for NotedTransport {
         }
         answer
     }
-
-    fn adopt_credential(&mut self, secret: &str) -> Result<(), String> {
-        self.inner.adopt_credential(secret)
-    }
 }
 
 /// Lets the agent's wait pass and checks the next one: `interval`, or nothing after a reply
@@ -98,12 +94,12 @@ pub fn beat_through(agent: &Agent, note: &BeatNote, interval: Duration) {
 }
 
 /// An address on the loopback that nothing listens on: a port the system gave a listener
-/// that is closed again.
+/// that is closed again, as `https://` (a host certificate is presented over TLS alone).
 fn closed_address() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
     let address = listener.local_addr().expect("its address");
     drop(listener);
-    format!("http://{address}")
+    format!("https://{address}")
 }
 
 /// Asserts that a heartbeat that is refused shows its reason: after the hello, the agent's
@@ -124,7 +120,7 @@ fn a_refused_heartbeat_is_named_by_the_check_of_the_beat() {
     };
     let agent = Agent::spawn(
         server.url(),
-        server.join_file(),
+        server.identities(),
         &["--host-id", "mac-1"],
         mac_host,
         to,

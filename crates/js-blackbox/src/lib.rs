@@ -28,7 +28,7 @@
 //! | step | passes when |
 //! |---|---|
 //! | the package's tmpfiles.d file | it lets a job's ids walk down to the run directory ([`walk_problems`] finds nothing in the file the package put at [`TMPFILES`]) |
-//! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`]) and pool file ([`INSTALL_POOL`]), and the released agent, given the page's `--server`, `--pool` and join token (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
+//! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`]) and pool file ([`INSTALL_POOL`]), with the three flags the page names for agents (`--tls-cert`, `--tls-key`, `--agent-client-ca`), and the released agent, given the page's `--pool` and the host's certificate and key (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
 
 mod read;
 mod render;

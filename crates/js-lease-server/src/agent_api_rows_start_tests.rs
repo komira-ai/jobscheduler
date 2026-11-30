@@ -19,7 +19,7 @@ async fn join_with(server: &Server, host: &str, start: Option<u64>) -> Sess {
         hello["agent_start_secs"] = json!(start);
     }
     let body = Ok(Bytes::from(hello.to_string()));
-    let welcome = serve_hello(&server.agents, server.who.clone(), None, body, &|| ());
+    let welcome = serve_hello(&server.agents, host, body, &|| ());
     let Json(welcome) = welcome.await.unwrap();
     Sess {
         host: host.to_owned(),

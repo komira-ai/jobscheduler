@@ -1,7 +1,9 @@
 # The shape of the lease server's command line on the install page (site/content/install.html,
 # "Start the server"): the same flags in the same order, one argument a line. What the page writes
 # as an example path or the default port is a placeholder the install smoke fills in: the ports it
-# picks on the job's loopback, the files in its scratch directory.
+# picks on the job's loopback, the files in its scratch directory. The three flags the page names
+# for an agent to be admitted (`--tls-cert`, `--tls-key`, `--agent-client-ca`) are not on its
+# command line, so not here: the install smoke adds them after these.
 #
 # When the page's command line gains, loses or changes a flag, change this file in the same way
 # (tests/judge.rs holds the two to the same flags).
@@ -17,5 +19,3 @@ initialise
 127.0.0.1:{job_port}
 --agent-pool-config
 {pool}
---agent-token-file
-{join_tokens}

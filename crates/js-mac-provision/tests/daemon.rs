@@ -3,7 +3,7 @@
 
 use js_mac_provision::daemon::{
     AGENT_LABEL, BIN_DIR, Daemon, FLAGS_FILE, GATE, LOG_DIR, PF_ANCHOR_VERB, PF_POOL_INTERVAL_SECS,
-    PF_POOL_LABEL, THROTTLE_SECS, TOKEN_FILE, pf_pool_plist,
+    PF_POOL_LABEL, THROTTLE_SECS, pf_pool_plist,
 };
 
 const AGENT_GOLDEN: &str = include_str!("golden/agent.plist");
@@ -94,23 +94,18 @@ fn the_agent_runs_only_while_the_gate_exists_and_not_at_load() {
     assert!(text.contains("<key>UserName</key>\n\t<string>root</string>"));
 }
 
-/// The agent waits for the host's flags file, which every host has, and not for the join token,
-/// which a Mac that joins by hostkeeper's host certificate does not have; the agent is still
-/// told where a token would be. Catches a plist that holds a certificate-joined Mac's agent
-/// back for good.
+/// The agent waits for the host's flags file, which every host has, and for nothing else, and
+/// its plist names no token file (a host is identified by its certificate, which the flags
+/// file names). Catches a plist that holds a Mac's agent back for a file it no longer has, or
+/// one that still hands the agent a token file.
 #[test]
-fn the_gate_is_the_flags_file_not_the_join_token() {
+fn the_gate_is_the_flags_file_and_the_agent_plist_names_no_token_file() {
     assert_eq!(GATE, "/etc/js-agent/flags");
     assert_eq!(GATE, FLAGS_FILE);
-    assert_eq!(TOKEN_FILE, "/etc/js-agent/token");
     let text = agent().render();
-    assert!(
-        !text.contains(&format!("<key>{TOKEN_FILE}</key>")),
-        "{text}"
-    );
-    assert!(agent().render().contains(&format!(
-        "<string>--token-file</string>\n\t\t<string>{TOKEN_FILE}</string>"
-    )));
+    assert!(!text.contains("<key>/etc/js-agent/token</key>"), "{text}");
+    assert!(!text.contains("--token-file"), "{text}");
+    assert!(!text.contains("/etc/js-agent/token"), "{text}");
 }
 
 #[test]

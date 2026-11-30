@@ -504,7 +504,7 @@ impl Rig {
     ) -> Agent {
         let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
         let (to, note) = (Redirect(address.clone()), note.clone());
-        let (url, join, to) = (server.url(), server.join_file(), Noted { to, note });
+        let (url, join, to) = (server.url(), server.identities(), Noted { to, note });
         Agent::spawn_machine_defaulted(url, join, &flags, host, to, machine.clone())
     }
 
@@ -705,7 +705,7 @@ fn a_store_on_another_file_system_than_the_scratch_root_is_accepted() {
         let address = Arc::new(Mutex::new(server.url()));
         let agent = Agent::spawn_machine_defaulted(
             server.url(),
-            server.join_file(),
+            server.identities(),
             &flags,
             apart,
             Redirect(address),
@@ -882,7 +882,7 @@ fn an_agent_below_a_directory_others_can_write_is_refused() {
     }
     let ran = Agent::spawn_machine_defaulted(
         server.url(),
-        server.join_file(),
+        server.identities(),
         &flags,
         from_root,
         Redirect(address),
@@ -1131,7 +1131,7 @@ fn an_agent_whose_cgroups_cannot_be_set_up_exits_2() {
     let machine = CrunMachine::with_system(System::new().with_crun(Seams { cgroups, ..seams() }));
     let ran = Agent::spawn_machine_defaulted(
         server.url(),
-        server.join_file(),
+        server.identities(),
         &flags,
         host,
         Redirect(address),

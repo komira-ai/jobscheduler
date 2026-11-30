@@ -15,19 +15,12 @@ use js_blackbox::{
 use js_client::Client;
 use js_testkit::dir::TestDir;
 use js_testkit::switch::Switch;
-use rcgen::string::Ia5String;
-use rcgen::{
-    BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType,
-    ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
-};
 use tokio::runtime::Runtime;
 
-use crate::agent::{self, Agent, HOST_ID, SERVER_NAME};
+use crate::agent::{self, Agent, HOST_ID};
 use crate::host::watch;
+use crate::pki::{ca, host_identity, server_identity};
 use crate::server::{Files, Server};
-
-/// The URI SAN hostkeeper puts in a host certificate beside the host's DNS name.
-const HOST_ROLE_URI: &str = "urn:hostkeeper:host-role:host";
 
 /// What every scenario works on.
 struct Rig {
@@ -90,12 +83,7 @@ impl Rig {
         let (program, version) = agent::program(root);
         let ca = ca();
         let identity = host_identity(&ca);
-        let made = rcgen::generate_simple_self_signed(vec![
-            SERVER_NAME.to_owned(),
-            "127.0.0.1".to_owned(),
-        ])
-        .expect("the server's certificate");
-        let (server_pem, server_key_pem) = (made.cert.pem(), made.signing_key.serialize_pem());
+        let (server_pem, server_key_pem) = server_identity();
         let files = Files::write(scratch, &ca.pem(), (&server_pem, &server_key_pem));
         let server = Server::start(&files);
         let runtime = Runtime::new().expect("the switch's runtime");
@@ -224,32 +212,4 @@ fn server_restart(rig: &mut Rig) -> Result<(), String> {
         return Err("the restarted server never listed the hosts".to_owned());
     }
     Ok(())
-}
-
-/// The CA of the hosts' certificates: hostkeeper's CA as the server sees it.
-fn ca() -> CertifiedIssuer<'static, KeyPair> {
-    let mut params = CertificateParams::new(Vec::<String>::new()).expect("CA params");
-    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    params.distinguished_name = DistinguishedName::new();
-    params
-        .distinguished_name
-        .push(DnType::CommonName, "test-only hostkeeper CA");
-    let key = KeyPair::generate().expect("a CA key");
-    CertifiedIssuer::self_signed(params, key).expect("the CA")
-}
-
-/// The host's certificate and key, as PEM, in the shape hostkeeper issues: one DNS name, the
-/// host id, and client authentication alone.
-fn host_identity(ca: &CertifiedIssuer<'static, KeyPair>) -> (String, String) {
-    let key = KeyPair::generate().expect("a host key");
-    let mut params = CertificateParams::new(vec![HOST_ID.to_owned()]).expect("host params");
-    let uri = Ia5String::try_from(HOST_ROLE_URI.to_owned()).expect("an IA5 URI");
-    params.subject_alt_names.push(SanType::URI(uri));
-    params.distinguished_name = DistinguishedName::new();
-    params
-        .distinguished_name
-        .push(DnType::CommonName, format!("host:{HOST_ID}"));
-    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-    let cert = params.signed_by(&key, ca).expect("the host certificate");
-    (cert.pem(), key.serialize_pem())
 }
