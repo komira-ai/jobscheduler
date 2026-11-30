@@ -392,6 +392,35 @@ impl Profile {
         self.runs.iter().filter(|r| r.slots.len() > slot).count()
     }
 
+    /// The largest value at start slot `slot` among the kept runs that reached it, unweighted
+    /// and undecayed; `None` when no kept run reached it (or `slot` is not a start slot).
+    pub fn slot_max(&self, slot: usize) -> Option<u32> {
+        self.runs
+            .iter()
+            .filter_map(|r| r.slots.get(slot))
+            .copied()
+            .max()
+    }
+
+    /// The largest peak after 128 s among the kept runs that lasted past it, unweighted and
+    /// undecayed; `None` when no kept run did.
+    pub fn tail_max(&self) -> Option<u32> {
+        self.runs
+            .iter()
+            .filter(|r| r.tail_secs > 0)
+            .map(|r| r.tail_peak)
+            .max()
+    }
+
+    /// Each kept run's peak (the largest of its start slots and its peak after 128 s), the
+    /// oldest kept run first.
+    pub fn peaks(&self) -> Vec<u32> {
+        self.runs
+            .iter()
+            .map(|r| r.slots.iter().copied().fold(r.tail_peak, u32::max))
+            .collect()
+    }
+
     /// The decayed mean after 128 s at `at_ms`; `None` when no run lasted past
     /// 128 s, or every such run is too old to weigh.
     pub fn tail(&self, at_ms: u64) -> Option<u32> {
@@ -739,6 +768,14 @@ fn parse(unit: Unit, run: RunSeries<'_>, ended_ms: u64) -> Option<Parsed> {
         peak,
         secs,
     })
+}
+
+/// A run's start-slot values as [`Profile`] would keep them in `unit`, and its peak after 128 s
+/// when it lasted past it (`None` otherwise); `None` for a series with no point.
+pub(crate) fn slot_values(unit: Unit, run: RunSeries<'_>) -> Option<(Vec<u32>, Option<u32>)> {
+    let parsed = parse(unit, run, 0)?;
+    let tail = (parsed.kept.tail_secs > 0).then_some(parsed.kept.tail_peak);
+    Some((parsed.kept.slots, tail))
 }
 
 /// Whether a CPU series agrees with the run's exact CPU time: its total (sum of point x

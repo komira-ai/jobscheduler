@@ -1,10 +1,22 @@
 # Booking memory from the learned profiles, without killing a job on a wrong estimate
 
-Status: design for review. Nothing on this page is built except its step 2, the memory shadow
-(komira-ai/jobscheduler#1254), step 1a, the retry of a job the kernel ends for host memory (at once on another host, whatever
-its policy and however often), the pools' default of 90 for `memory_schedulable_percent`, step 1b, what such a run
-teaches its class (komira-ai/jobscheduler#1317), and step 1d, the retry with more memory of a job killed at its own memory
-limit. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
+Status: design for review. Built: step 1a, the retry of a job the kernel ends for host memory (at
+once on another host, whatever its policy and however often), the pools' default of 90 for
+`memory_schedulable_percent`, step 1b, what such a run teaches its class
+(komira-ai/jobscheduler#1317), step 1d, the retry with more memory of a job killed at its own
+memory limit, step 2, the memory shadow (komira-ai/jobscheduler#1254), and step 3, the remaining
+maximum with its checks and its own shadow counts (komira-ai/jobscheduler#1319). The placer does
+not read the swap in use the agents report (step 1c, komira-ai/jobscheduler#1315) yet, so `R`
+reads the non-file memory alone.
+
+**Changed by the owner's ruling for curves (as komira-ai/jobscheduler#1336 did for CPU):** a class
+is charged its remaining maximum from its first kept memory run, with no count of runs to wait
+for; the six checks of section 4 are measured and counted on `/metrics` and gate nothing; and under
+`on` every curve host books memory by remaining maximum unless `--memory-curve-hosts` names some.
+Where the sections below say a class books flat until a check holds, or that a host must be named,
+read them as the design this ruling replaced. A host-memory kill is still retried and taught (step
+1), and the measured floor, the 10% that is never booked and the store's capacity rule of
+section 5 still hold. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
 question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The
 owner has since asked that placement use the memory profiles too. This page says how, and what keeps a host safe
@@ -226,7 +238,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 3. **The remaining maximum on named hosts,** behind `--memory-curve-hosts`, with the checks of section 4 and the tests
    of section 7. Under `shadow` it adds the remaining maximum's own `sooner` and too-low counts beside the per-slot
    ones, so the two can be compared on the same days. It runs under `shadow` for at least two working days before
-   step 4.
+   step 4. Built; no host is named yet.
 4. **Host preparation, then the canary.** Swap on the named host; `memory_schedulable_percent` is already the pools' default, 90. Then one
    host for a working day, three hosts, all six.
 
@@ -398,7 +410,10 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 - That is the main risk this page takes, and the canary is how it is measured.
 
 ## 4. Fallback to flat
-A class books flat at the next pass unless all six hold.
+Since the ruling at the top of this page, the six checks below are measurements: a class is
+charged its remaining maximum from its first kept memory run whatever they say, and `/metrics`
+counts the classes that pass each (`js_memory_curve_class_checks`). As designed, a class booked
+flat at the next pass unless all six held.
 1. **Scored:** 16 scored memory runs (`CHECK_RUNS`), as CPU's check 1.
 2. **Shaped:** the memory profile's existing `shaped` test, curve error at most 80% of flat (`FIT_PERMILLE`). A class
    whose memory does not change over its life gains nothing.
@@ -568,7 +583,7 @@ The minimum, in the repository's simulator and unit tests:
   only if its memory then rose.
 - **The rise:** a class whose longest runs are its heaviest gives a charge that does not rise with age. A job that
   outlives every kept run, including one that reaches 128 s where no kept run did, is charged flat, and that run
-  counts as a miss.
+  counts as a miss when its memory then rose (check 3).
 - **The remaining maximum's own counts:** under `shadow` its `sooner`, too-low and check counts are written beside
   the shadow's.
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses

@@ -22,16 +22,20 @@
 //!   cannot read loads nothing: the start teaches the sizes from the ended jobs as before, and
 //!   writes what it sizes from, so the next start loads it.
 //!
-//! A row is named by its kind, `s` for a summary and `c` for a class's profiles, and the hex of
-//! its key's stored form ([`js_sizing::Key::encode`]). A row that does not decode is left out of
-//! the history (its key is cold) and deleted by the next write.
+//! A row is named by its kind, `s` for a summary, `c` for a class's profiles and `m` for what its
+//! memory checks measured ([`js_sizing::StoredMemoryChecks`]: written and deleted with the class's
+//! row), and the hex of its key's stored form ([`js_sizing::Key::encode`]). A row that does not
+//! decode is left out of the history (its key is cold) and deleted by the next write, and so is a
+//! memory checks row of a class with no row. A class with no memory checks row (a server of a
+//! build before it kept none) starts its memory checks' windows empty. A build before the `m` kind
+//! reads such a row as one of no kind it writes, and deletes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{
     Booked, IdSource, JobId, JobStore, JobStoreError, SizesHead, SizesWrite, StoredHead,
 };
-use js_sizing::{Key, StoredClass, Summaries, Summary};
+use js_sizing::{Key, StoredClass, StoredMemoryChecks, Summaries, Summary};
 use js_state::{StoreTime, Version};
 use tracing::{info, warn};
 
@@ -50,6 +54,9 @@ const SUMMARY: char = 's';
 /// The first letter of a class's row name.
 const CLASS: char = 'c';
 
+/// The first letter of the row name of what a class's memory checks measured.
+const MEMORY_CHECKS: char = 'm';
+
 /// What the store holds of the learned sizes, as far as this server wrote or read it, and what
 /// changed since its last write.
 #[derive(Debug, Default)]
@@ -62,6 +69,8 @@ pub(super) struct Stored {
     summaries: BTreeSet<Key>,
     /// The keys whose class has a row of its profiles.
     classes: BTreeSet<Key>,
+    /// The keys whose class has a row of what its memory checks measured.
+    memory: BTreeSet<Key>,
     /// The keys whose summary changed since the last write.
     changed_summaries: BTreeSet<Key>,
     /// The keys whose class's profiles changed since the last write.
@@ -151,6 +160,9 @@ struct Rows {
     profiles: Profiles,
     summary_keys: BTreeSet<Key>,
     class_keys: BTreeSet<Key>,
+    /// What the memory checks rows held, until every row is read ([`Rows::settle`]).
+    memory: BTreeMap<Key, StoredMemoryChecks>,
+    memory_keys: BTreeSet<Key>,
     unread: BTreeSet<String>,
 }
 
@@ -169,10 +181,24 @@ impl Rows {
                     .insert(key.clone(), ClassProfile::of_stored(class));
                 self.class_keys.insert(key)
             }),
+            Some((MEMORY_CHECKS, key)) => StoredMemoryChecks::decode(bytes)
+                .map(|checks| self.memory.insert(key, checks).is_none()),
             _ => None,
         };
         if taken.is_none() {
             self.unread.insert(name);
+        }
+    }
+
+    /// Gives each class read the memory checks its row held, once every row is read; a memory
+    /// checks row of a class with no row is left out, and deleted by the next write.
+    fn settle(&mut self) {
+        for (key, checks) in std::mem::take(&mut self.memory) {
+            if self.profiles.take_memory(&key, checks) {
+                self.memory_keys.insert(key);
+            } else {
+                self.unread.insert(row_name(MEMORY_CHECKS, &key));
+            }
         }
     }
 }
@@ -209,12 +235,19 @@ impl JobSizes {
         let profiles = self.profiles.as_ref();
         let held_classes = profiles.map_or(0, Profiles::len);
         let class_of = |key: &Key| profiles.and_then(|profiles| profiles.get(key));
-        let classes = changed_rows(
+        let memory = changed_rows(
+            (classes.clone(), &mut self.stored.memory, held_classes),
+            (MEMORY_CHECKS, |key| class_of(key).is_some()),
+            |key| class_of(key).map(|class| class.stored_memory().encode()),
+            &mut rows,
+        );
+        let mut classes = changed_rows(
             (classes, &mut self.stored.classes, held_classes),
             (CLASS, |key| class_of(key).is_some()),
             |key| class_of(key).map(|class| class.stored().encode()),
             &mut rows,
         );
+        classes.extend(memory);
         let unchanged = self.stored.live.as_ref() == Some(&self.live);
         if rows.is_empty() & unchanged {
             return None;
@@ -292,6 +325,7 @@ impl JobSizes {
         });
         self.stored.summaries.extend(rows.summary_keys);
         self.stored.classes.extend(rows.class_keys);
+        self.stored.memory.extend(rows.memory_keys);
         self.stored.unread.extend(rows.unread);
         self.stored.live = None;
         self.all_changed();
@@ -309,6 +343,7 @@ impl JobSizes {
             writer,
             summaries: rows.summary_keys,
             classes: rows.class_keys,
+            memory: rows.memory_keys,
             unread: rows.unread,
             live: Some(live),
             ..Stored::default()
@@ -412,6 +447,10 @@ impl SchedPlacer {
             stored
                 .unread
                 .extend(rows.class_keys.iter().map(|key| row_name(CLASS, key)));
+            let memory = rows.memory_keys.iter();
+            stored
+                .unread
+                .extend(memory.map(|key| row_name(MEMORY_CHECKS, key)));
             return Ok(None);
         };
         let loaded = LoadedSizes {
@@ -439,6 +478,7 @@ impl SchedPlacer {
             }
             resume = page.resume;
             if resume.is_none() {
+                rows.settle();
                 return Ok(rows);
             }
         }

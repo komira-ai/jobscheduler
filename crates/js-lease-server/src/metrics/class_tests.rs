@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use js_jobs::JobClass;
 
-use super::*;
+use crate::metrics::*;
 
 /// Asserts that the pass sink passes a placement on to the recorder whether the pass tells its
 /// class or not: told without one, the wait counts in the whole family only; told as release,

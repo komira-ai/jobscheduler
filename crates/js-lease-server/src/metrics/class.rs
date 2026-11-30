@@ -37,3 +37,7 @@ impl ClassWaits {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "class_tests.rs"]
+mod tests;

@@ -41,7 +41,9 @@
 //!   The rule, its settings and its counters are described in the `admission` module's
 //!   source. A caller that packs CPU curves itself leaves the CPU of an operation on some
 //!   workers to itself ([`Scheduler::set_cpu_judged`]): no CPU test of the scheduler is made
-//!   there, and its refusals are [`RefusalKind::CpuCurve`];
+//!   there, and its refusals are [`RefusalKind::CpuCurve`]. Likewise it leaves the memory
+//!   tests of an action on some workers to itself ([`Scheduler::set_memory_judged`]), and its
+//!   refusals are [`RefusalKind::MemoryCurve`];
 //! - iOS device leases ([`DEVICE_LEASES_PER_WORKER`]): a request with `ios.device=1`
 //!   goes only to a worker whose report lists a device satisfying every device
 //!   attribute of the request, books that one device by id until the lease ends, and
