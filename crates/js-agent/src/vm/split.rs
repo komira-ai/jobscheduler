@@ -230,6 +230,12 @@ impl Runtime for WithVms {
         self.other.ends_held(id)
     }
 
+    /// The other runtime's: a VM tells no kill for its host's memory, and the other runtime
+    /// holds none of its runs.
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        self.other.host_memory_kill(id)
+    }
+
     fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {
         self.owner(id).cgroup(id)
     }

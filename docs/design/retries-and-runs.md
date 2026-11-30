@@ -4,7 +4,8 @@ Companion to [docs/design.md](../design.md), sections 8.1 and 8.3. Section numbe
 
 The job API's retry policy (`JobSpec.retry`) is specified in [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md),
 which supersedes section 8.1 for jobs (that page, section 2.1). It is opt-in, retries only a start failure or a lost host, and keeps an
-attempt history and each attempt's logs. The text of 8.1 below is the generic core's `RetryPolicy` from the lease design. None of its
+attempt history and each attempt's logs. Outside it, an attempt the kernel ended for its host's memory is retried whatever the policy,
+however often, and does not count against `max_attempts`. The text of 8.1 below is the generic core's `RetryPolicy` from the lease design. None of its
 budgets is in the job API. Only two axes have a counterpart there: not started is a start failure, and loss is a lost host. Task
 failure stays with the client. The own-limit ladder is the service's, outside the policy: a job whose memory it sizes and that is
 killed at its own limit runs again with twice the memory (that page, section 3.3). Eviction is not built.

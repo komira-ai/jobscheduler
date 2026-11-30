@@ -89,8 +89,8 @@ enum Bound {
 type Refusal = (&'static str, String);
 
 /// A start that failed after the slot was taken: the detail for the wire (a code, or a code
-/// and the reason a provider gave, `reason`), the finding's code, its text, and whether the
-/// agent cannot see the host (see `RuntimeError::blind`).
+/// and the reason a provider gave or an input was unavailable for, `reason`), the finding's
+/// code, its text, and whether the agent cannot see the host (see `RuntimeError::blind`).
 type Failure = (Cow<'static, str>, &'static str, String, bool);
 
 /// The failure of a runtime call that was to create the container.

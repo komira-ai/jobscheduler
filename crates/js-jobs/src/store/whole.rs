@@ -47,6 +47,9 @@ pub struct Placement {
     /// Which history sized the job's booking ([`AllocationRecord::sized_from`]); `None` for a
     /// job that named both its CPU and its memory, and for a whole-host placement.
     pub sized_from: Option<SizedFrom>,
+    /// What placement predicted of the job and its host ([`AllocationRecord::prediction`]);
+    /// `None` when the placer predicted nothing.
+    pub prediction: Option<js_types::Prediction>,
     /// The queue notes the engine decided for the job, applied in order to its queue status
     /// in the same transaction (`docs/design/queue-status.md`): what pass 2 told it since the
     /// last pass, then its placement.
@@ -340,6 +343,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 .map(|timeout| now.saturating_add(timeout)),
             wall_limit_secs: placement.wall_limit_secs,
             sized_from: placement.sized_from,
+            prediction: placement.prediction,
             carried: Carried::default(),
         };
         let mut placed = JobRecord {

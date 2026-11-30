@@ -89,11 +89,14 @@ impl Reader {
                 if max_attempts > 1 {
                     lines.push(format!("attempt {} {number}", record.id));
                 }
+                // Attempts the kernel ended for their host's memory are run again outside the
+                // policy, so they widen what it allows.
+                let host_memory = record.attempt.host_memory();
                 observations.attempt_reads.push(AttemptRead {
                     job: record.id.clone(),
                     at: now,
                     number,
-                    max_attempts,
+                    max_attempts: max_attempts.saturating_add(host_memory),
                 });
             }
             if self.states.get(&record.id) == Some(&record.state) {

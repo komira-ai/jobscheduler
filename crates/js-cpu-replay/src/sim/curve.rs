@@ -1,6 +1,11 @@
 //! The curve mode of the replay: classes learn their CPU over a job's age, and the jobs of
-//! a class that passes the four checks book it (`docs/design/placement-profiles-live.md`
-//! sections 2 to 4).
+//! a class that has kept a run book it (`docs/design/placement-profiles-live.md` sections 2
+//! to 4).
+//!
+//! This models the placer's earlier rule, not its present one: a residual carried to every slot,
+//! and a job that books flat charged its flat number at every slot. `js-sched-placer` now charges
+//! such a job by the survival of its class's runs and fades the host's reading into the slots
+//! ahead; the replay does neither.
 //!
 //! Each class learns as the job service's history does (`sizes_profile.rs` in
 //! `js-sched-placer`): at each successful run's end, the series its host recorded
@@ -10,8 +15,9 @@
 //! success, of a class that exists records an unusable one. A run is clean when the replay
 //! slowed it by less than a tenth of its run ([`clean`]), the bound the job service puts on its
 //! node's CPU pressure. Nothing is taught from a job of the held-out part ([`super::Setup`]). A job of
-//! a class that passes [`Checks`] books [`Curve::of`] the profile, with the flat step (the
-//! `Learned` booking) where a slot has too few runs; every other job books flat.
+//! a class whose profile has kept a run books [`Curve::of`] the profile, with the flat step (the
+//! `Learned` booking) where no run reached a slot; every other job books flat. The
+//! four checks ([`js_sizing::Checks`]) gate nothing, as in the job service.
 //!
 //! [`Rule::Packed`](super::Rule::Packed) places by the curves: a host takes a job when, at
 //! every slot ahead, what its jobs are charged ([`Curve::charge`], their flat booking when
@@ -25,8 +31,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checks, Clamp, Curve, Profile, RunSeries,
-    SLOT_SECS, SeriesWindow, TAIL_SLOT,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Clamp, Curve, Profile, RunSeries, SLOT_SECS,
+    SeriesWindow, TAIL_SLOT,
 };
 use js_types::CpuSeries;
 
@@ -100,13 +106,13 @@ impl Learning {
         self.series.push(usable.is_some());
     }
 
-    /// Whether the class passes all four checks.
-    pub(super) fn passes(&self) -> bool {
-        Checks::of(&self.profile, &self.series).pass()
+    /// Whether the class books its curve: its profile has kept a run.
+    pub(super) fn learned(&self) -> bool {
+        self.profile.runs() > 0
     }
 
-    /// The curve of the class with `flat` booked where a slot has too few runs, held to
-    /// `clamp`, as of `now`.
+    /// The curve of the class with `flat` booked where no run reached a slot, held
+    /// to `clamp`, as of `now`.
     fn curve(&mut self, flat: u64, clamp: Clamp, now: u64) -> Rc<Curve> {
         match &self.booked {
             Some((was, curve)) if *was == flat => Rc::clone(curve),
@@ -201,8 +207,8 @@ impl Host {
 
 impl World<'_> {
     /// Gives `new`, a job to be placed at `now`, its curve when the arm books curves and its
-    /// class passes the four checks, however long it has waited at the head; otherwise it keeps
-    /// its flat booking.
+    /// class has kept a run, however long it has waited at the head; otherwise it keeps its flat
+    /// booking.
     pub(super) fn curved(&mut self, new: &mut Running, now: u64) {
         if self.arm.bookings != Bookings::Curve {
             return;
@@ -213,7 +219,7 @@ impl World<'_> {
             most_millis: most,
         };
         let class = self.curves.classes.get_mut(&self.jobs[new.job].class);
-        if let Some(class) = class.filter(|class| class.passes()) {
+        if let Some(class) = class.filter(|class| class.learned()) {
             new.curve = Some(class.curve(new.booking.milli, clamp, now));
         }
     }

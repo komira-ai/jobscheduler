@@ -272,6 +272,9 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
   run (none, idle over 60 days, or one whose runs reach the host) is no fallback: the client's whole history on the job's platform
   stands in its place, and the cold size only when the client has no fresh run either. Its CPU is its own class's learned CPU when
   it has a CPU sample, else the fallback class's, else the client's.
+- The CPU curves follow the same rule. While profiles are kept, each run also teaches its fallback class's profiles. A job whose
+  own class has no curve (no CPU run kept) has its fallback class's curve when that has one: recorded under `--placement-kind-curves shadow`,
+  booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve").
 - The kill floor of the job's own class applies on every path. The fallback's own floor is part of what the fallback asks for
   only while the fallback's kills are frequent: while it is raise-only, after two kill events within 256 of its runs, for 7 days
   after the second. A kill belongs to the key that was killed: one kill of one target, at a booking that is no limit on the farm's

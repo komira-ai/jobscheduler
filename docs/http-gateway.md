@@ -620,8 +620,14 @@ generated paragraph above.
   anonymous and kernel memory, its shared memory and tmpfs pages, and none of the page cache of
   the files it read (on a Mac, the physical footprint of its processes). On Linux
   `used.peak_memory_bytes` is the group's `memory.peak`, which counts that page cache too, so
-  it can be the larger. A client from
-  before the field skips it. A page holds
+  it can be the larger. A job's record also carries `prediction` (what the placer predicted
+  when it placed the job under `--placement-curves shadow` or `on`: the job's CPU and memory
+  with the basis of each, the job's kind's CPU curve (`kindCurveMillis` in the CPU part) when
+  the class has no curve and the kind has one, and the host's CPU and memory over
+  the next 128 seconds),
+  `started_at_ms` (`startedAtMs`, when the attempt started) and `class_name` (`className`),
+  each absent when the job store did not keep it. A client from
+  before the fields skips them. A page holds
   `page_size` records (100 when 0, at most 1000); the filters apply before the page is cut.
   `next_page_token` names the page's last record, its key and which store it came from: the
   next page starts right after it, so no record is read twice or skipped while records are

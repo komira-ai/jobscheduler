@@ -46,6 +46,9 @@ fn row(end: u64, id: &str) -> EndedRow {
         class: Some("komira//src/json:json mojo_compile".to_owned()),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
+        end: None,
     }
 }
 

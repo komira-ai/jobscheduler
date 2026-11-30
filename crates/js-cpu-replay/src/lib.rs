@@ -12,7 +12,11 @@
 //! ([`sim::curve`]); `run --learn-days` adds the gate before the curves place jobs: that arm
 //! against the flat step on the days held out from those it learned on ([`gate`]). `shadow`
 //! reads the job service's own log and prints, per class, how close its shadow profiles came to
-//! the runs ([`shadow`]).
+//! the runs ([`shadow`]). `predicted` reads the usage records `js usage --json` prints and lays
+//! what the job service predicted at each placement against the CPU and memory its agents
+//! recorded ([`predicted`]). `pressure` judges a recorded series of the hosts' CPU pressure
+//! against the host-load bound and names the classes of work that ran on a host over it, from
+//! the same usage records ([`pressure`]).
 //!
 //! The replay reads no clock, random source or environment variable: a trace gives the same
 //! report every time. Only `convert --rows` opens a scratch store, with the wall clock and the
@@ -23,6 +27,8 @@
 pub mod cli;
 pub mod convert;
 pub mod gate;
+pub mod predicted;
+pub mod pressure;
 pub mod report;
 pub mod rows;
 pub mod shadow;

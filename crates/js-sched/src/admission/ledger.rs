@@ -361,6 +361,13 @@ impl WorkerLoad {
         &self.totals
     }
 
+    /// The action leases the newest accepted reading lists as running for its whole window:
+    /// those whose CPU the measurement holds.
+    pub(crate) fn covered(&self) -> BTreeSet<LeaseId> {
+        let covered = self.ledger.iter().filter(|(_, entry)| entry.covered);
+        covered.map(|(lease, _)| *lease).collect()
+    }
+
     /// What taking each lease off the ledger takes off the left side `left`: the lease, its
     /// cores (at least the floor `left` holds for an action lease) and its memory.
     pub(crate) fn charges(&self, left: &Left) -> Vec<(LeaseId, u64, u64)> {

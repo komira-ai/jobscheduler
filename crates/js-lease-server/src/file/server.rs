@@ -14,7 +14,7 @@ use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize};
 use super::{Load, Section};
 use crate::config::backfill::BackfillSetting;
 use crate::config::placement_curves::{
-    WAIT_BOUND_REMOVED, hosts as curve_hosts, memory_hosts as memory_curve_hosts,
+    WAIT_BOUND_REMOVED, hosts as curve_hosts, kinds_of, memory_hosts as memory_curve_hosts,
 };
 use crate::config::{
     BALANCE, BootMode, CpuSlack, CurveSetting, DEFAULT_LEASE_SECS, DEFAULT_RECHECK_MS,
@@ -70,6 +70,7 @@ const SERVER_KEYS: &[&str] = &[
     "cold_memory_bytes_on",
     "cold_cpu_millis_on",
     "placement_curves",
+    "placement_kind_curves",
     "curve_hosts",
     "memory_curve_hosts",
     "usage_db",
@@ -249,7 +250,7 @@ impl AgentKeys {
     }
 
     /// The placement engine's curves mode the file gives (`placement_curves`; `off` when
-    /// the key is absent) with its hosts (`curve_hosts`).
+    /// the key is absent) with its hosts and kind curves.
     pub(crate) fn curves(&self) -> CurveSetting {
         self.curves.clone()
     }
@@ -620,14 +621,16 @@ fn read_tunings(s: &mut Section) -> Result<Tunings, StartupError> {
 /// the flag reads its text; absent, `off`. With it `curve_hosts`, an array of host ids (absent:
 /// every host), the key of `--curve-hosts`, read and refused by the code the flag takes
 /// ([`curve_hosts`]) in every mode, booking only under `on` (`shadow` judges the hosts
-/// `curve_hosts` names by curve, for its log line alone).
-/// Then `memory_curve_hosts`, an array of host ids (absent: none), the key of
-/// `--memory-curve-hosts`, read by the code of `curve_hosts` and refused when it names a host a
-/// given `curve_hosts` does not.
+/// `curve_hosts` names by curve, for its log line alone). `placement_kind_curves` is read as
+/// `--placement-kind-curves` reads its text; absent, `shadow`. Then `memory_curve_hosts`, an
+/// array of host ids (absent: none), the key of `--memory-curve-hosts`, read by the code of
+/// `curve_hosts` and refused when it names a host a given `curve_hosts` does not.
 fn read_curves(s: &mut Section) -> Result<CurveSetting, StartupError> {
     let text = s.string("placement_curves")?;
     let read = text.as_deref().map(parse_curves).transpose();
     let mode = read.map_err(|said| s.fail("placement_curves", &said))?;
+    let kinds = kinds_of(s.string("placement_kind_curves")?.as_deref());
+    let kinds = kinds.map_err(|said| s.fail("placement_kind_curves", &said))?;
     let names = read_strings(s, "curve_hosts")?;
     let hosts = curve_hosts(names.as_deref()).map_err(|said| s.fail("curve_hosts", &said))?;
     let names = read_strings(s, "memory_curve_hosts")?;
@@ -637,6 +640,7 @@ fn read_curves(s: &mut Section) -> Result<CurveSetting, StartupError> {
         mode: mode.unwrap_or_default(),
         settings: CurveSettings {
             hosts,
+            kinds,
             memory_hosts,
         },
     })

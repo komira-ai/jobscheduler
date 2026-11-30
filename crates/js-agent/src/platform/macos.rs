@@ -770,9 +770,9 @@ pub(crate) type Checks = (
 /// None; the signature is the Linux build's.
 pub(crate) fn checks(
     _backend: &Backend,
-    _machine: &dyn Machine,
+    _machine: &std::sync::Arc<dyn Machine>,
     _watch: Vec<PathBuf>,
-    _settle: Duration,
+    _settle: (Duration, Option<crate::lifecycle::Wake>),
 ) -> Result<Checks, String> {
     let sampler: Box<dyn NodeSampler> = Box::new(HostSampler::new(MacHost::new()));
     Ok((Box::new(NoChecks), Ok(sampler)))
@@ -834,6 +834,7 @@ mod tests {
             pool: "macs".into(),
             agent_version: "0.1.0".into(),
             swap_bytes: None,
+            agent_start_secs: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 1000,

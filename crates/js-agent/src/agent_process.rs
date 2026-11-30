@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn a_start_takes_the_id_from_its_state_root() {
         let dir = TestDir::under(std::env::temp_dir(), "agent-process-start");
-        handover::leave_process(dir.path(), LEFT, Duration::from_secs(3600)).unwrap();
+        handover::leave_process(dir.path(), LEFT, Duration::from_secs(3600), "0.1.0").unwrap();
         let mut err = Vec::new();
         assert_eq!(at_start(Some(dir.path()), &mut err).as_deref(), Some(LEFT));
         assert!(!dir.path().join(handover::PROCESS_FILE).exists());

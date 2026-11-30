@@ -14,7 +14,7 @@ use js_state::{Cond, ManualClock, Store, StoreTime, Txn};
 use js_types::{CpuSeries, HostId, MemorySeries};
 use js_usage::{
     AllocationId, Booked as UsageBooked, DrainOutcome, EndedHistory, EndedReason, EndedRow,
-    ProfileKey, Used,
+    JobOutcome, OutcomeReason, OutcomeState, ProfileKey, Used,
 };
 
 use super::{Freed, answer_retired, ended_reason, free_allocation, profile_of, reason_of, used_of};
@@ -96,6 +96,38 @@ fn a_confirmation_frees_with_the_reason_of_the_jobs_end() {
     for (index, (found, expected)) in cases.into_iter().enumerate() {
         assert_eq!(found, expected, "case {index}");
     }
+}
+
+/// The allocation of an attempt the kernel ended for its host's memory is freed for memory,
+/// whether a retry followed it (the job is queued again, its last attempt marked retried) or the
+/// job ended failed with that reason. It catches a host-memory retry freed as a refused start,
+/// the reason a retry that is no start failure or loss would otherwise get, and a retried
+/// attempt freed for another reason than a job that ended so.
+#[test]
+fn a_host_memory_end_frees_its_allocation_for_memory() {
+    let (_store, jobs) = tables();
+    let killed = JobEnd::HostMemory {
+        exit_code: Some(137),
+        output: Output::default(),
+    };
+    let run = |id: &str| {
+        let (job, _) = placed(&jobs, id, "host-a", spec(), BOOKED);
+        jobs.transition(&job.id, JobState::Placed, JobState::Starting)
+            .unwrap();
+        jobs.transition(&job.id, JobState::Starting, JobState::Running)
+            .unwrap()
+    };
+    let retried = run("job-retried");
+    let now = jobs.now().unwrap();
+    let queued = jobs
+        .retry_txn(&retried.id, AttemptRecord::of_end(&killed), now)
+        .unwrap();
+    assert_eq!(queued.state, JobState::Queued);
+    assert_eq!(reason_of(&queued), EndReason::Memory);
+    let ended = run("job-ended");
+    let failed = jobs.end_job(&ended.id, killed).unwrap();
+    assert_eq!(failed.state, JobState::Failed);
+    assert_eq!(reason_of(&failed), EndReason::Memory);
 }
 
 /// The allocation of an attempt the kernel killed at its own memory limit, which the job service
@@ -359,6 +391,14 @@ fn a_freed_job_allocation_writes_one_usage_row() {
             class: Some(js_sched_placer::sizes::class_name(&job)),
             attempt: None,
             memory_series: None,
+            started_ms: Some(ms(job.started_at.unwrap().as_duration())),
+            prediction: None,
+            // The job exited 0 before its host was confirmed gone or read absent: its row
+            // says so either way.
+            end: Some(JobOutcome {
+                state: OutcomeState::Succeeded,
+                reason: Some(OutcomeReason::Exit),
+            }),
         };
         assert_eq!(history_rows(&store), [row], "{freed:?}");
         assert_eq!(usage_keys(), 2, "{freed:?}: the row and its index entry");
@@ -868,4 +908,79 @@ fn each_attempt_of_a_retried_job_writes_its_own_usage_row() {
         (Some(ms(not_before, second.created_at)), Some(0)),
         "{name}: the second attempt waited from its backoff's end and never started"
     );
+}
+
+/// A prediction with every part present, for the tests of what a free copies.
+fn predicted() -> js_types::Prediction {
+    use js_types::{CpuBasis, CpuPrediction, CurveMode, HostProjection, MemoryBasis};
+    use js_types::{MemoryPrediction, Prediction, Slots};
+    let slots = |value: u64| Slots::new(vec![value; js_types::PREDICTION_SLOTS]).unwrap();
+    Prediction {
+        at_ms: 1_234,
+        mode: CurveMode::On,
+        cpu: CpuPrediction {
+            flat_millis: 1_500,
+            basis: CpuBasis::Curve(slots(900)),
+            booked_by_curve: true,
+            kind_curve: None,
+        },
+        memory: MemoryPrediction {
+            flat_mib: 1_024,
+            basis: MemoryBasis::Unscored,
+        },
+        host_cpu: Some(HostProjection {
+            charged: slots(2_000),
+            residual: 100,
+            limit: 8_000,
+        }),
+        host_memory: None,
+    }
+}
+
+/// Asserts that the history row of a freed job carries the prediction its placement stored and
+/// the start of its attempt (in milliseconds, as the job's record holds it), that a job placed
+/// with no prediction writes none, and that a job that never started writes no start. A start
+/// is told from the job's record, so a job freed after running reads the time it started.
+#[test]
+fn the_history_row_of_a_free_carries_the_prediction_and_the_start() {
+    let (time, store, jobs) = timed();
+    let id = JobId::parse("job-p").unwrap();
+    let new = NewJob {
+        id: Some(id.clone()),
+        spec: spec(),
+        priority: 0,
+        client: None,
+    };
+    jobs.insert_queued(new).unwrap();
+    time.advance(Duration::from_secs(2));
+    let placement = js_jobs::Placement {
+        prediction: Some(predicted()),
+        ..js_jobs::Placement::default()
+    };
+    jobs.place_with(&id, HostId::new("host-a").unwrap(), BOOKED, placement)
+        .unwrap();
+    jobs.transition(&id, JobState::Placed, JobState::Starting)
+        .unwrap();
+    jobs.transition(&id, JobState::Starting, JobState::Running)
+        .unwrap();
+    time.advance(Duration::from_secs(3));
+    let exited = JobEnd::Exited {
+        exit_code: 0,
+        output: Output::default(),
+    };
+    jobs.end_job(&id, exited).unwrap();
+    free_allocation(&jobs, &id, Freed::HostConfirmed).unwrap();
+
+    let (unplaced, _) = placed(&jobs, "job-n", "host-a", spec(), BOOKED);
+    jobs.end_job(&unplaced.id, JobEnd::Lost).unwrap();
+    free_allocation(&jobs, &unplaced.id, Freed::ProviderAbsent).unwrap();
+
+    let rows = history_rows(&store);
+    let of = |name: &str| rows.iter().find(|row| row.id.as_str() == name).unwrap();
+    let started = jobs.get_job(&id).unwrap().unwrap().started_at.unwrap();
+    let started_ms = u64::try_from(started.as_duration().as_millis()).unwrap();
+    assert_eq!(of("job-p").prediction, Some(predicted()));
+    assert_eq!(of("job-p").started_ms, Some(started_ms));
+    assert_eq!(of("job-n").prediction, None);
+    assert_eq!(of("job-n").started_ms, None);
 }

@@ -25,6 +25,7 @@ const NEED_AGENT_POOL: &[&str] = &[
     "--score-slack-tolerance-ppm",
     "--key-share-percent",
     "--placement-curves",
+    "--placement-kind-curves",
     "--curve-hosts",
     "--memory-curve-hosts",
     "--cold-cpu-millis",

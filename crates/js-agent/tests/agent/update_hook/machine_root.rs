@@ -17,7 +17,7 @@ use js_agent::update_hook::{
     Class, ConnectParams, Done, Held, Outcome, Reason, Record, Step, UpdateInfo,
 };
 
-use super::lease_port::{all_unreachable, lease, reach};
+use super::lease_port::{all_unusable, lease, reach};
 use super::machine::Tree;
 use super::step_rig::as_root;
 use crate::jobs::private;
@@ -349,7 +349,7 @@ fn an_unusable_state_root_is_the_leases_error_with_or_without_a_token_and_nothin
     for (root, said) in unusable_roots(&files) {
         for token in [Some(token.clone()), None] {
             let params: ConnectParams = reach(NO_SERVER, Some(root.clone()), token.clone());
-            for text in all_unreachable(&lease(&params, RequestLimit::DEFAULT)) {
+            for text in all_unusable(&lease(&params, RequestLimit::DEFAULT)) {
                 assert_eq!(text, said, "{}, token {token:?}", root.display());
             }
         }
@@ -373,7 +373,7 @@ fn the_lease_server_of_these_tests_is_refused_before_any_socket() {
         None,
         Some(tree.files.write("t", "token-0123456789abcdef", 0o600)),
     );
-    for text in all_unreachable(&lease(&params, RequestLimit::DEFAULT)) {
+    for text in all_unusable(&lease(&params, RequestLimit::DEFAULT)) {
         assert_eq!(text, NO_SERVER_SAID);
     }
 }

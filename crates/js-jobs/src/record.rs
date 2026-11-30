@@ -444,17 +444,17 @@ pub struct JobRecord {
     pub failed_prepares: u32,
     /// The hosts the job is kept off, each with until when: those its failed prepares bar,
     /// written with the count by [`crate::JobStore::fail_prepare_with`], and those that refused
-    /// its start as held or for capacity, written by [`crate::JobStore::requeue_held`]. Kept while the job is
-    /// queued, so the bars survive the deletion of its mark. Empty on a row that never had any.
+    /// its start for a cause of the host, written by [`crate::JobStore::requeue_held`]. Kept while
+    /// the job is queued, so the bars survive the deletion of its mark. Empty on none.
     pub prepare_bars: BTreeMap<HostId, Exclusion>,
-    /// The host of each start of the job that a held host refused (the agent's code
-    /// `host-held`) and that sent the job back to the queue, in order: appended by
-    /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
+    /// The host of each start of the job that a held host refused (`host-held`) and that sent it
+    /// back to the queue, in order: appended by [`crate::JobStore::requeue_held`]. Empty on none.
     pub held_refusals: Vec<HostId>,
-    /// The host of each start of the job that a host refused for capacity (the agent's code
-    /// `no-capacity`) and that sent the job back to the queue, in order: appended by
-    /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
+    /// As [`JobRecord::held_refusals`], for a host that refused it for capacity (`no-capacity`).
     pub capacity_refusals: Vec<HostId>,
+    /// As [`JobRecord::held_refusals`], for a host whose input provider did not mount a source of
+    /// the job within its agent's wait (`input-unavailable: provider-wait`).
+    pub input_refusals: Vec<HostId>,
     /// Why it waits, its placement attempts and its newest events (`docs/design/queue-status.md`).
     pub queue: QueueTrail,
     /// Its current attempt, the attempts that ended and when the next may be placed.
@@ -564,19 +564,19 @@ pub struct AllocationRecord {
     pub freed_at: Option<StoreTime>,
     /// Why it was freed.
     pub end_reason: Option<EndReason>,
-    /// For a placement that books the whole host: when the agent must have reported the host
-    /// ready (design section 5.4), as [`crate::Placement::prepare_timeout`] after the placement
-    /// and, after a hello, as [`crate::JobStore::restart_prepare`] sets it. `None`: no deadline
-    /// (a share of a host, and a row written before this field).
+    /// For a whole-host placement: when the agent must have reported the host ready (design
+    /// section 5.4), as [`crate::Placement::prepare_timeout`] after the placement and, after a
+    /// hello, as [`crate::JobStore::restart_prepare`] sets it. `None`: no deadline.
     pub prepare_deadline: Option<StoreTime>,
-    /// The placement's wall limit in seconds when it is shorter than the job's own
-    /// ([`JobSpec::wall_limit_secs`]), as [`crate::Placement::wall_limit_secs`] gives it. `None`:
-    /// the job's own.
+    /// The placement's wall limit in seconds when shorter than the job's own, as
+    /// [`crate::Placement::wall_limit_secs`] gives it. `None`: the job's own.
     pub wall_limit_secs: Option<u64>,
-    /// Which history sized the job's booking, as [`crate::Placement::sized_from`] gives it, when
-    /// the history sized it. `None`: the job named both its CPU and its memory, or the row was
-    /// written before the field.
+    /// Which history sized the job's booking ([`crate::Placement::sized_from`]). `None`: the job
+    /// named both its CPU and its memory, or the row predates the field.
     pub sized_from: Option<SizedFrom>,
+    /// What placement predicted of the job and its host ([`crate::Placement::prediction`]).
+    /// `None`: the placer predicted nothing, or the row predates the field.
+    pub prediction: Option<js_types::Prediction>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }

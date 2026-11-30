@@ -47,7 +47,10 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// remembers the fences of the jobs it stopped, was told to stop or saw end (the newest of
 /// them, a bounded number), keeps them in its state root across a restart, and runs
 /// nothing for a start whose fence is among them (a stop that names no allocation retires
-/// every fence of the job). The same job id under a new allocation is a new fence and
+/// every fence of the job, but for a [`StopReason::Replaced`] one of a job whose ended
+/// attempt the agent holds the fence of, which is for that attempt and retires nothing
+/// more). The
+/// same job id under a new allocation is a new fence and
 /// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
 /// it holds that wait to start are not started and their fences are retired, and the starts
 /// that reach it while the silence lasts are refused; its running jobs run on to their wall
@@ -483,6 +486,30 @@ pub struct JobResult {
         deserialize_with = "log_sink::lenient"
     )]
     pub memory_series: Option<MemorySeries>,
+    /// Whether the kernel's OOM killer ended the job because its host ran short of memory,
+    /// not for a memory limit inside its lease: set beside a `failed` outcome, whose exit
+    /// status (137, a kill) it keeps, by an agent that tells the two kills apart (on the
+    /// `crun` runtime, from the lease cgroup's `memory.events`). The server then ends the
+    /// attempt for its host's memory and runs the job again on another host
+    /// (`docs/design/memory-over-time.md`, build step 1a). Left out of the text when false.
+    /// Never part of the result's acceptance: a value that is not a boolean reads as false.
+    /// A server from before the field ignores it, and a result from an agent from before it
+    /// reads as false, so its kill stays a plain failure.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_flag"
+    )]
+    pub host_memory: bool,
+}
+
+/// Decodes an optional flag leniently ([`log_sink::lenient`]): a value that is not a boolean
+/// reads as false, so it never fails the result around it.
+fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    log_sink::lenient(deserializer).map(|flag: Option<bool>| flag.unwrap_or(false))
 }
 
 /// What one job used while it ran, as its host read it from the job's control group once it
@@ -832,6 +859,9 @@ pub struct JobResultAck {
 ///
 /// The agent stops the job whatever the reason, and an agent from before the field ignores
 /// it: the reason is what the agent tells its operator, never a second rule of what to stop.
+/// It only says which fences a stop of a job the agent does not hold retires: every fence of
+/// the job, but for a [`StopReason::Replaced`] stop of a job whose ended attempt the agent
+/// fenced, which is for that attempt alone.
 /// A reason this version does not know reads as [`StopReason::Unknown`], so a stop from a
 /// newer server is still a stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

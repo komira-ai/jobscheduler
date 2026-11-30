@@ -8,7 +8,8 @@
 //! 1. **The listing is committed** ([`commit_listing`]). Each listed job is compared with the
 //!    store, one transaction per step, each step carrying the allocation change that goes with
 //!    it: `starting` moves placed to starting; `running` moves to running and stamps the start
-//!    (the wall clock runs from there); a result moves the job to its end (or, for a start
+//!    (the wall clock runs from there), and tells the metrics the time from the job's placement
+//!    to that commit ([`MetricsSink::job_started`]); a result moves the job to its end (or, for a start
 //!    refused for a cause of the host with an attempt left under the job's retry policy, back
 //!    to the queue for its next attempt, [`crate::job_retry`]) and its allocation to
 //!    releasing, and is acknowledged; a start the host refused as held (`host-held`), for
@@ -63,7 +64,7 @@ use js_jobs::{
     JobEnd, JobId, JobRecord, JobState, JobStoreError, LogLengths, Orphan, Output, ResourceUsage,
     StartFailure,
 };
-use js_types::{CpuSeries, HostId, MemorySeries, Resources};
+use js_types::{CpuSeries, HostId, MemorySeries, Os, Resources};
 use tracing::warn;
 
 use crate::job_alloc::{self, Freed};
@@ -160,6 +161,10 @@ pub(crate) struct BeatContext<'a> {
     /// What the registry books for the host, which a start of the whole host books; `None`
     /// when it is not known.
     pub(crate) shape: Option<&'a Resources>,
+    /// The operating system the host's agent reported (its `os` capability), which a job's
+    /// first move to running is counted under ([`MetricsSink::job_started`]); `None` for a host
+    /// that reported none the server knows.
+    pub(crate) os: Option<Os>,
     /// The sinks of live logs a start carries, when the server has one and the host's agent
     /// reported that it uploads ([`crate::logs`]); `None` otherwise.
     pub(crate) logs: Option<&'a LogGrants>,
@@ -444,7 +449,12 @@ fn report(
     let Some(result) = &held.result else {
         match held.state {
             HeldState::Starting => advance(jobs, job, JobState::Starting)?,
-            HeldState::Running => advance(jobs, job, JobState::Running)?,
+            HeldState::Running => {
+                let before = job.state;
+                let job = advance(jobs, job, JobState::Running)?;
+                tell_started(context, before, &job);
+                job
+            }
             HeldState::ExitedUnacked | HeldState::Unknown => job,
         };
         return Ok(None);
@@ -454,8 +464,9 @@ fn report(
 
 /// Commits the result the host of `context` lists for `job`, which it holds, and returns the
 /// verdict on it: the one place a listed result is recorded. A start the host refused as held
-/// (`host-held`), for capacity (`no-capacity`) or while it fetches the job's bundle
-/// (`bundle-pending`) sends the job back to the queue instead,
+/// (`host-held`), for capacity (`no-capacity`), while it fetches the job's bundle
+/// (`bundle-pending`) or because its input provider did not mount a source within the agent's
+/// wait (`input-unavailable: provider-wait`) sends the job back to the queue instead,
 /// freeing its allocation, and is answered [`Ack::Accepted`] ([`job_held::held_or_end`]).
 /// Otherwise the job ends as [`end_of`] reads the result (or, for the refusal of a job such
 /// refusals sent back too often, with a detail naming the hosts), in one transaction with its allocation's move to releasing, after the steps
@@ -463,7 +474,8 @@ fn report(
 /// already ended is left as it is ([`Ack::Duplicate`]); an end its state cannot take is logged
 /// and changes nothing ([`Ack::Stale`]); an outcome this version does not know is left
 /// unanswered. An end that retries ([`job_retry::end_or_retry`]: a start refused for a cause of
-/// the host, when the job's retry policy leaves another attempt) queues the job's next attempt
+/// the host, when the job's retry policy leaves another attempt, or a kill for its host's
+/// memory, within its bound whatever the policy) queues the job's next attempt
 /// instead of ending it, and is answered [`Ack::Accepted`] too; a result the host resends after
 /// that names the allocation, now releasing, of a job that is queued, whose state takes no end,
 /// and is answered [`Ack::Stale`]. A start failure is told to the metrics when it ends the job.
@@ -499,6 +511,7 @@ fn commit_result(
         JobEnd::Exited { .. }
             | JobEnd::WallLimit { .. }
             | JobEnd::Memory { .. }
+            | JobEnd::HostMemory { .. }
             | JobEnd::InputFailed { .. }
     );
     let job = if ran {
@@ -527,6 +540,21 @@ fn commit_result(
             Ok(Some(Ack::Stale))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Tells the metrics of `job`'s start when the listing just moved it to running from `before`
+/// (placed or starting), once its commit landed: from its placement to that commit, both the
+/// store's stamps (`placed_at` and `started_at`) and so the server's clock, never a host's. A
+/// job that was running already, one the listing could not move (ended, or queued again) and
+/// one without both stamps is not told.
+fn tell_started(context: &BeatContext<'_>, before: JobState, job: &JobRecord) {
+    let moved =
+        matches!(before, JobState::Placed | JobState::Starting) & (job.state == JobState::Running);
+    let stamps = job.started_at.zip(job.placed_at).filter(|_| moved);
+    if let Some((started_at, placed_at)) = stamps {
+        let took = started_at.since(placed_at);
+        context.metrics.job_started(context.os, took);
     }
 }
 
@@ -568,11 +596,19 @@ fn advance(
 /// `memory_series` is kept the same way ([`MemorySeries::new`]).
 ///
 /// A start the agent refused keeps the agent's detail (its code, or its code, `: ` and text
-/// after it, such as a provider's reason) whole as the job's start failure detail: [`StartFailure::InputUnavailable`] for `input-unavailable`, and
+/// after it, such as a provider's reason) whole as the job's start failure detail: [`StartFailure::InputUnavailable`] for `input-unavailable` (read before the first `:`), and
 /// [`StartFailure::AgentRefused`] for any other code and for a refusal without one. A job that
 /// ran and whose result names an input that failed (`input_failure`) is failed for its input
 /// ([`JobEnd::InputFailed`]), whatever its outcome, with the exit status it reported: the
 /// failure is its host's (`docs/design/job-rootfs.md`, section 8).
+///
+/// A `failed` result whose agent says the kernel ended the job for its host's memory
+/// (`host_memory`) ends the attempt for its host's memory ([`JobEnd::HostMemory`]), with the
+/// exit status it reported, which [`crate::job_retry`] retries on another host
+/// (`docs/design/memory-over-time.md`, build step 1a); before an input that failed, since the
+/// kill is what ended the job. The flag beside any other outcome is not the agent's to set,
+/// and is not read; a result without it, as every result of an agent from before it, is a
+/// plain failure.
 pub(crate) fn end_of(job: &JobRecord, result: &JobResult) -> Option<JobEnd> {
     let tail = result.log_tail.clone().unwrap_or_default();
     let logs = result.logs_report().map(|report| LogLengths {
@@ -625,6 +661,12 @@ pub(crate) fn end_of(job: &JobRecord, result: &JobResult) -> Option<JobEnd> {
     let code = result.exit_code;
     let failed = code.filter(|code| *code != 0).unwrap_or(NO_EXIT_CODE);
     let ran = !matches!(result.outcome, Outcome::FailedToStart | Outcome::Unknown);
+    if result.host_memory && result.outcome == Outcome::Failed {
+        return Some(JobEnd::HostMemory {
+            exit_code: code,
+            output,
+        });
+    }
     if let Some(input_failure) = result.input_failure.clone().filter(|_| ran) {
         return Some(JobEnd::InputFailed {
             exit_code: code,
@@ -675,7 +717,8 @@ fn stopped_by_host(detail: Option<&str>) -> bool {
 }
 
 /// The end of a start the agent refused with `detail`, its code or its code, `: ` and text
-/// after it: `input-unavailable` is the host's input failing
+/// after it, the code read as the part before the first `:`: `input-unavailable` (alone, or
+/// followed by `: provider-wait` and the provider's reason) is the host's input failing
 /// ([`StartFailure::InputUnavailable`]), every other detail the agent's refusal
 /// ([`StartFailure::AgentRefused`]), each keeping the detail whole; a refusal without a code
 /// keeps none.
@@ -683,8 +726,8 @@ fn refused(detail: Option<&str>) -> JobEnd {
     let Some(detail) = detail else {
         return JobEnd::FailedToStart(StartFailure::AgentRefused);
     };
-    let failure = match detail {
-        refusal::INPUT_UNAVAILABLE => StartFailure::InputUnavailable,
+    let failure = match detail.split(':').next() {
+        Some(refusal::INPUT_UNAVAILABLE) => StartFailure::InputUnavailable,
         _ => StartFailure::AgentRefused,
     };
     JobEnd::Refused {
@@ -810,6 +853,10 @@ pub(crate) fn exclusive_of(live: &[(AllocationRecord, Option<JobRecord>)]) -> Op
 #[cfg(test)]
 #[path = "per_job_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "per_job_refused_tests.rs"]
+mod refused_tests;
 
 #[cfg(test)]
 #[path = "per_job_unknown_tests.rs"]

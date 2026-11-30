@@ -14,6 +14,7 @@ use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
 use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
 use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
+use js_testkit::dir::TestDir;
 use js_types::HostId;
 use tower::ServiceExt;
 
@@ -41,6 +42,8 @@ struct Fixture {
     recorder: Arc<Recorder>,
     /// Every job id.
     ids: Vec<String>,
+    /// The procfs of the server's process ([`super::process_tests::procfs`]).
+    procfs: TestDir,
 }
 
 fn job_id(text: &str) -> JobId {
@@ -122,6 +125,9 @@ async fn fixture(name: &str) -> Fixture {
     let recorder = Arc::new(Recorder::default());
     recorder.job_placed(Duration::from_secs(1));
     recorder.job_placed(Duration::from_secs(45));
+    recorder.job_started(Some(Os::Linux), Duration::from_millis(80));
+    recorder.job_started(Some(Os::Linux), Duration::from_secs(3));
+    recorder.job_started(Some(Os::Macos), Duration::from_secs(90));
     for failure in [
         StartFailure::NoCapacity,
         StartFailure::StartTimeout,
@@ -136,6 +142,7 @@ async fn fixture(name: &str) -> Fixture {
     (0..3).for_each(|_| recorder.job_retried(RetryOutcome::StartFailed));
     recorder.job_retried(RetryOutcome::HostLost);
     (0..2).for_each(|_| recorder.job_retried(RetryOutcome::Memory));
+    (0..2).for_each(|_| recorder.job_retried(RetryOutcome::HostMemory));
     (0..2).for_each(|_| recorder.attempts_exhausted());
     recorder.store_write_failed();
     recorder.job_pass_took(Duration::from_millis(3));
@@ -193,9 +200,12 @@ async fn fixture(name: &str) -> Fixture {
     recorder.request_served(beat, Duration::from_millis(3), bill(31, 4));
     recorder.request_served("GetJob", Duration::from_millis(2), bill(1, 1));
     recorder.request_served(beat, Duration::from_millis(40), bill(27, 3));
-    recorder.placement_pass_took(PlacementPass::Always, Duration::from_millis(20));
-    recorder.placement_pass_took(PlacementPass::IfChanged, Duration::from_millis(1));
-    recorder.placement_pass_took(PlacementPass::IfChanged, Duration::from_millis(3));
+    let jobs = |examined, placed| PassJobs { examined, placed };
+    let always = PlacementPass::Always;
+    recorder.placement_pass_took(always, Duration::from_millis(20), jobs(5, 2));
+    let if_changed = PlacementPass::IfChanged;
+    recorder.placement_pass_took(if_changed, Duration::from_millis(1), jobs(0, 0));
+    recorder.placement_pass_took(if_changed, Duration::from_millis(3), jobs(3, 1));
     let mut ids = Vec::new();
     let named = [
         queued, placed_job, starting, cancelled, refused, whole, young,
@@ -206,6 +216,7 @@ async fn fixture(name: &str) -> Fixture {
         shared,
         recorder,
         ids,
+        procfs: super::process_tests::procfs(name),
     }
 }
 
@@ -216,14 +227,19 @@ async fn scraped(fixture: &Fixture) -> String {
     // text of the placement families is known whatever the rig's scheduler has heard.
     assert!(seen.telemetry.is_some());
     seen.telemetry = Some(super::telemetry_tests::known());
-    render(&seen, &fixture.recorder)
+    let mut text = render(&seen, &fixture.recorder);
+    super::process::write(&mut text, &Process::start(&fixture.procfs).read());
+    text
 }
 
-/// The text a scrape of `fixture` renders with every figure as read, the placer's included:
-/// what the route serves.
+/// The text a scrape of `fixture` renders with every figure as read, the placer's included,
+/// followed by the figures of the process of its procfs: what the route serves before the
+/// server's own work.
 async fn scraped_as_served(fixture: &Fixture) -> String {
     let seen = snapshot(&fixture.shared).await.unwrap();
-    render(&seen, &fixture.recorder)
+    let mut text = render(&seen, &fixture.recorder);
+    super::process::write(&mut text, &Process::start(&fixture.procfs).read());
+    text
 }
 
 /// Asserts the whole text of a scrape of a known state: the jobs that have not ended by state
@@ -234,8 +250,9 @@ async fn scraped_as_served(fixture: &Fixture) -> String {
 /// CPU, so none free; `host-c` booked whole by a job; `host-b` and `host-d` free), `host-d`'s `draining`
 /// mark, and
 /// every event the recorder was told, histograms cumulative, and the placement families of a
-/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series, and `host-b`
-/// the one host kept empty). It catches a family that is
+/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series; the four
+/// hosts are silent past the grace by the scrape, so none is kept empty and none shows an agent
+/// version), and the four process families of the fixture's procfs. It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.
 #[tokio::test]
@@ -345,6 +362,9 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         cpu_pressure_some_usec: None,
         actions_oom_events: None,
         host_swap_used_bytes: None,
+        agent_version: Some("0.1.0".to_owned()),
+        agent_start_secs: None,
+        agent_rss_bytes: None,
     };
     let expected = super::render::Snapshot {
         jobs: None,
@@ -418,7 +438,7 @@ fn only_a_capacity_or_quota_refusal_fails_over() {
 fn the_pass_sink_counts_each_refusal_by_host_and_reason() {
     use js_sched_placer::engine::jobs::PassMetrics;
     let recorder = Recorder::default();
-    let sink = PassSink(&recorder);
+    let sink = PassSink::new(&recorder);
     let (a, b) = (HostId::new("a").unwrap(), HostId::new("b").unwrap());
     sink.refused(&a, "cpu");
     sink.refused(&a, "cpu");
@@ -449,16 +469,25 @@ fn a_refusal_is_written_with_its_host_and_reason_labels() {
     assert!(text.contains(line), "{line} is not in:\n{text}");
 }
 
-/// Asserts the two curve families of a scrape that read a view: `js_curve_classes` has its
-/// `curve` line then its `flat` line, each with its own count (3 and 5, so a swap shows), and
-/// `js_host_cpu_booked_peak_millicores` has a line for each host in the view in host order,
-/// with a host id written escaped; both under their HELP and TYPE as gauges. Catches counts
-/// that are swapped, a host left out or given another host's peak, and a label left unescaped.
+/// Asserts the three curve families of a scrape that read a view: `js_curve_classes` has its
+/// `curve` line then its `flat` line, each with its own count (3 and 5, so a swap shows);
+/// `js_curve_class_checks` has a line for each check and one for all four, in label order, each
+/// with its own count; and `js_host_cpu_booked_peak_millicores` has a line for each host in the
+/// view in host order, with a host id written escaped; all under their HELP and TYPE as gauges.
+/// Catches counts that are swapped, a check or a host left out or given another's count, and a
+/// label left unescaped.
 #[test]
 fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
     let view = CurveView {
         curve_classes: 3,
         flat_classes: 5,
+        checks: js_sched_placer::curves::ClassChecks {
+            scored: 7,
+            shaped: 2,
+            calibrated: 6,
+            usable: 4,
+            all: 1,
+        },
         memory_curve_classes: 7,
         memory_flat_classes: 11,
         host_peaks: BTreeMap::from([
@@ -478,6 +507,13 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
         js_curve_classes{state=\"curve\"} 3\n\
         js_curve_classes{state=\"flat\"} 5\n";
     assert!(text.contains(classes), "{text}");
+    let checks = "# TYPE js_curve_class_checks gauge\n\
+        js_curve_class_checks{check=\"all\"} 1\n\
+        js_curve_class_checks{check=\"calibrated\"} 6\n\
+        js_curve_class_checks{check=\"scored\"} 7\n\
+        js_curve_class_checks{check=\"shaped\"} 2\n\
+        js_curve_class_checks{check=\"usable\"} 4\n";
+    assert!(text.contains(checks), "{text}");
     let memory = "# TYPE js_memory_curve_classes gauge\n\
         js_memory_curve_classes{state=\"curve\"} 7\n\
         js_memory_curve_classes{state=\"flat\"} 11\n";
@@ -518,6 +554,10 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
     let text = render(&empty, &Recorder::default());
     assert!(
         text.contains("js_curve_classes{state=\"curve\"} 0\njs_curve_classes{state=\"flat\"} 0\n")
+    );
+    assert!(
+        text.contains("js_curve_class_checks{check=\"all\"} 0\n"),
+        "{text}"
     );
     assert!(
         text.contains(
@@ -723,6 +763,7 @@ async fn get_metrics_at_on_answers_the_curve_classes_and_each_curve_hosts_peak()
         rig,
         recorder: Arc::new(Recorder::default()),
         ids: Vec::new(),
+        procfs: super::process_tests::procfs("curves_route"),
     };
     let (status, _, body) = answer(&fixture, from(Some("10.0.0.9:4000"), "/metrics")).await;
     assert_eq!(status, StatusCode::OK);
@@ -852,7 +893,12 @@ const WRITES: &str = "# HELP js_queue_status_writes_total Queue statuses of jobs
 
 /// The status, the content type and the body of the metrics router's answer to `request`.
 async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, String, String) {
-    let app = router(Arc::clone(&fixture.shared), Arc::clone(&fixture.recorder));
+    let process = Process::start(&fixture.procfs);
+    let app = router(
+        Arc::clone(&fixture.shared),
+        Arc::clone(&fixture.recorder),
+        process,
+    );
     let reply = app.oneshot(request).await.unwrap();
     let kind = reply.headers().get("content-type");
     let kind = kind
@@ -864,11 +910,13 @@ async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, S
 }
 
 /// Asserts who the route answers: a private peer (v4 or v6) gets 200 with the text format's
-/// content type and the scrape, followed by the server's own work (the blocking tasks and the
+/// content type and the scrape, followed by the figures of the process the router was given
+/// (those of the fixture's procfs), then by the server's own work (the blocking tasks and the
 /// queue status writes, and no store families, as this server has no Postgres store); a
 /// public peer, a request whose peer is unknown and another path get the answer of an
 /// unknown route. It catches metrics served to the internet
-/// from a wildcard listener, and a route that leaves out the server's work.
+/// from a wildcard listener, and a route that leaves out the server's work or the process's
+/// figures.
 #[tokio::test]
 async fn only_a_private_peer_is_answered_and_only_on_metrics() {
     let fixture = fixture("route").await;

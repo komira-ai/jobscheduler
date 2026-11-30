@@ -2,7 +2,8 @@
 //! heartbeat on the job tables alone: the job goes back to the queue with no failure counted,
 //! the bound on such requeues of each code ends it naming every host, the two bounds are kept
 //! apart, and a cancelled or running job, or another code, ends as before. A start refused
-//! while its host fetches the job's bundle is in [`bundle`].
+//! while its host fetches the job's bundle is in [`bundle`], and one whose host's input provider
+//! did not mount a source in time is in [`input`].
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -24,6 +25,9 @@ use crate::per_job::{BeatContext, JobReply, RowState, serve};
 
 #[path = "job_held_bundle_tests.rs"]
 mod bundle;
+
+#[path = "job_held_input_tests.rs"]
+mod input;
 
 /// The capacity requeue count and bar a pool that sets none has.
 const MAX_CAPACITY_REQUEUES: usize = JobLimits::DEFAULT.capacity_requeues;
@@ -105,6 +109,7 @@ fn beat_under(
         ceiling: &ceiling,
         host_jobs: false,
         shape: None,
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics,

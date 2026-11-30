@@ -218,7 +218,8 @@ impl MachineLease {
     /// Connects as the params say; `own_host_id` is asked when they name no host. Every call
     /// ends within `limit` (the machine's is [`RequestLimit::DEFAULT`]): a server that is down
     /// or does not answer is [`LeaseError::Unreachable`], and the steps that wait on the server
-    /// bound their waits by their own clock.
+    /// bound their waits by their own clock. A connection that could not be made answers every
+    /// call [`LeaseError::Unusable`], with the reason.
     #[must_use]
     pub fn connect(
         params: &ConnectParams,
@@ -276,7 +277,7 @@ impl MachineLease {
     fn client(&self) -> Result<&HttpLease, LeaseError> {
         self.client
             .as_ref()
-            .map_err(|why| LeaseError::Unreachable(why.clone()))
+            .map_err(|why| LeaseError::Unusable(why.clone()))
     }
 
     /// `result`, with the refusal `host-credential-required` of a call made with the token file
@@ -357,7 +358,7 @@ fn neighbours_problem(cli: &Cli) -> Option<String> {
 /// agent started with one wires each run's network, so an update hands the runs over only
 /// between agents that both list `egress-handover` (see `prepare`).
 #[cfg(target_os = "linux")]
-fn egress_of(cli: &Cli) -> bool {
+pub(super) fn egress_of(cli: &Cli) -> bool {
     egress_set(cli.os.egress.as_deref())
 }
 
@@ -371,7 +372,7 @@ fn egress_set(mode: Option<&str>) -> bool {
 /// Off Linux there is no `--egress`: the macOS build's network ceiling keeps no wiring that
 /// needs an agent to keep it.
 #[cfg(not(target_os = "linux"))]
-fn egress_of(_cli: &Cli) -> bool {
+pub(super) fn egress_of(_cli: &Cli) -> bool {
     false
 }
 

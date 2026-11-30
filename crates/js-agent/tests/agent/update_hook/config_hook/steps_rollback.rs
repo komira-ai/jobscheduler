@@ -38,7 +38,9 @@ fn rollback_restarts_the_unit_and_waits_for_the_hello_of_the_previous_files() {
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("the unit was restarted; the agent said hello")
+        Some(
+            "the unit was stopped and started (not in place: the rig shows no agent); the agent said hello"
+        )
     );
     assert_eq!(rig.calls(), ["stop", "start"]);
     assert_eq!((rig.lease.looks.get(), rig.clock.pauses.get()), (3, 1));
@@ -57,7 +59,9 @@ fn without_the_token_file_the_unit_is_restarted_and_no_hello_is_waited_for() {
     assert_eq!(done.outcome, Outcome::Success);
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("the unit was restarted; no join token file: not waiting for a hello")
+        Some(
+            "the unit was stopped and started (not in place: the rig shows no agent); no join token file: not waiting for a hello"
+        )
     );
     assert_eq!(rig.calls(), ["stop", "start"]);
     assert_eq!(rig.lease.looks.get(), 0);
@@ -78,7 +82,9 @@ fn a_missing_hello_is_told_in_the_detail_and_never_fails_the_rollback() {
     assert_eq!(done.outcome, Outcome::Success);
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("the unit was restarted; no hello in 60 s: no new session")
+        Some(
+            "the unit was stopped and started (not in place: the rig shows no agent); no hello in 60 s: no new session"
+        )
     );
     assert_eq!(rig.clock.pauses.get(), 6);
 
@@ -89,7 +95,9 @@ fn a_missing_hello_is_told_in_the_detail_and_never_fails_the_rollback() {
     assert_eq!(done.outcome, Outcome::Success);
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("the unit was restarted; no hello in 60 s: cannot talk to the server")
+        Some(
+            "the unit was stopped and started (not in place: the rig shows no agent); no hello in 60 s: cannot talk to the server"
+        )
     );
 
     let rig = begun("config-rollback-bad-flags");
@@ -99,7 +107,9 @@ fn a_missing_hello_is_told_in_the_detail_and_never_fails_the_rollback() {
     assert_eq!(done.outcome, Outcome::Success);
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("the unit was restarted; not waiting for a hello: flags_file: cannot be read")
+        Some(
+            "the unit was stopped and started (not in place: the rig shows no agent); not waiting for a hello: flags_file: cannot be read"
+        )
     );
     assert!(rig.record().is_none());
 }

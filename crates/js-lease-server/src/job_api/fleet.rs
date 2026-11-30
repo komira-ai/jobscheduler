@@ -70,7 +70,10 @@ use js_proto::v1::{
 use js_registry::{HostMark, HostState};
 use js_types::HostId;
 use js_types::cordon::Asker;
-use js_usage::{AllocationId, DrainOutcome, EndedPage, EndedQuery, EndedReason, EndedRow};
+use js_usage::{
+    AllocationId, DrainOutcome, EndedPage, EndedQuery, EndedReason, EndedRow, OutcomeReason,
+    OutcomeState,
+};
 use tonic::{Request, Response, Status};
 
 use super::JobApi;
@@ -92,6 +95,8 @@ use crate::util::blocking;
 #[path = "fleet_tests.rs"]
 mod tests;
 
+#[path = "fleet_prediction.rs"]
+mod prediction;
 #[path = "fleet_usage.rs"]
 mod usage;
 
@@ -493,6 +498,7 @@ fn host(entry: HostEntry, mut live: Live) -> wire::Host {
         agent_version: entry.agent_version.unwrap_or_default(),
         orphans: entry.orphans,
         swap_bytes: entry.swap_bytes,
+        agent_start_secs: entry.agent_start_secs,
     }
 }
 
@@ -718,9 +724,12 @@ fn machine(view: &MachineView) -> wire::Machine {
     }
 }
 
-/// How each reason an ended booking has is told: the job's state when the booking ended
-/// and the reason its result gives. A booking ended for a reason the row cannot tell apart
-/// (a lease given back or expired) has neither.
+/// How each reason an ended booking has is told when its row does not say how the attempt
+/// ended (a lease's row, or a job's row written before the outcome was recorded): the end the
+/// reason alone gives, the state and the reason its result gives. A lease whose time to live
+/// ran out ended without a result, as a lost one does. A booking given back (a job's exit or a
+/// lease's release) is the one reason that does not tell success from failure, so a row of one
+/// without its outcome has neither.
 const ENDINGS: [(EndedReason, wire::JobState, wire::ResultReason); 6] = [
     (
         EndedReason::Released,
@@ -729,7 +738,7 @@ const ENDINGS: [(EndedReason, wire::JobState, wire::ResultReason); 6] = [
     ),
     (
         EndedReason::Expired,
-        wire::JobState::Unspecified,
+        wire::JobState::Lost,
         wire::ResultReason::Unspecified,
     ),
     (
@@ -744,7 +753,7 @@ const ENDINGS: [(EndedReason, wire::JobState, wire::ResultReason); 6] = [
     ),
     (
         EndedReason::FailedToStart,
-        wire::JobState::Queued,
+        wire::JobState::FailedToStart,
         wire::ResultReason::Unspecified,
     ),
     (
@@ -760,13 +769,48 @@ const DRAINS: [(DrainOutcome, wire::WholeHostOutcome); 2] = [
     (DrainOutcome::MarkHeld, wire::WholeHostOutcome::Drained),
 ];
 
+/// How each state an attempt ended in is told.
+const OUTCOME_STATES: [(OutcomeState, wire::JobState); 5] = [
+    (OutcomeState::Succeeded, wire::JobState::Succeeded),
+    (OutcomeState::Failed, wire::JobState::Failed),
+    (OutcomeState::Cancelled, wire::JobState::Cancelled),
+    (OutcomeState::Lost, wire::JobState::Lost),
+    (OutcomeState::FailedToStart, wire::JobState::FailedToStart),
+];
+
+/// How each reason an attempt's result gives is told.
+const OUTCOME_REASONS: [(OutcomeReason, wire::ResultReason); 6] = [
+    (OutcomeReason::Exit, wire::ResultReason::Exit),
+    (OutcomeReason::WallLimit, wire::ResultReason::WallLimit),
+    (OutcomeReason::Memory, wire::ResultReason::Memory),
+    (OutcomeReason::Cancelled, wire::ResultReason::Cancelled),
+    (OutcomeReason::InputFailed, wire::ResultReason::InputFailed),
+    (OutcomeReason::HostMemory, wire::ResultReason::HostMemory),
+];
+
+/// The end state and result reason `GetUsage` tells for `row`: how its attempt ended when the
+/// row says ([`EndedRow::end`]), else what its ended reason alone gives ([`ENDINGS`]).
+fn ending(row: &EndedRow) -> (wire::JobState, wire::ResultReason) {
+    let unknown = (wire::JobState::Unspecified, wire::ResultReason::Unspecified);
+    let Some(end) = row.end else {
+        let ending = ENDINGS
+            .iter()
+            .find(|(reason, ..)| *reason == row.ended_reason);
+        return ending.map_or(unknown, |(_, state, reason)| (*state, *reason));
+    };
+    let state = OUTCOME_STATES.iter().find(|(state, _)| *state == end.state);
+    let reason = OUTCOME_REASONS
+        .iter()
+        .find(|(reason, _)| Some(*reason) == end.reason);
+    (
+        state.map_or(unknown.0, |(_, state)| *state),
+        reason.map_or(unknown.1, |(_, reason)| *reason),
+    )
+}
+
 /// An ended booking as `GetUsage` tells it.
 fn record(row: EndedRow) -> wire::UsageRecord {
-    let unknown = (wire::JobState::Unspecified, wire::ResultReason::Unspecified);
-    let ending = ENDINGS
-        .iter()
-        .find(|(reason, ..)| *reason == row.ended_reason);
-    let (end_state, ended_reason) = ending.map_or(unknown, |(_, state, reason)| (*state, *reason));
+    let (end_state, ended_reason) = ending(&row);
     let run_ms = row.run_ms.unwrap_or(0);
     let id = row.id.to_string();
     wire::UsageRecord {
@@ -809,6 +853,9 @@ fn record(row: EndedRow) -> wire::UsageRecord {
             run_usec: series.run_usec,
             partial: series.partial,
         }),
+        prediction: row.prediction.as_ref().map(prediction::wire_of),
+        started_at_ms: row.started_ms,
+        class_name: row.class,
     }
 }
 

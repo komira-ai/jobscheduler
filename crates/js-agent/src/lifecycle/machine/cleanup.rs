@@ -11,6 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
+use js_agent_wire::Outcome;
+
 use super::Lifecycle;
 use super::job::{
     Cause, Job, Phase, Stage, cause_detail, cgroup_not_found_taint, check_taint, cleanup_taint,
@@ -149,6 +151,9 @@ impl Lifecycle {
                     }
                     job.result = Some(result);
                     job.input_failure = input_failure(job.cause, how, runtime.input_failure(&id));
+                    // A kill its host's memory made is told only of a job that failed by
+                    // itself: a stop the agent made, or a limit's, is what ended the others.
+                    job.host_memory = how == Outcome::Failed && runtime.host_memory_kill(&id);
                     events.push(Event::ResultReady {
                         run_id: job.run_id.clone(),
                         booked: job.booked(),
@@ -163,10 +168,13 @@ impl Lifecycle {
 
     /// Takes one finished job through the cleanup, in order, as far as it goes
     /// ([`Lifecycle::clean_pass`]), and keeps when each step was done and how long the worker
-    /// spent on it; once the slot is free, [`Event::Cleaned`] carries that.
+    /// spent on it; once the slot is free, [`Event::Cleaned`] carries that. A job that is not
+    /// in its cleanup has none to take further: a run that waits to start is cleaned once it
+    /// ends (its stage holds the start), and a running, blocked or freed job has nothing to
+    /// clean. Every step asks this of every job, and the pass builds the books of the other
+    /// jobs, so it is made only for a job in its cleanup.
     pub(super) fn clean(&mut self, index: usize, events: &mut Vec<Event>) {
         if !self.jobs[index].stage.cleaning() {
-            self.clean_pass(index, events);
             return;
         }
         let began = self.clock.now_ms();
@@ -200,10 +208,6 @@ impl Lifecycle {
     /// ends the pass with the slot still booked, and so does a removal still under way off
     /// the worker, whose answer a later step takes.
     fn clean_pass(&mut self, index: usize, events: &mut Vec<Event>) {
-        // A run that waits to start is cleaned once it ends (its stage holds the start).
-        if matches!(self.jobs[index].stage, Stage::Preparing(_)) {
-            return;
-        }
         // The containers of the other jobs still on the host: those the lifecycle holds, and
         // those whose create is under way off the worker, which may have made the run's
         // group and started its processes before the lifecycle takes the answer (a busy

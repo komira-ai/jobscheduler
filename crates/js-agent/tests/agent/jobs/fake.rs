@@ -35,19 +35,32 @@ use js_vm_lease::fake::FakeDriver;
 /// How long a test waits for the other thread before it fails.
 pub const HANG_GUARD: Duration = Duration::from_secs(120);
 
-/// A clock that moves only when a test says so. Clones share one reading.
+/// A clock that moves only when a test says so. Clones share one reading. It has no Unix time
+/// until a test gives it one ([`TestClock::set_unix_ms`]).
 #[derive(Default)]
-pub struct TestClock(AtomicU64);
+pub struct TestClock {
+    ms: AtomicU64,
+    unix_ms: Mutex<Option<u64>>,
+}
 
 impl TestClock {
     pub fn advance(&self, ms: u64) {
-        self.0.fetch_add(ms, Ordering::SeqCst);
+        self.ms.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    /// The Unix time the clock gives from now on, none for a clock that has none.
+    pub fn set_unix_ms(&self, unix_ms: Option<u64>) {
+        *self.unix_ms.lock().unwrap() = unix_ms;
     }
 }
 
 impl Clock for TestClock {
     fn now_ms(&self) -> u64 {
-        self.0.load(Ordering::SeqCst)
+        self.ms.load(Ordering::SeqCst)
+    }
+
+    fn unix_ms(&self) -> Option<u64> {
+        *self.unix_ms.lock().unwrap()
     }
 }
 
@@ -82,6 +95,9 @@ struct State {
     /// How many `create_and_start` calls have begun.
     #[cfg(target_os = "linux")]
     entered: u32,
+    /// How many `poll` calls were made: one for each running container at every step.
+    #[cfg(target_os = "linux")]
+    polls: u32,
     /// The calls, in order: `create r1`, `stop r1`, `remove r1`, `list`.
     #[cfg(target_os = "linux")]
     log: Vec<String>,
@@ -145,6 +161,13 @@ impl World {
     #[cfg(target_os = "linux")]
     pub fn log(&self) -> Vec<String> {
         self.lock().log.clone()
+    }
+
+    /// How many `poll` calls the runtime answered so far: a step polls each running
+    /// container once, so a test counts the worker's steps by them.
+    #[cfg(target_os = "linux")]
+    pub fn polls(&self) -> u32 {
+        self.lock().polls
     }
 
     /// How many containers exist.
@@ -399,6 +422,7 @@ impl Runtime for WorldRuntime {
 
     fn poll(&mut self, id: &RunHandle) -> Result<Status, RuntimeError> {
         let mut state = self.0.lock();
+        state.polls += 1;
         if state.fails("poll") {
             return Err(failed("poll"));
         }

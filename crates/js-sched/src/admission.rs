@@ -555,7 +555,9 @@ impl Admission {
     pub(crate) fn note_refusal(&mut self, worker: &js_types::sched::WorkerId, refusal: Refusal) {
         let c = &mut self.counters;
         match refusal.kind {
-            RefusalKind::Cpu | RefusalKind::CpuCurve => c.refused_cpu += 1,
+            RefusalKind::Cpu | RefusalKind::CpuCurve | RefusalKind::UnreadCpu => {
+                c.refused_cpu += 1;
+            }
             RefusalKind::PredictedMemory | RefusalKind::MemoryCurve => {
                 c.refused_predicted_memory += 1
             }

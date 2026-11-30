@@ -44,6 +44,8 @@ use crate::pool::{NextLaunch, NoOffer};
 use crate::status::{Instances, LaunchView, OrphanView};
 use crate::usage_js::{NodeUsage, no_names};
 
+#[path = "fleet_end_tests.rs"]
+mod ends;
 #[path = "fleet_hosts_tests.rs"]
 mod hosts;
 #[path = "fleet_pools_tests.rs"]
@@ -614,6 +616,9 @@ fn ended(id: &str, end: u64) -> EndedRow {
         class: Default::default(),
         attempt: None,
         memory_series: None,
+        started_ms: None,
+        prediction: None,
+        end: None,
     }
 }
 
@@ -843,4 +848,145 @@ async fn fleet_calls_need_the_service_token() {
         .insert("authorization", bearer.parse().unwrap());
     let hosts = client.list_hosts(request).await.unwrap().into_inner().hosts;
     assert_eq!(hosts.len(), 1);
+}
+
+/// A prediction whose CPU and memory have the given bases and whose hosts are present or not.
+fn prediction_of(
+    mode: js_types::CurveMode,
+    cpu: js_types::CpuBasis,
+    memory: js_types::MemoryBasis,
+    hosts: bool,
+) -> js_types::Prediction {
+    use js_types::{CpuPrediction, HostProjection, MemoryPrediction, Prediction, Slots};
+    let slots = |value: u64| Slots::new(vec![value; js_types::PREDICTION_SLOTS]).unwrap();
+    let host = |value: u64| HostProjection {
+        charged: slots(value),
+        residual: value + 1,
+        limit: value + 2,
+    };
+    Prediction {
+        at_ms: 77,
+        mode,
+        cpu: CpuPrediction {
+            flat_millis: 1_500,
+            basis: cpu,
+            booked_by_curve: true,
+            kind_curve: None,
+        },
+        memory: MemoryPrediction {
+            flat_mib: 256,
+            basis: memory,
+        },
+        host_cpu: hosts.then(|| host(10)),
+        host_memory: hosts.then(|| host(20)),
+    }
+}
+
+/// Asserts that an ended booking is told with its prediction mapped field for field: both
+/// modes; every basis of the CPU (a curve's 65 values, named, no profile, and a gated one with
+/// the names of the checks that failed) and of the memory (a curve's 65 values, named, no
+/// profile, unscored), a curve told only for a curve basis; the host projections present and
+/// absent; and the start and the class name as the row holds them, present and absent.
+#[test]
+fn an_ended_booking_is_told_with_its_prediction_its_start_and_its_class() {
+    use js_types::{CpuBasis, CurveChecks, CurveMode, MemoryBasis, Slots};
+    let slots = |value: u64| Slots::new(vec![value; js_types::PREDICTION_SLOTS]).unwrap();
+    let gated = CurveChecks {
+        scored: true,
+        shaped: false,
+        calibrated: true,
+        usable: false,
+    };
+    let told = record;
+    let with = |prediction| EndedRow {
+        prediction: Some(prediction),
+        started_ms: Some(5_000),
+        class: Some("build".to_owned()),
+        ..ended("job-p", 9_000)
+    };
+    let first = told(with(prediction_of(
+        CurveMode::On,
+        CpuBasis::Curve(slots(3)),
+        MemoryBasis::Curve(slots(4)),
+        true,
+    )));
+    assert_eq!(first.started_at_ms, Some(5_000));
+    assert_eq!(first.class_name.as_deref(), Some("build"));
+    let p = first.prediction.unwrap();
+    assert_eq!((p.at_ms, p.mode), (77, i32::from(wire::PredictionMode::On)));
+    let cpu = p.cpu.unwrap();
+    assert_eq!(cpu.flat_millis, 1_500);
+    assert_eq!(cpu.basis, i32::from(wire::PredictionBasis::Curve));
+    assert_eq!(cpu.curve_millis, vec![3; 65]);
+    assert!(cpu.failed_checks.is_empty());
+    assert!(cpu.judged_by_curve);
+    let memory = p.memory.unwrap();
+    assert_eq!(memory.flat_mib, 256);
+    assert_eq!(memory.basis, i32::from(wire::PredictionBasis::Curve));
+    assert_eq!(memory.curve_mib, vec![4; 65]);
+    let host_cpu = p.host_cpu.unwrap();
+    assert_eq!(
+        (host_cpu.charged, host_cpu.residual, host_cpu.limit),
+        (vec![10; 65], 11, 12)
+    );
+    let host_memory = p.host_memory.unwrap();
+    assert_eq!(
+        (host_memory.charged, host_memory.residual, host_memory.limit),
+        (vec![20; 65], 21, 22)
+    );
+
+    let second = told(with(prediction_of(
+        CurveMode::Shadow,
+        CpuBasis::Gated(gated),
+        MemoryBasis::Unscored,
+        false,
+    )));
+    let p = second.prediction.unwrap();
+    assert_eq!(p.mode, i32::from(wire::PredictionMode::Shadow));
+    let cpu = p.cpu.unwrap();
+    assert_eq!(cpu.basis, i32::from(wire::PredictionBasis::Gated));
+    assert!(cpu.curve_millis.is_empty());
+    assert_eq!(cpu.failed_checks, ["shaped", "usable"]);
+    let memory = p.memory.unwrap();
+    assert_eq!(memory.basis, i32::from(wire::PredictionBasis::Unscored));
+    assert!(memory.curve_mib.is_empty());
+    assert_eq!((p.host_cpu, p.host_memory), (None, None));
+
+    let third = told(with(prediction_of(
+        CurveMode::On,
+        CpuBasis::Named,
+        MemoryBasis::Named,
+        false,
+    )));
+    let p = third.prediction.unwrap();
+    let (cpu, memory) = (p.cpu.unwrap(), p.memory.unwrap());
+    assert_eq!(cpu.basis, i32::from(wire::PredictionBasis::Named));
+    assert_eq!(memory.basis, i32::from(wire::PredictionBasis::Named));
+    assert!(cpu.curve_millis.is_empty() && memory.curve_mib.is_empty());
+
+    let fourth = told(with(prediction_of(
+        CurveMode::On,
+        CpuBasis::NoProfile,
+        MemoryBasis::NoProfile,
+        false,
+    )));
+    let p = fourth.prediction.unwrap();
+    let (cpu, memory) = (p.cpu.unwrap(), p.memory.unwrap());
+    assert_eq!(cpu.basis, i32::from(wire::PredictionBasis::NoProfile));
+    assert_eq!(memory.basis, i32::from(wire::PredictionBasis::NoProfile));
+
+    let fifth = told(with(prediction_of(
+        CurveMode::On,
+        CpuBasis::Named,
+        MemoryBasis::HeldOut,
+        false,
+    )));
+    let memory = fifth.prediction.unwrap().memory.unwrap();
+    assert_eq!(memory.basis, i32::from(wire::PredictionBasis::HeldOut));
+    assert!(memory.curve_mib.is_empty());
+
+    let none = told(ended("job-n", 9_000));
+    assert_eq!(none.prediction, None);
+    assert_eq!(none.started_at_ms, None);
+    assert_eq!(none.class_name, None);
 }

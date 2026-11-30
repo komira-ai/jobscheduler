@@ -351,6 +351,7 @@ mod tests {
             hosts: js_sched_placer::curves::CurveHosts::new(
                 [js_types::HostId::new("h-1").unwrap()].into(),
             ),
+            kinds: Default::default(),
             memory_hosts: js_sched_placer::curves::MemoryCurveHosts::default(),
         };
         for (mode, viewed) in [

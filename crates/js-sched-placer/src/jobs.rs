@@ -48,12 +48,13 @@
 //!    against each pass's time, so a cordon placed through another server keeps the host out
 //!    too), each as an [`OpenHost`]:
 //!    the network ceiling its hello advertises, whether it reported that it runs host jobs and
-//!    the machine provider it is of, read again on every pass. Of the hosts that could take a
-//!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
-//!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
+//!    the machine provider it is of, read again on every pass. Of the hosts that could take a job
+//!    now (capable, within the unread bound, `unread`, with room under the CPU slack and the memory
+//!    percent and in the host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
 //!    within the slack instead of the CPU of both, and a job whose curve fits such a host
-//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
+//!    offered first the one where its fullest slot is the lowest, before any other host:
+//!    `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
 //!    section 5.6),
@@ -147,18 +148,20 @@ pub fn job_network(policy: NetworkPolicy) -> JobNetwork {
 pub trait PassMetrics {
     /// A queued job was placed, `waited` after it was submitted.
     fn job_placed(&self, waited: Duration);
-    /// A write of the pass failed (a placement's commit, or a whole-host job's mark): it did
-    /// not land.
+    /// A write of the pass (a placement's commit, or a whole-host job's mark) did not land.
     fn store_write_failed(&self);
+    /// The pass examined `count` queued jobs, all its job tables hold; by default, nothing.
+    fn jobs_examined(&self, _count: usize) {}
     /// The pass took the job tables `from` there ([`TablesFrom`]); by default, nothing is told.
     fn job_tables(&self, _from: TablesFrom) {}
     /// A host refused a queued job for the predicate named `reason` (`cpu`, `cpu-curve`,
-    /// `predicted-memory`, `booked-memory`, `cold-cap`); by default, nothing is told.
+    /// `predicted-memory`, `booked-memory`, `cold-cap`, `unread-cpu`); by default, nothing.
     fn refused(&self, _host: &HostId, _reason: &'static str) {}
-    /// The queue status of a job the pass did not place was written, its own commit, because
-    /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
-    /// told.
+    /// The queue status of a job the pass did not place was written, its own commit, because the
+    /// pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is told.
     fn queue_status_written(&self) {}
+    /// The oldest job of the queue the pass read, before it placed any; by default, nothing.
+    fn oldest_queued(&self, _oldest: super::jobs_oldest::OldestQueued) {}
 }
 
 /// The term of the leases the engine places for jobs: each is numbered by its operation, so
@@ -215,6 +218,11 @@ impl Engine {
     ) -> impl Iterator<Item = SchedLeaseId> + 'a {
         let here = self.jobs.values().filter(move |hold| hold.host == *host);
         here.map(|hold| hold.placed.lease)
+    }
+
+    /// The engine's lease of the job allocation of `job`, when it holds one.
+    pub(super) fn job_lease(&self, job: &JobId) -> Option<SchedLeaseId> {
+        self.jobs.get(job).map(|hold| hold.placed.lease)
     }
 
     /// Whether the engine holds a job allocation on `host` that holds one of the host ports
@@ -441,7 +449,7 @@ impl Engine {
         for ((walker, host), capable) in decided {
             match host {
                 Some(host) => {
-                    placements.push((walker.job, host, walker.booked, Placement::default()));
+                    placements.push(self.decided(walker, host));
                 }
                 None => waiting.push((walker.job, !capable.is_empty())),
             }
@@ -524,7 +532,7 @@ impl Engine {
                 let placed = Placed { lease, operation };
                 self.hold_job(&walker.job, &host, walker.host_ports.clone(), placed);
                 self.room.add(&host, walker.booked);
-                self.placed_by_curve(walker, &host);
+                self.placed_by_curve(walker, &host, now);
                 self.sizes.placed(&walker.job, walker.booked);
                 Some(host)
             }
@@ -662,9 +670,9 @@ impl SchedPlacer {
     /// One pass over the queued jobs of `jobs`, on `hosts`, handing each committed placement to
     /// `starts` (the steps of the module docs): the jobs it placed, in queue order, those that
     /// need the whole host first. A write that fails is logged and let go, and a placement whose
-    /// commit fails leaves its job queued for the next pass. Each committed placement, with how
-    /// long its job waited since its submit, and each write that did not commit, are told to
-    /// `metrics`.
+    /// commit fails leaves its job queued for the next pass. The count of queued jobs, each
+    /// committed placement with how long its job waited, and each write that did not commit
+    /// are told to `metrics`.
     ///
     /// A stored mark of a whole-host job waits for its host to say hello until the time the mark
     /// stores, on the store's clock (design section 6.7, step 3). A job that needs the
@@ -712,6 +720,7 @@ impl SchedPlacer {
             ..*hosts
         };
         let (live, queued, marks) = (&tables.live, &tables.queued, &tables.marks);
+        let store_now = super::jobs_oldest::told(jobs, tables, hosts.open, metrics);
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
@@ -736,7 +745,7 @@ impl SchedPlacer {
             open: &open,
             tainted: hosts.tainted,
             settings: hosts.whole,
-            store_now: jobs.now().ok(),
+            store_now,
         };
         let steps = {
             let mut engine = self.engine();
@@ -772,7 +781,7 @@ impl SchedPlacer {
                 Ok(job) => placed.extend(job),
                 Err(error) => {
                     warn!(?step, %error, "a write for a whole-host job was not committed; the job stays queued");
-                    failed_write(metrics);
+                    metrics.store_write_failed();
                 }
             }
         }
@@ -797,7 +806,7 @@ impl SchedPlacer {
                     warn!(%job, %host, %error, "a queued job's placement was not committed; it stays queued");
                     // A store with a newer writer commits nothing more: the pass ends here
                     // and answers the error, for the caller to trip the fence on.
-                    failed_write(metrics);
+                    metrics.store_write_failed();
                 }
             }
         }
@@ -825,7 +834,7 @@ impl SchedPlacer {
                     self.restore_outcomes(
                         noted.outcomes.remove_entry(&job.id).into_iter().collect(),
                     );
-                    failed_write(metrics);
+                    metrics.store_write_failed();
                 }
             }
         }
@@ -927,11 +936,6 @@ fn told(record: &JobRecord, host: &HostId, (starts, metrics): (&dyn JobStarts, &
     if record.spec.constraints.isolation == Isolation::Host {
         starts.tainted(host, &record.id);
     }
-}
-
-/// Tells `metrics` that a write of the pass failed.
-fn failed_write(metrics: &dyn PassMetrics) {
-    metrics.store_write_failed();
 }
 
 /// Whether the host `view` may take a job at `now`: the registry hears it, it serves, it is

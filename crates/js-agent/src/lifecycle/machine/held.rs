@@ -98,18 +98,21 @@ enum Keyed {
     Job,
 }
 
-/// A held result as its file says it: with its `input_failure` when it has one, which an
-/// agent of an earlier release, which does not read it, ignores.
+/// A held result as its file says it: with its `input_failure` when it has one, and
+/// `host_memory` when its host's memory killed the job, which an agent of an earlier release,
+/// which does not read them, ignores.
 #[derive(Serialize)]
 struct Written<'a> {
     keyed: Keyed,
     result: &'a RunResult,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_failure: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    host_memory: bool,
 }
 
 /// A held result as it is read back; fields it does not know are ignored, and a file an
-/// earlier release wrote has no `input_failure`.
+/// earlier release wrote has no `input_failure` and no `host_memory` (false).
 #[derive(Deserialize)]
 pub(super) struct Stored {
     #[serde(rename = "keyed")]
@@ -117,6 +120,8 @@ pub(super) struct Stored {
     result: RunResult,
     #[serde(default)]
     input_failure: Option<String>,
+    #[serde(default)]
+    host_memory: bool,
 }
 
 /// The retired list as its file says it.
@@ -410,6 +415,7 @@ impl Records {
             keyed: Keyed::Job,
             result,
             input_failure,
+            host_memory: job.host_memory,
         })
         .map_err(io::Error::other)
         .and_then(|body| write_whole(&dir, &name, &body))
@@ -594,6 +600,7 @@ impl Lifecycle {
         for Stored {
             result,
             input_failure,
+            host_memory,
             ..
         } in results
         {
@@ -602,8 +609,12 @@ impl Lifecycle {
                 Some(index) => {
                     self.jobs[index].result = Some(result);
                     self.jobs[index].input_failure = input_failure;
+                    self.jobs[index].host_memory = host_memory;
                 }
-                None => self.jobs.push(Job::held(result, input_failure)),
+                None => {
+                    let held = (input_failure, host_memory);
+                    self.jobs.push(Job::held(result, held));
+                }
             }
         }
     }

@@ -30,7 +30,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::NetworkCeiling;
-use js_jobs::{AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, HostBooking};
+use js_jobs::{
+    AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, HostBooking, Needs,
+};
 use js_sched::{ProviderRank, Refusal, RefusalKind};
 use js_types::HostId;
 
@@ -255,6 +257,20 @@ impl Room {
         let counted = judged.charge.saturating_add(placed);
         let limit = line.capacity.memory_bytes;
         over(RefusalKind::MemoryCurve, counted, memory_bytes, limit)
+    }
+
+    /// Whether a host of the ledger has room on its booked CPU for a job that needs `needs`, by
+    /// the CPU alone: for a share, a host no allocation books whole whose bookings leave the
+    /// CPU the share asks for; for the whole host, a host that books nothing. A host with no
+    /// capacity is not in the ledger and never has.
+    pub(crate) fn cpu_free_for(&self, needs: &Needs) -> bool {
+        self.lines.values().any(|line| match needs {
+            Needs::WholeHost => line.booking.allocations == 0,
+            Needs::Shape(resources) => {
+                let total = line.booking.cpu_millis.checked_add(resources.cpu_millis());
+                !line.booking.whole_host && total.is_some_and(|t| t <= line.capacity.cpu_millis)
+            }
+        })
     }
 
     /// Adds a placement of `booked` on `host` to its sum.

@@ -30,6 +30,12 @@ impl HeldOutWindow {
         }
     }
 
+    /// The bytes the window's buffer holds.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.runs.capacity() * size_of::<(bool, bool)>()
+    }
+
     /// Runs in the window.
     pub fn runs(&self) -> usize {
         self.runs.len()

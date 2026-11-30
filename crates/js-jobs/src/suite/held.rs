@@ -391,8 +391,9 @@ where
 /// dispatch queue with no stop, the bars and the note given, no failed prepare counted) but
 /// the host is appended to its capacity refusals and not to its held refusals. A later held
 /// refusal on another host is appended to the held refusals and leaves the capacity refusals
-/// as they were, and a second capacity refusal follows the first in order. Catches the host
-/// written to the wrong list, and one list overwriting the other.
+/// as they were, a second capacity refusal follows the first in order, and a refusal for the
+/// input provider's wait on a fourth host requeues the job and appends that host to its input
+/// refusals alone. Catches the host written to the wrong list, and one list overwriting another.
 pub fn a_capacity_refusal_requeues_the_job_and_names_the_host_in_its_own_list<B: Backend>(
     backend: &B,
 ) {
@@ -482,6 +483,42 @@ pub fn a_capacity_refusal_requeues_the_job_and_names_the_host_in_its_own_list<B:
         (twice.held_refusals, twice.capacity_refusals),
         (vec![host("host-b")], vec![host("host-a"), host("host-c")]),
         "{name}: the second capacity refusal did not follow the first"
+    );
+    assert_eq!(
+        twice.input_refusals,
+        [],
+        "{name}: an input refusal was written"
+    );
+
+    rig.tick();
+    rig.jobs
+        .place(&id, host("host-d"), share())
+        .expect("placed again");
+    let input = HeldRequeue {
+        refused: RequeuedFor::Input,
+        prepare_bars: BTreeMap::new(),
+        queue: None,
+    };
+    let (waited, freed) = rig
+        .jobs
+        .requeue_held(&id, input, &|_| Vec::new())
+        .expect("an input refusal requeues");
+    assert_eq!(
+        (
+            waited.state,
+            waited.held_refusals,
+            waited.capacity_refusals,
+            waited.input_refusals,
+            freed.end_reason
+        ),
+        (
+            JobState::Queued,
+            vec![host("host-b")],
+            vec![host("host-a"), host("host-c")],
+            vec![host("host-d")],
+            Some(EndReason::Refused)
+        ),
+        "{name}: the input refusal did not requeue the job into its own list alone"
     );
 }
 

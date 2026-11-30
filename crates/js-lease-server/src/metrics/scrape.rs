@@ -1,6 +1,7 @@
 //! A scrape: the snapshot read from the state `GET /v1/hosts` reads and from the job tables,
-//! rendered with the recorder's counts and followed by the server's own work
-//! ([`super::work`]), and the router of the metrics listener.
+//! rendered with the recorder's counts and followed by the server process's own figures
+//! ([`super::process`]) and the server's own work ([`super::work`]), and the router of the
+//! metrics listener.
 //!
 //! A scrape reads the jobs that have not ended, the pending callbacks' entries, the node rows
 //! and the live allocations: what it costs grows with the work in hand and the hosts, never
@@ -23,6 +24,7 @@ use js_state::StoreTime;
 use tracing::warn;
 
 use super::Recorder;
+use super::process::{self, Process};
 use super::render::{HostSeen, JobsSeen, Snapshot, Split, render};
 use super::work::{self, Work};
 use crate::api::{Peer, Shared, not_found, peer_may_read_status};
@@ -33,16 +35,22 @@ use crate::util::blocking;
 /// The content type of the Prometheus text format.
 pub(crate) const TEXT_FORMAT: &str = "text/plain; version=0.0.4; charset=utf-8";
 
-/// What a scrape reads: the server's state, and the events counted since it started.
+/// What a scrape reads: the server's state, the events counted since it started, and the
+/// figures of its process.
 struct Scrape {
     shared: Arc<Shared>,
     recorder: Arc<Recorder>,
+    process: Process,
 }
 
-/// The router of the metrics listener: `GET /metrics` over `shared` and `recorder`, to a
-/// private peer only. Any other request is answered as an unknown route.
-pub(crate) fn router(shared: Arc<Shared>, recorder: Arc<Recorder>) -> Router {
-    let scrape = Arc::new(Scrape { shared, recorder });
+/// The router of the metrics listener: `GET /metrics` over `shared`, `recorder` and
+/// `process`, to a private peer only. Any other request is answered as an unknown route.
+pub(crate) fn router(shared: Arc<Shared>, recorder: Arc<Recorder>, process: Process) -> Router {
+    let scrape = Arc::new(Scrape {
+        shared,
+        recorder,
+        process,
+    });
     Router::new()
         .route("/metrics", get(metrics))
         .fallback(|| async { not_found() })
@@ -56,6 +64,7 @@ async fn metrics(State(scrape): State<Arc<Scrape>>, peer: Peer) -> Response {
     match snapshot(&scrape.shared).await {
         Ok(seen) => {
             let mut text = render(&seen, &scrape.recorder);
+            process::write(&mut text, &scrape.process.read());
             work::write(&mut text, &Work::now(&scrape.shared, &scrape.recorder));
             ([(CONTENT_TYPE, TEXT_FORMAT)], text).into_response()
         }
@@ -163,6 +172,8 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
         )
     };
     let (cpu, memory) = allocated.fold((0, 0), add);
+    // A lost host's agent is not known to be running: what it said of itself is not shown.
+    let running = entry.state != Some(HostState::Lost);
     HostSeen {
         host: entry.id,
         cpu: Split::of(whole.0, cpu),
@@ -172,5 +183,8 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
         cpu_pressure_some_usec: entry.cpu_pressure_some_usec,
         actions_oom_events: entry.actions_oom_events,
         host_swap_used_bytes: entry.host_swap_used_bytes,
+        agent_version: entry.agent_version.filter(|_| running),
+        agent_start_secs: entry.agent_start_secs.filter(|_| running),
+        agent_rss_bytes: entry.agent_rss_bytes.filter(|_| running),
     }
 }

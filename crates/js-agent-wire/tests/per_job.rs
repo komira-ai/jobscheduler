@@ -69,6 +69,7 @@ fn job_result() -> JobResult {
         usage: None,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }
 
@@ -857,4 +858,88 @@ fn a_job_start_carries_network_and_ports_additively() {
         })
         .collect();
     assert_eq!(many.validate().unwrap_err().field(), "ports");
+}
+
+/// The `JobResult` of the release before `host_memory`, the fields a server of that release
+/// reads: it stands for the servers already deployed and must not follow later changes to
+/// [`JobResult`]. Fields it does not know are skipped, as they were.
+#[derive(Debug, serde::Deserialize, PartialEq)]
+struct ReleasedJobResult {
+    job_id: String,
+    allocation_id: String,
+    outcome: Outcome,
+    #[serde(default)]
+    exit_code: Option<i32>,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+/// Asserts the wire form of the host-memory flag: a result with it set carries
+/// `"host_memory":true` beside its `failed` outcome and exit status 137, and reads back the
+/// same; a result without it has no `host_memory` key, so its text is the release before's,
+/// byte for byte; a result that leaves the key out reads as false; and a value that is not a
+/// boolean (a string, a number, null, an object) reads as false and leaves the rest of the
+/// result, and its acceptance, intact. Also asserts that the release before reads a result
+/// with the flag as the plain failure it was, every field it knows as sent. Catches a renamed
+/// key, a flag written when false (every result's bytes would change), and a malformed flag
+/// that fails the heartbeat it rides in.
+#[test]
+fn the_host_memory_flag_is_additive_and_never_fails_a_result() {
+    let killed = JobResult {
+        outcome: Outcome::Failed,
+        exit_code: Some(137),
+        detail: None,
+        log_tail: None,
+        host_memory: true,
+        ..job_result()
+    };
+    let wire = json!({
+        "job_id": "job-1",
+        "allocation_id": "0123456789abcdef0123456789abcdef",
+        "outcome": "failed",
+        "exit_code": 137,
+        "host_memory": true
+    });
+    assert_eq!(serde_json::to_value(&killed).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<JobResult>(wire.clone()).unwrap(),
+        killed
+    );
+    assert_eq!(killed.validate(), Ok(()));
+
+    let plain = JobResult {
+        host_memory: false,
+        ..killed.clone()
+    };
+    let text = serde_json::to_value(&plain).unwrap();
+    assert!(text.get("host_memory").is_none(), "{text}");
+    let mut without = wire.clone();
+    without.as_object_mut().unwrap().remove("host_memory");
+    assert_eq!(text, without);
+    assert_eq!(serde_json::from_value::<JobResult>(without).unwrap(), plain);
+
+    for bad in [
+        json!("yes"),
+        json!(1),
+        Value::Null,
+        json!({ "kind": "host" }),
+    ] {
+        let mut text = wire.clone();
+        text["host_memory"] = bad.clone();
+        let read = serde_json::from_value::<JobResult>(text).unwrap();
+        assert_eq!(read, plain, "{bad}");
+        assert_eq!(read.validate(), Ok(()), "{bad}");
+    }
+
+    let released: ReleasedJobResult = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        released,
+        ReleasedJobResult {
+            job_id: "job-1".into(),
+            allocation_id: "0123456789abcdef0123456789abcdef".into(),
+            outcome: Outcome::Failed,
+            exit_code: Some(137),
+            detail: None,
+        }
+    );
 }

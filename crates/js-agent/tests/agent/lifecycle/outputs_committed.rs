@@ -129,3 +129,31 @@ fn a_removal_failed_as_outputs_is_noted_failed_and_not_committed() {
     assert!(said(&events, code::OUTPUTS_COMMITTED).is_empty());
     assert!(!h.life.is_tainted());
 }
+
+/// Proves a removal that runs off the worker and fails as its outputs not copied is the one
+/// finding `outputs-failed`, made once the removal is done however many steps asked about it,
+/// with no `outputs-committed` finding, the cleanup going on in its order, and the host not
+/// tainted. Catches an outputs failure lost, or noted twice, when the removal takes steps, and
+/// one that taints the host when it comes from the removal pool.
+#[test]
+fn a_pending_removal_that_fails_as_outputs_is_noted_failed_once() {
+    let (mut h, gate) = Deferring::harness("outputs-pending-failed");
+    h.start(job("r1"));
+    h.fake.fail("outputs", 1);
+    gate.hold_removal("c1");
+    h.fake.exit("r1", 0);
+    assert_eq!(names(&h.life.step()), ["result r1"]);
+    assert!(names(&h.life.step()).is_empty(), "the removal still runs");
+    gate.release_removal("c1");
+    let mut events = h.life.step();
+    events.extend(h.life.step());
+    let mut want = vec!["finding r1 outputs-failed".to_owned()];
+    want.extend(cleanup("r1"));
+    assert_eq!(names(&events), want);
+    assert_eq!(
+        said(&events, code::OUTPUTS_FAILED),
+        ["outputs not copied: out: a symbolic link: not followed"]
+    );
+    assert!(said(&events, code::OUTPUTS_COMMITTED).is_empty());
+    assert!(!h.life.is_tainted());
+}

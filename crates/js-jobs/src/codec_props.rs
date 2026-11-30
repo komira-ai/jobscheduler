@@ -244,8 +244,7 @@ fn history_key() -> impl Strategy<Value = Option<HistoryKey>> {
     )
 }
 
-/// A job's callback as a row holds it, or none: any URL, its key's digest, and any deadline or
-/// none.
+/// A job's callback as a row holds it, or none: any URL, its key's digest, any deadline or none.
 fn callback() -> impl Strategy<Value = Option<JobCallback>> {
     let asked = (
         any_text(),
@@ -422,6 +421,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
             btree_map(host_id(), exclusion(), 0..4),
             proptest::collection::vec(host_id(), 0..4),
             proptest::collection::vec(host_id(), 0..4),
+            proptest::collection::vec(host_id(), 0..4),
         ),
         (
             queue_trail(),
@@ -435,7 +435,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 (id, spec, priority, state, submitted_at),
                 (placed_at, started_at, ended_at, host, cancel_requested, cancel_requested_at),
                 (result, retention_ends, deadline_floor, client, start_failure_detail),
-                (failed_prepares, prepare_bars, held_refusals, capacity_refusals),
+                (failed_prepares, prepare_bars, held_refusals, capacity_refusals, input_refusals),
                 (queue, attempt, lost_cause, retry_memory_bytes),
             )| JobRecord {
                 id: JobId::parse(&id).expect("an id"),
@@ -457,6 +457,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 prepare_bars,
                 held_refusals,
                 capacity_refusals,
+                input_refusals,
                 queue,
                 carried: Carried::default(),
                 start_failure_detail,
@@ -511,8 +512,7 @@ fn job_event() -> impl Strategy<Value = crate::JobEvent> {
         })
 }
 
-/// A queue trail as a row could hold it: any code, detail and time, with up to a few more
-/// events than the bound.
+/// A queue trail a row could hold: any code, detail and time, a few more events than the bound.
 fn queue_trail() -> impl Strategy<Value = crate::QueueTrail> {
     (
         (queue_code(), ".{0,12}", proptest::option::of(store_time())),
@@ -572,6 +572,7 @@ fn allocation_record() -> impl Strategy<Value = AllocationRecord> {
                 SizedFrom::Cold,
                 SizedFrom::OverCap,
             ])),
+            proptest::option::of(super::prediction_props::prediction()),
         ),
     )
         .prop_map(
@@ -579,7 +580,7 @@ fn allocation_record() -> impl Strategy<Value = AllocationRecord> {
                 (job, bits, host, booked),
                 ports,
                 (step, created_at, freed_at, end_reason),
-                (prepare_deadline, wall_limit_secs, sized_from),
+                (prepare_deadline, wall_limit_secs, sized_from, prediction),
             )| {
                 AllocationRecord {
                     job: JobId::parse(&job).expect("an id"),
@@ -594,6 +595,7 @@ fn allocation_record() -> impl Strategy<Value = AllocationRecord> {
                     prepare_deadline,
                     wall_limit_secs,
                     sized_from,
+                    prediction,
                     carried: Carried::default(),
                 }
             },

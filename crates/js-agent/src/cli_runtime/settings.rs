@@ -255,6 +255,10 @@ pub struct CrunPlan {
     ///
     /// [`CrunSettings::memory_series`]: crate::crun::CrunSettings::memory_series
     pub memory_series: bool,
+    /// The bytes written to the `memory.min` of the agent's leaf cgroup when the runtime sets
+    /// its cgroups up (`--supervisor-memory-min`), set by
+    /// [`Settings::with_supervisor_memory_min`]: 0 by default, which keeps nothing.
+    pub supervisor_memory_min: u64,
     actions: Arc<OnceLock<String>>,
 }
 
@@ -389,6 +393,7 @@ impl Settings {
                 cpu_ceiling: None,
                 cpu_series: false,
                 memory_series: false,
+                supervisor_memory_min: 0,
                 actions: Arc::new(OnceLock::new()),
             })),
         }
@@ -466,6 +471,17 @@ impl Settings {
         self.crun_mut()
             .into_iter()
             .for_each(|plan| plan.memory_series = on);
+        self
+    }
+
+    /// These settings with `bytes` as the `memory.min` the crun runtime writes on the agent's
+    /// leaf cgroup (`--supervisor-memory-min`); the settings of another runtime are as they
+    /// were.
+    #[must_use]
+    pub fn with_supervisor_memory_min(mut self, bytes: u64) -> Self {
+        self.crun_mut()
+            .into_iter()
+            .for_each(|plan| plan.supervisor_memory_min = bytes);
         self
     }
 

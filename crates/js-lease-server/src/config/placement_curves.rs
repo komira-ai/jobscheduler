@@ -2,7 +2,7 @@
 //! a CPU and a memory profile for each job class from the series its runs recorded, and
 //! whether it books by them. `off` learns nothing; `shadow` learns and logs one line per run
 //! it checks, and places as `off` does; `on` learns and logs as `shadow` does and books a
-//! class that passes its checks by its CPU curve, on the hosts `--curve-hosts` or
+//! class that has kept a CPU run by its CPU curve, on the hosts `--curve-hosts` or
 //! `server.curve_hosts` names (or every host), however long a job waits for its curve to fit.
 //! The mode is read by [`js_sched_placer::sizes::Curves::parse`]; this is where its refusal is
 //! worded, where the host list is read and refused, for the flag and the key alike, and where
@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use clap::Args;
 use js_sched_placer::curves::{CurveHosts, CurveSettings, MemoryCurveHosts};
-use js_sched_placer::sizes::Curves;
+use js_sched_placer::sizes::{Curves, KindCurves};
 use js_types::HostId;
 
 use crate::config::{Cli, Config};
@@ -44,6 +44,14 @@ pub struct CurveFlags {
     /// `_` and `-`) are refused at start, naming it. Needs `--agent-pool-config`.
     #[arg(long, value_name = "HOST,...", value_delimiter = ',')]
     pub curve_hosts: Option<Vec<String>>,
+    /// What a job whose class has no CPU curve (no CPU run kept) does with its kind's curve (the
+    /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
+    /// `shadow` (the default) also teaches each run to its kind and records with each placement
+    /// the kind curve the job would have booked, booking flat; `on` books that kind curve as a
+    /// class curve is booked. Nothing is read under `--placement-curves off`. Needs
+    /// `--agent-pool-config`.
+    #[arg(long, default_value = "shadow", value_parser = kind_curves)]
+    pub placement_kind_curves: KindCurves,
     /// Removed: a job whose class books by its curve waits until its curve fits, however long.
     /// Given with any value, the server refuses to start ([`WAIT_BOUND_REMOVED`]).
     #[arg(long, hide = true, value_name = "SECONDS")]
@@ -76,6 +84,19 @@ impl Config {
 pub(crate) fn parse(text: &str) -> Result<Curves, String> {
     Curves::parse(text)
         .ok_or_else(|| format!("placement_curves must be off, shadow or on; got {text:?}"))
+}
+
+/// `text` as the kind-curve mode it names, or the refusal naming the three values accepted:
+/// the value parser of `--placement-kind-curves`.
+fn kind_curves(text: &str) -> Result<KindCurves, String> {
+    KindCurves::parse(text)
+        .ok_or_else(|| format!("placement_kind_curves must be off, shadow or on; got {text:?}"))
+}
+
+/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `shadow`
+/// when the key is absent (`None`).
+pub(crate) fn kinds_of(text: Option<&str>) -> Result<KindCurves, String> {
+    text.map_or_else(|| Ok(KindCurves::default()), kind_curves)
 }
 
 /// The hosts `names` names, the list of `--curve-hosts` or `server.curve_hosts`: every host
@@ -154,6 +175,7 @@ pub(crate) fn of_flags(cli: &Cli) -> Result<CurveSetting, StartupError> {
         mode: cli.placement_curves,
         settings: CurveSettings {
             hosts,
+            kinds: flags.placement_kind_curves,
             memory_hosts,
         },
     })
@@ -182,6 +204,27 @@ mod tests {
                 parse(bad),
                 Err(format!(
                     "placement_curves must be off, shadow or on; got {bad:?}"
+                )),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// Asserts that `off`, `shadow` and `on` are read as the kind-curve mode they name by the
+    /// flag's parser and that an upper-case spelling, a padded value and an empty one are
+    /// refused with the whole message quoting the value given.
+    #[test]
+    fn the_three_kind_values_are_read_and_any_other_is_refused_in_full() {
+        assert_eq!(kind_curves("off"), Ok(KindCurves::Off));
+        assert_eq!(kind_curves("shadow"), Ok(KindCurves::Shadow));
+        assert_eq!(kind_curves("on"), Ok(KindCurves::On));
+        assert_eq!(kinds_of(None), Ok(KindCurves::Shadow));
+        assert_eq!(kinds_of(Some("off")), Ok(KindCurves::Off));
+        for bad in ["On", " on", "Shadow", ""] {
+            assert_eq!(
+                kind_curves(bad),
+                Err(format!(
+                    "placement_kind_curves must be off, shadow or on; got {bad:?}"
                 )),
                 "{bad:?}"
             );
@@ -298,11 +341,13 @@ mod tests {
             mode: Curves::On,
             settings: CurveSettings::default(),
         };
+        assert_eq!(on.settings.kinds, KindCurves::Shadow);
         assert_eq!(none, on);
         let given = of_line(&["--curve-hosts", "h-1"]).unwrap();
         let hosts = CurveHosts::new([HostId::new("h-1").unwrap()].into_iter().collect());
         let settings = CurveSettings {
             hosts,
+            kinds: KindCurves::Shadow,
             memory_hosts: MemoryCurveHosts::default(),
         };
         assert_eq!(given.settings, settings);

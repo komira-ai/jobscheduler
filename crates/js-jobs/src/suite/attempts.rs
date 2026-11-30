@@ -1,4 +1,5 @@
-//! A job's attempts and its completion callback: what a retry is refused for, what it writes
+//! A job's attempts and its completion callback: what a retry is refused for (a host-memory
+//! end's bound among it), what it writes
 //! when it is taken (the next attempt queued with its counts reset, its host barred, its files
 //! kept, its start stopped where the server decided the end), how a placement counts attempts,
 //! how a cancel and a second retry meet it; and the callback operations on jobs that ask for
@@ -19,7 +20,7 @@ use crate::interfere::INJECTED;
 use crate::{
     AllocationRecord, AttemptOutcome, AttemptRecord, CallbackClaim, DispatchKind, EndReason,
     Exclusion, HeldRequeue, InstanceId, JobId, JobRecord, JobSpec, JobState, JobStoreError, NewJob,
-    RequeuedFor, StartFailure,
+    RequeuedFor, ResultReason, StartFailure,
 };
 
 /// The end of an attempt that failed to start for a cause of its host.
@@ -223,6 +224,111 @@ pub fn a_retry_is_refused_as_an_illegal_move_and_writes_nothing<B: Backend>(back
         (taken.state, taken.attempt.history().len()),
         (JobState::Queued, 1),
         "{name}: the largest count"
+    );
+}
+
+/// The end of an attempt the kernel ended for its host's memory.
+fn host_memory() -> AttemptRecord {
+    AttemptRecord {
+        outcome: AttemptOutcome::Failed,
+        exit_code: Some(137),
+        reason: Some(ResultReason::HostMemory),
+        start_failure: None,
+        start_failure_detail: None,
+        usage: None,
+    }
+}
+
+/// Retries the running job `id` for `end`, placeable at once, then frees the attempt's
+/// allocation for `freed` and places and runs the next attempt.
+fn retry_and_run<S: Store>(rig: &Rig<S>, id: &JobId, end: AttemptRecord, freed: EndReason) {
+    let queued = rig
+        .jobs
+        .retry_txn(id, end, now_of(rig))
+        .expect("the retry is taken");
+    assert_eq!(queued.state, JobState::Queued);
+    rig.jobs.free(id, freed).expect("frees the attempt");
+    place_and_run(rig, id);
+}
+
+/// How many attempts of one job the kernel ends for their host's memory in
+/// [`a_host_memory_retry_needs_no_policy_and_has_no_bound`]: more than a few, so a bound on them
+/// shows.
+const HOST_MEMORY_ENDS: u32 = 6;
+
+/// A retry of an attempt the kernel ended for its host's memory is taken whatever the job's
+/// retry policy (none here) and however many such attempts were run again before; it is refused
+/// as the move to queued, writing nothing, for a job whose cancel was asked for. Under a policy of
+/// two attempts, a host-memory attempt does not count: the policy's retry of attempt 2 is taken
+/// (its first attempt by the policy's count), and its retry of attempt 3 is refused (its last).
+/// Catches a host-memory end that needs a policy, one that ends the job after a count of them,
+/// one that ignores a cancel, and one that eats the policy's attempts.
+pub fn a_host_memory_retry_needs_no_policy_and_has_no_bound<B: Backend>(backend: &B) {
+    let name = "a_host_memory_retry_needs_no_policy_and_has_no_bound";
+    let rig = rig(backend);
+    let no_policy = JobSpec {
+        retry: None,
+        ..full_spec()
+    };
+    let unbounded = running_spec(&rig, "hm-unbounded", no_policy.clone());
+    for _ in 0..HOST_MEMORY_ENDS {
+        retry_and_run(&rig, &unbounded, host_memory(), EndReason::Exited);
+    }
+    let job = job_of(&rig, &unbounded);
+    assert_eq!(
+        (job.attempt.number(), job.attempt.host_memory()),
+        (HOST_MEMORY_ENDS + 1, HOST_MEMORY_ENDS),
+        "{name}: each host-memory attempt was run again"
+    );
+    assert_eq!(
+        job.attempt.policy_number(),
+        1,
+        "{name}: none is the policy's"
+    );
+    let asked = running_spec(&rig, "hm-asked", no_policy);
+    rig.jobs
+        .request_cancel(&asked)
+        .expect("a running job's cancel");
+    rig.tick();
+    let before = rig.snapshot();
+    assert_eq!(
+        rig.jobs.retry_txn(&asked, host_memory(), now_of(&rig)),
+        Err(JobStoreError::IllegalTransition {
+            id: asked.clone(),
+            from: JobState::Running,
+            to: JobState::Queued,
+        }),
+        "{name}: a cancel wins"
+    );
+    assert_eq!(
+        rig.snapshot(),
+        before,
+        "{name}: the refusal changed the store"
+    );
+
+    let two = running_spec(&rig, "hm-two", retrying(2));
+    retry_and_run(&rig, &two, host_memory(), EndReason::Exited);
+    retry_and_run(&rig, &two, timed_out(), EndReason::StartTimeout);
+    let job = job_of(&rig, &two);
+    assert_eq!(
+        (job.attempt.number(), job.attempt.policy_number()),
+        (3, 2),
+        "{name}: the host-memory attempt is not the policy's"
+    );
+    let before = rig.snapshot();
+    assert_eq!(
+        rig.jobs.retry_txn(&two, timed_out(), now_of(&rig)),
+        Err(JobStoreError::IllegalTransition {
+            id: two.clone(),
+            from: JobState::Running,
+            to: JobState::Queued,
+        }),
+        "{name}: the policy's last attempt"
+    );
+    assert_eq!(
+        rig.snapshot(),
+        before,
+        "{name}: the refusal changed the store"
     );
 }
 

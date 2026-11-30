@@ -26,6 +26,29 @@ fn lease_unreachable(done: &Done) {
     assert!(done.report.reversible);
 }
 
+/// What a deferred step says after the lease port's own words, `{call} is down` in the fakes.
+pub(super) const NO_ANSWER: &str = ": the lease server did not answer (it may be restarting); \
+     nothing was stopped, and the step can run again once it answers";
+
+/// The deferral of a step whose call `call` found the lease server down: exit 75,
+/// `lease_unreachable`, class environment, the params' retry, reversible, and a detail of the
+/// port's words and [`NO_ANSWER`], exactly.
+pub(super) fn lease_deferred(done: &Done, rig: &Rig, call: &str) {
+    assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");
+    assert_eq!(done.outcome.code(), 75);
+    assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
+    assert_eq!(done.report.class, Class::Environment);
+    assert_eq!(
+        done.report.retry_after_secs,
+        Some(rig.params.defer_retry_secs)
+    );
+    assert!(done.report.reversible);
+    assert_eq!(
+        done.report.detail.as_deref(),
+        Some(format!("{call} is down{NO_ANSWER}").as_str())
+    );
+}
+
 #[test]
 fn an_operators_cordon_is_waited_on_and_neither_renewed_nor_recorded_as_ours() {
     let rig = Rig::new("hook-prepare-operator");
@@ -208,13 +231,34 @@ fn a_first_install_has_no_agent_to_drain_and_no_host_to_cordon() {
     assert_eq!(rig.record_bytes(), before);
 }
 
+/// Asserts that a lease server that is down (it may be restarting) defers `prepare` with nothing
+/// recorded, at the first reading and at the cordon, and that a rerun once it answers places the
+/// cordon and succeeds; and that a server that answers with a refusal, or does not know the
+/// host, fails it. Catches an update that fails, and needs a person to retry it, whenever the
+/// job service restarts in the same release as the agent.
 #[test]
-fn a_lease_server_that_fails_is_an_environment_failure_and_a_server_that_forgot_the_host_too() {
+fn a_lease_server_that_is_down_defers_and_one_that_refuses_or_forgot_the_host_fails() {
     let rig = Rig::new("hook-prepare-down-first");
     let spy = Spy::new(&rig);
     spy.fail("host");
-    lease_unreachable(&spy.prepare(&rig));
+    lease_deferred(&spy.prepare(&rig), &rig, "host");
     assert_eq!(rig.record_bytes(), None, "nothing was recorded");
+    assert_eq!(rig.cordon_expiry(), None);
+    spy.heal("host");
+    assert_eq!(spy.prepare(&rig).outcome, Outcome::Success);
+    assert!(rig.record().unwrap().cordon.placed);
+    assert!(rig.cordon_expiry().is_some());
+
+    let rig = Rig::new("hook-prepare-refused");
+    let spy = Spy::new(&rig);
+    spy.host_refuses.set(Some("join-token-not-admitted"));
+    let done = spy.prepare(&rig);
+    lease_unreachable(&done);
+    assert_eq!(
+        done.report.detail.as_deref(),
+        Some("refused: join-token-not-admitted")
+    );
+    assert_eq!(rig.record_bytes(), None);
 
     let rig = Rig::new("hook-prepare-lost-state");
     rig.world.lose_state_file();
@@ -227,8 +271,14 @@ fn a_lease_server_that_fails_is_an_environment_failure_and_a_server_that_forgot_
     let rig = Rig::new("hook-prepare-cordon-down");
     let spy = Spy::new(&rig);
     spy.fail("cordon");
-    lease_unreachable(&spy.prepare(&rig));
+    lease_deferred(&spy.prepare(&rig), &rig, "cordon");
     assert_eq!(rig.cordon_expiry(), None);
+    let mark = rig.record().unwrap().cordon;
+    assert!(mark.placed && mark.provisional, "marked before the ask");
+    spy.heal("cordon");
+    assert_eq!(spy.prepare(&rig).outcome, Outcome::Success);
+    let confirmed = rig.record().unwrap().cordon;
+    assert!(confirmed.placed && !confirmed.provisional);
 }
 
 #[test]
@@ -265,8 +315,10 @@ fn a_cap_with_nothing_left_to_ask_for_is_its_own_failure_and_no_lease_call() {
     assert_eq!(rig.record_bytes(), before);
 }
 
+/// Asserts that a lease server that goes down during the wait, at a reading or at a renewal,
+/// defers `prepare` there, the cordon left placed in the record for the rollback to lift.
 #[test]
-fn a_lease_server_that_fails_during_the_wait_ends_the_step_there() {
+fn a_lease_server_that_is_down_during_the_wait_defers_the_step_there() {
     let rig = Rig::new("hook-prepare-down-reading");
     rig.set_leases(1);
     let spy = Spy::new(&rig);
@@ -275,7 +327,7 @@ fn a_lease_server_that_fails_during_the_wait_ends_the_step_there() {
             spy.fail("host");
         }
     });
-    lease_unreachable(&spy.prepare(&rig));
+    lease_deferred(&spy.prepare(&rig), &rig, "host");
     assert_eq!(rig.world.ticks(), 2);
     assert!(
         rig.record().unwrap().cordon.placed,
@@ -290,7 +342,7 @@ fn a_lease_server_that_fails_during_the_wait_ends_the_step_there() {
             spy.fail("cordon");
         }
     });
-    lease_unreachable(&spy.prepare(&rig));
+    lease_deferred(&spy.prepare(&rig), &rig, "cordon");
     // The first renewal is due when less than half of the 300 s lease is left: at 160 s.
     assert_eq!(rig.world.ticks(), 16);
 }

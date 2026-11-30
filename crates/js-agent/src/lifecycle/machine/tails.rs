@@ -24,13 +24,7 @@ pub(super) fn len_of<T: serde::Serialize>(value: &T) -> usize {
 /// What the result of `job` weighs in a heartbeat: inside its listing, in the form it is
 /// sent, without the comma after it.
 pub(super) fn result_len(job: &Job, result: &RunResult) -> usize {
-    len_of(&per_job::job_result(
-        result,
-        job.logs,
-        job.input_failure.clone(),
-        job.usage,
-        (job.cpu_series.clone(), job.memory_series.clone()),
-    )) + RESULT_KEY_LEN
+    len_of(&per_job::job_result(job, result)) + RESULT_KEY_LEN
 }
 
 /// `text` cut to at most `max` bytes, keeping the end, at a character boundary.

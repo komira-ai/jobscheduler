@@ -335,6 +335,7 @@ impl JobService for Stub {
                         run_usec: 5_500_000,
                         partial: false,
                     }),
+                    ..UsageRecord::default()
                 }],
                 next_page_token: "usage-page-2".to_owned(),
             },
@@ -596,6 +597,7 @@ pub fn host(id: &str) -> Host {
         agent_version: "0.1.0".to_owned(),
         orphans: 2,
         swap_bytes: Some(32 << 30),
+        agent_start_secs: None,
     }
 }
 

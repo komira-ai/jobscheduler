@@ -17,7 +17,9 @@
 //! The scheduler is given no learned curves: each allocation is charged what it books (its flat
 //! number, in every mode), and each host by its load readings when it has fresh ones. Under
 //! `--placement-curves on` the engine itself tests a job against a curve host slot by slot
-//! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
+//! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
+//! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
+//! (`unread`). Under `shadow` and `on` the
 //! engine also projects each host's memory by its jobs' memory curves and records where a
 //! booking that followed them would have placed a job differently (`memory_shadow`); that
 //! projection places nothing. Under `on`, on the hosts `--memory-curve-hosts` names, the engine
@@ -56,6 +58,8 @@ use crate::telemetry::{HostLoad, Telemetry};
 mod curve_room;
 #[path = "jobs.rs"]
 pub mod jobs;
+#[path = "jobs_oldest.rs"]
+pub mod jobs_oldest;
 #[path = "jobs_retry.rs"]
 mod jobs_retry;
 #[path = "jobs_seen.rs"]
@@ -69,6 +73,8 @@ mod memory_shadow;
 pub use jobs_seen::TablesFrom;
 #[path = "refusals.rs"]
 pub mod refusals;
+#[path = "unread.rs"]
+mod unread;
 #[path = "whole.rs"]
 pub mod whole;
 #[path = "whole_jobs.rs"]
@@ -100,7 +106,7 @@ pub struct Settings {
     /// Whether the history learns a CPU and a memory profile for each class, and whether the
     /// curve hosts book by them (`--placement-curves`); off by default. Placement is the same
     /// with [`Curves::Off`] and [`Curves::Shadow`]; with [`Curves::On`] a job of a class that
-    /// passes its checks is placed on a curve host by its CPU over time, not by its flat number
+    /// has kept a run is placed on a curve host by its CPU over time, not by its flat number
     /// ([`CurveSettings`]).
     pub curves: Curves,
 }
@@ -208,9 +214,10 @@ impl Engine {
     }
 
     /// The same engine, booking by curve under [`Curves::On`] as `curve` says: on the hosts it
-    /// names.
+    /// names, falling back to a kind's curve as its kind mode says.
     #[must_use]
     pub fn with_curve_settings(mut self, curve: CurveSettings) -> Self {
+        self.sizes = std::mem::take(&mut self.sizes).with_kind_curves(curve.kinds);
         self.curve = curve;
         self
     }

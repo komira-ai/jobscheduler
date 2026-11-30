@@ -15,8 +15,9 @@
 //!   with the live allocations of the head as those of its last pass. Its first pass therefore
 //!   sizes every job as the last server's next pass would have, and teaches the jobs freed since
 //!   that server's last write as that pass would have. No ended job is read: the rows are at
-//!   most one a key and one a class the history keeps (`js_sizing::MAX_KEYS`,
-//!   `js_sizing::MAX_PINNED`, [`super::profile::MAX_PROFILES`]), whatever the store's history.
+//!   most one a key and one a class the history keeps, whatever the store's history, and the
+//!   history is bounded by the bytes it holds (`js_sizing::MAX_BYTES`,
+//!   `js_sizing::MAX_PINNED_BYTES`, `PROFILE_BYTES` in `sizes_profile_bound`).
 //! - **A store with no head** (no server of this build wrote one) or one whose head this build
 //!   cannot read loads nothing: the start teaches the sizes from the ended jobs as before, and
 //!   writes what it sizes from, so the next start loads it.

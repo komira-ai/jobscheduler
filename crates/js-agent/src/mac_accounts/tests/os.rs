@@ -1,11 +1,13 @@
 //! An [`Os`] that models what macOS does to a removal and a test cannot make: entries whose
 //! removal is refused until their user flags are cleared (`uchg`, `uappnd`) or their ACL is
-//! stripped, flags or ACLs that cannot be lifted, sealed entries (a data vault) and pinned ones (`sunlnk`). Everything else is the real call.
+//! stripped, flags or ACLs that cannot be lifted, sealed entries (a data vault), pinned ones
+//! (`sunlnk`), and a mount table with its unmounts. Everything else is the real call.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustix::fs::{AtFlags, Stat};
@@ -29,6 +31,12 @@ struct State {
     sealed: BTreeSet<OsString>,
     /// Pinned: their own removal is refused (`EPERM`); what is in them can go.
     pinned: BTreeSet<OsString>,
+    /// The mount table, as `mounts` lists it; `unmount` takes the first entry of its path.
+    mounted: Vec<PathBuf>,
+    /// The mount points whose unmount is refused (`EBUSY`).
+    busy: BTreeSet<PathBuf>,
+    /// Whether the mount table cannot be read.
+    table_fails: bool,
     /// The calls, `<call> <name>`, in order.
     calls: Vec<String>,
 }
@@ -80,6 +88,26 @@ impl FakeOs {
     /// The entry `name` carries the system's no-unlink flag: its removal is refused.
     pub(in super::super) fn pin(&self, name: &str) {
         self.state().pinned.insert(name.into());
+    }
+
+    /// A filesystem is mounted at `point` (listed once more if one is already).
+    pub(in super::super) fn mount(&self, point: &Path) {
+        self.state().mounted.push(point.to_owned());
+    }
+
+    /// The mount table as it is now.
+    pub(in super::super) fn mounted(&self) -> Vec<PathBuf> {
+        self.state().mounted.clone()
+    }
+
+    /// The unmount of `point` is refused, as for a filesystem still in use.
+    pub(in super::super) fn keep_busy(&self, point: &Path) {
+        self.state().busy.insert(point.to_owned());
+    }
+
+    /// The mount table cannot be read.
+    pub(in super::super) fn fail_table(&self) {
+        self.state().table_fails = true;
     }
 
     /// The calls made, `<call> <name>`, in order.
@@ -137,5 +165,30 @@ impl Os for FakeOs {
     fn pinned(&self, _dir: &OwnedFd, name: &OsStr) -> bool {
         self.log("pinned", name);
         self.state().pinned.contains(name)
+    }
+
+    fn mounts(&self) -> io::Result<Vec<PathBuf>> {
+        self.log("mounts", OsStr::new(""));
+        // Read first: the guard of a `match` on it would be held across `mounted`.
+        let fails = self.state().table_fails;
+        match fails {
+            true => Err(io::Error::other("the mount table cannot be read")),
+            false => Ok(self.mounted()),
+        }
+    }
+
+    /// Takes the first entry of `path` off the table; a point not in it is `EINVAL`, as
+    /// `unmount(2)` answers for a directory nothing is mounted on.
+    fn unmount(&self, path: &Path) -> io::Result<()> {
+        self.log("unmount", path.as_os_str());
+        let mut state = self.state();
+        if state.busy.contains(path) {
+            return Err(io::Error::from_raw_os_error(libc::EBUSY));
+        }
+        let Some(at) = state.mounted.iter().position(|point| point == path) else {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        };
+        state.mounted.remove(at);
+        Ok(())
     }
 }

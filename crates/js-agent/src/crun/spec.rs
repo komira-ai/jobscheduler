@@ -253,14 +253,18 @@ pub(super) fn ctr_of(lease: &Path) -> std::path::PathBuf {
 
 /// What a container's end is, with the kernel's account of it read from the lease's cgroup
 /// (`memory.events`, and the actions cgroup's `memory.events.local`): [`exit_of`] with the
-/// OOM outcome js-contain classifies. A cgroup that cannot be read says nothing of an OOM
-/// kill, so the end is the exit as crun gave it. The lease has no `memory.max` the agent
-/// knows of, so js-contain is given none.
+/// OOM outcome js-contain classifies, and whether that outcome is a kill its host's memory
+/// made ([`OomOutcome::BusyNode`]: the OOM killer ran in the lease for no limit of its own),
+/// which the job's result reports apart from its exit
+/// ([`Runtime::host_memory_kill`](crate::lifecycle::Runtime::host_memory_kill)). A cgroup that
+/// cannot be read says nothing of an OOM kill, so the end is the exit as crun gave it, and no
+/// kill of either kind. The lease has no `memory.max` the agent knows of, so js-contain is
+/// given none.
 pub(super) fn end_of(
     ended: Result<Ended, String>,
     cgroup: &LeaseCgroup,
     backstop: Option<u64>,
-) -> Exit {
+) -> (Exit, bool) {
     let oom = match cgroup.oom_outcome(None, backstop) {
         Ok(oom) => oom,
         Err(why) => {
@@ -271,7 +275,8 @@ pub(super) fn end_of(
             None
         }
     };
-    exit_of(ended, oom.as_ref())
+    let host_memory = matches!(oom, Some(OomOutcome::BusyNode(_)));
+    (exit_of(ended, oom.as_ref()), host_memory)
 }
 
 /// What the lease's `cgroup` counted, read once its processes have exited and before the group
@@ -300,15 +305,17 @@ pub(super) fn usage_of(cgroup: &LeaseCgroup) -> Option<JobUsage> {
     })
 }
 
-/// The exit and the tail a run's end becomes: `ended` as js-contain read it, `captured` what
-/// the run wrote, and the lease's `cgroup` and `backstop` for the OOM account ([`end_of`]).
+/// The exit, the tail and whether its host's memory killed it ([`end_of`]) that a run's end
+/// becomes: `ended` as js-contain read it, `captured` what the run wrote, and the lease's
+/// `cgroup` and `backstop` for the OOM account.
 pub(super) fn concluded(
     ended: Result<Ended, String>,
     captured: &Captured,
     (cgroup, backstop): (&LeaseCgroup, Option<u64>),
-) -> (Exit, LogTail) {
+) -> (Exit, LogTail, bool) {
     let tail = log_tail_of(captured, not_run_words(&ended));
-    (end_of(ended, cgroup, backstop), tail)
+    let (exit, host_memory) = end_of(ended, cgroup, backstop);
+    (exit, tail, host_memory)
 }
 
 /// The words `crun` or the init gave for a container that did not run to an exit.

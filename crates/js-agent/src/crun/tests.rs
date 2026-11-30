@@ -349,36 +349,50 @@ impl Drop for Fixture {
 /// above), which would make the server retry with more memory for a job that did not
 /// need it; and one that misses the own-limit kill, or flags a job whose `max` events
 /// were met by reclaim (no process killed). Every case keeps the code crun gave, except
-/// the own-limit kill, which is 137.
+/// the own-limit kill, which is 137. Also proves that the two kills by the node, and only
+/// they, are told as kills for the host's memory, which the job's result reports and the
+/// server retries on another host: catches a host-memory kill reported as a plain failure
+/// (the job would fail for its host's fault), and an own-limit kill, a reclaim or an
+/// unreadable account told as one.
 #[test]
 fn only_the_jobs_own_memory_limit_flags_a_kill_from_the_cgroups_files() {
     let ok = |code: i32| Ok(Ended::Exited(code));
-    let flagged = |code: i32, oom_killed: bool| Exit { code, oom_killed };
+    let flagged =
+        |code: i32, oom_killed: bool, host_memory: bool| (Exit { code, oom_killed }, host_memory);
 
     let own = Fixture::new("own");
     own.events(4, 1, 2, Some(0));
-    assert_eq!(end_of(ok(1), &own.lease(), Some(0)), flagged(137, true));
+    assert_eq!(
+        end_of(ok(1), &own.lease(), Some(0)),
+        flagged(137, true, false)
+    );
 
     let parent = Fixture::new("parent");
     parent.events(0, 0, 3, Some(1));
     assert_eq!(
         end_of(ok(137), &parent.lease(), Some(0)),
-        flagged(137, false)
+        flagged(137, false, true)
     );
 
     let host = Fixture::new("host");
     host.events(0, 0, 3, Some(0));
-    assert_eq!(end_of(ok(137), &host.lease(), Some(0)), flagged(137, false));
+    assert_eq!(
+        end_of(ok(137), &host.lease(), Some(0)),
+        flagged(137, false, true)
+    );
 
     let reclaimed = Fixture::new("reclaimed");
     reclaimed.events(9, 0, 0, Some(0));
     assert_eq!(
         end_of(ok(0), &reclaimed.lease(), Some(0)),
-        flagged(0, false)
+        flagged(0, false, false)
     );
 
     let unread = Fixture::new("unread");
-    assert_eq!(end_of(ok(5), &unread.lease(), None), flagged(5, false));
+    assert_eq!(
+        end_of(ok(5), &unread.lease(), None),
+        flagged(5, false, false)
+    );
 }
 
 /// Log lines written by the test's subscriber on this thread.
@@ -410,10 +424,13 @@ fn a_lease_whose_memory_events_cannot_be_read_ends_unflagged_and_is_logged() {
     fs::create_dir(broken.mount.join("actions/js-x-r1/memory.events")).expect("unreadable file");
     assert_eq!(
         end_of(Ok(Ended::Exited(137)), &broken.lease(), Some(0)),
-        Exit {
-            code: 137,
-            oom_killed: false
-        }
+        (
+            Exit {
+                code: 137,
+                oom_killed: false
+            },
+            false
+        )
     );
     let logged = String::from_utf8(lines.0.lock().expect("lock").clone()).expect("utf-8");
     assert!(logged.contains("WARN"), "{logged}");

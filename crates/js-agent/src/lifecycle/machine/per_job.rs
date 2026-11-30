@@ -10,13 +10,13 @@
 use std::collections::BTreeMap;
 
 use js_agent_wire::{
-    CpuSeries, HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, JobUsage, Limits,
-    LogReport, MemorySeries, RunResult, StartKind, StartSizing, StopReason, limits,
+    HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, Limits, RunResult, StartKind,
+    StartSizing, StopReason, limits,
 };
 
 use super::Lifecycle;
 use super::RETIRED_CAP;
-use super::job::{Cause, Given};
+use super::job::{Cause, Given, Job};
 use crate::lifecycle::{Event, JobFs, code};
 use crate::logs::Sink;
 
@@ -64,17 +64,12 @@ fn run_of(spec: &JobStartSpec) -> JobSpec {
     }
 }
 
-/// The result of a job keyed by job id, as its listing carries it, with what the capture saw
-/// of its streams (`logs`) when the runtime uploaded them, and the code of the host's input
-/// that failed (`input_failure`), when one did, what its control group used (`usage`), and its
-/// CPU and non-file memory second by second (`series`).
-pub(super) fn job_result(
-    result: &RunResult,
-    logs: Option<LogReport>,
-    input_failure: Option<String>,
-    usage: Option<JobUsage>,
-    (cpu_series, memory_series): (Option<CpuSeries>, Option<MemorySeries>),
-) -> JobResult {
+/// The result `result` of the job `job`, keyed by job id, as its listing carries it, with what
+/// the capture saw of its streams (`logs`) when the runtime uploaded them, the code of the
+/// host's input that failed (`input_failure`), when one did, what its control group used
+/// (`usage`), its CPU and non-file memory second by second (`cpu_series`, `memory_series`),
+/// and whether its host's memory killed it (`host_memory`).
+pub(super) fn job_result(job: &Job, result: &RunResult) -> JobResult {
     JobResult {
         job_id: result.run_id.clone(),
         allocation_id: result.lease_id.clone(),
@@ -82,11 +77,12 @@ pub(super) fn job_result(
         exit_code: result.exit_code,
         detail: result.detail.clone(),
         log_tail: result.log_tail.clone(),
-        logs,
-        input_failure,
-        usage,
-        cpu_series,
-        memory_series,
+        logs: job.logs,
+        input_failure: job.input_failure.clone(),
+        usage: job.usage,
+        cpu_series: job.cpu_series.clone(),
+        memory_series: job.memory_series.clone(),
+        host_memory: job.host_memory,
     }
 }
 
@@ -133,10 +129,11 @@ impl Lifecycle {
     /// Acts on a job stop. A held job is asked to stop (the stop grace, then a kill) and ends
     /// `killed`; a second stop changes nothing. Its fence is retired
     /// at once, so the list in the state root names it before the stop is reported.
-    /// A job the agent does not hold has every fence of its id retired (the stop names no
-    /// allocation), so a later start of it runs nothing, and is listed in `retired_jobs`
-    /// until the server acknowledges it. The stop's `reason`, when it names one, is reported
-    /// once ([`Event::StopReasoned`]); it changes nothing of what is stopped.
+    /// A job the agent does not hold is listed in `retired_jobs` until the server
+    /// acknowledges it ([`Lifecycle::answer_stop`]), and its fences are retired as that says.
+    /// The stop's `reason`, when it names one, is reported
+    /// once ([`Event::StopReasoned`]); it changes nothing of what is stopped, and only which
+    /// fences a stop of a job the agent does not hold retires.
     pub(super) fn stop_job(
         &mut self,
         job_id: &str,
@@ -151,7 +148,7 @@ impl Lifecycle {
                 self.retired.insert_with(&job.run_id, Some(&job.lease_id));
                 unasked & live
             }
-            None => self.answer_stop(job_id),
+            None => self.answer_stop(job_id, reason),
         };
         if let Some(reason) = reason.filter(|_| first) {
             events.push(Event::StopReasoned {
@@ -161,12 +158,27 @@ impl Lifecycle {
         }
     }
 
-    /// Retires `job_id` and lists it in `retired_jobs`, once; whether this stop is the one
-    /// that listed it. The list keeps the newest [`RETIRED_LISTED`] ids; an older one stays
-    /// retired (the retired set is larger) and is listed again when the server resends its
-    /// stop.
-    fn answer_stop(&mut self, job_id: &str) -> bool {
-        self.retired.insert(job_id);
+    /// Answers a stop of `job_id`, a job the agent does not hold, and lists it in
+    /// `retired_jobs`, once; whether this stop is the one that listed it. The list keeps the
+    /// newest [`RETIRED_LISTED`] ids; an older one is listed again when the server resends
+    /// its stop.
+    ///
+    /// The stop names no allocation, and every fence of the job is retired, so a start of it
+    /// that arrives after the stop (a cancel that overtook its start) runs nothing; but for
+    /// one stop. A stop that says the job's attempt here was replaced
+    /// ([`StopReason::Replaced`]), of a job with a fence retired under an allocation it names
+    /// (`Retired::attempt_retired`: an attempt the agent held ended here), is for that ended
+    /// attempt: the server built it from a listing of the job sent before the agent dropped it
+    /// (a reply the worker had not yet applied when the next heartbeat was read), and it
+    /// retires nothing more. A late start of that attempt stays fenced by its own allocation,
+    /// and the job placed here again under a new allocation runs
+    /// (komira-ai/jobscheduler#1295). A cancel, an end, or a stop with no reason or one this
+    /// version does not know retires every fence, whatever the agent held.
+    fn answer_stop(&mut self, job_id: &str, reason: Option<StopReason>) -> bool {
+        let replaced = reason == Some(StopReason::Replaced);
+        if !(replaced && self.retired.attempt_retired(job_id)) {
+            self.retired.insert(job_id);
+        }
         if self.answered.iter().any(|id| id == job_id) {
             return false;
         }
@@ -213,11 +225,11 @@ impl Lifecycle {
             .map(|(job, carried)| HeldJob {
                 job_id: job.run_id.clone(),
                 state: job.held_state(),
-                result: job.result.as_ref().filter(|_| carried).map(|result| {
-                    let failure = job.input_failure.clone();
-                    let series = (job.cpu_series.clone(), job.memory_series.clone());
-                    job_result(result, job.logs, failure, job.usage, series)
-                }),
+                result: job
+                    .result
+                    .as_ref()
+                    .filter(|_| carried)
+                    .map(|result| job_result(job, result)),
             })
             .collect()
     }

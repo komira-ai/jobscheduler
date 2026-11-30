@@ -103,7 +103,9 @@ fn explain(what: &str, why: &LeaseError) -> String {
             format!("{CREDENTIAL_ERROR}{what}: the server refused the credential ({code})")
         }
         LeaseError::Refused(code) => format!("server error: {what}: the server refused ({code})"),
-        LeaseError::Unreachable(text) => format!("server error: {what}: {text}"),
+        LeaseError::Unreachable(text) | LeaseError::Unusable(text) => {
+            format!("server error: {what}: {text}")
+        }
     }
 }
 

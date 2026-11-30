@@ -153,12 +153,15 @@
 //! its class's profile predicted it and is counted by the status of its check
 //! ([`JobSizes::curve_checks`]). The sizes above are the same in all three modes: a
 //! profile never changes what a job books, which is what its allocation records and its agent
-//! weighs. Under [`Curves::On`] the placer reads a class's profile once the class passes its
-//! four checks ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
+//! weighs. Under [`Curves::On`] the placer reads a class's profile once the class has kept a
+//! CPU run ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
 //! hosts by the class's CPU over the job's age, not by its sized number alone
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
-//! the job (`Engine::judge_in_shadow`), and places by the sized number.
+//! the job (`Engine::judge_in_shadow`), and places by the sized number. A job whose class has
+//! no curve has its kind's curve when the kind has one (`sizes_kind.rs`, under
+//! `--placement-kind-curves`): recorded with its placement under `shadow`, read as its class's
+//! would be under `on`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -182,6 +185,7 @@ use kill::Kills;
 use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
+pub use kind::KindCurves;
 pub use profile::Curves;
 pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
@@ -191,6 +195,8 @@ pub use teach::{BRIDGE_PAGES, Teaching};
 pub(crate) mod curve_rig;
 #[path = "sizes_kill.rs"]
 mod kill;
+#[path = "sizes_kind.rs"]
+mod kind;
 #[path = "sizes_profile.rs"]
 mod profile;
 #[path = "sizes_retried.rs"]
@@ -342,6 +348,8 @@ pub struct JobSizes {
     /// [`Curves::Off`]. The sizes book nothing by them; the placer books and judges by them
     /// ([`JobSizes::curve_of`], [`JobSizes::memory_charge_of`]) under `on` and `shadow`.
     profiles: Option<profile::Profiles>,
+    /// Whether a class with no curve falls back to its kind's ([`KindCurves`]).
+    kind_curves: KindCurves,
     /// What the store holds of these sizes and what changed since they were last written.
     stored: stored::Stored,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).

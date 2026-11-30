@@ -3,28 +3,24 @@
 //! ([`js_sizing::Profile`]).
 //!
 //! Each run the history observes is checked against its class's profiles as they stand, then
-//! learned, and a run freed while serving (not one read from the history at the start) logs one
-//! line with what the profiles predicted and what the run did. The sizes a job books
+//! learned; while the kind mode is not off (`super::kind`) it is checked and learned by its
+//! kind's profiles too (the class its `size-fallback` label names, when that is not its own),
+//! whose checks are counted and logged nowhere. A run freed while serving (not one read from
+//! the history at the start) logs one line with what the profiles predicted and what the run
+//! did. The sizes a job books
 //! ([`JobSizes::sized`]) are the same in every mode, and no profile is read by anything that
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
-//! reads a class's CPU profile when the class passes its four checks ([`JobSizes::curve_of`]), to
-//! book the job's CPU by curve on the curve hosts (`docs/design/placement-profiles-live.md`);
-//! under [`Curves::Shadow`] it reads the same curve only to log each job the curve would place
-//! differently from the flat placement it makes; the checks' state,
-//! the window of whether each run carried a usable CPU series (check 4), is kept here beside
-//! the profile and rebuilt with it. Under [`Curves::Shadow`] and [`Curves::On`] the memory
+//! reads a class's CPU profile once it has kept one run ([`JobSizes::curve_of`]), to book the
+//! job's CPU by its curve on the curve hosts (`docs/design/placement-profiles-live.md`),
+//! and its kind's when the class has none and the kind mode says so (`super::kind`); under
+//! [`Curves::Shadow`] it reads the same curve only to log each job the curve would place
+//! differently from the flat placement it makes. The four checks gate nothing: each class's are
+//! logged with its check line and counted on `/metrics` ([`JobSizes::curve_counts`]). Their
+//! state, the window of whether each run carried a usable CPU series (check 4), is kept here
+//! beside the profile and rebuilt with it. Under [`Curves::Shadow`] and [`Curves::On`] the memory
 //! shadow reads a class's memory profile ([`JobSizes::memory_curve_of`]) to project each host's
 //! memory and record where a booking that followed it would have placed a job differently; it
-//! books nothing. A class that passes its six memory checks ([`MemoryChecks`],
-//! `docs/design/memory-over-time.md`, section 4) gives its memory curve to
-//! [`JobSizes::memory_charge_of`]: its running jobs are charged their remaining maximum on the
-//! hosts `--memory-curve-hosts` names under [`Curves::On`], and the shadow counts what that
-//! charge would have placed under [`Curves::Shadow`]. The memory checks' state is kept here too
-//! and rebuilt with the profile: whether each of the last runs recorded a whole memory series
-//! (check 5), and, for each, whether its series stayed within the remaining maximum the class's
-//! curve gave before it was learned (check 3) and whether its exact peak stayed within that
-//! curve's age-0 charge (check 4). A run of a class with no memory curve yet passes both, since it
-//! was booked flat, and so does a run with no whole series (check 3) or no peak (check 4).
+//! books nothing.
 //!
 //! A run teaches its class's CPU profile when it succeeded, its CPU series is whole (it does not
 //! miss the run's start), the series agrees with the run's exact CPU time, and the run was not
@@ -32,38 +28,36 @@
 //! slowed run may only raise its class). It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
-//! no memory curve for the class. A class's profiles are kept for at most [`MAX_PROFILES`] classes.
-//! A restart loads them from the sizes the last server kept in the store (`sizes_stored`); one
-//! that finds none kept rebuilds them from the job records the store keeps; the runs freed while
-//! it reads them are held, and once the ended jobs are taught one line says the checks start
-//! ([`JobSizes::log_checks_start`]), before the held runs' checks. Every line of this module is
-//! logged under the target `js_sched_placer::sizes::profile`.
-
-use std::collections::BTreeMap;
+//! no memory curve for the class. The profiles of all classes hold at most
+//! [`bound::PROFILE_BYTES`], each class's bytes counted as it learns; past it the classes whose
+//! last run ended earliest go ([`bound`]). A restart loads them from the sizes the last server
+//! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
+//! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
+//! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
+//! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checked, Checks, Clamp, Curve, HeldOut, HeldOutWindow,
-    Key, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow,
-    StoredClass, series_agrees,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checked, Checks, Clamp, Curve, HeldOut,
+    HeldOutWindow, Key, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunSeries,
+    SeriesWindow, StoredClass, series_agrees,
 };
 use js_types::sched::FarmTime;
+use js_types::{CpuBasis, MemoryBasis, Slots};
 use tracing::info;
 
 use super::kill::Kill;
 use super::stored::Stored;
 use super::{CPU_STEP, JobSizes, class_name, day_of_millis, host_share, micros, millis};
+use crate::curves::ClassChecks;
 use crate::telemetry::CurveChecks;
 
-/// The most classes whose profiles are kept: a class that starts beyond it evicts the class
-/// whose last run ended earliest. The farm ran about 2,000 classes an hour, most of them once,
-/// so at 2048 a class that runs less often than hourly lost its profile before its next run;
-/// 16,384 keeps the classes of several hours' builds.
-pub const MAX_PROFILES: usize = 16_384;
+#[path = "sizes_profile_bound.rs"]
+mod bound;
 
 /// Whether the history learns profiles, and whether it books from them: the server's
 /// `--placement-curves`. Placement is the same with [`Curves::Off`] and [`Curves::Shadow`];
-/// [`Curves::On`] books a class that passes its checks by its curve.
+/// [`Curves::On`] books a class that has kept a run by its curve.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Curves {
     /// Learns nothing and logs nothing.
@@ -75,8 +69,8 @@ pub enum Curves {
     /// for each queued job that [`Curves::On`] would place on another host, or on none, than the
     /// flat placement it makes, placing nothing differently itself.
     Shadow,
-    /// Learns and logs as [`Curves::Shadow`] does, and books a class that passes its four
-    /// checks by its CPU curve on the curve hosts (`docs/design/placement-profiles-live.md`).
+    /// Learns and logs as [`Curves::Shadow`] does, and books a class that has kept a run by its
+    /// CPU curve on the curve hosts (`docs/design/placement-profiles-live.md`).
     On,
 }
 
@@ -113,29 +107,27 @@ pub(super) struct ClassProfile {
     series: SeriesWindow,
     /// The memory profile, in MiB.
     memory: Profile,
+    /// Whether each of the class's last scored runs held more memory than it was charged
+    /// (check 3 of `docs/design/memory-over-time.md`, section 4).
+    held_out: HeldOut,
     /// Whether each of the class's last runs recorded a whole memory series (memory check 5).
     memory_series: SeriesWindow,
     /// How each of the class's last successful runs did against the memory curve the class had
-    /// before it (memory checks 3 and 4).
-    held_out: HeldOutWindow,
-    /// Whether each of the class's last scored runs its host's memory ended held more than its
-    /// booking, a scored run that ran to its end passing (`sizes_kill`): while it holds a miss the
-    /// memory shadow reads no memory curve for the class ([`JobSizes::memory_curve_of`]).
-    kills: HeldOut,
+    /// before it, and each run its host's memory ended against its booking (memory checks 3 and
+    /// 4).
+    scored: HeldOutWindow,
     /// The end of the latest run taught or checked, in milliseconds since the epoch.
     last_ended_ms: u64,
 }
 
 impl ClassProfile {
-    /// What this class learned, as a server keeps it in its store. The memory checks' windows of
-    /// whole series and of held-out scores are not kept: a class loaded from the store starts
-    /// them empty, so it books its memory flat until 12 runs have recorded a whole series again.
+    /// What this class learned, as a server keeps it in its store.
     pub(super) fn stored(&self) -> StoredClass {
         StoredClass {
             cpu: self.cpu.clone(),
             series: self.series.clone(),
             memory: self.memory.clone(),
-            held_out: self.kills.clone(),
+            held_out: self.held_out.clone(),
             last_ended_ms: self.last_ended_ms,
         }
     }
@@ -146,9 +138,9 @@ impl ClassProfile {
             cpu: stored.cpu,
             series: stored.series,
             memory: stored.memory,
+            held_out: stored.held_out,
             memory_series: SeriesWindow::default(),
-            held_out: HeldOutWindow::default(),
-            kills: stored.held_out,
+            scored: HeldOutWindow::default(),
             last_ended_ms: stored.last_ended_ms,
         }
     }
@@ -159,9 +151,9 @@ impl ClassProfile {
             cpu: Profile::new(CPU_UNIT),
             series: SeriesWindow::default(),
             memory: Profile::new(MEMORY_UNIT),
+            held_out: HeldOut::default(),
             memory_series: SeriesWindow::default(),
-            held_out: HeldOutWindow::default(),
-            kills: HeldOut::default(),
+            scored: HeldOutWindow::default(),
             last_ended_ms: 0,
         }
     }
@@ -169,8 +161,8 @@ impl ClassProfile {
     /// Whether the class passes its six memory checks, and none of its last scored runs its host's
     /// memory ended held more than its booking (which a class loaded from the store keeps).
     fn memory_passes(&self) -> bool {
-        MemoryChecks::of(&self.memory, &self.memory_series, &self.held_out).pass()
-            & self.kills.pass()
+        MemoryChecks::of(&self.memory, &self.memory_series, &self.scored).pass()
+            & self.held_out.pass()
     }
 
     /// Scores the run `memory` records (`run` as the estimator takes it, ended at `ended_ms`)
@@ -198,31 +190,16 @@ impl ClassProfile {
             .as_ref()
             .zip(run.peak_memory_bytes)
             .is_none_or(|(curve, peak)| peak <= curve.age0());
-        self.held_out.push(held, under_peak);
+        self.scored.push(held, under_peak);
     }
 }
 
-/// The profiles of every class, at most [`MAX_PROFILES`] of them.
+/// The profiles of every class, holding at most [`bound::PROFILE_BYTES`] bytes in all.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Profiles {
-    classes: BTreeMap<Key, ClassProfile>,
+    classes: bound::Classes,
     /// How the checks of the runs freed while serving came out.
     pub(super) checks: CurveChecks,
-}
-
-/// Makes room in `classes` for `key` under `cap` classes: when `key` is new and the map is full,
-/// removes the class whose last run ended earliest (the smallest key of those that tie).
-fn evict_for(classes: &mut BTreeMap<Key, ClassProfile>, key: &Key, cap: usize) {
-    if classes.contains_key(key) | (classes.len() < cap) {
-        return;
-    }
-    let oldest = classes
-        .iter()
-        .min_by_key(|(_, class)| class.last_ended_ms)
-        .map(|(oldest, _)| oldest.clone());
-    if let Some(oldest) = oldest {
-        classes.remove(&oldest);
-    }
 }
 
 /// A series as a result records it, with its points in the profile's unit.
@@ -287,6 +264,26 @@ impl Shown {
             curve_error: checked.and_then(|checked| checked.curve_error).map(scale),
             flat_error: checked.and_then(|checked| checked.flat_error).map(scale),
             fit_permille: checked.and_then(|checked| checked.window.fit_permille()),
+        }
+    }
+}
+
+/// What a class's check line says of its CPU curve after the run, beside the run's own check:
+/// the measurements checks 3 and 4 are taken from, for tuning.
+#[derive(Debug, Clone, Copy)]
+struct Measured {
+    /// Its last scored runs that overran their predicted peak (check 3).
+    overruns: usize,
+    /// Its last runs whose CPU series was usable (check 4).
+    usable: usize,
+}
+
+impl Measured {
+    /// The measurements of `class`.
+    fn of(class: &ClassProfile) -> Self {
+        Self {
+            overruns: class.cpu.overruns(),
+            usable: class.series.usable(),
         }
     }
 }
@@ -370,25 +367,59 @@ impl Profiles {
         self.classes.keys()
     }
 
-    /// Holds `class` as the profiles of the class `key`, room made first as for a class's run.
+    /// Holds `class` as the profiles of the class `key`, in place of any it had, then drops the
+    /// classes whose last run ended earliest while the profiles hold more than their bound, as
+    /// after a class's run.
     pub(super) fn insert(&mut self, key: Key, class: ClassProfile) {
-        evict_for(&mut self.classes, &key, MAX_PROFILES);
-        self.classes.insert(key, class);
+        self.classes.take(&key);
+        self.classes.put(key, class);
     }
 
-    /// The profiles of the class `key`, made when it has none (and room made first); its latest
-    /// run ended at `ended_ms` or later.
-    fn class_mut(&mut self, key: Key, ended_ms: u64) -> &mut ClassProfile {
-        evict_for(&mut self.classes, &key, MAX_PROFILES);
-        let class = self.classes.entry(key).or_insert_with(ClassProfile::new);
+    /// Teaches the class `key` (made when it has none) a run that ended at `ended_ms` by `teach`,
+    /// then counts its bytes again and, when the profiles now hold more than their bound, drops
+    /// the classes whose last run ended earliest (the module docs): this one too, when its own
+    /// last run ended before every other's. Answers what `teach` answers.
+    fn learn<R>(
+        &mut self,
+        key: Key,
+        ended_ms: u64,
+        teach: impl FnOnce(&mut ClassProfile) -> R,
+    ) -> R {
+        let mut class = self.classes.take(&key).unwrap_or_else(ClassProfile::new);
         class.last_ended_ms = class.last_ended_ms.max(ended_ms);
-        class
+        let learned = teach(&mut class);
+        self.classes.put(key, class);
+        learned
     }
 
-    /// Checks and learns both dimensions of the successful run of `job` that `result` records.
-    fn check(&mut self, job: &JobRecord, result: &JobResult, run: &Run) -> (Part, Part) {
+    /// Checks and learns both dimensions of the successful run of `job` that `result` records,
+    /// in its class and, when `kinds` is set, in its kind ([`kind_of`]); answers its class's.
+    fn check(
+        &mut self,
+        job: &JobRecord,
+        (result, run): (&JobResult, &Run),
+        kinds: bool,
+    ) -> (Part, Part) {
         let ended_ms = millis(result.timing.ended_at.as_duration());
-        let class = self.class_mut(JobSizes::key_of(job), ended_ms);
+        let parts = self.learn(JobSizes::key_of(job), ended_ms, |class| {
+            Self::check_class(class, result, run, ended_ms)
+        });
+        if let Some(kind) = kind_of(job, kinds) {
+            self.learn(kind, ended_ms, |class| {
+                Self::check_class(class, result, run, ended_ms)
+            });
+        }
+        parts
+    }
+
+    /// Checks and learns both dimensions of `class` from the successful run `result` records,
+    /// which ended at `ended_ms`.
+    fn check_class(
+        class: &mut ClassProfile,
+        result: &JobResult,
+        run: &Run,
+        ended_ms: u64,
+    ) -> (Part, Part) {
         // A run slowed by contention or held at a ceiling may only raise its class.
         let quiet = run
             .node_cpu_pressure_permille
@@ -428,26 +459,33 @@ impl Profiles {
         );
         class.series.push(usable(cpu.status));
         class.memory_series.push(usable(memory.status));
-        // A run its class booked flat that ran to its end passes the shadow's gate.
+        // A run its class booked flat that ran to its end passes check 3: memory is booked flat.
         if memory.checked.is_some() {
-            class.kills.push(false);
+            class.held_out.push(false);
         }
         (cpu, memory)
     }
 
-    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3: a miss when
-    /// it held more up to the kill than it was charged, its booking ([`Kill::held`]). A kill with
-    /// neither a series nor an exact peak is not scored. Logs the score when `log` is set.
-    pub(super) fn kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
+    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3 (and its
+    /// kind's, when `kinds` is set): a miss when it held more up to the kill than it was
+    /// charged, its booking ([`Kill::held`]). A kill with neither a series nor an exact peak is
+    /// not scored. Logs its class's score when `log` is set.
+    pub(super) fn kill(&mut self, job: &JobRecord, kill: &Kill<'_>, (log, kinds): (bool, bool)) {
         let Some(held) = kill.held() else {
             return;
         };
-        let class = self.class_mut(JobSizes::key_of(job), kill.ended_ms);
         let charge = kill.run.booked_memory_bytes;
         let missed = held > charge;
         // What it held up to the kill is in `held`: its exact peak is scored there too.
-        class.held_out.push(!missed, true);
-        class.kills.push(missed);
+        let score = |class: &mut ClassProfile| {
+            class.held_out.push(missed);
+            class.scored.push(!missed, true);
+            class.held_out.misses()
+        };
+        let misses = self.learn(JobSizes::key_of(job), kill.ended_ms, score);
+        if let Some(kind) = kind_of(job, kinds) {
+            self.learn(kind, kill.ended_ms, score);
+        }
         if log {
             info!(
                 job = %job.id,
@@ -455,15 +493,21 @@ impl Profiles {
                 held_bytes = held,
                 charge_bytes = charge,
                 missed,
-                misses = class.kills.misses(),
+                misses,
                 "a run its host's memory ended was scored against what its class charged it"
             );
         }
     }
 
     /// Checks and learns the run of `job` that `result` records, `run` as the estimator takes
-    /// it; logs the check when `log` is set.
-    fn feed(&mut self, job: &JobRecord, result: &JobResult, run: &Run, log: bool) {
+    /// it, in its class and, when `kinds` is set, in its kind; logs its class's check when `log`
+    /// is set.
+    fn feed(
+        &mut self,
+        job: &JobRecord,
+        (result, run): (&JobResult, &Run),
+        (log, kinds): (bool, bool),
+    ) {
         if run.outcome == Outcome::NodePressureKill {
             let ended_ms = millis(result.timing.ended_at.as_duration());
             let kill = Kill {
@@ -473,28 +517,33 @@ impl Profiles {
                 series: result.memory_series.as_ref(),
                 exact_peak: result.usage.map(|usage| usage.peak_memory_bytes),
             };
-            self.kill(job, &kill, log);
+            self.kill(job, &kill, (log, kinds));
         }
         let (cpu, memory) = if run.outcome == Outcome::Success {
-            self.check(job, result, run)
+            self.check(job, (result, run), kinds)
         } else {
             // A run that is no success starts no class; one of a class that exists is a run
-            // with no usable series. A run its host's memory ended does not count in the
-            // memory check of whole series (it is scored in check 3 above).
+            // with no usable series. It leaves the end of the class's last run as it was. A run
+            // its host's memory ended does not count in the memory check of whole series (it is
+            // scored in check 3 above).
             let counts = run.outcome != Outcome::NodePressureKill;
-            let class = self.classes.get_mut(&JobSizes::key_of(job));
-            class.into_iter().for_each(|class| {
-                class.series.push(false);
-                if counts {
-                    class.memory_series.push(false);
+            let keys = std::iter::once(JobSizes::key_of(job)).chain(kind_of(job, kinds));
+            for key in keys {
+                if let Some(mut class) = self.classes.take(&key) {
+                    class.series.push(false);
+                    if counts {
+                        class.memory_series.push(false);
+                    }
+                    self.classes.put(key, class);
                 }
-            });
+            }
             (
                 Part::skipped("not-a-success"),
                 Part::skipped("not-a-success"),
             )
         };
         if log {
+            let after = self.classes.get(&JobSizes::key_of(job)).map(Measured::of);
             let overran = |part: Part| part.checked.is_some_and(|c| c.overran == Some(true));
             self.checks.cpu.count(cpu.status, overran(cpu));
             self.checks.memory.count(memory.status, overran(memory));
@@ -514,6 +563,8 @@ impl Profiles {
                 cpu_curve_error = cpu.curve_error,
                 cpu_flat_error = cpu.flat_error,
                 cpu_fit_permille = cpu.fit_permille,
+                cpu_overruns = after.map(|after| after.overruns),
+                cpu_usable_series = after.map(|after| after.usable),
                 memory = memory.status,
                 memory_runs = memory.runs,
                 memory_shaped = memory.shaped,
@@ -531,12 +582,23 @@ impl Profiles {
 }
 
 impl JobSizes {
+    /// The life of `key`'s class at the flat number `flat_millis` ([`Curve::level`]), which a
+    /// running job of the class that books flat is charged by: `Some` for a class with a profile
+    /// (under [`Curves::Shadow`] and [`Curves::On`]), whatever its checks; `None` otherwise, and
+    /// the job is charged its flat number at every slot.
+    pub(crate) fn life_of(&self, key: &Key, flat_millis: u64) -> Option<Curve> {
+        let profiles = self.profiles.as_ref();
+        let class = profiles.and_then(|profiles| profiles.classes.get(key));
+        class.map(|class| Curve::level(&class.cpu, flat_millis))
+    }
+
     /// The CPU curve `key`'s class books under [`Curves::On`] for a job whose flat CPU is
-    /// `flat_millis`, at `now`: `Some` for a class with a profile (so under [`Curves::Shadow`]
-    /// and [`Curves::On`]) that passes all four checks ([`Checks`]) while the bounds of the hosts
-    /// are known, held to a quarter core and to a quarter of the largest host's cores. Under
-    /// `shadow` the placer only judges by it and books the flat number. `key` is the job's own
-    /// class, never its fallback or its client's.
+    /// `flat_millis`, at `now` ([`Curve::of`]): `Some` for a class
+    /// with a profile (so under [`Curves::Shadow`] and [`Curves::On`]) that has kept a run, while
+    /// the bounds of the hosts are known, held to a quarter core and to a quarter of the largest
+    /// host's cores, whatever its four checks say. Under `shadow` the placer only judges by it
+    /// and books the flat number. `key` is a job's own class, or its kind when
+    /// [`JobSizes::job_curve`] falls back to it; never its client's.
     pub(crate) fn curve_of(&self, key: &Key, flat_millis: u64, now: FarmTime) -> Option<Curve> {
         let (profiles, bounds) = (self.profiles.as_ref()?, self.bounds.as_ref()?);
         let class = profiles.classes.get(key)?;
@@ -544,17 +606,17 @@ impl JobSizes {
             least_millis: CPU_STEP,
             most_millis: host_share(bounds),
         };
-        let passes = Checks::of(&class.cpu, &class.series).pass();
-        passes.then(|| Curve::of(&class.cpu, flat_millis, clamp, now.as_millis()))
+        let learned = class.cpu.runs() > 0;
+        learned.then(|| Curve::of(&class.cpu, flat_millis, clamp, now.as_millis()))
     }
 
     /// The memory curve `key`'s class would hold for a job whose flat memory booking is
     /// `flat_bytes`, at `now` ([`MemoryCurve::of`]): `Some` while profiles are kept (under
     /// [`Curves::Shadow`] and [`Curves::On`]) for a class whose memory profile has scored enough
-    /// runs and none of whose last scored runs its host's memory ended held more than its
-    /// booking (such a run keeps its class flat for the next 16 scored runs). Nothing
+    /// runs and none of whose last scored runs held more than it was charged (check 3: a run its
+    /// host's memory ended above its booking keeps its class flat for the next 16). Nothing
     /// books it: only the memory shadow reads it (`crate::engine`'s `memory_shadow`). `key` is
-    /// the job's own class, never its fallback or its client's.
+    /// the job's own class, never its kind or its client's.
     pub(crate) fn memory_curve_of(
         &self,
         key: &Key,
@@ -562,7 +624,7 @@ impl JobSizes {
         now: FarmTime,
     ) -> Option<MemoryCurve> {
         let class = self.profiles.as_ref()?.classes.get(key)?;
-        let class = Some(class).filter(|class| class.kills.pass())?;
+        let class = Some(class).filter(|class| class.held_out.pass())?;
         MemoryCurve::of(&class.memory, flat_bytes, now.as_millis())
     }
 
@@ -600,41 +662,102 @@ impl JobSizes {
         (count(passing), count(classes.count() - passing))
     }
 
-    /// How many classes with a profile pass their four checks (book their curve under
-    /// [`Curves::On`]), and how many do not (book flat); both 0 when profiles are not kept.
-    pub(crate) fn curve_counts(&self) -> (u64, u64) {
+    /// What `key`'s class predicts of a job's CPU, for a job that left its CPU at 0, given
+    /// `curve`, the curve [`JobSizes::curve_of`] gave the class: that curve when there is one;
+    /// else [`CpuBasis::NoProfile`] while no profiles are kept or the hosts' bounds are not
+    /// known, or for a class with no profile; else (a class whose profile has kept no CPU run)
+    /// [`CpuBasis::Gated`] with its four checks, as they measure it.
+    pub(crate) fn cpu_basis(&self, key: &Key, curve: Option<&Curve>) -> CpuBasis {
+        let slots = curve.and_then(|curve| {
+            Slots::new((0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect())
+        });
+        if let Some(slots) = slots {
+            return CpuBasis::Curve(slots);
+        }
+        let profiles = self.profiles.as_ref().filter(|_| self.bounds.is_some());
+        let Some(class) = profiles.and_then(|profiles| profiles.classes.get(key)) else {
+            return CpuBasis::NoProfile;
+        };
+        let checks = Checks::of(&class.cpu, &class.series);
+        CpuBasis::Gated(js_types::CurveChecks {
+            scored: checks.scored,
+            shaped: checks.shaped,
+            calibrated: checks.calibrated,
+            usable: checks.usable,
+        })
+    }
+
+    /// What `key`'s class predicts of a job's memory, for a job that left its memory at 0 and
+    /// whose flat memory booking is `flat_bytes`, at `now`: [`MemoryBasis::NoProfile`] while no
+    /// profiles are kept or for a class with no profile; [`MemoryBasis::HeldOut`] while one of its
+    /// last scored runs held more than it was charged; [`MemoryBasis::Unscored`] while its memory
+    /// profile has no curve ([`JobSizes::memory_curve_of`]); else its curve in MiB per slot,
+    /// rounded up.
+    pub(crate) fn memory_basis(&self, key: &Key, flat_bytes: u64, now: FarmTime) -> MemoryBasis {
+        let known = self
+            .profiles
+            .as_ref()
+            .and_then(|profiles| profiles.classes.get(key));
+        let Some(class) = known else {
+            return MemoryBasis::NoProfile;
+        };
+        if !class.held_out.pass() {
+            return MemoryBasis::HeldOut;
+        }
+        let curve = self.memory_curve_of(key, flat_bytes, now);
+        let slots = curve.and_then(|curve| {
+            let mib = |slot| curve.booking(slot).div_ceil(1 << 20);
+            Slots::new((0..CURVE_SLOTS).map(mib).collect())
+        });
+        slots.map_or(MemoryBasis::Unscored, MemoryBasis::Curve)
+    }
+
+    /// How many classes with a profile have kept a CPU run (book their curve under
+    /// [`Curves::On`]) and how many have not (book flat), and how many pass each of the four
+    /// checks ([`ClassChecks`]); all 0 when profiles are not kept. A kind's profile is counted
+    /// as the class it is keyed as.
+    pub(crate) fn curve_counts(&self) -> (u64, u64, ClassChecks) {
         let classes = self
             .profiles
             .iter()
             .flat_map(|profiles| profiles.classes.values());
-        let passing = classes
-            .clone()
-            .filter(|class| Checks::of(&class.cpu, &class.series).pass())
-            .count();
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-        (count(passing), count(classes.count() - passing))
+        let mut checks = ClassChecks::default();
+        let mut learned = 0;
+        for class in classes.clone() {
+            learned += usize::from(class.cpu.runs() > 0);
+            let of = Checks::of(&class.cpu, &class.series);
+            checks.scored += u64::from(of.scored);
+            checks.shaped += u64::from(of.shaped);
+            checks.calibrated += u64::from(of.calibrated);
+            checks.usable += u64::from(of.usable);
+            checks.all += u64::from(of.pass());
+        }
+        (count(learned), count(classes.count() - learned), checks)
     }
 
-    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3, when
-    /// profiles are kept; logs the score when `log` is set.
+    /// Scores `kill`, a run of `job` its host's memory ended, in its class's check 3 (and its
+    /// kind's, while kinds are taught), when profiles are kept; logs the score when `log` is set.
     pub(super) fn profile_kill(&mut self, job: &JobRecord, kill: &Kill<'_>, log: bool) {
+        let kinds = self.teaches_kinds();
         if let Some(profiles) = self.profiles.as_mut() {
-            profiles.kill(job, kill, log);
-            class_changed(&mut self.stored, profiles, job);
+            profiles.kill(job, kill, (log, kinds));
+            class_changed(&mut self.stored, profiles, job, kinds);
         }
     }
 
-    /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles and
-    /// learns it, when profiles are kept; logs the check when `log` is set. A job with no result
-    /// has no run.
+    /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles
+    /// (and its kind's, while kinds are taught) and learns it, when profiles are kept; logs the
+    /// check when `log` is set. A job with no result has no run.
     pub(super) fn profile_run(&mut self, job: &JobRecord, run: &Run, log: bool) {
+        let kinds = self.teaches_kinds();
         let Some(profiles) = self.profiles.as_mut() else {
             return;
         };
         job.result
             .iter()
-            .for_each(|result| profiles.feed(job, result, run, log));
-        class_changed(&mut self.stored, profiles, job);
+            .for_each(|result| profiles.feed(job, (result, run), (log, kinds)));
+        class_changed(&mut self.stored, profiles, job, kinds);
     }
 
     /// Logs, when profiles are kept, that the checks start: a start's teaching of the ended jobs
@@ -654,13 +777,20 @@ impl JobSizes {
     }
 }
 
-/// Counts the profiles of `job`'s class changed in `stored`, when `profiles` hold them (a run that
-/// made no class changed none).
-fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord) {
-    let key = JobSizes::key_of(job);
-    if profiles.classes.contains_key(&key) {
-        stored.class_changed(&key);
+/// Counts the profiles of `job`'s class, and of its kind when `kinds` is set, changed in
+/// `stored`, when `profiles` hold them (a run that made no class changed none).
+fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord, kinds: bool) {
+    for key in std::iter::once(JobSizes::key_of(job)).chain(kind_of(job, kinds)) {
+        if profiles.classes.get(&key).is_some() {
+            stored.class_changed(&key);
+        }
     }
+}
+
+/// The key of `job`'s kind when `kinds` is set: the class its `size-fallback` label names, when
+/// that is not its own class ([`JobSizes::fallback_key_of`]).
+fn kind_of(job: &JobRecord, kinds: bool) -> Option<Key> {
+    kinds.then(|| JobSizes::fallback_key_of(job)).flatten()
 }
 
 #[cfg(test)]

@@ -41,10 +41,19 @@ fn connect(identity: Option<HostIdentity>, state: Option<PathBuf>) -> MachineLea
     )
 }
 
-fn why(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
+/// The text of a call that was made and did not reach the server.
+fn unreached(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
     match result {
         Err(LeaseError::Unreachable(text)) => text,
         other => panic!("not an unreachable lease: {other:?}"),
+    }
+}
+
+/// The text of a call that could not be made.
+fn unusable(result: Result<impl std::fmt::Debug, LeaseError>) -> String {
+    match result {
+        Err(LeaseError::Unusable(text)) => text,
+        other => panic!("not an unusable lease: {other:?}"),
     }
 }
 
@@ -63,7 +72,7 @@ fn the_host_certificate_is_used_first_and_needs_no_token_file_or_credential() {
     )
     .unwrap();
     for state in [None, Some(state)] {
-        let said = why(connect(Some(identity.clone()), state).host());
+        let said = unreached(connect(Some(identity.clone()), state).host());
         assert!(
             said.starts_with(&format!("cannot talk to {NOBODY}")),
             "{said}"
@@ -77,7 +86,7 @@ fn the_host_certificate_is_used_first_and_needs_no_token_file_or_credential() {
 fn a_host_key_that_others_can_read_is_refused_naming_the_flag_and_the_file() {
     let files = Scratch::new("hook-machine-loose-host-key");
     let identity = host_files(&files, 0o644);
-    let said = why(connect(Some(identity.clone()), None).host());
+    let said = unusable(connect(Some(identity.clone()), None).host());
     assert_eq!(
         said,
         format!(
