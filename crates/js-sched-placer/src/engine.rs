@@ -17,7 +17,9 @@
 //! The scheduler is given no learned curves: each allocation is charged what it books (its flat
 //! number, in every mode), and each host by its load readings when it has fresh ones. Under
 //! `--placement-curves on` the engine itself tests a job against a curve host slot by slot
-//! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
+//! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
+//! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
+//! (`unread`). Under `shadow` and `on` the
 //! engine also projects each host's memory by its jobs' memory curves and records where a
 //! booking that followed them would have placed a job differently (`memory_shadow`); that
 //! projection places nothing.
@@ -65,6 +67,8 @@ mod memory_shadow;
 pub use jobs_seen::TablesFrom;
 #[path = "refusals.rs"]
 pub mod refusals;
+#[path = "unread.rs"]
+mod unread;
 #[path = "whole.rs"]
 pub mod whole;
 #[path = "whole_jobs.rs"]

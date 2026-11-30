@@ -26,6 +26,9 @@ use crate::sizes::curve_rig::{
 #[path = "curve_room_fade_tests.rs"]
 mod fade;
 
+#[path = "curve_unread_tests.rs"]
+mod unread;
+
 /// The farm time of the walks, in milliseconds.
 pub(super) const NOW_MS: u64 = 5_000_000;
 
