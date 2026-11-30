@@ -93,8 +93,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-use js_agent::Handle;
-#[cfg(target_os = "linux")]
 use js_agent::Rescue;
 #[cfg(target_os = "linux")]
 use js_agent::Worker;
@@ -107,8 +105,10 @@ use js_agent::lifecycle::{
 use js_agent::usage::Outbox;
 use js_agent::{Backend, Plan, Platform};
 #[cfg(target_os = "linux")]
-use js_agent_wire::Command;
+use js_agent::{Handle, Snapshot};
 use js_agent_wire::{BookedResources, HeartbeatReply, JobStartSpec};
+#[cfg(target_os = "linux")]
+use js_agent_wire::{Command, HeldJob};
 #[cfg(target_os = "linux")]
 use serde_json::Value;
 use serde_json::json;
@@ -147,21 +147,23 @@ pub fn settings(dir: &Scratch) -> Settings {
     settings.with_agent(uid, gid).unwrap()
 }
 
-/// Waits until `worker` holds nothing and owes nothing: every job it held has had its result
-/// acknowledged and its cleanup done. The cleanup of a job (its run directories, the check
-/// after it) goes on off the worker thread after the step that took the acknowledgement, and
-/// [`Handle::settle`] does not wait for it; a drain that reads the worker before it is done
-/// beats once more. So a test that lets the last wait of a drain pass, expecting the agent to
-/// end, waits here first. The guard is against a hang, not a time the test expects.
+/// Waits until `worker` holds nothing a drain waits for: every job it held has had its result
+/// acknowledged and its cleanup done (or is `Blocked`, its checks having found the taint, which
+/// no wait ends), and no retired job id is owed. The cleanup of a job (its run directories,
+/// the check after it) goes on off the worker thread after the step that took the
+/// acknowledgement, and [`Handle::settle`] does not wait for it; a drain that reads the worker
+/// before it is done beats once more. So a test that lets the last wait of a drain pass, or
+/// stops the agent, expecting it to end at once, waits here first. The guard is against a
+/// hang, not a time the test expects.
 #[cfg(target_os = "linux")]
 #[track_caller]
 pub fn freed(worker: &Handle) {
-    let freed = worker.wait_until(&|snapshot| snapshot.is_empty(), fake::HANG_GUARD);
-    assert!(
-        freed,
-        "the worker still holds a job: {:?}",
-        worker.snapshot()
-    );
+    let done = |snapshot: &Snapshot| {
+        let left = |job: &HeldJob| job.result.is_some() || !snapshot.blocked.contains(&job.job_id);
+        snapshot.retired_jobs.is_empty() && !snapshot.jobs.iter().any(left)
+    };
+    let ok = worker.wait_until(&done, fake::HANG_GUARD);
+    assert!(ok, "the worker still holds a job: {:?}", worker.snapshot());
 }
 
 /// The checked container flags with `--actions-cgroup` set to `actions`.

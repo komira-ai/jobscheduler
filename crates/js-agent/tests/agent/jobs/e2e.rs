@@ -386,6 +386,7 @@ fn a_cancel_is_delivered_and_the_job_is_stopped() {
     let order: Vec<&String> = log.iter().filter(|call| call.ends_with(&job)).collect();
     let expected = ["create", "stop", "remove"].map(|call| format!("{call} {job}"));
     assert_eq!(order, expected.iter().collect::<Vec<_>>());
+    freed(&rig.worker);
     rig.agent.stop();
 }
 
@@ -478,9 +479,9 @@ fn a_running_job_survives_a_server_restart_and_its_result_arrives() {
     agent.elapse();
     agent.next_wait();
     assert_eq!(server.job_state(&job), "JOB_STATE_SUCCEEDED");
-    // The server's acknowledgement of the result is in the reply to that heartbeat: the
-    // worker takes it before the stop, so the drain finds nothing left to wait for.
-    assert!(worker.settle());
+    // The server's acknowledgement of the result is in the reply to that heartbeat: once the
+    // worker has taken it and freed the job, the drain finds nothing left to wait for.
+    freed(&worker);
     let ran = agent.stop();
     assert!(!ran.err.contains("lost the session"), "{}", ran.err);
 }
@@ -540,9 +541,9 @@ fn a_job_the_restarted_server_forgot_runs_on_and_is_not_stopped() {
     agent.elapse();
     agent.next_wait();
     assert_eq!(server.job_get(&format!("/v1/jobs/{job}")).status, 404);
-    // The worker has taken the reply to that heartbeat before the stop, so the drain finds
-    // nothing left to wait for.
-    assert!(worker.settle());
+    // The worker has taken the reply to that heartbeat and freed the job before the stop, so
+    // the drain finds nothing left to wait for.
+    freed(&worker);
     agent.stop();
 }
 
@@ -884,6 +885,7 @@ fn an_update_hands_the_running_jobs_to_the_next_agent_and_each_result_reaches_th
         rig.machine.world.created(),
         [first.as_str(), second.as_str()]
     );
+    freed(&rig.worker);
     let ran = rig.agent.stop();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }

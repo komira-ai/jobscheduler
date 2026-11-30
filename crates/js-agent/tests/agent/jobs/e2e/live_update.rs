@@ -113,6 +113,7 @@ fn finish(rig: Rig, jobs: &[&String]) {
     rig.tick();
     let jobs = rig.worker.snapshot().jobs;
     assert!(jobs.iter().all(|job| job.result.is_none()), "acknowledged");
+    freed(&rig.worker);
     let ran = rig.agent.stop();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
