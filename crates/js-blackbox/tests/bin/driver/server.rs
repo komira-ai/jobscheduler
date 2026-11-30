@@ -67,10 +67,10 @@ impl Files {
     /// key. The ports are picked here and kept across restarts.
     pub fn write(dir: &Path, agent_ca: &str, (pem, key_pem): (&str, &str)) -> Files {
         let (agent_port, job_port, ready_port, metrics_port) = (
-            crate::free_port(),
-            crate::free_port(),
-            crate::free_port(),
-            crate::free_port(),
+            crate::host::free_port(),
+            crate::host::free_port(),
+            crate::host::free_port(),
+            crate::host::free_port(),
         );
         let private_files = dir.join("server-private");
         let etc = dir.join("server-etc");
@@ -78,14 +78,14 @@ impl Files {
         directory(&private_files, 0o700);
         directory(&etc, 0o755);
         directory(&state, 0o700);
-        let token = crate::random_hex();
+        let token = crate::host::random_hex();
         let store = format!("sqlite:{}\n", state.join("store.db").display());
         for (name, contents) in [
             ("tls.key", key_pem.to_owned()),
             ("token", token.clone()),
-            ("join-tokens", format!("{}\n", crate::random_hex())),
+            ("join-tokens", format!("{}\n", crate::host::random_hex())),
             ("store.url", store),
-            ("kbf-client-token", crate::random_hex()),
+            ("kbf-client-token", crate::host::random_hex()),
         ] {
             put(&private_files.join(name), contents, 0o400);
         }
@@ -122,12 +122,19 @@ impl Files {
         .unwrap_or_else(|e| panic!("the server's arguments: {e}"));
         let mut argv = vec!["js-lease-server".to_owned()];
         argv.extend(arguments(&args));
+        Files::new(argv, (agent_port, job_port), client_token, server_pem)
+    }
+
+    /// The files of a server whose command line is `argv` (`js-lease-server` first), whose agents'
+    /// and job service's ports are `ports`, and which the driver calls with `client_token`;
+    /// `pem` is its certificate, empty for a server without TLS.
+    pub fn new(argv: Vec<String>, ports: (u16, u16), client_token: PathBuf, pem: PathBuf) -> Files {
         Files {
             argv,
-            agent_port,
-            job_port,
+            agent_port: ports.0,
+            job_port: ports.1,
             client_token,
-            pem: server_pem,
+            pem,
         }
     }
 }
