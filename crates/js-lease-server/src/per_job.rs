@@ -691,15 +691,16 @@ fn stopped_by_host(detail: Option<&str>) -> bool {
 }
 
 /// The end of a start the agent refused with `detail`, its code or its code, `: ` and text
-/// after it: `input-unavailable` is the host's input failing
-/// ([`StartFailure::InputUnavailable`]), every other detail the agent's refusal
-/// ([`StartFailure::AgentRefused`]), each keeping the detail whole; a refusal without a code
-/// keeps none.
+/// after it, read by its code (the part before the first `:`): `input-unavailable` is the
+/// host's input failing ([`StartFailure::InputUnavailable`]), every other code the agent's
+/// refusal ([`StartFailure::AgentRefused`]), each keeping the detail whole; a refusal without
+/// a code keeps none.
 fn refused(detail: Option<&str>) -> JobEnd {
     let Some(detail) = detail else {
         return JobEnd::FailedToStart(StartFailure::AgentRefused);
     };
-    let failure = match detail {
+    let code = detail.split(':').next().unwrap_or_default();
+    let failure = match code {
         refusal::INPUT_UNAVAILABLE => StartFailure::InputUnavailable,
         _ => StartFailure::AgentRefused,
     };

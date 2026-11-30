@@ -7,7 +7,7 @@
 //! agent's own restart is `providers_restart`'s.
 
 use js_agent::lifecycle::{Event, ProviderAnswer};
-use js_agent_wire::{HeldState, Layer, MountMode, Outcome, refusal};
+use js_agent_wire::{HeldState, Layer, MountMode, Outcome};
 
 use super::fake_providers::{FakeProviders, WAIT_MS, mount, prepare, rig, tree, with_layer};
 use super::per_job::{job_start, listing};
@@ -171,7 +171,12 @@ fn a_provider_that_never_takes_the_source_back_fails_the_start_at_the_wait() {
     tick_for(&mut h, TICK_MS);
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some(
+            "input-unavailable: the provider tier did not mount source 0 within 30 s: socket missing"
+        )
+    );
     assert_eq!(
         finding(&h, "j1", "start-failed"),
         "the provider tier did not mount source 0 within 30 s: socket missing"

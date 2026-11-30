@@ -1,7 +1,11 @@
 //! The reason a provider gave for refusing a source or for not serving it, as the detail of
 //! the start's `failed_to_start` result carries it: `provider-refused: <reason>` or
 //! `provider-failed: <reason>`, so a client that knows the provider can act on what it said
-//! (`refusal::PROVIDER_REFUSED`, `refusal::PROVIDER_FAILED`).
+//! (`refusal::PROVIDER_REFUSED`, `refusal::PROVIDER_FAILED`); and the reason an input was
+//! unavailable, `input-unavailable: <reason>` (`refusal::INPUT_UNAVAILABLE`: a provider that
+//! did not mount a source in time, a provider record that could not be written, a host path
+//! the runtime could not look up or the job could not reach), so a burst of them can be
+//! explained from the job records afterwards.
 //!
 //! The code comes first and is followed by `: `, which is how every reader of a detail
 //! already finds the code (the lease server's retry reads the part before the first `:`, and
@@ -21,8 +25,7 @@
 //!   space), and ends in [`CUT`].
 //!
 //! A reason that is empty once so changed gives the code alone, as every refusal did before
-//! the reason was carried. The finding the agent keeps on the host has the provider's text
-//! as it was.
+//! the reason was carried. The finding the agent keeps on the host has the text as it was.
 
 /// The most bytes of a provider's reason that a detail carries, [`CUT`] included. The detail
 /// is then at most `provider-refused: ` and this, well within the wire's bound on a detail
@@ -36,7 +39,7 @@ const PATH: &str = "<path>";
 /// reads a key or a digest from the text never reads one that was cut.
 const CUT: char = '\u{2026}';
 
-/// The detail of a start that failed with `code` because a provider refused it with `reason`:
+/// The detail of a start that failed with `code` for `reason` (a provider's, or the agent's own):
 /// `<code>: <reason>`, the reason changed as the [module](self) says, or the code alone when
 /// nothing of the reason is left.
 pub(super) fn detail(code: &str, reason: &str) -> String {

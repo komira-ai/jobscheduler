@@ -245,6 +245,11 @@ pub const INPUT_NOT_ALLOWED: &str = "input-not-allowed";
 /// passed its bound; or a
 /// mount's source the job's user cannot reach. The host's state: another host or a later
 /// try may succeed.
+///
+/// The detail is the code, then `: ` and the reason (`input-unavailable: the provider tier
+/// did not mount source 0 within 120 s: not ready`), changed as for [`PROVIDER_REFUSED`]; a
+/// reader of the code takes the part before the first `:`. An agent from before the reason
+/// was carried gives the code alone.
 pub const INPUT_UNAVAILABLE: &str = "input-unavailable";
 /// As the detail of a `failed_to_start` result: the node-local provider of a layer or a
 /// mount refused the request as wrong in itself (it answered `INVALID_ARGUMENT` to `Prepare`

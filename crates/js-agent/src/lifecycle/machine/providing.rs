@@ -39,7 +39,7 @@
 //!   asked.
 //! - **From the admission to `--mount-provider-wait`** a start may wait; past it the start
 //!   fails `input-unavailable` naming the first source without a directory and the
-//!   provider's last reason, once.
+//!   provider's last reason, once, in the finding and, as `reason` gives it, after the code.
 //! - **A stop** while providing ends the start at once, whatever a call in flight does: its
 //!   sources are released at its cleanup like any run's (`provided`).
 
@@ -364,18 +364,21 @@ impl Providing {
         events.extend(attached.backoff(run_id, &backed));
         match self.sources.iter().find(|source| source.path.is_none()) {
             None => Ok(true),
-            Some(late) if now_ms >= self.deadline_ms => Err((
-                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
-                code::START_FAILED,
-                format!(
+            Some(late) if now_ms >= self.deadline_ms => {
+                let why = format!(
                     "the provider {} did not mount source {} within {} s: {}",
                     late.provider,
                     late.index,
                     attached.wait_ms() / 1000,
                     late.why
-                ),
-                false,
-            )),
+                );
+                Err((
+                    Cow::Owned(reason::detail(refusal::INPUT_UNAVAILABLE, &why)),
+                    code::START_FAILED,
+                    why,
+                    false,
+                ))
+            }
             Some(_) => Ok(false),
         }
     }
@@ -496,10 +499,11 @@ impl Lifecycle {
         let at = (&self.config.mounts, now_ms);
         providing.poll(run_id, &mut self.providers, at, events)?;
         provider_record::write(&self.config.state, (run_id, attempt), &sources).map_err(|why| {
+            let why = format!("the record of the run's provider sources cannot be written: {why}");
             (
-                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
+                Cow::Owned(reason::detail(refusal::INPUT_UNAVAILABLE, &why)),
                 code::PROVIDER_RECORD_FAILED,
-                format!("the record of the run's provider sources cannot be written: {why}"),
+                why,
                 false,
             )
         })?;

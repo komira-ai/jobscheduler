@@ -54,7 +54,7 @@ fn missing() -> FsPrepared {
     })
 }
 
-/// The detail code of the failed result of `job_id`.
+/// The detail of the failed result of `job_id`.
 fn failed_with(h: &Harness, job_id: &str) -> Option<String> {
     let result = listing(h, job_id).result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart, "{job_id}");
@@ -177,7 +177,7 @@ fn a_lookup_refused_while_a_provider_is_pending_fails_the_start_at_once() {
     h.life.step();
     assert_eq!(
         failed_with(&h, "j1").as_deref(),
-        Some(refusal::INPUT_UNAVAILABLE)
+        Some("input-unavailable: missing")
     );
     for _ in 0..3 {
         h.life.step();
@@ -200,7 +200,7 @@ fn a_lookup_refused_at_the_admission_fails_the_start_before_its_directories() {
     h.apply(vec![job_start(spec)]);
     assert_eq!(
         failed_with(&h, "j1").as_deref(),
-        Some(refusal::INPUT_UNAVAILABLE)
+        Some("input-unavailable: missing")
     );
     assert!(!h.scratch_of("j1").exists());
     for _ in 0..3 {
