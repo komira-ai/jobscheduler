@@ -378,7 +378,12 @@ impl NativeRuntime {
         gate(&config)?;
         let adopted = Self::adoptable(&config.journal);
         let pool = accounts::open(&config.accounts, config.full_disk_access, &adopted)?;
-        let own: OwnFolders = Arc::new(crate::mac_accounts::own_folders);
+        // Asked once for each slot: a later account of it has the kept folders checked again.
+        let known = Arc::new(crate::mac_accounts::user_dirs::KnownFolders::default());
+        let own: OwnFolders =
+            Arc::new(move |account: &crate::mac_accounts::Account, home: &Path| {
+                crate::mac_accounts::macos::own_folders_known(&known, account, home)
+            });
         Ok(Self::open_ungated(pool, launcher, config, term)?.with_own_folders(own))
     }
 

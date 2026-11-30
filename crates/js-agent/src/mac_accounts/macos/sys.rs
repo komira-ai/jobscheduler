@@ -19,6 +19,22 @@ use super::super::host::{CommandOutput, PrintAnswer, UserRecord};
 /// list.
 const PRIVACY_DIR: &str = "/Library/Application Support/com.apple.TCC";
 
+/// Syncs `file` with `F_BARRIERFSYNC`: its data is written, and every later write of the
+/// disk is ordered after it; a disk that cannot order flushes its cache instead
+/// (`F_FULLFSYNC`).
+///
+/// # Errors
+/// The call failed (its `errno`).
+pub(crate) fn barrier_sync(file: &std::fs::File) -> io::Result<()> {
+    // SAFETY: `fcntl` with `F_BARRIERFSYNC` takes no argument beyond the command and only reads
+    // the descriptor, which `file` keeps open for the whole call.
+    let code = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) };
+    if code == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Lists [`PRIVACY_DIR`] (opens the directory and reads one entry name: no file in it is
 /// opened and no database is read).
 pub(super) fn full_disk_access() -> io::Result<()> {

@@ -1,7 +1,7 @@
 //! The lease journal: which leases this agent may have lent an account for and not yet seen
 //! retired.
 //!
-//! A lease is written (and synced to disk) before the pool lends it an account, and marked done
+//! A lease is written before the pool lends it an account, and marked done (synced to disk)
 //! after the account was retired or after a failed start was undone. A process that dies,
 //! stops or is rescued with runs going leaves them in the journal; the next process takes back
 //! each run whose supervisor still runs or has left its exit record, the account pool's open
@@ -15,6 +15,15 @@
 //! started it would (its labels, its scratch directory and home, its declared outputs, its
 //! bundle, its account, its supervisor, its put directory). Fields were only ever added, each with a default, so a record of an
 //! earlier release reads, and an earlier release skips the fields it does not know.
+//!
+//! **Durability.** A `+` and a `=` line are written with no sync: a start makes no sync of the
+//! journal. The lines are for a later process of the agent on the same host, which reads them
+//! from the page cache, where every `write` is whether the writer died or not. A lease outlives
+//! the agent, never the host: after the host stopped no supervisor and no job is left, so no run
+//! is taken back, and the pool's open retires every lent account whatever the journal says. A
+//! `-` line and a retirement's rewrite stay synced, the file and its directory: they come at a
+//! run's end, off the start, and a `-` lost with the host would leave a lease the next process
+//! must work out again.
 //!
 //! An append and a [`retire`](Journal::retire) hold an exclusive `flock` on `<journal>.lock`
 //! while they work, so a worker that is still alive (wedged, not dead) cannot add a lease
@@ -100,41 +109,47 @@ impl Journal {
         }
     }
 
-    /// Writes that `lease` may have an account, and syncs the file and its directory.
+    /// Writes that `lease` may have an account, with no sync (the module's Durability).
     ///
     /// # Errors
     ///
-    /// The file cannot be written or synced.
+    /// The file cannot be written.
     pub fn add(&self, lease: &str) -> io::Result<()> {
-        self.append('+', lease)
+        self.append('+', lease, false)
     }
 
-    /// Writes that `lease` has no account (any more).
+    /// Writes that `lease` has no account (any more), and syncs the file and its directory.
     ///
     /// # Errors
     ///
     /// The file cannot be written or synced.
     pub fn done(&self, lease: &str) -> io::Result<()> {
-        self.append('-', lease)
+        self.append('-', lease, true)
     }
 
-    /// Writes the run record of `lease`, whose job started.
+    /// Writes the run record of `lease`, whose job started, with no sync (the module's
+    /// Durability).
     ///
     /// # Errors
     ///
-    /// The file cannot be written or synced.
+    /// The file cannot be written.
     pub fn started(&self, lease: &str, run: &RunRecord) -> io::Result<()> {
         let json = serde_json::to_string(run)?;
-        self.append('=', &format!("{lease} {json}"))
+        self.append('=', &format!("{lease} {json}"), false)
     }
 
-    fn append(&self, sign: char, lease: &str) -> io::Result<()> {
+    /// Appends the line `<sign> <lease>` under the lock; with `sync`, syncs the file and its
+    /// directory before the lock is let go.
+    fn append(&self, sign: char, lease: &str, sync: bool) -> io::Result<()> {
         self.locked(|| {
             let mut file = OpenOptions::new()
                 .append(true)
                 .create(true)
                 .open(&self.path)?;
             writeln!(file, "{sign} {lease}")?;
+            if !sync {
+                return Ok(());
+            }
             file.sync_all()?;
             let dir = self.path.parent().unwrap_or(Path::new("/"));
             File::open(dir)?.sync_all()

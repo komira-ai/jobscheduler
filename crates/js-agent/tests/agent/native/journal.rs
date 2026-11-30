@@ -1,5 +1,5 @@
-//! The lease journal and what rests on it: the file's own rules, the run record a started
-//! run leaves (and the records of earlier releases, which still read), a lease written
+//! The lease journal and what rests on it: the file's own rules, the lines of a start written
+//! with no sync, the run record a started run leaves (and the records of earlier releases, which still read), a lease written
 //! before the pool lends its account, the lease of a start that could not be undone dropped
 //! by the next process's reclaim, and a journal that cannot be read or rewritten told.
 
@@ -59,6 +59,36 @@ fn the_journal_keeps_what_was_added_and_not_marked_done() {
     assert!(nowhere.retire(&[]).is_err());
     let unreadable = Journal::new(&dir.path(""));
     assert!(unreadable.live().is_err());
+}
+
+/// Asserts that a start's two lines are written with no sync: in a directory the agent may
+/// write and search but not list (so the directory cannot be opened to be synced), a lease is
+/// added and its run record written, and both read back; marking the lease done, which syncs
+/// the file and its directory, fails there.
+///
+/// Catches a start that syncs the journal (twice for each line, each a full flush of the
+/// disk's cache on macOS) before its account is lent and after its job started.
+#[test]
+fn a_start_s_lines_are_written_with_no_sync_and_its_end_is_synced() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = Scratch::new("journal-nosync");
+    let blind = dir.path("blind");
+    fs::create_dir(&blind).unwrap();
+    let journal = Journal::new(&blind.join("j"));
+    let record = full_record();
+    fs::set_permissions(&blind, fs::Permissions::from_mode(0o300)).unwrap();
+    let added = journal.add("3.0");
+    let started = journal.started("3.0", &record);
+    let runs = journal.runs();
+    let done = journal.done("3.0");
+    fs::set_permissions(&blind, fs::Permissions::from_mode(0o700)).unwrap();
+    added.unwrap();
+    started.unwrap();
+    assert_eq!(runs.unwrap(), BTreeMap::from([("3.0".to_owned(), record)]));
+    assert_eq!(
+        done.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 /// Asserts that a lease added between the read of the journal and its retirement survives:
