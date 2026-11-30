@@ -263,3 +263,45 @@ fn off_macos_the_system_lists_no_mount_and_refuses_an_unmount() {
         "/Users/kbf-acct-1/m: no unmount off macOS"
     );
 }
+
+/// Asserts that the pool unmounts below one directory of a home on its own (a run's
+/// directory, before its outputs are read), through the same calls as a retirement: the
+/// filesystems at and below the directory go, the deepest first, and what is mounted elsewhere
+/// in the home, or at a sibling whose name starts with the directory's, stays; a refusal is
+/// named with the mount point and the others still go, and the account is not retired.
+/// Catches an unmount of a mount outside the directory, one of a parent before what is
+/// mounted in it, and a refusal that is dropped or that stops the other unmounts.
+#[test]
+fn the_pool_unmounts_below_a_directory_alone_and_names_a_refusal() {
+    let os = FakeOs::new();
+    let (_rig, pool, account, home) = lent("mounts-below", &os);
+    let run = home.join("exec");
+    let kept = [
+        mount_dir(&os, &home, "elsewhere"),
+        mount_dir(&os, &home, "exec-two"),
+    ];
+    let outer = mount_dir(&os, &home, "exec/a");
+    let inner = mount_dir(&os, &home, "exec/a/b");
+    let busy = mount_dir(&os, &home, "exec/c");
+    os.keep_busy(&busy);
+
+    let refused = pool.unmount_below(&run).unwrap_err();
+
+    assert_eq!(
+        refused,
+        format!("unmounting {}: {}", busy.display(), os_error(libc::EBUSY))
+    );
+    let gone = [&inner, &outer].map(|point| point.display().to_string());
+    assert_eq!(unmounts(&os)[..2], gone);
+    let mut left = os.mounted();
+    left.sort();
+    let mut want = vec![busy, kept[0].clone(), kept[1].clone()];
+    want.sort();
+    assert_eq!(left, want);
+    assert_eq!(pool.lent_to("job-1"), Some(account));
+
+    let clear = FakeOs::new();
+    let (_rig, pool, _account, home) = lent("mounts-below-clear", &clear);
+    assert_eq!(pool.unmount_below(&home.join("exec")), Ok(()));
+    assert!(unmounts(&clear).is_empty());
+}

@@ -785,10 +785,10 @@ pub(crate) fn checks(
 /// `open`), with no `egress-ports`, since a Mac forwards no port, `full-disk-access` (the state
 /// the agent found at start: [`native::grant::report`]), and `log-upload`, since the
 /// native runtime uploads live logs (`native/logs.rs`), and the job half (`per-job`,
-/// `start-fence`, `held-beat`, `dispatch-poll`, `layered-rootfs`: [`contract::report_native_jobs`]),
-/// and `mount-provider.<name>` for each of `providers`. The hello is sent only after
-/// the job half has started, which ran the runtime's self-test, so no hello names a mode the
-/// agent cannot serve. Returns the warnings the operator should read: none.
+/// `start-fence`, `held-beat`, `dispatch-poll`, `layered-rootfs`, `local-mounts`, and `unix-sockets`
+/// from a ceiling of `loopback` up: [`contract::report_native_jobs`]), and `mount-provider.<name>`
+/// for each of `providers`. The hello is sent only after the job half has started, which ran the
+/// runtime's self-test, so no hello names a mode the agent cannot serve. Returns no warnings.
 fn report_native(
     hello: &mut Hello,
     run_files: bool,
@@ -807,7 +807,7 @@ fn report_native(
     hello
         .capabilities
         .insert(LOG_UPLOAD_CAPABILITY.to_owned(), FLAG_SET.to_owned());
-    contract::report_native_jobs(hello);
+    contract::report_native_jobs(hello, ceiling);
     native::grant::report(&mut hello.capabilities, full_disk_access);
     contract::report_mount_providers(hello, providers, true);
     ceiling.advertised().insert_into(&mut hello.capabilities);

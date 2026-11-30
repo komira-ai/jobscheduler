@@ -963,5 +963,8 @@ fn the_sizing_names_the_jobs_size_class() {
     assert!(unlabelled.class.unwrap().starts_with("run-"));
 }
 
+#[path = "job_start_native_tests.rs"]
+mod native;
+
 #[path = "job_start_os_tests.rs"]
 mod os;

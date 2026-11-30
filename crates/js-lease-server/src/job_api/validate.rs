@@ -20,6 +20,7 @@
 //! | `spec.network` | a known level | `field: spec.network` |
 //! | `spec.ports` | each port 1 to 65535, no host port twice | `field: spec.ports[i].hostPort`, `spec.ports[i].containerPort` |
 //! | `spec.hostPorts` | the rules of `rootfs` | `field: spec.hostPorts[i].<name>` |
+//! | `spec.native` | `unixSockets` or `localMounts` only for a job that runs natively: it has an image and its mode is `sandbox-exec`, or it names no mode and its `os` is `macos`, once the layers and host ports have decided the mode | `field: spec.native` |
 //! | `spec.files` | as a start's run files are (`js_agent_wire::validate_files`) | `field: spec.files` |
 //! | `spec.labels` | as a lease's labels are (`Labels::from_caller`) | `field: spec.labels` |
 //! | `spec.historyKey` | empty, or 1 to 512 bytes of printable ASCII (`0x20` to `0x7e`), kept as sent ([`HistoryKey`]) | `field: spec.historyKey: bad-length`, `field: spec.historyKey: not-printable-ascii` |
@@ -36,6 +37,11 @@
 //! capabilities and asks admission for it, so it is placed and started only on a host whose
 //! agent reports it; one with layers, or a host port at a job port of its own, records
 //! `exec=container` when it left `exec` unspecified.
+//!
+//! A native job that asks for Unix sockets or for mounts records `unix-sockets=true` or
+//! `local-mounts=true` ([`js_caps::UNIX_SOCKETS`], [`js_caps::LOCAL_MOUNTS`]) among its
+//! capabilities, so it is placed and started only on a host whose agent reports each key, and
+//! a resubmit that leaves one out is another job.
 //!
 //! A job that names a provider for a layer or a mount (`docs/design/mount-providers.md`) also
 //! records `mount-provider.<name>=true` for each distinct provider name
@@ -57,7 +63,7 @@ use std::time::Duration;
 
 use js_agent_wire::{Layer, RunFile, check_env, is_xcode_build, validate_files};
 use js_callback::AddressRule;
-use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, mount_provider_key};
+use js_caps::{FLAG_SET, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, mount_provider_key};
 use js_jobs::{
     Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy,
 };
@@ -73,6 +79,7 @@ use js_types::{
 use js_types::JobNetwork as Reach;
 
 use super::{callback_check, rootfs};
+use crate::job_start::runs_natively;
 
 /// The capability key a job's least ISA level is recorded under: the key a lease request
 /// names it by.
@@ -156,6 +163,22 @@ pub(crate) fn job(
             None | Some(ExecMode::Container) => Some(ExecMode::Container),
             Some(ExecMode::SandboxExec) => return Err(Fault::Field("spec.constraints.exec")),
         };
+    }
+    let native = spec.native.clone().unwrap_or_default();
+    if native.unix_sockets | native.local_mounts {
+        let os = kept.os.as_deref().and_then(|os| os.parse::<Os>().ok());
+        let natively = image.is_some() & runs_natively(kept.exec, os);
+        if !natively {
+            return Err(Fault::Field("spec.native"));
+        }
+        for (asked, key) in [
+            (native.unix_sockets, UNIX_SOCKETS),
+            (native.local_mounts, LOCAL_MOUNTS),
+        ] {
+            if asked {
+                capabilities.insert(key.to_owned(), FLAG_SET.to_owned());
+            }
+        }
     }
     if layered {
         if let Asked::WholeHost(_) = resources {

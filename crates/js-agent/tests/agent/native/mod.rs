@@ -39,6 +39,7 @@ mod runtime;
 mod settings;
 mod silence;
 mod steps;
+mod unmount;
 mod usage;
 mod worker;
 mod xcode;
@@ -257,6 +258,13 @@ impl Rig {
         Self { rt, ..self }
     }
 
+    /// The same rig, its runtime unmounting what a removed run left mounted below its run
+    /// directory with `unmounter`.
+    pub fn unmounting(self, unmounter: js_agent::native::Unmounter) -> Self {
+        let rt = self.rt.with_unmounter(unmounter);
+        Self { rt, ..self }
+    }
+
     /// A second runtime over the same state, as an agent's next process opens it: the pool
     /// is opened again over the same host keeping the accounts of the runs the journal's
     /// supervisors let it take back ([`NativeRuntime::adoptable`]), the journal is the same.
@@ -348,6 +356,7 @@ pub fn native(program: &str, args: &[&str]) -> NativeSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     }
 }

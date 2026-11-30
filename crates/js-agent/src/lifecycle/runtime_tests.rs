@@ -38,6 +38,7 @@ fn a_runtime_that_says_nothing_runs_images_and_no_native_body() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     };
     let refused = bare.check_native(&native).unwrap_err();

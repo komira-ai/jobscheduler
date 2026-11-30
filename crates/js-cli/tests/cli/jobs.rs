@@ -21,6 +21,7 @@ use crate::fake_jobs::{Answer, Fake, refusing};
 use crate::support::{Outcome, Scratch, TOKEN, run, services};
 
 mod callback;
+mod native;
 mod rootfs;
 mod usage;
 

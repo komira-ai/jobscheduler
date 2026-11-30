@@ -56,14 +56,16 @@ impl Ports {
 }
 
 /// What a run may reach on the network. The levels are ordered
-/// `Off < Ports < Loopback < Remote < On`; a request and the agent's cap both apply and the
-/// lower wins ([`Net::narrow`]).
+/// `Off < Ports < Loopback < LoopbackUnix < Remote < On`; a request and the agent's cap both
+/// apply and the lower wins ([`Net::narrow`]).
 ///
 /// Measured on a hosted runner: `Off` cuts loopback, outbound connects and name
 /// resolution, and `Loopback` cuts name resolution too (only `On` resolves names).
 /// Loopback is shared by every user of the Mac, so concurrent runs can reach each
-/// other's listeners at `Ports` and `Loopback`; that is a channel among concurrent runs
-/// of one consumer, not a boundary between tenants.
+/// other's listeners at `Ports`, `Loopback` and `LoopbackUnix` (and at `Remote`, which
+/// includes `LoopbackUnix`); that is a channel among concurrent runs of one consumer, not a
+/// boundary between tenants. A run's Unix sockets, at the levels that have them, are only
+/// below its own run directory, so no other run reaches them by path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Net {
     /// Nothing: no loopback, no outbound, no DNS. One unix socket by path (the system
@@ -73,7 +75,14 @@ pub enum Net {
     Ports(Ports),
     /// `Off` plus any loopback connect and loopback listeners.
     Loopback,
-    /// `Loopback` plus TCP connects to these ports on any address, and name lookups (the
+    /// `Loopback` plus binding and connecting Unix sockets below the run's own directory
+    /// (`RUN`), and nowhere else: not another run's directory, and not a read-denied path
+    /// (the read denies' socket denies come after these rules and still win below `RUN`).
+    /// Loopback TCP and UDP are the host's, as at `Loopback`: a run at this level reaches
+    /// the loopback listeners of other runs and of the Mac's own services, while its Unix
+    /// sockets are reached only from inside its own run directory.
+    LoopbackUnix,
+    /// `LoopbackUnix` plus TCP connects to these ports on any address, and name lookups (the
     /// `mDNSResponder` socket, by path: name resolution goes through it, and `Off` and
     /// `Loopback` cut it). As under `On`, no address can be denied: the profile compiler
     /// takes only `*` and `localhost` as a host, so the scheduler and the cloud metadata
@@ -91,7 +100,7 @@ pub enum Net {
 
 impl Net {
     /// The lower of two levels. Two port lists of one level meet in the ports they share;
-    /// no shared port is the level below (`Off` below `Ports`, `Loopback` below `Remote`).
+    /// no shared port is the level below (`Off` below `Ports`, `LoopbackUnix` below `Remote`).
     #[must_use]
     pub fn narrow(self, other: Self) -> Self {
         match (self, other) {
@@ -99,7 +108,7 @@ impl Net {
                 Ports::new(&a.shared(&b)).map_or(Self::Off, Self::Ports)
             }
             (Self::Remote(a), Self::Remote(b)) => {
-                Ports::new(&a.shared(&b)).map_or(Self::Loopback, Self::Remote)
+                Ports::new(&a.shared(&b)).map_or(Self::LoopbackUnix, Self::Remote)
             }
             (a, b) if a.rank() <= b.rank() => a,
             (_, b) => b,
@@ -111,8 +120,9 @@ impl Net {
             Self::Off => 0,
             Self::Ports(_) => 1,
             Self::Loopback => 2,
-            Self::Remote(_) => 3,
-            Self::On => 4,
+            Self::LoopbackUnix => 3,
+            Self::Remote(_) => 4,
+            Self::On => 5,
         }
     }
 }

@@ -77,6 +77,16 @@
 //!   [`crate::fuse_env`]); a flag whose probe fails is a warning naming what is missing and
 //!   reports neither. A server sends a start with `fuse` only to a host that reports
 //!   `fuse-jobs`. An operator cannot set either.
+//! - `unix-sockets` is `true` for a native agent whose `--native-network` ceiling is `loopback`
+//!   or above: it runs a native job at the network level `loopback_unix` (loopback and Unix
+//!   sockets below the run's own directory). An agent from before the level cannot decode such
+//!   a start, so a server sends one only to a host that reports it. An operator cannot set it.
+//! - `local-mounts` is `true` for every native agent: it runs a native job that asks for
+//!   `local_mounts` (a file system mounted at a directory strictly below its run directory)
+//!   and unmounts everything mounted there when the run ends, before the outputs are
+//!   collected. An agent from before the field ignores it and runs the job with every mount
+//!   denied, so a server sends the field only to a host that reports it. An operator cannot
+//!   set it.
 //! - `mount-provider.<name>` is `true` for each node-local mount provider the agent was
 //!   given (`--mount-provider`), where it reports `layered-rootfs` (a provider's tree is a
 //!   layer or a mount of the job): a crun agent whose kernel has the calls, and a native
@@ -90,6 +100,8 @@ use js_agent_wire::{
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, RUN_FILES, mount_provider_key};
 
 use crate::lifecycle::MountProviders;
+#[cfg(any(target_os = "macos", test))]
+use crate::native::Ceiling;
 
 #[cfg(target_os = "linux")]
 mod container;
@@ -148,13 +160,24 @@ pub(crate) fn report_mount_providers(hello: &mut Hello, providers: &MountProvide
 }
 
 /// The job half of a native agent's hello: `per-job`, `start-fence`, `held-beat`,
-/// `dispatch-poll` and `layered-rootfs`.
+/// `dispatch-poll` and `layered-rootfs`, and what it can give a job beyond a network level and
+/// mounts of host paths: `local-mounts`, and `unix-sockets` when `ceiling` is `loopback` or
+/// above (a ceiling of `off` leaves a job no network, loopback included, so the level
+/// `loopback_unix` is refused there).
 /// The native runtime takes the job-keyed start (a bundle image with a `run`) and gives a
 /// job mounts of host paths below `/work`; layers are refused at admission.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn report_native_jobs(hello: &mut Hello) {
+pub(crate) fn report_native_jobs(hello: &mut Hello, ceiling: Ceiling) {
     report_per_job(hello);
     report_layered(hello, true);
+    hello
+        .capabilities
+        .insert(js_caps::LOCAL_MOUNTS.to_owned(), FLAG_SET.to_owned());
+    if ceiling >= Ceiling::Loopback {
+        hello
+            .capabilities
+            .insert(js_caps::UNIX_SOCKETS.to_owned(), FLAG_SET.to_owned());
+    }
 }
 
 /// Says that the agent writes a start's run files, when it has a files root (`run_files`);

@@ -88,7 +88,7 @@ fn a_run_may_write_below_its_run_directory_alone() {
         home,
         (&[], &[]),
         (None, Reads::Open),
-        &[],
+        (&[], false),
     )
     .unwrap();
     let rule = "(allow file-write* (subpath (param \"RUN\")) (literal \"/dev/null\") (subpath \"/dev/fd\"))";
@@ -131,7 +131,7 @@ fn each_privacy_only_place_is_denied_after_every_grant_that_holds_it() {
         home,
         (&[], &grants),
         (None, Reads::Open),
-        &[],
+        (&[], false),
     )
     .unwrap();
     let params = profile.params();
@@ -178,7 +178,7 @@ fn a_mount_in_a_privacy_only_place_is_refused() {
             home,
             (&[], &grants),
             (None, Reads::Open),
-            &[],
+            (&[], false),
         )
         .unwrap_err();
         assert_eq!(
@@ -202,7 +202,7 @@ fn a_mount_beside_a_privacy_only_place_is_built() {
             home,
             (&[], &grants),
             (None, Reads::Open),
-            &[]
+            (&[], false)
         )
         .is_ok()
     );
@@ -244,7 +244,7 @@ fn other_homes_and_roots_home_are_denied_reads_and_the_own_home_is_granted_back(
         home,
         (&[], &grants),
         (None, Reads::Open),
-        &[],
+        (&[], false),
     )
     .unwrap();
     let params = profile.params();
@@ -303,7 +303,7 @@ fn a_mount_over_a_homes_root_is_refused() {
             home,
             (&[], &grants),
             (None, Reads::Open),
-            &[],
+            (&[], false),
         )
         .unwrap_err();
         assert_eq!(
@@ -330,7 +330,7 @@ fn the_trees_given_to_the_build_are_granted_and_none_grants_nothing() {
         home,
         (&[], &[]),
         (Some(trees), Reads::Open),
-        &[],
+        (&[], false),
     )
     .unwrap();
     let params = with.params();
@@ -347,7 +347,7 @@ fn the_trees_given_to_the_build_are_granted_and_none_grants_nothing() {
         home,
         (&[], &[]),
         (None, Reads::Open),
-        &[],
+        (&[], false),
     )
     .unwrap();
     assert!(!without.params().iter().any(|(name, _)| name == "MOUNT"));
@@ -392,7 +392,15 @@ fn the_allow_reads_deny_by_default_grant_the_tree_and_refuse_shared_trees() {
     let tree = js_mac_pool::seatbelt::PinnedTree::new(&store, &diff_id).unwrap();
     let grants = vec![ReadGrant::Tree(tree)];
     let reads = Reads::Allow(assured(), grants.clone());
-    let profile = build(&config(), &none(), home, (&[], &[]), (None, reads), &[]).unwrap();
+    let profile = build(
+        &config(),
+        &none(),
+        home,
+        (&[], &[]),
+        (None, reads),
+        (&[], false),
+    )
+    .unwrap();
     let lines: Vec<&str> = profile.text().lines().collect();
     let deny = lines.iter().position(|line| *line == "(deny file-read*)");
     let grant = lines
@@ -416,7 +424,7 @@ fn the_allow_reads_deny_by_default_grant_the_tree_and_refuse_shared_trees() {
         home,
         (&[], &[]),
         (Some(trees), reads),
-        &[],
+        (&[], false),
     )
     .unwrap_err();
     assert_eq!(
@@ -427,10 +435,13 @@ fn the_allow_reads_deny_by_default_grant_the_tree_and_refuse_shared_trees() {
 
 /// Asserts the level of a run's profile for every ceiling and every level a start asks: the
 /// job level `none` (`off` on the wire) is loopback under the ceilings `loopback`, `on` and
-/// `open` and no network under `off`; `loopback` is loopback, `on` and `open` the open profile;
-/// each met with the ceiling; and a bundle's `network_max` lowers it further (`off` takes even
-/// loopback). Catches a `none` job left with the network denied on a Mac whose ceiling allows
-/// loopback, one given loopback under the ceiling `off`, and a bundle cap that raises a level.
+/// `open` and no network under `off`; `loopback` is loopback, `loopback_unix` is loopback with
+/// Unix sockets below the run directory, `on` and `open` the open profile; each met with the
+/// ceiling; and a bundle's `network_max` lowers it further (`off` takes even loopback, and
+/// `loopback` takes the Unix sockets). Catches a `none` job left with the network denied on a
+/// Mac whose ceiling allows loopback, one given loopback under the ceiling `off`, a
+/// `loopback_unix` start given plain loopback or, under a bundle's cap, more than the cap, and a
+/// bundle cap that raises a level.
 #[test]
 fn a_none_job_gets_loopback_under_every_ceiling_but_off() {
     let at = |ceiling: Ceiling, asked: NetworkLevel, bundle: Option<Net>| {
@@ -447,13 +458,27 @@ fn a_none_job_gets_loopback_under_every_ceiling_but_off() {
             "{ceiling}"
         );
         assert_eq!(at(ceiling, NetworkLevel::Loopback, None), Net::Loopback);
+        assert_eq!(
+            at(ceiling, NetworkLevel::LoopbackUnix, None),
+            Net::LoopbackUnix,
+            "{ceiling}"
+        );
     }
-    for asked in [NetworkLevel::Off, NetworkLevel::Loopback, NetworkLevel::On] {
+    let asks = [
+        NetworkLevel::Off,
+        NetworkLevel::Loopback,
+        NetworkLevel::LoopbackUnix,
+        NetworkLevel::On,
+    ];
+    for asked in asks {
         assert_eq!(at(Ceiling::Off, asked, None), Net::Off, "{asked:?}");
     }
     assert_eq!(at(Ceiling::On, NetworkLevel::On, None), Net::On);
     assert_eq!(at(Ceiling::Open, NetworkLevel::Open, None), Net::On);
-    assert_eq!(at(Ceiling::Loopback, NetworkLevel::On, None), Net::Loopback);
+    assert_eq!(
+        at(Ceiling::Loopback, NetworkLevel::On, None),
+        Net::LoopbackUnix
+    );
     assert_eq!(at(Ceiling::On, NetworkLevel::Off, Some(Net::Off)), Net::Off);
     assert_eq!(
         at(Ceiling::On, NetworkLevel::Off, Some(Net::On)),
@@ -463,6 +488,14 @@ fn a_none_job_gets_loopback_under_every_ceiling_but_off() {
         at(Ceiling::Open, NetworkLevel::Open, Some(Net::Loopback)),
         Net::Loopback
     );
+    let unix = NetworkLevel::LoopbackUnix;
+    assert_eq!(
+        at(Ceiling::On, unix, Some(Net::LoopbackUnix)),
+        Net::LoopbackUnix
+    );
+    assert_eq!(at(Ceiling::On, unix, Some(Net::On)), Net::LoopbackUnix);
+    assert_eq!(at(Ceiling::On, unix, Some(Net::Loopback)), Net::Loopback);
+    assert_eq!(at(Ceiling::On, unix, Some(Net::Off)), Net::Off);
 }
 
 /// A host port of a start, at `job` as its job port.
@@ -502,7 +535,15 @@ fn a_host_port_opens_its_loopback_port_under_the_ceiling_off() {
         host_port(80, None),
         host_port(5432, None),
     ];
-    let with = build(&config, &net, home, (&[], &[]), (None, Reads::Open), &ports).unwrap();
+    let with = build(
+        &config,
+        &net,
+        home,
+        (&[], &[]),
+        (None, Reads::Open),
+        (&ports, false),
+    )
+    .unwrap();
     let network = network_lines(&with);
     let wanted = [
         "(deny network*)",
@@ -517,7 +558,15 @@ fn a_host_port_opens_its_loopback_port_under_the_ceiling_off() {
             .all(|line| !line.contains("localhost")),
         "{network:#?}"
     );
-    let without = build(&config, &net, home, (&[], &[]), (None, Reads::Open), &[]).unwrap();
+    let without = build(
+        &config,
+        &net,
+        home,
+        (&[], &[]),
+        (None, Reads::Open),
+        (&[], false),
+    )
+    .unwrap();
     assert!(!without.text().contains("localhost"), "{}", without.text());
 }
 
@@ -538,8 +587,24 @@ fn a_host_port_adds_nothing_where_loopback_is_open() {
         };
         let net = level(&config, asked, None);
         let ports = [host_port(5432, None)];
-        let with = build(&config, &net, home, (&[], &[]), (None, Reads::Open), &ports).unwrap();
-        let without = build(&config, &net, home, (&[], &[]), (None, Reads::Open), &[]).unwrap();
+        let with = build(
+            &config,
+            &net,
+            home,
+            (&[], &[]),
+            (None, Reads::Open),
+            (&ports, false),
+        )
+        .unwrap();
+        let without = build(
+            &config,
+            &net,
+            home,
+            (&[], &[]),
+            (None, Reads::Open),
+            (&[], false),
+        )
+        .unwrap();
         assert_eq!(with.text(), without.text(), "{ceiling}");
         assert_eq!(with.params(), without.params(), "{ceiling}");
     }
@@ -559,8 +624,116 @@ fn a_host_port_the_profile_cannot_name_fails_the_build() {
         home,
         (&[], &[]),
         (None, Reads::Open),
-        &ports,
+        (&ports, false),
     )
     .unwrap_err();
     assert_eq!(why.to_string(), "the host ports: port 0 listed");
+}
+
+/// Asserts the Unix-socket rules of a run's profile: a start that asks `loopback_unix` has the
+/// three rules for Unix sockets below its run directory under every ceiling from `loopback` up,
+/// ahead of the denies of the read-denied paths' sockets (the last rule wins, so a denied path
+/// below the run directory stays closed), and a start that asks `loopback` has none of them.
+/// Catches a level mapped to plain loopback, rules that follow the socket denies and reopen a
+/// denied path, and Unix sockets for a run that did not ask.
+#[test]
+fn a_loopback_unix_run_may_use_unix_sockets_below_its_run_directory_only() {
+    let home = Path::new("/srv/homes/kbf-acct-4");
+    let rules = [
+        "(allow network-bind (local unix-socket (subpath (param \"RUN\"))))",
+        "(allow network-inbound (local unix-socket (subpath (param \"RUN\"))))",
+        "(allow network-outbound (remote unix-socket (subpath (param \"RUN\"))))",
+    ];
+    let denied = "(deny network-bind (local unix-socket (subpath (param \"RD_0\"))))";
+    for ceiling in [Ceiling::Loopback, Ceiling::On, Ceiling::Open] {
+        let config = NativeConfig {
+            network: ceiling,
+            ..config()
+        };
+        let build_at = |asked: NetworkLevel| {
+            let net = level(&config, asked, None);
+            build(
+                &config,
+                &net,
+                home,
+                (&[], &[]),
+                (None, Reads::Open),
+                (&[], false),
+            )
+            .unwrap()
+        };
+        let unix = build_at(NetworkLevel::LoopbackUnix);
+        let lines: Vec<&str> = unix.text().lines().collect();
+        let at = |rule: &str| lines.iter().position(|line| *line == rule);
+        let deny = at(denied).expect("the read-denied socket deny");
+        for rule in rules {
+            let found = at(rule).unwrap_or_else(|| panic!("{ceiling}: {rule}"));
+            assert!(found < deny, "{ceiling}: {rule} follows the socket deny");
+        }
+        let plain = build_at(NetworkLevel::Loopback);
+        assert!(
+            !plain.text().contains("unix-socket (subpath (param \"RUN\"))"),
+            "{ceiling}"
+        );
+    }
+}
+
+/// Asserts the mount rules of a run's profile: every run has `(deny file-mount)` alone; a run
+/// with local mounts has, after it and in this order, the grant below the run directory, the
+/// deny at the run directory itself, a deny below each read-denied path and a deny below each
+/// input, and the run directory is the one the profile names for writes. Catches a grant that
+/// every run gets, one that comes before the deny it must follow, and a mount that could reopen
+/// a read-denied path or an input below the run directory.
+#[test]
+fn local_mounts_allow_a_mount_below_the_run_directory_and_no_deny_is_reopened() {
+    let home = Path::new("/srv/homes/kbf-acct-4");
+    let config = config();
+    let input = PathBuf::from("/srv/homes/kbf-acct-4/exec/in");
+    let read_only = [("an input", input)];
+    let build_with = |local_mounts: bool| {
+        build(
+            &config,
+            &none(),
+            home,
+            (&read_only, &[]),
+            (None, Reads::Open),
+            (&[], local_mounts),
+        )
+        .unwrap()
+    };
+    let without = build_with(false);
+    let mounting = |profile: &Profile| -> Vec<String> {
+        let lines = profile.text().lines();
+        let found = lines.filter(|line| line.contains("file-mount"));
+        found.map(str::to_owned).collect()
+    };
+    assert_eq!(mounting(&without), ["(deny file-mount)"]);
+
+    let with = build_with(true);
+    let lines = mounting(&with);
+    let head = [
+        "(deny file-mount)",
+        "(allow file-mount (subpath (param \"RUN\")))",
+        "(deny file-mount (literal (param \"RUN\")))",
+    ];
+    assert_eq!(lines[..3], head, "{lines:#?}");
+    let (last, denies) = lines[3..].split_last().expect("the input's deny");
+    assert_eq!(last, "(deny file-mount (subpath (param \"IN_0\")))");
+    let mut denied: Vec<&str> = denies
+        .iter()
+        .map(|line| param_of(line, with.params()).expect("a read deny"))
+        .collect();
+    denied.sort_unstable();
+    let mut want: Vec<&str> = config.read_denies.iter().map(AbsPath::as_str).collect();
+    want.sort_unstable();
+    assert_eq!(denied, want);
+    assert!(
+        denies
+            .iter()
+            .all(|line| line.starts_with("(deny file-mount (subpath (param \"RD_"))
+    );
+    let params = with.params();
+    assert!(params.contains(&("RUN".to_owned(), "/srv/homes/kbf-acct-4/exec".to_owned())));
+    assert!(params.contains(&("IN_0".to_owned(), "/srv/homes/kbf-acct-4/exec/in".to_owned())));
+    assert_eq!(without.params(), params);
 }

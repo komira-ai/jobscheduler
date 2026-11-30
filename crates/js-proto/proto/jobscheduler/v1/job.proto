@@ -130,6 +130,23 @@ message JobFile {
   string contents = 2;
 }
 
+// What a job that runs natively on a Mac (sandbox-exec) may do beyond its network level, each
+// off by default. A job that does not run natively on a Mac and sets either is refused naming
+// spec.native.
+message NativeOptions {
+  // Bind and connect Unix sockets below the job's own run directory, and no other path, beside
+  // the loopback interface a native job already reaches. A job at a higher network level keeps
+  // that level. A job that sets it is placed only on a host whose agent reports it can give it.
+  // False: none.
+  bool unix_sockets = 1;
+  // Mount a file system (an NFS export served from the host's loopback, a disk image attached
+  // with hdiutil) at a directory strictly below the job's own run directory, as the job's own
+  // user. Everything mounted below the run directory is unmounted when the run ends, before its
+  // outputs are collected. A job that sets it is placed only on a host whose agent reports it
+  // can give it. False: no mount.
+  bool local_mounts = 2;
+}
+
 // A job as the client submits it: one OCI image run to completion (design section 3.2).
 message JobSpec {
   // The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (design
@@ -170,6 +187,13 @@ message JobSpec {
   // layers or mounts runs only on a host that reports it can give them, and never with host
   // isolation.
   repeated HostPort host_ports = 32;
+  // What the job may do beyond its network level when it runs natively on a Mac (sandbox-exec):
+  // Unix sockets below its run directory, and mounts below it. Absent: neither. A job that does
+  // not run natively on a Mac and sets either is refused naming spec.native. It is part of the
+  // job a same-id resubmit is compared on. A server released before this field skips it and
+  // runs the job with neither; its answer's spec then has no native, which a client that needs
+  // either checks for.
+  NativeOptions native = 33;
   // The files the host writes for the job before it starts.
   repeated JobFile files = 40;
   // The job's priority among queued jobs. 0 when not given. A resubmit that differs from

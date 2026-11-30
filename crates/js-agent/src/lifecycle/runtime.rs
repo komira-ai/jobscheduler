@@ -897,7 +897,7 @@ pub trait Runtime {
             NetworkLevel::On | NetworkLevel::Open => Err(RuntimeError::new(
                 "this runtime does not say how it limits the network of a native job",
             )),
-            NetworkLevel::Off | NetworkLevel::Loopback => Ok(()),
+            NetworkLevel::Off | NetworkLevel::Loopback | NetworkLevel::LoopbackUnix => Ok(()),
         }
     }
 

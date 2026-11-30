@@ -1,14 +1,15 @@
 //! The rootfs fields of a job (`JobSpec.layers`, `mounts` and `host_ports`, the input failure
-//! of a result and the start failure code that names it), held to the evolution rule of the
-//! package: every one is an addition, and a reader of the previous release meets them as an
-//! unknown field or as an enum number it does not name.
+//! of a result and the start failure code that names it) and its native options
+//! (`JobSpec.native`), held to the evolution rule of the package: every one is an addition, and
+//! a reader of the previous release meets them as an unknown field or as an enum number it does
+//! not name.
 
 use js_proto::FILE_DESCRIPTOR_SET;
 use js_proto::v1::layer::Source as LayerSource;
 use js_proto::v1::mount::Source as MountSource;
 use js_proto::v1::{
     HostPort, Job, JobResult, JobSpec, JobState, Layer, Mount, MountMode, MountPropagation,
-    PortProtocol, ResultReason, StartFailureCode,
+    NativeOptions, PortProtocol, ResultReason, StartFailureCode,
 };
 use prost::Message;
 use prost_types::{DescriptorProto, FileDescriptorSet};
@@ -500,4 +501,76 @@ fn an_unknown_source_reads_as_none_with_the_other_fields_intact() {
     assert_eq!(spec.mounts.len(), 1);
     assert_eq!(spec.mounts[0].source, None);
     assert_eq!(spec.layers, [Layer { source: None }]);
+}
+
+/// Asserts that the bytes of a `JobSpec` written before the field existed (an id, a wall
+/// limit and a priority) decode with no `native` and write back as the same bytes, so a job
+/// that asks for nothing is the job it was. Catches a field whose absence a reader refuses or
+/// fills in with an empty message.
+#[test]
+fn a_job_spec_without_native_decodes_to_none_and_writes_back_unchanged() {
+    let old = [
+        0x0a, 0x05, b'j', b'o', b'b', b'-', b'1', // job_id = 1
+        0xa0, 0x01, 0x3c, // wall_limit_seconds = 20 (60)
+        0x90, 0x03, 0x07, // priority = 50 (7)
+    ];
+    let decoded = JobSpec::decode(old.as_slice()).expect("the previous bytes decode");
+    assert_eq!(decoded.job_id, "job-1");
+    assert_eq!(decoded.native, None);
+    assert_eq!(decoded.encode_to_vec(), old);
+}
+
+/// Asserts the bytes of the field: `native` is field 33, a message (tag bytes 0x8a 0x02), whose
+/// `unix_sockets` is field 1 and `local_mounts` field 2, each a bool (tags 0x08 and 0x10); an
+/// option that is off is left out; and each form decodes back to the message it was written
+/// from, an empty `native` being present and distinct from an absent one. Catches a renumbered
+/// field, and an option that moved to the other number.
+#[test]
+fn the_native_options_are_written_under_their_own_numbers_and_round_trip() {
+    let cases = [
+        (true, true, vec![0x8a, 0x02, 0x04, 0x08, 0x01, 0x10, 0x01]),
+        (true, false, vec![0x8a, 0x02, 0x02, 0x08, 0x01]),
+        (false, true, vec![0x8a, 0x02, 0x02, 0x10, 0x01]),
+        (false, false, vec![0x8a, 0x02, 0x00]),
+    ];
+    for (unix_sockets, local_mounts, bytes) in cases {
+        let asked = JobSpec {
+            native: Some(NativeOptions {
+                unix_sockets,
+                local_mounts,
+            }),
+            ..JobSpec::default()
+        };
+        assert_eq!(asked.encode_to_vec(), bytes, "{unix_sockets} {local_mounts}");
+        assert_eq!(JobSpec::decode(bytes.as_slice()), Ok(asked));
+    }
+    assert_eq!(JobSpec::default().encode_to_vec(), Vec::<u8>::new());
+}
+
+/// Asserts that a reader of the previous release decodes a spec that carries the native
+/// options, keeping every field it knows, and that the spec it writes back no longer holds
+/// them. Catches a field that a previous reader refuses.
+#[test]
+fn a_previous_reader_skips_the_native_options() {
+    let new = JobSpec {
+        job_id: "job-1".to_owned(),
+        wall_limit_seconds: Some(60),
+        priority: 7,
+        native: Some(NativeOptions {
+            unix_sockets: true,
+            local_mounts: true,
+        }),
+        ..JobSpec::default()
+    };
+    let old = PreviousJobSpec::decode(new.encode_to_vec().as_slice()).expect("the bytes decode");
+    let known = PreviousJobSpec {
+        job_id: "job-1".to_owned(),
+        wall_limit_seconds: Some(60),
+        priority: 7,
+        ..PreviousJobSpec::default()
+    };
+    assert_eq!(old, known);
+    let back = JobSpec::decode(old.encode_to_vec().as_slice()).expect("the bytes decode");
+    assert_eq!(back.native, None);
+    assert_eq!(back.job_id, "job-1");
 }

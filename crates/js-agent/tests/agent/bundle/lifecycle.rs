@@ -31,6 +31,7 @@ fn bundled(run_id: &str) -> JobSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     });
     spec.bundle = Some(format!("toolchain@{}", digest('a')));

@@ -147,6 +147,7 @@ mod tests {
     use crate::contract::report_mount_providers;
     use crate::egress::Config;
     use crate::lifecycle::{MountProviders, UserNames};
+    use crate::native::Ceiling;
 
     /// A runner whose every program fails: the toolkit hook does not pass.
     struct Failing;
@@ -259,7 +260,7 @@ mod tests {
     #[test]
     fn a_native_agents_job_half_reports_per_job_start_fence_held_beat_and_layered_rootfs() {
         let mut native = hello();
-        crate::contract::report_native_jobs(&mut native);
+        crate::contract::report_native_jobs(&mut native, Ceiling::Off);
         for key in [
             PER_JOB_CAPABILITY,
             START_FENCE_CAPABILITY,
@@ -275,6 +276,28 @@ mod tests {
             );
         }
         assert_eq!(native.validate(), Ok(()));
+    }
+
+    /// Asserts, for every `--native-network` ceiling, that a native agent's hello reports
+    /// `local-mounts` always and `unix-sockets` from the ceiling `loopback` up and not under
+    /// `off` (which leaves a job no network, loopback included, so the level `loopback_unix` is
+    /// refused there), each as `true`, and that the hello still validates. Catches a Mac agent
+    /// that hides what it gives a job, so a server never places the job, and one that reports
+    /// Unix sockets it refuses.
+    #[test]
+    fn a_native_hello_reports_local_mounts_and_unix_sockets_by_ceiling() {
+        for ceiling in Ceiling::ALL {
+            let mut native = hello();
+            crate::contract::report_native_jobs(&mut native, ceiling);
+            let flag = |key: &str| native.capabilities.get(key).map(String::as_str);
+            assert_eq!(flag(js_caps::LOCAL_MOUNTS), Some(FLAG_SET), "{ceiling}");
+            let sockets = match ceiling {
+                Ceiling::Off => None,
+                _ => Some(FLAG_SET),
+            };
+            assert_eq!(flag(js_caps::UNIX_SOCKETS), sockets, "{ceiling}");
+            assert_eq!(native.validate(), Ok(()), "{ceiling}");
+        }
     }
 
     /// Asserts that `log-upload` is in the hello of an agent whose runtime uploads live logs

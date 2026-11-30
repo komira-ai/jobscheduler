@@ -41,7 +41,9 @@
 //!    (the configured number and one, for the supervisor itself), applies the profile, and
 //!    starts the program, which keeps the responsibility too, so the profile is the fence.
 //!    It says when the job started (its pid and audit session) and how it ended.
-//! 6. The removal ends the run's processes (`native/end.rs`), copies its declared outputs out
+//! 6. The removal ends the run's processes (`native/end.rs`), unmounts every file system
+//!    mounted at or below `exec/` (a run that asked for `local_mounts` may have left some),
+//!    copies its declared outputs out
 //!    of `exec/` into its scratch directory (`native/outputs.rs`), retires its account (every
 //!    process of the uid killed, its record and home deleted, its per-user folder emptied, all
 //!    shown gone) and marks the lease done (`native/remove.rs`). An account the pool cannot
@@ -117,6 +119,16 @@
 //! (`--native-network`) is `loopback` or above; under the ceiling `off` it has no network at
 //! all (`native/profile.rs`, `level`). A Mac has one loopback for every user, so a job can
 //! reach the host's own services on loopback and the listeners of the other jobs of the Mac.
+//!
+//! # Unix sockets and mounts
+//!
+//! A start at the network level `loopback_unix` gets loopback and, below its own run
+//! directory only, binding and connecting Unix sockets (`native/profile.rs`, `net_of`); the
+//! ceiling `loopback` admits it and the ceiling `off` refuses it (`native/network.rs`). A
+//! start with `local_mounts` may mount a file system at a directory strictly below its run
+//! directory, as its own user, whatever its level; every other run, and every other place,
+//! stays denied mounts. What a run mounted below `exec/` is unmounted when it is removed,
+//! before its outputs are read (`native/remove.rs`).
 //!
 //! A `stage` input is refused `native-unsupported`: this agent keeps no stage trees, and a
 //! job's inputs are mounts of host paths (`docs/design/job-rootfs.md`, D66).
@@ -304,12 +316,26 @@ pub struct NativeRuntime {
     /// When a process started, by which a supervisor is known again after a restart
     /// (`native/adopt.rs`).
     start_of: StartOf,
+    /// What unmounts the file systems mounted at or below a run's directory when the run is
+    /// removed ([`NativeRuntime::with_unmounter`]); the pool's by default.
+    unmounter: Unmounter,
 }
 
 /// Finds an account's own per-user temporary and cache folders (its uid's, below
 /// `/private/var/folders`), given the account and its home.
 pub type OwnFolders =
     Arc<dyn Fn(&crate::mac_accounts::Account, &Path) -> io::Result<Vec<PathBuf>> + Send + Sync>;
+
+/// Unmounts every file system mounted at or below a directory, the deepest first, and says in
+/// words which mount points it could not unmount.
+pub type Unmounter = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+/// The unmounts of `pool`, which a runtime with no pool has none of ([`Pool::unmount_below`]).
+fn pool_unmounter(pool: Option<Arc<Pool>>) -> Unmounter {
+    Arc::new(move |dir: &Path| {
+        pool.as_ref().map_or(Ok(()), |p| p.unmount_below(dir))
+    })
+}
 
 /// A wall clock: milliseconds since the Unix epoch.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -385,6 +411,7 @@ impl NativeRuntime {
         term: u64,
     ) -> Result<Self, RuntimeError> {
         let journal = Journal::new(&config.journal);
+        let unmounter = pool_unmounter(pool.clone());
         Ok(Self {
             pool,
             launcher,
@@ -413,6 +440,7 @@ impl NativeRuntime {
             series: Series::default(),
             mono_us: system_mono_clock(),
             start_of: Arc::new(crate::mac_supervisor::macos::start_of),
+            unmounter,
         })
     }
 
@@ -496,6 +524,15 @@ impl NativeRuntime {
     #[must_use]
     pub fn with_series(self, series: Series) -> Self {
         Self { series, ..self }
+    }
+
+    /// The same runtime, unmounting the file systems below a removed run's directory with
+    /// `unmounter` in place of the pool's. For tests, whose pool is over a fake host and has
+    /// nothing mounted; an agent never calls it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_unmounter(self, unmounter: Unmounter) -> Self {
+        Self { unmounter, ..self }
     }
 
     /// The same runtime, sweeping a run's processes from `table` in place of the Mac's own.
