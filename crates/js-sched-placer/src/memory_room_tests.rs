@@ -10,7 +10,7 @@
 //! - `link` holds 1 GiB for 40 s, then 10 GiB to its 60th second (its peak is late);
 //! - `spike` holds 1 GiB for 20 s, 10 GiB for the next 10 s, then 1 GiB to its 100th second;
 //! - `short` holds 2 GiB for 20 s, so its curve is flat: its charge is 2 GiB with the margin for
-//! its first 20 s and its flat booking after.
+//!   its first 20 s and its flat booking after.
 //!
 //! Every class is charged its remaining maximum from its first kept run, whatever the six memory
 //! checks measure. A job of `compile`, `link` or `spike` books 12.25 GiB flat (the 10 GiB peak with
