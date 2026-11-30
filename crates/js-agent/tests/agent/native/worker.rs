@@ -78,8 +78,9 @@ fn over_accounts(dir: &Scratch) -> (OverAccounts, Arc<FakeAccounts>, Arc<FakeLau
 /// Asserts the path of a native job's result through the worker: a job start the native
 /// runtime cannot serve (an image start, on a runtime with no bundle store) is held with a
 /// `FailedToStart` result carrying `image-unsupported-here`, the result stays in the
-/// worker's snapshot until an acknowledgement drops the job, and nothing is lent: no account
-/// and no run directory. It also asserts that a worker over the native backend says nothing
+/// worker's snapshot until an acknowledgement drops the job, and nothing is lent: the
+/// accounts are the ones the pool kept ready before the start, and there is no run
+/// directory. It also asserts that a worker over the native backend says nothing
 /// at start of a load it cannot carry: the Mac host's counters are its load. It catches a
 /// native agent whose worker keeps a result from the server, or lends an account to a start
 /// it refuses, and one whose heartbeat still carries no load.
@@ -97,6 +98,9 @@ fn a_native_result_stays_published_until_it_is_acknowledged() {
         !lines.iter().any(|line| line.starts_with("usage:")),
         "{lines:?}"
     );
+    // The pool keeps one account ready (`pool_settings(dir, 1)`), so the host holds a record
+    // before any start; a start that lent an account would change this set.
+    let ready = accounts.records();
 
     let start = HeartbeatReply {
         commands: vec![job_start("j1", &[])],
@@ -111,7 +115,7 @@ fn a_native_result_stays_published_until_it_is_acknowledged() {
     assert_eq!(result.outcome, Outcome::FailedToStart);
     assert_eq!(result.detail.as_deref(), Some("image-unsupported-here"));
     assert!(launcher.launched().is_empty(), "no supervisor");
-    assert!(accounts.records().is_empty(), "no account is lent");
+    assert_eq!(accounts.records(), ready, "no account is lent");
     assert!(!dir.path("scratch").join("j1").exists());
 
     assert_eq!(

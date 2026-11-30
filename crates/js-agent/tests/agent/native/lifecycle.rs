@@ -238,7 +238,18 @@ impl Native {
         names(&self.life.apply(&reply(commands)))
     }
 
+    /// Starts `spec` through [`Lifecycle::start_spec`] after the check the wire applied to a
+    /// start of a [`JobSpec`] while one was carried ([`JobSpec::validate`], then
+    /// [`JobSpec::require_pinned`]), which `start_spec` does not run: a spec the check refuses
+    /// is reported `invalid #0 <code>`, as a reply's command that fails its check is, and is
+    /// not started.
     pub(super) fn start(&mut self, spec: JobSpec) -> Vec<String> {
+        if let Err(error) = spec.validate().and_then(|()| spec.require_pinned()) {
+            return names(&[Event::Invalid {
+                index: 0,
+                code: error.code(),
+            }]);
+        }
         names(&self.life.start_spec(&spec))
     }
 
