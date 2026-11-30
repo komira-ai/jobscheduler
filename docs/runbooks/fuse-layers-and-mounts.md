@@ -281,7 +281,7 @@ in CI measures it.
 
 | What you see | What it means |
 |---|---|
-| `js job get` shows `job.state: failed-to-start` and `job.start_failure: input-unavailable`, and the agent's refusal reads `the job cannot reach the source of /out: Permission denied (os error 13)` | `fs.owner` is not `sub_uid + 1000:sub_gid + 1000` (section 1) |
+| `js job get` shows `job.state: failed-to-start` and `job.start_failure: input-unavailable`, its detail `input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)`, and the agent's refusal reads `the job cannot reach the source of /out: Permission denied (os error 13)` | `fs.owner` is not `sub_uid + 1000:sub_gid + 1000` (section 1) |
 | The job's write under `/e2e` or `/work` fails `Permission denied` | the same: the tree's directories are not the job's |
 | `job.start_failure: agent-refused`, detail `input-not-allowed` | a host path is under no root, or the read-write mount is under `--mount-root-ro` |
 | `mv: can't rename '/out/result.part': I/O error` or `Device or resource busy` | the upload did not finish within `fs.put.commit_deadline_secs`; the file stays staged, and the same `mv` may be tried again while the job runs |

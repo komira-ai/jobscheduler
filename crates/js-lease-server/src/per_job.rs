@@ -855,5 +855,9 @@ pub(crate) fn exclusive_of(live: &[(AllocationRecord, Option<JobRecord>)]) -> Op
 mod tests;
 
 #[cfg(test)]
+#[path = "per_job_refused_tests.rs"]
+mod refused_tests;
+
+#[cfg(test)]
 #[path = "per_job_unknown_tests.rs"]
 mod unknown_tests;

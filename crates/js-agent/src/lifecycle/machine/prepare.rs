@@ -32,12 +32,12 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use js_agent_wire::{Isolation, JobSpec};
+use js_agent_wire::{Isolation, JobSpec, refusal};
 
 use super::job::{Given, Phase, Stage, Waiting, run_spec};
 use super::providing::{Follow, Providing, follow};
 use super::timeline::mark_at;
-use super::{Bound, Failure, Lifecycle, runtime_failure};
+use super::{Bound, Failure, Lifecycle, reason, runtime_failure};
 use crate::lifecycle::runtime::{
     Created, FsPrepared, JobFs, Prepared, ResolvedMount, RunHandle, Runtime, RuntimeError, Ticket,
 };
@@ -489,13 +489,21 @@ fn ending(runtime: &mut dyn Runtime, waiting: &Waiting, now: u64) -> Next {
 ///
 /// # Errors
 ///
-/// The runtime refused the start's file system or a call of it failed.
+/// The runtime refused the start's file system or a call of it failed. A refusal
+/// `input-unavailable` carries the runtime's reason after the code, as `reason` gives it (the
+/// host paths in it replaced), so the job's record says what was unavailable; every other code
+/// goes alone.
 fn fs_ready(answer: FsPrepared) -> Result<bool, Failure> {
     match answer {
         FsPrepared::Ready => Ok(true),
         FsPrepared::Pending => Ok(false),
         FsPrepared::Refused(refused) => Err((
-            Cow::Borrowed(refused.code),
+            match refused.code {
+                refusal::INPUT_UNAVAILABLE => {
+                    Cow::Owned(reason::detail(refused.code, &refused.why))
+                }
+                code => Cow::Borrowed(code),
+            },
             code::START_FAILED,
             refused.why,
             false,

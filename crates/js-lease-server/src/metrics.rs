@@ -269,8 +269,9 @@ fn retry_slot(outcome: RetryOutcome) -> usize {
 const CODE_LABEL_MAX: usize = 64;
 
 /// The label value an agent's refusal `detail` is counted under: its code, the part before the
-/// first `:` (a provider's refusal carries the provider's reason after it), when that is 1 to
-/// [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and `-`, and `other` otherwise.
+/// first `:` (an `input-unavailable`, `provider-refused` or `provider-failed` refusal carries
+/// its reason after it), when that is 1 to [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and
+/// `-`, and `other` otherwise.
 fn code_label(detail: &str) -> &str {
     let code = detail.split(':').next().unwrap_or_default();
     let plain = (1..=CODE_LABEL_MAX).contains(&code.len())
