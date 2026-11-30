@@ -91,6 +91,10 @@ pub(super) fn full_job() -> JobRecord {
             HostId::new("host-e").expect("a host"),
             HostId::new("host-a").expect("a host"),
         ],
+        input_refusals: vec![
+            HostId::new("host-f").expect("a host"),
+            HostId::new("host-a").expect("a host"),
+        ],
         queue: crate::QueueTrail::default(),
         carried: Carried::default(),
         attempt: crate::AttemptTrail::default(),
@@ -135,6 +139,7 @@ pub(super) fn bare_job() -> JobRecord {
         prepare_bars: BTreeMap::new(),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         queue: crate::QueueTrail::default(),
         carried: Carried::default(),
         attempt: crate::AttemptTrail::default(),
@@ -505,6 +510,7 @@ fn a_field_the_row_lacks_reads_as_its_default() {
         job_whole_tag::PREPARE_BARS,
         job_whole_tag::HELD_REFUSALS,
         job_whole_tag::CAPACITY_REFUSALS,
+        job_whole_tag::INPUT_REFUSALS,
     ] {
         row = without(&row, tag);
     }
@@ -522,6 +528,11 @@ fn a_field_the_row_lacks_reads_as_its_default() {
         job.capacity_refusals,
         Vec::new(),
         "and before capacity refusals were kept"
+    );
+    assert_eq!(
+        job.input_refusals,
+        Vec::new(),
+        "and before input refusals were kept"
     );
     assert_eq!(
         job.result,

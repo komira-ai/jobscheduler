@@ -41,6 +41,7 @@ fn job(id: &str, class: JobClass, secs: u64) -> JobRecord {
         prepare_bars: BTreeMap::new(),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         queue: crate::QueueTrail::default(),
         attempt: crate::AttemptTrail::default(),
         retry_memory_bytes: None,

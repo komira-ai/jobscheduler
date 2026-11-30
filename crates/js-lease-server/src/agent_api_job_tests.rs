@@ -1,6 +1,7 @@
 //! The heartbeat route's per-job half: stops resent, listed states committed with their
 //! allocation change, frees only on a host's confirmation, a failed commit answered 500, and
-//! the reply of an agent that speaks no per-job message unchanged.
+//! the reply of an agent that speaks no per-job message unchanged, and the starts a host
+//! refused for a reason of its own sent back to the queue.
 
 use js_agent_wire::{Ack, HeldState, Outcome};
 use js_jobs::{AllocationStep, EndReason, JobId, JobState, NewJob, ResultReason, StartFailure};
@@ -643,4 +644,119 @@ async fn a_job_refused_bundle_pending_until_its_queue_wait_ends_fails_as_no_capa
         refusals > bounds,
         "only {refusals} refusals before the queue wait ended"
     );
+}
+
+/// Under `--placement js-sched`, on a pool whose one host's input provider did not mount the
+/// job's input within the agent's wait: through the heartbeat route, the host's start is refused
+/// `input-unavailable: provider-wait: connection refused`, the refusal is answered `Accepted`,
+/// and the job goes back to the queue rather than failing. The host is in the job's input
+/// refusals alone and barred until the store's time plus the input bar, the refused allocation
+/// is freed as refused, and a `REQUEUED` event names the host. While the bar holds (the clock,
+/// moved by the test, short of it) the job waits queued and the host is sent no start; once it
+/// lapses the job is placed on the same host again under a new allocation, runs and succeeds. It
+/// never reads failed to start. Catches a provider's wait that ends the job through the route (as
+/// every `input-unavailable` did before), one whose requeue does not bar or free, and a requeued
+/// job never placed again on the host whose provider came back.
+#[tokio::test]
+async fn a_start_refused_for_the_providers_wait_runs_on_the_host_once_its_bar_lapsed() {
+    use js_jobs::Exclusion;
+
+    let mut rig = clocked_rig("provider_wait_same_host", true, JobLimits::default());
+    rig.register("host-m", true);
+    let mut agent = FakeAgent::new("host-m");
+    rig.beat(&agent).await.unwrap();
+    let id = rig
+        .jobs
+        .insert_queued(queued_job("job-i"))
+        .unwrap()
+        .record
+        .id;
+    // The beat's placement turn places the job; its start rides on the next beat.
+    beat_and_take(&rig, &mut agent).await;
+    beat_and_take(&rig, &mut agent).await;
+    assert!(agent.holds("job-i"), "the host was not sent the start");
+    let refused = rig.allocation(&id).allocation_id;
+    let now = rig.jobs.now().unwrap();
+    agent.end_naming(
+        "job-i",
+        (Outcome::FailedToStart, None),
+        (
+            Some("input-unavailable: provider-wait: connection refused"),
+            None,
+        ),
+    );
+    let reply = rig.beat(&agent).await.unwrap();
+    let ack = reply.job_acks.iter().find(|ack| ack.job_id == "job-i");
+    assert_eq!(ack.map(|ack| ack.ack), Some(Ack::Accepted));
+    agent.take(&reply);
+    let job = rig.job(&id);
+    let host = HostId::new("host-m").unwrap();
+    assert_eq!(job.state, JobState::Queued, "the job was not requeued");
+    assert_eq!(
+        (job.input_refusals.clone(), job.held_refusals.clone()),
+        (vec![host.clone()], Vec::new()),
+        "the host is not in the input refusals alone"
+    );
+    // The store stamps the bar at the refusal's commit, between the two reads of its clock.
+    let after = rig.jobs.now().unwrap();
+    let input = crate::job_held::INPUT_BAR;
+    let from_refusal = now.saturating_add(input)..=after.saturating_add(input);
+    let bar = job.prepare_bars.get(&host);
+    assert!(
+        matches!(bar, Some(Exclusion::Until(until)) if from_refusal.contains(until)),
+        "the host is not barred for the input bar from the refusal: {bar:?}"
+    );
+    assert_eq!(job.start_failure_detail, None);
+    let freed = rig.allocation(&id);
+    assert_eq!(
+        (freed.allocation_id, freed.step, freed.end_reason),
+        (refused, AllocationStep::Freed, Some(EndReason::Refused)),
+        "the refused allocation was not freed as refused"
+    );
+    assert!(
+        job.queue
+            .events()
+            .iter()
+            .any(|event| event.kind == JobEventKind::Requeued && event.host.as_ref() == Some(&host)),
+        "no REQUEUED event names the host"
+    );
+
+    let step = crate::job_held::INPUT_BAR / 6;
+    for beat in 0..5 {
+        rig.advance(step);
+        rig.tick();
+        beat_and_take(&rig, &mut agent).await;
+        assert_eq!(
+            rig.job(&id).state,
+            JobState::Queued,
+            "beat {beat}: inside the bar"
+        );
+        assert!(
+            !agent.holds("job-i"),
+            "beat {beat}: sent the start while barred"
+        );
+    }
+
+    // The bar lapses (a second past it, beyond the store's milliseconds of commits since the
+    // refusal): the job is placed again, by the tick or by the placement turn the next beat
+    // pokes after its reply, and its start rides on a beat after the placement.
+    rig.advance(step + std::time::Duration::from_secs(1));
+    rig.tick();
+    beat_and_take(&rig, &mut agent).await;
+    beat_and_take(&rig, &mut agent).await;
+    let placed = rig.allocation(&id);
+    assert_eq!(placed.host, host);
+    assert_ne!(
+        placed.allocation_id, refused,
+        "the refused allocation was reused"
+    );
+    assert!(
+        agent.holds("job-i"),
+        "the host was not sent the start again"
+    );
+    agent.run("job-i");
+    beat_and_take(&rig, &mut agent).await;
+    agent.end("job-i", Outcome::Succeeded, Some(0));
+    beat_and_take(&rig, &mut agent).await;
+    assert_eq!(rig.job(&id).state, JobState::Succeeded);
 }

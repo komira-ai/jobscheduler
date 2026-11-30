@@ -1,13 +1,14 @@
 //! How often a start asks a mount provider that cannot serve it now
 //! (`docs/design/mount-providers.md`, section 4): each source waits longer after each failure
 //! in a row (from about 1 s up to 16 s, from the moment the failed call was sent), a provider
-//! that fails `Prepare`s is sent one at a time, a call out is never sent twice, and each step
+//! that fails `Prepare`s is sent one at a time (the burst of `providers_gate` is a provider
+//! that fails `Mount`s), a call out is never sent twice, and each step
 //! in which a start's calls failed gives one `provider-backoff` line for it. The steps here
 //! come every 100 ms of the test's clock, ten times as often as an idle worker's, as on a host
 //! whose worker is woken by other work.
 
 use js_agent::lifecycle::{Event, ProviderAnswer};
-use js_agent_wire::{HeldState, JobStartSpec, MountMode, Outcome, refusal};
+use js_agent_wire::{HeldState, JobStartSpec, MountMode, Outcome};
 
 use super::Harness;
 use super::fake_providers::{
@@ -94,7 +95,8 @@ fn a_provider_unavailable_for_ten_seconds_is_asked_at_most_five_times_and_the_jo
 }
 
 /// Asserts that a provider that never serves a start's `Prepare` fails the start once,
-/// `input-unavailable` at the end of its wait (30 s), naming the provider's own reason, after
+/// `input-unavailable: provider-wait` at the end of its wait (30 s), naming the provider's
+/// own reason on the wire and in the finding, after
 /// at most seven `Prepare`s, and that its source is released once. Catches a start held for
 /// ever, a failure that loses the provider's reason (for the text of the agent's wait), and a
 /// start that asks at every step until its wait is over.
@@ -106,7 +108,10 @@ fn a_provider_that_never_recovers_fails_the_start_once_with_its_reason() {
     let events = tick_for(&mut h, WAIT_MS + 1_000);
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some(format!("input-unavailable: provider-wait: {FULL}").as_str())
+    );
     assert_eq!(
         finding(&h, "j1", "start-failed"),
         format!("the provider tier did not mount source 0 within 30 s: {FULL}")
@@ -156,10 +161,12 @@ fn many_starts_waiting_on_a_failing_provider_send_it_one_prepare_at_a_time() {
 }
 
 /// Asserts that a second start's `Prepare` is not sent while the first start's failed
-/// `Prepare` holds the provider (its wait is at least 0.5 s), that it is sent once that wait
-/// is over, and that once a `Prepare` succeeds both starts go on to their `Mount`. Catches a
-/// new start that is sent to a provider in trouble at once, and a provider kept shut after it
-/// serves again.
+/// `Prepare` holds the provider (its wait is at least 0.5 s), that once that wait is over one
+/// `Prepare` goes and the other waits the next turn (one per wait, though the first was
+/// served: one served `Mount` does not open the gate), that it is sent then, and that both
+/// starts go on to their `Mount`. Catches a new start that is sent to a provider in trouble at
+/// once, a gate that one success opens to every waiting start, and a provider kept shut
+/// after it serves again.
 #[test]
 fn a_new_start_waits_its_turn_behind_a_failed_prepare() {
     let (mut h, providers) = rig("backoff-turn", |_| {});
@@ -179,12 +186,17 @@ fn a_new_start_waits_its_turn_behind_a_failed_prepare() {
     );
     tick_for(&mut h, 1_100);
     let sent = providers.sent("prepare");
+    assert_eq!(
+        sent.len(),
+        2,
+        "one through at the end of the wait: {sent:?}"
+    );
+    tick_for(&mut h, 1_000);
+    let sent = providers.sent("prepare");
     assert!(
         sent.contains(&"provider prepare tier j2#0 k1 ReadOnly".to_owned()),
         "{sent:?}"
     );
-    tick_for(&mut h, 1_000);
-    let sent = providers.sent("prepare");
     assert_eq!(sent.len(), 3, "{sent:?}");
     let mounts = providers.sent("mount");
     for job in ["j1", "j2"] {

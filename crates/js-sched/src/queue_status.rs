@@ -6,8 +6,9 @@
 //! [`Outcome::WholeHost`] and [`Outcome::Placed`]; pass 2 (the acquire of a machine, with its
 //! failover) reaches [`Outcome::Refused`] and [`Outcome::Launched`]; a failed whole-host prepare
 //! reaches [`Outcome::Requeued`], a start a held host refused [`Outcome::HeldRequeued`], a
-//! start a host refused for capacity [`Outcome::CapacityRequeued`] and a start a host refused
-//! while it fetches the job's bundle [`Outcome::BundlePendingRequeued`]. A pass-2 reason outlives
+//! start a host refused for capacity [`Outcome::CapacityRequeued`], a start a host refused
+//! while it fetches the job's bundle [`Outcome::BundlePendingRequeued`] and a start whose input
+//! provider did not mount a source in time [`Outcome::InputRequeued`]. A pass-2 reason outlives
 //! pass 1's "nothing is free": a job that shows [`QueueCode::QuotaBackoff`],
 //! [`QueueCode::FailingOver`] or [`QueueCode::WaitingForMachine`] keeps it through
 //! [`Outcome::Waiting`], and through an [`Outcome::WholeHost`] with no host being emptied for
@@ -78,6 +79,15 @@ pub enum Outcome {
         /// Whether the job books the whole host.
         whole_host: bool,
     },
+    /// The input provider of `host` did not mount a source of the placed job within its
+    /// agent's wait (the agent's detail `input-unavailable: provider-wait`), and the job went
+    /// back to the queue. `whole_host`: the job books a whole host.
+    InputRequeued {
+        /// The host that refused the start.
+        host: HostId,
+        /// Whether the job books the whole host.
+        whole_host: bool,
+    },
 }
 
 /// What `outcome` records on a job that shows `current` now; `None` when it records nothing:
@@ -142,19 +152,13 @@ pub fn note(outcome: &Outcome, current: QueueCode) -> Option<QueueNote> {
             });
         }
         Outcome::HeldRequeued { host, whole_host } => {
-            let code = match whole_host {
-                true => QueueCode::WaitingForWholeHost,
-                false => QueueCode::WaitingForCapacity,
-            };
-            return Some(QueueNote {
-                code,
-                detail: format!(
+            return Some(sent_back(
+                host,
+                *whole_host,
+                format!(
                     "host {host} is held for maintenance and refused the start; the job is queued again"
                 ),
-                event: Some(Kind::Requeued),
-                host: Some(host.clone()),
-                attempt: false,
-            });
+            ));
         }
         Outcome::CapacityRequeued { host } => {
             return Some(QueueNote {
@@ -168,19 +172,22 @@ pub fn note(outcome: &Outcome, current: QueueCode) -> Option<QueueNote> {
             });
         }
         Outcome::BundlePendingRequeued { host, whole_host } => {
-            let code = match whole_host {
-                true => QueueCode::WaitingForWholeHost,
-                false => QueueCode::WaitingForCapacity,
-            };
-            return Some(QueueNote {
-                code,
-                detail: format!(
+            return Some(sent_back(
+                host,
+                *whole_host,
+                format!(
                     "host {host} is still fetching the job's bundle and refused the start; the job is queued again"
                 ),
-                event: Some(Kind::Requeued),
-                host: Some(host.clone()),
-                attempt: false,
-            });
+            ));
+        }
+        Outcome::InputRequeued { host, whole_host } => {
+            return Some(sent_back(
+                host,
+                *whole_host,
+                format!(
+                    "the input provider of host {host} did not mount the job's input in time; the job is queued again"
+                ),
+            ));
         }
     };
     Some(QueueNote {
@@ -190,6 +197,23 @@ pub fn note(outcome: &Outcome, current: QueueCode) -> Option<QueueNote> {
         host: None,
         attempt: false,
     })
+}
+
+/// The note of a start `host` refused that sent the job back to the queue, for a reason of the
+/// host's that `detail` gives: the job waits as it waited before it was placed (for a whole host
+/// when it books one, else for room), with a `REQUEUED` event naming the host; no attempt.
+fn sent_back(host: &HostId, whole_host: bool, detail: String) -> QueueNote {
+    let code = match whole_host {
+        true => QueueCode::WaitingForWholeHost,
+        false => QueueCode::WaitingForCapacity,
+    };
+    QueueNote {
+        code,
+        detail,
+        event: Some(JobEventKind::Requeued),
+        host: Some(host.clone()),
+        attempt: false,
+    }
 }
 
 /// The notes `outcomes`, in order, record on a job that shows `current` now: each outcome is

@@ -245,8 +245,7 @@ fn history_key() -> impl Strategy<Value = Option<HistoryKey>> {
     )
 }
 
-/// A job's callback as a row holds it, or none: any URL, its key's digest, and any deadline or
-/// none.
+/// A job's callback as a row holds it, or none: any URL, its key's digest, any deadline or none.
 fn callback() -> impl Strategy<Value = Option<JobCallback>> {
     let asked = (
         any_text(),
@@ -423,6 +422,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
             btree_map(host_id(), exclusion(), 0..4),
             proptest::collection::vec(host_id(), 0..4),
             proptest::collection::vec(host_id(), 0..4),
+            proptest::collection::vec(host_id(), 0..4),
         ),
         (
             queue_trail(),
@@ -437,7 +437,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 (id, spec, priority, state, submitted_at),
                 (placed_at, started_at, ended_at, host, cancel_requested, cancel_requested_at),
                 (result, retention_ends, deadline_floor, client, start_failure_detail),
-                (failed_prepares, prepare_bars, held_refusals, capacity_refusals),
+                (failed_prepares, prepare_bars, held_refusals, capacity_refusals, input_refusals),
                 (queue, attempt, lost_cause, retry_memory_bytes, class),
             )| JobRecord {
                 id: JobId::parse(&id).expect("an id"),
@@ -459,6 +459,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 prepare_bars,
                 held_refusals,
                 capacity_refusals,
+                input_refusals,
                 queue,
                 carried: Carried::default(),
                 start_failure_detail,

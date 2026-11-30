@@ -930,6 +930,7 @@ pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
         prepare_bars: whole.prepare_bars,
         held_refusals: whole.held_refusals,
         capacity_refusals: whole.capacity_refusals,
+        input_refusals: whole.input_refusals,
         queue: queue_fields::take_job(&mut fields)?,
         attempt: attempt_fields::take_job(&mut fields)?,
         retry_memory_bytes: memory_retry_fields::take_job(&mut fields),

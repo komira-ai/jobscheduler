@@ -909,6 +909,7 @@ fn queued_record(
         prepare_bars: BTreeMap::new(),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         queue: QueueTrail::default(),
         attempt: AttemptTrail::default(),
         carried: Carried::default(),

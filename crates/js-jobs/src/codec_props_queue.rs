@@ -46,8 +46,7 @@ fn job_event() -> impl Strategy<Value = crate::JobEvent> {
         })
 }
 
-/// A queue trail as a row could hold it: any code, detail and time, with up to a few more
-/// events than the bound.
+/// A queue trail a row could hold: any code, detail and time, a few more events than the bound.
 pub(super) fn queue_trail() -> impl Strategy<Value = crate::QueueTrail> {
     (
         (queue_code(), ".{0,12}", proptest::option::of(store_time())),
