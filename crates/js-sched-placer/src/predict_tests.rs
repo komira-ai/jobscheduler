@@ -54,6 +54,7 @@ fn engine_with_kinds(curves: Curves, named: &[&str], kinds: KindCurves) -> Engin
     let curve = CurveSettings {
         hosts: CurveHosts::new(hosts(named)),
         kinds,
+        ..CurveSettings::default()
     };
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(curve);
     engine.host_up(&host("a"), &shape(), at(0));

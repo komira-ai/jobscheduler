@@ -15,8 +15,9 @@
 //!   provider is called included) and each that failed over (a `capacity` or `quota` refusal,
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
-//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`), and each job start a host's agent
-//!   refused, by host and refusal code, each try of a job's completion callback whose answer was
+//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`, `memory-curve`),
+//!   and each job start a host's agent refused, by host and refusal code, each try of a job's
+//!   completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
 //!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed`,
 //!   `host-lost`, `memory` or `host-memory`), and each job that ended so with no attempt left
@@ -966,6 +967,10 @@ mod swap_tests;
 #[cfg(test)]
 #[path = "metrics/telemetry_tests.rs"]
 mod telemetry_tests;
+
+#[cfg(test)]
+#[path = "metrics/memory_shadow_tests.rs"]
+mod memory_shadow_tests;
 
 #[cfg(test)]
 #[path = "metrics/orphan_tests.rs"]

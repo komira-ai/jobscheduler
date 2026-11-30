@@ -29,7 +29,9 @@
 //! the flat rule's.
 //!
 //! On a worker whose CPU the caller judges ([`crate::Scheduler::set_cpu_judged`]) the CPU
-//! inequality is not evaluated at any slot; memory is.
+//! inequality is not evaluated at any slot; memory is. On a worker whose memory the caller
+//! judges ([`crate::Scheduler::set_memory_judged`]) the memory inequality at minute 0 is
+//! not evaluated either (nor is the flat guard, in [`crate::Scheduler`]'s admission).
 //!
 //! One further guard, on by default (`d` = 0, see [`flat_memory_refusal`]): the sum of
 //! the *flat* memory costs of every lease on the worker (cold and demoted ones included),
@@ -109,7 +111,8 @@ pub(crate) fn new_charge(
 
 /// Why a lease of `cost`, charged over time as `profile` says (flat when `None`), does not
 /// fit a worker of `capacity` charged as `left`, or `None` if it fits at every slot.
-/// CPU is judged first (not at all when `cpu_judged`), then memory. The flat-memory guard is [`flat_memory_refusal`].
+/// CPU is judged first (not at all when `cpu_judged`), then memory (not at all when
+/// `memory_judged`), as the pair `(cpu_judged, memory_judged)` says. The flat-memory guard is [`flat_memory_refusal`].
 pub(crate) fn refusal(
     t: &Totals,
     cost: &LeaseCost,
@@ -117,7 +120,7 @@ pub(crate) fn refusal(
     left: &Left,
     capacity: &Resources,
     cfg: &LoadConfig,
-    cpu_judged: bool,
+    (cpu_judged, memory_judged): (bool, bool),
 ) -> Option<Refusal> {
     let cpu_limit = cfg.cpu_limit(capacity);
     let mem_limit = cfg.mem_limit(capacity);
@@ -138,8 +141,9 @@ pub(crate) fn refusal(
     // from the minute on, which never rises with the minute, a flat charge is the same at
     // every minute, and a charge that ends with the lease's life only falls, so the sum at
     // any later minute is no more than at minute 0 (the measurement enters at 0 too).
+    // On a worker whose memory the caller judges it is not tested here.
     let at = mem_left(t, 0, left.working_set);
-    if at.saturating_add(new_mem) > mem_limit {
+    if !memory_judged && at.saturating_add(new_mem) > mem_limit {
         return Some(Refusal::new(
             RefusalKind::PredictedMemory,
             at,

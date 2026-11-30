@@ -271,7 +271,8 @@ teaches the class: a run slowed by contention may only raise it, as today.
   built: under `shadow` and `on` the job service projects each host's memory from its running jobs' memory curves,
   records per placement whether a booking that followed them would have placed the job sooner or not at all, and per
   host how the projection compared with the next reading. It books nothing ([placement-profiles-live.md](placement-profiles-live.md)
-  section 2, "Memory over time, in shadow", which also has what the recorded peaks say).
+  section 2, "Memory over time, in shadow", which also has what the recorded peaks say). Booking memory by each job's
+  remaining maximum, on the memory curve hosts (every curve host unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
 
 ## 5. The placement rule
 

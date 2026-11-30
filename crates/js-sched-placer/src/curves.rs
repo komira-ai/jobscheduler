@@ -1,8 +1,11 @@
 //! The settings and the view of the live curve mode, `--placement-curves on`
 //! (`docs/design/placement-profiles-live.md`): which hosts book by curve
-//! (`server.curve_hosts`), and what `/metrics` reads of it and of the memory shadow, which runs
-//! under `shadow` and `on` and books nothing. A job whose class books by its curve is placed only
-//! where its curve fits, however long it waits: no wait bound turns it flat.
+//! (`server.curve_hosts`), which of them book memory by each job's remaining maximum
+//! (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics` reads of
+//! it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books nothing;
+//! the remaining maximum books memory on the named hosts under `on`. A job whose class books by
+//! its CPU curve is placed only where its curve fits, however long it waits: no wait bound turns
+//! it flat.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,6 +32,32 @@ impl CurveHosts {
     }
 }
 
+/// The hosts whose memory is booked by each job's remaining maximum under
+/// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 5), among the hosts
+/// that book CPU by curve: those named, or every host when none is named.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryCurveHosts(BTreeSet<HostId>);
+
+impl MemoryCurveHosts {
+    /// The hosts `named` names; every host when it names none.
+    #[must_use]
+    pub fn new(named: BTreeSet<HostId>) -> Self {
+        Self(named)
+    }
+
+    /// Whether `host` books memory by remaining maximum under [`crate::sizes::Curves::On`]: it
+    /// is named, or no host is.
+    #[must_use]
+    pub fn books(&self, host: &HostId) -> bool {
+        self.0.is_empty() || self.0.contains(host)
+    }
+
+    /// The hosts named, in id order.
+    pub fn named(&self) -> impl Iterator<Item = &HostId> {
+        self.0.iter()
+    }
+}
+
 /// The settings of the live curve mode, read once at the server's start; by default, every
 /// host books by curve, and a class with no curve has its kind's recorded beside its flat
 /// booking ([`KindCurves::Shadow`]).
@@ -39,6 +68,9 @@ pub struct CurveSettings {
     /// Whether a class with no curve falls back to its kind's
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
+    /// The hosts, among those that book CPU by curve, whose memory is booked by each job's
+    /// remaining maximum; every such host by default.
+    pub memory_hosts: MemoryCurveHosts,
 }
 
 /// What `/metrics` reads of the curve mode: how many classes book their curve and how many book
@@ -58,6 +90,37 @@ pub struct CurveView {
     /// The fullest slot of each curve host's booked curve, in millicores, as the last walk
     /// found it; empty under [`crate::sizes::Curves::Shadow`].
     pub host_peaks: BTreeMap<HostId, u64>,
+    /// Classes whose memory profile has kept a run, whose running jobs are charged their remaining
+    /// maximum on the hosts [`CurveSettings::memory_hosts`] books under
+    /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 2).
+    pub memory_curve_classes: u64,
+    /// Classes with a profile that has kept no memory run, whose jobs are charged their flat
+    /// memory booking.
+    pub memory_flat_classes: u64,
+    /// How many classes with a profile pass each of the six memory checks, which measure their
+    /// memory curves and gate none of them.
+    pub memory_checks: MemoryClassChecks,
+}
+
+/// How many classes with a profile pass each of the six checks of their memory curve
+/// (`js_sizing::MemoryChecks`, `docs/design/memory-over-time.md` section 4), and all six; they
+/// measure the curves and gate none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryClassChecks {
+    /// Check 1: the memory profile scored 16 runs.
+    pub scored: u64,
+    /// Check 2: the curve's error is at most 80% of the flat line's.
+    pub shaped: u64,
+    /// Check 3: none of the last 16 runs held more than its remaining maximum.
+    pub held_out: u64,
+    /// Check 4: none of the last 16 runs' exact peak passed its age-0 charge.
+    pub exact_peak: u64,
+    /// Check 5: at least 12 of the last 16 runs recorded a whole memory series.
+    pub series_whole: u64,
+    /// Check 6: the 95th percentile of the kept runs' peaks is at most twice their median.
+    pub spread: u64,
+    /// All six, and no run its host's memory ended above its booking among the last 16.
+    pub all: u64,
 }
 
 /// How many classes with a profile pass each of the four checks of their CPU curve
@@ -95,6 +158,20 @@ pub struct MemoryShadowView {
     /// The sum, over the placements counted in [`MemoryShadowView::sooner`], of the time from
     /// the first walk the memory curve fitted a host to the placement, in milliseconds.
     pub sooner_ms: u64,
+    /// Placements a booking by each running job's remaining maximum
+    /// (`docs/design/memory-over-time.md`, section 2) would have made at the same walk, judged
+    /// as [`MemoryShadowView::same`] is, with that booking in place of the per-slot curve.
+    pub remaining_same: u64,
+    /// Placements the remaining maximum would have made sooner: at an earlier walk it fitted a
+    /// host the flat memory booking refused, while the job was placed nowhere.
+    pub remaining_sooner: u64,
+    /// Placements the remaining maximum would not have made: the host the flat booking chose
+    /// was over its memory by it.
+    pub remaining_later: u64,
+    /// The sum, over the placements counted in [`MemoryShadowView::remaining_sooner`], of the
+    /// time from the first walk the remaining maximum fitted a host to the placement, in
+    /// milliseconds.
+    pub remaining_sooner_ms: u64,
     /// Each host's projection and its comparisons with its readings.
     pub hosts: BTreeMap<HostId, HostMemoryShadow>,
 }
@@ -114,4 +191,15 @@ pub struct HostMemoryShadow {
     /// The sum, over the comparisons counted in [`HostMemoryShadow::too_low`], of what the reading
     /// showed beyond the projection, in bytes.
     pub short_bytes: u64,
+    /// The host's memory charge by remaining maximum, `H = S + L + R`
+    /// (`docs/design/memory-over-time.md`, section 3), in bytes, as the last walk ended; `None`
+    /// while the host has no fresh reading (it books flat then).
+    pub remaining_bytes: Option<u64>,
+    /// Readings compared with the charge by remaining maximum of the walk before them.
+    pub remaining_checks: u64,
+    /// The comparisons in which the reading showed more than that charge.
+    pub remaining_too_low: u64,
+    /// The sum, over the comparisons counted in [`HostMemoryShadow::remaining_too_low`], of what
+    /// the reading showed beyond the charge, in bytes.
+    pub remaining_short_bytes: u64,
 }

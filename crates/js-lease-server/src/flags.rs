@@ -27,6 +27,7 @@ const NEED_AGENT_POOL: &[&str] = &[
     "--placement-curves",
     "--placement-kind-curves",
     "--curve-hosts",
+    "--memory-curve-hosts",
     "--cold-cpu-millis",
     "--cold-memory-bytes",
     "--cold-memory-bytes-on",

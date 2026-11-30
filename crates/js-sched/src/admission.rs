@@ -558,7 +558,9 @@ impl Admission {
             RefusalKind::Cpu | RefusalKind::CpuCurve | RefusalKind::UnreadCpu => {
                 c.refused_cpu += 1;
             }
-            RefusalKind::PredictedMemory => c.refused_predicted_memory += 1,
+            RefusalKind::PredictedMemory | RefusalKind::MemoryCurve => {
+                c.refused_predicted_memory += 1
+            }
             RefusalKind::BookedMemory => c.refused_booked_memory += 1,
             RefusalKind::ColdCap => c.refused_cold_cap += 1,
         }

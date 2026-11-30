@@ -514,7 +514,7 @@ impl Engine {
             self.job_rounds = self.job_rounds.saturating_add(1);
         }
         let request = (operation, walker.request.clone());
-        self.judge_cpu(operation, curved.judged);
+        self.judge_round(operation, curved.judged, [&only, &rest]);
         let granted = self.place_one(request, (walker.wall, walker.charge), only.clone(), now);
         let (granted, only) = self.or_on_the_rest((operation, granted), (only, rest), now);
         let refused = self.book_refusals(&walker.job);
