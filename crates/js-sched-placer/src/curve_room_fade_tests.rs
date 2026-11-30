@@ -214,24 +214,29 @@ fn a_reading_below_the_started_jobs_never_lowers_those_that_book_flat() {
     assert_eq!(figures, Some(("new-a".to_owned(), 82_000, 22_000, LIMIT)));
 }
 
-/// Teaches `engine` `early` and `late` and `brief`, a class whose 24 runs all ended by 40 s (its
-/// last 16 runs hold 11 usable series, so it books flat).
+/// Teaches `engine` `early` and `late`, `brief`, a class whose 24 runs used 20 000 m and all ended
+/// by 40 s, and `bare`, a class whose 5 runs recorded no CPU series (its profile has kept no CPU
+/// run, so it has no curve and books flat).
 fn teach_brief(engine: &mut Engine, tables: &Tables) {
     teach_bursts(engine, tables);
-    let ended = busy_until(20, 128, 40);
-    teach(engine.sizes(), tables, ("brief", 24), &ended);
+    teach(
+        engine.sizes(),
+        tables,
+        ("brief", 24),
+        &busy_until(40, 320, 40),
+    );
     for at in 0..5 {
-        let run = without_series(tables, &format!("brief-none-{at}"), "brief");
+        let run = without_series(tables, &format!("bare-none-{at}"), "bare");
         assert!(engine.sizes().observe(&run, run_booking()));
     }
 }
 
-/// A host `a` of four jobs of `brief`, `age_ms` old (not started when `None`) and booking 20 000 m
-/// each; `early`, `late` and `brief` taught.
-fn flat_and_ended(age_ms: Option<u64>, tables: &Tables) -> Engine {
+/// A host `a` of four jobs of `class`, `age_ms` old (not started when `None`) and booking 20 000 m
+/// each; the classes of [`teach_brief`] taught.
+fn flat_and_ended(age_ms: Option<u64>, class: &str, tables: &Tables) -> Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     teach_brief(&mut engine, tables);
-    let brief = queued_of(tables, "model", "brief");
+    let brief = queued_of(tables, "model", class);
     for at in 0..4 {
         let job = (&format!("old-{at}")[..], 20_000);
         live(&mut engine, "a", job, (Some(&brief), age_ms));
@@ -239,19 +244,19 @@ fn flat_and_ended(age_ms: Option<u64>, tables: &Tables) -> Engine {
     engine
 }
 
-/// Asserts that a running job booked flat is charged less ahead as the runs of its class end:
-/// four jobs of `brief` (24 runs, all ended by 40 s; 11 usable series of 16, so it books flat)
-/// booking 20 000 m each and 30 s old are charged 20 000 m each for the 5 slots their class's
+/// Asserts that a running job is charged less ahead as the runs of its class end: four jobs of
+/// `brief` (24 runs at 20 000 m, all ended by 40 s) booking 20 000 m each and 30 s old are charged
+/// 20 000 m each for the 5 slots their class's
 /// runs reached (80 000 m) and 0 from the 6th slot on and in the slot from 128 s on; a job of
 /// `early` (a burst of 22 000 m at the 10th slot) is placed beside them (22 000 m at the burst),
 /// where a flat charge of 80 000 m at every slot refused it (102 000 m of 96 800); a job that
 /// names 16 800 m is placed at slot 0 and one of 16 801 m is refused with 80 000 m counted, as
-/// the charge now is not lowered. Catches a flat job charged at every slot of a class that has
-/// ended, and a survival weight that lowers slot 0.
+/// the charge now is not lowered. Catches a job charged at every slot of a class that has ended,
+/// and a survival weight that lowers slot 0.
 #[test]
-fn a_job_booked_flat_is_charged_less_ahead_as_the_runs_of_its_class_end() {
+fn a_running_job_is_charged_less_ahead_as_the_runs_of_its_class_end() {
     let tables = Tables::new();
-    let mut engine = flat_and_ended(Some(30_000), &tables);
+    let mut engine = flat_and_ended(Some(30_000), "brief", &tables);
     walk(&mut engine, &[], (&["a"], NOW_MS));
     let table = engine.book.tables[&host("a")].clone();
     let mut expected = vec![80_000; 5];
@@ -266,7 +271,7 @@ fn a_job_booked_flat_is_charged_less_ahead_as_the_runs_of_its_class_end() {
 
     for (cpu, fits) in [(16_800, true), (16_801, false)] {
         let tables = Tables::new();
-        let mut engine = flat_and_ended(Some(30_000), &tables);
+        let mut engine = flat_and_ended(Some(30_000), "brief", &tables);
         let needs = Needs::Shape(Resources::new(cpu, MIB, 0, None).unwrap());
         let job = tables.submit_with("named", needs, 600);
         let (placed, _) = walk(&mut engine, std::slice::from_ref(&job), (&["a"], NOW_MS));
@@ -277,41 +282,45 @@ fn a_job_booked_flat_is_charged_less_ahead_as_the_runs_of_its_class_end() {
     }
 }
 
-/// Asserts that a running job booked flat whose start is not read yet is charged its flat number
-/// at every slot, not by how many runs of its class lasted from age 0: four jobs of `brief`
-/// booking 20 000 m each, 30 s old, are charged 80 000 m for the 5 slots their class's runs
-/// reached and 0 after, and the same four with no start read are charged 80 000 m at every one of
-/// the 65 slots (and none of it is the started jobs' charge), so a job of `late` (a burst of
-/// 22 000 m at the 30th slot) is placed beside the first four and refused as `cpu-curve` at the
-/// 30th slot beside the others, with 80 000 m counted and 22 000 m new (102 000 m of 96 800).
-/// Catches an unstarted job whose age is taken as 0, which lowers its charges at the slots its
-/// class's runs did not reach.
+/// Asserts what a live job whose start is or is not read is charged. Four jobs of `brief`
+/// (20 000 m each) 30 s old are charged 80 000 m for the 5 slots their class's runs reached and 0
+/// after; the same four with no start read are charged their curve from age 0, 80 000 m for the
+/// 20 slots of their class's runs and 0 after (none of it the started jobs' charge). Four jobs of
+/// `bare`, whose profile has kept no CPU run and so books flat, are charged 80 000 m at every one
+/// of the 65 slots, started or not. A job of `late` (a burst of 22 000 m at the 30th slot) is
+/// placed beside the jobs of `brief`, and refused as `cpu-curve` at the 30th slot beside those of
+/// `bare`, with 80 000 m counted and 22 000 m new (102 000 m of 96 800). Catches an unstarted job
+/// of a curve class charged flat, and a flat job charged by a survival its class has no runs for.
 #[test]
-fn a_live_flat_job_whose_start_is_not_read_is_charged_its_flat_number_at_every_slot() {
-    for (age, placed) in [(Some(30_000), true), (None, false)] {
+fn a_live_job_is_charged_by_its_curve_from_its_age_and_a_flat_job_at_every_slot() {
+    let curve = |slots: usize| {
+        let mut charges = vec![80_000; slots];
+        charges.resize(js_sizing::CURVE_SLOTS, 0);
+        charges
+    };
+    let all = vec![80_000; js_sizing::CURVE_SLOTS];
+    let none = vec![0; js_sizing::CURVE_SLOTS];
+    let cases = [
+        ("brief", Some(30_000), (curve(5), curve(5)), true),
+        ("brief", None, (curve(20), none.clone()), true),
+        ("bare", Some(30_000), (all.clone(), all.clone()), false),
+        ("bare", None, (all, none), false),
+    ];
+    for (class, age, (charges, started), placed) in cases {
         let tables = Tables::new();
-        let mut engine = flat_and_ended(age, &tables);
+        let mut engine = flat_and_ended(age, class, &tables);
         walk(&mut engine, &[], (&["a"], NOW_MS));
         let table = engine.book.tables[&host("a")].clone();
-        let mut ended = vec![80_000; 5];
-        ended.resize(js_sizing::CURVE_SLOTS, 0);
-        let (charges, started) = match age {
-            Some(_) => (ended.clone(), ended),
-            None => (
-                vec![80_000; js_sizing::CURVE_SLOTS],
-                vec![0; js_sizing::CURVE_SLOTS],
-            ),
-        };
-        assert_eq!(table.charges, charges, "{age:?}");
-        assert_eq!(table.started, started, "{age:?}");
+        assert_eq!(table.charges, charges, "{class} {age:?}");
+        assert_eq!(table.started, started, "{class} {age:?}");
 
         let late = queued_of(&tables, "new-late", "late");
         let (done, _) = walk(&mut engine, std::slice::from_ref(&late), (&["a"], NOW_MS));
         let expected = placed.then(|| (late.id.clone(), host("a")));
-        assert_eq!(done, expected.into_iter().collect(), "{age:?}");
+        assert_eq!(done, expected.into_iter().collect(), "{class} {age:?}");
         let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
         let counted = (!placed).then(|| ("new-late".to_owned(), 80_000, 22_000, LIMIT));
-        assert_eq!(refused, counted, "{age:?}");
+        assert_eq!(refused, counted, "{class} {age:?}");
     }
 }
 
@@ -365,7 +374,7 @@ fn a_host_with_no_usable_reading_books_what_the_scheduler_charges_beyond_its_job
     }
 }
 
-/// A host `a` of ten jobs of `brief` booking 4000 m each, started 4 s ago, placed after its
+/// A host `a` of ten jobs of `bare` booking 4000 m each, started 4 s ago, placed after its
 /// readings 1 and 2 (windows of 5000 m busy) and before the rest of the `readings` readings, one
 /// every 5 s, the last at [`NOW_MS`]: the leases a reading covers are those that ran its whole
 /// window, so the jobs are covered by the 4th reading and by no earlier one.
@@ -382,7 +391,7 @@ fn started_inside_the_window(readings: u64, tables: &Tables) -> Engine {
     };
     heard(&mut engine, 1);
     heard(&mut engine, 2);
-    let brief = queued_of(tables, "model", "brief");
+    let brief = queued_of(tables, "model", "bare");
     for at in 0..10 {
         let job = (&format!("new-{at}")[..], 4_000);
         live(&mut engine, "a", job, (Some(&brief), Some(4_000)));
@@ -412,11 +421,11 @@ fn curve_and_unread(engine: &mut Engine) -> [Option<(String, u64, u64, u64)>; 2]
 
 /// Asserts that jobs that book flat are charged in full whether or not a reading covers them, and
 /// that a host whose jobs no reading covers yet takes no more than the unread bound. Ten jobs of
-/// `brief` (a class that books flat; 4000 m each, 4 s old, so 40 000 m for the 18 slots their
-/// class's runs reach and 0 after) under readings of 5000 m: placed after the newest reading (2
+/// `bare` (a class whose profile has kept no CPU run, so it books flat; 4000 m each, 4 s old, so
+/// 40 000 m at every slot) under readings of 5000 m: placed after the newest reading (2
 /// readings), after the window the newest reading closes (3), or covered by the 4th reading, which
-/// closes a window they ran whole, nothing is below their charges, the load is 40 000 m for the 18
-/// slots, and by the curve rule a job that names 60 000 m does not fit at slot 0 with 40 000 m
+/// closes a window they ran whole, nothing is below their charges, the load is 40 000 m at every
+/// slot, and by the curve rule a job that names 60 000 m does not fit at slot 0 with 40 000 m
 /// counted, one of 56 800 m fills the host to its 96 800 m and one of 56 801 m does not. While no
 /// reading covers them (2 and 3 readings) the host holds 40 000 m of unread work, above the bound
 /// of 22 000 m, so the walk places none of the three and refuses each as `unread-cpu` with 40 000 m
@@ -435,14 +444,10 @@ fn jobs_that_book_flat_are_charged_in_full_whether_or_not_a_reading_covers_them(
         let split = (table.booked, table.above, table.below);
         assert_eq!(split, (0, 0, 0), "{readings} readings");
         assert_eq!(table.charges[17], 40_000, "{readings} readings");
-        assert_eq!(table.charges[18], 0, "{readings} readings");
+        assert_eq!(table.charges[18], 40_000, "{readings} readings");
         let slots = [0usize, 1, 15, 17, 18];
         let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
-        assert_eq!(
-            loads,
-            [40_000, 40_000, 40_000, 40_000, 0],
-            "{readings} readings"
-        );
+        assert_eq!(loads, [40_000; 5], "{readings} readings");
 
         let unread = readings < 4;
         for cpu in [60_000, fit, fit + 1] {

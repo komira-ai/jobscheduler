@@ -8,7 +8,8 @@
 //!
 //! A test may have the providers keep the sources they took, as a real one does in memory
 //! ([`FakeProviders::keep_sources`]), and then restart them ([`FakeProviders::restart`]):
-//! a `Mount` of a source taken by no `Prepare` since is then answered as tierstore answers it.
+//! a `Mount` of a source taken by no `Prepare` since is then answered as tierstore answers it,
+//! or as the test chose ([`FakeProviders::answer_lost`]).
 //! A `Release` that succeeds gives its source up, so [`FakeProviders::alive`] counts the
 //! sources the agent has not released, as tierstore counts the placements alive.
 //!
@@ -56,6 +57,9 @@ struct State {
     /// ([`FakeProviders::keep_sources`]): a `Prepare` that succeeds adds its source, a `Release`
     /// that succeeds removes it.
     held: Option<BTreeSet<(String, String, u32)>>,
+    /// What a `Mount` of a source not held is answered: [`not_prepared`] unless the test
+    /// chose another ([`FakeProviders::answer_lost`]).
+    lost: ProviderAnswer,
     /// Each call sent, as its log line, with its attempt (a sweep: each kept run's).
     attempts: Vec<(String, Vec<u64>)>,
 }
@@ -135,6 +139,7 @@ impl FakeProviders {
             scripts: BTreeMap::new(),
             records: None,
             held: None,
+            lost: not_prepared(),
             attempts: Vec::new(),
         };
         Self {
@@ -151,9 +156,16 @@ impl FakeProviders {
 
     /// The providers keep the sources they take from now on, as a provider does in memory: a
     /// `Prepare` that succeeds holds its source, and a `Mount` of a source not held is answered
-    /// [`not_prepared`], whatever is scripted for it, which stays for a later ask.
+    /// [`not_prepared`] (or what [`FakeProviders::answer_lost`] chose), whatever is scripted
+    /// for it, which stays for a later ask.
     pub fn keep_sources(&self) {
         self.state.borrow_mut().held = Some(BTreeSet::new());
+    }
+
+    /// A `Mount` of a source not held (with [`FakeProviders::keep_sources`]) is answered
+    /// `answer` from now on, in place of tierstore's [`not_prepared`].
+    pub fn answer_lost(&self, answer: ProviderAnswer) {
+        self.state.borrow_mut().lost = answer;
     }
 
     /// How many sources the providers hold (with [`FakeProviders::keep_sources`]): taken by a
@@ -280,9 +292,10 @@ impl Providers for FakeProviders {
                 .held
                 .as_ref()
                 .is_some_and(|held| !held.contains(&source));
+        let lost_answer = state.lost.clone();
         let script = state.scripts.entry(key_of(provider, call)).or_default();
         let answer = match lost {
-            true => not_prepared(),
+            true => lost_answer,
             false => script
                 .then
                 .pop_front()

@@ -30,32 +30,50 @@ impl CurveHosts {
 }
 
 /// The settings of the live curve mode, read once at the server's start; by default, every
-/// host books by curve, and a class with no passing curve has its kind's recorded beside its
-/// flat booking ([`KindCurves::Shadow`]).
+/// host books by curve, and a class with no curve has its kind's recorded beside its flat
+/// booking ([`KindCurves::Shadow`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveSettings {
     /// The hosts that book by curve.
     pub hosts: CurveHosts,
-    /// Whether a class with no passing curve falls back to its kind's
+    /// Whether a class with no curve falls back to its kind's
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
 }
 
-/// What `/metrics` reads of the curve mode: how many classes pass their checks and how many do
-/// not, and the fullest booked slot of each curve host at the last walk. Under
-/// [`crate::sizes::Curves::Shadow`] the classes are counted and no host has a peak, as nothing
-/// is booked by curve; none is read under [`crate::sizes::Curves::Off`].
+/// What `/metrics` reads of the curve mode: how many classes book their curve and how many book
+/// flat, how many pass each of the four checks, and the fullest booked slot of each curve host
+/// at the last walk. Under [`crate::sizes::Curves::Shadow`] the classes are counted and no host
+/// has a peak, as nothing is booked by curve; none is read under [`crate::sizes::Curves::Off`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveView {
-    /// Classes passing all four checks, which book their curve under
+    /// Classes whose CPU profile has kept a run, which book their curve under
     /// [`crate::sizes::Curves::On`]; a kind's profile counts as the class it is keyed as.
     pub curve_classes: u64,
-    /// Classes with a profile that fail a check, which book their flat number under
-    /// [`crate::sizes::Curves::On`].
+    /// Classes with a profile that has kept no CPU run, which book their flat number.
     pub flat_classes: u64,
+    /// How many classes with a profile pass each of the four checks, which measure their curves
+    /// and gate none of them.
+    pub checks: ClassChecks,
     /// The fullest slot of each curve host's booked curve, in millicores, as the last walk
     /// found it; empty under [`crate::sizes::Curves::Shadow`].
     pub host_peaks: BTreeMap<HostId, u64>,
+}
+
+/// How many classes with a profile pass each of the four checks of their CPU curve
+/// (`js_sizing::Checks`), and all four.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClassChecks {
+    /// Check 1: the profile scored 16 runs.
+    pub scored: u64,
+    /// Check 2: the curve's error is at most 80% of the flat line's.
+    pub shaped: u64,
+    /// Check 3: at most 3 of the last 16 scored runs overran their predicted peak.
+    pub calibrated: u64,
+    /// Check 4: at least 12 of the last 16 runs carried a usable CPU series.
+    pub usable: u64,
+    /// All four.
+    pub all: u64,
 }
 
 /// What `/metrics` reads of the memory shadow under `--placement-curves shadow` and `on`

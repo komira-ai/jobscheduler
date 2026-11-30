@@ -133,6 +133,7 @@ impl<S: HostStatistics> NodeSampler for HostSampler<S> {
             working_set_bytes: nonfile,
             host_nonfile_bytes: Some(nonfile),
             host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             active_file_bytes: 0,
             cpu_limited: false,
             leases: Vec::new(),

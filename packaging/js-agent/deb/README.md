@@ -175,9 +175,14 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   `GET /healthz` answers `200` and `placeable` while the agent holds a welcome of the lease server
   and neither the agent (its marker) nor the lease server (the `host_taint` of its last reply)
   holds a taint on the host, and `503` and `not placeable: <reason>` otherwise; `journalctl -u
-  js-agent-crun` has one `health:` line for each change. The route has no authentication, so the
-  agent refuses an address that is not a loopback one. The Mac package's entry has no
-  `healthUrl`: its agent is started without the flag.
+  js-agent-crun` has one `health:` line for each change. The same route answers `GET /version`
+  with `200` and two lines, `version <agent version>` and `started <unix seconds>` (`started
+  unknown` when the host's clock gave no time), whatever the verdict: `curl
+  http://127.0.0.1:7311/version` on the host says which version of the agent program runs. The
+  route has no authentication, so the agent refuses an address that is not a loopback one. The
+  Mac package's entry has no `healthUrl`, and the Mac agent has no listener: it is started
+  without the flag, so it has no `/version` either (its start line and `js host list` say the
+  version).
 - `hook.command` is the program of every step. hostkeeper runs the update steps (prepare,
   cutover, verify, rollback, cleanup) as `/usr/bin/js-agent update-hook <step> [<dir>] --params
   <file>`.

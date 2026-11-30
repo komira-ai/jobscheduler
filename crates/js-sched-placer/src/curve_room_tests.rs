@@ -327,9 +327,9 @@ fn a_job_whose_curve_fits_every_slot_is_placed_past_the_flat_sum_on_a_curve_host
 /// allocated and not yet started is charged as one at age 0 (its burst at the 10th slot); one 30
 /// s old, past its class's burst, a quarter core at every slot; a job whose record is not read
 /// (no class) its flat number at every slot, and one whose class fails a check (11 usable series
-/// of 16) its flat number weighted by its class's survival, which is the flat number at every slot
-/// as all 24 runs of the class last past 128 s. Catches the survival weight lost (a job charged
-/// past the end of its runs), an unstarted job aged, and a flat class charged a curve.
+/// of 16) its class's curve all the same, the burst at slots 10 and 11. Catches the survival
+/// weight lost (a job charged past the end of its runs), an unstarted job aged, and a curve the
+/// checks still gate.
 #[test]
 fn a_running_job_is_charged_at_its_age_by_how_many_of_its_class_ran_on() {
     let tables = Tables::new();
@@ -404,17 +404,19 @@ fn a_running_job_is_charged_at_its_age_by_how_many_of_its_class_ran_on() {
     assert_eq!(both[12], 250 + 250);
     assert_eq!(both[TAIL_SLOT], 250 + 250);
     assert_eq!(charges(&engine, "c"), vec![1_000; CURVE_SLOTS]);
-    assert_eq!(charges(&engine, "d"), vec![1_000; CURVE_SLOTS]);
+    let mut weak = vec![250; CURVE_SLOTS];
+    weak[10..12].fill(22_000);
+    assert_eq!(charges(&engine, "d"), weak);
 }
 
-/// Asserts the checks in the placer on their boundary: a class whose last 16 runs held 12 usable
-/// series (the burst class after 4 runs with none) is booked by its curve (a second job of it is
-/// refused beside the running one: the bursts meet) and the same class at 11 (a fifth run with
-/// none) is booked flat (the same job is placed: 62 000 m of flat numbers). Catches a check 4
-/// the placer does not read.
+/// Asserts that check 4 gates nothing in the placer, on its boundary: a class whose last 16 runs
+/// held 12 usable series (the burst class after 4 runs with none) is booked by its curve (a
+/// second job of it is refused beside the running one: the bursts meet), and so is the same
+/// class at 11 (a fifth run with none), where the gate booked it flat and placed the job on
+/// 62 000 m of flat numbers. Catches a check 4 that still turns the class flat.
 #[test]
-fn a_class_with_11_usable_series_books_flat_and_with_12_its_curve() {
-    for (runs_without, placed) in [(4, false), (5, true)] {
+fn a_class_with_11_usable_series_books_its_curve_as_with_12() {
+    for (runs_without, placed) in [(4, false), (5, false)] {
         let tables = Tables::new();
         let mut engine = bursts(mode(Curves::On), CurveSettings::default(), &["a"], &tables);
         for at in 0..runs_without {
@@ -827,10 +829,11 @@ fn a_job_leaves_its_cpu_at_0_unless_it_names_it_or_books_the_whole_host() {
     assert!(!leaves_cpu(&tables.whole("whole")));
 }
 
-/// Asserts the view: the classes that pass their four checks and those that book flat (`early`,
-/// `late` and a class of 3 runs), and the fullest booked slot of each curve host as the last walk
-/// ended; and that it is `None` under `off`. Catches a count that reads the wrong
-/// side of the checks and a peak that includes a reading.
+/// Asserts the view: the classes that book their curve (`early`, `late` and a class of 3 runs,
+/// every one with a kept run) and none flat, how many pass each check (the class of 3 runs is
+/// only calibrated), and the fullest booked slot of each curve host as the last walk ended; and
+/// that it is `None` under `off`. Catches a count that reads the checks for the curve, a check
+/// counted as another, and a peak that includes a reading.
 #[test]
 fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
     let tables = Tables::new();
@@ -850,7 +853,15 @@ fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
     engine.heard(&host("a"), Some(&reading(2, 70_000)), at(NOW_MS));
     walk(&mut engine, &[], (&["a", "b"], NOW_MS));
     let view = engine.curve_view().unwrap();
-    assert_eq!((view.curve_classes, view.flat_classes), (2, 1));
+    assert_eq!((view.curve_classes, view.flat_classes), (3, 0));
+    let checks = crate::curves::ClassChecks {
+        scored: 2,
+        shaped: 2,
+        calibrated: 3,
+        usable: 2,
+        all: 2,
+    };
+    assert_eq!(view.checks, checks);
     assert_eq!(
         view.host_peaks.values().copied().collect::<Vec<_>>(),
         [82_000, 82_000]
@@ -860,7 +871,7 @@ fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
 }
 
 /// Asserts the view under `shadow`: the same class counts as under `on` for the same history
-/// (`early` and `late` pass their checks, a class of 3 runs does not), and no host peak, as
+/// (`early`, `late` and a class of 3 runs all have a curve), and no host peak, as
 /// nothing is booked by curve. Catches a view that is
 /// withheld under shadow, and a peak invented for a host that books flat.
 #[test]
@@ -880,7 +891,7 @@ fn the_view_under_shadow_counts_the_classes_and_names_no_host_peak() {
     );
     walk(&mut engine, &[], (&["a", "b"], NOW_MS));
     let view = engine.curve_view().unwrap();
-    assert_eq!((view.curve_classes, view.flat_classes), (2, 1));
+    assert_eq!((view.curve_classes, view.flat_classes), (3, 0));
     assert!(view.host_peaks.is_empty());
 }
 

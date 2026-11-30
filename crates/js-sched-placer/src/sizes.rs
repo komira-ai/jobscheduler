@@ -153,13 +153,13 @@
 //! its class's profile predicted it and is counted by the status of its check
 //! ([`JobSizes::curve_checks`]). The sizes above are the same in all three modes: a
 //! profile never changes what a job books, which is what its allocation records and its agent
-//! weighs. Under [`Curves::On`] the placer reads a class's profile once the class passes its
-//! four checks ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
+//! weighs. Under [`Curves::On`] the placer reads a class's profile once the class has kept a
+//! CPU run ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
 //! hosts by the class's CPU over the job's age, not by its sized number alone
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
 //! the job (`Engine::judge_in_shadow`), and places by the sized number. A job whose class has
-//! no passing curve has its kind's curve when that passes (`sizes_kind.rs`, under
+//! no curve has its kind's curve when the kind has one (`sizes_kind.rs`, under
 //! `--placement-kind-curves`): recorded with its placement under `shadow`, read as its class's
 //! would be under `on`.
 
@@ -348,7 +348,7 @@ pub struct JobSizes {
     /// [`Curves::Off`]. Nothing the sizes book reads them; [`JobSizes::curve_of`] reads them,
     /// for the placer to book by under [`Curves::On`] and to judge by under [`Curves::Shadow`].
     profiles: Option<profile::Profiles>,
-    /// Whether a class with no passing curve falls back to its kind's ([`KindCurves`]).
+    /// Whether a class with no curve falls back to its kind's ([`KindCurves`]).
     kind_curves: KindCurves,
     /// What the store holds of these sizes and what changed since they were last written.
     stored: stored::Stored,

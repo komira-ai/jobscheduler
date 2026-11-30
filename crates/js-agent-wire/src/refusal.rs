@@ -263,7 +263,8 @@ pub const PROVIDER_REFUSED: &str = "provider-refused";
 /// As the detail of a `failed_to_start` result: the node-local provider of a layer or a
 /// mount cannot serve the source in its present state (it answered `FAILED_PRECONDITION` to
 /// `Prepare` or `Mount`: a source it does not hold as prepared, after a restart of it for
-/// one, a source prepared with another ref, a tree it will not make here). The host's state,
+/// one, a source prepared with another ref, a tree it will not make here; a source's `Mount`
+/// so answered is asked from the start once before the start fails). The host's state,
 /// not the job's: another host's provider may serve the same request. The detail is the code,
 /// then `: ` and the provider's reason
 /// (`provider-failed: tree list not supported: missing_sidecar`), changed as for

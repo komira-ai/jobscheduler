@@ -178,7 +178,8 @@ fn a_native_body_the_runtime_refuses_is_refused_with_its_answer() {
 fn an_image_start_the_runtime_does_not_run_is_refused_with_its_answer() {
     let mut h = Harness::new("nb-image-refused");
     let why = "this agent has no bundle store";
-    h.fake.refuse_images(refusal::IMAGE_UNSUPPORTED_HERE, why);
+    h.fake
+        .refuse_images(Some((refusal::IMAGE_UNSUPPORTED_HERE, why)));
     let events = h.start(job("r1"));
     assert_eq!(events, refused("r1", refusal::IMAGE_UNSUPPORTED_HERE, why));
     assert!(h.fake.created().is_empty(), "the image start was created");

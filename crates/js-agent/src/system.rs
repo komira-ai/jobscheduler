@@ -51,7 +51,9 @@ pub struct RuntimeBuild<'a> {
 
 /// What the agent needs of the machine to run jobs.
 pub trait Machine: Send + Sync {
-    /// The monotonic clock of the agent's jobs. Called once, when the worker starts.
+    /// The monotonic clock of the agent's jobs. Called when the worker starts and once at the
+    /// start of the program, which reads its Unix time ([`Clock::unix_ms`]) for the start it
+    /// reports ([`crate::running::Running`]).
     fn clock(&self) -> SharedClock;
 
     /// The container runtime, and the warnings the operator should read when it is made.
