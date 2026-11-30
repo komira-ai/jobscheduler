@@ -19,13 +19,15 @@
 //! server has finished reading the ended jobs its start rebuilds the sizes' history from
 //! (`crate::job_sizes`), which it does after it answers `ready`. Until then a job that books
 //! nothing is sized from the newest runs the start read alone, and a replacement starts the
-//! read over: a deploy can wait for this route before it replaces the server.
+//! read over: a deploy can wait for this route before it replaces the server. A start that
+//! loaded the sizes the last server kept in the store reads no ended job and answers
+//! `nothing to teach` from its start.
 //!
 //! | the teaching | status | body |
 //! |---|---|---|
 //! | not ended (or not begun yet: the start has not opened the store) | 503 | `teaching` |
 //! | every ended job read and taught | 200 | `taught` |
-//! | the server keeps no job tables | 200 | `nothing to teach` |
+//! | the server keeps no job tables, or loaded the sizes the store kept | 200 | `nothing to teach` |
 //! | the start's read of the live allocations failed | 200 | `not taught: the live allocations were not read` |
 //! | a read of the ended jobs failed | 200 | `not taught: the ended jobs were not read` |
 //! | the server stopped before the ended jobs were read | 200 | `not taught: the server stopped before the ended jobs were read` |

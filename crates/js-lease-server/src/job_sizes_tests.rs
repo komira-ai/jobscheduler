@@ -264,6 +264,112 @@ fn a_stop_ends_the_read_before_its_next_page() {
     assert_eq!(sizes.teach(), Taught::Nothing);
 }
 
+/// A placer over the host `a` of eight cores and 16 GiB, and that host open.
+fn on_host_a() -> (Arc<SchedPlacer>, BTreeMap<HostId, OpenHost>) {
+    let placer = Arc::<SchedPlacer>::default();
+    let host = HostId::new("a").unwrap();
+    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
+    let resources = Resources::new(8000, 16 << 30, 0, None).unwrap();
+    placer.host_up(&host, &Shape::new(resources, caps));
+    (placer, BTreeMap::from([(host, OpenHost::default())]))
+}
+
+/// Records the queued job `name` of the rig's class, naming no CPU and no memory.
+fn naming_nothing(jobs: &ServerJobs, name: &str) -> JobId {
+    let id = JobId::parse(name).unwrap();
+    let mut spec = spec();
+    spec.needs = Needs::Shape(Resources::new(0, 0, 0, None).unwrap());
+    let new = NewJob {
+        id: Some(id.clone()),
+        spec,
+        priority: 0,
+        client: None,
+    };
+    jobs.insert_queued(new).unwrap();
+    id
+}
+
+/// Asserts that a restart reads no ended job, says it has nothing to teach, logs the one line
+/// that says the sizes were loaded (the summaries, the classes, the rows left out, the live jobs
+/// and that it writes from now on), and that its first pass books a job of a class exactly as
+/// the server before it booked the last one: a server that taught three measured runs of the
+/// class from the ended jobs books its first job, and a server started after it books the next.
+/// Catches a restart that rebuilds the sizes from the ended jobs again, whose first passes book
+/// from fewer runs, or from none, until a read that releases minutes apart never let end.
+#[test]
+fn a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it() {
+    let lines = Lines::default();
+    let _guard = capture(&lines);
+    let (clock, store, jobs, _) = tables();
+    for at in 0..3 {
+        ran(&clock, &jobs, &format!("measured-{at}"), Some(MEASURED));
+    }
+    let (first, open) = on_host_a();
+    let taught = begin(&first, &jobs);
+    let before = naming_nothing(&jobs, "before");
+    let placed = first.place_jobs(jobs.as_ref(), &open, (&NoStarts, &NoMetrics));
+    assert_eq!(placed.unwrap(), vec![before.clone()]);
+    assert_eq!(taught.teach(), Taught::Read { classes: 3 });
+    let rows = jobs.sizes_rows(None).unwrap().rows.len();
+    clock.advance(Duration::from_secs(60));
+    let (second, open) = on_host_a();
+    store.take_reads();
+    lines.take();
+    let sizes = begin(&second, &jobs);
+    let freed = |read: &Read| matches!(read, Read::Scan(prefix) if prefix == "idx/alloc/freed/");
+    let reads = store.take_reads();
+    assert!(!reads.iter().any(freed), "no ended job read: {reads:?}");
+    assert_eq!(sizes.teach(), Taught::Nothing);
+    assert_eq!(
+        said(&lines.take(), "were loaded"),
+        format!(
+            " INFO the job sizes were loaded from the store: the first pass sizes every job as \
+             the last server did summaries={rows} classes=0 unread=0 live=1 writes=true"
+        )
+    );
+    let after = naming_nothing(&jobs, "after");
+    let placed = second.place_jobs(jobs.as_ref(), &open, (&NoStarts, &NoMetrics));
+    assert_eq!(placed.unwrap(), vec![after.clone()]);
+    let booked = |id: &JobId| jobs.get_allocation(id).unwrap().unwrap().booked;
+    let learned = Booked::Shape {
+        cpu_millis: 750,
+        memory_bytes: 1 << 30,
+        disk_bytes: 0,
+        accelerators: 0,
+    };
+    assert_eq!(
+        booked(&before),
+        learned,
+        "the server before books from its runs"
+    );
+    assert_eq!(booked(&after), booked(&before));
+}
+
+/// Asserts that a start whose read of the sizes the store keeps fails logs the one line that says
+/// so and teaches the sizes from the ended jobs, as a start with none kept does. Catches a store
+/// that fails one read stopping the start, or leaving every class cold.
+#[test]
+fn a_start_whose_kept_sizes_are_not_read_teaches_them_from_the_ended_jobs() {
+    let lines = Lines::default();
+    let _guard = capture(&lines);
+    let (clock, store, jobs, placer) = tables();
+    ran(&clock, &jobs, "measured", Some(MEASURED));
+    lines.take();
+    store.fail_read_after(0);
+    let sizes = begin(&placer, &jobs);
+    assert_eq!(
+        said(&lines.take(), "were not read"),
+        format!(
+            " WARN the job sizes kept in the store were not read: they are taught from the \
+             ended jobs error={}",
+            js_jobs::JobStoreError::Store(js_state::StoreError::Failed(
+                js_jobs::interfere::INJECTED.to_owned()
+            ))
+        )
+    );
+    assert_eq!(sizes.teach(), Taught::Read { classes: 1 });
+}
+
 /// Asserts that a server with no teaching begun (no job service) teaches nothing and says it
 /// has nothing to teach, not that a read failed.
 #[test]

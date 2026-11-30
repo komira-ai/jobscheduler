@@ -180,6 +180,7 @@ mod memory_curve;
 mod profile;
 mod run;
 mod store;
+mod stored;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -192,7 +193,7 @@ pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
 pub use memory_checks::{
     HeldOutWindow, MAX_SPREAD, MIN_WHOLE_MEMORY_SERIES, MemoryChecks, spread_within,
 };
-pub use memory_curve::MemoryCurve;
+pub use memory_curve::{HeldOut, MemoryCurve};
 pub use profile::{
     BUCKETS, CHECK_RUNS, CPU_UNIT, Checked, Combine, FIT_PERMILLE, HALF_LIFE_MS, MAX_RUNS,
     MEMORY_UNIT, MIN_RUNS, MIN_SLOT_RUNS, OVERRUN_PERMILLE, Profile, RunSeries, SLOT_SECS,
@@ -203,6 +204,7 @@ pub use store::{
     CpuCounts, Estimate, Fallback, MAX_KEYS, MAX_KEYS_PER_INSTANCE, MAX_PINNED, STALE_DAYS,
     Summaries,
 };
+pub use stored::StoredClass;
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,

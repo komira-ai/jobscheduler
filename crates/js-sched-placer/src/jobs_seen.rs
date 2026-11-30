@@ -282,7 +282,8 @@ impl SchedPlacer {
 
     /// One pass over the queued jobs, under the pass's lock, on `tables`, that began when it
     /// found `now`: what it found is kept for the next [`SchedPlacer::place_jobs_if_changed`]
-    /// when the pass failed no write, and forgotten otherwise, so the next pass runs.
+    /// when the pass failed no write, and forgotten otherwise, so the next pass runs. The sizes
+    /// it changed are then written to the store ([`SchedPlacer::write_sizes`]).
     pub(crate) fn pass_seen<S: js_state::Store, I: IdSource>(
         &self,
         jobs: &JobStore<S, I>,
@@ -296,6 +297,8 @@ impl SchedPlacer {
             failed: Cell::new(false),
         };
         let placed = self.place_queued(jobs, hosts, (starts, &watched), &tables);
+        // What the pass taught and placed is kept for the next server (`crate::sizes`).
+        self.write_sizes(jobs);
         if !watched.failed.get() {
             *lock(&self.seen) = Some(now);
         }

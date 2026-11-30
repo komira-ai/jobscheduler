@@ -210,9 +210,25 @@ CPU it was booked (every run recorded while the agent wrote the booking as `cpu.
 was given or at what a run that waited used: what it is booked rises with the runs that used more, and falls only on quiet, measured
 runs that used less.
 
-**Where the history lives.** Nowhere new: after its start the server teaches the estimator every ended job its job store still holds
-(seven days by default), oldest free first and each page in the order its jobs ended, with what each allocation booked; then each pass teaches the jobs it sees freed.
-The start does not wait for it: it reads the live allocations and the runs of the newest freed allocations (at most ten pages of a
+**Where the history lives.** In the state store, beside the job tables, so that a start changes nothing about how jobs are booked
+(`crates/js-sched-placer/src/sizes_stored.rs`). After each pass that changed them the server writes what its passes size from: a row for
+the summary of each key that changed (its stored form, `crates/js-sizing/src/codec.rs`), a row for the profiles of each class that changed
+(`crates/js-sizing/src/stored.rs`), deletions for the keys and classes an eviction dropped, and one head row with the job allocations live
+at that pass and the server that writes them, in one transaction at the head's version (`sizes/head` and `sizes/row/`,
+`crates/js-jobs/src/store/sizes.rs`). None of them is a job table: a pass neither reads them nor reads its tables again for them. A start
+takes the head over at the version it read, so the server before it writes no more (a server started earlier never takes it back), reads
+every row before it listens, a page of a thousand at a time, and holds what they hold as its history and the head's live allocations as
+those of its last pass. Its first pass therefore books every job as the last server's next pass would have, and teaches the jobs freed
+since that server's last write as that pass would have; it reads no ended job, and `/readyz/sizes` answers 200 `nothing to teach` from
+its start. What it reads is bounded by what the history keeps (a row per key and per class: at most 65,536 keys, 4096 more kept for their
+safety state and 16,384 classes), never by the store's history. A row that does not decode leaves its key or class cold and is deleted
+by the next write; a head this build cannot read (a later build's) is taken over and its rows deleted, and the start teaches the
+history as below.
+
+A start that finds no head (the first start of a release that keeps the history, or a store no such server wrote to) teaches the
+estimator every ended job its job store still holds (seven days by default), oldest free first and each page in the order its jobs
+ended, with what each allocation booked; then each pass teaches the jobs it sees freed, and each pass writes what it sizes from, so the
+next start loads it. The start does not wait for it: it reads the live allocations and the runs of the newest freed allocations (at most ten pages of a
 thousand, newest free first, by the index of the frees), so what it reads does not grow with the history, and the server answers ready;
 the ended jobs are read after that, a page of the freed allocations at a time while it serves, oldest free first, each page one scan
 of the index and batched reads of its allocation and job rows (before, one read per job). Each page is taught as it is read, in the
@@ -225,9 +241,9 @@ a start), taught the newest runs the start read, in the order they ended, and ea
 host is known once one is), and dropped once the ended jobs are taught. So from the first pass after a start a job books its class's
 recent runs, else its fallback's, else its client's, and the cold size only for a class, a fallback and a client with no run among
 them, not for the minutes a read of seven days of jobs takes. The history the passes size from is still the copy's only once the
-whole read ends: a server stopped before that (released again minutes later) starts from the newest runs again, never from the
-history it read. A snapshot of the learned sizes in the state store loaded at the start is not built. A failed read of the newest runs is logged and the interim history keeps those read before it; a failed read of the
-ended jobs is logged and the history is taught the held runs alone. Each job's usage history row now carries what its host reported
+whole read ends: a server stopped before that (released again minutes later) keeps the interim history as its history, and the start
+after it loads that history from the rows its passes wrote, never the copy it read. A failed read of the newest runs is logged and the interim history keeps those read before it; a failed read of the
+ended jobs is logged and the interim history becomes the history, the held runs teaching the profiles. Each job's usage history row now carries what its host reported
 (`used`: the peak memory, and the CPU per second of its run as both the highest and the mean), so `GetUsage` can set what a host
 used beside what it booked, and carries the name of the job's class as it is as its `class` (the history key, else the `size-class`
 label, else `run-` and the 16 hex digits of the class's shape), and that name as its `profile` too when it is a profile key (1 to

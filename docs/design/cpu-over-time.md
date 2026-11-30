@@ -208,7 +208,8 @@ agent, the tree store and anything else on the host then count. Each job's serie
 ignores unknown fields; precedent `cpu_peak`, with a test that the previous release reads a result that carries it.
 
 **On the server.** The job record codec (`js-jobs`) and `GET /v1/usage` gain the optional field. The record is kept
-7 days, which is also how profiles are rebuilt after a restart.
+7 days. A restart loads the profiles the last server kept in the state store (`sizing.md`, "Where the
+history lives"), and rebuilds them from the records only when none were kept.
 
 ## 4. What the server learns per class
 Class and fallbacks are unchanged (READ: `sizes.rs` `key_under`: class, fallback class, client, cold 22 cores).

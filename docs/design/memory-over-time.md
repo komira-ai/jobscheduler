@@ -251,8 +251,9 @@ the class's runs held at any point.
   It gains little, because a job's age-0 charge is often near flat (INFERRED).
 - **No survival weighting,** as in the shadow. A job still running is charged as if it runs on.
 
-What the profile gains for this. It is learning state, rebuilt from the job records at start, as the profile is
-(`crates/js-sched-placer/src/sizes_profile.rs:25-27`). None of it is on the start path.
+What the profile gains for this. It is learning state, kept in the state store with the profile and loaded at
+a start, or rebuilt from the job records when none was kept, as the profile is (`sizing.md`, "Where the history
+lives"). None of it is on the start path.
 - **A window of 16 runs for whether the memory series was whole.** The existing window counts the CPU series.
 - **A window of 16 runs for the held-out check** (section 4, checks 3 and 4).
 The figures the charge needs, each kept run's slot maxima and its peak after 128 s, are already kept

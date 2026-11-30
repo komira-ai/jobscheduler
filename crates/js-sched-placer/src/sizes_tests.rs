@@ -662,7 +662,7 @@ fn days_and_durations_convert_whole_and_saturating() {
 }
 
 /// What a pass told: nothing the tests read.
-struct Quiet;
+pub(super) struct Quiet;
 
 impl PassMetrics for Quiet {
     fn job_placed(&self, _: Duration) {}
