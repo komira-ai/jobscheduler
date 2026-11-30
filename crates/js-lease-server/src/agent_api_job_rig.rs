@@ -47,7 +47,6 @@ pub(crate) use replies::{starts, stop_reasons, stops};
 #[path = "agent_api_job_rig_once.rs"]
 mod once;
 pub(crate) use once::spec_once;
-
 #[path = "agent_api_job_rig_logs.rs"]
 mod logging;
 pub(crate) use logging::*;
