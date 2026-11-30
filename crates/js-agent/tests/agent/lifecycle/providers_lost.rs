@@ -366,7 +366,9 @@ fn source_of(line: &str) -> String {
 /// one `provider-backoff` line for each start, every source then sends its `Prepare` and
 /// `Mount` again once (no source more than twice each, none forgotten), every call of a
 /// source names the attempt its first `Prepare` named, the three starts have three attempts,
-/// and every job runs, 1 s after the restart, whichever provider each source is on. The
+/// and every job runs within 4 s of the restart, whichever provider each source is on (the
+/// unavailable answers shut the gate of `tier`, so its starts go one at a time, a turn
+/// apart, until it has served a run of `Mount`s). The
 /// providers are answered as tierstore answers ("the source is not prepared here") in one
 /// pass and as the contract has it (`FAILED_PRECONDITION`) in the other. Catches a restart
 /// that fails or forgets a start when several wait at once, a source of a second provider or
@@ -410,8 +412,9 @@ fn a_restart_under_several_starts_and_providers_loses_no_start() {
             .into();
         assert_eq!(backoffs, want, "{n}");
         h.clock.advance(1_000);
-        for _ in 0..8 {
+        for _ in 0..30 {
             h.life.step();
+            h.clock.advance(100);
         }
         for run in ["j1", "j2", "j3"] {
             assert_eq!(listing(&h, run).state, HeldState::Running, "{n}: {run}");

@@ -110,8 +110,9 @@
 //!   released; a release that fails is asked again for a minute, after a wait that grows with
 //!   each failure (`machine::pace`, one `provider-backoff` line at each), and then left to the
 //!   provider with a `provider-release-failed` finding, never tainting the host or holding
-//!   the slot. A start's calls that fail are paced the same way, and a provider that fails a
-//!   `Prepare` is sent one at a time until one succeeds. An agent that restarts releases the sources its records name for the runs it
+//!   the slot. A start's calls that fail are paced the same way, and a provider that answers
+//!   a `Prepare` or a `Mount` unavailable is sent one `Prepare` at a time until it has served
+//!   a run of `Mount`s. An agent that restarts releases the sources its records name for the runs it
 //!   did not adopt and sweeps each provider ([`Lifecycle::attach_providers`]).
 //! - **A result says what happened.** It is sent as soon as the container has exited,
 //!   before any cleanup, and it stays in the heartbeat until the server acknowledges it. An

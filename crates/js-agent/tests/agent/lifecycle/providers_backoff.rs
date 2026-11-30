@@ -1,7 +1,8 @@
 //! How often a start asks a mount provider that cannot serve it now
 //! (`docs/design/mount-providers.md`, section 4): each source waits longer after each failure
 //! in a row (from about 1 s up to 16 s, from the moment the failed call was sent), a provider
-//! that fails `Prepare`s is sent one at a time, a call out is never sent twice, and each step
+//! that fails `Prepare`s is sent one at a time (the burst of `providers_gate` is a provider
+//! that fails `Mount`s), a call out is never sent twice, and each step
 //! in which a start's calls failed gives one `provider-backoff` line for it. The steps here
 //! come every 100 ms of the test's clock, ten times as often as an idle worker's, as on a host
 //! whose worker is woken by other work.
@@ -160,10 +161,12 @@ fn many_starts_waiting_on_a_failing_provider_send_it_one_prepare_at_a_time() {
 }
 
 /// Asserts that a second start's `Prepare` is not sent while the first start's failed
-/// `Prepare` holds the provider (its wait is at least 0.5 s), that it is sent once that wait
-/// is over, and that once a `Prepare` succeeds both starts go on to their `Mount`. Catches a
-/// new start that is sent to a provider in trouble at once, and a provider kept shut after it
-/// serves again.
+/// `Prepare` holds the provider (its wait is at least 0.5 s), that once that wait is over one
+/// `Prepare` goes and the other waits the next turn (one per wait, though the first was
+/// served: one served `Mount` does not open the gate), that it is sent then, and that both
+/// starts go on to their `Mount`. Catches a new start that is sent to a provider in trouble at
+/// once, a gate that one success opens to every waiting start, and a provider kept shut
+/// after it serves again.
 #[test]
 fn a_new_start_waits_its_turn_behind_a_failed_prepare() {
     let (mut h, providers) = rig("backoff-turn", |_| {});
@@ -183,12 +186,17 @@ fn a_new_start_waits_its_turn_behind_a_failed_prepare() {
     );
     tick_for(&mut h, 1_100);
     let sent = providers.sent("prepare");
+    assert_eq!(
+        sent.len(),
+        2,
+        "one through at the end of the wait: {sent:?}"
+    );
+    tick_for(&mut h, 1_000);
+    let sent = providers.sent("prepare");
     assert!(
         sent.contains(&"provider prepare tier j2#0 k1 ReadOnly".to_owned()),
         "{sent:?}"
     );
-    tick_for(&mut h, 1_000);
-    let sent = providers.sent("prepare");
     assert_eq!(sent.len(), 3, "{sent:?}");
     let mounts = providers.sent("mount");
     for job in ["j1", "j2"] {

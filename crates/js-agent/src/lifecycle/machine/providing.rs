@@ -22,8 +22,9 @@
 //!   (that sends nothing), and is never sent twice. A
 //!   provider that is unavailable (or answers a `Mount` with no directory) is asked again
 //!   after a wait that grows with each failure in a row, per source, and a provider that
-//!   fails `Prepare`s is sent one `Prepare` at a time until one succeeds (`pace`); each step
-//!   in which a start's calls failed gives one `provider-backoff` line for it. A `Mount`
+//!   answers a `Prepare` or a `Mount` unavailable is sent one `Prepare` at a time until it
+//!   has served a run of `Mount`s (`pace`); each step in which a start's calls failed gives
+//!   one `provider-backoff` line for it. A `Mount`
 //!   answered unavailable is asked again from the start: after its wait the source's
 //!   `Prepare` is sent again, and the `Mount` follows it once it is taken, because a provider
 //!   that restarted has lost what it was asked before and answers a source it does not know
@@ -242,14 +243,17 @@ impl Wanted {
     /// or the first one of the source answered `FAILED_PRECONDITION`, has the next ask send
     /// the `Prepare` again first, as the provider may have restarted and lost the source. A
     /// provider that has not answered its sweep is not asked; nor is a source whose pace has
-    /// it wait, nor (for a `Prepare` not out yet) one whose provider's gate is shut. A call
-    /// that failed and now waits is given back, for the start's backoff line.
+    /// it wait, nor (for a `Prepare` not out yet) one whose provider's gate was shut when the
+    /// start's sources began to be asked in this step (`held`, its reason): the gate holds
+    /// starts, and the sources of a start it let through go together, though one of them
+    /// shuts it. A call that failed and now waits is given back, for the start's backoff
+    /// line.
     fn ask(
         &mut self,
         (run_id, attempt): (&str, u64),
         attached: &mut Attached,
         roots: &MountRoots,
-        now_ms: u64,
+        (now_ms, held): (u64, Option<&str>),
     ) -> Result<Option<Backed>, Failure> {
         if !attached.swept(&self.provider) {
             self.why = format!(
@@ -264,7 +268,7 @@ impl Wanted {
         let seed = seed(&self.provider, run_id, self.index);
         if !self.prepared {
             if self.pace.idle()
-                && let Some(why) = attached.gate_shut(&self.provider, now_ms)
+                && let Some(why) = held
             {
                 why.clone_into(&mut self.why);
                 return Ok(None);
@@ -375,12 +379,21 @@ impl Providing {
         events: &mut Vec<Event>,
     ) -> Result<bool, Failure> {
         let mut backed = Vec::new();
+        let shut: BTreeMap<String, String> = self
+            .sources
+            .iter()
+            .filter_map(|source| {
+                let why = attached.gate_shut(&source.provider, now_ms)?;
+                Some((source.provider.clone(), why.to_owned()))
+            })
+            .collect();
         for source in self
             .sources
             .iter_mut()
             .filter(|source| source.path.is_none())
         {
-            match source.ask((run_id, self.attempt), attached, roots, now_ms) {
+            let held = shut.get(&source.provider).map(String::as_str);
+            match source.ask((run_id, self.attempt), attached, roots, (now_ms, held)) {
                 Ok(waits) => backed.extend(waits),
                 Err(failure) => {
                     events.extend(attached.backoff(run_id, &backed));
