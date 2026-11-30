@@ -7,9 +7,10 @@
 //! then [`Pool::refill`] makes a new one. A uid is not used again until its account is
 //! shown gone. The module is functions in `js-agent`: no helper program and no socket.
 //! Everything it asks of the operating system goes through [`AccountHost`] (and, for the
-//! removal of what is in a per-user folder, the file calls of `tree::Os`); `macos::MacHost`
-//! is the macOS implementation (OpenDirectory for the records, `libproc` and `kill` for the
-//! processes, `launchctl` for the domains), and the tests run the same code over a fake.
+//! removal of what is in a per-user folder and of the filesystems mounted in a home, the
+//! file calls of `tree::Os`); `macos::MacHost` is the macOS implementation (OpenDirectory for
+//! the records, `libproc` and `kill` for the processes, `launchctl` for the domains), and
+//! the tests run the same code over a fake.
 //! What the caller does itself: the job's folder, the sandbox profile, starting the job as
 //! the lent uid, its outputs. [`cycle`] is a development verb that runs the life cycle once
 //! on a Mac, to prove it.
@@ -82,8 +83,9 @@
 //!    3. removes what it owns in the shared places and launchd's per-uid files;
 //!    4. deletes the record (the directory is asked up to [`DELETE_ROUNDS`] times, with a
 //!       pause between two, since it has refused root a deletion once and taken it moments
-//!       later) and the home, and empties every per-user folder the uid owns
-//!       (an older account of the same uid may have left another besides the slot's): each
+//!       later) and the home, every filesystem mounted at or below it unmounted first (the
+//!       deepest first, forced, never through a link), and empties every per-user folder the
+//!       uid owns (an older account of the same uid may have left another besides the slot's): each
 //!       folder and its top-level directories stay, everything below them goes (except the
 //!       sealed system items above) and so does any non-directory at the top level. The removal is root's way: no link is followed
 //!       (a link is removed, its target kept), no other filesystem is entered, user flags
@@ -145,6 +147,7 @@ mod ledger;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 mod make;
+mod mounts;
 mod pool;
 mod proof;
 mod settings;
