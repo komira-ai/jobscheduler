@@ -82,6 +82,9 @@ struct State {
     /// How many `create_and_start` calls have begun.
     #[cfg(target_os = "linux")]
     entered: u32,
+    /// How many `poll` calls were made: one for each running container at every step.
+    #[cfg(target_os = "linux")]
+    polls: u32,
     /// The calls, in order: `create r1`, `stop r1`, `remove r1`, `list`.
     #[cfg(target_os = "linux")]
     log: Vec<String>,
@@ -145,6 +148,13 @@ impl World {
     #[cfg(target_os = "linux")]
     pub fn log(&self) -> Vec<String> {
         self.lock().log.clone()
+    }
+
+    /// How many `poll` calls the runtime answered so far: a step polls each running
+    /// container once, so a test counts the worker's steps by them.
+    #[cfg(target_os = "linux")]
+    pub fn polls(&self) -> u32 {
+        self.lock().polls
     }
 
     /// How many containers exist.
@@ -399,6 +409,7 @@ impl Runtime for WorldRuntime {
 
     fn poll(&mut self, id: &RunHandle) -> Result<Status, RuntimeError> {
         let mut state = self.0.lock();
+        state.polls += 1;
         if state.fails("poll") {
             return Err(failed("poll"));
         }

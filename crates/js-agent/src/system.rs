@@ -62,7 +62,8 @@ pub trait Machine: Send + Sync {
     /// The runtime cannot be made; the text says why.
     fn runtime(&self, build: &RuntimeBuild<'_>) -> Result<(Box<dyn Runtime>, Vec<String>), String>;
 
-    /// The host the post-job checks read. Called on the worker thread.
+    /// The host the post-job checks read. Called on the worker thread, and on the checks'
+    /// own thread for each of its reads after a job (`Integrity::reading_off`).
     fn view(&self) -> Box<dyn HostView>;
 
     /// The clock the usage is timed by, microseconds on the same monotonic clock as

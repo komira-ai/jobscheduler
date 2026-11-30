@@ -80,6 +80,8 @@ mod unmounted;
 mod usage;
 #[cfg(target_os = "linux")]
 mod worker;
+#[cfg(target_os = "linux")]
+mod worker_queue;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
