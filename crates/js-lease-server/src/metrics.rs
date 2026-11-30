@@ -338,7 +338,7 @@ impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
     }
 
     fn job_placed_as(&self, waited: Duration, class: JobClass) {
-        self.0.job_placed_as(waited, class);
+        self.sink.job_placed_as(waited, class);
     }
 
     fn store_write_failed(&self) {

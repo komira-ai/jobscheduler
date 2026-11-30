@@ -16,7 +16,7 @@ use super::*;
 fn the_pass_sink_passes_each_placement_on_with_its_class() {
     use js_sched_placer::engine::jobs::PassMetrics;
     let recorder = Recorder::default();
-    let sink = PassSink(&recorder);
+    let sink = PassSink::new(&recorder);
     sink.job_placed(Duration::from_secs(3));
     sink.job_placed_as(Duration::from_secs(3), JobClass::Release);
     let counts = (
