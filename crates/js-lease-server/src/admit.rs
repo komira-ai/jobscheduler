@@ -24,7 +24,7 @@ use js_registry::{HostMark, HostState as RegistryState, HostView as RegistryView
 use js_sched::admission_ever::{
     Admission, CatalogView, HostState, HostView, PoolLimits, ProviderView, can_ever_serve,
 };
-use js_types::{HostId, Requirements, Shape};
+use js_types::{HostId, Os, Requirements, Shape};
 use tracing::warn;
 
 use crate::catalogs::{Cached, Catalogs};
@@ -189,6 +189,16 @@ pub(crate) fn reports_dispatch_poll(capabilities: &BTreeMap<String, String>) -> 
 /// mounts and host ports ([`LAYERED_ROOTFS`] is exactly [`FLAG_SET`]).
 pub(crate) fn reports_layered_rootfs(capabilities: &BTreeMap<String, String>) -> bool {
     capabilities.get(LAYERED_ROOTFS).map(String::as_str) == Some(FLAG_SET)
+}
+
+/// The capability a host's agent reports its operating system under.
+const OS_CAPABILITY: &str = "os";
+
+/// The operating system `capabilities`, those a host's hello reported, name under
+/// [`OS_CAPABILITY`]: `linux` or `macos`, exactly ([`Os`]); `None` for a host that reported
+/// none, or another word.
+pub(crate) fn reported_os(capabilities: &BTreeMap<String, String>) -> Option<Os> {
+    capabilities.get(OS_CAPABILITY)?.parse().ok()
 }
 
 /// The keys `mount-provider.<name>` of `capabilities`, those a host's hello reported, that

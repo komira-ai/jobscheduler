@@ -90,9 +90,12 @@
 //! After a job's cleanup the lifecycle asks the check through [`CheckHook::poll`], which
 //! does not wait: the first look answers the wait, the job waits in its cleanup while the
 //! worker goes on with other work, and the lifecycle asks again once the wait has passed,
-//! for the second look. The other checks ([`CheckHook::run`] and
+//! for the second look. Checks that read off the worker ([`Integrity::reading_off`], the
+//! agent's) read the host for each of those looks on a thread of their own and judge the
+//! reading on the worker once it is in, against every container the lifecycle named while it
+//! was out (module `off`). The other checks ([`CheckHook::run`] and
 //! [`CheckHook::run_restored`]: the re-check of a taint, a whole-node lease's checks, the
-//! checks owed at start) wait on the caller's thread ([`HostView::settle`]).
+//! checks owed at start) read and wait on the caller's thread ([`HostView::settle`]).
 //!
 //! The finding names the process: `pid <pid> (<comm>, state <state>, cgroup <cgroup>, owner
 //! <owner>, cmd "<command line>") is running after job <run>`, where the owner is `name
@@ -285,6 +288,7 @@
 mod compare;
 mod modules;
 mod note;
+mod off;
 mod own;
 mod proc;
 mod view;
@@ -487,6 +491,11 @@ pub struct Integrity {
     /// The first look of a [`CheckHook::poll`] that waits, until the next call takes the
     /// second.
     pending: Option<compare::Again>,
+    /// The thread that reads the host for [`CheckHook::poll`], when the checks read it off
+    /// the worker ([`Integrity::reading_off`]).
+    reader: Option<off::Reader>,
+    /// The reading that is out for the check of a run.
+    out: Option<off::Out>,
 }
 
 impl Integrity {
@@ -530,6 +539,8 @@ impl Integrity {
             settle: Duration::ZERO,
             notes: Vec::new(),
             pending: None,
+            reader: None,
+            out: None,
         };
         let reading = this.observe();
         if !reading.unread.is_empty() {
@@ -552,6 +563,25 @@ impl Integrity {
     pub fn with_settle(self, wait: Duration) -> Self {
         Self {
             settle: wait,
+            ..self
+        }
+    }
+
+    /// The same checks, which read the host for [`CheckHook::poll`] on a thread of their own
+    /// (`js-checks`) through a view `views` makes there, and ring `wake` once a reading is in
+    /// (module `off`): the worker that polls them only compares the reading with the
+    /// baseline, against every container the polls named while it was out. The other calls
+    /// (`run`, `run_restored`, `idle`) still read through the view the checks were started
+    /// with, on the caller's thread. When the thread cannot be made the checks read on the
+    /// caller's thread, as without this.
+    #[must_use]
+    pub fn reading_off(
+        self,
+        views: std::sync::Arc<dyn Fn() -> Box<dyn HostView> + Send + Sync>,
+        wake: crate::lifecycle::Wake,
+    ) -> Self {
+        Self {
+            reader: off::Reader::new(views, wake),
             ..self
         }
     }
@@ -613,7 +643,9 @@ impl CheckHook for Integrity {
 
     /// The check of [`CheckHook::run`] without the wait on the caller's thread: a first
     /// look that sees a process that would be a leftover answers [`Checked::Wait`] with the
-    /// settle wait, and the next call for the same run looks again and judges.
+    /// settle wait, and the next call for the same run looks again and judges. Checks that
+    /// read off the worker ([`Integrity::reading_off`]) answer a wait of no time while a
+    /// reading is out.
     fn poll(&mut self, job: &Finished<'_>) -> Checked {
         self.poll_after(job)
     }

@@ -55,6 +55,7 @@ fn beat(
         ceiling: &ceiling,
         host_jobs: false,
         shape: None,
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics: &NoMetrics,

@@ -14,7 +14,7 @@ use crate::cli_runtime::{CliRuntime, Flags as EngineFlags, Settings, system_runn
 use crate::contract::ToolkitHook;
 use crate::integrity::Integrity;
 use crate::lifecycle::CheckHook;
-use crate::lifecycle::{Local, MountProviders, Runtime, UserNames};
+use crate::lifecycle::{Local, MountProviders, Runtime, UserNames, Wake};
 use crate::registry_credentials::RegistryCredentials;
 use crate::system::{Machine, RuntimeBuild, System};
 use crate::usage::{NodeSampler, Sampler};
@@ -879,21 +879,29 @@ pub(crate) type Checks = (
     Result<Box<dyn NodeSampler>, &'static str>,
 );
 
-/// The post-job checks of `backend`'s jobs, which watch `watch` and wait `settle` for the host
-/// to settle; and the sampler of the cgroup directory the usage of the leases is read from, over
-/// the machine's cgroup files (or why there is none).
+/// The post-job checks of `backend`'s jobs, which watch `watch`, wait `settle` for the host
+/// to settle, and, given a wake, read the host after each job on a thread of their own
+/// through a view the machine makes there, ringing the wake once the reading is in
+/// (`Integrity::reading_off`; without one they read on the worker);
+/// and the sampler of the cgroup directory the usage of the leases is read from, over the
+/// machine's cgroup files (or why there is none).
 ///
 /// # Errors
 ///
 /// The checks cannot read the host.
 pub(crate) fn checks(
     backend: &Backend,
-    machine: &dyn Machine,
+    machine: &Arc<dyn Machine>,
     watch: Vec<PathBuf>,
-    settle: Duration,
+    (settle, reading): (Duration, Option<Wake>),
 ) -> Result<Checks, String> {
     let settings = backend.settings();
+    let views = Arc::clone(machine);
     let integrity = Integrity::start(machine.view(), settings.uid(), watch)?.with_settle(settle);
+    let integrity = match reading {
+        Some(wake) => integrity.reading_off(Arc::new(move || views.view()), wake),
+        None => integrity,
+    };
     // The engines give each slot a user of its own; every crun job runs as the one id of the
     // job user's range, so there are no slots to tell apart.
     let integrity = match settings.crun() {

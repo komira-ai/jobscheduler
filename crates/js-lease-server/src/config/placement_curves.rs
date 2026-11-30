@@ -2,7 +2,7 @@
 //! a CPU and a memory profile for each job class from the series its runs recorded, and
 //! whether it books by them. `off` learns nothing; `shadow` learns and logs one line per run
 //! it checks, and places as `off` does; `on` learns and logs as `shadow` does and books a
-//! class that passes its checks by its CPU curve, on the hosts `--curve-hosts` or
+//! class that has kept a CPU run by its CPU curve, on the hosts `--curve-hosts` or
 //! `server.curve_hosts` names (or every host), however long a job waits for its curve to fit.
 //! The mode is read by [`js_sched_placer::sizes::Curves::parse`]; this is where its refusal is
 //! worded, where the host list is read and refused, for the flag and the key alike, and where
@@ -43,8 +43,8 @@ pub struct CurveFlags {
     /// `_` and `-`) are refused at start, naming it. Needs `--agent-pool-config`.
     #[arg(long, value_name = "HOST,...", value_delimiter = ',')]
     pub curve_hosts: Option<Vec<String>>,
-    /// What a job whose class has no passing CPU curve does with its kind's curve (the class
-    /// its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
+    /// What a job whose class has no CPU curve (no CPU run kept) does with its kind's curve (the
+    /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
     /// `shadow` (the default) also teaches each run to its kind and records with each placement
     /// the kind curve the job would have booked, booking flat; `on` books that kind curve as a
     /// class curve is booked. Nothing is read under `--placement-curves off`. Needs

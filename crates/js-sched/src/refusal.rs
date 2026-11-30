@@ -4,8 +4,9 @@
 //! its kind and the numbers behind it, so a caller can say why a host is not filled.
 //! The scheduler keeps the refusals of a round in a bounded buffer
 //! ([`crate::Scheduler::take_refusals`]) and counts them by kind in
-//! [`crate::LoadCounters`]. The kind [`RefusalKind::CpuCurve`] is the caller's alone: the
-//! scheduler makes no CPU test on a worker whose CPU the caller judges.
+//! [`crate::LoadCounters`]. The kinds [`RefusalKind::CpuCurve`] and [`RefusalKind::UnreadCpu`]
+//! are the caller's alone: the scheduler makes no CPU test on a worker whose CPU the caller
+//! judges, and holds no bound on the work no reading shows yet.
 
 use js_types::sched::WorkerId;
 
@@ -26,16 +27,22 @@ pub enum RefusalKind {
     /// The slot-by-slot CPU check a caller makes on a worker whose CPU it judges
     /// ([`crate::Scheduler::set_cpu_judged`]); the scheduler itself never makes it.
     CpuCurve,
+    /// The bound a caller holds a host to on the work no reading shows yet: the CPU predicted
+    /// for the leases no reading covers ([`crate::LoadView::uncovered_cpu_millis`]), plus the
+    /// request's, is above the caller's bound (`counted` is that CPU, `limit` the bound); the
+    /// scheduler itself never makes it.
+    UnreadCpu,
 }
 
 impl RefusalKind {
     /// Every kind, in a fixed order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Cpu,
         Self::PredictedMemory,
         Self::BookedMemory,
         Self::ColdCap,
         Self::CpuCurve,
+        Self::UnreadCpu,
     ];
 
     /// The kind's name as logs and metrics spell it.
@@ -47,6 +54,7 @@ impl RefusalKind {
             Self::BookedMemory => "booked-memory",
             Self::ColdCap => "cold-cap",
             Self::CpuCurve => "cpu-curve",
+            Self::UnreadCpu => "unread-cpu",
         }
     }
 }

@@ -14,7 +14,9 @@ pub enum Checked {
     Done(Result<(), CheckFinding>),
     /// The checks look again once this long has passed: the lifecycle asks again for the
     /// same run no sooner (on its clock), and the job waits in its cleanup with its slot
-    /// booked meanwhile.
+    /// booked meanwhile. A wait of no time is asked again at the next step: checks that read
+    /// the host off the worker answer it while their reading is out, and ring the lifecycle's
+    /// wake once it is in.
     Wait(Duration),
 }
 

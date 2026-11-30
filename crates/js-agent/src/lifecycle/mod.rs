@@ -289,14 +289,14 @@
 //! a slow docker call cannot make the agent miss its heartbeat deadline and fence itself.
 //! The worker owns the lifecycle (it is built on that thread, so the runtime needs no
 //! `Send` bound); the session loop hands it replies and takes [`Lifecycle::held_jobs`],
-//! [`Lifecycle::retired_jobs`] and [`Lifecycle::pending_taint`] as the snapshot the worker publishes after each order and
+//! [`Lifecycle::retired_jobs`] and [`Lifecycle::pending_taint`] as the snapshot the worker publishes after each
 //! step.
 //!
 //! # How it is wired
 //!
 //! Nothing here touches the network. The worker feeds [`Lifecycle::apply_at`] each
-//! heartbeat reply (stamped with the moment it arrived), calls [`Lifecycle::step`] after
-//! each order and whenever it has had none for a second, and the session puts the held
+//! heartbeat reply (stamped with the moment it arrived), calls [`Lifecycle::step`] once
+//! after the orders it takes and whenever it has had none for a second, and the session puts the held
 //! jobs, their results and the taint in the next heartbeat. The [`Config`] is built from
 //! the flags ([`Local`]) and the hello's shape ([`Capacity::of`]).
 

@@ -18,7 +18,8 @@
 //! unmounted.
 //!
 //! A task that answered rings the pool's [`Wake`] ([`Pool::set_wake`]), so the lifecycle's
-//! worker asks for the answer at once instead of at its next step.
+//! worker asks for the answer at once instead of at its next step; so does a task that lost
+//! its answer by a panic, whose loss the worker then hears at once.
 //!
 //! [`Lifecycle::with_cleanup_threads`]: crate::lifecycle::Lifecycle::with_cleanup_threads
 
@@ -80,13 +81,25 @@ impl Pool {
         // A queue no thread takes from any more drops the task, and its answer with it:
         // the caller hears that it is lost.
         let _ = self.work.send(Box::new(move || {
+            // Made before the answer's sender is taken, so it is dropped after it, whether the
+            // task answers or panics: the caller its ring wakes finds the answer or its loss.
+            let _ring = Ring(wake);
+            let answer = answer;
             let _ = answer.send(task());
-            wake.wake();
         }));
         Pending {
             answered,
             deadline_ms,
         }
+    }
+}
+
+/// Rings its wake when it is dropped: at the end of a task, or in its unwinding.
+struct Ring(Wake);
+
+impl Drop for Ring {
+    fn drop(&mut self) {
+        self.0.wake();
     }
 }
 
@@ -168,5 +181,28 @@ mod tests {
         drop(work);
         serve(&Mutex::new(queue));
         assert_eq!(ran.try_iter().collect::<Vec<i32>>(), [1, 2]);
+    }
+
+    /// Asserts that a task rings the pool's wake once it is done, after its answer is in when
+    /// it answers and after its answer is lost when it panics, so that the poll the ring
+    /// brings finds the one or the other; the wait for each ring is a hang guard, not a time
+    /// the test expects. Catches a panic that rings nobody (its loss heard only at the next
+    /// step) and a ring that comes before the answer or its loss is there to find.
+    #[test]
+    fn a_task_rings_once_its_answer_or_its_loss_is_there() {
+        let guard = std::time::Duration::from_secs(120);
+        let (rang, rings) = mpsc::channel();
+        let mut pool = Pool::named(1, "js-test").expect("a pool");
+        pool.set_wake(Wake::new(move || {
+            let _ = rang.send(());
+        }));
+        let answered = pool.run(u64::MAX, || 7);
+        rings.recv_timeout(guard).expect("the task rang");
+        assert_eq!(answered.poll(0), Poll::Answered(7));
+        let lost = pool.run(u64::MAX, || -> u32 { panic!("a task that panics") });
+        rings
+            .recv_timeout(guard)
+            .expect("the task that panicked rang");
+        assert_eq!(lost.poll(0), Poll::Unanswered("ended without an answer"));
     }
 }

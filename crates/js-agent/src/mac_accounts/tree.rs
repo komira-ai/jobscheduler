@@ -194,7 +194,7 @@ fn rmdir_at(dir: &OwnedFd, name: &OsStr) -> Result<(), Errno> {
 }
 
 /// The calls a removal makes that are the operating system's own, and that a test replaces:
-/// unlinking one entry, and lifting what blocks it.
+/// unlinking one entry, lifting what blocks it, and the filesystems mounted in a home.
 pub(super) trait Os {
     /// `unlinkat`: removes the entry `name` of `dir`, a directory when `flags` says so.
     fn unlink(&self, dir: &OwnedFd, name: &OsStr, flags: AtFlags) -> Result<(), Errno>;
@@ -224,10 +224,16 @@ pub(super) trait Os {
     /// `SF_NOUNLINK`), which System Integrity Protection keeps root from clearing: root may
     /// remove what is in it, never the entry itself.
     fn pinned(&self, dir: &OwnedFd, name: &OsStr) -> bool;
+
+    /// The mount point of every filesystem mounted now, as the mount table spells it.
+    fn mounts(&self) -> io::Result<Vec<PathBuf>>;
+
+    /// Unmounts the filesystem mounted at `path`, forced, never through a link at its end.
+    fn unmount(&self, path: &Path) -> io::Result<()>;
 }
 
-/// The operating system itself. Off macOS there are no user flags to clear and no ACL to
-/// strip (the calls do nothing).
+/// The operating system itself. Off macOS there are no user flags to clear, no ACL to strip
+/// (the calls do nothing) and no mount ([`super::mounts::table`]).
 pub(super) struct System;
 
 impl Os for System {
@@ -274,6 +280,14 @@ impl Os for System {
     #[cfg(not(target_os = "macos"))]
     fn pinned(&self, _dir: &OwnedFd, _name: &OsStr) -> bool {
         false
+    }
+
+    fn mounts(&self) -> io::Result<Vec<PathBuf>> {
+        super::mounts::table()
+    }
+
+    fn unmount(&self, path: &Path) -> io::Result<()> {
+        super::mounts::unmount(path)
     }
 }
 

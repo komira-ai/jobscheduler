@@ -1,4 +1,4 @@
-//! The last two of the four checks a class passes to book its curve, read from its check
+//! The last two of the four checks that measure a class's curve, read from its check
 //! lines (`docs/design/placement-profiles-live.md` section 4): the overruns of its last scored
 //! lines and the usable series among its last lines. Checks 1 and 2 are the profile's own
 //! shape rule, which the server logs as `cpu_shaped`.
@@ -76,7 +76,7 @@ impl Window {
     /// own reading of checks 1 and 2, at most [`MAX_OVERRUNS`] of the scored lines overran
     /// (check 3), and at least [`MIN_USABLE_SERIES`] of the lines were usable (check 4, a
     /// count: a class with fewer than 16 lines needs 12 of them). Otherwise `no`.
-    pub(super) fn books_curve(self, shaped: Option<bool>) -> &'static str {
+    pub(super) fn all_hold(self, shaped: Option<bool>) -> &'static str {
         let holds = shaped == Some(true)
             && self.overran <= MAX_OVERRUNS
             && self.usable >= MIN_USABLE_SERIES;

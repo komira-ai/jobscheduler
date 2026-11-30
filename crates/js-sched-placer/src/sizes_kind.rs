@@ -1,14 +1,15 @@
-//! The kind's curve, the CPU curve a job falls back to when its own class has none that passes
+//! The kind's curve, the CPU curve a job falls back to when its own class has none
 //! (`docs/design/placement-profiles-live.md`, "The kind's curve"), as flat sizing falls back
 //! from a class to its kind (`docs/design/sizing.md`, section 7.8): the server's
 //! `--placement-kind-curves`.
 //!
 //! A job's kind is the class its `size-fallback` label names ([`JobSizes::fallback_key_of`]).
 //! While the kind mode is not [`KindCurves::Off`] and profiles are kept, every run is taught to
-//! its kind's profiles as well as to its class's, so the kind's four checks judge the kind
-//! itself, every target of it mixed. A job whose class passes its checks books its class's curve
-//! in every kind mode. One whose class does not, whose kind's curve passes, has that curve as
-//! its kind curve ([`JobCurve::kind`]): under [`KindCurves::Shadow`] it books flat as before and
+//! its kind's profiles as well as to its class's, so the kind's curve and its four checks measure
+//! the kind itself, every target of it mixed. A job whose class has a curve (it has kept a CPU
+//! run, [`JobSizes::curve_of`]) books its class's curve in every kind mode. One whose class has
+//! none, whose kind has one, has that curve as its kind curve ([`JobCurve::kind`]): under
+//! [`KindCurves::Shadow`] it books flat as before and
 //! the placement records the kind curve beside it (`js_types::CpuPrediction::kind_curve`), for a
 //! report to lay against what the job used; under [`KindCurves::On`] the kind curve is the curve
 //! it books, judged and charged as a class's curve is. Memory curves stay the class's own.
@@ -18,7 +19,7 @@ use js_types::sched::FarmTime;
 
 use super::JobSizes;
 
-/// Whether a job whose class has no passing CPU curve falls back to its kind's: the server's
+/// Whether a job whose class has no CPU curve falls back to its kind's: the server's
 /// `--placement-kind-curves`. Nothing of it is read under `--placement-curves off`, which keeps
 /// no profiles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -26,11 +27,11 @@ pub enum KindCurves {
     /// Teaches the kinds nothing and reads no kind curve.
     Off,
     /// Teaches each run to its kind's profiles too, and records with each placement the kind
-    /// curve a job whose class has no passing curve would have booked; books nothing by it.
+    /// curve a job whose class has no curve would have booked; books nothing by it.
     #[default]
     Shadow,
-    /// Teaches as [`KindCurves::Shadow`] does, and a job whose class has no passing curve books
-    /// its kind's curve when that passes, as its class's would be booked.
+    /// Teaches as [`KindCurves::Shadow`] does, and a job whose class has no curve books its
+    /// kind's curve when the kind has one, as its class's would be booked.
     On,
 }
 
@@ -60,10 +61,10 @@ impl KindCurves {
 /// The CPU curves of a job that left its CPU at 0 ([`JobSizes::job_curve`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct JobCurve {
-    /// The curve it books: its class's when that passes its four checks; else, under
-    /// [`KindCurves::On`], its kind's when that passes; else none, and it books flat.
+    /// The curve it books: its class's when it has one; else, under [`KindCurves::On`], its
+    /// kind's when that has one; else none, and it books flat.
     pub(crate) booked: Option<Curve>,
-    /// Its kind's curve, when its class has no passing curve and its kind's passes, under
+    /// Its kind's curve, when its class has no curve and its kind has one, under
     /// [`KindCurves::Shadow`] and [`KindCurves::On`]; under `on` it is `booked` too.
     pub(crate) kind: Option<Curve>,
 }
@@ -89,7 +90,7 @@ impl JobSizes {
 
     /// The CPU curves of a job of the class `key` whose kind is `kind` (`None` when it names
     /// none) and whose flat CPU is `flat_millis`, at `now` ([`JobCurve`]): the class's curve
-    /// ([`JobSizes::curve_of`]) when it passes; else its kind's when that passes, booked under
+    /// ([`JobSizes::curve_of`]) when it has one; else its kind's when that has one, booked under
     /// [`KindCurves::On`] alone.
     pub(crate) fn job_curve(
         &self,
