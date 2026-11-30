@@ -14,20 +14,21 @@
 //!   the acknowledgement of every heartbeat that carries the taint. The dispatch poller
 //!   does not drop what the queue refused: it holds the messages and hands them over again
 //!   when the worker takes an order and so makes room (module `delivery`).
-//! - **State comes out as a snapshot.** After every order and every step the worker
+//! - **State comes out as a snapshot.** After every step (the orders it took before) the worker
 //!   publishes the jobs a job start began (with their results until acknowledged) and the
 //!   retired job ids, the taint to report and whether the host is tainted at all
 //!   ([`Snapshot`]); [`Worker::snapshot`] copies it under a lock that is held only to swap it,
 //!   never across a runtime call.
-//! - **The worker steps by itself.** It calls [`Lifecycle::step`] after each order and
+//! - **The worker steps by itself.** It calls [`Lifecycle::step`] once after the orders it
+//!   takes (every order that waits in the queue when it takes one, module `drain`) and
 //!   whenever it has had none for the step interval of its [`Plan`], so a container that
 //!   exited is found whether or not the server said anything; and at once when work its
 //!   lifecycle handed off the worker (an image's pull, a lookup or an assembly of a job's
 //!   file system, a provider's call, a container's create, a finished job's container
-//!   removal or the removal of its directories) is done, so a start or a cleanup that waits
-//!   on it is not held to the interval (the lifecycle's [`Wake`], module `nudge`). With
-//!   threads for the cleanup ([`Plan::cleanup_threads`]), a reply in the queue does not wait
-//!   for those removals.
+//!   removal or the removal of its directories, the post-job checks' reading of the host) is
+//!   done, so a start or a cleanup that waits on it is not held to the interval (the
+//!   lifecycle's [`Wake`], module `nudge`). With threads for the cleanup
+//!   ([`Plan::cleanup_threads`]), a reply in the queue does not wait for those removals.
 //! - **The session says when it heard the server.** [`Worker::heard`] stamps a [`Contact`]
 //!   on the lifecycle's clock without waiting, at every answer the server wrote (a body that
 //!   is a JSON object, whatever its status), whether or not the queue had room for it; the
@@ -125,6 +126,7 @@ use crate::readiness::{HookWindow, WorkerHook};
 
 mod bell;
 mod delivery;
+mod drain;
 mod nudge;
 mod park;
 mod quiesce;
@@ -818,7 +820,8 @@ fn build(plan: Plan, clock: SharedClock, wake: Wake) -> Result<Built, String> {
     // At start only: the rescue at the agent's end builds its runtime by `machine.runtime`
     // alone, so a firewall that has gone never keeps it from stopping the containers.
     runtime.check_egress().map_err(|why| why.to_string())?;
-    let (checks, actions) = crate::platform::checks(&backend, &*machine, watch, settle)?;
+    let waits = (settle, wake.clone());
+    let (checks, actions) = crate::platform::checks(&backend, &machine, watch, waits)?;
     let (life, events) = Lifecycle::adopt(config, runtime, checks, Box::new(clock))
         .map_err(|why| format!("cannot list the containers of an earlier run: {why}"))?;
     let life = life
@@ -872,15 +875,21 @@ fn work(
     };
     loop {
         let mut lines = Vec::new();
-        let mut settle = None;
-        let order = inbox.recv_timeout(step_every);
-        shared.took(order.is_ok());
+        let mut settled = Vec::new();
+        let first = match inbox.recv_timeout(step_every) {
+            Ok(order) => Some(order),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        // Every order waiting behind the first is taken with it, before the one step below
+        // (module `drain`).
+        let orders = drain::with_waiting(first, inbox, shared);
         // The step below sees all that was done before it: a ring from now on nudges again.
         shared.nudge_queued.store(false, Ordering::SeqCst);
-        let asked = order.as_ref().map_or(0, |order| match order {
-            Order::Reply { reply, .. } => reply.commands.len().saturating_mul(CALLS_PER_START),
-            _ => 0,
-        });
+        let asked = orders
+            .iter()
+            .map(drain::calls)
+            .fold(0, usize::saturating_add);
         // A job held may cost three calls (a stop, then an inspect, the read of its log and a
         // remove).
         let held = life.held_jobs().len();
@@ -890,56 +899,58 @@ fn work(
         let due = clock.now_ms().saturating_add(bound).saturating_add(1);
         shared.busy_until.store(due, Ordering::SeqCst);
         plain.set(due);
-        match order {
-            Ok(Order::Reply {
-                reply,
-                received_ms,
-                whole,
-            }) => {
-                let closed = shared.closed.load(Ordering::SeqCst);
-                let (reply, skipped) = match closed {
-                    true => without_starts(*reply),
-                    false => (*reply, Vec::new()),
-                };
-                lines.extend(skipped);
-                let events = match whole {
-                    true => life.apply_at(&reply, received_ms),
-                    false => life.apply_commands_at(&reply, received_ms),
-                };
-                lines.extend(describe(&events));
-            }
-            Ok(Order::Settle(done)) => settle = Some(done),
-            Ok(Order::Park(done)) => {
-                // A park follows a step: a process that adopted runs and is refused at its
-                // first hello parks within the first wait, and its step stops a run past its
-                // wall limit, which then holds the park until it is stopped.
-                lines.extend(describe(&life.step()));
-                if park::park(&life, shared, &done, inbox) {
-                    return;
+        let mut orders = orders.into_iter();
+        while let Some(order) = orders.next() {
+            match order {
+                Order::Reply {
+                    reply,
+                    received_ms,
+                    whole,
+                } => {
+                    let closed = shared.closed.load(Ordering::SeqCst);
+                    let (reply, skipped) = match closed {
+                        true => without_starts(*reply),
+                        false => (*reply, Vec::new()),
+                    };
+                    lines.extend(skipped);
+                    let events = match whole {
+                        true => life.apply_at(&reply, received_ms),
+                        false => life.apply_commands_at(&reply, received_ms),
+                    };
+                    lines.extend(describe(&events));
                 }
+                Order::Settle(done) => settled.push(done),
+                Order::Park(done) => {
+                    // A park follows a step: a process that adopted runs and is refused at its
+                    // first hello parks within the first wait, and its step stops a run past its
+                    // wall limit, which then holds the park until it is stopped.
+                    lines.extend(describe(&life.step()));
+                    if park::park(&life, shared, &done, (&mut orders, inbox)) {
+                        return;
+                    }
+                }
+                Order::Prepare => {
+                    shared.prepare_queued.store(false, Ordering::SeqCst);
+                    // A second order whose lease the first took does nothing.
+                    let asked = take_asked(&shared.asked_prepare);
+                    let mut events = Vec::new();
+                    asked.into_iter().for_each(|lease| {
+                        answers.prepare(&mut life, hook.as_ref(), lease, &mut events, &watch);
+                    });
+                    lines.extend(describe(&events));
+                }
+                Order::Restore => {
+                    shared.restore_queued.store(false, Ordering::SeqCst);
+                    // A second order whose lease the first took does nothing.
+                    let asked = take_asked(&shared.asked_restore);
+                    let mut events = Vec::new();
+                    asked.into_iter().for_each(|lease| {
+                        answers.restore(&mut life, lease, &mut events);
+                    });
+                    lines.extend(describe(&events));
+                }
+                Order::Nudge => {}
             }
-            Ok(Order::Prepare) => {
-                shared.prepare_queued.store(false, Ordering::SeqCst);
-                // A second order whose lease the first took does nothing.
-                let asked = take_asked(&shared.asked_prepare);
-                let mut events = Vec::new();
-                asked.into_iter().for_each(|lease| {
-                    answers.prepare(&mut life, hook.as_ref(), lease, &mut events, &watch);
-                });
-                lines.extend(describe(&events));
-            }
-            Ok(Order::Restore) => {
-                shared.restore_queued.store(false, Ordering::SeqCst);
-                // A second order whose lease the first took does nothing.
-                let asked = take_asked(&shared.asked_restore);
-                let mut events = Vec::new();
-                asked.into_iter().for_each(|lease| {
-                    answers.restore(&mut life, lease, &mut events);
-                });
-                lines.extend(describe(&events));
-            }
-            Ok(Order::Nudge) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
         }
         if shared.stop_all.swap(false, Ordering::SeqCst) {
             // The agent's own stop, not the server's: each result says so (`host-stop`).
@@ -960,7 +971,7 @@ fn work(
         lines.extend(sampled.into_iter().flatten());
         shared.publish_news(&mut told, (Snapshot::of(&life), &answers, lines));
         shared.busy_until.store(0, Ordering::SeqCst);
-        settle.iter().for_each(|done| {
+        settled.iter().for_each(|done| {
             let _ = done.send(());
         });
     }

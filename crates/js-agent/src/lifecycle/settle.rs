@@ -5,7 +5,7 @@
 //! processes of a timer's unit (their parent is `init` for the moment before they are moved
 //! into the unit's control group), a test or a runtime on the host holds a mount for a moment,
 //! a container that has just exited is read as running for
-//! a step more, and the worker steps again at once after every order, so two steps are no
+//! a step more, and the worker steps again at once after the orders it takes, so two steps are no
 //! time apart. What a job really left behind is still there a moment later, and a run the
 //! agent really cannot see is still without a control group a moment later. So two judgements
 //! wait this long:

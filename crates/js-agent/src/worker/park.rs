@@ -49,19 +49,21 @@ impl Worker {
 }
 
 /// Answers a park: parks for good when the worker is closed and `life` is quiet for a
-/// handover, and returns once the queue is gone; `false` (answered as busy) otherwise.
+/// handover, and returns once the queue is gone; `false` (answered as busy) otherwise. A
+/// parked worker answers the orders it took with the park and had not done yet (`taken`) as
+/// it answers those of the queue `inbox` after them; one that does not park leaves them.
 pub(super) fn park(
     life: &Lifecycle,
     shared: &Shared,
     done: &SyncSender<bool>,
-    inbox: &Receiver<Order>,
+    (taken, inbox): (&mut dyn Iterator<Item = Order>, &Receiver<Order>),
 ) -> bool {
     let ready = shared.closed.load(Ordering::SeqCst) && life.quiet_for_handover();
     let _ = done.send(ready);
     if ready {
         // A parked worker is never inside an order or a step: it is not stalled.
         shared.busy_until.store(0, Ordering::SeqCst);
-        for order in inbox {
+        for order in taken.chain(inbox) {
             match order {
                 Order::Settle(done) => {
                     let _ = done.send(());

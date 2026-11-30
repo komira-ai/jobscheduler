@@ -289,7 +289,7 @@
 //! a slow docker call cannot make the agent miss its heartbeat deadline and fence itself.
 //! The worker owns the lifecycle (it is built on that thread, so the runtime needs no
 //! `Send` bound); the session loop hands it replies and takes [`Lifecycle::held_jobs`],
-//! [`Lifecycle::retired_jobs`] and [`Lifecycle::pending_taint`] as the snapshot the worker publishes after each order and
+//! [`Lifecycle::retired_jobs`] and [`Lifecycle::pending_taint`] as the snapshot the worker publishes after each
 //! step.
 //!
 //! # How it is wired
