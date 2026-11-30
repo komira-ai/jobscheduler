@@ -111,6 +111,15 @@ pub(crate) struct HostSeen {
     /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
     /// reported none.
     pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The version of the agent program whose hello began the host's session; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_version: Option<String>,
+    /// When that agent program started, in whole seconds since the Unix epoch; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_start_secs: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the host's newest reading;
+    /// `None` for a host that reported none and for a lost host.
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
@@ -209,6 +218,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         help,
         &recorder.queue_wait,
     );
+    super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";
     family(&mut out, name, "counter", help);
@@ -487,14 +497,28 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
 }
 
 /// The families of the curve mode, written only when the placer reads curves (`shadow` or
-/// `on`): the classes booking their curve and those booking flat, and the fullest booked slot
-/// of each curve host (a host of none under `shadow`, which books no curve).
+/// `on`): the classes booking their curve and those booking flat, how many classes pass each of
+/// the four checks, and the fullest booked slot of each curve host (a host of none under
+/// `shadow`, which books no curve).
 fn curves(out: &mut String, view: &CurveView) {
     let name = "js_curve_classes";
-    let help = "Job classes with a profile, by how they are booked: curve (passing all four checks, booked by their CPU curve under `on`) or flat (failing a check, booked their flat number).";
+    let help = "Job classes with a profile, by how they are booked: curve (a CPU run kept, booked by their CPU curve under `on`) or flat (no CPU run kept, booked their flat number).";
     family(out, name, "gauge", help);
     let _ = writeln!(out, "{name}{{state=\"curve\"}} {}", view.curve_classes);
     let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.flat_classes);
+    let name = "js_curve_class_checks";
+    let help = "Job classes with a profile that pass each of the four checks of their CPU curve (scored, shaped, calibrated, usable) and all four (all); the checks measure the curves and gate none.";
+    family(out, name, "gauge", help);
+    let checks = &view.checks;
+    for (check, classes) in [
+        ("all", checks.all),
+        ("calibrated", checks.calibrated),
+        ("scored", checks.scored),
+        ("shaped", checks.shaped),
+        ("usable", checks.usable),
+    ] {
+        let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
+    }
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
     family(out, name, "gauge", help);

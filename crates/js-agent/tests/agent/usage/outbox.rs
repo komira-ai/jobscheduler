@@ -31,6 +31,7 @@ pub fn reading(seq: u64, at: u64, minutes: Vec<ClosedMinute>) -> Reading {
             working_set_bytes: 8_000,
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             active_file_bytes: 9_000,
             cpu_limited: true,
             leases: Vec::new(),

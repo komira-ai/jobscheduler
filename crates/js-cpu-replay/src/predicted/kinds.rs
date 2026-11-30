@@ -12,7 +12,7 @@ use super::render::{cores, percent};
 /// The text under the heading of the section.
 const DEFINITIONS: &str = "A class-curve placement has the curve basis and no kind curve. A \
     kind-curve placement has a kind curve: the curve of the job's kind, present when its class \
-    has no passing curve; it booked the job when its host booked it by curve (booked) and booked \
+    has no curve; it booked the job when its host booked it by curve (booked) and booked \
     nothing otherwise (shadow: it would have booked, or was only judged by). A run overran a curve when its peak CPU is \
     more than 25% above the curve's peak over the slots its seconds reach. Short core-s is the \
     CPU used above the curve, summed over the seconds of the runs with a CPU series.\n";
@@ -20,7 +20,7 @@ const DEFINITIONS: &str = "A class-curve placement has the curve basis and no ki
 /// How a placement's curve came to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
-    /// The class's own passing curve booked it.
+    /// The class's own curve booked it.
     Class,
     /// The kind's curve booked it.
     Booked,

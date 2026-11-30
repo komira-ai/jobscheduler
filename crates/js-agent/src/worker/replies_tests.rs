@@ -208,9 +208,10 @@ fn a_result_line_names_the_class_whole_quoting_one_that_is_not_one_word() {
     }
 }
 
-/// Asserts that the line of a start carries its booking and its sizing beside its timeline.
-/// It catches a start line that says when the job started but not what it booked or where
-/// the booking came from.
+/// Asserts that the line of a start carries its booking and its sizing beside its timeline,
+/// and is followed by the line of its step durations, which for a start with no stamps says
+/// `-` for each figure. It catches a start line that says when the job started but not what it
+/// booked or where the booking came from.
 #[test]
 fn a_start_is_logged_with_its_booking_and_its_sizing() {
     let event = Event::Started {
@@ -224,7 +225,8 @@ fn a_start_is_logged_with_its_booking_and_its_sizing() {
             "job: Started { run_id: \"r1\", timeline: StartTimeline { received_ms: 0, \
              placed_at_ms: None, received_at_ms: None, steps: [], runtime: [], lookup: None }, booked: \
              JobBooking { cpu_millis: 250, memory_bytes: 17179869184, sizing: Some(StartSizing \
-             { class: Some(\"root.crates.js-sched.js-sched\"), cpu: Class, memory: Cold }) } }"
+             { class: Some(\"root.crates.js-sched.js-sched\"), cpu: Class, memory: Cold }) } }",
+            "job: start run=r1 placed_to_received_ms=- start_ms=-",
         ]
     );
 }
@@ -257,11 +259,85 @@ fn a_start_is_logged_with_the_stamps_of_its_lookup() {
              Some(LookupStamps { queued_at_ms: 1000, started_at_ms: 1030, ended_at_ms: 1075, \
              queue_ms: 30, open_ms: 45 }) }, booked: JobBooking { cpu_millis: 0, \
              memory_bytes: 0, sizing: None } }",
+            "job: start run=job-7 placed_to_received_ms=- start_ms=-",
             "job: Started { run_id: \"job-7\", timeline: StartTimeline { received_ms: 0, \
              placed_at_ms: None, received_at_ms: None, steps: [], runtime: [], lookup: \
              Some(LookupStamps { queued_at_ms: 1030, started_at_ms: 1000, ended_at_ms: 990, \
              queue_ms: 0, open_ms: 0 }) }, booked: JobBooking { cpu_millis: 0, \
              memory_bytes: 0, sizing: None } }",
+            "job: start run=job-7 placed_to_received_ms=- start_ms=-",
         ]
+    );
+}
+
+/// The event of a start of `run_id` placed at `placed_at_ms` and arrived at `received_at_ms`
+/// (Unix time), whose steps were done at `steps` after its arrival.
+fn started_with(
+    run_id: &str,
+    (placed_at_ms, received_at_ms): (Option<u64>, Option<u64>),
+    steps: &[(&'static str, u64)],
+) -> Event {
+    Event::Started {
+        run_id: run_id.to_owned(),
+        timeline: crate::lifecycle::StartTimeline {
+            received_ms: 7_000,
+            placed_at_ms,
+            received_at_ms,
+            steps: steps.to_vec(),
+            ..crate::lifecycle::StartTimeline::default()
+        },
+        booked: crate::lifecycle::JobBooking::default(),
+    }
+}
+
+/// Asserts the line of a start's step durations, one per start after its own line: the time
+/// from the placement to the arrival (450 ms), each step's time since the step before it, the
+/// first since the arrival (taken 2, admitted 3, dirs 25, ready 1, created 159), and the time
+/// from the arrival to the last step (190). A host whose clock is behind the server's gives a
+/// negative placement-to-arrival figure, not a wrapped one; a step marked before the step
+/// before it gives 0; a start with no Unix time on the host, or none from the server, says `-`
+/// there. It catches durations that are the steps' offsets from the arrival and not their
+/// differences, a total that is not the last step's offset, and a skew that wraps.
+#[test]
+fn a_start_is_followed_by_the_line_of_its_step_durations() {
+    let steps = [
+        ("taken", 2),
+        ("admitted", 5),
+        ("dirs", 30),
+        ("ready", 31),
+        ("created", 190),
+    ];
+    let events = [
+        started_with("job-1", (Some(1_000_000), Some(1_000_450)), &steps),
+        started_with(
+            "job-2",
+            (Some(1_000_500), Some(1_000_200)),
+            &[("taken", 10), ("admitted", 4)],
+        ),
+        started_with("job-3", (Some(1_000_000), None), &[("taken", 1)]),
+        started_with("job-4", (None, Some(1_000_000)), &[]),
+    ];
+    let lines = describe(&events);
+    let durations: Vec<&str> = lines
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        durations,
+        [
+            "job: start run=job-1 placed_to_received_ms=450 taken_ms=2 admitted_ms=3 dirs_ms=25 \
+             ready_ms=1 created_ms=159 start_ms=190",
+            "job: start run=job-2 placed_to_received_ms=-300 taken_ms=10 admitted_ms=0 start_ms=4",
+            "job: start run=job-3 placed_to_received_ms=- taken_ms=1 start_ms=1",
+            "job: start run=job-4 placed_to_received_ms=- start_ms=-",
+        ]
+    );
+    assert_eq!(lines.len(), 8);
+    assert!(
+        lines[0].starts_with("job: Started { run_id: \"job-1\""),
+        "{}",
+        lines[0]
     );
 }

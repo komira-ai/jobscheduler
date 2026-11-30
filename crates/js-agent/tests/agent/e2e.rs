@@ -111,8 +111,10 @@ fn refused_hello_is_fatal_per_code() {
     );
     let ran = agent.finish();
     assert_eq!(ran.status(), code(2), "{}", ran.err);
-    let said =
-        "js-agent: the server refused the hello with status 401 (unreadable); not retrying\n";
+    let said = format!(
+        "{}\njs-agent: the server refused the hello with status 401 (unreadable); not retrying\n",
+        crate::running::fresh_start_line()
+    );
     assert_eq!(ran.err, said);
     assert!(!ran.err.contains(wrong) && !ran.err.contains(JOIN));
     assert!(

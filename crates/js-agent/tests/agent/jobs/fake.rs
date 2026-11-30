@@ -35,19 +35,32 @@ use js_vm_lease::fake::FakeDriver;
 /// How long a test waits for the other thread before it fails.
 pub const HANG_GUARD: Duration = Duration::from_secs(120);
 
-/// A clock that moves only when a test says so. Clones share one reading.
+/// A clock that moves only when a test says so. Clones share one reading. It has no Unix time
+/// until a test gives it one ([`TestClock::set_unix_ms`]).
 #[derive(Default)]
-pub struct TestClock(AtomicU64);
+pub struct TestClock {
+    ms: AtomicU64,
+    unix_ms: Mutex<Option<u64>>,
+}
 
 impl TestClock {
     pub fn advance(&self, ms: u64) {
-        self.0.fetch_add(ms, Ordering::SeqCst);
+        self.ms.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    /// The Unix time the clock gives from now on, none for a clock that has none.
+    pub fn set_unix_ms(&self, unix_ms: Option<u64>) {
+        *self.unix_ms.lock().unwrap() = unix_ms;
     }
 }
 
 impl Clock for TestClock {
     fn now_ms(&self) -> u64 {
-        self.0.load(Ordering::SeqCst)
+        self.ms.load(Ordering::SeqCst)
+    }
+
+    fn unix_ms(&self) -> Option<u64> {
+        *self.unix_ms.lock().unwrap()
     }
 }
 

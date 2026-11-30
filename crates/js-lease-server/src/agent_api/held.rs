@@ -29,12 +29,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::{HeartbeatReply, HeldJob, HeldState, NetworkCeiling};
-use js_types::{Clock, HostId, Resources, Shape};
+use js_types::{Clock, HostId, Os, Resources, Shape};
 use tracing::warn;
 
 use crate::admit::{
-    reported_mount_providers, reported_xcodes, reports_dispatch_poll, reports_host_jobs,
-    reports_layered_rootfs,
+    reported_mount_providers, reported_os, reported_xcodes, reports_dispatch_poll,
+    reports_host_jobs, reports_layered_rootfs,
 };
 use crate::agents::Agents;
 use crate::held_beat::Watch;
@@ -92,6 +92,8 @@ pub(super) struct Inputs {
     pub(super) layered_rootfs: bool,
     pub(super) mount_providers: Vec<String>,
     pub(super) xcodes: Vec<String>,
+    /// The operating system the host's agent reported ([`reported_os`]).
+    pub(super) os: Option<Os>,
     /// Whether the host's agent polls dispatch (and the server holds the job tables, as it
     /// does when it has these inputs): the reply leaves out what the queue carries.
     pub(super) polls_dispatch: bool,
@@ -125,6 +127,7 @@ impl Inputs {
             layered_rootfs: reports_layered_rootfs(capabilities),
             mount_providers: reported_mount_providers(capabilities),
             xcodes: reported_xcodes(capabilities),
+            os: reported_os(capabilities),
             polls_dispatch: reports_dispatch_poll(capabilities),
             booked: facts.booked.clone(),
             logs,
@@ -145,6 +148,7 @@ impl Inputs {
             mount_providers: &self.mount_providers,
             xcodes: &self.xcodes,
             shape: Some(&self.booked),
+            os: self.os,
             logs: self.logs.as_deref(),
             polls_dispatch: self.polls_dispatch,
             metrics,

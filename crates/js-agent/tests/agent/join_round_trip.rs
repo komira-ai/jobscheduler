@@ -162,7 +162,11 @@ fn a_wrong_token_is_refused_and_the_host_does_not_go_live() {
     assert_eq!(ran.status(), code(2), "{}", ran.err);
     assert_eq!(
         ran.err,
-        "js-agent: the server refused the hello with status 401 (unreadable); not retrying\n"
+        format!(
+            "{}\njs-agent: the server refused the hello with status 401 (unreadable); not \
+             retrying\n",
+            crate::running::fresh_start_line()
+        )
     );
     assert!(!ran.err.contains(wrong));
     assert!(!state.join(CREDENTIAL_FILE).exists());
