@@ -1,7 +1,7 @@
 //! The operator's metrics: `GET /metrics` in the Prometheus text format (version 0.0.4), on
 //! a listener of its own (`--metrics-listen`, `server.metrics_listen`), off unless given.
 //!
-//! Two kinds of figure are served, and nothing else:
+//! Three kinds of figure are served, and nothing else:
 //!
 //! - **Events**, counted as they happen: each job placed (and how long it waited in the
 //!   queue, from its submit to its placement), each start failure by its code, each job lost,
@@ -59,6 +59,11 @@
 //!   takes it, and the job tables are read on the pool for blocking
 //!   calls. The parts are read one after another, not in one transaction: a job placed between
 //!   two reads can show as queued while its booking already counts.
+//! - **The process's own figures**, read from the host's procfs at each scrape and written
+//!   after the snapshot ([`process`]): the four families of the standard process collector,
+//!   `process_cpu_seconds_total`, `process_open_fds`, `process_resident_memory_bytes` and
+//!   `process_start_time_seconds`, so the server's memory growth and its restarts can be
+//!   measured. They carry no label.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a pool's name, a host's mark, a callback's result, a phase of a
@@ -70,6 +75,7 @@
 //! only to a private peer, as `/status` is.
 
 mod placement;
+mod process;
 mod render;
 mod requests;
 mod scrape;
@@ -90,6 +96,7 @@ use js_types::{HostId, Monotonic};
 
 use crate::cost::Bill;
 
+pub(crate) use process::Process;
 pub(crate) use requests::PlacementPass;
 pub(crate) use scrape::router;
 
@@ -863,3 +870,7 @@ mod telemetry_tests;
 #[cfg(test)]
 #[path = "metrics/orphan_tests.rs"]
 mod orphan_tests;
+
+#[cfg(test)]
+#[path = "metrics/process_tests.rs"]
+mod process_tests;
