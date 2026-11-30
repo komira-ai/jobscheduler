@@ -108,6 +108,23 @@ Every refusal is found before the first write: a dry run shows the same refusals
 A rerun on a host that is set up changes nothing and exits 3, so it is safe to run again after an
 interruption or to check a host.
 
+## Memory kept for the agent
+
+The unit's cgroup holds two children: `supervisor/` (the agent and each container's supervisor)
+and `actions/` (every lease). `--supervisor-memory-min <bytes>` makes the agent write that many
+bytes to `supervisor/memory.min` when it sets its cgroups up, so the kernel does not reclaim the
+agent when the jobs or another process take nearly all of the host's memory. A `MemoryMin=` on
+the unit alone does not do this: under `memory_recursiveprot` the unit's protection is shared out
+among its children by their usage, so it mostly protects the jobs.
+
+The kernel protects `supervisor/` no further than the `memory.min` of the unit and of its slice,
+so set `MemoryMin=` on both to at least the same amount. At start the agent logs
+`js-agent: --supervisor-memory-min: <bytes> bytes kept for the agent (<unit>/supervisor/memory.min)`,
+and when a cgroup above the leaf holds less it warns, naming that cgroup and what it holds. A value
+above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with status 2 before it
+registers. The default, 0, keeps nothing. The jobs' memory does not change: leases still have no
+`memory.max`.
+
 ## When the agent stops or crashes
 
 Each job's container runs under a supervisor process of its own (the agent's binary in a helper

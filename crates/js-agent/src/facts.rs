@@ -706,7 +706,7 @@ fn memory_bytes(
 }
 
 /// `MemTotal` of `/proc/meminfo`, which is in kibibytes.
-fn meminfo_total(text: &str) -> Result<u64, String> {
+pub(crate) fn meminfo_total(text: &str) -> Result<u64, String> {
     text.lines()
         .find_map(|line| line.strip_prefix("MemTotal:"))
         .ok_or_else(|| "/proc/meminfo has no MemTotal".to_owned())

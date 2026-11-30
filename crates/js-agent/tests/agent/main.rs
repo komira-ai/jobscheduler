@@ -72,6 +72,8 @@ mod server;
 mod session;
 mod session_seq;
 mod skew;
+#[cfg(target_os = "linux")]
+mod supervisor_memory_min;
 mod support;
 #[cfg(target_os = "linux")]
 mod update_hook;
