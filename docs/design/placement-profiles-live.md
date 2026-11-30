@@ -311,7 +311,7 @@ The host's booked CPU, with the reading faded into it, is then:
 B_h    = max( 0, P_h + V_cpu - sum_j flat_j )                             what the scheduler books beyond the jobs
 E_h    = measured + V_cpu - sum_{j started} C_j(0)                         the reading beside the started jobs, now
 R_h(k) = max( B_h, max(0, E_h) x f(k) )
-D_h(k) = min( max(0, sum_{j covered} C_j(0) - measured - V_cpu) x f(k), sum_{j covered} C_j(k) )
+D_h(k) = min( max(0, sum_{j covered, by curve} C_j(0) - measured - V_cpu) x f(k), sum_{j covered, by curve} C_j(k) )
 L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 ```
 - `f(k)` is the share of a host's excess over its bookings still there `2k` seconds later (`FADE_PERMILLE` in
@@ -328,6 +328,12 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
   uses CPU no reading shows yet, so its own charges, at every slot, are never lowered until a window covers it.
   Without that, jobs that start together read as idle and the host looks empty; and a flat sum of their bookings would
   not do, since a job's slot-0 curve charge can be above its flat booking.
+- A reading lowers only the jobs that book a curve (`j covered, by curve`). A job that books flat, its class's or
+  kind's curve not passing (its charges weighted by its class's survival or not), is never lowered by a reading: a
+  reading below its flat number is taken while it waits on I/O or starts up, and lowering it then made room on the
+  host just ahead of its burst. MEASURED on the farm with every host booking by curve: about 97% of the classes book
+  flat (`js_curve_classes`: 623 by curve, 18 101 flat), so most of a host's started jobs were lowered by every low
+  reading.
 - `L_h(0)` is the host's charges now, with the reading in full; with every job flat, no profile and the reading
   at the jobs' charges, it is the scheduler's charge above, every job at its flat number.
 - The reading's term nets only the started jobs' charges. A job placed and not started is in no reading, so netting
@@ -381,8 +387,8 @@ A job `n` fits host `h` when both hold:
   full for the whole 128 s, and a host whose jobs were in a quiet phase full by their bookings: three of the five
   hosts read 25% to 44% busy while their bookings refused work. The excess of a host halves in about 6 s and is gone
   within a minute (`f` above), so it is charged in full now and faded into the jobs' predictions over the slots
-  ahead, and a reading below the started jobs' charges lowers them the same way, never below what a job placed and
-  not started books. What the scheduler books beyond the jobs (`B_h`) is a booking and stays at every slot.
+  ahead, and a reading below the started jobs' charges lowers those that book a curve the same way, never below what a
+  job placed and not started, or a job that books flat, books. What the scheduler books beyond the jobs (`B_h`) is a booking and stays at every slot.
 - **Ages.** A job's age is the time since its agent reported it started. A job allocated but not yet started is age
   0. The table is rebuilt for each host at every reading the scheduler accepts, and each placement adds its job's
   charges. This is the rhythm of js-sched's per-minute lanes (`crates/js-sched/src/admission/profile.rs:1-25`).
@@ -397,6 +403,32 @@ A job `n` fits host `h` when both hold:
   life and book its peak for it. The 2 s table lives in `js-sched-placer`.
 - **Memory current use** is unchanged: the larger of the summed bookings and the working set plus the uncovered
   jobs' bookings, at slot 0 (`horizon.rs:80-84`).
+
+### A host takes a bounded amount of unread work between readings
+- **The rule.** A host charged by measurement is offered a job only while `sum_{j uncovered} flat_j + flat_n <=
+  cores_h / 4`, or when it holds no uncovered job: `j uncovered` is a job whose lease the newest accepted reading
+  does not cover (placed or started since the readings last held it, `LoadView::uncovered_cpu_millis`), at the
+  number the scheduler charges it. A job placed in the walk counts at once. A host refused by it is refused as
+  `unread-cpu`. It holds on every host, by curve or flat, and in every curve mode (`crates/js-sched-placer/src/unread.rs`).
+- **Why.** One walk places every queued job off one reading of each host, and each job is charged its flat or
+  survival-weighted number, below what a compile uses once it ramps. A host that read low (its jobs starting up or
+  waiting on I/O) took every job the reading left room for; when they ramped it read far above its cores and was
+  refused, and it was refilled when the reading fell. MEASURED on the farm's five 88-core hosts with every host booking
+  by curve: booked CPU 27 to 122 cores a host while the one-minute load swung between about 40 and 340 in waves
+  minutes apart, queue waits of 1.5 to 13 minutes, and no host in fallback. The bound lets a host take a quarter of its
+  cores of work no reading shows, and more only once a reading has held that work: the placer covers a lease at the
+  second accepted reading it is held at, so about 5 to 10 s.
+- **Why a quarter.** It is the share of a host the score gives one key (`placement-by-load.md`, key 4). A burst of
+  unread work at the p99 targets of `placement-by-load.md` (`r k = 4`) is then at most `4 x cores / 4 = cores` beyond
+  what the readings show, where without the bound it was the whole headroom times `r k`. An idle 88-core host takes
+  22 cores of jobs per 5 to 10 s, full by its readings in under a minute. INFERRED from the farm's placement rate
+  (7 277 history-sized placements in about 70 minutes over the five hosts, about 1.7 a second, most jobs booked at one
+  core), that does not slow how fast the queue drains: the five hosts take about 110 one-core jobs per 5 to 10 s.
+  Nothing in it is tuned to one kind of job; it reads only the charges and the readings.
+- **What it leaves.** A host in fallback (no fresh reading) is not bounded: no reading would come to cover its jobs,
+  so the bound would hold it at a quarter of its cores for good, and it is charged every job's full number already.
+  A job that ends before a reading covers it frees its charge when it ends. The scheduler's own admission of action
+  leases is unchanged: the bound is the job placer's.
 
 ### The pack limit and the 1.1x slack
 - **Slack:** rule 1's cap is the existing one, `cores x (1 + s_cpu)`. A larger `--cpu-slack` loosens it.

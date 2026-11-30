@@ -12,7 +12,8 @@
 //! ([`FADE_PERMILLE`]): `R(k)` is the larger of what the scheduler books beyond the jobs and
 //! what the host's readings show beyond the started jobs' charges, faded to slot `k`, and `D(k)`
 //! what the readings show below those charges, faded the same way and never more than the
-//! started jobs' charges at `k` ([`reading`]). A job
+//! charges at `k` of the started jobs that book a curve ([`reading`]): a job that books flat is
+//! never lowered by a reading. A job
 //! fits the host when, at every slot, `L(k) + B(k)` is within the host's cores times the CPU
 //! slack, `B` being the job's own booking per slot ([`booking_of`]): its curve, or its flat
 //! number at every slot, each slot held to the host's cores ([`HostTable::held`]), which is the
@@ -159,9 +160,9 @@ pub(super) struct HostTable {
     charges: Vec<u64>,
     /// The part of `charges` of the jobs that started.
     started: Vec<u64>,
-    /// The part of `started` of the jobs whose lease the newest accepted reading covers (it ran
-    /// the whole window, [`js_sched::Scheduler::covered_leases`]): the only charges a reading
-    /// below them lowers.
+    /// The part of `started` of the jobs that book a curve and whose lease the newest accepted
+    /// reading covers (it ran the whole window, [`js_sched::Scheduler::covered_leases`]): the
+    /// only charges a reading below them lowers.
     covered: Vec<u64>,
     /// What the scheduler books beyond the jobs, at every slot ([`reading`]).
     booked: u64,
@@ -293,9 +294,10 @@ fn charges_of(curve: Option<&Curve>, age_ms: u64, flat_millis: u64) -> Vec<u64> 
 /// books beyond the jobs at every slot; `above = measured + vm - started`, what the readings
 /// show beyond the started jobs' charges now; and `below = started - measured - vm`, what they
 /// show below them (one of the two is 0), counting only the charges of the jobs the readings
-/// cover: `covered` is the slot-0 charges of the started jobs whose lease ran the whole newest
-/// window (a job that started inside it uses CPU no reading shows yet, and it is never lowered),
-/// so `below = covered - measured - vm`. `bookings` is what the scheduler books on the
+/// cover that book a curve: `covered` is the slot-0 charges of the started jobs that book a
+/// curve and whose lease ran the whole newest window (a job that started inside it uses CPU no
+/// reading shows yet, and a job that books flat is booked at its flat number, so neither is
+/// lowered), so `below = covered - measured - vm`. `bookings` is what the scheduler books on the
 /// host, every action lease at its flat cost and the VMs, and no reading (a reading in it would
 /// hold the host at the reading at every slot, and nothing would fade), `flat_sum` what the host's
 /// live jobs book, `measured` the cores its readings show demanded, busy and waiting for a CPU
@@ -543,21 +545,29 @@ impl Engine {
         let live = self.book.live.iter().filter(|(_, held)| held.host == *host);
         for (job, held) in live {
             let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
-            let curve = held.key.as_ref().and_then(|key| {
-                let curve = self
+            let booked = held.key.as_ref().and_then(|key| {
+                let curves = self
                     .sizes
                     .job_curve(key, held.kind.as_ref(), held.flat_millis, now);
-                // A job whose start is not read yet is charged its flat number at every slot:
-                // its age is unknown, and from age 0 its class's survival would lower its
-                // charges ahead.
-                let life = || age.and_then(|_| self.sizes.life_of(key, held.flat_millis));
-                curve.booked.or_else(life)
+                curves.booked
             });
+            // A job whose start is not read yet is charged its flat number at every slot: its
+            // age is unknown, and from age 0 its class's survival would lower its charges ahead.
+            let life = || {
+                let key = held.key.as_ref().filter(|_| age.is_some());
+                key.and_then(|key| self.sizes.life_of(key, held.flat_millis))
+            };
+            let by_curve = booked.is_some();
+            let curve = booked.or_else(life);
             let charges = charges_of(curve.as_ref(), age.unwrap_or(0), held.flat_millis);
             let charges = table.held(&charges);
-            let read = self
-                .job_lease(job)
-                .is_some_and(|lease| covered.contains(&lease));
+            // Only a job that books a curve is lowered by a reading below the charges: one that
+            // books flat is charged a number the scheduler books it at, which a reading taken
+            // while it waits on I/O or starts up would lower just ahead of its burst.
+            let read = by_curve
+                && self
+                    .job_lease(job)
+                    .is_some_and(|lease| covered.contains(&lease));
             table.add(&charges, (age.is_some(), read));
             flat_sum = flat_sum.saturating_add(held.flat_millis);
         }
@@ -603,8 +613,9 @@ impl Engine {
         }
     }
 
-    /// The hosts of `free` the curve rule leaves `walker` under [`Curves::On`] (every host of
-    /// `free` otherwise): those that are no curve host of the walk, and the curve hosts it fits
+    /// The hosts of `free` the unread bound ([`Engine::within_unread`]) and then the curve rule
+    /// leave `walker`; under [`Curves::On`] (every host the bound leaves otherwise): those that
+    /// are no curve host of the walk, and the curve hosts it fits
     /// at every slot, its booking held to each host's cores. A curve host it does not fit is
     /// refused as `cpu-curve`, with the first slot over the cap. A walker with a curve that fits
     /// none of the curve hosts is placed on none of them, however long it has waited. Of the
@@ -614,6 +625,7 @@ impl Engine {
     /// hosts it fits are held back with [`Curved::rest`], for when the scheduler refuses that one
     /// for something else.
     pub(super) fn by_curve<'a>(&mut self, walker: &Walker, free: Vec<&'a HostId>) -> Curved<'a> {
+        let free = self.within_unread(walker, free);
         let on = self.curves == Curves::On;
         let (curved, mut hosts): (Vec<&HostId>, Vec<&HostId>) = free
             .into_iter()

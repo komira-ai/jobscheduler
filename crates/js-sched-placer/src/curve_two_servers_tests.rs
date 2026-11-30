@@ -259,29 +259,27 @@ fn below_its_booking() -> super::Engine {
     engine
 }
 
-/// Asserts that a reading below the started jobs' charges lowers them near now and fades back
-/// into them over the slots ahead. A host whose only job (30 000 m, started a minute ago) is
-/// read at 10 000 m has 20 000 m below its charge; the table charges it 30 000 m less that
-/// shortfall faded to each slot: 10 000 m at slot 0, 14 800 m at slot 1 (20 000 x 760 / 1000 =
-/// 15 200 m below), 18 200 m at slot 2 (11 800 m below) and the whole 30 000 m from slot 31 on.
-/// A job that names 80 000 m is refused as `cpu-curve` at slot 2, the first slot over (18 200 m
-/// counted), while it fits slots 0 and 1 (90 000 m and 94 800 m); a job of 66 800 m, which fills
-/// the host to its 96 800 m once the reading has faded out, is placed. Catches a reading below
-/// the charges that lowers nothing (the refusal would be at slot 0 with 30 000 m counted), and
-/// one that lowers every slot alike instead of fading back.
+/// Asserts that a reading below a started job that books flat never lowers it. A host whose only
+/// job (30 000 m, of no class, so booked flat, started a minute ago) is read at 10 000 m has
+/// nothing below its charge: the table charges it 30 000 m at every slot. A job that names
+/// 80 000 m is refused as `cpu-curve` at slot 0 with 30 000 m counted; a job of 66 800 m, which
+/// fills the host to its 96 800 m, is placed. The rule before lowered it by the reading (20 000 m
+/// below, 10 000 m at slot 0) and refused the job of 80 000 m only at slot 2, so a host whose flat
+/// job read low while it waited on I/O took work into the room its burst was about to use.
+/// Catches a reading below the charges that lowers a job booked flat.
 #[test]
-fn a_reading_below_the_started_jobs_lowers_their_charges_near_now_and_fades_back() {
+fn a_reading_below_a_started_job_that_books_flat_never_lowers_it() {
     let tables = Tables::new();
     let mut engine = below_its_booking();
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.above, table.below), (0, 20_000));
+    assert_eq!((table.above, table.below), (0, 0));
     let read: Vec<u64> = [0, 1, 2, 31].map(|slot| table.read_charge(slot)).to_vec();
-    assert_eq!(read, [10_000, 14_800, 18_200, 30_000]);
+    assert_eq!(read, [30_000, 30_000, 30_000, 30_000]);
     let big = named(&tables, "big", 80_000);
     let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
     let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-    assert_eq!(figures, Some(("big".to_owned(), 18_200, 80_000, LIMIT)));
+    assert_eq!(figures, Some(("big".to_owned(), 30_000, 80_000, LIMIT)));
     let fits = named(&tables, "fits", 66_800);
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&fits), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(fits.id, host("a"))]));

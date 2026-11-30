@@ -23,9 +23,9 @@
 //! - **Otherwise the curve's host** is one of the round's open hosts (capable, allowed, with no
 //!   port of the job held) other than the flat host, the least full at its fullest booked slot with
 //!   the job added (as the pack limit ranks hosts past it), the host id breaking a tie: a curve
-//!   host whose table the booking fits at every slot, which the ledger has room on but for its CPU
-//!   and which the scheduler refused in the round for no kind but `cpu` (the test the curve
-//!   replaces); or, when the flat placement placed the job, a host that is no curve host and that
+//!   host whose table the booking fits at every slot, which the ledger has room on but for its CPU,
+//!   which the unread bound does not refuse (`on` holds it too, `super::super::unread`) and which
+//!   the scheduler refused in the round for no kind but `cpu` (the test the curve replaces); or, when the flat placement placed the job, a host that is no curve host and that
 //!   the round offered and the scheduler did not refuse.
 //! - A job the flat placement placed nowhere and no host fits by curve either is no line, and a
 //!   job logged while it waited is not logged again until the flat placement places it or it
@@ -145,7 +145,9 @@ impl Engine {
                 Some(table) => {
                     let booking = table.held(booking);
                     let not_cpu = round.kinds(host).any(|kind| kind != RefusalKind::Cpu);
+                    let unread = self.unread_refusal(host, walker.charge.cpu_millis);
                     let fits = !not_cpu
+                        & unread.is_none()
                         & self.room.fits_without_cpu(host, walker.booked)
                         & table.first_slot_over(&booking).is_none();
                     fits.then(|| (table.fullest(&booking), table.limit))
