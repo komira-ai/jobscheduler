@@ -11,6 +11,9 @@ use super::*;
 /// An edit of a job spec.
 type Edit = fn(&mut JobSpec);
 
+/// The capabilities a host reports, as key and value.
+type Reports = &'static [(&'static str, &'static str)];
+
 /// A mount at `/data` of `source`, read-only.
 fn mount_of(source: MountSource) -> JobMount {
     JobMount {
@@ -40,14 +43,14 @@ fn provider_tree(spec: &mut JobSpec) {
 }
 
 /// The capabilities a host reports that can run [`provider_tree`].
-const PROVIDER_HOST: &[(&str, &str)] = &[
+const PROVIDER_HOST: Reports = &[
     ("layered-rootfs", "true"),
     ("mount-provider.tierstore", "true"),
 ];
 
 /// The inputs a whole-host job may carry, each with what a submit records for it and the
 /// capabilities of a host that can run it.
-fn inputs() -> [(&'static str, Edit, &'static [(&'static str, &'static str)]); 3] {
+fn inputs() -> [(&'static str, Edit, Reports); 3] {
     [
         (
             "a layer",
@@ -162,7 +165,7 @@ fn backfilling() -> Rig {
         ..Settings::default()
     };
     let placer = SchedPlacer::new(settings, clock.clone());
-    let hosts: [(&str, &[(&str, &str)], u64); 2] = [("a", PROVIDER_HOST, 8), ("b", &[], 32)];
+    let hosts: [(&str, Reports, u64); 2] = [("a", PROVIDER_HOST, 8), ("b", &[], 32)];
     for (name, caps, cores) in hosts {
         let mut caps: BTreeMap<String, String> = caps
             .iter()
@@ -201,7 +204,9 @@ fn pass_on(rig: &Rig, names: &[&str]) -> Vec<JobId> {
         whole: Some(&whole),
     };
     let recorder = Recorder::default();
-    let placed = rig.placer.place_jobs_with(&rig.tables.jobs, &on, (&recorder, &recorder));
+    let placed = rig
+        .placer
+        .place_jobs_with(&rig.tables.jobs, &on, (&recorder, &recorder));
     placed.unwrap()
 }
 
@@ -240,7 +245,7 @@ fn finish(rig: &Rig, id: &JobId) {
 fn a_whole_host_job_with_its_tree_is_marked_and_started_through_a_stream_of_small_jobs() {
     let rig = backfilling();
     let busy_a = small(&rig, "busy-a", 600);
-    assert_eq!(pass_on(&rig, &["a"]), [busy_a.clone()]);
+    assert_eq!(pass_on(&rig, &["a"]), std::slice::from_ref(&busy_a));
     let busy_b = small(&rig, "busy-b", 120);
     assert_eq!(pass_on(&rig, &["b"]), [busy_b]);
     rig.at(1_000);
@@ -264,7 +269,7 @@ fn a_whole_host_job_with_its_tree_is_marked_and_started_through_a_stream_of_smal
     rig.at(60_000);
     let backfill = small(&rig, "backfill", 60);
     let outlives = small(&rig, "outlives", 3_600);
-    assert_eq!(pass_on(&rig, &["a"]), [backfill.clone()]);
+    assert_eq!(pass_on(&rig, &["a"]), std::slice::from_ref(&backfill));
     assert_eq!(read(&rig, &backfill).host, Some(host("a")));
     assert_eq!(read(&rig, &outlives).state, JobState::Queued);
     on_a.push(backfill);

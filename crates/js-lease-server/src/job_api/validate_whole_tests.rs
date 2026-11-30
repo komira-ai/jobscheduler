@@ -29,7 +29,10 @@ fn a_whole_host_job_takes_layers_and_mounts_and_no_host_port() {
     });
     assert_eq!(mounted.spec.needs, Needs::WholeHost);
     assert_eq!(mounted.spec.constraints.exec, None);
-    assert_eq!(mounted.spec.constraints.capabilities, layered_capabilities());
+    assert_eq!(
+        mounted.spec.constraints.capabilities,
+        layered_capabilities()
+    );
     let refused = fault(|spec| {
         spec.host_ports = one_host_port(80, None);
         spec.needs = whole.clone();
