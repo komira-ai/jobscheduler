@@ -4,7 +4,7 @@ use crate::sim::{Arm, Farm, Rule, Setup};
 use crate::sizing::Booking;
 use crate::trace::tests::job;
 use crate::trace::{End, Job};
-use js_sizing::Day;
+use js_sizing::{CHECK_RUNS, Day};
 use js_types::CpuSeries;
 
 const GIB: u64 = 1 << 30;
@@ -55,8 +55,8 @@ fn teach(class: &mut Learning, points: &[u32], ended_ms: u64) {
     class.teach(Some(&series), cpu_ms, ended_ms, true);
 }
 
-/// A class that has learned 24 runs of `points`, one a minute: its checks pass when the
-/// points are not constant.
+/// A class that has learned 24 runs of `points`, one a minute: its checks pass when the points
+/// are not constant.
 fn taught(points: &[u32]) -> Learning {
     let mut class = Learning::new();
     for run in 1..=24 {
@@ -284,40 +284,40 @@ fn a_curve_job_waits_at_the_head_by_its_curve_until_a_host_fits_it() {
     assert!(placed.curve.is_some(), "placed by its curve");
 }
 
-/// Asserts a class books its curve only while it passes the four checks: at 23 runs it books
-/// flat and at 24 its curve; with four of its last 16 series unusable it still does and with
-/// five it books flat again; a class of constant runs has no shape and books flat.
+/// Asserts a class books its curve from its first kept run, whatever its four checks say: with
+/// no run it books flat; after one clean run it books the run's curve (its 4000 at slot 10, 3000
+/// at slots 9 and 11); with every one of its last
+/// 16 series unusable (check 4 failing) it still books it; a class of constant runs, which has
+/// no shape (check 2), books its curve too. Catches a curve the checks still gate.
 #[test]
-fn a_class_that_fails_a_check_books_flat() {
+fn a_class_books_its_curve_from_its_first_run_whatever_its_checks() {
     let jobs = [of(1)];
     let mut world = world(&jobs, 1);
-    let books = |world: &mut World<'_>| running(world, 0, 0).curve.is_some();
-    let points = burst_at(10);
+    let books = |world: &mut World<'_>| running(world, 0, 0).curve;
     let mut class = Learning::new();
-    for run in 1..=23 {
-        teach(&mut class, &points, run * 60_000);
-    }
-    assert!(!class.passes());
+    assert!(!class.learned());
     world.curves.classes.insert(1, class.clone());
-    assert!(!books(&mut world));
-    teach(&mut class, &points, 24 * 60_000);
-    assert!(class.passes());
+    assert!(books(&mut world).is_none());
+    teach(&mut class, &burst_at(10), 60_000);
+    assert!(class.learned());
     world.curves.classes.insert(1, class.clone());
-    assert!(books(&mut world));
-    for _ in 0..4 {
+    let one = books(&mut world).expect("a curve from one run");
+    let slots = |curve: &Curve, from: usize, to: usize| -> Vec<u64> {
+        (from..=to).map(|slot| curve.booking(slot)).collect()
+    };
+    assert_eq!(slots(one.as_ref(), 9, 11), [3000, 4000, 3000]);
+    for _ in 0..CHECK_RUNS {
         class.series.push(false);
     }
-    assert!(class.passes());
-    class.series.push(false);
-    assert!(!class.passes());
     world.curves.classes.insert(1, class);
-    assert!(!books(&mut world));
-    // Constant runs: the curve is the flat level, which is no shape.
+    assert!(books(&mut world).is_some(), "check 4 gates nothing");
     let mut constant = Learning::new();
     for run in 1..=30 {
         teach(&mut constant, &[48; 35], run * 60_000);
     }
-    assert!(!constant.passes());
+    world.curves.classes.insert(1, constant);
+    let flat = books(&mut world).expect("check 2 gates nothing");
+    assert_eq!(slots(flat.as_ref(), 0, 34), [3000; 35]);
     // The job books its flat step beside the curve: 2000, whatever it books.
     assert_eq!(running(&mut world, 0, 0).booking.milli, 2000);
 }
@@ -406,8 +406,9 @@ fn arrivals(jobs: &[Job]) -> Vec<(u64, usize)> {
 /// and counts as usable; a successful run with no series, a partial one or one that disagrees
 /// teaches nothing and counts as unusable (one with no series starts its class); a failed run
 /// counts as unusable in a class that exists and starts none; a run under a second teaches as
-/// any other; and a class of constant runs does not pass the checks. Catches a curve arm that
-/// learns a series it is not given, marks every run usable, or starts a class from a failure.
+/// any other; and a class with a kept run books its curve while one with none does not.
+/// Catches a curve arm that learns a series it is not given, marks every run usable, or starts
+/// a class from a failure.
 #[test]
 fn the_replay_teaches_a_class_what_its_hosts_recorded() {
     let (series, cpu_ms) = recorded(&[32; 5]);
@@ -453,13 +454,14 @@ fn the_replay_teaches_a_class_what_its_hosts_recorded() {
     let class = &classes[&1];
     assert_eq!(class.profile.runs(), 30);
     assert_eq!((class.series.runs(), class.series.usable()), (16, 12));
-    assert!(!class.passes());
+    assert!(class.learned());
     // The first run of 5 slots at 2 cores: the profile reads 32 sixteenths in slot 0.
     assert_eq!(class.profile.slot_mean(0, 0), Some(32));
     let short = &classes[&3];
     assert_eq!((short.profile.runs(), short.series.usable()), (1, 1));
     let bare = &classes[&4];
     assert_eq!(bare.profile.runs(), 0);
+    assert!(!bare.learned());
     assert_eq!((bare.series.runs(), bare.series.usable()), (1, 0));
 }
 
