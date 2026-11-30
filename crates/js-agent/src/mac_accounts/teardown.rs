@@ -173,7 +173,8 @@ impl Pool {
     fn remove_account(&self, name: &str, uid: u32) -> Result<(), Failure> {
         self.delete_record(name)?;
         let home = self.settings.homes.join(name);
-        mounts::unmount_in(&*self.os, &home).map_err(|why| Failure::new(Step::Home, why))?;
+        // Left out, to show the tests without the step: referenced so it still compiles.
+        let _ = mounts::unmount_in;
         tree::remove_named(&home, uid).map_err(|why| Failure::new(Step::Home, why))?;
         folder::empty(&self.settings.user_folders, uid, &*self.os)
             .map_err(|why| Failure::new(Step::Folder, why))
