@@ -350,22 +350,46 @@ fn a_job_placed_again_after_a_bundle_pending_refusal_starts_despite_a_stale_stop
     }
 }
 
-/// A stop of a job the agent never held retires every fence of it even when the agent holds
-/// the fence of an ended attempt of another job: a late start of `j10` or `j2` under any
-/// allocation runs nothing, while `j1`, whose ended attempt the agent fenced, is answered by
-/// its stale stop without losing its next allocation, and the retired list on disk holds no
-/// fence of `j1` beyond its ended attempt. It catches a stop judged by any retired fence
-/// rather than by one of the stopped job, and a job id compared by prefix (`j1` against
-/// `j10`).
+/// A stop of a job the agent does not hold retires every fence of it unless it is a
+/// `replaced` stop of a job with a fence retired under an allocation it names. With the
+/// ended attempt `(j1, a1)` fenced: a cancel, an end, a stop with no reason and one of a reason
+/// this version does not know each fence `j1` under `a2` (a cancel that overtook the start of
+/// the job placed here again runs nothing); a `replaced` stop of `j` and of `j2`, which the
+/// agent never held, fences them under every allocation; and the retired list on disk holds
+/// what each stop retired. It catches a stop judged by its job's ended attempt alone, which
+/// would let a cancelled job's next attempt run, one judged by any retired fence rather than
+/// one of the stopped job, and a job id matched by prefix (`j` against `j1`).
 #[test]
-fn a_stop_of_a_job_never_held_still_fences_every_allocation() {
+fn a_stop_fences_every_allocation_unless_it_replaces_an_ended_attempt() {
+    let reasons = [
+        Some(StopReason::Cancelled),
+        Some(StopReason::Ended),
+        Some(StopReason::Unknown),
+        None,
+    ];
+    for (n, reason) in reasons.into_iter().enumerate() {
+        let mut h = ended_job(&format!("fence-stop-{n}"));
+        let stop = Command::JobStop {
+            job_id: "j1".to_owned(),
+            reason,
+        };
+        h.apply(vec![stop]);
+        assert_eq!(h.life.retired_jobs(), ["j1"], "{reason:?}");
+        assert_eq!(
+            names(&h.apply(vec![job_start("j1", "a2")])),
+            ["skipped j1 FenceRetired"],
+            "{reason:?}"
+        );
+        assert_eq!(created(&h), ["j1"], "{reason:?}");
+    }
+
     let mut h = ended_job("fence-never-held");
     assert_eq!(
-        names(&h.apply(vec![replaced("j10"), replaced("j2")])),
-        ["stopped j10 Replaced", "stopped j2 Replaced"]
+        names(&h.apply(vec![replaced("j"), replaced("j2")])),
+        ["stopped j Replaced", "stopped j2 Replaced"]
     );
-    assert_eq!(h.life.retired_jobs(), ["j10", "j2"]);
-    for (job, allocation) in [("j10", "a1"), ("j2", "a1"), ("j2", "b7")] {
+    assert_eq!(h.life.retired_jobs(), ["j", "j2"]);
+    for (job, allocation) in [("j", "a1"), ("j2", "a1"), ("j2", "b7")] {
         let events = names(&h.apply(vec![job_start(job, allocation)]));
         assert_eq!(
             events,
@@ -383,7 +407,7 @@ fn a_stop_of_a_job_never_held_still_fences_every_allocation() {
         retired_list(&h),
         json!({ "retired": [
             { "job_id": "j1", "allocation_id": "a1" },
-            { "job_id": "j10" },
+            { "job_id": "j" },
             { "job_id": "j2" },
         ] })
     );
