@@ -108,6 +108,23 @@ Every refusal is found before the first write: a dry run shows the same refusals
 A rerun on a host that is set up changes nothing and exits 3, so it is safe to run again after an
 interruption or to check a host.
 
+## Memory kept for the agent
+
+The unit's cgroup holds two children: `supervisor/` (the agent and each container's supervisor)
+and `actions/` (every lease). `--supervisor-memory-min <bytes>` makes the agent write that many
+bytes to `supervisor/memory.min` when it sets its cgroups up, so the kernel does not reclaim the
+agent when the jobs or another process take nearly all of the host's memory. A `MemoryMin=` on
+the unit alone does not do this: under `memory_recursiveprot` the unit's protection is shared out
+among its children by their usage, so it mostly protects the jobs.
+
+The kernel protects `supervisor/` no further than the `memory.min` of the unit and of its slice,
+so set `MemoryMin=` on both to at least the same amount. At start the agent logs
+`js-agent: --supervisor-memory-min: <bytes> bytes kept for the agent (<unit>/supervisor/memory.min)`,
+and when a cgroup above the leaf holds less it warns, naming that cgroup and what it holds. A value
+above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with status 2 before it
+registers. The default, 0, keeps nothing. The jobs' memory does not change: leases still have no
+`memory.max`.
+
 ## When the agent stops or crashes
 
 Each job's container runs under a supervisor process of its own (the agent's binary in a helper
@@ -185,7 +202,9 @@ update hook's steps; on a crun node they go like this:
    that the old agent had not had acknowledged is kept in the state root and sent by the new
    agent, once. The new agent says hello as the agent process that handed the jobs over (the old
    agent leaves its process id in the state root, the file `handover-process`, and the new one
-   takes it at its start), so the server takes that hello at once: the node stays live in
+   takes it at its start; beside it the old agent leaves its version in `handover-version`, which
+   the new agent names in its start line, `js-agent: starting <version> pid <pid> (handed over
+   from <previous version>)`), so the server takes that hello at once: the node stays live in
    `js host list` through the update and is placed work again from the new agent's first
    heartbeat. Only when no id could be left or taken (an old agent from before the file, a file
    the new agent refuses, which it names in a warning, or one left longer ago than the old

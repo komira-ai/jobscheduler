@@ -5,11 +5,21 @@
 //! its `Prepare` again, and the `Mount` follows once that is taken. The providers here keep
 //! the sources they take and lose them when the test restarts them (`fake_providers`); the
 //! agent's own restart is `providers_restart`'s.
+//!
+//! A provider that follows the provider contract to the letter answers the `Mount` of a source
+//! it does not hold as prepared `FAILED_PRECONDITION` instead: the first such answer of a
+//! source is asked from the start the same way, and only the next fails the start
+//! `provider-failed`.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent::lifecycle::{Event, ProviderAnswer};
-use js_agent_wire::{HeldState, Layer, MountMode, Outcome};
+use js_agent_wire::{HeldState, JobMount, JobStartSpec, Layer, MountMode, MountSource, Outcome};
 
-use super::fake_providers::{FakeProviders, WAIT_MS, mount, prepare, rig, tree, with_layer};
+use super::fake_providers::{
+    FakeProviders, WAIT_MS, bare, mount, not_prepared, prepare, provided_mount, rig, tree,
+    with_layer, with_layer_and_mount,
+};
 use super::per_job::{job_start, listing};
 use super::{Harness, names};
 
@@ -72,7 +82,15 @@ const MOUNT: &str = "provider mount tier j1#0";
 /// source is not prepared here", and the message of the `provider-backoff` line that step
 /// gave is returned too.
 fn restarted(name: &str) -> (Harness, FakeProviders, String) {
-    let (mut h, providers) = rig(name, FakeProviders::keep_sources);
+    restarted_answering(name, not_prepared())
+}
+
+/// [`restarted`], the provider answering a `Mount` of a source it lost `lost`.
+fn restarted_answering(name: &str, lost: ProviderAnswer) -> (Harness, FakeProviders, String) {
+    let (mut h, providers) = rig(name, |providers| {
+        providers.keep_sources();
+        providers.answer_lost(lost);
+    });
     providers.then("tier", &mount("j1", 0), ProviderAnswer::Pending);
     providers.mounts_at("tier", "j1", 0, &tree(&h, "ro", "t1"));
     h.apply(vec![job_start(with_layer("j1"))]);
@@ -239,4 +257,201 @@ fn only_a_mount_answered_unavailable_is_followed_by_a_prepare() {
     h.clock.advance(2_000);
     assert_eq!(steps(&mut h), ["started j1"]);
     assert_eq!(asked(&h), [PREPARE, MOUNT, MOUNT, PREPARE, MOUNT]);
+}
+
+/// What a provider that follows the contract answers a `Mount` of a source it does not hold as
+/// prepared: `FAILED_PRECONDITION`, which the agent's client hands over as failed.
+fn not_held() -> ProviderAnswer {
+    ProviderAnswer::Failed("the source was not prepared".to_owned())
+}
+
+/// Asserts that a provider that restarted between the source's `Prepare` and its `Mount` and
+/// answers the `Mount` of the source it lost `FAILED_PRECONDITION` (as the provider contract
+/// names a source it does not hold as prepared) does not fail the start: the step says so in a
+/// `provider-backoff` line, the source's `Prepare` is sent again once the first wait is over
+/// and the `Mount` right after it, and the job runs on the directory the provider then
+/// answers. Catches a start failed `provider-failed` at the restart, which a rollout of the
+/// provider makes of every start between `Prepare` and `Mount` on every host at once.
+#[test]
+fn a_lost_source_answered_failed_precondition_is_asked_to_prepare_again() {
+    let (mut h, _providers, line) = restarted_answering("lost-failed", not_held());
+    assert!(
+        line.starts_with(
+            "the provider tier did not serve the Mount of source 0 (1 in a row): the source was \
+             not prepared; asked again in "
+        ),
+        "{line}"
+    );
+    assert_eq!(listing(&h, "j1").state, HeldState::Starting);
+    assert_eq!(
+        asked(&h),
+        [PREPARE, MOUNT],
+        "nothing before the wait is over"
+    );
+    h.clock.advance(1_000);
+    assert_eq!(steps(&mut h), ["started j1"]);
+    assert_eq!(asked(&h), [PREPARE, MOUNT, PREPARE, MOUNT]);
+    assert_eq!(listing(&h, "j1").state, HeldState::Running);
+}
+
+/// Asserts that a source is asked from the start after a `FAILED_PRECONDITION` `Mount` once
+/// per start: its `Mount` answered `FAILED_PRECONDITION`, then (after the `Prepare` sent
+/// again) unavailable, then (after the next `Prepare`) `FAILED_PRECONDITION` again fails the
+/// start `provider-failed` with the provider's reason at that step, the source is released,
+/// and no container is made. Catches a bound that an unavailable answer in between sets back,
+/// which would ask a provider that will never serve the source until the wait runs out.
+#[test]
+fn a_second_failed_precondition_mount_fails_the_start_whatever_came_between() {
+    let (mut h, providers) = rig("lost-failed-twice", |_| {});
+    let asked_mount = mount("j1", 0);
+    providers.then("tier", &asked_mount, not_held());
+    let not_ready = ProviderAnswer::Unavailable("not ready".to_owned());
+    providers.then("tier", &asked_mount, not_ready);
+    providers.always("tier", &asked_mount, not_held());
+    h.apply(vec![job_start(with_layer("j1"))]);
+    h.clock.advance(1_000);
+    h.life.step();
+    assert_eq!(asked(&h), [PREPARE, MOUNT, PREPARE, MOUNT]);
+    assert_eq!(
+        listing(&h, "j1").state,
+        HeldState::Starting,
+        "unavailable waits"
+    );
+    h.clock.advance(2_000);
+    h.life.step();
+    assert_eq!(asked(&h), [PREPARE, MOUNT, PREPARE, MOUNT, PREPARE, MOUNT]);
+    let result = listing(&h, "j1").result.expect("a result");
+    assert_eq!(result.outcome, Outcome::FailedToStart);
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("provider-failed: the source was not prepared")
+    );
+    assert_eq!(
+        finding(&h, "j1", "start-failed"),
+        "the provider tier cannot serve source 0 now: the source was not prepared"
+    );
+    steps(&mut h);
+    assert_eq!(providers.sent("release"), ["provider release tier j1#0"]);
+    assert!(h.fake.created().is_empty());
+}
+
+/// A start of `job_id` whose layer is `k1` of the provider `tier` (source 0) and which mounts
+/// `k3` of the provider `cas` read-only at `/opt/data` (source 1).
+fn with_layer_and_cas_mount(job_id: &str) -> JobStartSpec {
+    let on_cas = JobMount {
+        source: MountSource::Provider {
+            provider: "cas".to_owned(),
+            reference: "k3".to_owned(),
+        },
+        ..provided_mount("k3", "/opt/data", MountMode::ReadOnly)
+    };
+    JobStartSpec {
+        mounts: vec![on_cas],
+        ..with_layer(job_id)
+    }
+}
+
+/// The source a provider call's log line names, as `<provider> <run>#<index>`.
+fn source_of(line: &str) -> String {
+    line.split(' ')
+        .skip(2)
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Asserts that two providers that restart together while three starts wait on them (five
+/// sources: two of `tier` for `j1`, one of `tier` and one of `cas` for `j2`, one of `tier`
+/// for `j3`, every first `Mount` still out) lose no start: the step after the restart gives
+/// one `provider-backoff` line for each start, every source then sends its `Prepare` and
+/// `Mount` again once (no source more than twice each, none forgotten), every call of a
+/// source names the attempt its first `Prepare` named, the three starts have three attempts,
+/// and every job runs, 1 s after the restart, whichever provider each source is on. The
+/// providers are answered as tierstore answers ("the source is not prepared here") in one
+/// pass and as the contract has it (`FAILED_PRECONDITION`) in the other. Catches a restart
+/// that fails or forgets a start when several wait at once, a source of a second provider or
+/// a second source of a start left out, and a `Prepare` sent again under another attempt than
+/// the source's, which a provider that reads attempts takes for another start.
+#[test]
+fn a_restart_under_several_starts_and_providers_loses_no_start() {
+    for (n, lost) in [not_prepared(), not_held()].into_iter().enumerate() {
+        let mut h = bare(&format!("lost-many-{n}"));
+        let providers = FakeProviders::new(&["cas", "tier"], &h.log);
+        providers.keep_sources();
+        providers.answer_lost(lost);
+        let sources = [
+            ("tier", "j1", 0),
+            ("tier", "j1", 1),
+            ("tier", "j2", 0),
+            ("cas", "j2", 1),
+            ("tier", "j3", 0),
+        ];
+        for (provider, run, index) in sources {
+            providers.then(provider, &mount(run, index), ProviderAnswer::Pending);
+            let path = tree(&h, "ro", &format!("{run}-{index}"));
+            providers.mounts_at(provider, run, index, &path);
+        }
+        h.life
+            .attach_providers(Box::new(providers.clone()), WAIT_MS);
+        h.apply(vec![
+            job_start(with_layer_and_mount("j1")),
+            job_start(with_layer_and_cas_mount("j2")),
+            job_start(with_layer("j3")),
+        ]);
+        assert_eq!(
+            providers.sent("mount").len(),
+            5,
+            "{n}: every first Mount out"
+        );
+        providers.restart();
+        let backoffs: BTreeSet<String> = names(&h.life.step()).into_iter().collect();
+        let want: BTreeSet<String> = ["j1", "j2", "j3"]
+            .map(|run| format!("finding {run} provider-backoff"))
+            .into();
+        assert_eq!(backoffs, want, "{n}");
+        h.clock.advance(1_000);
+        for _ in 0..8 {
+            h.life.step();
+        }
+        for run in ["j1", "j2", "j3"] {
+            assert_eq!(listing(&h, run).state, HeldState::Running, "{n}: {run}");
+        }
+        let mut calls: BTreeMap<String, (usize, usize, BTreeSet<u64>)> = BTreeMap::new();
+        for (kind, line, attempts) in ["prepare", "mount"].into_iter().flat_map(|kind| {
+            providers
+                .attempts(kind)
+                .into_iter()
+                .map(move |(line, attempts)| (kind, line, attempts))
+        }) {
+            let entry = calls.entry(source_of(&line)).or_default();
+            match kind {
+                "prepare" => entry.0 += 1,
+                _ => entry.1 += 1,
+            }
+            entry.2.extend(attempts);
+        }
+        let named: Vec<String> = sources
+            .iter()
+            .map(|(provider, run, index)| format!("{provider} {run}#{index}"))
+            .collect();
+        assert_eq!(
+            calls.keys().cloned().collect::<BTreeSet<_>>(),
+            named.iter().cloned().collect::<BTreeSet<_>>(),
+            "{n}"
+        );
+        let mut by_run: BTreeMap<String, u64> = BTreeMap::new();
+        for (source, (prepares, mounts, attempts)) in &calls {
+            assert_eq!((*prepares, *mounts), (2, 2), "{n}: {source}");
+            assert_eq!(attempts.len(), 1, "{n}: {source} named {attempts:?}");
+            let attempt = *attempts.first().expect("an attempt");
+            let run = source.split(['#', ' ']).nth(1).expect("a run").to_owned();
+            assert_eq!(
+                *by_run.entry(run).or_insert(attempt),
+                attempt,
+                "{n}: {source}"
+            );
+        }
+        let distinct: BTreeSet<u64> = by_run.values().copied().collect();
+        assert_eq!(distinct.len(), 3, "{n}: {by_run:?}");
+    }
 }

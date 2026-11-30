@@ -56,6 +56,8 @@ use crate::telemetry::{HostLoad, Telemetry};
 mod curve_room;
 #[path = "jobs.rs"]
 pub mod jobs;
+#[path = "jobs_oldest.rs"]
+pub mod jobs_oldest;
 #[path = "jobs_retry.rs"]
 mod jobs_retry;
 #[path = "jobs_seen.rs"]
@@ -100,7 +102,7 @@ pub struct Settings {
     /// Whether the history learns a CPU and a memory profile for each class, and whether the
     /// curve hosts book by them (`--placement-curves`); off by default. Placement is the same
     /// with [`Curves::Off`] and [`Curves::Shadow`]; with [`Curves::On`] a job of a class that
-    /// passes its checks is placed on a curve host by its CPU over time, not by its flat number
+    /// has kept a run is placed on a curve host by its CPU over time, not by its flat number
     /// ([`CurveSettings`]).
     pub curves: Curves,
 }

@@ -63,9 +63,9 @@ pub enum ResultReason {
     /// The kernel ended it because its host ran short of memory, not for its own limit
     /// ([`JobEnd::HostMemory`]): the fault is the host's (`docs/design/memory-over-time.md`,
     /// build step 1). It is the reason of an attempt the job service ran again on another
-    /// host, and of a job it failed once [`crate::MAX_HOST_MEMORY_RETRIES`] such attempts were
-    /// run again. Job sizing takes what it held until then as a lower bound of what its class
-    /// needs.
+    /// host; of a job only when a cancel was asked for before the kill, since a cancel wins over
+    /// the retry ([`crate::host_memory_retry()`]).
+    /// Job sizing takes what it held until then as a lower bound of what its class needs.
     HostMemory,
 }
 
@@ -276,9 +276,9 @@ pub enum JobEnd {
     },
     /// The kernel's OOM killer ended it because its host ran short of memory, not for a limit
     /// of its own, as its host's agent reported: failed, its exit status kept. The job service
-    /// ends the attempt so and runs the job again on another host, whatever its retry policy,
-    /// until [`crate::MAX_HOST_MEMORY_RETRIES`] such attempts were run again
-    /// (`docs/design/memory-over-time.md`, build step 1a).
+    /// ends the attempt so and runs the job again on another host, whatever its retry policy
+    /// and however often, with more memory when it sizes the job ([`crate::host_memory_retry()`],
+    /// `docs/design/memory-over-time.md`, build step 1a).
     HostMemory {
         /// The exit code, when the killed process gave one.
         exit_code: Option<i32>,

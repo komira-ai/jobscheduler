@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use js_agent::update_hook::config::{Reason, cleanup, cutover, rollback, verify};
 use js_agent::update_hook::{Class, Outcome};
 
-use super::rig::{Rig, Say};
+use super::rig::{RESTARTED, Rig, Say};
 
 /// The flags the host runs on, and the package places again.
 const FLAGS: &str = "--server=https://js.example:7300\n--pool=farm\n";
@@ -121,7 +121,7 @@ fn changed_files_restart_and_verify_waits_for_the_new_session() {
     update_to_cutover(&rig, OTHER);
     let done = rig.run(cutover);
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
-    assert_eq!(done.report, Default::default());
+    assert_eq!(done.report.detail.as_deref(), Some(RESTARTED));
     assert_eq!(rig.calls(), ["stop", "start"]);
     let record = rig.record().unwrap();
     assert_eq!(
@@ -314,11 +314,11 @@ fn a_copy_that_cannot_be_compared_is_a_change() {
     assert_eq!(rig.calls(), ["stop", "start"]);
     let detail = done.report.detail.unwrap();
     let opening = format!(
-        "the files in place could not be compared with the kept copy ({}: ",
+        "{RESTARTED}; the files in place could not be compared with the kept copy ({}: ",
         index.display()
     );
     assert!(detail.starts_with(&opening), "{detail}");
-    assert!(detail.ends_with("): the unit was restarted"), "{detail}");
+    assert!(detail.ends_with(')'), "{detail}");
     assert!(rig.record().unwrap().restarted);
 }
 

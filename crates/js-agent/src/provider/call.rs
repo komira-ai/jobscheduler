@@ -141,8 +141,9 @@ async fn transact(channel: Channel, agent: &str, call: ProviderCall) -> Provider
 
 /// What a provider's reply is to the lifecycle: `INVALID_ARGUMENT` is the request wrong in
 /// itself, refused on every host; `FAILED_PRECONDITION` is the provider's own state, which
-/// fails the call on this host only; every other failure (`UNAVAILABLE`, a connection that
-/// could not be made, any other code) is a try again later.
+/// fails the call on this host only (the lifecycle asks a source whose first `Mount` is
+/// answered so from the start once, `machine::providing`); every other failure
+/// (`UNAVAILABLE`, a connection that could not be made, any other code) is a try again later.
 fn answer(result: Result<Option<String>, Status>) -> ProviderAnswer {
     match result {
         Ok(done) => ProviderAnswer::Done(done),

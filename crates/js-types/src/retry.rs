@@ -16,7 +16,7 @@
 //! ([`AttemptEnd::Memory`]) is one the server runs again outside the policy, with a larger
 //! booking and a bound of its own (`js_jobs::memory_retry`); the policy never retries it.
 //! A job the kernel ended for its host's memory ([`AttemptEnd::HostMemory`]) is run again
-//! outside the policy too, at once and a bounded number of times
+//! outside the policy too, at once and however often
 //! (`docs/design/memory-over-time.md`, build step 1a); the policy never retries it either.
 //!
 //! The wait before attempt `n + 1` is `min(max, initial × 2^min(n - 1, 12) × (1 + j))`, with

@@ -28,10 +28,16 @@
 //!   `Prepare` is sent again, and the `Mount` follows it once it is taken, because a provider
 //!   that restarted has lost what it was asked before and answers a source it does not know
 //!   so (tierstore: "the source is not prepared here"). That `Prepare`'s success does not end
-//!   the failures in a row, so the waits still grow while the `Mount` fails. One that
+//!   the failures in a row, so the waits still grow while the `Mount` fails. The first
+//!   `Mount` of a source answered `FAILED_PRECONDITION` is asked from the start again the
+//!   same way, with its wait and a `provider-backoff` line, because the provider contract
+//!   names a source a provider does not hold as prepared among that code's causes, and a
+//!   provider that restarted holds none: every host restarts its provider at a rollout, so
+//!   a start failed for it would meet the same answer on the next host. One that
 //!   refuses the request as wrong in itself (`INVALID_ARGUMENT`) fails the start
 //!   `provider-refused`, the job's own fault; one that cannot serve it in its present state
-//!   (`FAILED_PRECONDITION`) fails it `provider-failed`, the host's, so the server places the
+//!   (`FAILED_PRECONDITION` to a `Prepare`, or to a source's `Mount` after that first one)
+//!   fails it `provider-failed`, the host's, so the server places the
 //!   job again elsewhere; a directory that is not an absolute path in normal form beneath a
 //!   mount root of the agent's (a root it may write, for a read-write mount) fails it
 //!   (`input-not-allowed`). Each of the two provider codes is followed by the provider's
@@ -124,8 +130,12 @@ struct Wanted {
     /// The pace of its calls.
     pace: Pace,
     /// The `Prepare` is sent again because the provider answered the `Mount` unavailable
-    /// after it had taken the ref: its success keeps the failures in a row.
+    /// (or, once, `FAILED_PRECONDITION`) after it had taken the ref: its success keeps the
+    /// failures in a row.
     again: bool,
+    /// A `Mount` of the source was answered `FAILED_PRECONDITION` and the source was asked
+    /// from the start again: the next such answer fails the start.
+    failed_once: bool,
 }
 
 impl Wanted {
@@ -140,6 +150,7 @@ impl Wanted {
             why: "no answer".to_owned(),
             pace: Pace::default(),
             again: false,
+            failed_once: false,
         }
     }
 
@@ -227,11 +238,12 @@ impl Wanted {
     }
 
     /// Asks the provider for what this source still lacks, at `now_ms`: `Prepare` until it
-    /// is taken, then `Mount` until the directory is answered; a `Mount` answered unavailable
-    /// has the next ask send the `Prepare` again first, as the provider may have restarted
-    /// and lost the source. A provider that has not answered its sweep is not asked; nor is a source whose pace has it wait, nor (for a
-    /// `Prepare` not out yet) one whose provider's gate is shut. A call that failed and now
-    /// waits is given back, for the start's backoff line.
+    /// is taken, then `Mount` until the directory is answered; a `Mount` answered unavailable,
+    /// or the first one of the source answered `FAILED_PRECONDITION`, has the next ask send
+    /// the `Prepare` again first, as the provider may have restarted and lost the source. A
+    /// provider that has not answered its sweep is not asked; nor is a source whose pace has
+    /// it wait, nor (for a `Prepare` not out yet) one whose provider's gate is shut. A call
+    /// that failed and now waits is given back, for the start's backoff line.
     fn ask(
         &mut self,
         (run_id, attempt): (&str, u64),
@@ -299,6 +311,13 @@ impl Wanted {
             ProviderAnswer::Done(Some(path)) => self.accept(path, roots).map(|()| None),
             ProviderAnswer::Done(None) => {
                 self.why = "the provider answered no directory".to_owned();
+                Ok(step.map(|step| self.backed("Mount", step)))
+            }
+            ProviderAnswer::Failed(why) if !self.failed_once => {
+                self.failed_once = true;
+                self.why = why;
+                self.prepared = false;
+                self.again = true;
                 Ok(step.map(|step| self.backed("Mount", step)))
             }
             other => {

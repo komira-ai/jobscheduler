@@ -22,7 +22,9 @@ pub struct Finding {
 pub enum Skip {
     /// The fence of this start (its job id with its allocation id) is retired: the job
     /// ended, was stopped or cancelled, was not started for a silence of the server, or a stop
-    /// that named no allocation retired every fence of the job. Nothing is made or booked.
+    /// that named no allocation retired every fence of the job (any stop of a job the agent
+    /// does not hold but a `replaced` one of a job with a fence retired under an allocation it
+    /// names). Nothing is made or booked.
     /// The same job under another allocation is another fence.
     FenceRetired,
     /// The agent already holds as many jobs as a heartbeat can list, so it took on no

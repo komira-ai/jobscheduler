@@ -41,9 +41,10 @@ enum PredictionBasis {
   PREDICTION_BASIS_NAMED = 2;
   // The job's class has no profile, so the flat number is the prediction.
   PREDICTION_BASIS_NO_PROFILE = 3;
-  // The class has a CPU curve that did not pass every check, so the flat number is the
-  // prediction; CpuPrediction.failed_checks names the checks that failed. Memory
-  // never has this basis.
+  // The class has a CPU profile but no curve to book, so the flat number is the prediction;
+  // CpuPrediction.failed_checks names the checks that failed. A class books its curve from
+  // its first CPU run kept, so a profile with none; a server of a release before booked a
+  // curve only while all four checks held. Memory never has this basis.
   PREDICTION_BASIS_GATED = 4;
   // The memory of the job's class was not scored, so the flat number is the prediction.
   // CPU never has this basis.
@@ -66,10 +67,16 @@ message UsageRecord {
   // How long the job ran, from running to its end, in milliseconds. 0 for a job that did
   // not run.
   uint64 run_ms = 4;
-  // The job's state when the booking ended: its ended state, or queued for a booking freed
-  // by a failed whole-host prepare.
+  // How the attempt the booking was for ended: succeeded, failed, cancelled, lost, or failed
+  // to start (a booking freed by a failed whole-host prepare, a start that timed out or was
+  // refused, whether or not the job is queued again). A lease whose time to live ran out is lost.
+  // Never queued, placed, starting or running.
+  // Unspecified only for a booking given back whose record does not say how it ended: a
+  // lease's, one recorded by a server from before the attempt's end was kept with the booking,
+  // or one whose job the server no longer held when the booking was freed.
   JobState end_state = 5;
-  // How the job ended, as its result says. Unspecified for a job without a result.
+  // How the attempt ended, as its result says. Unspecified for an attempt without a result
+  // (lost, or failed to start), and wherever end_state is.
   ResultReason ended_reason = 6;
   // When the booking ended, in milliseconds since the Unix epoch. A usage window selects
   // records by it.
@@ -184,7 +191,8 @@ message CpuPrediction {
   // host the settings name for curves.
   bool judged_by_curve = 5;
   // The curve of the job's kind, in millicores: 65 values, as for curve_millis. Set when the
-  // class has no passing curve and the kind's passes. It booked the job when the basis is
+  // class has no curve and the kind has one (for a server of a release before: no passing
+  // curve, and the kind's passed). It booked the job when the basis is
   // CURVE (the kind curves mode on); with any other basis it is recorded and booked nothing.
   // Empty when there is none.
   repeated uint64 kind_curve_millis = 6;

@@ -7,14 +7,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use js_agent::own_host::{HttpLease, Lease as _, RequestLimit};
-use js_agent::update_hook::config::{Done, Params, Reason, Record, run_on, run_step};
+use js_agent::update_hook::config::{Done, Params, Reason, Record, Tools, run_on, run_step};
 use js_agent::update_hook::{Class, LaunchUnits, Machine, Outcome, Step, Units};
 use js_agent::{CredentialFile, Login};
 
 use super::super::lease_stub::{Reply, Stub};
 use super::super::step_rig::as_root;
 use super::super::unit_conformance::{Exit, Launchctl, Service, plist_of};
-use super::rig::{Ticks, UNIT, UnitScript, text};
+use super::rig::{NoPrograms, Ticks, UNIT, UnitScript, text};
 use crate::cordon::http::enrol;
 use crate::support::Scratch;
 
@@ -81,14 +81,13 @@ impl Tree {
             own_host_id: &own_host_id,
             ..Machine::system()
         };
-        run_on(
-            step,
-            artifact,
-            &self.params,
-            &machine,
+        let tools = Tools {
             units,
-            &Ticks::default(),
-        )
+            clock: &Ticks::default(),
+            runner: &NoPrograms,
+            proc: &self._files.path("proc"),
+        };
+        run_on(step, artifact, &self.params, &machine, &tools)
     }
 }
 
@@ -569,7 +568,13 @@ fn on_launchd_changed_files_restart_and_wait_for_the_new_session() {
         "{:?}",
         update.cutover
     );
-    assert_eq!(update.cutover.report, Default::default());
+    assert_eq!(
+        update.cutover.report.detail.as_deref(),
+        Some(
+            "the unit was stopped and started (not in place: cannot read the main process of \
+             com.example.agent: /usr/bin/systemctl: no program runs in this test)"
+        )
+    );
     assert_eq!(
         update.verify.outcome,
         Outcome::Success,

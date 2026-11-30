@@ -20,6 +20,7 @@ pub fn to_wire(reading: &Reading) -> NodeLoad {
         active_file_bytes: sample.active_file_bytes,
         host_nonfile_bytes: sample.host_nonfile_bytes,
         host_swap_used_bytes: sample.host_swap_used_bytes,
+        agent_rss_bytes: sample.agent_rss_bytes,
         actions_cpu_limited: sample.cpu_limited,
         covered: reading.covered.clone(),
         clocks: reading

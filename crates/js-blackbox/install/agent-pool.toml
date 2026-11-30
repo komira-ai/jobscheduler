@@ -1,0 +1,8 @@
+name = "hosts"
+class = "whole-node"
+max_machines = 4
+[shape]
+cpu_millis = 8000
+memory_bytes = 17179869184
+[capabilities]
+arch = "x86_64"

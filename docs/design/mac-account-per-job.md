@@ -71,7 +71,7 @@ A uid whose deletion has not been shown complete is held: its lease stays live i
 1. `kill-uid`, unchanged: kill every process of the uid, boot out its launchd domains, remove its crontab and `at` jobs, look until none is left.
 2. Remove its System V IPC objects, unchanged.
 3. Sweep the shared places of the uid's files (`/Users/Shared`, `/private/tmp`, `/private/var/tmp`, the launchd per-uid records), unchanged.
-4. Delete the record (OpenDirectory), then remove the home whole and the uid's entry under `/private/var/folders` whole.
+4. Delete the record (OpenDirectory), then remove the home whole (every filesystem mounted in it unmounted first) and the uid's entry under `/private/var/folders` whole.
 5. Show it gone. Each of these must hold:
    - no record by the name, and none by the uid (`getpwnam`, `getpwuid`);
    - no process of the uid, and its launchd domains read as gone, as `kill-uid` judges them;
