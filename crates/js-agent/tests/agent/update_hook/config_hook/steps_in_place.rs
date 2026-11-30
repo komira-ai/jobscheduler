@@ -402,11 +402,13 @@ fn a_cutover_run_again_after_a_restart_began_restarts() {
     assert_eq!(rig.agent_looks.get(), 0);
 }
 
-/// Asserts that a request that cannot be written, and one that cannot be looked at after the
-/// signal, fail `cutover` (`stop_failed`, class environment) with the unit not stopped.
+/// Asserts that a request that cannot be written fails `cutover` (`stop_failed`, class
+/// environment) with nothing signalled, stopped or recorded, and that the rerun once it can be
+/// written writes it and signals; and that a request that cannot be looked at after the signal
+/// fails the step with the unit not stopped.
 ///
-/// Catches a signal sent with no request on disk, and a request taken for gone because it
-/// could not be looked at.
+/// Catches a signal sent with no request on disk, a rerun that takes a request never written for
+/// one the agent took, and a request taken for gone because it could not be looked at.
 #[test]
 fn a_request_that_cannot_be_written_or_looked_at_fails_the_cutover() {
     let rig = in_place("config-in-place-unwritable");
@@ -422,6 +424,14 @@ fn a_request_that_cannot_be_written_or_looked_at_fails_the_cutover() {
         "{done:?}"
     );
     assert!(rig.calls().is_empty());
+    assert!(rig.record().is_none());
+    fs::remove_dir_all(rig.params.state_root.join("handover.tmp")).unwrap();
+    rig.on_kill.set(OnKill::Ignores);
+    let done = rig.run(cutover);
+    assert_eq!(done.report.reason, Some(Reason::StopFailed), "{done:?}");
+    assert_eq!(rig.calls(), ["kill"]);
+    assert!(rig.handover_file().is_file());
+    assert!(rig.record().unwrap().in_place);
 
     let rig = in_place("config-in-place-unreadable");
     rig.on_kill.set(OnKill::Breaks);
@@ -430,7 +440,7 @@ fn a_request_that_cannot_be_written_or_looked_at_fails_the_cutover() {
     assert_eq!(done.report.class, Class::Environment);
     assert!(
         detail(&done).starts_with(&format!(
-            "cannot look at the request that the agent of {UNIT} hand its jobs over: "
+            "cannot look at the request that the agent of {UNIT} hands its jobs over: "
         )),
         "{done:?}"
     );
@@ -501,8 +511,8 @@ fn a_rollback_that_cannot_hand_over_in_place_removes_the_request_before_the_stop
     assert_eq!(done.report.class, Class::Environment);
     assert!(
         detail(&done).starts_with(
-            "cannot remove the request of the cutover that the agent hand its jobs over in place, \
-             so a stop would not drain: "
+            "cannot remove the request that the agent hands its jobs over in place, so a stop \
+             would not drain: "
         ),
         "{done:?}"
     );
@@ -534,4 +544,56 @@ fn a_rollback_in_place_not_taken_within_its_bound_fails() {
              is left for it"
         )
     );
+}
+
+/// Asserts that a `cutover` that does not hand over in place removes a request a killed run
+/// left before it stops the unit, and that one it cannot remove fails it (`stop_failed`, class
+/// environment) with nothing stopped or recorded.
+///
+/// Catches a stop that finds a stale request and hands the runs over instead of draining.
+#[test]
+fn a_cutover_that_restarts_removes_a_request_left_before_the_stop() {
+    let rig = in_place("config-in-place-stale");
+    fs::write(rig.handover_file(), "left by a killed run\n").unwrap();
+    *rig.agent.borrow_mut() = Err("the unit has no main process".to_owned());
+    let done = rig.run(cutover);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(rig.calls(), ["stop", "start"]);
+    assert!(!rig.handover_file().exists());
+
+    let rig = in_place("config-in-place-stale-stuck");
+    fs::create_dir(rig.handover_file()).unwrap();
+    fs::write(rig.handover_file().join("x"), "").unwrap();
+    *rig.agent.borrow_mut() = Err("the unit has no main process".to_owned());
+    let done = rig.run(cutover);
+    assert_eq!(done.report.reason, Some(Reason::StopFailed), "{done:?}");
+    assert_eq!(done.report.class, Class::Environment);
+    assert!(rig.calls().is_empty());
+    assert!(rig.record().is_none());
+}
+
+/// Asserts that a unit whose state cannot be read after the signal fails the step as a read
+/// of the unit does (`stop_failed`, class environment), whether the signal was sent or refused.
+///
+/// Catches a hand-over taken for done with the unit's state unknown.
+#[test]
+fn a_unit_that_cannot_be_read_after_the_signal_fails_the_cutover() {
+    for on_kill in [OnKill::Takes, OnKill::Refused(&[])] {
+        let rig = in_place("config-in-place-no-show");
+        rig.on_kill.set(on_kill);
+        rig.units.fail.borrow_mut().push("show");
+        let done = rig.run(cutover);
+        assert_eq!(
+            done.report.reason,
+            Some(Reason::StopFailed),
+            "{on_kill:?}: {done:?}"
+        );
+        assert_eq!(done.report.class, Class::Environment, "{on_kill:?}");
+        assert_eq!(
+            detail(&done),
+            format!("cannot read the state of {UNIT}: show failed"),
+            "{on_kill:?}"
+        );
+        assert_eq!(rig.calls(), ["kill"], "{on_kill:?}");
+    }
 }

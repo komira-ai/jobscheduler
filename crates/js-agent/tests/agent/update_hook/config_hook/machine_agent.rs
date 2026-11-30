@@ -118,7 +118,7 @@ impl Host {
 /// The flags of the host: a server and a pool, and `extra`.
 fn flags(extra: &[&'static str]) -> Vec<&'static str> {
     let mut flags = vec![
-        "--server=http://127.0.0.1:1",
+        "--server=https://js.example:7300",
         "--pool=farm",
         "--host-id=web-04",
     ];

@@ -275,15 +275,20 @@ fn cutover_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
         record.session_read = true;
     }
     // A rerun keeps the way the first run chose; why the first run did not hand over in place
-    // is told by that run.
-    let begun = record.restart_begun;
+    // is told by that run. The request is written before the mark, so a record that says
+    // `in_place` always had its request written: one a rerun finds gone was taken. A request
+    // that a run killed before its mark left is removed before a stop.
     let mut not_in_place = None;
-    let root = match (begun, record.in_place) {
+    let root = match (record.restart_begun, record.in_place) {
         (true, true) => Some(in_place::reopen(&params.state_root)?),
         (true, false) => None,
         (false, _) => match in_place::way(env, params) {
-            Ok(root) => Some(root),
+            Ok(root) => {
+                in_place::request(&params.unit, &root)?;
+                Some(root)
+            }
             Err(why) => {
+                withdraw(params)?;
                 not_in_place = Some(why);
                 None
             }
@@ -297,11 +302,7 @@ fn cutover_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
         .saturating_sub(START_WAIT_SECS + CUTOVER_MARGIN_SECS);
     let mut told = match &root {
         Some(root) => {
-            if begun {
-                in_place::resume(env, &params.unit, root, stop_secs)?;
-            } else {
-                in_place::hand_over(env, &params.unit, root, stop_secs)?;
-            }
+            in_place::resume(env, &params.unit, root, stop_secs)?;
             IN_PLACE.to_owned()
         }
         None => {
@@ -630,10 +631,11 @@ fn rollback_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
     Ok(success_with(format!("{restored}{way}; {hello}{stays}")))
 }
 
-/// Removes the request a `cutover` in place wrote, before a `rollback` that cannot hand over in
-/// place stops the unit: an agent that had not taken it would hand its jobs over at the stop
-/// instead of draining, and a unit started with the runs still in its cgroup can be refused. A
-/// request that cannot be removed fails the step, class environment, with the unit untouched.
+/// Removes a request a `cutover` in place wrote, before a `cutover` or `rollback` that does not
+/// hand over in place stops the unit: an agent that had not taken it would hand its jobs over at
+/// the stop instead of draining, and a unit started with the runs still in its cgroup can be
+/// refused. A request that cannot be removed fails the step, class environment, with the unit
+/// untouched.
 fn withdraw(params: &Params) -> Result<(), Done> {
     handover::remove(&params.state_root)
         .map(|_| ())
@@ -641,8 +643,8 @@ fn withdraw(params: &Params) -> Result<(), Done> {
             environment(
                 Reason::StopFailed,
                 format!(
-                    "cannot remove the request of the cutover that the agent hand its jobs over in \
-                     place, so a stop would not drain: {why}"
+                    "cannot remove the request that the agent hands its jobs over in place, so a \
+                     stop would not drain: {why}"
                 ),
             )
         })

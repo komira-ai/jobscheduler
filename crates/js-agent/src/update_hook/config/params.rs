@@ -5,7 +5,7 @@
 //! first install) and ignores the rest. Every key of [`KEYS`] is required and any other key is
 //! refused:
 //!
-//! - `unit`: the systemd unit (a launchd label on a Mac) of the agent the hook restarts;
+//! - `unit`: the systemd unit (a launchd label on a Mac) of the agent the hook hands the files over to;
 //! - `flags_file`: the host's agent flags, the file `js-agent --flags-file` reads, where the
 //!   hook finds the lease server, the certificate to trust and the host id;
 //! - `token_file` and `state_root`: the agent's `--token-file` and `--state-root`, where the
@@ -89,7 +89,7 @@ pub enum ParamsError {
 /// What the hook reads of its params file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Params {
-    /// The unit the hook restarts (`unit`).
+    /// The unit of the agent the hook hands the files over to (`unit`).
     pub unit: String,
     /// The host's agent flags (`flags_file`).
     pub flags_file: PathBuf,

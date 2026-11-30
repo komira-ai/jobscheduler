@@ -111,25 +111,31 @@ pub(super) fn hand_over(
     root: &StateRoot,
     bound_secs: u64,
 ) -> Result<(), Done> {
+    request(unit, root)?;
+    signal(env, unit, root, bound_secs)
+}
+
+/// Writes the request, the handover file of the agent's state root.
+pub(super) fn request(unit: &str, root: &StateRoot) -> Result<(), Done> {
     root.request_handover().map_err(|why| {
         environment(
             Reason::StopFailed,
             format!("cannot ask the agent of {unit} to hand its jobs over in place: {why}"),
         )
-    })?;
-    signal(env, unit, root, bound_secs)
+    })
 }
 
-/// Carries on with a hand-over a run began: the signal again while the request is there (an
-/// agent that has taken it ignores a repeat), else the wait alone, which ends at once with the
-/// unit active.
+/// Carries on with a hand-over whose request is written (see [`request`]): the signal while the
+/// request is there (an agent that has taken it ignores a repeat), else the wait alone, which
+/// ends at once with the unit active. A request that cannot be looked at is signalled, and the
+/// wait then fails on it.
 pub(super) fn resume(
     env: &Env<'_>,
     unit: &str,
     root: &StateRoot,
     bound_secs: u64,
 ) -> Result<(), Done> {
-    if pending(unit, root)? {
+    if root.handover_pending().unwrap_or(true) {
         signal(env, unit, root, bound_secs)
     } else {
         wait_taken(env, unit, root, bound_secs)
@@ -164,7 +170,7 @@ fn pending(unit: &str, root: &StateRoot) -> Result<bool, Done> {
         environment(
             Reason::StopFailed,
             format!(
-                "cannot look at the request that the agent of {unit} hand its jobs over: {why}"
+                "cannot look at the request that the agent of {unit} hands its jobs over: {why}"
             ),
         )
     })
