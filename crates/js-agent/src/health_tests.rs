@@ -8,6 +8,7 @@ use std::thread;
 use js_agent_wire::Taint;
 
 use super::{Health, NO_SESSION, OWN_TAINT, REQUEST_CAP, Route, Verdict, request_line, respond};
+use crate::running::Running;
 
 fn taint(reason: &str, check: Option<&str>, run: Option<&str>) -> Taint {
     Taint {
@@ -22,6 +23,24 @@ fn residue() -> Taint {
 }
 
 const SERVER_RESIDUE: &str = "the lease server holds a taint on this host (reason residue, check daemonised-child, run run-1)";
+
+/// The program the tests' routes say they are: a fixed version that started at a fixed time.
+fn running() -> Running {
+    Running {
+        version: "1.2.3",
+        started_secs: Some(1_800_000_000),
+    }
+}
+
+/// A route on a free loopback port that says [`running`].
+fn bound() -> Route {
+    let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    Route::bind(addr, running()).unwrap()
+}
+
+/// The answer of `GET /version` for [`running`].
+const VERSION_ANSWER: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 33\r\n\
+                              Connection: close\r\n\r\nversion 1.2.3\nstarted 1800000000\n";
 
 fn not_placeable(why: &str) -> Verdict {
     Verdict::NotPlaceable(why.to_owned())
@@ -242,7 +261,7 @@ const PLACEABLE_ANSWER: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nC
 fn the_route_answers_the_verdict_on_get_healthz_and_404_to_anything_else() {
     let health = admitted();
     assert_eq!(
-        respond(&health, b"GET /healthz HTTP/1.1\r"),
+        respond(&health, &running(), b"GET /healthz HTTP/1.1\r"),
         PLACEABLE_ANSWER
     );
     health.own_taint(true, None);
@@ -252,7 +271,10 @@ fn the_route_answers_the_verdict_on_get_healthz_and_404_to_anything_else() {
          Connection: close\r\n\r\n{body}",
         body.len()
     );
-    assert_eq!(respond(&health, b"GET /healthz HTTP/1.0"), refused);
+    assert_eq!(
+        respond(&health, &running(), b"GET /healthz HTTP/1.0"),
+        refused
+    );
     let missing = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\
                    Connection: close\r\n\r\nnot found\n";
     for line in [
@@ -262,14 +284,47 @@ fn the_route_answers_the_verdict_on_get_healthz_and_404_to_anything_else() {
         b"",
         b"\xff\xfe /healthz",
     ] {
-        assert_eq!(respond(&health, line), missing, "{line:?}");
+        assert_eq!(respond(&health, &running(), line), missing, "{line:?}");
+    }
+}
+
+/// Asserts the answer of `GET /version`: `200` with the version and the start in whole seconds,
+/// the same whatever the verdict, and `started unknown` for a program whose start is not known;
+/// and that `POST /version`, `GET /version/x` and `GET /versions` are `404`. It catches a route
+/// that answers `404` to `/version`, a body that follows the verdict, a missing start said as 0,
+/// and a path matched by its prefix.
+#[test]
+fn the_route_answers_get_version_with_the_version_and_the_start() {
+    let health = admitted();
+    let get = b"GET /version HTTP/1.1\r";
+    assert_eq!(respond(&health, &running(), get), VERSION_ANSWER);
+    health.own_taint(true, None);
+    assert_eq!(respond(&health, &running(), get), VERSION_ANSWER);
+    let unknown = Running {
+        started_secs: None,
+        ..running()
+    };
+    let body = "version 1.2.3\nstarted unknown\n";
+    let said = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    assert_eq!(respond(&health, &unknown, get), said);
+    for line in [
+        &b"POST /version HTTP/1.1\r"[..],
+        b"GET /version/x HTTP/1.1\r",
+        b"GET /versions HTTP/1.1\r",
+    ] {
+        let answer = respond(&health, &running(), line);
+        assert!(answer.starts_with("HTTP/1.1 404 Not Found\r\n"), "{line:?}");
     }
 }
 
 /// Runs `ask` against a route on a free loopback port that answers from `health`, and stops
 /// the route before it returns, whether `ask` panicked or not (a panic is raised again).
 fn serving<T>(health: &Health, ask: impl FnOnce(SocketAddr) -> T) -> T {
-    let route = Route::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let route = bound();
     let stop = AtomicBool::new(false);
     let result = thread::scope(|scope| {
         scope.spawn(|| route.serve(health, &stop));
@@ -297,12 +352,14 @@ fn ask(addr: SocketAddr, request: &[u8], close: bool) -> String {
 /// Asserts the route over a socket: the status line and body that follow the health state as
 /// it changes, `404` for another path, and a route that goes on answering after a request
 /// that was malformed, one that stopped before its line ended and one that filled the cap with
-/// no line end (each of them answered, not waited on). It catches a route that hangs on a
-/// client that does not finish, and one that serves a stale verdict.
+/// no line end (each of them answered, not waited on), and that `GET /version` is answered
+/// with the version and start the route was bound with. It catches a route that hangs on a
+/// client that does not finish, one that serves a stale verdict, and one that answers `404` to
+/// `/version` over a socket.
 #[test]
 fn the_route_serves_the_verdict_over_a_loopback_socket_and_is_not_held_by_bad_requests() {
     let health = admitted();
-    let (first, other, garbage, short, full, second, last) = serving(&health, |addr| {
+    let (first, other, garbage, short, full, second, last, version) = serving(&health, |addr| {
         let first = ask(addr, b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n", false);
         let other = ask(addr, b"GET /metrics HTTP/1.1\r\n\r\n", false);
         let garbage = ask(addr, b"\x00\x01\x02\r\n", false);
@@ -312,7 +369,8 @@ fn the_route_serves_the_verdict_over_a_loopback_socket_and_is_not_held_by_bad_re
         let second = ask(addr, b"GET /healthz HTTP/1.0\r\n\r\n", false);
         health.server_taint(None);
         let last = ask(addr, b"GET /healthz HTTP/1.0\r\n\r\n", false);
-        (first, other, garbage, short, full, second, last)
+        let version = ask(addr, b"GET /version HTTP/1.1\r\n\r\n", false);
+        (first, other, garbage, short, full, second, last, version)
     });
     assert_eq!(first, PLACEABLE_ANSWER);
     for text in [&other, &garbage, &short, &full] {
@@ -322,6 +380,7 @@ fn the_route_serves_the_verdict_over_a_loopback_socket_and_is_not_held_by_bad_re
     assert!(second.starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
     assert!(second.ends_with(&format!("\r\n\r\nnot placeable: {SERVER_RESIDUE}\n")));
     assert_eq!(last, PLACEABLE_ANSWER);
+    assert_eq!(version, VERSION_ANSWER);
 }
 
 /// Asserts that a route is refused for an address that is not a loopback one, naming the flag,
@@ -330,16 +389,17 @@ fn the_route_serves_the_verdict_over_a_loopback_socket_and_is_not_held_by_bad_re
 /// network, and a bind error that does not say which flag it is about.
 #[test]
 fn a_route_is_bound_to_a_loopback_address_only() {
-    let public = Route::bind("0.0.0.0:0".parse().unwrap()).err().unwrap();
+    let all: SocketAddr = "0.0.0.0:0".parse().unwrap();
+    let public = Route::bind(all, running()).err().unwrap();
     assert!(public.starts_with("--health-listen: 0.0.0.0:0 is not a loopback address"));
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap();
-    let refused = Route::bind(busy).err().unwrap();
+    let refused = Route::bind(busy, running()).err().unwrap();
     assert!(
         refused.starts_with(&format!("--health-listen: cannot listen on {busy}: ")),
         "{refused}"
     );
-    let route = Route::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let route = bound();
     assert!(route.addr().ip().is_loopback());
     assert_ne!(route.addr().port(), 0);
 }

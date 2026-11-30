@@ -52,7 +52,8 @@
 //!   the placer with the registry's hosts ([`js_sched_placer::place::SchedPlacer::telemetry`]):
 //!   what admission has done (`js_placement_admissions_total` and its kin, `js_placement_decided_total`
 //!   by `key`, `js_load_readings_total` by `result`), how each host is charged, each host's CPU
-//!   pressure and OOM events and the hosts kept empty, the ratios of the runs freed while serving
+//!   pressure and OOM events, its swap in use, its agent's version, start time and memory
+//!   (none of the three for a lost host) and the hosts kept empty, the ratios of the runs freed while serving
 //!   against what they booked (`js_run_*`, histograms with the buckets of
 //!   [`js_sched_placer::telemetry::FIT_BOUNDS_PERMILLE`]) and the checks of those runs
 //!   (`js_curve_checks_total` by `resource` and `status`).
@@ -66,7 +67,7 @@
 //! code, a host's id, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, a decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
-//! placement pass's kind and a bucket bound,
+//! placement pass's kind, a bucket bound and the version an agent reports for itself,
 //! and nothing else. The route takes no
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
@@ -859,6 +860,10 @@ impl Recorder {
 #[cfg(test)]
 #[path = "metrics/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "metrics/agent_tests.rs"]
+mod agent_tests;
 
 #[cfg(test)]
 #[path = "metrics/events_tests.rs"]

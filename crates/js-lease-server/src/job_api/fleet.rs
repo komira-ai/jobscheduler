@@ -495,6 +495,7 @@ fn host(entry: HostEntry, mut live: Live) -> wire::Host {
         agent_version: entry.agent_version.unwrap_or_default(),
         orphans: entry.orphans,
         swap_bytes: entry.swap_bytes,
+        agent_start_secs: entry.agent_start_secs,
     }
 }
 

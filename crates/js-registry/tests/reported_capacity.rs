@@ -301,6 +301,7 @@ fn an_adopted_session_is_booked_at_the_claim_its_row_keeps() {
         agent_process: None,
         agent_version: None,
         swap_bytes: None,
+        agent_start_secs: None,
         silent_for: Duration::ZERO,
         binding: Some(Binding::new(cred("t"), None)),
     };

@@ -2,7 +2,8 @@
 //! `some` total of `/proc/pressure/cpu`, read through a [`FileReader`]. One reader, so that every
 //! number the heartbeat gives for the host counts the same CPU time. And the whole host's
 //! non-file memory ([`host_nonfile`]) and swap in use ([`parse_meminfo_swap_used_bytes`]), from
-//! `/proc/meminfo`.
+//! `/proc/meminfo`. And the agent's own resident memory ([`parse_status_rss_bytes`]), from
+//! `/proc/self/status`.
 
 use crate::Platform;
 use crate::facts::FileReader;
@@ -15,6 +16,8 @@ pub const PROC_STAT: &str = "/proc/stat";
 pub const PROC_CPU_PRESSURE: &str = "/proc/pressure/cpu";
 /// The kernel's memory accounting of the host.
 pub const PROC_MEMINFO: &str = "/proc/meminfo";
+/// The kernel's account of the agent process itself.
+pub const PROC_SELF_STATUS: &str = "/proc/self/status";
 /// Microseconds in one tick of `/proc/stat`. The kernel reports it in `USER_HZ`, which is 100 a
 /// second in its user interface on every architecture Linux builds for.
 const USEC_PER_TICK: u64 = 10_000;
@@ -114,9 +117,16 @@ pub fn parse_meminfo_swap_total_bytes(text: &str) -> Option<u64> {
     meminfo_kib(text, "SwapTotal:").map(|kib| kib.saturating_mul(1024))
 }
 
-/// The number of kibibytes on the line of `/proc/meminfo`'s text that starts with `key` (the
-/// key with its colon, so `Cached:` is not `SwapCached:`), or `None` when there is no such line
-/// or its value is not a number.
+/// The agent process's own resident memory from the text of `/proc/self/status`, in bytes: its
+/// `VmRSS` line, in kibibytes, saturating on overflow. `None` when the line is missing or not a
+/// number.
+pub fn parse_status_rss_bytes(text: &str) -> Option<u64> {
+    meminfo_kib(text, "VmRSS:").map(|kib| kib.saturating_mul(1024))
+}
+
+/// The number of kibibytes on the line of `/proc/meminfo`'s (or `/proc/self/status`'s) text that
+/// starts with `key` (the key with its colon, so `Cached:` is not `SwapCached:`), or `None` when
+/// there is no such line or its value is not a number.
 fn meminfo_kib(text: &str, key: &str) -> Option<u64> {
     text.lines()
         .find_map(|line| line.strip_prefix(key))

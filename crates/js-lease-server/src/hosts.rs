@@ -100,6 +100,10 @@ pub(crate) struct HostEntry {
     /// a host whose agent reported none. Swap is never room: nothing books it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) swap_bytes: Option<u64>,
+    /// When the agent program of the host's session started, in whole seconds since the Unix
+    /// epoch, as its hello reported it; not written for a host whose agent reported none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) agent_start_secs: Option<u64>,
     /// Set for a registered host: it has work to finish, so it takes no new work yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     releasing: Option<bool>,
@@ -149,6 +153,10 @@ pub(crate) struct HostEntry {
     /// does not list it.
     #[serde(skip)]
     pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the same load. `/metrics` reads
+    /// it; the body does not list it.
+    #[serde(skip)]
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// The cordon of a listed host: when it lapses, and who holds it when a holder placed or took
@@ -318,6 +326,7 @@ impl HostEntry {
             labels: host.labels,
             agent_version: host.agent_version,
             swap_bytes: host.swap_bytes,
+            agent_start_secs: host.agent_start_secs,
             releasing: Some(host.releasing),
             taint: host.taint,
             mark: host.mark,
@@ -332,6 +341,7 @@ impl HostEntry {
             cpu_pressure_some_usec: pressure,
             actions_oom_events: host.actions_oom_events,
             host_swap_used_bytes: host.host_swap_used_bytes,
+            agent_rss_bytes: host.agent_rss_bytes,
         }
     }
 }
@@ -341,7 +351,7 @@ impl HostEntry {
     /// from when it was last heard (live, or lost past the longest grace), the phase it
     /// announced, the shape it is placed on, the capabilities of its claim (the booked shape's
     /// without one), its labels, the mark of its `hostmark/<host>` row and the taint of its
-    /// `taint/<host>` row, and the agent version and swap size its hello gave. Its session,
+    /// `taint/<host>` row, and the agent version, swap size and start time its hello gave. Its session,
     /// cordon and load are the registry's of the server that took its hello, and are not listed.
     fn by_row(seen: Seen) -> Self {
         let record = seen.row.record;
@@ -368,6 +378,7 @@ impl HostEntry {
             labels: record.labels,
             agent_version: record.agent_version,
             swap_bytes: record.swap_bytes,
+            agent_start_secs: record.agent_start_secs,
             releasing: Some(mark == Some(HostMark::Releasing)),
             taint: seen.taint.map(|taint| Taint {
                 reason: HOST_JOB_TAINT.to_owned(),
@@ -383,6 +394,7 @@ impl HostEntry {
             cpu_pressure_some_usec: None,
             actions_oom_events: None,
             host_swap_used_bytes: None,
+            agent_rss_bytes: None,
         }
     }
 }
@@ -507,7 +519,9 @@ mod tests {
             load_seconds: Default::default(),
             actions_oom_events: None,
             host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             swap_bytes: None,
+            agent_start_secs: None,
         }
     }
 
@@ -558,9 +572,10 @@ mod tests {
         }
     }
 
-    /// Asserts that a registered host with a load carries its CPU pressure time, its OOM count
-    /// and its swap in use for `/metrics` (4.5 s of pressure, 3 events, 7 MiB of swap), that one
-    /// with none carries none of them, and that the body lists none of their keys either way.
+    /// Asserts that a registered host with a load carries its CPU pressure time, its OOM count,
+    /// its swap in use and its agent's memory for `/metrics` (4.5 s of pressure, 3 events, 7 MiB
+    /// of swap, 9 MiB of agent), that one with none carries none of them, and that the body
+    /// lists none of their keys either way.
     /// It catches a figure read from the wrong field, one kept for a host with no load, and a key
     /// that leaks into `GET /v1/hosts`.
     #[test]
@@ -572,6 +587,7 @@ mod tests {
         });
         loaded.actions_oom_events = Some(3);
         loaded.host_swap_used_bytes = Some(7 << 20);
+        loaded.agent_rss_bytes = Some(9 << 20);
         let mut hosts = HostList::of(vec![loaded, view(None)]).hosts;
         let plain = hosts.pop().unwrap();
         let loaded = hosts.pop().unwrap();
@@ -581,10 +597,13 @@ mod tests {
         assert_eq!(plain.actions_oom_events, None);
         assert_eq!(loaded.host_swap_used_bytes, Some(7 << 20));
         assert_eq!(plain.host_swap_used_bytes, None);
+        assert_eq!(loaded.agent_rss_bytes, Some(9 << 20));
+        assert_eq!(plain.agent_rss_bytes, None);
         let body = serde_json::to_string(&loaded).unwrap();
         assert!(!body.contains("cpu_pressure_some_usec"), "{body}");
         assert!(!body.contains("actions_oom_events"), "{body}");
         assert!(!body.contains("swap_used"), "{body}");
+        assert!(!body.contains("agent_rss"), "{body}");
     }
 
     /// Asserts that a host that books scratch disk lists it as `shape.disk_bytes`, that a
