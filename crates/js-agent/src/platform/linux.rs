@@ -601,7 +601,7 @@ pub(crate) fn check(
         let text = crate::FileReader::read(services.files, "/proc/meminfo");
         text.and_then(|text| crate::facts::meminfo_total(&text))
     };
-    let reserve = supervisor_memory_min(os.supervisor_memory_min, memory);
+    let reserve = supervisor_memory_min(os.supervisor_memory_min, &memory);
     let reserve = reserve.map_err(Failure::Usage)?;
     let host = services.machine.crun_host();
     let ready = crun_host::start(cli, &host, services.commands);
@@ -631,7 +631,7 @@ pub(crate) fn check(
 /// the flag.
 fn supervisor_memory_min(
     given: Option<u64>,
-    memory: impl FnOnce() -> Result<u64, String>,
+    memory: &dyn Fn() -> Result<u64, String>,
 ) -> Result<u64, String> {
     let Some(bytes) = given.filter(|bytes| *bytes > 0) else {
         return Ok(0);
