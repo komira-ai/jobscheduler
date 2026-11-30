@@ -58,19 +58,19 @@ fn as_number(value: &Value) -> Option<u64> {
 }
 
 /// The number at `key` of `value`.
-fn number(value: &Value, key: &str) -> Option<u64> {
+pub(crate) fn number(value: &Value, key: &str) -> Option<u64> {
     value.get(key).and_then(as_number)
 }
 
 /// The text at `key` of `value`, empty when it is missing.
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
 /// The per-second values of the series at `key` of `value`, each point scaled by `num / den`,
 /// when the series is usable: not partial, a granularity that is a power of two, at most 128
 /// points and at least one second.
-fn series(value: &Value, key: &str, (num, den): (u64, u64)) -> Option<Vec<u64>> {
+pub(crate) fn series(value: &Value, key: &str, (num, den): (u64, u64)) -> Option<Vec<u64>> {
     let series = value.get(key)?;
     let points: Vec<u64> =
         series
@@ -146,7 +146,7 @@ fn projection(value: Option<&Value>) -> Option<Option<HostProjection>> {
 
 /// The prediction at `value`, when every part of it reads: a known basis, curves and charges of
 /// 65 slots.
-fn prediction(value: &Value) -> Option<Prediction> {
+pub(crate) fn prediction(value: &Value) -> Option<Prediction> {
     let cpu = value.get("cpu").unwrap_or(&NOTHING);
     let memory = value.get("memory").unwrap_or(&NOTHING);
     let cpu_basis = match text(cpu, "basis") {

@@ -393,6 +393,20 @@ accepts. What corrects is the next placement:
   slots the run reaches) and the CPU above the curve, and the same for each class that had a kind curve.
   `--hide-classes` numbers the classes. A host's use counts only the jobs in the
   input with a series, so it is a lower bound of the host's use.
+- `js-cpu-replay pressure <samples>` judges a recorded series of the hosts' CPU pressure against the host-load
+  bound. The series is tab-separated with a header line naming its columns (`time_utc`, `host` as the job service
+  names it, `cpu_psi_some_avg10` and `cpu_psi_some_avg60` from `/proc/pressure/cpu` in percent, `load1`, `cores`, and
+  for a host without pressure files `cpu_measured_millicores` and `cpu_capacity_millicores`, the job service's
+  gauges); a host that did not answer is a row of empty cells. A host with an `avg60` reading passes when the 95th
+  percentile (nearest rank) of its readings is under 50% and none is over 80%; a host without one (a Mac) passes when
+  the 95th percentile of its measured CPU over its capacity is at most 1.00; a host with neither fails. A row without
+  the host's reading (a sample it did not answer) is left out of its percentile and counted in `rows without it`. `load1` per
+  core and `avg10` are printed and not judged: a build runs many threads per job and FUSE reads put tasks in
+  uninterruptible sleep, both counted by `load1`. The command fails when a host does not pass or the series has no
+  row, and says when the series covers less than 7 days. With `--records` (what `js usage --json` printed for the
+  same window), each failed host gets the `--top N` (default 10) classes that ran in the minute before its samples
+  at or above 50% (a Mac: over 1.00), by the core-seconds they used above their booking (the curve's slot when the
+  host booked the job by its curve, else `booked.cpuMillis`), second by second, each second of a run counted once.
 - **Step 2 on the farm** (MEASURED, 4 h 10 min of normal builds, releases 0.1.379 to 0.1.383 under `shadow`):
   29,256 check lines over 5,335 classes, 330 of them with at least 16 lines. Of those 330, 28 (8.4%) were shaped by
   CPU and 38 (11.5%) by memory. Over their scored runs the curve's CPU error was 95.4% of the flat line's: it removed
