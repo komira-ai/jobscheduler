@@ -131,7 +131,8 @@ The fence of a job start is the pair it already carries, `job_id` with `allocati
 body encodes differently (`crates/js-agent-wire/tests/start_fence.rs`). An agent that enforces it reports the hello capability
 `start-fence` (`START_FENCE_CAPABILITY`), beside `per-job`: it skips a job start whose fence it retired (a job that ended, was
 stopped or cancelled, or that it did not start for a silence of the server; a `job_stop` for a job it does not hold names no
-allocation and retires every fence of the job), keeps the retired fences in its state root across a restart, takes the same job
+allocation and retires every fence of the job, unless it is a `replaced` stop and the agent retired the fence of an ended attempt of
+that job, when the stop is for that attempt and retires nothing more), keeps the retired fences in its state root across a restart, takes the same job
 under a new allocation, and starts nothing once it has not heard the server for its silence bound (`--silence-stop`, 300 s by
 default): each job that waits to start is not started, its fence is retired and it is reported `failed_to_start` with the detail
 `silence-stop`, and so is every start that comes while the silence lasts. Its running jobs run on to their own limits. The server
