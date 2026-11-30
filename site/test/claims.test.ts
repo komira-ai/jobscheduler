@@ -667,7 +667,7 @@ test('the pool file the install page shows uses keys the pool file reads', () =>
     assert.ok(pool.includes(`    ${key}: `), `agent_pool.rs no longer reads ${key}: update content/install.html`);
   }
   const shown = page('install');
-  for (const line of ['name = "hosts"', 'class = "whole-node"', 'max_machines = 4', '[shape]', 'cpu_millis = 8000', 'memory_bytes = 17179869184']) {
+  for (const line of ['name = "hosts"', 'class = "whole-node"', 'max_machines = 4', '[shape]', 'cpu_millis = 8000', 'memory_bytes = 17179869184', '[capabilities]', 'arch = "x86_64"']) {
     assert.ok(shown.includes(line), `the install page lost ${line}`);
   }
 });
