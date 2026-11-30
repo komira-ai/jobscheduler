@@ -695,12 +695,14 @@ async fn a_start_refused_for_the_providers_wait_runs_on_the_host_once_its_bar_la
         (vec![host.clone()], Vec::new()),
         "the host is not in the input refusals alone"
     );
-    assert_eq!(
-        job.prepare_bars.get(&host),
-        Some(&Exclusion::Until(
-            now.saturating_add(crate::job_held::INPUT_BAR)
-        )),
-        "the host is not barred for the input bar"
+    // The store stamps the bar at the refusal's commit, between the two reads of its clock.
+    let after = rig.jobs.now().unwrap();
+    let input = crate::job_held::INPUT_BAR;
+    let from_refusal = now.saturating_add(input)..=after.saturating_add(input);
+    let bar = job.prepare_bars.get(&host);
+    assert!(
+        matches!(bar, Some(Exclusion::Until(until)) if from_refusal.contains(until)),
+        "the host is not barred for the input bar from the refusal: {bar:?}"
     );
     assert_eq!(job.start_failure_detail, None);
     let freed = rig.allocation(&id);
@@ -733,8 +735,9 @@ async fn a_start_refused_for_the_providers_wait_runs_on_the_host_once_its_bar_la
         );
     }
 
-    // The bar lapses: the server's tick places the job, and its start rides on the next beat.
-    rig.advance(step);
+    // The bar lapses (a second past it, beyond the store's milliseconds of commits since the
+    // refusal): the server's tick places the job, and its start rides on the next beat.
+    rig.advance(step + std::time::Duration::from_secs(1));
     rig.tick();
     beat_and_take(&rig, &mut agent).await;
     let placed = rig.allocation(&id);
