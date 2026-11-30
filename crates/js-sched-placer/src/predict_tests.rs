@@ -504,24 +504,35 @@ fn a_live_job_of_a_thin_class_is_charged_its_kinds_curve_only_under_on() {
 }
 
 /// Asserts what a live job that left its CPU to its class's history and books flat is charged by
-/// the table the next placement's prediction records: a class with a profile that fails its
-/// checks (`gated`, 8 runs of 60 s, so none lasted past 128 s) charges its job of 3000 m, 10 s old,
-/// its flat number weighted by the share of its runs that lasted to each slot ahead (3000 m at slot
-/// 0, where the job is, and 0 m at slot 64, the slot from 128 s on, which no run reached), as the
-/// class's level curve charges it; a class never taught charges its flat 3000 m at every slot.
-/// Catches a flat job charged flat for as long as it runs though its class's runs have ended, and
-/// a class with no profile charged by a curve.
+/// the table the next placement's prediction records: a class with a profile that has kept no CPU
+/// run (`bare`, 8 runs with no series) charges its job of 3000 m, 10 s old, by its level curve,
+/// which no run reached, so 3000 m at every slot; a class taught 8 runs of 60 s (4 cores for 20 s,
+/// then a quarter core) books its curve: 4000 m for the 5 slots of the burst left, 250 m to the end
+/// of its runs, and 0 m from the 25th slot ahead, which no run reached; a class never taught charges its flat 3000 m at every slot. Catches a flat job
+/// charged by a survival its class has no runs for, a class with runs charged flat, and a class
+/// with no profile charged by a curve.
 #[test]
 fn a_live_flat_job_of_a_class_with_a_profile_is_charged_by_how_many_of_its_runs_lasted() {
     let tables = Tables::new();
     let mut engine = engine_in(Curves::On, &["a"]);
+    for at in 0..8 {
+        let run = without_series(&tables, &format!("bare-{at}"), "bare");
+        assert!(engine.sizes().observe(&run, run_booking()));
+    }
     teach(
         engine.sizes(),
         &tables,
-        ("gated", 8),
+        ("young", 8),
         &busy_until(20, 64, 60),
     );
-    for (class, taught) in [("gated", true), ("unknown", false)] {
+    let mut young = vec![4_000; 5];
+    young.resize(25, 250);
+    young.resize(65, 0);
+    for (class, expected) in [
+        ("bare", vec![3_000; 65]),
+        ("young", young),
+        ("unknown", vec![3_000; 65]),
+    ] {
         let model = queued_of(&tables, &format!("{class}-model"), class);
         live(&mut engine, "old", (3_000, GIB));
         let held = engine
@@ -536,21 +547,15 @@ fn a_live_flat_job_of_a_class_with_a_profile_is_charged_by_how_many_of_its_runs_
             .host_cpu
             .unwrap()
             .charged;
-        let expected: Vec<u64> = if taught {
-            let level = engine.sizes().life_of(&JobSizes::key_of(&model), 3_000);
-            let level = level.unwrap();
-            (0..65).map(|k| level.charge(10_000, k, 3_000)).collect()
-        } else {
-            vec![3_000; 65]
-        };
         assert_eq!(charged.as_slice(), expected.as_slice(), "{class}");
-        assert_eq!(charged.as_slice()[0], 3_000, "{class}");
-        assert_eq!(
-            charged.as_slice()[64],
-            if taught { 0 } else { 3_000 },
-            "{class}"
-        );
     }
+    let bare = queued_of(&tables, "bare-probe", "bare");
+    let life = engine.sizes().life_of(&JobSizes::key_of(&bare), 3_000);
+    assert_eq!(
+        life.map(|life| life.reach(0)),
+        Some(0),
+        "a profile with no CPU run"
+    );
 }
 
 /// Asserts the host table a prediction records when a reading shows the host above its jobs: a

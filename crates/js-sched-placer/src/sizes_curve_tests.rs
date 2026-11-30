@@ -75,9 +75,11 @@ fn a_class_with_one_clean_run_books_a_curve_not_its_flat_number() {
 }
 
 /// Asserts that adding runs changes the slots, each from the runs that reached it: after a run
-/// bursting at 20 s, one bursting at 60 s makes the slots of both bursts (10 and 30) the mean of
-/// a burst and a quiet second, (352 + 4) / 2 = 178 sixteenths, 11 125 m. Catches a curve that
-/// keeps its first run, and one that books another statistic.
+/// bursting at 20 s, one bursting at 60 s makes the slots of both bursts (10 and 30) the decayed
+/// mean of a burst and a quiet second, near (352 + 4) / 2 = 178 sixteenths (11 125 m): the run
+/// that ended later weighs a little more, so slot 10, where the first run burst, books 11 063 m
+/// and slot 30 11 188 m. Catches a curve that keeps its first run, and one that books another
+/// statistic.
 #[test]
 fn adding_runs_changes_the_slots_of_a_class() {
     let tables = Tables::new();
@@ -95,7 +97,7 @@ fn adding_runs_changes_the_slots_of_a_class() {
         let curve = sizes.curve_of(&key, 750, now()).expect("a curve");
         seen.push([10, 30].map(|slot| curve.booking(slot)));
     }
-    assert_eq!(seen, [[22_000, 250], [11_125, 11_125]]);
+    assert_eq!(seen, [[22_000, 250], [11_063, 11_188]]);
 }
 
 /// Asserts when a class has a curve: under [`Curves::Shadow`], which only judges by it, and

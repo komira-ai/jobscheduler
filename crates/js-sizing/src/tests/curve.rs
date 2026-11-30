@@ -523,18 +523,21 @@ fn a_running_job_of_a_level_is_charged_its_flat_number_by_the_share_that_lasted(
     assert_eq!(at_40s(TAIL_SLOT), 500);
 }
 
-/// Asserts that a job of a level whose own slot fewer than 4 runs reached is charged the flat
-/// number the caller gives (555, not the level's 1000) at every slot ahead, the tail slot
-/// included, while the job one slot younger (slot 39, reached by 7 of the 11 runs) is weighted:
-/// 1000 at k 0 and 1000 x 3 / 7 = 428.57 so 429 at k 1, where 3 runs reach slot 40. A class with
-/// no runs reaches no slot, so its jobs are charged the caller's flat number.
-/// Catches a level that weights by a share of a handful of runs, and one that charges the
-/// level's own number where the runs have run out.
+/// Asserts that a job of a level whose own slot no run reached is charged the flat number the
+/// caller gives (555, not the level's 1000) at every slot ahead, the tail slot included; that one
+/// whose own slot 3 runs reached is weighted by them as by more (all 3 lasted past 128 s, so 1000
+/// throughout); and that the job one slot younger (slot 39, reached by 7 of the 11 runs) is
+/// weighted: 1000 at k 0 and 1000 x 3 / 7 = 428.57 so 429 at k 1, where 3 runs reach slot 40. A
+/// class with no runs reaches no slot, so its jobs are charged the caller's flat number.
+/// Catches a level that needs more runs than reached a slot to weight by them, and one that
+/// charges the level's own number where the runs have run out.
 #[test]
 fn a_job_of_a_level_past_the_recorded_runs_is_charged_the_flat_it_is_given() {
+    let gone = Curve::level(&lasting(0), 1000);
     let c = Curve::level(&lasting(3), 1000);
     for k in [0, 1, 24, TAIL_SLOT, TAIL_SLOT + 3] {
-        assert_eq!(c.charge(80_000, k, 555), 555, "k {k}");
+        assert_eq!(gone.charge(80_000, k, 555), 555, "k {k}");
+        assert_eq!(c.charge(80_000, k, 555), 1000, "k {k}");
     }
     assert_eq!(c.charge(78_000, 0, 555), 1000);
     assert_eq!(c.charge(78_000, 1, 555), 429);
