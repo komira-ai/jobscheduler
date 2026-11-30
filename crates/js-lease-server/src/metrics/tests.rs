@@ -122,6 +122,9 @@ async fn fixture(name: &str) -> Fixture {
     let recorder = Arc::new(Recorder::default());
     recorder.job_placed(Duration::from_secs(1));
     recorder.job_placed(Duration::from_secs(45));
+    recorder.job_started(Some(Os::Linux), Duration::from_millis(80));
+    recorder.job_started(Some(Os::Linux), Duration::from_secs(3));
+    recorder.job_started(Some(Os::Macos), Duration::from_secs(90));
     for failure in [
         StartFailure::NoCapacity,
         StartFailure::StartTimeout,
