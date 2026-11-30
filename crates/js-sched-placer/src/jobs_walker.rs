@@ -29,8 +29,8 @@ pub(super) struct Walker {
     pub(super) host_ports: Vec<u16>,
     pub(super) wall: Duration,
     pub(super) charge: Prediction,
-    /// The CPU curve the job books by when it leaves its CPU at 0 and its class passes its
-    /// checks under `--placement-curves on`, or would book by under `shadow`
+    /// The CPU curve the job books by when it leaves its CPU at 0 and its class has a curve
+    /// under `--placement-curves on`, or would book by under `shadow`
     /// ([`super::Engine::shaped`]); `None`: it books its flat number at every slot. The booking
     /// it is stored with is its flat number either way.
     pub(super) curve: Option<Shaped>,
@@ -40,7 +40,7 @@ pub(super) struct Walker {
     /// What the job's CPU is predicted from ([`super::Engine::shaped`]), for the prediction its
     /// placement keeps; meaningful under `--placement-curves shadow` and `on` only.
     pub(super) cpu_basis: js_types::CpuBasis,
-    /// Its kind's curve, when its class has no passing curve and its kind's passes, for the
+    /// Its kind's curve, when its class has no curve and its kind has one, for the
     /// prediction its placement keeps ([`super::Engine::shaped`]); booked only when it is
     /// `curve` too (`--placement-kind-curves on`).
     pub(super) kind_curve: Option<KindCurve>,

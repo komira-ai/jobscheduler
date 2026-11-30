@@ -455,16 +455,25 @@ fn a_refusal_is_written_with_its_host_and_reason_labels() {
     assert!(text.contains(line), "{line} is not in:\n{text}");
 }
 
-/// Asserts the two curve families of a scrape that read a view: `js_curve_classes` has its
-/// `curve` line then its `flat` line, each with its own count (3 and 5, so a swap shows), and
-/// `js_host_cpu_booked_peak_millicores` has a line for each host in the view in host order,
-/// with a host id written escaped; both under their HELP and TYPE as gauges. Catches counts
-/// that are swapped, a host left out or given another host's peak, and a label left unescaped.
+/// Asserts the three curve families of a scrape that read a view: `js_curve_classes` has its
+/// `curve` line then its `flat` line, each with its own count (3 and 5, so a swap shows);
+/// `js_curve_class_checks` has a line for each check and one for all four, in label order, each
+/// with its own count; and `js_host_cpu_booked_peak_millicores` has a line for each host in the
+/// view in host order, with a host id written escaped; all under their HELP and TYPE as gauges.
+/// Catches counts that are swapped, a check or a host left out or given another's count, and a
+/// label left unescaped.
 #[test]
 fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
     let view = CurveView {
         curve_classes: 3,
         flat_classes: 5,
+        checks: js_sched_placer::curves::ClassChecks {
+            scored: 7,
+            shaped: 2,
+            calibrated: 6,
+            usable: 4,
+            all: 1,
+        },
         host_peaks: BTreeMap::from([
             (HostId::new("host-b").unwrap(), 0),
             (HostId::new("host-a").unwrap(), 12_250),
@@ -482,6 +491,13 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
         js_curve_classes{state=\"curve\"} 3\n\
         js_curve_classes{state=\"flat\"} 5\n";
     assert!(text.contains(classes), "{text}");
+    let checks = "# TYPE js_curve_class_checks gauge\n\
+        js_curve_class_checks{check=\"all\"} 1\n\
+        js_curve_class_checks{check=\"calibrated\"} 6\n\
+        js_curve_class_checks{check=\"scored\"} 7\n\
+        js_curve_class_checks{check=\"shaped\"} 2\n\
+        js_curve_class_checks{check=\"usable\"} 4\n";
+    assert!(text.contains(checks), "{text}");
     let peaks = "# TYPE js_host_cpu_booked_peak_millicores gauge\n\
         js_host_cpu_booked_peak_millicores{host=\"host-a\"} 12250\n\
         js_host_cpu_booked_peak_millicores{host=\"host-b\"} 0\n";
@@ -518,6 +534,10 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
     let text = render(&empty, &Recorder::default());
     assert!(
         text.contains("js_curve_classes{state=\"curve\"} 0\njs_curve_classes{state=\"flat\"} 0\n")
+    );
+    assert!(
+        text.contains("js_curve_class_checks{check=\"all\"} 0\n"),
+        "{text}"
     );
     assert!(
         text.contains("# TYPE js_host_cpu_booked_peak_millicores gauge\n"),
