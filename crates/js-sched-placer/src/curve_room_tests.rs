@@ -435,12 +435,12 @@ fn a_class_with_11_usable_series_books_its_curve_as_with_12() {
 
 /// Asserts the pure parts of the reading as `(booked, above, below)`, each term on its own: what
 /// the scheduler books (every lease and the VMs, with no reading in it) beyond the jobs' flat
-/// numbers (`bookings - flat_sum`); the reading and the VMs beyond the started jobs' charges, and
-/// below the charges of the jobs a reading covers (one of the two is 0); with no usable
+/// numbers (`bookings - flat_sum`); the reading and the VMs beyond the charges of the jobs it holds
+/// (`seen`), and below those of them that book a curve (one of the two is 0); with no usable
 /// reading nothing is below and only the VMs can be above; each term saturates at 0 and at the
-/// top; and the jobs no reading covers yet are never lowered: of 20 started and 6 read, `below`
+/// top; and the jobs no reading covers yet are never lowered: of 20 seen and 6 read, `below`
 /// is 0 with none covered, 4 with 10 covered (10 - 6), 14 with all 20 covered, 0 with 6 covered
-/// (all of it is what is read) and with 5, while `above` (20 started, 6 read: 0; 100 booked, 40
+/// (all of it is what is read) and with 5, while `above` (20 seen, 6 read: 0; 100 booked, 40
 /// flat, 30 read and 5 VMs: 15) and `booked` do not move with what is covered. Catches a term
 /// dropped, two merged, a reading that lowers nothing, a missing reading read as 0 cores busy
 /// (which would show every started job as far below its charge), a subtraction that wraps, and
@@ -465,12 +465,12 @@ fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_j
     assert_eq!(
         folded(10, 40, (Some(3), 3), (20, 20)),
         (0, 0, 14),
-        "20 started and covered, 6 read"
+        "20 seen and covered, 6 read"
     );
     assert_eq!(
         folded(50, 50, (Some(20), 0), (20, 20)),
         (0, 0, 0),
-        "read = started"
+        "read = seen"
     );
     assert_eq!(
         folded(100, 40, (None, 5), (20, 20)),
@@ -498,7 +498,7 @@ fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_j
         assert_eq!(
             folded(10, 40, (Some(3), 3), (20, covered)),
             (0, 0, below),
-            "20 started, {covered} covered, 6 read"
+            "20 seen, {covered} covered, 6 read"
         );
     }
     for covered in [0, 10, 20] {
@@ -516,7 +516,7 @@ fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_j
     assert_eq!(
         folded(0, 0, (Some(0), 0), (top, top)),
         (0, 0, top),
-        "started at the top, all covered"
+        "seen at the top, all covered"
     );
     assert_eq!(
         folded(0, 0, (Some(0), 0), (top, 0)),

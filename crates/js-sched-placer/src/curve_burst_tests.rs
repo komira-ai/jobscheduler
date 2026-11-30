@@ -191,9 +191,10 @@ fn started(
 /// Places a burst of [`BURST`] jobs of a class that uses four cores for [`RUN_S`] seconds (taught
 /// so: its curve is what its jobs use) over the [`HOSTS`], at a CPU slack of `slack_permille`,
 /// second by second from [`NOW_MS`]: each second the jobs that ran their time end, every
-/// [`READ_EVERY_S`] seconds each host reads what it used over the window before (at most its
-/// cores busy), then one pass walks the queue and each job it places starts at once, and each host
-/// uses its jobs' CPU and [`BESIDE_MILLIS`] beside them.
+/// [`READ_EVERY_S`] seconds each host reads what it demanded over the window before (as the demand
+/// figure counts it, busy cores and the CPU that waited for them, so above the cores when the
+/// host is), then one pass walks the queue and each job it places starts at once, and each host
+/// uses its jobs' CPU and [`BESIDE_MILLIS`] beside them, from before the burst on.
 fn burst(slack_permille: u32) -> Burst {
     let tables = Tables::new();
     let mut engine = engine_in(slack(slack_permille), CurveSettings::default(), &HOSTS);
@@ -216,8 +217,10 @@ fn burst(slack_permille: u32) -> Burst {
         .map(|on| (on.clone(), OpenHost::default()))
         .collect();
     let mut running: BTreeMap<JobId, (HostId, u64)> = BTreeMap::new();
-    let mut window: BTreeMap<HostId, u64> = hosts.iter().map(|on| (on.clone(), 0)).collect();
-    let mut used = window.clone();
+    let mut used: BTreeMap<HostId, u64> = hosts.iter().map(|on| (on.clone(), 0)).collect();
+    // The window before the burst: each host used what it uses beside its jobs.
+    let beside = BESIDE_MILLIS * READ_EVERY_S;
+    let mut window: BTreeMap<HostId, u64> = hosts.iter().map(|on| (on.clone(), beside)).collect();
     let mut shown = Burst::default();
     let first_s = NOW_MS / 1000;
     let mut seq = 1;
@@ -240,7 +243,7 @@ fn burst(slack_permille: u32) -> Burst {
             shown.done_s = Some(now_s - first_s);
             break;
         }
-        if (now_s - first_s) % READ_EVERY_S == 0 {
+        if (now_s - first_s).is_multiple_of(READ_EVERY_S) {
             seq += 1;
             for on in &hosts {
                 let busy = used.get_mut(on).unwrap();
@@ -272,7 +275,7 @@ fn burst(slack_permille: u32) -> Burst {
             *predicted = (*predicted).max(charges);
             let simulated = shown.simulated.entry(on.clone()).or_default();
             *simulated = (*simulated).max(uses);
-            *window.get_mut(on).unwrap() += uses.min(CORES);
+            *window.get_mut(on).unwrap() += uses;
         }
     }
     shown
@@ -280,14 +283,15 @@ fn burst(slack_permille: u32) -> Burst {
 
 /// Asserts the burst: 200 jobs of four cores, queued at once over five hosts of 88 cores that each
 /// use 40 000 m beside their jobs, placed pass after pass a second apart while each host reads its
-/// load every 5 s. At a slack of 1.0 no host's jobs' curves book more than its 88 000 m at any
-/// slot after any pass and no host uses more than its 88 000 m in any second; at the default 1.1,
-/// none more than its 96 800 m. Every job is placed and has ended within the horizon, and the
-/// hosts are filled: the fullest second of the fullest host uses its cores less one job's four
-/// cores or more. The rule before netted each job that started since the newest reading from it,
-/// so each pass between two readings placed jobs into room the reading's excess over the older
-/// jobs had held, and a host took jobs past its cores. Catches a pass that does not count the
-/// jobs it or the passes before it placed since the newest reading.
+/// load every 5 s. At a slack of 1.0 no host's jobs' curves, with the 40 000 m beside them, book
+/// more than its 88 000 m at any slot after any pass (the predicted load) and no host uses more
+/// than its 88 000 m in any second (the simulated load); at the default 1.1, none more than its
+/// 96 800 m. Every job is placed and has ended within the horizon, and the hosts are filled: the
+/// fullest second of the fullest host comes within one job's four cores of the limit. Catches a
+/// pass that does not count the jobs it or the passes before it placed since the newest reading
+/// (each pass between two readings then places jobs into room the reading's excess over the older
+/// jobs holds, and a host takes jobs past its cores), and a rule that keeps hosts well short of
+/// full.
 #[test]
 fn a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores() {
     for (slack_permille, limit) in [(0, CORES), (100, LIMIT)] {
@@ -299,7 +303,7 @@ fn a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores() {
             let predicted = shown.predicted[&on];
             let simulated = shown.simulated[&on];
             assert!(
-                predicted <= limit,
+                predicted + BESIDE_MILLIS <= limit,
                 "{slack_permille} {on}: predicted {predicted}"
             );
             assert!(
@@ -308,9 +312,6 @@ fn a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores() {
             );
         }
         let fullest = shown.simulated.values().copied().max().unwrap_or(0);
-        assert!(
-            fullest + JOB_MILLIS >= CORES.min(limit),
-            "{slack_permille}: {fullest}"
-        );
+        assert!(fullest + JOB_MILLIS > limit, "{slack_permille}: {fullest}");
     }
 }
