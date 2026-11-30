@@ -121,7 +121,7 @@ fn a_refused_unmount_holds_the_account_at_home_and_the_next_retirement_takes_it(
     assert_eq!(first.step, Step::Home);
     let refused = format!("unmounting {}: {}", busy.display(), os_error(libc::EBUSY));
     assert_eq!(first.why, refused);
-    assert_eq!(os.mounted(), [busy.clone()]);
+    assert_eq!(os.mounted(), std::slice::from_ref(&busy));
     assert!(busy.is_dir(), "the home was not removed");
     assert!(other.is_dir(), "unmounted, and kept with the home");
     assert_eq!(rig.lines().last().unwrap(), "held kbf-acct-1 home");
@@ -207,7 +207,7 @@ fn a_home_that_is_a_link_is_held_and_nothing_below_its_target_is_unmounted() {
         )
     );
     assert!(unmounts(&os).is_empty(), "{:?}", os.calls());
-    assert_eq!(os.mounted(), [point.clone()]);
+    assert_eq!(os.mounted(), std::slice::from_ref(&point));
     assert!(point.is_dir());
 }
 
