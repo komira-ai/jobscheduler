@@ -16,7 +16,7 @@ use js_agent::{Dialer, Handle};
 use serde_json::{Value, json};
 
 use super::fake::FakeMachine;
-use super::{private, user};
+use super::{freed, private, user};
 use crate::server::{Agent, POOL_RUNS_QUICK_TOML, Server, T0};
 use crate::support::{Host, Ran, Scratch, code, linux_host};
 
@@ -146,15 +146,15 @@ impl Held {
 }
 
 /// The stop of an agent started with `--drain-wait 0` that holds one running job: the signal,
-/// the heartbeat that stops the job, the one that sends its killed result, and the end.
-/// Returns what the agent printed.
+/// the heartbeat that stops the job, the one that sends its killed result, and the end once
+/// the worker has freed the job ([`freed`]). Returns what the agent printed.
 fn drain_now(agent: Agent, worker: &Handle) -> Ran {
     agent.signal();
     agent.next_wait();
     assert!(worker.settle());
     agent.elapse();
     agent.next_wait();
-    assert!(worker.settle());
+    freed(worker);
     agent.elapse();
     agent.finish()
 }
