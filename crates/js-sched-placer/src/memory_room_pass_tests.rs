@@ -28,7 +28,9 @@ use crate::curves::{CurveSettings, MemoryCurveHosts};
 use crate::engine::jobs::{JobHosts, JobStarts, NoStarts, OpenHost, PassMetrics};
 use crate::engine::rig::{Tables, at, host};
 use crate::place::SchedPlacer;
-use crate::sizes::curve_rig::{booking, capture_targets, queued_of, spec_of_class, teach_memory};
+use crate::sizes::curve_rig::{
+    booking, capture_targets, memory_run, queued_of, run_booking, spec_of_class, teach_memory,
+};
 use crate::sizes::{Curves, JobSizes};
 
 /// The farm time of the passes, in milliseconds.
@@ -513,5 +515,118 @@ fn a_named_host_with_a_reading_past_the_fresh_limit_keeps_the_flat_test() {
             capacity.memory_bytes,
             if fresh { 9_056 } else { 6_000 } * MIB
         );
+    }
+}
+
+/// What a queued job of `mix` books: the 40 GiB of its large compiles with the margin of the flat
+/// memory booking (49 280 MiB), rounded up to 256 MiB.
+const MIX_FLAT: u64 = 49_408 * MIB;
+
+/// What host `a` can book in the tests of `mix`: 243 GiB, a 270 GiB host's schedulable 90%.
+const MIX_LIMIT_MIB: u64 = 248_832;
+
+/// Teaches `placer` the class `mix`, one build target's compiles: nine small ones (3000 MiB for
+/// 30 s) then a large one (3000 MiB for 30 s, then 40 GiB until its 120th second), five times,
+/// then fourteen small ones: 59 small and 5 large, the last 32 holding two large. Each run ends
+/// when the one before it ended plus its own wall time, so the large runs, which end earlier
+/// than the last small ones, weigh a little less: about 8% of the weight.
+fn teach_mix(placer: &SchedPlacer, tables: &Tables) {
+    let small = vec![3_000; 30];
+    let mut large = vec![3_000; 120];
+    large[30..].fill(40_960);
+    for at in 0..64 {
+        let points = if at % 10 == 9 && at < 50 {
+            &large
+        } else {
+            &small
+        };
+        let job = memory_run(tables, (&format!("mix-{at:02}"), "mix"), points);
+        let observed = placer.engine().sizes().observe(&job, run_booking());
+        assert!(observed, "{}", job.id);
+    }
+}
+
+/// Places a job of `mix` on `a` booked [`MIX_FLAT`] and starts it 60 s before [`NOW_MS`]: past
+/// every small compile, so only the large ones reached its age.
+fn running_mix(tables: &Tables) {
+    tables.set_ms(NOW_MS - 60_000);
+    let id = JobId::parse("mix-running").unwrap();
+    let new = NewJob {
+        id: Some(id.clone()),
+        spec: spec_of_class("mix", 0, 0),
+        priority: 0,
+        client: None,
+    };
+    tables.jobs.insert_queued(new).unwrap();
+    tables
+        .jobs
+        .place(&id, host("a"), booking(1_000, MIX_FLAT))
+        .unwrap();
+    for (from, to) in [
+        (JobState::Placed, JobState::Starting),
+        (JobState::Starting, JobState::Running),
+    ] {
+        tables.jobs.transition(&id, from, to).unwrap();
+    }
+    tables.set_ms(NOW_MS);
+}
+
+/// Runs passes over `a`, held to [`MIX_LIMIT_MIB`] and read at `used_mib`, until one places
+/// nothing: the jobs placed in all, and the refusals of the last pass.
+fn fill(
+    placer: &SchedPlacer,
+    tables: &Tables,
+    used_mib: u64,
+) -> (usize, Vec<(HostId, &'static str)>) {
+    let mut placed = 0;
+    for _ in 0..100 {
+        let told = Told::default();
+        let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+        let offer = (offering(MIX_LIMIT_MIB), Some(used_mib));
+        let done = pass((placer, tables), offer, sinks);
+        if done.is_empty() {
+            return (placed, told.refusals());
+        }
+        placed += done.len();
+    }
+    panic!("a hundred passes each placed a job");
+}
+
+/// Asserts what a judged host of 243 GiB takes, pass after pass, from 60 queued jobs of a target
+/// whose 59 small compiles held 3000 MiB and whose 5 large ones held 40 GiB. Each queued job books
+/// [`MIX_FLAT`] (the large compiles' peak with the margin) and a pass tests each placement at
+/// that booking; from the next pass on a placed job is charged its class's remaining maximum at
+/// age 0, the small compiles' 3000 MiB with the margin (3728 MiB), since runs of more than 90% of
+/// the class's weight held no more. So the host takes 54 jobs: the 54th is placed at a charge of
+/// 53 x 3728 = 197 584 MiB plus its 49 408 MiB booking (246 992 MiB, within 248 832), and the
+/// 55th would need 250 720 MiB, so the last pass refuses the host as `memory-curve`. With a job of
+/// the class running 60 s (only the large compiles lasted so long, so it is charged their
+/// 49 280 MiB) the host takes 41: 49 280 + 40 x 3728 + 49 408 = 247 808 MiB.
+/// Catches the remaining maximum taken as the largest of the class's runs: every placed job
+/// would be charged 49 280 MiB from its start, and the host would take 5 jobs, or 4 beside the
+/// running one, as the farm's hosts took 6 of the build's compiles.
+#[test]
+fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
+    for (with_running, used_mib, taken) in [(false, 0, 54), (true, 40_960, 41)] {
+        let tables = Tables::new();
+        let (placer, _) = placer_in(named(&["a"]));
+        teach_mix(&placer, &tables);
+        if with_running {
+            running_mix(&tables);
+        }
+        let queued: Vec<_> = (1..=60)
+            .map(|at| queued_of(&tables, &format!("next-{at:02}"), "mix"))
+            .collect();
+        let key = JobSizes::key_of(&queued[0]);
+        let curve = placer
+            .engine()
+            .sizes()
+            .memory_charge_of(&key, MIX_FLAT, at(NOW_MS))
+            .unwrap();
+        assert_eq!(curve.age0(), 3_728 * MIB);
+        assert_eq!(curve.remaining_max(60_000), 49_280 * MIB);
+        let (placed, refusals) = fill(&placer, &tables, used_mib);
+        assert_eq!(placed, taken, "running: {with_running}");
+        assert_eq!(refusals, vec![(host("a"), "memory-curve")]);
     }
 }

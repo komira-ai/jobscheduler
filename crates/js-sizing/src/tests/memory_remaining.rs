@@ -62,9 +62,11 @@ fn a_job_past_its_peak_is_charged_less_than_flat() {
 /// Asserts the sparse end: the first 24 runs end at 20 s and two last to 30 s holding 1500 MiB
 /// there, so slots 10 to 14 are reached by two runs. A job at 24 s is charged those runs' own
 /// value with the margin (1628 MiB), not flat, while the booking there stays flat; a run that
-/// held 3500 MiB is charged flat, never above it; and `reach` reads 2 there, 26 at slot 0, and
-/// the tail slot for a slot past it. Catches a sparse slot charged flat, one charged above flat,
-/// and a reach that reads past the tail.
+/// held 3500 MiB is charged flat there, never above it, while a new job is charged the 3728 MiB
+/// that 24 of the 26 runs held (the two heavier runs are under one in ten); and `reach` reads 2
+/// there, 26 at slot 0, and the tail slot for a slot past it. Catches a sparse slot charged flat,
+/// one charged above flat, a reach that reads past the tail, and an age-0 charge taken from the
+/// two heavier runs alone.
 #[test]
 fn a_slot_one_to_three_runs_reached_is_charged_their_own_value_at_most_flat() {
     let base = series(&[(10, 1000), (10, 3000)]);
@@ -81,21 +83,26 @@ fn a_slot_one_to_three_runs_reached_is_charged_their_own_value_at_most_flat() {
     let heavy = series(&[(10, 1000), (10, 3000), (10, 3500)]);
     let p = class(&[(&base, 24), (&heavy, 2)]);
     assert_eq!(curve(&p).present(24_000), 4 * GIB);
-    assert_eq!(curve(&p).remaining_max(0), 4 * GIB);
+    assert_eq!(curve(&p).remaining_max(24_000), 4 * GIB);
+    assert_eq!(curve(&p).remaining_max(0), margined(3000));
 }
 
-/// Asserts that one to three heavy runs past 128 s make the class flat at every age: 24 runs end
-/// at 20 s and two last 140 s holding 8000 MiB after 128 s (above the flat booking with the
-/// margin), so the remaining maximum is the flat 4 GiB at age 0, at 4 s and at 100 s, and the
-/// tail slot's present figure is flat. Catches a sparse tail dropped from the maximum.
+/// Asserts that two heavy runs past 128 s among 26 charge flat only the jobs that outlive the
+/// short runs: 24 runs end at 20 s and two last 140 s holding 8000 MiB after 128 s (above the
+/// flat booking with the margin), so a job at age 0 and at 4 s is charged the 3728 MiB that the
+/// 24 short runs held, a job at 20 s (which only the two long runs reached) and at 100 s is
+/// charged the flat 4 GiB, and the tail slot's present figure is flat. Catches a sparse tail
+/// dropped once a job reaches it, and two heavy runs in 26 charging every job of the class flat
+/// from its start.
 #[test]
-fn a_few_heavy_runs_past_128_s_make_every_age_flat() {
+fn a_few_heavy_runs_past_128_s_charge_flat_once_the_short_runs_are_outlived() {
     let short = series(&[(10, 1000), (10, 3000)]);
     let long = series(&[(130, 1000), (10, 8000)]);
     let p = class(&[(&short, 24), (&long, 2)]);
     let c = curve(&p);
-    assert_eq!(c.remaining_max(0), 4 * GIB);
-    assert_eq!(c.remaining_max(4_000), 4 * GIB);
+    assert_eq!(c.remaining_max(0), margined(3000));
+    assert_eq!(c.remaining_max(4_000), margined(3000));
+    assert_eq!(c.remaining_max(20_000), 4 * GIB);
     assert_eq!(c.remaining_max(100_000), 4 * GIB);
     assert_eq!(c.present(200_000), 4 * GIB);
 }
@@ -115,13 +122,14 @@ fn present_is_the_booking_the_runs_own_value_or_flat() {
     assert_eq!(c.present(40_000), 4 * GIB);
 }
 
-/// Asserts the rise: 20 runs hold 1000 MiB for 20 s and four hold 1000 then 3000 MiB for 40 s.
-/// The remaining maximum never rises with age while some kept run reached it, a new job is
-/// charged the 3728 MiB of the long runs, and a job past 40 s, outliving every kept run, is
-/// charged flat. Catches a remaining maximum that reads only its own slot and one that falls to
-/// 0 or to a smaller value after the last kept run.
+/// Asserts a late peak of more than one run in ten: 20 runs hold 1000 MiB for 20 s and four hold
+/// 1000 then 3000 MiB for 40 s. The four long runs are a sixth of the class, so a new job is
+/// charged the 3728 MiB they reached later; for this class the charge does not rise with age while
+/// some kept run reached it, and a job past 40 s, outliving every kept run, is charged flat. Catches a remaining
+/// maximum that reads only its own slot's values (a job at 0 would be charged 1328 MiB), and one
+/// that falls to 0 or to a smaller value after the last kept run.
 #[test]
-fn the_remaining_maximum_never_rises_with_age_until_every_run_is_outlived() {
+fn a_late_peak_of_more_than_one_run_in_ten_is_charged_from_the_start() {
     let short = series(&[(20, 1000)]);
     let long = series(&[(20, 1000), (20, 3000)]);
     let p = class(&[(&short, 20), (&long, 4)]);
