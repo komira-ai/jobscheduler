@@ -227,6 +227,73 @@ fn check_apt_names_the_program_it_could_not_start() {
 }
 
 #[test]
+fn install_smoke_with_no_assets_fails_at_its_first_step_and_still_writes_its_status() {
+    // Catches: a run whose flags do not reach the verb, a failure that exits 0, or one that leaves
+    // the recorder no status file.
+    let dir = scratch("install-smoke");
+    let assets = dir.join("no-assets");
+    let status = dir.join("status/linux-amd64.json");
+    let out = channels(&[
+        "install-smoke",
+        "--platform",
+        "linux-amd64",
+        "--assets",
+        assets.to_str().expect("path"),
+        "--work",
+        dir.join("work").to_str().expect("path"),
+        "--root",
+        dir.join("root").to_str().expect("path"),
+        "--server-bin",
+        dir.join("js-lease-server").to_str().expect("path"),
+        "--status",
+        status.to_str().expect("path"),
+    ]);
+    assert_eq!(code(&out), Some(1), "{out:?}");
+    let why = format!(
+        "read {}: No such file or directory (os error 2)",
+        assets.join("SHA256SUMS").display()
+    );
+    assert_eq!(
+        text(&out.stderr),
+        format!("xtask: install-smoke assets: {why}\n")
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&status).expect("status")).expect("json");
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "platform": "linux-amd64",
+            "version": "",
+            "passed": false,
+            "exit": 1,
+            "step": "assets",
+            "detail": why,
+        })
+    );
+}
+
+#[test]
+fn install_smoke_on_a_platform_it_does_not_know_is_a_usage_error() {
+    // Catches: a matrix entry with a misspelt platform running as some other platform.
+    let out = channels(&[
+        "install-smoke",
+        "--platform",
+        "linux-amd",
+        "--assets",
+        "a",
+        "--work",
+        "w",
+        "--status",
+        "s",
+    ]);
+    assert_eq!(code(&out), Some(2), "{out:?}");
+    assert!(
+        text(&out.stderr).contains("invalid value 'linux-amd' for '--platform <PLATFORM>'"),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn check_apt_with_a_version_out_of_its_form_is_a_usage_error() {
     // Catches: a version with a prefix reaching `apt-get install js-agent=...`.
     let out = channels(&["check-apt", "--arch", "amd64", "--version", "v1.2.3"]);
