@@ -1,14 +1,16 @@
 //! What a heartbeat counts of a job's start (`js_job_start_seconds`, [`super::start`]): the
 //! time from the commit of the job's placement to the commit of the heartbeat that first
 //! listed it running, under the operating system its host reported. A real server over a fake
-//! agent on one manual clock that only a test moves; the registry, the server and the store
-//! read it, so every figure here is a step of that clock and none is a real time.
+//! agent on one manual clock; the registry, the server and the store read it, so no figure
+//! here is a real time. The test moves the clock, and so does each commit of the fake store,
+//! by its own small cost: a start counts the steps the test made plus those of the commits
+//! in between, so a test reads the figure it expects off the job's own stamps.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::Outcome;
-use js_jobs::JobState;
+use js_jobs::{JobId, JobState};
 use serde_json::json;
 
 use super::start::{JOB_START, os_slot};
@@ -53,6 +55,16 @@ fn one(took: Duration, le: &str) -> Series {
     (below.collect(), 1, micros)
 }
 
+/// The time from the placement of the job `id` to its start, as the store stamped them: what a
+/// start of it counts. It is never less than `least`, the time the test moved the clock
+/// between the two, and is less than a second more (the commits' own costs).
+fn stamped(rig: &Rig, id: &JobId, least: Duration) -> Duration {
+    let job = rig.job(id);
+    let took = job.started_at.unwrap().since(job.placed_at.unwrap());
+    assert!((least..least + SECOND).contains(&took), "{took:?}");
+    took
+}
+
 /// The series that counted nothing.
 fn none() -> Series {
     let below = JOB_START.iter().map(|bound| (bound.le, 0)).collect();
@@ -74,7 +86,7 @@ async fn a_job_listed_running_three_seconds_after_its_placement_is_one_start_of_
     agent.run("job-a");
     rig.beat(&agent).await.unwrap();
     assert_eq!(rig.job(&id).state, JobState::Running);
-    let three = one(3 * SECOND, "5");
+    let three = one(stamped(&rig, &id, 3 * SECOND), "5");
     assert_eq!(counted(&recorder, Some(Os::Linux)), three);
     for _ in 0..2 {
         rig.advance(SECOND);
@@ -101,7 +113,8 @@ async fn a_start_is_counted_from_the_placement_and_not_from_the_listing_that_sai
     rig.advance(2 * SECOND);
     agent.run("job-a");
     rig.beat(&agent).await.unwrap();
-    assert_eq!(counted(&recorder, Some(Os::Linux)), one(3 * SECOND, "5"));
+    let took = stamped(&rig, &id, 3 * SECOND);
+    assert_eq!(counted(&recorder, Some(Os::Linux)), one(took, "5"));
 }
 
 /// Asserts that a start is counted under the operating system its host reported: `macos` for
@@ -119,12 +132,14 @@ async fn a_start_is_counted_under_the_operating_system_its_host_reported() {
     ];
     for (name, reported, os) in cases {
         let (rig, mut agent, recorder) = host(name, reported);
-        rig.place("job-a", "host-a");
+        let id = rig.place("job-a", "host-a");
         agent.take(&rig.beat(&agent).await.unwrap());
         rig.advance(Duration::from_millis(200));
         agent.run("job-a");
         rig.beat(&agent).await.unwrap();
-        let fifth = one(Duration::from_millis(200), "0.25");
+        let took = stamped(&rig, &id, Duration::from_millis(200));
+        assert!(took <= Duration::from_millis(250), "{took:?}");
+        let fifth = one(took, "0.25");
         for each in [Some(Os::Linux), Some(Os::Macos), None] {
             let want = if each == os { fifth.clone() } else { none() };
             assert_eq!(counted(&recorder, each), want, "{name}: {each:?}");
@@ -168,5 +183,6 @@ async fn a_start_is_counted_once_its_commit_lands() {
     rig.advance(SECOND);
     rig.beat(&agent).await.unwrap();
     assert_eq!(rig.job(&id).state, JobState::Running);
-    assert_eq!(counted(&recorder, Some(Os::Linux)), one(4 * SECOND, "5"));
+    let took = stamped(&rig, &id, 4 * SECOND);
+    assert_eq!(counted(&recorder, Some(Os::Linux)), one(took, "5"));
 }
