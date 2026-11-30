@@ -66,10 +66,8 @@ fn without_the_jobs_row_the_free_reason_alone_tells_the_end() {
 fn a_failed_start_then_the_jobs_end_then_the_free_reason_tell_the_end() {
     let (_store, jobs) = tables();
     let (job, _) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
-    let succeeded = js_jobs::JobRecord {
-        state: JobState::Succeeded,
-        ..job.clone()
-    };
+    let mut succeeded = job.clone();
+    succeeded.state = JobState::Succeeded;
     let succeeded = Some(&succeeded);
     let placed = Some(&job);
     let cases = [
@@ -134,11 +132,9 @@ fn a_jobs_own_state_and_result_reason_are_recorded_as_they_are() {
         (JobState::Running, None),
     ];
     for (state, end) in cases {
-        let record = js_jobs::JobRecord {
-            state,
-            result: None,
-            ..job.clone()
-        };
+        let mut record = job.clone();
+        record.state = state;
+        record.result = None;
         assert_eq!(recorded_end(&record), end, "{state:?}");
     }
     jobs.transition(&job.id, JobState::Placed, JobState::Starting)
@@ -151,10 +147,8 @@ fn a_jobs_own_state_and_result_reason_are_recorded_as_they_are() {
     };
     let ended = jobs.end_job(&job.id, wall).unwrap();
     // The ended job's result with no history entry for its attempt.
-    let with_result = js_jobs::JobRecord {
-        attempt: job.attempt.clone(),
-        ..ended
-    };
+    let mut with_result = ended;
+    with_result.attempt = job.attempt.clone();
     assert!(with_result.attempt.history().is_empty());
     assert_eq!(
         recorded_end(&with_result),
