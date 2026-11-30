@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 
 use js_jobs::{AttemptRecord, JobEnd, JobState, Output, StartFailure};
-use js_usage::{EndedHistory, RunEnd};
+use js_usage::{EndedHistory, JobOutcome};
 
 use super::*;
 use crate::agent_api::job_rig::{BOOKED, placed, spec, tables};
@@ -210,11 +210,11 @@ fn every_end_of_a_jobs_booking_is_told_as_a_terminal_state() {
 
 /// Asserts a row that says how its attempt ended is told by that end, whatever its ended reason
 /// says alone: a released row as succeeded or failed with its reason, a lost row whose job had
-/// exited 0 before its host was read absent as succeeded; and that a run end with no reason is
+/// exited 0 before its host was read absent as succeeded; and that an outcome with no reason is
 /// told with an unspecified reason. Catches the ended reason's table read before the row's own
 /// end, and a reason made up for an end that has none.
 #[test]
-fn a_rows_run_end_decides_how_it_is_told() {
+fn a_rows_outcome_decides_how_it_is_told() {
     use wire::JobState as S;
     use wire::ResultReason as R;
     let told = |ended_reason, end| {
@@ -225,71 +225,71 @@ fn a_rows_run_end_decides_how_it_is_told() {
         });
         (record.end_state, record.ended_reason)
     };
-    let run = |state, reason| RunEnd { state, reason };
+    let run = |state, reason| JobOutcome { state, reason };
     let cases = [
         (
             EndedReason::Released,
-            run(RunState::Succeeded, Some(RunReason::Exit)),
+            run(OutcomeState::Succeeded, Some(OutcomeReason::Exit)),
             S::Succeeded,
             R::Exit,
         ),
         (
             EndedReason::Released,
-            run(RunState::Failed, Some(RunReason::Exit)),
+            run(OutcomeState::Failed, Some(OutcomeReason::Exit)),
             S::Failed,
             R::Exit,
         ),
         (
             EndedReason::Lost,
-            run(RunState::Succeeded, Some(RunReason::Exit)),
+            run(OutcomeState::Succeeded, Some(OutcomeReason::Exit)),
             S::Succeeded,
             R::Exit,
         ),
         (
             EndedReason::Released,
-            run(RunState::Cancelled, Some(RunReason::Cancelled)),
+            run(OutcomeState::Cancelled, Some(OutcomeReason::Cancelled)),
             S::Cancelled,
             R::Cancelled,
         ),
         (
             EndedReason::StoppedAtWallLimit,
-            run(RunState::Failed, Some(RunReason::WallLimit)),
+            run(OutcomeState::Failed, Some(OutcomeReason::WallLimit)),
             S::Failed,
             R::WallLimit,
         ),
         (
             EndedReason::Released,
-            run(RunState::Failed, Some(RunReason::InputFailed)),
+            run(OutcomeState::Failed, Some(OutcomeReason::InputFailed)),
             S::Failed,
             R::InputFailed,
         ),
         (
             EndedReason::Released,
-            run(RunState::Failed, Some(RunReason::HostMemory)),
+            run(OutcomeState::Failed, Some(OutcomeReason::HostMemory)),
             S::Failed,
             R::HostMemory,
         ),
         (
             EndedReason::Released,
-            run(RunState::Failed, Some(RunReason::Memory)),
+            run(OutcomeState::Failed, Some(OutcomeReason::Memory)),
             S::Failed,
             R::Memory,
         ),
         (
             EndedReason::Released,
-            run(RunState::Failed, None),
+            run(OutcomeState::Failed, None),
             S::Failed,
             R::Unspecified,
         ),
         (
             EndedReason::Lost,
-            run(RunState::Lost, None),
+            run(OutcomeState::Lost, None),
             S::Lost,
             R::Unspecified,
         ),
         (
             EndedReason::FailedToStart,
-            run(RunState::FailedToStart, None),
+            run(OutcomeState::FailedToStart, None),
             S::FailedToStart,
             R::Unspecified,
         ),

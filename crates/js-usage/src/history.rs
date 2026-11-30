@@ -160,20 +160,20 @@ impl EndedReason {
 
 /// How the attempt an allocation booked for ended, as the job's record said when the
 /// allocation was freed: the state the attempt ended in and the reason its result gives. The
-/// row stores the stable names of both ([`RunState::name`], [`RunReason::name`]).
+/// row stores the stable names of both ([`OutcomeState::name`], [`OutcomeReason::name`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunEnd {
+pub struct JobOutcome {
     /// The state the attempt ended in.
-    pub state: RunState,
+    pub state: OutcomeState,
     /// The reason the attempt's result gives; `None` for an attempt without a result (one
     /// lost, or that failed to start) and for a reason this build does not know.
-    pub reason: Option<RunReason>,
+    pub reason: Option<OutcomeReason>,
 }
 
 /// The state an attempt ended in.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RunState {
+pub enum OutcomeState {
     /// Its process exited 0.
     Succeeded,
     /// It exited nonzero, or was stopped at its wall limit or for memory.
@@ -186,16 +186,16 @@ pub enum RunState {
     FailedToStart,
 }
 
-/// Every run state, in the order of the enum.
-const RUN_STATES: [RunState; 5] = [
-    RunState::Succeeded,
-    RunState::Failed,
-    RunState::Cancelled,
-    RunState::Lost,
-    RunState::FailedToStart,
+/// Every outcome state, in the order of the enum.
+const OUTCOME_STATES: [OutcomeState; 5] = [
+    OutcomeState::Succeeded,
+    OutcomeState::Failed,
+    OutcomeState::Cancelled,
+    OutcomeState::Lost,
+    OutcomeState::FailedToStart,
 ];
 
-impl RunState {
+impl OutcomeState {
     /// The name the row stores; it never changes once released.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -211,14 +211,16 @@ impl RunState {
     /// The state named `name`, or `None` for a name this build does not know.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        RUN_STATES.into_iter().find(|state| state.name() == name)
+        OUTCOME_STATES
+            .into_iter()
+            .find(|state| state.name() == name)
     }
 }
 
 /// The reason an attempt's result gives for its end.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RunReason {
+pub enum OutcomeReason {
     /// Its process exited by itself.
     Exit,
     /// It was stopped at its wall limit.
@@ -233,17 +235,17 @@ pub enum RunReason {
     HostMemory,
 }
 
-/// Every run reason, in the order of the enum.
-const RUN_REASONS: [RunReason; 6] = [
-    RunReason::Exit,
-    RunReason::WallLimit,
-    RunReason::Memory,
-    RunReason::Cancelled,
-    RunReason::InputFailed,
-    RunReason::HostMemory,
+/// Every outcome reason, in the order of the enum.
+const OUTCOME_REASONS: [OutcomeReason; 6] = [
+    OutcomeReason::Exit,
+    OutcomeReason::WallLimit,
+    OutcomeReason::Memory,
+    OutcomeReason::Cancelled,
+    OutcomeReason::InputFailed,
+    OutcomeReason::HostMemory,
 ];
 
-impl RunReason {
+impl OutcomeReason {
     /// The name the row stores; it never changes once released.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -260,7 +262,9 @@ impl RunReason {
     /// The reason named `name`, or `None` for a name this build does not know.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        RUN_REASONS.into_iter().find(|reason| reason.name() == name)
+        OUTCOME_REASONS
+            .into_iter()
+            .find(|reason| reason.name() == name)
     }
 }
 
@@ -399,13 +403,14 @@ pub struct EndedRow {
     pub memory_series: Option<MemorySeries>,
     /// When the attempt started, in milliseconds since the epoch, when it did; `None`
     /// otherwise. Stored after the memory series and written only when present or when the
-    /// row has a prediction, so a row without either is the bytes it was before the field.
+    /// row has a prediction or an outcome, so a row without any is the bytes it was before the
+    /// field.
     pub started_ms: Option<u64>,
     /// What the placer predicted when it placed the allocation (the job's own CPU and memory
     /// and its host's projection over the next 128 seconds), when it recorded one; `None`
     /// otherwise, and when the stored bytes are not a prediction this build reads. Stored
-    /// after `started_ms` and written only when present, so a row without one is the bytes it
-    /// was before the field.
+    /// after `started_ms` and written only when present or when the row has an outcome (as a
+    /// byte 0 then), so a row without either is the bytes it was before the field.
     pub prediction: Option<Prediction>,
     /// How the attempt the allocation booked for ended, as the job's record said when the
     /// allocation was freed; `None` when its writer could not tell (no job, a job whose row
@@ -413,7 +418,7 @@ pub struct EndedRow {
     /// [`Self::ended_reason`] is then all that says how it ended. Stored after the prediction
     /// and written only when present, so a row without one is the bytes it was before the
     /// field.
-    pub end: Option<RunEnd>,
+    pub end: Option<JobOutcome>,
 }
 
 /// The key of the row of allocation `id`, which ended at `ended_at_ms`.
@@ -596,9 +601,9 @@ mod class_tests;
 #[cfg(test)]
 mod memory_series_tests;
 #[cfg(test)]
-mod prediction_tests;
+mod outcome_tests;
 #[cfg(test)]
-mod run_end_tests;
+mod prediction_tests;
 #[cfg(test)]
 mod series_tests;
 #[cfg(test)]

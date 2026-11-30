@@ -71,7 +71,8 @@ use js_registry::{HostMark, HostState};
 use js_types::HostId;
 use js_types::cordon::Asker;
 use js_usage::{
-    AllocationId, DrainOutcome, EndedPage, EndedQuery, EndedReason, EndedRow, RunReason, RunState,
+    AllocationId, DrainOutcome, EndedPage, EndedQuery, EndedReason, EndedRow, OutcomeReason,
+    OutcomeState,
 };
 use tonic::{Request, Response, Status};
 
@@ -723,11 +724,11 @@ fn machine(view: &MachineView) -> wire::Machine {
 }
 
 /// How each reason an ended booking has is told when its row does not say how the attempt
-/// ended (a lease's row, or a job's row written before the run end was recorded): the end the
+/// ended (a lease's row, or a job's row written before the outcome was recorded): the end the
 /// reason alone gives, the state and the reason its result gives. A lease whose time to live
 /// ran out ended without a result, as a lost one does. A booking given back (a job's exit or a
 /// lease's release) is the one reason that does not tell success from failure, so a row of one
-/// without its run end has neither.
+/// without its outcome has neither.
 const ENDINGS: [(EndedReason, wire::JobState, wire::ResultReason); 6] = [
     (
         EndedReason::Released,
@@ -768,22 +769,22 @@ const DRAINS: [(DrainOutcome, wire::WholeHostOutcome); 2] = [
 ];
 
 /// How each state an attempt ended in is told.
-const RUN_STATES: [(RunState, wire::JobState); 5] = [
-    (RunState::Succeeded, wire::JobState::Succeeded),
-    (RunState::Failed, wire::JobState::Failed),
-    (RunState::Cancelled, wire::JobState::Cancelled),
-    (RunState::Lost, wire::JobState::Lost),
-    (RunState::FailedToStart, wire::JobState::FailedToStart),
+const OUTCOME_STATES: [(OutcomeState, wire::JobState); 5] = [
+    (OutcomeState::Succeeded, wire::JobState::Succeeded),
+    (OutcomeState::Failed, wire::JobState::Failed),
+    (OutcomeState::Cancelled, wire::JobState::Cancelled),
+    (OutcomeState::Lost, wire::JobState::Lost),
+    (OutcomeState::FailedToStart, wire::JobState::FailedToStart),
 ];
 
 /// How each reason an attempt's result gives is told.
-const RUN_REASONS: [(RunReason, wire::ResultReason); 6] = [
-    (RunReason::Exit, wire::ResultReason::Exit),
-    (RunReason::WallLimit, wire::ResultReason::WallLimit),
-    (RunReason::Memory, wire::ResultReason::Memory),
-    (RunReason::Cancelled, wire::ResultReason::Cancelled),
-    (RunReason::InputFailed, wire::ResultReason::InputFailed),
-    (RunReason::HostMemory, wire::ResultReason::HostMemory),
+const OUTCOME_REASONS: [(OutcomeReason, wire::ResultReason); 6] = [
+    (OutcomeReason::Exit, wire::ResultReason::Exit),
+    (OutcomeReason::WallLimit, wire::ResultReason::WallLimit),
+    (OutcomeReason::Memory, wire::ResultReason::Memory),
+    (OutcomeReason::Cancelled, wire::ResultReason::Cancelled),
+    (OutcomeReason::InputFailed, wire::ResultReason::InputFailed),
+    (OutcomeReason::HostMemory, wire::ResultReason::HostMemory),
 ];
 
 /// The end state and result reason `GetUsage` tells for `row`: how its attempt ended when the
@@ -796,8 +797,8 @@ fn ending(row: &EndedRow) -> (wire::JobState, wire::ResultReason) {
             .find(|(reason, ..)| *reason == row.ended_reason);
         return ending.map_or(unknown, |(_, state, reason)| (*state, *reason));
     };
-    let state = RUN_STATES.iter().find(|(state, _)| *state == end.state);
-    let reason = RUN_REASONS
+    let state = OUTCOME_STATES.iter().find(|(state, _)| *state == end.state);
+    let reason = OUTCOME_REASONS
         .iter()
         .find(|(reason, _)| Some(*reason) == end.reason);
     (
