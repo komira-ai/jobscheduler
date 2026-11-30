@@ -66,29 +66,5 @@ pub fn control_of(bytes: &[u8]) -> Result<String, Error> {
     Err(bad("no control in control.tar.gz"))
 }
 
-/// The text of the file the package `bytes` installs at `path` (absolute, as `/usr/lib/...`): its
-/// entry `./usr/lib/...` of `data.tar.gz` (or `usr/lib/...`, without the `./`).
-///
-/// # Errors
-/// Anything that is not a package built as `release deb` builds one: no `ar` magic, a cut
-/// member, no `data.tar.gz`, no such entry in it, or an entry that is not UTF-8.
-pub fn data_file_of(bytes: &[u8], path: &str) -> Result<String, Error> {
-    let gz = member(bytes, "data.tar.gz")?;
-    let want = path.trim_start_matches('/').as_bytes();
-    let mut tar = tar::Archive::new(GzDecoder::new(gz));
-    for entry in tar.entries().into_iter().flatten() {
-        let mut entry = entry.map_err(|_| bad("data.tar.gz is not a tar, or is cut short"))?;
-        let name = entry.path_bytes();
-        if name.strip_prefix(b"./").unwrap_or(&name) == want {
-            let mut text = String::new();
-            entry
-                .read_to_string(&mut text)
-                .map_err(|_| bad(&format!("{path} is not UTF-8")))?;
-            return Ok(text);
-        }
-    }
-    Err(bad(&format!("no {path} in data.tar.gz")))
-}
-
 #[cfg(test)]
 mod tests;
