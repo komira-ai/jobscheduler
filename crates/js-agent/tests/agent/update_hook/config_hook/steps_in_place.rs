@@ -282,6 +282,9 @@ fn a_request_not_taken_within_the_bound_fails_the_cutover_and_is_left_for_the_ag
     assert_eq!(rig.calls(), ["kill", "kill"]);
 }
 
+/// What the unit goes through at its next looks: `(active, sub)` states.
+type Script = &'static [(&'static str, &'static str)];
+
 /// Asserts that a unit found not active once the agent took the request is brought up: one
 /// that is down is started, one that is stopping is waited for and started, and one on its way
 /// up is waited for and not started again; each step succeeds once the unit is active.
@@ -290,7 +293,7 @@ fn a_request_not_taken_within_the_bound_fails_the_cutover_and_is_left_for_the_ag
 /// taken for a hand-over, and a start issued to a unit already starting.
 #[test]
 fn a_unit_not_active_after_the_signal_is_brought_up() {
-    let cases: [(&str, &'static [(&'static str, &'static str)], &[&str]); 3] = [
+    let cases: [(&str, Script, &[&str]); 3] = [
         ("down", &[("inactive", "dead")], &["kill", "start"]),
         (
             "stopping",
