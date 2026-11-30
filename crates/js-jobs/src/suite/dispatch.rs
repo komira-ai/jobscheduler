@@ -478,12 +478,17 @@ pub fn a_whole_host_job_queues_its_start_when_it_moves_to_starting<B: Backend>(b
 /// Each way a job ends, or its cancel is asked for, leaves its host's queue as the start's fate
 /// says: a start never handed out is deleted and nothing is sent; a start handed out, one of a job
 /// the host reports running (the heartbeat's reply carried it), or one acknowledged (or never
-/// queued, by an earlier release) for a job whose start was due, is replaced by one stop; an end the host reported sends none; a cancel already decided sends no
-/// second stop; a whole-host job not yet starting sends none. Catches an orphan start, a stop
-/// for a job that never reached its host or that the host already ended, and two stops.
-pub fn an_end_leaves_a_stop_only_where_the_start_may_have_reached_the_host<B: Backend>(
-    backend: &B,
-) {
+/// queued, by an earlier release) for a job whose start was due, is replaced by one stop; an end
+/// the host reported sends none; a cancel already decided sends no second stop; a whole-host job
+/// not yet starting sends none. A start handed out that the agent
+/// acknowledges between the end's read and its commit (the dispatch poll's acknowledgement beside
+/// the heartbeat that reports the start refused) changes none of it: the end commits. Catches an
+/// orphan start, a stop for a job that never reached its host or that the host already ended, two
+/// stops, and an end that is stale for an acknowledgement of a start it found handed out.
+pub fn an_end_leaves_a_stop_only_where_the_start_may_have_reached_the_host<B: Backend>(backend: &B)
+where
+    B::Store: 'static,
+{
     let name = "an_end_leaves_a_stop_only_where_the_start_may_have_reached_the_host";
     let rig = rig(backend);
     let a = host("host-a");
@@ -532,6 +537,36 @@ pub fn an_end_leaves_a_stop_only_where_the_start_may_have_reached_the_host<B: Ba
         of_job(&rig, &acked),
         stop,
         "{name}: cancel of a start acknowledged"
+    );
+
+    let ack_before_the_commit = |allocation| {
+        let other = rig.other();
+        rig.store.before_next(move || {
+            let start = (allocation, DispatchKind::Start);
+            assert_eq!(other.ack_dispatch(&host("host-a"), &[start]), Ok(1));
+        });
+    };
+    let (refused, allocation) = placed_on(&rig, "e-refused", "host-a");
+    claim_all(&rig);
+    ack_before_the_commit(allocation);
+    let report = JobEnd::FailedToStart(StartFailure::AgentRefused);
+    rig.jobs.end_job(&refused, report).expect("not stale");
+    assert_eq!(
+        of_job(&rig, &refused),
+        [],
+        "{name}: a refusal the host reported beside its acknowledgement"
+    );
+    let state = rig.jobs.get_job(&refused).expect("reads").map(|j| j.state);
+    let refused_state = JobState::FailedToStart(StartFailure::AgentRefused);
+    assert_eq!(state, Some(refused_state), "{name}");
+    let (raced, allocation) = placed_on(&rig, "e-raced", "host-a");
+    claim_all(&rig);
+    ack_before_the_commit(allocation);
+    rig.jobs.request_cancel(&raced).expect("not stale");
+    assert_eq!(
+        of_job(&rig, &raced),
+        stop,
+        "{name}: a cancel beside the acknowledgement of its start"
     );
 
     let (late, _) = placed_on(&rig, "e-late", "host-a");

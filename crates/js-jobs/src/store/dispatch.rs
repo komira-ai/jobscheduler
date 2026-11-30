@@ -305,8 +305,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     }
 
     /// `txn`, which ends `job` (as read before it) or asks for its cancel, with the queue of
-    /// `allocation`'s host brought in line when the allocation is live: its starts deleted, each
-    /// at the version read (a claim in between makes the commit stale), and, when `stop` (the
+    /// `allocation`'s host brought in line when the allocation is live: its starts deleted, one
+    /// not yet handed out at the version read (a claim in between makes the commit stale) and
+    /// one handed out at no precondition (the agent's acknowledgement in between deletes it
+    /// first, and changes nothing the end decides), and, when `stop` (the
     /// end is the server's decision, not the host's report), a stop queued at `now` if the
     /// start may have reached the host and no stop is queued yet. The start may have reached it
     /// when it was handed out, when the job is starting or running, or when none is queued for a
@@ -333,8 +335,16 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             match message.kind {
                 DispatchKind::Start => {
                     started = true;
-                    handed_out |= message.claimed_by.is_some();
-                    txn = txn.delete(key, Cond::Version(version));
+                    let sent = message.claimed_by.is_some();
+                    handed_out |= sent;
+                    // A message's key is never used again, and a start handed out may have
+                    // reached the host whatever happens to it now: the stop below is decided.
+                    let read = if sent {
+                        Cond::Any
+                    } else {
+                        Cond::Version(version)
+                    };
+                    txn = txn.delete(key, read);
                 }
                 DispatchKind::Stop => stopped = true,
             }
