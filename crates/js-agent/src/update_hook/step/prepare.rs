@@ -129,14 +129,14 @@ const AGENT_NAME: &str = "js-agent";
 /// The `--version` line that lists the ways the agent's stop can go, and the word of the
 /// handover in it (see [`crate::lifecycle::handover`]).
 const STOPS: &str = "stops:";
-const HANDOVER_WORD: &str = "handover";
+pub(crate) const HANDOVER_WORD: &str = "handover";
 /// The word of an agent that hands its runs over without ending: on the signal of the request
 /// it hands over and runs its own program again, as the same process (see
 /// [`crate::lifecycle::handover`]), so the unit is not stopped and not started.
-const IN_PLACE_WORD: &str = "in-place";
+pub(crate) const IN_PLACE_WORD: &str = "in-place";
 /// The word of an agent that keeps the network wiring of the runs it leaves to the next
 /// process, and adopts the wiring of the runs it finds (see [`crate::lifecycle::handover`]).
-const EGRESS_WORD: &str = "egress-handover";
+pub(crate) const EGRESS_WORD: &str = "egress-handover";
 /// The word of a macOS agent whose native runs outlive it, each under a supervisor of its own,
 /// and that adopts the native runs an earlier process left (the macOS build's `native` module):
 /// on launchd the runs are handed over only between two agents that both list it.
@@ -436,9 +436,13 @@ enum Way {
 fn stops_of(env: &Env<'_>, release: &Path) -> Vec<String> {
     let binary = agent_in(env.manager, release);
     let printed = env.runner.run(&binary.to_string_lossy(), &["--version"]);
+    printed.as_deref().map(stops_words).unwrap_or_default()
+}
+
+/// The words on the `stops:` lines of `printed`, an agent's `--version`.
+pub(crate) fn stops_words(printed: &str) -> Vec<String> {
     printed
-        .iter()
-        .flat_map(|printed| printed.lines())
+        .lines()
         .filter_map(|line| line.strip_prefix(STOPS))
         .flat_map(str::split_whitespace)
         .map(str::to_owned)

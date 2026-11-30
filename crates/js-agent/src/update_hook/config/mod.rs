@@ -10,7 +10,12 @@
 //! `/Library/Application Support/js-agent/bin/js-agent`), and hostkeeper runs it as the update hook
 //! is run: the same exit statuses and last line ([`Report`]), the same flock on a state
 //! directory for the whole step, every step safe to run twice, nothing from the environment.
-//! The agent reads its flags once, at its start, so the hand-over of new flags is a restart:
+//! The agent reads its flags once, at its start, so the hand-over of new flags is the agent's
+//! program run again: in place when the agent the unit runs can (it runs its jobs on crun, both
+//! the program that runs and the one that runs again list `in-place` on the `stops:` line of
+//! `--version`, the first `handover` too, and both `egress-handover` when the flags set an
+//! egress ceiling), so that the unit is not stopped, the runs are adopted and the host is never
+//! out of service; else a restart of the unit, which drains it:
 //!
 //! - `prepare` reads and checks the params, and keeps in its state directory what is at each
 //!   path the staged package places and at the flags file (see [`kept`]), before the installer
@@ -19,11 +24,12 @@
 //!   the agent's flags and names a host id, a facts file read included), else it ends
 //!   `bad_config` with nothing restarted; when every file the package placed is as it was before
 //!   the update (this update's kept copy says so), restarts nothing; else notes the session the
-//!   lease server shows for the host and restarts the unit;
+//!   lease server shows for the host and hands the files over, in place (the handover file and
+//!   SIGHUP) or by restarting the unit;
 //! - `verify` waits for the unit to be active and the host to be `live` in another session (in
 //!   any session, when `cutover` found the files unchanged), and then removes the kept copy;
-//! - `rollback` puts the kept files back, restarts the unit onto them and, with the join token in
-//!   place, waits for the hello without failing on it;
+//! - `rollback` puts the kept files back, hands them over as `cutover` does and, with the join
+//!   token in place, waits for the hello without failing on it;
 //! - `cleanup` deletes the record (and a kept copy `verify` could not remove), once `verify` has
 //!   succeeded;
 //! - `uninstall` does nothing to the service: the files go with the package, and the agent keeps
@@ -48,14 +54,17 @@ use std::process::ExitCode;
 pub use js_update_hook::Outcome;
 
 pub use args::{Invocation, VERB};
-pub use machine::{run_on, run_step};
+pub use machine::{Tools, run_on, run_step};
 pub use params::{
     CUTOVER_MIN_SECS, HELLO_WAIT_SECS, KEYS, Params, ParamsError, ROLLBACK_MIN_SECS,
     VERIFY_MIN_SECS,
 };
 pub use reason::{Reason, Report};
 pub use record::{Held, Invalid, Record, SCHEMA, StateError};
-pub use steps::{CUTOVER_RETRY_SECS, Env, LeaseOf, cleanup, cutover, prepare, rollback, verify};
+pub use steps::{
+    AgentOf, CUTOVER_RETRY_SECS, Env, LeaseOf, RunningAgent, cleanup, cutover, prepare, rollback,
+    verify,
+};
 
 /// How a step ended and what it tells the updater.
 #[derive(Clone, Debug, PartialEq, Eq)]

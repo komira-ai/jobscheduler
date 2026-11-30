@@ -7,6 +7,12 @@ js_jobs{state="running"} 1
 # HELP js_queue_oldest_age_seconds How long the oldest queued job has waited since its submit; 0 with none queued.
 # TYPE js_queue_oldest_age_seconds gauge
 js_queue_oldest_age_seconds 90.064
+# HELP js_queue_oldest_age_seconds_max The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.
+# TYPE js_queue_oldest_age_seconds_max gauge
+js_queue_oldest_age_seconds_max 90.064
+# HELP js_queue_oldest_age_seconds_while_free_cpu The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.
+# TYPE js_queue_oldest_age_seconds_while_free_cpu gauge
+js_queue_oldest_age_seconds_while_free_cpu 0
 # HELP js_callback_pending Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.
 # TYPE js_callback_pending gauge
 js_callback_pending 0
@@ -82,7 +88,7 @@ js_job_start_failures_total{code="input-unavailable"} 1
 # HELP js_jobs_lost_total Jobs lost with their host or container.
 # TYPE js_jobs_lost_total counter
 js_jobs_lost_total 2
-# HELP js_job_retries_total Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy).
+# HELP js_job_retries_total Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy and however often).
 # TYPE js_job_retries_total counter
 js_job_retries_total{outcome="start-failed"} 3
 js_job_retries_total{outcome="host-lost"} 1

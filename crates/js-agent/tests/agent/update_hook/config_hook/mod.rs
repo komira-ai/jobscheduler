@@ -4,10 +4,14 @@
 
 mod args;
 mod machine;
+// The agent's command line is parsed with the flags of the Linux build (crun, `--egress`).
+#[cfg(target_os = "linux")]
+mod machine_agent;
 mod params;
 mod rig;
 mod steps_cleanup;
 mod steps_cutover;
+mod steps_in_place;
 mod steps_kept;
 mod steps_kept_descriptor;
 mod steps_rollback;

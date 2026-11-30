@@ -48,6 +48,7 @@ fn row(end: u64, id: &str) -> EndedRow {
         memory_series: None,
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 

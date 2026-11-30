@@ -310,10 +310,12 @@ async fn usage_off_returns_an_empty_page() {
     assert_eq!(*broken.0.lock().unwrap(), 1);
 }
 
-/// Asserts how each reason a booking ended is told, how a whole-host booking got its host,
-/// and when there is an estimated run time. It catches a reason told as another, a
-/// whole-host outcome given to a booking that was not whole-host, and an estimate made up
-/// from a missing start.
+/// Asserts how each reason a booking ended is told when its row does not say how its attempt
+/// ended (a lease's row, or a job's from before the field): a release alone has neither a state
+/// nor a reason, an expiry is lost, a failed start failed to start; and how a whole-host booking
+/// got its host, and when there is an estimated run time. It catches a reason told as another
+/// (a failed start told as queued), a whole-host outcome given to a booking that was not
+/// whole-host, and an estimate made up from a missing start.
 #[test]
 fn each_ending_is_told_by_its_state_and_reason() {
     let told = |reason| {
@@ -331,7 +333,7 @@ fn each_ending_is_told_by_its_state_and_reason() {
         ),
         (
             EndedReason::Expired,
-            wire::JobState::Unspecified,
+            wire::JobState::Lost,
             wire::ResultReason::Unspecified,
         ),
         (
@@ -346,7 +348,7 @@ fn each_ending_is_told_by_its_state_and_reason() {
         ),
         (
             EndedReason::FailedToStart,
-            wire::JobState::Queued,
+            wire::JobState::FailedToStart,
             wire::ResultReason::Unspecified,
         ),
         (

@@ -358,7 +358,7 @@ fn neighbours_problem(cli: &Cli) -> Option<String> {
 /// agent started with one wires each run's network, so an update hands the runs over only
 /// between agents that both list `egress-handover` (see `prepare`).
 #[cfg(target_os = "linux")]
-fn egress_of(cli: &Cli) -> bool {
+pub(super) fn egress_of(cli: &Cli) -> bool {
     egress_set(cli.os.egress.as_deref())
 }
 
@@ -372,7 +372,7 @@ fn egress_set(mode: Option<&str>) -> bool {
 /// Off Linux there is no `--egress`: the macOS build's network ceiling keeps no wiring that
 /// needs an agent to keep it.
 #[cfg(not(target_os = "linux"))]
-fn egress_of(_cli: &Cli) -> bool {
+pub(super) fn egress_of(_cli: &Cli) -> bool {
     false
 }
 
