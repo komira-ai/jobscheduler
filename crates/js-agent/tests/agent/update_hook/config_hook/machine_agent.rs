@@ -2,8 +2,9 @@
 //! `systemctl show` names the process, the program it runs and the program its command line
 //! names print their `stops:` words, and its command line is parsed as the agent parses it,
 //! the flags file read as it is now. Here the processes are a scratch directory and the
-//! programs a fake; the step is a `rollback`, which hands the files over without asking the
-//! lease server when the flags file names no host certificate.
+//! programs a fake; the step is a `rollback`. The flags file names no host certificate, so no
+//! lease can be made as the host: the rollback's wait for the hello, on the test's clock, ends at
+//! its bound saying why.
 
 use std::cell::RefCell;
 use std::fs;
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use js_agent::CommandRunner;
 use js_agent::lifecycle::handover;
-use js_agent::update_hook::config::{Done, Params, Record, Tools, run_on};
+use js_agent::update_hook::config::{Done, HELLO_WAIT_SECS, Params, Record, Tools, run_on};
 use js_agent::update_hook::{Machine, Outcome, SYSTEMCTL, Step};
 
 use super::super::step_rig::as_root;
@@ -196,12 +197,18 @@ fn detail(done: &Done) -> String {
         .unwrap_or_else(|| panic!("no detail: {done:?}"))
 }
 
+/// What a rollback with no host certificate says of the hello: the lease cannot be made as the
+/// host, which the wait says when it ends at its bound.
+fn no_hello() -> String {
+    format!("no hello in {HELLO_WAIT_SECS} s: {NO_CERTIFICATE}")
+}
+
 /// What a rollback with no host certificate says after it stopped and started the unit for
 /// `why`.
 fn restarted(why: &str) -> String {
     format!(
-        "the unit was stopped and started (not in place: {why}); not waiting for a hello: \
-         {NO_CERTIFICATE}"
+        "the unit was stopped and started (not in place: {why}); {}",
+        no_hello()
     )
 }
 
@@ -227,7 +234,8 @@ fn an_agent_read_off_its_main_process_takes_the_files_in_place() {
             detail(&done),
             format!(
                 "the agent took the files in place: its jobs were handed over to its program run \
-                 again, and the unit was not stopped; not waiting for a hello: {NO_CERTIFICATE}"
+                 again, and the unit was not stopped; {}",
+                no_hello()
             )
         );
         assert!(calls.is_empty(), "{calls:?}");

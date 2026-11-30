@@ -98,12 +98,12 @@ pub fn beat_through(agent: &Agent, note: &BeatNote, interval: Duration) {
 }
 
 /// An address on the loopback that nothing listens on: a port the system gave a listener
-/// that is closed again.
+/// that is closed again, as `https://` (a host certificate is presented over TLS alone).
 fn closed_address() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
     let address = listener.local_addr().expect("its address");
     drop(listener);
-    format!("http://{address}")
+    format!("https://{address}")
 }
 
 /// Asserts that a heartbeat that is refused shows its reason: after the hello, the agent's
