@@ -421,6 +421,36 @@ impl Profile {
             .collect()
     }
 
+    /// What the kept runs still held from each start slot on, and in the tail, at `at_ms`: for
+    /// each start slot, the 90th percentile by run of the remaining peaks of the kept runs that
+    /// reached it (a run's remaining peak at a slot is its largest value from that slot to its
+    /// end, its peak after 128 s included), and the 90th percentile by run of the peaks after
+    /// 128 s of the kept runs that lasted past it. Each run weighs its decay weight, not its
+    /// load: the value is the first, from the lowest, at which the weights of the runs reach 90%
+    /// of all (nearest rank), so with fewer than ten runs of equal weight it is their largest. A
+    /// slot whose runs all weigh 0 (every one too old) reads their largest; one no kept run
+    /// reached reads `None`.
+    pub(crate) fn remaining_p90s(&self, at_ms: u64) -> (Vec<Option<u32>>, Option<u32>) {
+        let weights = self.weights(at_ms);
+        let mut slots: Vec<Vec<(u32, u128)>> = vec![Vec::new(); START_SLOTS];
+        let mut tail = Vec::new();
+        for (run, &w) in self.runs.iter().zip(&weights) {
+            let w = u128::from(w);
+            let mut most = run.tail_peak;
+            for (slot, &value) in run.slots.iter().enumerate().rev() {
+                most = most.max(value);
+                slots[slot].push((most, w));
+            }
+            if run.tail_secs > 0 {
+                tail.push((run.tail_peak, w));
+            }
+        }
+        (
+            slots.into_iter().map(by_run_p90).collect(),
+            by_run_p90(tail),
+        )
+    }
+
     /// The decayed mean after 128 s at `at_ms`; `None` when no run lasted past
     /// 128 s, or every such run is too old to weigh.
     pub fn tail(&self, at_ms: u64) -> Option<u32> {
@@ -647,6 +677,13 @@ fn p90<T: Copy>(items: &[(T, u128)]) -> Option<T> {
             cum * 10 >= total * 9
         })
         .map(|i| i.0)
+}
+
+/// The 90th percentile of `samples`, each a value and its run's weight ([`p90`] over them
+/// sorted by value); their largest value when every weight is 0, and `None` with no sample.
+fn by_run_p90(mut samples: Vec<(u32, u128)>) -> Option<u32> {
+    samples.sort_by_key(|sample| sample.0);
+    p90(&samples).or_else(|| samples.last().map(|sample| sample.0))
 }
 
 /// The weight of a run `age_ms` old in Q32: `2^(-age / HALF_LIFE_MS)`. Whole half-lives

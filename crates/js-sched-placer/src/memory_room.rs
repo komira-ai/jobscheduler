@@ -18,7 +18,10 @@
 //!   ([`js_sizing::MemoryCurve::present`]) and `L`, never below 0. A job placed and not started
 //!   holds nothing the reading saw, so it adds nothing to that sum.
 //!
-//! A job's remaining maximum is at least its present figure, so `H` is never below the reading.
+//! A job's present figure is never above its remaining maximum
+//! ([`js_sizing::MemoryCurve::present`]), so `H` is never below the reading. The remaining
+//! maximum is a 90th percentile of what the class's runs held (`docs/design/memory-over-time.md`,
+//! section 2), so a job that holds more than it is charged shows in `R`.
 //! The reading the placer is given holds no swap in use (the agents report it, but the registry
 //! keeps it beside the load for the hosts listing), so `R` reads the non-file memory alone.
 //!
