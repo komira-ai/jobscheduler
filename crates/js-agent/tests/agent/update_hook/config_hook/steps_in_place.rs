@@ -13,7 +13,7 @@ use js_agent::update_hook::{
     CUTOVER_MARGIN_SECS, Class, Outcome, ROLLBACK_MARGIN_SECS, START_WAIT_SECS,
 };
 
-use super::rig::{OnKill, Rig, Say, UNIT};
+use super::rig::{NO_CERTIFICATE, OnKill, Rig, Say, UNIT};
 
 /// What `cutover` and `rollback` say when the agent took the files in place.
 const IN_PLACE: &str = "the agent took the files in place: its jobs were handed over to its \
@@ -451,12 +451,14 @@ fn a_request_that_cannot_be_written_or_looked_at_fails_the_cutover() {
 }
 
 /// Asserts the whole of a rollback in place: the files are handed over by the signal, the unit
-/// is never stopped, and the detail says so.
+/// is never stopped, and the detail says so. The flags file names no host certificate, so no
+/// hello is waited for.
 ///
 /// Catches a rollback that drains the host to put the previous flags back.
 #[test]
 fn a_rollback_hands_the_previous_files_over_in_place() {
     let rig = in_place("config-in-place-rollback");
+    rig.without_a_host_certificate();
     rig.put(&Record {
         session_read: true,
         restart_begun: true,
@@ -468,7 +470,7 @@ fn a_rollback_hands_the_previous_files_over_in_place() {
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
     assert_eq!(
         detail(&done),
-        format!("{IN_PLACE}; no join token file: not waiting for a hello")
+        format!("{IN_PLACE}; not waiting for a hello: {NO_CERTIFICATE}")
     );
     assert_eq!(rig.calls(), ["kill"]);
     assert!(rig.record().is_none());
@@ -490,6 +492,7 @@ fn a_rollback_that_cannot_hand_over_in_place_removes_the_request_before_the_stop
         ..rig.fresh()
     };
     let rig = in_place("config-in-place-rollback-withdraw");
+    rig.without_a_host_certificate();
     rig.put(&record(&rig));
     fs::write(rig.handover_file(), "left by the cutover\n").unwrap();
     *rig.agent.borrow_mut() = Err("the unit has no main process".to_owned());
@@ -497,8 +500,10 @@ fn a_rollback_that_cannot_hand_over_in_place_removes_the_request_before_the_stop
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
     assert_eq!(
         detail(&done),
-        "the unit was stopped and started (not in place: the unit has no main process); no join \
-         token file: not waiting for a hello"
+        format!(
+            "the unit was stopped and started (not in place: the unit has no main process); not \
+             waiting for a hello: {NO_CERTIFICATE}"
+        )
     );
     assert_eq!(rig.calls(), ["stop", "start"]);
     assert!(!rig.handover_file().exists());

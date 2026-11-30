@@ -132,7 +132,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 ### Decisions needed
 | # | Question | Recommend |
 |---|---|---|
-| 1 | What a running job is charged | Its remaining maximum: the most its class's kept runs held from the job's age on (the curve's 90th percentile where 4 or more runs reached, those runs' own values where 1 to 3 did), with the flat margin, never above flat, and flat once it has outlived every kept run. A queued job books flat (section 2) |
+| 1 | What a running job is charged | Its remaining maximum: the 90th percentile, by run, of what its class's kept runs that reached the job's age still held from that age on, with the flat margin, never above flat, and flat once it has outlived every kept run. A queued job books flat (section 2) |
 | 2 | The margin, and how it is learned | The curve's own margin, x1.2 + 128 MiB on the class's 90th percentile, not tuned per class. A class learns whether it may use its curve, from a held-out check (sections 2, 4) |
 | 3 | What protects a host when real memory passes the projection | No per-job limit (as today). A measured floor. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
@@ -252,34 +252,42 @@ maximum of `charge` itself. The curve books flat at any slot fewer than 4 kept r
 (`memory_curve.rs:36-41`), and every class passes through such slots near the end of its runs' lives. So a plain
 maximum of `charge(a, k)` over every slot ahead would be flat at every age, and give nothing back.
 
-For a running job of age `a`, its **remaining maximum** is the largest, over every slot from `a` on that some kept
-run reached, of:
-- **at a slot 4 or more kept runs reached,** the curve's booking there: the 90th percentile with the flat margin;
-- **at a slot 1 to 3 kept runs reached,** the largest of those runs' values there, with the same margin. This is
-  unweighted and counts every kept run that reached it;
-- **the tail the same way:** the curve's tail booking when 4 or more kept runs lasted past 128 s, else the largest of
-  those runs' tail peaks with the margin.
+For a running job of age `a`, its **remaining maximum** is read from the kept runs that reached `a`'s slot:
+- **each such run's remaining peak:** its largest value from that slot to its end, its peak after 128 s included;
+- **their 90th percentile by run:** the first value, from the lowest, at which the runs' decay weights reach 90% of
+  all (nearest rank). Each run weighs its decay weight alone, not its load, so a few heavy runs do not carry the
+  percentile by their size. With fewer than ten runs of equal weight it is their largest; when every run is too old
+  to weigh, their largest;
+- **in the tail,** the same of the peaks after 128 s of the kept runs that lasted past it;
+- **with the flat margin** (x1.2 + 128 MiB).
 
-`MemoryCurve` keeps only the bookings and the reach. The build adds a reading of each slot's and the tail's largest
-kept value to `Profile`, which already keeps both per run.
+It is held to at most the job's flat booking, and is the flat booking once no kept run reached the job's slot. A
+job's **age-0 charge** is its remaining maximum at age 0: the 90th percentile of the class's runs' peaks.
 
-It is held to at most the job's flat booking. A job's **age-0 charge** is its remaining maximum at age 0, the most
-the class's runs held at any point.
-- **For a fixed profile it does not rise as the job ages, with one exception.** The largest over fewer slots ahead
-  is never larger. The curve's own value at a slot can rise, because the runs that last longest may be the heaviest,
-  and taking the largest from here on absorbs that.
-  - Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at
-    the same age. That is the class learning, and the measured floor holds the host meanwhile.
-- **The exception:** a job that outlives every kept run of its class is charged flat. That is a rise toward flat,
-  safe in itself.
-  - A job that reaches 128 s in a class no kept run of which lasted that long is such a job.
-  - The shadow is stricter here: it goes flat at a slot 0 to 3 kept runs reached (`memory_curve.rs:79-80`). That is
-    the gap where its counts do not bound this charge (below).
-- **A class with a few heavy long runs books flat at every age.** With 1 to 3 kept runs past 128 s, the tail term
-  is about the class's largest peak, which is at or above flat. That is the safe answer, and section 6 counts the
-  classes that are on their curve.
+**Why a percentile, not the largest (MEASURED, 0.1.554).** As first built, the remaining maximum was the largest,
+over every slot from `a` on, of the curve's figure there, and a slot that only a few long runs reached carried their
+own value. One build target's compile actions are one class (its history key, `<target> <kind>`): hundreds of small
+compiles of 2 to 4 GiB and a few large ones of 12 to 50 GiB. Only the large ones last long, so the late slots were
+theirs, and every job of the class was charged the large compiles' peak from its first second. Ten minutes after the
+service took the remaining maximum on, every Linux host held 6 jobs booked about 44 GiB each (257 to 262 GiB booked,
+about 73 GiB used), 100 jobs were queued, and each host refused about 600 placements as `memory-curve`; booked flat,
+the same hosts had held 7 to 29 jobs. The percentile charges a new job what nine in ten of its class's runs held.
+
+- **The charge rises as a job outlives the small runs.** The runs that reached a later age are the long ones, so a
+  job still running when the small runs of its class have ended is charged what the long runs held. For a fixed
+  profile it no longer only falls with age.
+- **A job that holds more than its charge shows in its host's reading.** A job's present figure (what the shadow's
+  curve says it holds now) is held to at most its remaining maximum, so the residual `R` of section 5 takes in, in
+  full, whatever the host holds beyond its jobs' charges. The 10% of a host that is never booked, the host memory
+  kill's retry on another host and the retry with more memory of a job killed at its own limit (section 3, build
+  step 1) cover the large job placed at a small job's charge.
+- Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at the
+  same age. That is the class learning, and the measured floor holds the host meanwhile.
+- **A job that outlives every kept run of its class is charged flat.** A job that reaches 128 s in a class no kept
+  run of which lasted that long is such a job. The shadow is stricter here: it goes flat at a slot 0 to 3 kept runs
+  reached (`memory_curve.rs`). That is the gap where its counts do not bound this charge (below).
 - **A queued job is charged its flat booking.** That is what lets the store keep its own memory check (section 5).
-  It gains little, because a job's age-0 charge is often near flat (INFERRED).
+  A pass tests each placement at its flat booking; from the next pass on, a placed job counts at its age-0 charge.
 - **No survival weighting,** as in the shadow. A job still running is charged as if it runs on.
 
 What the profile gains for this. It is learning state, kept in the state store with the profile and loaded at
@@ -316,12 +324,17 @@ The figures the charge needs, each kept run's slot maxima and its peak after 128
   for longer, because it also drops the peak still ahead.
 
 ### The shadow's counts bound it, at flat density only
-- **How the counts bound it.**
-  - A running job's charge here is at least its per-slot charge at every slot ahead that 4 or more kept runs reached.
+- **How the counts bound it, for a class whose runs are alike.**
+  - When every kept run that reached a job's slot also reaches the slots ahead with like values, the job's charge
+    here is at least its per-slot charge at every slot ahead that 4 or more kept runs reached.
   - A queued job's flat booking is at least its curve.
   - The residual is the shadow's (section 3).
-  - So this projection is at least the shadow's at those slots. There it is too low no more often than the shadow's,
-    and it places a job sooner no more often.
+  - So for such classes this projection is at least the shadow's at those slots. There it is too low no more often
+    than the shadow's, and it places a job sooner no more often.
+- **A mixed class is not bounded so.** In a class whose many runs are small and few are large and long, a young job
+  is charged the 90th percentile of its class's remaining peaks, the small runs' value, which is below the shadow's
+  per-slot booking at a later slot only the large runs reached. That is the intended trade (section 2): the residual
+  and the remaining maximum's own too-low counts measure it.
 - **Where the bound does not hold.** At a slot that only 1 to 3 kept runs reached, the shadow books flat and this
   page books those runs' own values, so here it can be lower. Step 3's own too-low counts, written under `shadow`
   beside the shadow's, measure that directly, and the go table reads both.
@@ -354,10 +367,10 @@ From the first defence to the last.
        allocations (`crates/js-sched-placer/src/jobs.rs:107-108`, INFERRED from that).
      - A whole-machine lease or a whole-host job holds the whole host, so it never shares one.
    - `R` is what the host's non-file memory plus its swap in use shows beyond `sum_j M_j(0) + L`, never below 0.
-     - `M_j(0)` is each job's figure at its present slot, by the rule of section 2: the curve's booking where 4 or
-       more kept runs reached, those runs' own largest where 1 to 3 did, and flat once outlived.
-     - It is the shadow's residual with swap added, read by this page's rule. A job's remaining maximum is at least
-       its present figure, so `H` is never below the measured use plus swap.
+     - `M_j(0)` is each job's figure at its present slot: the curve's booking where 4 or more kept runs reached,
+       those runs' own largest where 1 to 3 did, and flat once outlived; never above the job's remaining maximum.
+     - It is the shadow's residual with swap added, read by this page's rule. A job's present figure is never above
+       its remaining maximum, so `H` is never below the measured use plus swap.
    - A job fits when `H + its flat booking <= the host's schedulable memory`.
    - Swap is added because swapped pages have left the non-file figure.
    - A placed job that has not started yet is charged its age-0 charge, so it counts before it uses anything.
@@ -589,8 +602,8 @@ The minimum, in the repository's simulator and unit tests:
   the shadow's.
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses
   the next job once its memory rises.
-- **Bounded by the shadow:** at every slot that 4 or more kept runs reached, the host's `H` is at least the shadow's
-  `P(k)`.
+- **Bounded by the shadow:** for classes whose runs are alike, at every slot that 4 or more kept runs reached, the
+  host's `H` is at least the shadow's `P(k)`; a mixed class is not bounded so (section 2).
 - **Above its profile:** a running job above its charge raises `H` at the next heartbeat. The next job is refused, the
   class books flat at the next pass, and the running job runs to its end.
 - **Too little history:** 15 scored runs book flat, 16 may book the curve.

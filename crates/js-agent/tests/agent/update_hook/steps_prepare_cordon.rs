@@ -251,12 +251,12 @@ fn a_lease_server_that_is_down_defers_and_one_that_refuses_or_forgot_the_host_fa
 
     let rig = Rig::new("hook-prepare-refused");
     let spy = Spy::new(&rig);
-    spy.host_refuses.set(Some("join-token-not-admitted"));
+    spy.host_refuses.set(Some("certificate-host-mismatch"));
     let done = spy.prepare(&rig);
     lease_unreachable(&done);
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("refused: join-token-not-admitted")
+        Some("refused: certificate-host-mismatch")
     );
     assert_eq!(rig.record_bytes(), None);
 

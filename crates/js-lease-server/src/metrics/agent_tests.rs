@@ -17,7 +17,7 @@ use tower::ServiceExt;
 
 use super::tests::shared_over;
 use super::*;
-use crate::agent_api::job_rig::{FakeAgent, Rig, clocked_rig};
+use crate::agent_api::job_rig::{FakeAgent, Rig, clocked_rig, who_of};
 use crate::agent_api::rows::record_hello;
 use crate::job_expiry::JobLimits;
 
@@ -61,7 +61,7 @@ fn register_started(rig: &mut Rig, host: &str, version: &str, start: Option<u64>
         hello["agent_start_secs"] = json!(start);
     }
     let hello: Hello = serde_json::from_value(hello).unwrap();
-    let mut welcome = rig.agents.registry.hello(&hello, &rig.who).unwrap();
+    let mut welcome = rig.agents.registry.hello(&hello, &who_of(host)).unwrap();
     let host_id = HostId::new(host).unwrap();
     record_hello(&rig.agents, &host_id, &hello, &mut welcome).unwrap();
     rig.sessions

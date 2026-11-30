@@ -24,6 +24,9 @@ mod agent;
 #[path = "driver/host.rs"]
 mod host;
 #[cfg(target_os = "linux")]
+#[path = "driver/pki.rs"]
+mod pki;
+#[cfg(target_os = "linux")]
 #[path = "driver/scenarios.rs"]
 mod scenarios;
 #[cfg(target_os = "linux")]

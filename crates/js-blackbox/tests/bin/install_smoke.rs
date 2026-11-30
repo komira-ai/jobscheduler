@@ -12,10 +12,12 @@
 //!   (`js_blackbox::walk_problems`). komira-ai/jobscheduler#1013's package failed it.
 //! - `install-page`: the install page's "Start the server", with the page's command line and pool
 //!   file (`install/`, held to the page by tests/judge.rs), run as this repository's
-//!   js-lease-server in the driver's process; the released agent, given the page's `--server`
-//!   (plain http on the loopback), `--pool` and join token file, is in a session with it (listed
-//!   live by the job service with the package's version, its health route 200) within
-//!   `js_blackbox::SESSION_WITHIN` of its start.
+//!   js-lease-server in the driver's process, with the three flags the page's next paragraph says
+//!   an agent needs (`--tls-cert`, `--tls-key` and `--agent-client-ca`); the released agent,
+//!   given the page's `--pool` and the host's certificate and key (`--host-cert`, `--host-key`)
+//!   and reaching the server over TLS on the loopback, is in a session with it (listed live by
+//!   the job service with the package's version, its health route 200) within
+//!   `js_blackbox::SESSION_WITHIN` of its start. The test certificates are minted for the run.
 //!
 //! What the farm's job cannot do, which the page's steps do: install with dpkg and its maintainer
 //! script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is
@@ -30,13 +32,16 @@ use std::process::ExitCode;
 #[cfg(target_os = "linux")]
 #[allow(
     dead_code,
-    reason = "the black-box driver's module; the install smoke uses its program, spawn and Agent alone"
+    reason = "the black-box driver's module; the install smoke uses its program, spawn, Agent and names alone"
 )]
 #[path = "driver/agent.rs"]
 mod agent;
 #[cfg(target_os = "linux")]
 #[path = "driver/host.rs"]
 mod host;
+#[cfg(target_os = "linux")]
+#[path = "driver/pki.rs"]
+mod pki;
 #[cfg(target_os = "linux")]
 #[allow(
     dead_code,
@@ -123,12 +128,20 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     let etc = scratch.join("etc");
     host::directory(&etc, 0o700);
     let client_token = etc.join("client-token");
-    let join_tokens = etc.join("join-tokens");
     let pool = etc.join("agent-pool.toml");
-    let join = host::random_hex();
     host::put(&client_token, host::random_hex(), 0o600);
-    host::put(&join_tokens, format!("{join}\n"), 0o600);
     host::put(&pool, INSTALL_POOL, 0o644);
+    // The server's certificate and key, and the CA the hosts' certificates chain to, which the
+    // page names beside its command line for an agent to be admitted. The server's certificate
+    // is also the file the agent and the job service's client trust it by.
+    let ca = pki::ca();
+    let (pem, key_pem) = pki::server_identity();
+    let server_pem = etc.join("server.pem");
+    put_public(&server_pem, &pem, "the server's certificate");
+    let tls_key = etc.join("tls.key");
+    host::put(&tls_key, key_pem, 0o600);
+    let agent_ca = etc.join("agent-client-ca.pem");
+    put_public(&agent_ca, &ca.pem(), "the hosts' CA");
     let text = |p: &std::path::Path| p.display().to_string();
     let args = render(
         INSTALL_SERVER_ARGS,
@@ -138,37 +151,48 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
             ("state", text(&scratch.join("state"))),
             ("client_token", text(&client_token)),
             ("pool", text(&pool)),
-            ("join_tokens", text(&join_tokens)),
         ]),
     )?;
     let mut argv = vec!["js-lease-server".to_owned()];
     argv.extend(arguments(&args));
+    for (flag, path) in [
+        ("--tls-cert", &server_pem),
+        ("--tls-key", &tls_key),
+        ("--agent-client-ca", &agent_ca),
+    ] {
+        argv.extend([flag.to_owned(), text(path)]);
+    }
     let files = server::Files::new(
         argv,
         (agent_port, job_port),
         client_token.clone(),
-        std::path::PathBuf::new(),
+        server_pem.clone(),
     );
     let _server = server::Server::start(&files);
     let client = js_client::Client::connect(
-        &format!("http://127.0.0.1:{job_port}"),
+        &format!("https://127.0.0.1:{job_port}"),
         &client_token,
-        None,
+        Some(server_pem.as_path()),
         Duration::from_secs(10),
     )
     .map_err(|e| format!("the job service's client: {e}"))?;
 
-    // The agent's join token, owner-only, as the page's /etc/js-agent/token.
-    let token = scratch.join("js-agent/token");
-    host::put(&token, format!("{join}\n"), 0o600);
+    // The host's certificate and key, owner-only key, as hostkeeper keeps them.
+    let (host_cert, host_key) = pki::host_identity(&ca);
+    let crt = scratch.join("js-agent/host.crt");
+    let key = scratch.join("js-agent/host.key");
+    host::put(&crt, host_cert, 0o644);
+    host::put(&key, host_key, 0o600);
     let mut agent = agent::spawn(
         &program,
         version.clone(),
         &scratch,
         &[
-            format!("--server=http://127.0.0.1:{agent_port}"),
+            format!("--server=https://{}:{agent_port}", agent::SERVER_NAME),
             format!("--pool={INSTALL_POOL_NAME}"),
-            format!("--token-file={}", token.display()),
+            format!("--ca-cert={}", server_pem.display()),
+            format!("--host-cert={}", crt.display()),
+            format!("--host-key={}", key.display()),
             format!("--host-id={}", agent::HOST_ID),
         ],
     );
@@ -197,4 +221,14 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
         after.as_millis()
     );
     Ok(())
+}
+
+/// Writes the public PEM `pem` to `path`, readable by all, in a directory that is there. A
+/// failure names the file by `what` alone.
+#[cfg(target_os = "linux")]
+fn put_public(path: &std::path::Path, pem: &str, what: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(path, pem).unwrap_or_else(|e| panic!("write {what}: {e}"));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+        .unwrap_or_else(|e| panic!("chmod {what}: {e}"));
 }

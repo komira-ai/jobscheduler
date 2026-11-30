@@ -459,6 +459,72 @@ fn a_malformed_sidecar_is_left_alone_and_reported() {
     assert!(junk.is_file() && moved.is_file());
 }
 
+/// Proves a lease whose sidecar a host's stop left torn (its name reached the disk and its body
+/// did not) is removed by the next open, its image's pin with it: of three staged leases, one
+/// sidecar is empty, one is JSON cut short, and one is that followed by zeroes; each is
+/// reported removed saying its sidecar was cut short, nothing of it is left, and no pin names
+/// it. A fourth, torn after the open, is removed by its run id. Catches a torn sidecar left
+/// alone as malformed, with its lease and its image's pin, for ever.
+#[test]
+fn a_lease_whose_sidecar_a_host_stop_left_torn_is_removed_with_its_pin() {
+    let node = Node::new("sweep-torn");
+    let mut dead = node.open();
+    let pin_of = |name: &str| node.scratch.join("oci-image-pins/leases").join(name);
+    let ids: Vec<RunHandle> = ["r1-exit", "r2-exit", "r3-exit"]
+        .iter()
+        .map(|run| staged(&node, &mut dead, run))
+        .collect();
+    let text = std::fs::read(sidecar(&node, &ids[1].0)).expect("read");
+    let cut = &text[..text.len() / 2];
+    let bodies = [Vec::new(), cut.to_vec(), [cut, &[0; 64][..]].concat()];
+    for (id, body) in ids.iter().zip(&bodies) {
+        assert!(pin_of(&id.0).is_file(), "{} pins its image", id.0);
+        std::fs::write(sidecar(&node, &id.0), body).expect("tear the sidecar");
+    }
+
+    let mut second = node.open();
+    let swept = second.swept().clone();
+    let removed: Vec<(&str, String)> = swept
+        .removed
+        .iter()
+        .map(|lease| (lease.run_id.as_str(), lease.reason.to_string()))
+        .collect();
+    let why = "its record does not hold: its sidecar is empty or cut short: the host stopped \
+               before it was written out";
+    assert_eq!(
+        removed,
+        [
+            ("r1-exit", why.to_owned()),
+            ("r2-exit", why.to_owned()),
+            ("r3-exit", why.to_owned())
+        ]
+    );
+    assert!(
+        swept.failed.is_empty() && swept.left.is_empty(),
+        "{swept:?}"
+    );
+    assert!(second.unread_leases().is_empty());
+    for id in &ids {
+        assert!(
+            left_of(&node, &id.0).is_empty(),
+            "{}: {:?}",
+            id.0,
+            left_of(&node, &id.0)
+        );
+        assert!(!pin_of(&id.0).exists(), "{} still pins its image", id.0);
+    }
+
+    let late = staged(&node, &mut dead, "r4-exit");
+    std::fs::write(sidecar(&node, &late.0), "").expect("tear the sidecar");
+    assert_eq!(second.remove_orphan("r4-exit"), Ok(true));
+    assert!(
+        left_of(&node, &late.0).is_empty(),
+        "{:?}",
+        left_of(&node, &late.0)
+    );
+    assert!(!pin_of(&late.0).exists());
+}
+
 /// Proves a lease of this agent whose sidecar a later agent rewrote in a form this one does not
 /// read is left whole (directory, cgroup and sidecar) and given to the lifecycle as a lease
 /// left alone, with the version the file says, beside a good lease that is swept, and that a

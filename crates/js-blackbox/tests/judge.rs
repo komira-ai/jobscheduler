@@ -463,7 +463,6 @@ fn the_install_smokes_server_and_pool_are_the_install_pages() {
             ("state", "/s/state"),
             ("client_token", "/s/client-token"),
             ("pool", "/s/agent-pool.toml"),
-            ("join_tokens", "/s/join-tokens"),
         ]),
     )
     .expect("the install page's server arguments");
@@ -483,6 +482,12 @@ fn the_install_smokes_server_and_pool_are_the_install_pages() {
     ] {
         assert!(command.contains(&pair.join(" ")), "{pair:?} in {command}");
         assert!(args.windows(2).any(|w| w == pair), "{pair:?}");
+    }
+    // The flags the install smoke adds after the command line, for its agent to be admitted by
+    // its certificate, are the ones the page names beside it, and not on the command line.
+    for flag in ["--tls-cert", "--tls-key", "--agent-client-ca"] {
+        assert!(page.contains(&format!("<code>{flag}</code>")), "{flag}");
+        assert!(!page_flags.contains(&flag), "{flag}");
     }
 }
 
@@ -504,11 +509,6 @@ fn the_server_takes_the_install_pages_command_line_and_pool() {
         "a-client-token-of-at-least-thirty-two-bytes",
         0o600,
     );
-    let join_tokens = put(
-        "join-tokens",
-        "a-join-token-of-at-least-thirty-two-bytes-too\n",
-        0o600,
-    );
     let pool = put("agent-pool.toml", INSTALL_POOL, 0o644);
     let state = dir.join("state").display().to_string();
     let args = render(
@@ -519,7 +519,6 @@ fn the_server_takes_the_install_pages_command_line_and_pool() {
             ("state", &state),
             ("client_token", &client_token),
             ("pool", &pool),
-            ("join_tokens", &join_tokens),
         ]),
     )
     .expect("the install page's server arguments");

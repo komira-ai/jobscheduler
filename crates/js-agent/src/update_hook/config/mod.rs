@@ -28,8 +28,8 @@
 //!   SIGHUP) or by restarting the unit;
 //! - `verify` waits for the unit to be active and the host to be `live` in another session (in
 //!   any session, when `cutover` found the files unchanged), and then removes the kept copy;
-//! - `rollback` puts the kept files back, hands them over as `cutover` does and, with the join
-//!   token in place, waits for the hello without failing on it;
+//! - `rollback` puts the kept files back, hands them over as `cutover` does and, when the lease
+//!   server can be reached as the host, waits for the hello without failing on it;
 //! - `cleanup` deletes the record (and a kept copy `verify` could not remove), once `verify` has
 //!   succeeded;
 //! - `uninstall` does nothing to the service: the files go with the package, and the agent keeps

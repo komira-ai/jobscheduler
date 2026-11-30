@@ -55,15 +55,16 @@
 //! once, with the totals of its exit record. A record that fails a check is ignored with one
 //! warning, and the run is adopted as it would be without one: it uploads nothing.
 //!
-//! Every other lease of this agent is torn down and reported with its [`Reason`]: a sidecar
-//! of version 1, one whose container never started, one that failed a check, and a lease of
-//! this agent's name that has no sidecar at all. The sidecars and leases of other agents are
-//! left alone, as they always were. A sidecar this agent cannot read (a form it does not know,
-//! or a broken file) is left alone too, with its lease, and reported in a line of its own: its
+//! Every other lease of this agent is torn down and reported with its [`Reason`]: a sidecar of
+//! version 1, one whose container never started, one that failed a check, and a lease of this
+//! agent's name that has no sidecar at all, or whose sidecar a host's stop left torn (empty, zeroes
+//! or JSON cut short: the ledger's Durability). The sidecars and leases of other agents are left
+//! alone, as they always were. A sidecar this agent cannot read (a form it does not know, or
+//! another broken file) is left alone too, with its lease, and reported in a line of its own: its
 //! job, if it still runs, is neither taken over nor stopped. When the sidecar's name is a lease
 //! name of this agent, the runtime gives the lease to the lifecycle as one it left alone
-//! ([`crate::lifecycle::Runtime::unread_leases`], with the version the file says), which keeps
-//! the lease's provider sources and its run's directory and reports it.
+//! ([`crate::lifecycle::Runtime::unread_leases`], with the version the file says), which keeps the
+//! lease's provider sources and its run's directory and reports it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -650,7 +651,7 @@ impl CrunRuntime {
         }
         match self.ledger.read(name) {
             None => Ok(false),
-            Some(Read::Mine(entry)) => {
+            Some(Read::Mine(entry) | Read::Torn(entry)) => {
                 self.ledger.discard(&entry, |entry| self.tear_down(entry))?;
                 Ok(true)
             }

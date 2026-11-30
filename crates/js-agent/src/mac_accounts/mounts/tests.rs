@@ -199,11 +199,13 @@ fn a_home_that_is_a_link_is_held_and_nothing_below_its_target_is_unmounted() {
     let held = held(pool.retire(account));
 
     assert_eq!(held.step, Step::Home);
+    // The home is named as the account records it, not resolved: on macOS the test's
+    // directory is below `/var`, a link the resolved `home` spells as `/private/var`.
     assert_eq!(
         held.why,
         format!(
             "{} is a link: nothing is unmounted through it",
-            home.display()
+            rig.home(1).display()
         )
     );
     assert!(unmounts(&os).is_empty(), "{:?}", os.calls());
