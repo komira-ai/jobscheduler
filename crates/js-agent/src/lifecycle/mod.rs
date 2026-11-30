@@ -97,7 +97,8 @@
 //!   cannot be written fails and has what was asked released), and waits (as `starting`)
 //!   for each provider's `Mount` answer, the directory being held to the agent's mount
 //!   roots as a host path is, for at most
-//!   `--mount-provider-wait` from its admission (`input-unavailable`; a provider that refuses
+//!   `--mount-provider-wait` from its admission (`input-unavailable: provider-wait` and the
+//!   provider's last reason, which the server requeues on another host; a provider that refuses
 //!   the request as wrong in itself fails it `provider-refused`, one that cannot serve it in
 //!   its present state `provider-failed`). Each source is then a host path, and the start goes
 //!   on as above. When the run's file system is taken apart, on every end path, each source is

@@ -10,7 +10,8 @@
 //! provider was down, restarting or not answering until the wait ended, a fault of the provider
 //! on that host and not of the job). The job goes back to the queue rather than failing
 //! ([`held_or_end`]). An `input-unavailable` with any other detail (a host path that is not there,
-//! is not a directory or cannot be read) is the job's input missing, and ends the job at once.
+//! is not a directory or cannot be read, or the agent's record of the provider sources that
+//! cannot be written) ends the job at once.
 //!
 //! A placed or starting job with no cancel asked for is requeued in one commit
 //! ([`js_jobs::JobStore::requeue_held`]): its allocation is freed, the host is appended to the

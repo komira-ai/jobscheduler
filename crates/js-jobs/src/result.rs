@@ -649,10 +649,9 @@ mod tests {
 
     // Catches an end mapped to the wrong state or reason (a clean exit read as failed, a wall
     // limit read as an exit, a cancel without its reason, a host-memory kill read as the job's
-    // own memory stop or a plain exit), an exit code dropped or invented,
-    // the stream lengths or the CPU or memory series the host reported dropped from the result, a
-    // result made for a job that was lost or failed to start, and a lost cause kept on an end
-    // other than a silent host's, or not kept on that one.
+    // own memory stop or a plain exit), an exit code dropped or invented, the reported stream
+    // lengths or CPU or memory series dropped, a result made for a job lost or failed to start,
+    // and a lost cause kept on an end other than a silent host's, or not kept on that one.
     #[test]
     fn every_end_has_its_state_and_its_result() {
         let cases = [
