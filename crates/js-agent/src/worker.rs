@@ -111,7 +111,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -617,6 +617,9 @@ impl Worker {
         // the agent stops the containers it still holds itself (see the module) and a
         // container that is still there is adopted by the next process.
         thread::spawn(move || {
+            // Made before the end mark, the queue is dropped after it, and the orders it took
+            // and has not done after its receiver (module `drain`).
+            let mut queue = drain::Queue::new(inbox);
             let _ending = Ending(&own);
             match build(plan, thread_clock.clone(), wake) {
                 Err(why) => {
@@ -629,7 +632,7 @@ impl Worker {
                     own.publish(Snapshot::of(&life), &LeaseAnswers::default(), lines);
                     let _ = ready.send(Ok(()));
                     let seams = (step_every, stop_grace);
-                    work(life, usage, hook, (&inbox, &own, &thread_clock), seams);
+                    work(life, usage, hook, (&mut queue, &own, &thread_clock), seams);
                 }
             }
         });
@@ -860,7 +863,7 @@ fn work(
     mut life: Lifecycle,
     mut usage: Option<Collector>,
     hook: Option<WorkerHook>,
-    (inbox, shared, clock): (&Receiver<Order>, &Shared, &SharedClock),
+    (queue, shared, clock): (&mut drain::Queue, &Shared, &SharedClock),
     (step_every, stop_grace): (Duration, Duration),
 ) {
     let mut answers = LeaseAnswers::default();
@@ -879,18 +882,18 @@ fn work(
     };
     loop {
         let mut lines = Vec::new();
-        let mut settled = Vec::new();
-        let first = match inbox.recv_timeout(step_every) {
+        let first = match queue.inbox.recv_timeout(step_every) {
             Ok(order) => Some(order),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         // Every order waiting behind the first is taken with it, before the one step below
         // (module `drain`).
-        let orders = drain::with_waiting(first, inbox, shared);
+        queue.take(first, shared);
         // The step below sees all that was done before it: a ring from now on nudges again.
         shared.nudge_queued.store(false, Ordering::SeqCst);
-        let asked = orders
+        let asked = queue
+            .orders
             .iter()
             .map(drain::calls)
             .fold(0, usize::saturating_add);
@@ -903,9 +906,7 @@ fn work(
         let due = clock.now_ms().saturating_add(bound).saturating_add(1);
         shared.busy_until.store(due, Ordering::SeqCst);
         plain.set(due);
-        let mut orders = orders.into_iter();
-        let _unwinding = drain::Unwinding(shared);
-        while let Some(order) = orders.next() {
+        while let Some(order) = queue.orders.pop_front() {
             match order {
                 Order::Reply {
                     reply,
@@ -924,7 +925,7 @@ fn work(
                     };
                     lines.extend(describe(&events));
                 }
-                Order::Settle(done) => settled.push(done),
+                Order::Settle(done) => queue.settled.push(done),
                 Order::Park(done) => {
                     // A park follows a step: a process that adopted runs and is refused at its
                     // first hello parks within the first wait, and its step stops a run past its
@@ -934,8 +935,7 @@ fn work(
                     // when each order had its own step.
                     let said = std::mem::take(&mut lines);
                     shared.publish_news(&mut told, (Snapshot::of(&life), &answers, said));
-                    let rest = (&mut settled, &mut orders as &mut dyn Iterator<Item = Order>);
-                    if park::park(&life, shared, &done, (rest, inbox)) {
+                    if park::park(&life, shared, &done, queue) {
                         return;
                     }
                 }
@@ -981,7 +981,7 @@ fn work(
         lines.extend(sampled.into_iter().flatten());
         shared.publish_news(&mut told, (Snapshot::of(&life), &answers, lines));
         shared.busy_until.store(0, Ordering::SeqCst);
-        settled.iter().for_each(|done| {
+        queue.settled.drain(..).for_each(|done| {
             let _ = done.send(());
         });
     }

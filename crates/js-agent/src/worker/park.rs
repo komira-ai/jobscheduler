@@ -8,9 +8,10 @@
 //! settle and another park, drops every other order, and ends when its queue is gone.
 
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
+use super::drain::Queue;
 use super::{Order, Shared, Worker};
 use crate::lifecycle::Lifecycle;
 
@@ -48,33 +49,25 @@ impl Worker {
     }
 }
 
-/// What a park is handed of the orders the worker took with it, and the queue behind them.
-type Batch<'a> = (
-    (
-        &'a mut Vec<SyncSender<()>>,
-        &'a mut dyn Iterator<Item = Order>,
-    ),
-    &'a Receiver<Order>,
-);
-
 /// Answers a park: parks for good when the worker is closed and `life` is quiet for a
 /// handover, and returns once the queue is gone; `false` (answered as busy) otherwise. A
-/// parked worker answers the settles taken before the park (`settled`: the step of the park
-/// is theirs) and the orders it took with the park and had not done yet (`taken`) as it
-/// answers those of the queue `inbox` after them; one that does not park leaves them.
+/// parked worker answers the settles of `queue` taken before the park (the step of the park
+/// is theirs) and the orders it took with the park and had not done yet as it answers those
+/// that come to the queue after them; one that does not park leaves them.
 pub(super) fn park(
     life: &Lifecycle,
     shared: &Shared,
     done: &SyncSender<bool>,
-    ((settled, taken), inbox): Batch<'_>,
+    queue: &mut Queue,
 ) -> bool {
     let ready = shared.closed.load(Ordering::SeqCst) && life.quiet_for_handover();
     let _ = done.send(ready);
     if ready {
         // A parked worker is never inside an order or a step: it is not stalled.
         shared.busy_until.store(0, Ordering::SeqCst);
-        let settled = std::mem::take(settled).into_iter().map(Order::Settle);
-        for order in settled.chain(taken).chain(inbox) {
+        let settled = std::mem::take(&mut queue.settled).into_iter();
+        let taken = std::mem::take(&mut queue.orders).into_iter();
+        for order in settled.map(Order::Settle).chain(taken).chain(&queue.inbox) {
             match order {
                 Order::Settle(done) => {
                     let _ = done.send(());

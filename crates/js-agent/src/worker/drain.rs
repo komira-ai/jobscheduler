@@ -9,37 +9,44 @@
 //! waits for the step under way and the applies of the orders before it, whatever the number
 //! of orders queued.
 
-use std::sync::mpsc::Receiver;
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, SyncSender};
 
-use super::{CALLS_PER_START, Ending, Order, QUEUE, Shared};
+use super::{CALLS_PER_START, Order, QUEUE, Shared};
 
-/// `first`, the order the worker's wait took (none when the wait ended without one), and
-/// every order waiting in `inbox` behind it, at most [`QUEUE`], in the order they came. Each
-/// one taken made room in the queue, which the waiters for room hear (module `delivery`).
-pub(super) fn with_waiting(
-    first: Option<Order>,
-    inbox: &Receiver<Order>,
-    shared: &Shared,
-) -> Vec<Order> {
-    let waiting = std::iter::from_fn(|| inbox.try_recv().ok()).take(QUEUE);
-    first
-        .into_iter()
-        .chain(waiting)
-        .inspect(|_| shared.took(true))
-        .collect()
+/// The worker's queue, the orders it took from it and has not done, and the settles it holds
+/// until its step. The worker's thread makes it before its end mark, so a worker that dies
+/// drops it after the mark: its receiver first, which a sender then finds gone, then the
+/// orders it took, each as an order left in the queue was dropped. A caller whose order the
+/// dead worker never answered finds the mark set and the queue gone.
+pub(super) struct Queue {
+    /// Where the session's orders arrive.
+    pub(super) inbox: Receiver<Order>,
+    /// The orders taken and not done yet, in the order they came.
+    pub(super) orders: VecDeque<Order>,
+    /// The settles of the orders done, answered after the step that follows them.
+    pub(super) settled: Vec<SyncSender<()>>,
 }
 
-/// Marks the worker ended when an order or the step of a batch panics, before the orders the
-/// batch took and the settles it holds are dropped: made after them, it is dropped first as
-/// the thread unwinds. A caller whose order the dead worker never answered then finds the end
-/// mark set, as it does for an order left in the queue, which outlives the mark.
-pub(super) struct Unwinding<'a>(pub(super) &'a Shared);
-
-impl Drop for Unwinding<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            drop(Ending(self.0));
+impl Queue {
+    /// The queue whose orders arrive at `inbox`, with nothing taken.
+    pub(super) fn new(inbox: Receiver<Order>) -> Self {
+        Self {
+            inbox,
+            orders: VecDeque::new(),
+            settled: Vec::new(),
         }
+    }
+
+    /// Takes `first`, the order the worker's wait took (none when the wait ended without
+    /// one), and every order waiting behind it, at most [`QUEUE`], in the order they came.
+    /// Each one taken made room in the queue, which the waiters for room hear (module
+    /// `delivery`).
+    pub(super) fn take(&mut self, first: Option<Order>, shared: &Shared) {
+        let inbox = &self.inbox;
+        let waiting = std::iter::from_fn(|| inbox.try_recv().ok()).take(QUEUE);
+        let taken = first.into_iter().chain(waiting);
+        self.orders.extend(taken.inspect(|_| shared.took(true)));
     }
 }
 

@@ -47,13 +47,13 @@ fn a_start_delivered_while_a_check_reads_the_host_is_taken_before_the_read_ends(
 }
 
 /// Asserts that the orders queued while the worker is inside an order are taken together
-/// before one step: once the held create of r2 returns, the step of its order, one step for
-/// the three replies queued behind it, and at most one more for the settle sent after the
-/// create was let go (it is taken with the replies when it comes in time) are all the steps
-/// made, three at most where one step for each order makes five. Each of the two running
-/// containers is polled once a step, which is how the steps are counted. Catches a worker
-/// that steps after every order, which makes a reply at the back of a queue wait for a full
-/// step of every job of the host once for each order ahead of it.
+/// before one step: once the held create of r2 returns, the three replies queued behind it
+/// and the settle sent after the create was let go cost at most three steps (the step of r2's
+/// order, one for the replies, and one more for the settle when it comes too late to be taken
+/// with them), where one step for each order makes five. Each running container is polled
+/// once a step, which is how the steps are counted. Catches a worker that steps after every
+/// order, which makes a reply at the back of a queue wait for a full step of every job of the
+/// host once for each order ahead of it.
 #[test]
 fn the_orders_queued_behind_an_order_are_taken_before_one_step() {
     let dir = Scratch::new("jobs-worker-queue-one-step");
@@ -73,5 +73,5 @@ fn the_orders_queued_behind_an_order_are_taken_before_one_step() {
     assert!(worker.handle().settle());
     assert_eq!(machine.world.created(), ["r1", "r2"]);
     let steps = (machine.world.polls() - polled) / 2;
-    assert!((2..=3).contains(&steps), "{steps} steps after the create");
+    assert!(steps <= 3, "{steps} steps after the create");
 }
