@@ -904,6 +904,7 @@ fn work(
         shared.busy_until.store(due, Ordering::SeqCst);
         plain.set(due);
         let mut orders = orders.into_iter();
+        let _unwinding = drain::Unwinding(shared);
         while let Some(order) = orders.next() {
             match order {
                 Order::Reply {

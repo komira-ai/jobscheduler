@@ -11,7 +11,7 @@
 
 use std::sync::mpsc::Receiver;
 
-use super::{CALLS_PER_START, Order, QUEUE, Shared};
+use super::{CALLS_PER_START, Ending, Order, QUEUE, Shared};
 
 /// `first`, the order the worker's wait took (none when the wait ended without one), and
 /// every order waiting in `inbox` behind it, at most [`QUEUE`], in the order they came. Each
@@ -27,6 +27,20 @@ pub(super) fn with_waiting(
         .chain(waiting)
         .inspect(|_| shared.took(true))
         .collect()
+}
+
+/// Marks the worker ended when an order or the step of a batch panics, before the orders the
+/// batch took and the settles it holds are dropped: made after them, it is dropped first as
+/// the thread unwinds. A caller whose order the dead worker never answered then finds the end
+/// mark set, as it does for an order left in the queue, which outlives the mark.
+pub(super) struct Unwinding<'a>(pub(super) &'a Shared);
+
+impl Drop for Unwinding<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            drop(Ending(self.0));
+        }
+    }
 }
 
 /// The calls to the runtime `order` may make: [`CALLS_PER_START`] for each command of a
