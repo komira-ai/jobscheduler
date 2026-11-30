@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use super::{Announcing, HELD, INTERVAL, Poll, RUNNING, Rig, rig_over};
 use crate::jobs::fake::FakeMachine;
+use crate::jobs::freed;
 use crate::server::{Agent, Redirect, Server};
 use crate::support::{Scratch, code, linux_host};
 
@@ -375,7 +376,7 @@ fn a_restart_for_new_flags_keeps_the_host_live_and_its_first_hello_is_taken() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the result goes up");
-    assert!(rig.worker.settle());
+    freed(&rig.worker);
     rig.agent.elapse();
     let Rig {
         server,

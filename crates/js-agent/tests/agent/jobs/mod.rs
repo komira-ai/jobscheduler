@@ -93,6 +93,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
+use js_agent::Handle;
+#[cfg(target_os = "linux")]
 use js_agent::Rescue;
 #[cfg(target_os = "linux")]
 use js_agent::Worker;
@@ -143,6 +145,23 @@ pub fn settings(dir: &Scratch) -> Settings {
     let (user, uid, gid) = user();
     let settings = Settings::new(&exec, Some(&user)).unwrap();
     settings.with_agent(uid, gid).unwrap()
+}
+
+/// Waits until `worker` holds nothing and owes nothing: every job it held has had its result
+/// acknowledged and its cleanup done. The cleanup of a job (its run directories, the check
+/// after it) goes on off the worker thread after the step that took the acknowledgement, and
+/// [`Handle::settle`] does not wait for it; a drain that reads the worker before it is done
+/// beats once more. So a test that lets the last wait of a drain pass, expecting the agent to
+/// end, waits here first. The guard is against a hang, not a time the test expects.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn freed(worker: &Handle) {
+    let freed = worker.wait_until(&|snapshot| snapshot.is_empty(), fake::HANG_GUARD);
+    assert!(
+        freed,
+        "the worker still holds a job: {:?}",
+        worker.snapshot()
+    );
 }
 
 /// The checked container flags with `--actions-cgroup` set to `actions`.
