@@ -60,11 +60,11 @@ when it is done, so the wait is the work's own time, not the worker's step inter
 
 The `crun` runtime gives the steps of its create, each the wall clock time (milliseconds since the
 Unix epoch) it was done at; another runtime gives none. In order: `begin` (the lease is named and
-labelled), `recorded` (its sidecar is written and synced), `image` (its image is pinned, made sure
-of, and its config read), `dirs` (its directories made and given to the job's users), `cgroup` (its
-cgroup made, limited and given to the job user), `bundle` (its bundle written), `supervised` (the
-supervisor made its files and said it is ready) and `running` (its sidecar says it runs and its
-network is wired).
+labelled), `recorded` (its sidecar is written, with no sync: see the module `crun::ledger`),
+`image` (its image is pinned, made sure of, and its config read), `dirs` (its directories made and
+given to the job's users), `cgroup` (its cgroup made, limited and given to the job user), `bundle`
+(its bundle written), `supervised` (the supervisor made its files and said it is ready) and
+`running` (its sidecar says it runs and its network is wired).
 
 ## The lookup it waited on (`lookup`)
 
