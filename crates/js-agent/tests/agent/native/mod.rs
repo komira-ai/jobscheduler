@@ -35,6 +35,7 @@ mod outputs;
 mod pf_gate;
 mod put;
 mod read_allow;
+mod removing;
 mod runtime;
 mod settings;
 mod silence;
