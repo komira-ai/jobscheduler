@@ -4,7 +4,7 @@ use super::error::Failure;
 use super::host::LiveProcess;
 use super::ledger::Record;
 use super::pool::Pool;
-use super::{DELETE_ROUNDS, KILL_ROUNDS, Proof, Step, folder, ipc, launchd, tree};
+use super::{DELETE_ROUNDS, KILL_ROUNDS, Proof, Step, folder, ipc, launchd, mounts, tree};
 
 /// Whether the kill rounds of a uid may ask launchd about it. Asking is not reading:
 /// `launchctl print user/<uid>` makes the user domain of any uid it names, and launchd then
@@ -166,13 +166,15 @@ impl Pool {
         self.prove_gone(name, uid)
     }
 
-    /// Step 4: the record ([`Pool::delete_record`]), then the home, then the per-user folders
-    /// of the uid, emptied and kept (the system protects them from removal, and the next
-    /// account of the slot has the same ones). A record that is not there is no error.
+    /// Step 4: the record ([`Pool::delete_record`]), then the home (every filesystem mounted
+    /// in it unmounted first, [`mounts::unmount_in`]), then the per-user folders of the uid,
+    /// emptied and kept (the system protects them from removal, and the next account of the
+    /// slot has the same ones). A record that is not there is no error.
     fn remove_account(&self, name: &str, uid: u32) -> Result<(), Failure> {
         self.delete_record(name)?;
-        tree::remove_named(&self.settings.homes.join(name), uid)
-            .map_err(|why| Failure::new(Step::Home, why))?;
+        let home = self.settings.homes.join(name);
+        mounts::unmount_in(&*self.os, &home).map_err(|why| Failure::new(Step::Home, why))?;
+        tree::remove_named(&home, uid).map_err(|why| Failure::new(Step::Home, why))?;
         folder::empty(&self.settings.user_folders, uid, &*self.os)
             .map_err(|why| Failure::new(Step::Folder, why))
     }

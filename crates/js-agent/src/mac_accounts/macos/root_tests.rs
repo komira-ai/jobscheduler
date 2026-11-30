@@ -10,19 +10,22 @@
 //! ```
 //!
 //! What they touch is theirs alone: a uid of [`TEST_UIDS`] that no record and no process has,
-//! and a record name no account of a pool would take; each test deletes what it made.
+//! a record name no account of a pool would take, and disk images of their own attached in
+//! their own directories; each test deletes (and detaches) what it made.
 
+use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use js_mac_session::disclaim::Program;
 use js_testkit::dir::TestDir;
 
 use super::super::cycle::Runner;
 use super::super::host::{AccountHost, NewUser};
+use super::super::tests::rig::Rig;
 use super::super::{Account, STAFF, generated_uid};
 use super::{AsAccount, MacHost};
 
@@ -190,4 +193,136 @@ fn a_program_runs_as_the_account_with_its_ids_and_no_other_group() {
         .unwrap();
     assert_eq!(ran.code, Some(0));
     assert_eq!(ran.stdout, format!("{uid}\n{uid}\n{STAFF}\n{STAFF}\n"));
+}
+
+/// Runs `program` with `args`, fails the test unless it exits 0, and returns what it
+/// printed.
+fn run(program: &str, args: &[&OsStr]) -> String {
+    let out = Command::new(program).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A disk image of the test's, attached read-only at a mount point, as a system service
+/// attaches the Metal toolchain. Its device is detached when dropped, whether or not it is
+/// still mounted (an unmount does not detach the device), so a test leaves nothing behind.
+struct Attached {
+    device: String,
+}
+
+impl Attached {
+    /// Makes a small image in `images` (outside any home) and attaches it read-only at
+    /// `point`, made first.
+    fn at(images: &Path, point: &Path) -> Self {
+        std::fs::create_dir_all(images).unwrap();
+        std::fs::create_dir_all(point).unwrap();
+        let image = images.join("mounted.dmg");
+        let image = image.as_os_str();
+        let hdiutil = "/usr/bin/hdiutil";
+        let create = [
+            "create",
+            "-size",
+            "1m",
+            "-fs",
+            "HFS+",
+            "-volname",
+            "js-mount-test",
+        ];
+        let create: Vec<&OsStr> = create.iter().map(OsStr::new).chain([image]).collect();
+        run(hdiutil, &create);
+        let attach = ["attach", "-readonly", "-nobrowse", "-mountpoint"];
+        let attach: Vec<&OsStr> = attach
+            .iter()
+            .map(OsStr::new)
+            .chain([point.as_os_str(), image])
+            .collect();
+        // The first word `hdiutil attach` prints is the whole image's device.
+        let printed = run(hdiutil, &attach);
+        let device = printed.split_whitespace().next().unwrap_or_default();
+        assert!(device.starts_with("/dev/disk"), "{printed}");
+        Self {
+            device: device.to_owned(),
+        }
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let _ = Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-force", &self.device])
+            .status();
+    }
+}
+
+/// The mount points of the system's table at or below `dir`.
+fn mounted_in(dir: &Path) -> Vec<PathBuf> {
+    super::mounted()
+        .unwrap()
+        .into_iter()
+        .filter(|point| point.starts_with(dir))
+        .collect()
+}
+
+/// Asserts that a retirement removes a home in which a read-only disk image is mounted where
+/// `xcodebuild` mounted the Metal toolchain (below `CFFIXED_USER_HOME`, `exec/.home`): the
+/// image is listed by the system's mount table and refuses a write, and after the
+/// retirement the account is shown gone, its home is not there, and nothing is mounted in
+/// it. The pool is the module's own over the real system's file calls (`tree::System`:
+/// `getfsstat` and `unmount`), its records the fake host's. Catches a removal that refuses
+/// to cross the image's filesystem and holds the account at `home` for good, with the image
+/// still mounted.
+#[test]
+#[ignore = "needs root on macOS: beta.yml's macOS job runs it under sudo"]
+fn a_home_with_a_read_only_image_mounted_in_it_is_removed_and_nothing_is_left_mounted() {
+    as_root();
+    let rig = Rig::new("mounted-home", 1, 0);
+    let pool = rig.open();
+    let account = pool.lend("job-1").unwrap().account;
+    let home = std::fs::canonicalize(rig.home(1)).unwrap();
+    let point = home.join("exec/.home/Library/Developer/DVTDownloads/MetalToolchain/mounts/m");
+    let image = Attached::at(&rig.dir.join("images"), &point);
+    let listed = mounted_in(&home);
+    let write = std::fs::write(point.join("x"), "x");
+
+    let retired = pool.retire(account);
+    let left = mounted_in(&home);
+    drop(image);
+
+    assert_eq!(listed, [point]);
+    assert_eq!(write.unwrap_err().raw_os_error(), Some(libc::EROFS));
+    let retired = retired.unwrap_or_else(|held| panic!("{held}"));
+    assert!(retired.gone.home);
+    assert!(!home.exists());
+    assert!(left.is_empty(), "still mounted: {left:?}");
+    assert_eq!(rig.lines().last().unwrap(), "gone kbf-acct-1");
+}
+
+/// Asserts that the system's unmount refuses a path whose last component is a link to the
+/// mount point (`ELOOP`) and leaves the filesystem mounted, and unmounts it at the mount
+/// point itself. Catches an unmount that follows a link a job left in its home to a
+/// filesystem outside it.
+#[test]
+#[ignore = "needs root on macOS: beta.yml's macOS job runs it under sudo"]
+fn an_unmount_through_a_link_is_refused_and_one_at_the_mount_point_unmounts() {
+    as_root();
+    let dir = TestDir::under(Path::new("/private/tmp"), "kbf-mac-accounts-unmount");
+    let point = dir.join("m");
+    let image = Attached::at(&dir.join("images"), &point);
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&point, &link).unwrap();
+
+    let through_link = super::unmount(&link);
+    let after_link = mounted_in(dir.path());
+    let at_point = super::unmount(&point);
+    let after_point = mounted_in(dir.path());
+    drop(image);
+
+    assert_eq!(through_link.unwrap_err().raw_os_error(), Some(libc::ELOOP));
+    assert_eq!(after_link, [point]);
+    at_point.unwrap();
+    assert!(after_point.is_empty(), "still mounted: {after_point:?}");
 }

@@ -353,6 +353,7 @@ fn full_host_load(seq: u64) -> js_agent_wire::NodeLoad {
         active_file_bytes: 0,
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: Vec::new(),
         clocks: Vec::new(),

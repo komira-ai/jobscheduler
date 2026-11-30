@@ -407,7 +407,7 @@ impl<'a> Session<'a> {
         let left = self.handover.zip(self.hello.agent_process.as_deref());
         let left = left.zip(grace);
         left.map_or(Ok(()), |((root, id), grace)| {
-            handover::leave_process(root, id, grace)
+            handover::leave_process(root, id, grace, &self.hello.agent_version)
         })
     }
 

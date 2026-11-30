@@ -122,6 +122,9 @@ async fn fixture(name: &str) -> Fixture {
     let recorder = Arc::new(Recorder::default());
     recorder.job_placed(Duration::from_secs(1));
     recorder.job_placed(Duration::from_secs(45));
+    recorder.job_started(Some(Os::Linux), Duration::from_millis(80));
+    recorder.job_started(Some(Os::Linux), Duration::from_secs(3));
+    recorder.job_started(Some(Os::Macos), Duration::from_secs(90));
     for failure in [
         StartFailure::NoCapacity,
         StartFailure::StartTimeout,
@@ -235,8 +238,9 @@ async fn scraped_as_served(fixture: &Fixture) -> String {
 /// CPU, so none free; `host-c` booked whole by a job; `host-b` and `host-d` free), `host-d`'s `draining`
 /// mark, and
 /// every event the recorder was told, histograms cumulative, and the placement families of a
-/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series, and `host-b`
-/// the one host kept empty). It catches a family that is
+/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series; the four
+/// hosts are silent past the grace by the scrape, so none is kept empty and none shows an agent
+/// version). It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.
 #[tokio::test]
@@ -349,6 +353,9 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         cpu_pressure_some_usec: None,
         actions_oom_events: None,
         host_swap_used_bytes: None,
+        agent_version: Some("0.1.0".to_owned()),
+        agent_start_secs: None,
+        agent_rss_bytes: None,
     };
     let expected = super::render::Snapshot {
         jobs: None,

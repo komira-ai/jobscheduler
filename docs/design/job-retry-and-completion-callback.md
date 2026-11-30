@@ -244,7 +244,10 @@ own memory limit, which the job service runs again outside the policy by a rule 
 - **Mount providers.** A node-local provider's `INVALID_ARGUMENT` to `Prepare` or `Mount` is the request wrong in itself, a ref no
   provider can read: the agent fails the start `provider-refused`, a code of the job. Its `FAILED_PRECONDITION` is the provider's own
   state (a source it does not hold as prepared, as after its restart; one prepared with another ref; a tree it will not make here):
-  `provider-failed`, a code of the host, retried on another host. Each code is followed by `: ` and the provider's reason
+  `provider-failed`, a code of the host, retried on another host. The first `Mount` of a source answered so is not a failure yet:
+  the agent asks the source from the start again (`Prepare`, then `Mount`), as after an unavailable `Mount`, because every host
+  restarts its provider at a rollout and a retry on another host would meet the same answer; a second `FAILED_PRECONDITION` to
+  that source's `Mount` fails the start `provider-failed`. Each code is followed by `: ` and the provider's reason
   (one line, host paths as `<path>`, at most 256 bytes), which the retry does not read. Every other answer, and none within the call's bound, is asked
   again until the agent's `--mount-provider-wait` and then fails `input-unavailable`, also the host's. An agent from before
   `provider-failed` sends `provider-refused` for both, which this server still ends as the job's.
@@ -326,11 +329,16 @@ host that held the job is therefore replaced by these:
 - **A stop must not hit a later attempt.** A stop is not a stored message that can arrive late. `stops_for`
   (`crates/js-lease-server/src/per_job.rs`) works it out again on every heartbeat, per host, by job id. It stops a job the host lists
   that has no live allocation there (`unknown`), and a job that ended unreported. Such a stop names no allocation, and on a `start-fence`
-  agent it "retires every fence of the job" on that host. So a later attempt on the same host is protected by its own live allocation:
+  agent it "retires every fence of the job" on that host (a `replaced` one of a job whose ended attempt the agent fenced excepted, the
+  last case below). So a later attempt on the same host is protected by its own live allocation:
   while the host holds it, the job id is not `unknown` there, and no stop is made for it. Each case in turn:
   - **An earlier attempt on another host** is stopped there only, because stops are per host.
   - **A host that returns after the provider read it absent** is seated as awaiting and takes no start until its listing is clean, so
     it never lists attempt 1 while it holds attempt 2.
+  - **A listing read before the agent dropped attempt 1 on the same host** (the agent's worker had not yet applied the reply that
+    acknowledged attempt 1's result when the next heartbeat was read) is stopped with `replaced` after the agent has dropped the job.
+    The agent then holds no copy, and it holds the retired fence of attempt 1, so the `replaced` stop is for that attempt and retires nothing
+    more: attempt 2, placed on that host later under its own allocation, runs (komira-ai/jobscheduler#1295).
 - **Priority and order.** A retried job keeps its priority and its original queue time, so it does not go to the back of the queue.
 
 ### 3.6 Whole-host jobs

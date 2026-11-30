@@ -31,7 +31,8 @@
 //!   cannot carry it ([`Runtime::check_env`]) answers the start `env-unsupported` and runs
 //!   nothing. A
 //!   `JobStop` for a held job asks it to stop (the stop grace, then the kill) and it ends
-//!   `killed`, once however often it comes; for a job the agent does not hold it retires the id and lists it in
+//!   `killed`, once however often it comes; for a job the agent does not hold it retires the id (as the fence
+//!   bullet below says) and lists it in
 //!   `retired_jobs` (the newest [`RETIRED_LISTED`]) in every heartbeat until a reply's
 //!   `retired_acks` names it, the answer that the job is stopped and gone. A stop's optional
 //!   `reason` is reported once ([`Event::StopReasoned`]) and a reply's `unknown_jobs` when it
@@ -41,7 +42,10 @@
 //!   fence of a job that ended is retired when the job leaves the listing; that of a job
 //!   the server stopped, or that the agent did not start for silence, when the stop
 //!   is asked, and it is in the state root before the stop is reported; a stop of a job
-//!   the agent does not hold names no allocation and retires every fence of the job. Such
+//!   the agent does not hold names no allocation and retires every fence of the job, unless
+//!   it says the job's attempt here was replaced and an attempt of the job the agent held
+//!   has ended with its fence retired (the stop is then for that attempt, and retires
+//!   nothing more). Such
 //!   a start is skipped (`Skip::FenceRetired`) before anything is booked or made; the same
 //!   job under a new allocation is a new fence and runs.
 //! - **A silence of the server stops the starts, not the running jobs**
@@ -99,7 +103,8 @@
 //!   roots as a host path is, for at most
 //!   `--mount-provider-wait` from its admission (`input-unavailable`; a provider that refuses
 //!   the request as wrong in itself fails it `provider-refused`, one that cannot serve it in
-//!   its present state `provider-failed`). Each source is then a host path, and the start goes
+//!   its present state `provider-failed`, after asking the source from the start once when
+//!   that was its first answer to the source's `Mount`). Each source is then a host path, and the start goes
 //!   on as above. When the run's file system is taken apart, on every end path, each source is
 //!   released; a release that fails is asked again for a minute, after a wait that grows with
 //!   each failure (`machine::pace`, one `provider-backoff` line at each), and then left to the
@@ -251,7 +256,8 @@
 //!   `held`); the `retired_jobs` still owed the server do not. Containers that still exist
 //!   are re-adopted, an exited one as its container says.
 //! - **A `JobStop` of a job the agent does not hold retires the job id on purpose**, so
-//!   that a start that arrives after it never runs.
+//!   that a start that arrives after it never runs; a `replaced` stop of a job whose ended
+//!   attempt the agent fenced retires that attempt only (komira-ai/jobscheduler#1295).
 //! - **Each run has a slot, and each slot a user of its own.** A run in slot `k` (the lowest
 //!   free one, from 0) runs as the base of `--container-user` plus `k`, so runs held at once
 //!   never share a host uid. A slot is free again only when the cleanup of its last run

@@ -129,10 +129,11 @@ impl Lifecycle {
     /// Acts on a job stop. A held job is asked to stop (the stop grace, then a kill) and ends
     /// `killed`; a second stop changes nothing. Its fence is retired
     /// at once, so the list in the state root names it before the stop is reported.
-    /// A job the agent does not hold has every fence of its id retired (the stop names no
-    /// allocation), so a later start of it runs nothing, and is listed in `retired_jobs`
-    /// until the server acknowledges it. The stop's `reason`, when it names one, is reported
-    /// once ([`Event::StopReasoned`]); it changes nothing of what is stopped.
+    /// A job the agent does not hold is listed in `retired_jobs` until the server
+    /// acknowledges it ([`Lifecycle::answer_stop`]), and its fences are retired as that says.
+    /// The stop's `reason`, when it names one, is reported
+    /// once ([`Event::StopReasoned`]); it changes nothing of what is stopped, and only which
+    /// fences a stop of a job the agent does not hold retires.
     pub(super) fn stop_job(
         &mut self,
         job_id: &str,
@@ -147,7 +148,7 @@ impl Lifecycle {
                 self.retired.insert_with(&job.run_id, Some(&job.lease_id));
                 unasked & live
             }
-            None => self.answer_stop(job_id),
+            None => self.answer_stop(job_id, reason),
         };
         if let Some(reason) = reason.filter(|_| first) {
             events.push(Event::StopReasoned {
@@ -157,12 +158,27 @@ impl Lifecycle {
         }
     }
 
-    /// Retires `job_id` and lists it in `retired_jobs`, once; whether this stop is the one
-    /// that listed it. The list keeps the newest [`RETIRED_LISTED`] ids; an older one stays
-    /// retired (the retired set is larger) and is listed again when the server resends its
-    /// stop.
-    fn answer_stop(&mut self, job_id: &str) -> bool {
-        self.retired.insert(job_id);
+    /// Answers a stop of `job_id`, a job the agent does not hold, and lists it in
+    /// `retired_jobs`, once; whether this stop is the one that listed it. The list keeps the
+    /// newest [`RETIRED_LISTED`] ids; an older one is listed again when the server resends
+    /// its stop.
+    ///
+    /// The stop names no allocation, and every fence of the job is retired, so a start of it
+    /// that arrives after the stop (a cancel that overtook its start) runs nothing; but for
+    /// one stop. A stop that says the job's attempt here was replaced
+    /// ([`StopReason::Replaced`]), of a job with a fence retired under an allocation it names
+    /// (`Retired::attempt_retired`: an attempt the agent held ended here), is for that ended
+    /// attempt: the server built it from a listing of the job sent before the agent dropped it
+    /// (a reply the worker had not yet applied when the next heartbeat was read), and it
+    /// retires nothing more. A late start of that attempt stays fenced by its own allocation,
+    /// and the job placed here again under a new allocation runs
+    /// (komira-ai/jobscheduler#1295). A cancel, an end, or a stop with no reason or one this
+    /// version does not know retires every fence, whatever the agent held.
+    fn answer_stop(&mut self, job_id: &str, reason: Option<StopReason>) -> bool {
+        let replaced = reason == Some(StopReason::Replaced);
+        if !(replaced && self.retired.attempt_retired(job_id)) {
+            self.retired.insert(job_id);
+        }
         if self.answered.iter().any(|id| id == job_id) {
             return false;
         }

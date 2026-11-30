@@ -85,8 +85,8 @@ fn a_stop_request_announces_the_drain_and_exits_zero() {
     assert!(!ran.err.contains(SECRET) && !ran.out.contains(SECRET));
 }
 
-/// Asserts that a refusal for good ends the program with status 2, the status and code on
-/// stderr, one request and no wait. It catches a program that retries a refusal.
+/// Asserts that a refusal for good ends the program with status 2, the start line and then the
+/// status and code on stderr, one request and no wait. It catches a program that retries a refusal.
 #[test]
 fn a_fatal_refusal_exits_two_with_the_code() {
     let replies = vec![refused(403, "host-bound"), welcome(1)];
@@ -94,7 +94,11 @@ fn a_fatal_refusal_exits_two_with_the_code() {
     assert_eq!(ran.status(), code(2));
     assert_eq!(
         ran.err,
-        "js-agent: the server refused the hello with status 403 (host-bound); not retrying\n"
+        format!(
+            "{}\njs-agent: the server refused the hello with status 403 (host-bound); not \
+             retrying\n",
+            crate::running::fresh_start_line()
+        )
     );
     assert_eq!(sent.borrow().len(), 1);
     assert!(waits.is_empty());

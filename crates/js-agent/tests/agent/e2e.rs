@@ -110,8 +110,11 @@ fn refused_hello_is_fatal_per_code() {
     );
     let ran = agent.finish();
     assert_eq!(ran.status(), code(2), "{}", ran.err);
-    let said = "js-agent: the server refused the hello with status 403 (certificate-host-mismatch); \
-                not retrying\n";
+    let said = format!(
+        "{}\njs-agent: the server refused the hello with status 403 \
+         (certificate-host-mismatch); not retrying\n",
+        crate::running::fresh_start_line()
+    );
     assert_eq!(ran.err, said);
     assert!(
         server.get("/v1/hosts")["hosts"]

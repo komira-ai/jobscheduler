@@ -126,6 +126,9 @@ pub struct NodeHello {
     /// The host's swap size, in bytes, as the hello reported it (`Hello.swap_bytes`); `None`
     /// writes no swap size into the row.
     pub swap_bytes: Option<u64>,
+    /// When the agent program of the hello started, in whole seconds since the Unix epoch
+    /// (`Hello.agent_start_secs`); `None` writes no start time into the row.
+    pub agent_start_secs: Option<u64>,
 }
 
 /// The epoch and sequence of the last beat a row applied.
@@ -168,6 +171,11 @@ pub struct NodeRecord {
     /// taken by a build that does not write it, or a row written before the field). Beats and
     /// settles keep it.
     pub swap_bytes: Option<u64>,
+    /// When the agent program of the hello that began the row's epoch started, in whole seconds
+    /// since the Unix epoch; `None` for a row whose epoch's hello gave none (an agent that
+    /// reports none, a hello taken by a build that does not write it, or a row written before
+    /// the field). Beats and settles keep it.
+    pub agent_start_secs: Option<u64>,
     /// What the last hello or applied beat left.
     pub state: NodeState,
     /// The last beat applied in any epoch; `None` after a hello, until a beat is applied.

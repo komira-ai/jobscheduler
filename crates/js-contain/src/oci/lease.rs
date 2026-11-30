@@ -422,10 +422,14 @@ impl Oci {
         u32::try_from(pid).map_err(|_| format!("crun state: pid {pid} is not a pid"))
     }
 
-    /// Sends `SIGTERM` to the container `name`, with `crun` run as [`Oci::lease_user`].
+    /// Sends `SIGTERM` to the container `name`, with `crun` run as [`Oci::lease_user`]. A
+    /// container with no state (one that has ended, as `crun run` removes it on its way out,
+    /// or one `crun` has not made yet) has nothing to signal, and that is not an error: a
+    /// caller that must know the container is over waits for its run, and kills the lease's
+    /// cgroup if it does not end.
     ///
     /// # Errors
-    /// `crun kill` failed.
+    /// `crun kill` could not be run, or failed while the container's state is still there.
     pub async fn terminate(&self, name: &str) -> Result<(), String> {
         let lease = self.lease(name);
         self.crun_for(&lease).kill(&lease, name, 15).await

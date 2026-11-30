@@ -136,6 +136,13 @@ pub struct HostView {
     /// holds, for a host adopted from its row); `None` for a host that has not said hello since
     /// a restart and for an agent that reports none. Swap is never room.
     pub swap_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the same reading as `load`:
+    /// `None` exactly when `load` is `None` or the agent sent none.
+    pub agent_rss_bytes: Option<u64>,
+    /// When the agent program started, in whole seconds since the Unix epoch, as its last hello
+    /// reported it (or the hello its row holds, for a host adopted from its row); `None` for a
+    /// host that has not said hello since a restart and for an agent that reports none.
+    pub agent_start_secs: Option<u64>,
 }
 
 /// How a host is set aside: for whole-node use, or to be scaled away. The registry sets

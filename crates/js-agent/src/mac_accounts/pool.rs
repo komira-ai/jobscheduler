@@ -17,7 +17,8 @@ use super::{Account, AccountError, Held, Lent, Retired, Step, generated_uid};
 pub struct Pool {
     pub(super) host: Arc<dyn AccountHost>,
     /// What the removal of files asks of the operating system besides the plain calls: the
-    /// user flags and ACLs of the per-user folders' contents.
+    /// user flags and ACLs of the per-user folders' contents, and the filesystems mounted in
+    /// a home.
     pub(super) os: Box<dyn Os + Send + Sync>,
     pub(super) settings: Settings,
     /// The ledger file, for the errors that name it.

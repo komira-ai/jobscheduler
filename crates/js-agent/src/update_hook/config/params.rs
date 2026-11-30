@@ -6,7 +6,7 @@
 //! refused, except the retired `token_file`, which a config package issued before hosts were
 //! identified by their certificate alone still carries and which is ignored:
 //!
-//! - `unit`: the systemd unit (a launchd label on a Mac) of the agent the hook restarts;
+//! - `unit`: the systemd unit (a launchd label on a Mac) of the agent the hook hands the files over to;
 //! - `flags_file`: the host's agent flags, the file `js-agent --flags-file` reads, where the
 //!   hook finds the lease server, the certificate to trust and the host id;
 //! - `state_root`: the agent's `--state-root`, where its taint marker and hold files are;
@@ -88,7 +88,7 @@ pub enum ParamsError {
 /// What the hook reads of its params file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Params {
-    /// The unit the hook restarts (`unit`).
+    /// The unit of the agent the hook hands the files over to (`unit`).
     pub unit: String,
     /// The host's agent flags (`flags_file`).
     pub flags_file: PathBuf,

@@ -122,7 +122,7 @@ fn a_failed_first_install_over_a_hand_placed_flags_file_restarts_the_unit_on_the
     assert_eq!(
         done.report.detail,
         Some(format!(
-            "put back as before the update: {}; the unit was restarted; {NO_HELLO}{}",
+            "put back as before the update: {}; the unit was stopped and started (not in place: the rig shows no agent); {NO_HELLO}{}",
             named(&rig.params.flags_file).display(),
             stays(&rig)
         ))
@@ -161,7 +161,7 @@ fn a_rollback_after_a_crash_between_cutover_and_verify_puts_the_files_back_befor
     assert_eq!(
         done.report.detail,
         Some(format!(
-            "put back as before the update: {}; the unit was restarted; {NO_HELLO}{}",
+            "put back as before the update: {}; the unit was stopped and started (not in place: the rig shows no agent); {NO_HELLO}{}",
             flags.display(),
             stays(&rig)
         ))
@@ -280,7 +280,7 @@ fn a_first_install_with_no_file_before_says_there_is_nothing_to_put_back() {
     assert_eq!(
         done.report.detail,
         Some(format!(
-            "not there before the update, so nothing to put back: {}; the unit was restarted; {NO_HELLO}",
+            "not there before the update, so nothing to put back: {}; the unit was stopped and started (not in place: the rig shows no agent); {NO_HELLO}",
             named(&rig.params.flags_file).display()
         ))
     );
@@ -315,7 +315,7 @@ fn an_update_from_a_packaged_version_rolls_back_as_before_and_writes_nothing() {
     assert_eq!(
         done.report.detail,
         Some(format!(
-            "already as before the update: {}; the unit was restarted; {NO_HELLO}",
+            "already as before the update: {}; the unit was stopped and started (not in place: the rig shows no agent); {NO_HELLO}",
             named(&rig.params.flags_file).display()
         ))
     );
@@ -586,7 +586,7 @@ fn a_copy_a_rollback_cannot_remove_is_told_and_does_not_fail_it() {
     assert_eq!(
         done.report.detail,
         Some(format!(
-            "put back as before the update: {}; the unit was restarted; {NO_HELLO}; the kept copy could not be removed: {}: Not a directory (os error 20)",
+            "put back as before the update: {}; the unit was stopped and started (not in place: the rig shows no agent); {NO_HELLO}; the kept copy could not be removed: {}: Not a directory (os error 20)",
             named(&rig.params.flags_file).display(),
             making.display()
         ))

@@ -5,7 +5,7 @@
 use js_agent::update_hook::config::{CUTOVER_RETRY_SECS, Reason, cutover, verify};
 use js_agent::update_hook::{Class, Outcome};
 
-use super::rig::{Rig, Say};
+use super::rig::{RESTARTED, Rig, Say};
 
 /// A rig whose lease server answers that it does not know the host (no session to note), unless
 /// the test says otherwise: a cutover that is not about the server restarts the unit.
@@ -27,7 +27,7 @@ fn cutover_notes_the_session_then_stops_and_starts_the_unit() {
     rig.lease.say(&[Say::Host("live", Some(1000))]);
     let done = rig.run(cutover);
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
-    assert_eq!(done.report, Default::default());
+    assert_eq!(done.report.detail.as_deref(), Some(RESTARTED));
     assert_eq!(rig.calls(), ["stop", "start"]);
     let record = rig.record().unwrap();
     assert!(record.session_read && record.restart_begun && record.restarted && !record.verified);

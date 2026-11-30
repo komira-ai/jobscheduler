@@ -36,6 +36,7 @@ use js_testkit::dir::TestDir;
 use serde_json::json;
 
 use super::crun_machine::{CrunMachine, On, euid, records_actions};
+use crate::beat_note::{BeatNote, Noted, beat_through};
 use crate::crun_host::Fixture;
 use crate::server::{
     Agent, POOL_QUOTA_TOML, POOL_RUNS_QUICK_TOML, POOL_RUNS_TOML, QUICK_INTERVAL, Redirect, Server,
@@ -404,6 +405,7 @@ pub(super) struct Rig {
     pub(super) machine: Arc<CrunMachine>,
     pub(super) flags: Vec<String>,
     pub(super) address: Arc<Mutex<String>>,
+    pub(super) note: BeatNote,
 }
 
 /// The flags of a crun agent of the node with host id `host_id`, and `extra`.
@@ -470,8 +472,8 @@ impl Rig {
         let _ = fs::remove_file(node.state.join("retired.json"));
         let _ = fs::remove_dir_all(node.state.join("held"));
         let server = Server::start_pool(name, &[], pool);
-        let address = Arc::new(Mutex::new(server.url()));
-        let agent = Self::spawn(&server, &address, &flags, &machine);
+        let (address, note) = (Arc::new(Mutex::new(server.url())), BeatNote::default());
+        let agent = Self::spawn(&server, &address, &flags, (&machine, &note));
         let worker = match agent.try_worker() {
             Ok(worker) => worker,
             Err(()) => panic!(
@@ -487,35 +489,33 @@ impl Rig {
             machine,
             flags,
             address,
+            note,
         }
     }
 
-    /// An agent with `flags` exactly as given, over a machine that is the node's. Flags that
-    /// name neither `--no-jobs` nor `--allow-container-engine` start the agent of the build's
-    /// runtime, which on Linux is crun.
+    /// An agent with `flags` exactly as given, over the node's machine, noting its heartbeats in
+    /// `note`. Without `--no-jobs` or `--allow-container-engine` it runs crun, the build's runtime.
     pub(super) fn spawn(
         server: &Server,
         address: &Arc<Mutex<String>>,
         flags: &[String],
-        machine: &Arc<CrunMachine>,
+        (machine, note): (&Arc<CrunMachine>, &BeatNote),
     ) -> Agent {
         let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
-        let (url, join, to) = (server.url(), server.identities(), Redirect(address.clone()));
+        let (to, note) = (Redirect(address.clone()), note.clone());
+        let (url, join, to) = (server.url(), server.identities(), Noted { to, note });
         Agent::spawn_machine_defaulted(url, join, &flags, host, to, machine.clone())
     }
 
     /// A second agent with `flags` against the same server, run to its end.
     fn second(&self, flags: &[String]) -> crate::support::Ran {
-        Self::spawn(&self.server, &self.address, flags, &CrunMachine::new()).finish()
+        let on = (&CrunMachine::new(), &BeatNote::default());
+        Self::spawn(&self.server, &self.address, flags, on).finish()
     }
 
-    /// One heartbeat of the agent, and the worker done with the reply to it, which went
-    /// through: the agent then waits the pool's interval, or nothing after a reply that says
-    /// `beat_now` (a held reply, or one with no command), never a backoff after a failure.
+    /// One heartbeat that went through ([`beat_through`]), and the worker done with its reply.
     pub(super) fn beat(&self) {
-        self.agent.elapse();
-        let wait = self.agent.next_wait();
-        assert!(wait == QUICK_INTERVAL || wait.is_zero(), "{wait:?}");
+        beat_through(&self.agent, &self.note, QUICK_INTERVAL);
         assert!(self.worker.settle());
     }
 

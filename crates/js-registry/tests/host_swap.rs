@@ -19,6 +19,7 @@ fn wire(seq: u64, swapped: Option<u64>) -> Wire {
         active_file_bytes: 0,
         host_nonfile_bytes: None,
         host_swap_used_bytes: swapped,
+        agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: Vec::new(),
         clocks: Vec::new(),

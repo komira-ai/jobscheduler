@@ -37,7 +37,9 @@ fn view(id: &str, state: HostState, mark: Option<HostMark>) -> HostView {
         load_seconds: Default::default(),
         actions_oom_events: None,
         swap_bytes: None,
+        agent_start_secs: None,
         host_swap_used_bytes: None,
+        agent_rss_bytes: None,
     }
 }
 
@@ -84,6 +86,7 @@ fn gpu_host(gpu: Resources) -> HostView {
         shape: Shape::new(gpu, BTreeMap::new()),
         memory: MemoryHeadroom::full(1 << 30),
         swap_bytes: Some(32 << 30),
+        agent_start_secs: Some(1_700_000_000),
         ..view("s-1", HostState::Live, None)
     }
 }
@@ -150,14 +153,15 @@ fn told(entry: &Value) -> wire::Host {
         agent_version: entry.get("agent_version").map(text).unwrap_or_default(),
         orphans: u32::try_from(entry.get("orphans").and_then(Value::as_u64).unwrap_or(0)).unwrap(),
         swap_bytes: entry.get("swap_bytes").map(number),
+        agent_start_secs: entry.get("agent_start_secs").map(number),
     }
 }
 
 /// Asserts that for one listing with a host of every kind, each host of `ListHosts` is the
 /// host the body of `GET /v1/hosts` writes for it, field by field, in the same order; and
 /// that the body of a registered host with every optional field, and of one with GPUs and
-/// scratch disk and swap, is the text the route has always written, with the swap size the one
-/// key added. It catches the two views built by two functions that
+/// scratch disk, swap and a start time, is the text the route has always written, with the swap
+/// size and the start time the two keys added. It catches the two views built by two functions that
 /// drift, and a change of the body that the typed fields of the entries could make.
 #[tokio::test]
 async fn the_hosts_json_and_grpc_agree() {
@@ -206,7 +210,7 @@ async fn the_hosts_json_and_grpc_agree() {
         r#""disk_bytes":5368709120},"memory":{"configured_bytes":1073741824,"#,
         r#""schedulable_percent":100,"bookable_bytes":1073741824},"capabilities":{},"#,
         r#""labels":{"rack":"r2"},"agent_version":"0.1.0","swap_bytes":34359738368,"#,
-        r#""releasing":false}]}"#,
+        r#""agent_start_secs":1700000000,"releasing":false}]}"#,
     );
     assert_eq!(body, expected);
 }

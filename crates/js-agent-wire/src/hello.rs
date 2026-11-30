@@ -351,6 +351,14 @@ pub struct Hello {
     /// from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_bytes: Option<u64>,
+    /// When the agent program that sends the hello started, in whole seconds since the Unix
+    /// epoch: the wall clock as the program read it once at its start. A handover in place runs
+    /// the new program in the same process, and that program reads its own start, so the time
+    /// follows the program and its `agent_version`, not the process id. Not checked: the server
+    /// keeps and shows it as given. Absent from an agent that predates the field and from one
+    /// whose clock reads before the epoch; a server from before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_start_secs: Option<u64>,
 }
 
 /// The wire form of [`Hello::identity`]: the object `{"document", "signature"}`. The type is

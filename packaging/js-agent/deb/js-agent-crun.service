@@ -88,7 +88,9 @@
 #                         (http://127.0.0.1:7311/healthz, in the release manifest): 200 while the
 #                         agent is admitted and neither it nor the lease server holds a taint on
 #                         the host, 503 and the reason otherwise, so a tainted host is reported
-#                         unhealthy. Loopback only; the farm unit has no such route
+#                         unhealthy. GET /version on it answers the running agent's version and
+#                         start (`version <v>` and `started <unix seconds>`). Loopback only; the
+#                         farm unit has no such route
 #   (no ExecStartPre=)    the agent makes its state root (mode 0700) and its scratch root (mode
 #                         0711) itself at start when they are missing, the leaf only; the
 #                         tmpfiles file is applied at boot and by the setup script

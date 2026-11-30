@@ -101,7 +101,9 @@ fn h1() -> HostView {
         load_seconds: Default::default(),
         actions_oom_events: None,
         swap_bytes: None,
+        agent_start_secs: None,
         host_swap_used_bytes: None,
+        agent_rss_bytes: None,
     }
 }
 

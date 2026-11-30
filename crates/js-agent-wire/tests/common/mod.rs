@@ -28,6 +28,7 @@ pub fn hello() -> Hello {
         pool: "builders".into(),
         agent_version: "0.1.0".into(),
         swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 8000,
@@ -180,6 +181,7 @@ pub fn load() -> NodeLoad {
         active_file_bytes: 1 << 20,
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: vec!["3-4".into()],
         clocks: vec![LeaseClock {

@@ -278,6 +278,7 @@ pub fn offer(
             pool: cli.pool.clone(),
             agent_version: agent_version.to_owned(),
             swap_bytes: detected.swap_bytes,
+            agent_start_secs: None,
             instance: None,
             shape: WireShape {
                 cpu_millis,

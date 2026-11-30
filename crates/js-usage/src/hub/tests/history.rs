@@ -26,6 +26,7 @@ fn ended_row(n: u64, end: u64) -> EndedRow {
         memory_series: None,
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 

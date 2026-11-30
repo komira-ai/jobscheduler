@@ -111,6 +111,15 @@ pub(crate) struct HostSeen {
     /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
     /// reported none.
     pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The version of the agent program whose hello began the host's session; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_version: Option<String>,
+    /// When that agent program started, in whole seconds since the Unix epoch; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_start_secs: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the host's newest reading;
+    /// `None` for a host that reported none and for a lost host.
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
@@ -209,6 +218,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         help,
         &recorder.queue_wait,
     );
+    super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";
     family(&mut out, name, "counter", help);

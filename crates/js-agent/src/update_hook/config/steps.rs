@@ -5,11 +5,13 @@
 //! `rollback` an update's previous version is back, but a first install has no previous version:
 //! the installer has replaced whatever file was at the package's paths (one a person placed) and
 //! removes the package only after `rollback`. What the hook adds is the hand-over: the agent
-//! reads its flags once, at its start, so a new flags file takes effect by restarting the
-//! agent's unit, and the proof that it did is the agent's hello on the lease server, a session
-//! other than the one the server showed before the restart. And it keeps the files the package
+//! reads its flags once, at its start, so a new flags file takes effect when the agent's program
+//! runs again, and the proof that it did is the agent's hello on the lease server, a session
+//! other than the one the server showed before. When the agent the unit runs can, the program
+//! runs again in place, the unit never stopped and the runs adopted (see `in_place`); else the
+//! unit is stopped and started, which drains the host. And the hook keeps the files the package
 //! replaces as they were (see [`kept`](super::kept)), so that `rollback` puts them back before
-//! it restarts the unit, first install or not.
+//! it hands them over, first install or not.
 //!
 //! A config package re-versioned with the same files needs no hand-over: `cutover` compares the
 //! files in place with the kept copy, and when every one is as it was, it restarts nothing and
@@ -20,6 +22,8 @@
 //! the state directory's lock first (making the directory when it is not there) and loads the
 //! record, which must be of the unit the params name.
 
+mod in_place;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -28,6 +32,8 @@ use js_update_hook::{
     UnitState, Units, VERIFY_MARGIN_SECS,
 };
 
+use crate::facts::CommandRunner;
+use crate::lifecycle::handover;
 use crate::update_hook::step::{Life, life};
 use crate::update_hook::{Class, HostReading, Lease, LeaseError, StatFn};
 
@@ -36,6 +42,8 @@ use super::kept::{self, KeptError, StateDir};
 use super::params::{HELLO_WAIT_SECS, Params};
 use super::reason::{Reason, Report};
 use super::record::{Held, Invalid, Record, StateError};
+
+pub use in_place::{AgentOf, RunningAgent};
 
 /// How the lease server's own-host routes are had for the flags file now in place. The error is
 /// why the flags file cannot be used: it does not parse as the agent's flags, or names no usable
@@ -56,6 +64,10 @@ pub struct Env<'a> {
     pub lease: &'a LeaseOf<'a>,
     /// The host's root, below which a package's files are placed (`/` on a machine).
     pub root: &'a Path,
+    /// Runs `systemctl kill`, the signal of a hand-over in place.
+    pub runner: &'a dyn CommandRunner,
+    /// The agent the unit runs, for a hand-over in place.
+    pub agent: &'a AgentOf<'a>,
 }
 
 fn ended(outcome: Outcome, report: Report) -> Done {
@@ -194,8 +206,9 @@ fn prepare_run(env: &Env<'_>, params: &Params, staged: &Path) -> Result<Done, Do
 }
 
 /// `cutover`: checks the flags file now in place; when the files the package placed are all as
-/// they were before the update, restarts nothing; else notes the host's session and restarts
-/// the unit.
+/// they were before the update, restarts nothing; else notes the host's session and hands the
+/// files over: in place when the agent the unit runs can take them so (see `in_place::way`),
+/// else by restarting the unit.
 ///
 /// The files are unchanged when this update's `prepare` kept a copy and every path of it holds
 /// what was kept (see [`kept::unchanged`]): the agent read these flags at its start, so a restart
@@ -211,6 +224,16 @@ fn prepare_run(env: &Env<'_>, params: &Params, staged: &Path) -> Result<Done, Do
 /// reached or refuses the question defers the step (`lease_unreachable`, retried after
 /// [`CUTOVER_RETRY_SECS`]) before anything is restarted: without the session, `verify` could
 /// take the old agent's for the new one's.
+///
+/// The way is chosen once, before the record says the restart is begun, and kept in it
+/// (`in_place`). In place, the unit is not stopped: the request is written in the agent's state
+/// root, the unit's main process is sent SIGHUP, and the step waits, for at most the stop's
+/// bound, until the agent has taken the request with the unit active (see `in_place`). A
+/// signal the unit manager refuses while the unit is active, or a request not taken in the
+/// bound, fails the step (`stop_failed`, class environment) with the request left; a rerun
+/// signals again while it is there. A unit that is not active during the wait is brought up as
+/// a start is. Otherwise the unit is stopped, waited for until it is down and started, and the
+/// detail of the success says why it was not handed over in place.
 #[must_use]
 pub fn cutover(env: &Env<'_>, params: &Params) -> Done {
     cutover_run(env, params).unwrap_or_else(|done| done)
@@ -251,19 +274,62 @@ fn cutover_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
         };
         record.session_read = true;
     }
+    // A rerun keeps the way the first run chose; why the first run did not hand over in place
+    // is told by that run. The request is written before the mark, so a record that says
+    // `in_place` always had its request written: one a rerun finds gone was taken. A request
+    // that a run killed before its mark left is removed before a stop.
+    let mut not_in_place = None;
+    let root = match (record.restart_begun, record.in_place) {
+        (true, true) => Some(in_place::reopen(&params.state_root)?),
+        (true, false) => None,
+        (false, _) => match in_place::way(env, params) {
+            Ok(root) => {
+                in_place::request(&params.unit, &root)?;
+                Some(root)
+            }
+            Err(why) => {
+                withdraw(params)?;
+                not_in_place = Some(why);
+                None
+            }
+        },
+    };
+    record.in_place = root.is_some();
     record.restart_begun = true;
     save(&held, &record)?;
     let stop_secs = params
         .cutover_secs
         .saturating_sub(START_WAIT_SECS + CUTOVER_MARGIN_SECS);
-    restart(env, &params.unit, stop_secs)?;
+    let mut told = match &root {
+        Some(root) => {
+            in_place::resume(env, &params.unit, root, stop_secs)?;
+            IN_PLACE.to_owned()
+        }
+        None => {
+            restart(env, &params.unit, stop_secs)?;
+            restarted(not_in_place.as_deref())
+        }
+    };
     record.restarted = true;
     save(&held, &record)?;
-    Ok(compared.map_or_else(success, |why| {
-        success_with(format!(
-            "the files in place could not be compared with the kept copy ({why}): the unit was restarted"
-        ))
-    }))
+    if let Some(why) = compared {
+        told =
+            format!("{told}; the files in place could not be compared with the kept copy ({why})");
+    }
+    Ok(success_with(told))
+}
+
+/// What `cutover` says when the agent took the files in place.
+const IN_PLACE: &str = "the agent took the files in place: its jobs were handed over to its \
+     program run again, and the unit was not stopped";
+
+/// What `cutover` and `rollback` say when they stopped the unit and started it, with why it was
+/// not handed over in place (`None` on a rerun, whose first run told it).
+fn restarted(not_in_place: Option<&str>) -> String {
+    match not_in_place {
+        Some(why) => format!("the unit was stopped and started (not in place: {why})"),
+        None => "the unit was stopped and started".to_owned(),
+    }
 }
 
 /// What `cutover` says when the files did not change.
@@ -282,6 +348,11 @@ fn restart(env: &Env<'_>, unit: &str, stop_secs: u64) -> Result<(), Done> {
         }
         wait_down(env, unit, stop_secs)?;
     }
+    start_and_wait(env, unit)
+}
+
+/// Starts the unit and waits for it to be active, for at most the start wait.
+fn start_and_wait(env: &Env<'_>, unit: &str) -> Result<(), Done> {
     env.units
         .start(unit)
         .map_err(|why| environment(Reason::StartFailed, format!("cannot start {unit}: {why}")))?;
@@ -475,10 +546,12 @@ fn drop_kept(state: StateDir<'_>) -> Done {
 /// so nothing is written; a first install's files are replaced by the ones it replaced); a path
 /// that held nothing is left to the installer. A copy that cannot be put back fails the step
 /// (`restore_failed`, class environment) before the unit is touched, the copy and the record left
-/// for a rerun. Then the unit is restarted onto the files, and the agent's hello is waited for
-/// when the lease server can be reached as the host (the flags file names its certificate and
-/// key). A missing hello never fails the rollback (a host must not be wedged by it): it is told
-/// in the detail.
+/// for a rerun. Then the files are handed over as `cutover` hands them over: in place when the
+/// agent the unit runs can take them so (decided again: the files are other now), else by
+/// restarting the unit, after removing a request a `cutover` in place left (see `withdraw`);
+/// and the agent's hello is waited for when the lease server can be reached as the host (the
+/// flags file names its certificate and key). A missing hello never fails the rollback (a host
+/// must not be wedged by it): it is told in the detail.
 ///
 /// A `cutover` that never began the restart (a flags file refused, a step that never ran) left
 /// the unit on the config it has: the files are put back, and the unit is not touched. The
@@ -520,12 +593,12 @@ fn rollback_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
     let put = kept::put_back(state_of(&held, params))
         .map_err(|why| environment(Reason::RestoreFailed, why.to_string()))?;
     let restored = put.as_ref().map(kept::PutBack::told).unwrap_or_default();
-    if !loaded.is_some_and(|record| record.restart_begun) {
+    let Some(record) = loaded.filter(|record| record.restart_begun) else {
         let stays = finish_rollback(&held, params, put.as_ref())?;
         return Ok(success_with(format!(
             "{restored}cutover restarted nothing: the unit is left as it is{stays}"
         )));
-    }
+    };
     let lease = (env.lease)(params);
     let before = lease
         .as_ref()
@@ -534,15 +607,44 @@ fn rollback_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
     let stop_secs = params
         .rollback_secs
         .saturating_sub(START_WAIT_SECS + HELLO_WAIT_SECS + ROLLBACK_MARGIN_SECS);
-    restart(env, &params.unit, stop_secs)?;
+    let way = match in_place::way(env, params) {
+        Ok(root) => {
+            in_place::hand_over(env, &params.unit, &root, stop_secs)?;
+            IN_PLACE.to_owned()
+        }
+        Err(why) => {
+            if record.in_place {
+                withdraw(params)?;
+            }
+            restart(env, &params.unit, stop_secs)?;
+            restarted(Some(&why))
+        }
+    };
     let hello = match lease {
         Err(why) => format!("not waiting for a hello: {why}"),
         Ok(lease) => hello_after(env, lease.as_ref(), before),
     };
     let stays = finish_rollback(&held, params, put.as_ref())?;
-    Ok(success_with(format!(
-        "{restored}the unit was restarted; {hello}{stays}"
-    )))
+    Ok(success_with(format!("{restored}{way}; {hello}{stays}")))
+}
+
+/// Removes a request a `cutover` in place wrote, before a `cutover` or `rollback` that does not
+/// hand over in place stops the unit: an agent that had not taken it would hand its jobs over at
+/// the stop instead of draining, and a unit started with the runs still in its cgroup can be
+/// refused. A request that cannot be removed fails the step, class environment, with the unit
+/// untouched.
+fn withdraw(params: &Params) -> Result<(), Done> {
+    handover::remove(&params.state_root)
+        .map(|_| ())
+        .map_err(|why| {
+            environment(
+                Reason::StopFailed,
+                format!(
+                    "cannot remove the request that the agent hands its jobs over in place, so a \
+                     stop would not drain: {why}"
+                ),
+            )
+        })
 }
 
 /// Waits, for at most [`HELLO_WAIT_SECS`], for the host to be live in a session other than

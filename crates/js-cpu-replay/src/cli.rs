@@ -13,6 +13,7 @@ use flate2::write::GzEncoder;
 use crate::convert::{ConvertError, convert, results};
 use crate::gate::{MIN_LEARN_DAYS, gate};
 use crate::predicted::{self, PredictedError};
+use crate::pressure::{self, PressureError};
 use crate::report::report;
 use crate::rows::{self, RowsError};
 use crate::shadow::{self, ShadowError};
@@ -89,6 +90,21 @@ pub enum Command {
         #[arg(long)]
         hide_classes: bool,
     },
+    /// Judges each host's CPU pressure against the host-load bound from a recorded series and,
+    /// with `--records`, names the classes of work that ran on a host over it. Fails when a
+    /// host does not pass or no host has a row.
+    Pressure {
+        /// The series: tab-separated, a header line naming the columns, one row per host per
+        /// sample; a name ending in `.gz` is read compressed.
+        samples: PathBuf,
+        /// The records `js usage --json` printed for the same window, one `GetUsage` page or
+        /// one usage record per line; a name ending in `.gz` is read compressed.
+        #[arg(long)]
+        records: Option<PathBuf>,
+        /// How many classes the table of each host over the bound keeps.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+    },
 }
 
 /// What can go wrong between the files and the report.
@@ -125,6 +141,20 @@ pub enum Error {
     /// A line of the usage records does not read.
     #[error("the records: {0}")]
     Predicted(#[from] PredictedError),
+    /// A line of the pressure series or of its records does not read.
+    #[error(transparent)]
+    Pressure(#[from] PressureError),
+    /// The host-load bound is not met: some hosts did not pass.
+    #[error("the host-load bound is not met on {failed} of {hosts} hosts")]
+    Unmet {
+        /// The hosts that did not pass.
+        failed: usize,
+        /// The hosts judged.
+        hosts: usize,
+    },
+    /// The host-load bound cannot be judged: the series has no row.
+    #[error("the host-load bound is judged on no host: the series has no row")]
+    Unjudged,
     /// The output cannot be written.
     #[error("cannot write the output: {0}")]
     Output(#[from] io::Error),
@@ -237,6 +267,20 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
         } => {
             let input = predicted::parse(&read(records)?)?;
             out.write_all(predicted::report(&input, *top, *hide_classes).as_bytes())?;
+        }
+        Command::Pressure {
+            samples,
+            records,
+            top,
+        } => {
+            let records = records.as_deref().map(read).transpose()?;
+            let checked = pressure::check(&read(samples)?, records.as_deref(), *top)?;
+            out.write_all(checked.report.as_bytes())?;
+            match (checked.hosts, checked.failed) {
+                (0, _) => return Err(Error::Unjudged),
+                (_, 0) => {}
+                (hosts, failed) => return Err(Error::Unmet { failed, hosts }),
+            }
         }
     }
     Ok(())
