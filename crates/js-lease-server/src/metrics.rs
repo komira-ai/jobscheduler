@@ -939,6 +939,10 @@ mod tests;
 mod agent_tests;
 
 #[cfg(test)]
+#[path = "metrics/class_tests.rs"]
+mod class_tests;
+
+#[cfg(test)]
 #[path = "metrics/events_tests.rs"]
 mod events_tests;
 
