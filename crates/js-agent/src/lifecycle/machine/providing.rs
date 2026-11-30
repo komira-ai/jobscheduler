@@ -22,8 +22,9 @@
 //!   (that sends nothing), and is never sent twice. A
 //!   provider that is unavailable (or answers a `Mount` with no directory) is asked again
 //!   after a wait that grows with each failure in a row, per source, and a provider that
-//!   fails `Prepare`s is sent one `Prepare` at a time until one succeeds (`pace`); each step
-//!   in which a start's calls failed gives one `provider-backoff` line for it. A `Mount`
+//!   answers a `Prepare` or a `Mount` unavailable is sent one `Prepare` at a time until it
+//!   has served a run of `Mount`s (`pace`); each step in which a start's calls failed gives
+//!   one `provider-backoff` line for it. A `Mount`
 //!   answered unavailable is asked again from the start: after its wait the source's
 //!   `Prepare` is sent again, and the `Mount` follows it once it is taken, because a provider
 //!   that restarted has lost what it was asked before and answers a source it does not know

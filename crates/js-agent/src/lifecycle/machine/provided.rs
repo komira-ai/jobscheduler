@@ -141,8 +141,8 @@ pub(super) struct Attached {
     next_attempt: u64,
     /// The releases that are owed.
     leaving: Vec<Leaving>,
-    /// The pace of the `Prepare`s of each provider that failed one, by name, with its last
-    /// reason; a provider that serves them has none.
+    /// The pace of the `Prepare`s of each provider that failed a `Prepare` or a `Mount`, by
+    /// name, with its last reason; removed once it has served a run of `Mount`s (`pace`).
     gates: BTreeMap<String, (Gate, String)>,
     /// The `Prepare`s a provider did not serve (unavailable or refused), since the agent
     /// started.
@@ -187,8 +187,8 @@ impl Attached {
         !self.sweeps.contains_key(name)
     }
 
-    /// The reason the provider `name` gave for the last `Prepare` it failed, while it fails
-    /// them and its gate is shut at `now_ms`: a `Prepare` that is not out yet is not sent.
+    /// The reason the provider `name` gave for the last `Prepare` or `Mount` it failed, while
+    /// its gate is shut at `now_ms`: a `Prepare` that is not out yet is not sent.
     pub(super) fn gate_shut(&self, name: &str, now_ms: u64) -> Option<&str> {
         self.gates
             .get(name)
@@ -198,10 +198,13 @@ impl Attached {
 
     /// Asks the provider `provider` for the call `call` of a source whose pace is `pace`
     /// (`seed` names the source, [`seed`]), at `now_ms`, and keeps the count: a call sent
-    /// after the source's last call failed is a retry; a `Prepare` moves the provider's gate
-    /// and, unless it succeeds or is still out, counts as one turned away. A `Mount` answered
-    /// with no directory counts as a failure for the pace, so it is not asked at every step.
-    /// The step is the pace's, when the answer was a failure.
+    /// after the source's last call failed is a retry; a `Prepare` sent takes the turn of the
+    /// provider's gate and, unless it succeeds or is still out, counts as one turned away. A
+    /// `Prepare` or a `Mount` answered unavailable shuts the provider's gate (`pace`); a
+    /// `Mount` answered with a directory counts as served, and the gate is removed at the end
+    /// of a run of them. A `Mount` answered with no directory counts as a failure for the
+    /// source's pace, so it is not asked at every step, and leaves the gate as it is. The
+    /// step is the pace's, when the answer was a failure.
     pub(super) fn paced(
         &mut self,
         (provider, call): (&str, &ProviderCall),
@@ -221,22 +224,26 @@ impl Attached {
         pace.asked(now_ms);
         let sent_ms = pace.sent_at().unwrap_or(now_ms);
         let answer = self.providers.ask(provider, call);
-        if prepare {
-            match &answer {
-                ProviderAnswer::Done(_) => {
+        let mount = matches!(call, ProviderCall::Mount { .. });
+        match &answer {
+            ProviderAnswer::Unavailable(said) if prepare || mount => {
+                let (gate, why) = self.gates.entry(provider.to_owned()).or_default();
+                gate.failed(sent_ms, provider);
+                said.clone_into(why);
+            }
+            ProviderAnswer::Done(Some(_)) if mount => {
+                if self
+                    .gates
+                    .get_mut(provider)
+                    .is_some_and(|(gate, _)| gate.served())
+                {
                     self.gates.remove(provider);
                 }
-                ProviderAnswer::Unavailable(said) => {
-                    let (gate, why) = self.gates.entry(provider.to_owned()).or_default();
-                    gate.failed(sent_ms, provider);
-                    said.clone_into(why);
-                    self.turned_away = self.turned_away.saturating_add(1);
-                }
-                ProviderAnswer::Refused(_) | ProviderAnswer::Failed(_) => {
-                    self.turned_away = self.turned_away.saturating_add(1);
-                }
-                ProviderAnswer::Pending => {}
             }
+            _ => {}
+        }
+        if prepare && !matches!(answer, ProviderAnswer::Done(_) | ProviderAnswer::Pending) {
+            self.turned_away = self.turned_away.saturating_add(1);
         }
         let empty = ProviderAnswer::Unavailable("the provider answered no directory".to_owned());
         let paced = match (call, &answer) {
