@@ -736,9 +736,11 @@ async fn a_start_refused_for_the_providers_wait_runs_on_the_host_once_its_bar_la
     }
 
     // The bar lapses (a second past it, beyond the store's milliseconds of commits since the
-    // refusal): the server's tick places the job, and its start rides on the next beat.
+    // refusal): the job is placed again, by the tick or by the placement turn the next beat
+    // pokes after its reply, and its start rides on a beat after the placement.
     rig.advance(step + std::time::Duration::from_secs(1));
     rig.tick();
+    beat_and_take(&rig, &mut agent).await;
     beat_and_take(&rig, &mut agent).await;
     let placed = rig.allocation(&id);
     assert_eq!(placed.host, host);
