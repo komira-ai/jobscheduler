@@ -283,7 +283,8 @@ impl SchedPlacer {
     /// One pass over the queued jobs, under the pass's lock, on `tables`, that began when it
     /// found `now`: what it found is kept for the next [`SchedPlacer::place_jobs_if_changed`]
     /// when the pass failed no write, and forgotten otherwise, so the next pass runs. The sizes
-    /// it changed are then written to the store ([`SchedPlacer::write_sizes`]).
+    /// it changed are then written to the store ([`SchedPlacer::write_sizes`]). The pass tells
+    /// `metrics` first how many queued jobs `tables` hold, the jobs it examines.
     pub(crate) fn pass_seen<S: js_state::Store, I: IdSource>(
         &self,
         jobs: &JobStore<S, I>,
@@ -292,6 +293,7 @@ impl SchedPlacer {
         (tables, now): (Arc<Tables>, Seen),
     ) -> Result<Vec<JobId>, JobStoreError> {
         *lock(&self.seen) = None;
+        metrics.jobs_examined(tables.queued.len());
         let watched = Watched {
             metrics,
             failed: Cell::new(false),

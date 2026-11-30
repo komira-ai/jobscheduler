@@ -148,17 +148,17 @@ pub fn job_network(policy: NetworkPolicy) -> JobNetwork {
 pub trait PassMetrics {
     /// A queued job was placed, `waited` after it was submitted.
     fn job_placed(&self, waited: Duration);
-    /// A write of the pass failed (a placement's commit, or a whole-host job's mark): it did
-    /// not land.
+    /// A write of the pass (a placement's commit, or a whole-host job's mark) did not land.
     fn store_write_failed(&self);
+    /// The pass examined `count` queued jobs, all its job tables hold; by default, nothing.
+    fn jobs_examined(&self, _count: usize) {}
     /// The pass took the job tables `from` there ([`TablesFrom`]); by default, nothing is told.
     fn job_tables(&self, _from: TablesFrom) {}
     /// A host refused a queued job for the predicate named `reason` (`cpu`, `cpu-curve`,
     /// `predicted-memory`, `booked-memory`, `cold-cap`, `unread-cpu`); by default, nothing.
     fn refused(&self, _host: &HostId, _reason: &'static str) {}
-    /// The queue status of a job the pass did not place was written, its own commit, because
-    /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
-    /// told.
+    /// The queue status of a job the pass did not place was written, its own commit, because the
+    /// pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is told.
     fn queue_status_written(&self) {}
 }
 
@@ -668,9 +668,9 @@ impl SchedPlacer {
     /// One pass over the queued jobs of `jobs`, on `hosts`, handing each committed placement to
     /// `starts` (the steps of the module docs): the jobs it placed, in queue order, those that
     /// need the whole host first. A write that fails is logged and let go, and a placement whose
-    /// commit fails leaves its job queued for the next pass. Each committed placement, with how
-    /// long its job waited since its submit, and each write that did not commit, are told to
-    /// `metrics`.
+    /// commit fails leaves its job queued for the next pass. The count of queued jobs, each
+    /// committed placement with how long its job waited, and each write that did not commit
+    /// are told to `metrics`.
     ///
     /// A stored mark of a whole-host job waits for its host to say hello until the time the mark
     /// stores, on the store's clock (design section 6.7, step 3). A job that needs the

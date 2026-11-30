@@ -41,7 +41,7 @@ use tracing::warn;
 use super::engine::jobs::{JobHosts, JobStarts, PassMetrics};
 use crate::agents::Agents;
 use crate::held_beat::Wakes;
-use crate::metrics::{PassSink, PlacementPass as Pass};
+use crate::metrics::{PassJobs, PassSink, PlacementPass as Pass};
 
 /// The [`JobStarts`] of the server's pass: a start is built from the job table on the host's
 /// heartbeat, or by its dispatch poll, so a placement wakes the host's heartbeat and the
@@ -135,7 +135,8 @@ impl Agents {
     /// once the server drains ([`crate::drain`]): its hosts are leaving for another server,
     /// which places the queued jobs as they say hello there. A pass is timed from its read of
     /// the hosts to its last taint, while it holds [`Agents::placing`], and told to the meter
-    /// with its kind (`js_placement_pass_duration_seconds`).
+    /// with its kind (`js_placement_pass_duration_seconds`) and the queued jobs it examined and
+    /// placed ([`PassJobs`]): none for a pass that was skipped or whose read failed.
     fn pass_over_queue(&self, pass: Pass) -> Vec<(HostId, JobId)> {
         let (Some(jobs), Some(placer)) = (&self.jobs, &self.placer) else {
             return Vec::new();
@@ -147,7 +148,7 @@ impl Agents {
         // before another pass tainted one would offer it again.
         let _placing = self.placing.lock().unwrap_or_else(PoisonError::into_inner);
         let meter = self.meter();
-        let (hosts, took) = meter.timed(|| {
+        let ((hosts, jobs_seen), took) = meter.timed(|| {
             let now = self.clock.now();
             // The live hosts the registry holds tainted, which no pass offers, are noted so that a
             // job that stays queued has its cause in the log.
@@ -159,7 +160,7 @@ impl Agents {
                 Ok(offered) => offered,
                 Err(error) => {
                     warn!(%error, "the hosts could not be read; the next pass places the queued jobs");
-                    return Vec::new();
+                    return (Vec::new(), PassJobs::default());
                 }
             };
             let hosts = JobHosts {
@@ -173,19 +174,25 @@ impl Agents {
                 wakes: [&self.wakes, &self.dispatching.wakes],
                 hosts: Mutex::new(offered.adopted),
             };
-            let sink = PassSink(meter.sink());
+            let sink = PassSink::new(meter.sink());
             let sinks = (&starts as &dyn JobStarts, &sink as &dyn PassMetrics);
             let placed = match pass {
-                Pass::Always => placer.place_jobs_with(jobs, &hosts, sinks).map(drop),
-                Pass::IfChanged => placer.place_jobs_if_changed(jobs, &hosts, sinks).map(drop),
+                Pass::Always => placer.place_jobs_with(jobs, &hosts, sinks).map(|ids| ids.len()),
+                Pass::IfChanged => placer
+                    .place_jobs_if_changed(jobs, &hosts, sinks)
+                    .map(|ran| ran.as_deref().map_or(0, <[JobId]>::len)),
             };
-            if let Err(error) = placed {
+            if let Err(error) = &placed {
                 warn!(%error, "the queued jobs could not be read; the next pass places them");
             }
             let hosts = starts.hosts.into_inner();
-            hosts.unwrap_or_else(PoisonError::into_inner)
+            let seen = PassJobs {
+                examined: sink.examined(),
+                placed: placed.unwrap_or(0),
+            };
+            (hosts.unwrap_or_else(PoisonError::into_inner), seen)
         });
-        meter.sink().placement_pass_took(pass, took);
+        meter.sink().placement_pass_took(pass, took, jobs_seen);
         hosts
     }
 }

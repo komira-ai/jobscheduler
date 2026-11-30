@@ -194,9 +194,12 @@ async fn fixture(name: &str) -> Fixture {
     recorder.request_served(beat, Duration::from_millis(3), bill(31, 4));
     recorder.request_served("GetJob", Duration::from_millis(2), bill(1, 1));
     recorder.request_served(beat, Duration::from_millis(40), bill(27, 3));
-    recorder.placement_pass_took(PlacementPass::Always, Duration::from_millis(20));
-    recorder.placement_pass_took(PlacementPass::IfChanged, Duration::from_millis(1));
-    recorder.placement_pass_took(PlacementPass::IfChanged, Duration::from_millis(3));
+    let jobs = |examined, placed| PassJobs { examined, placed };
+    let always = PlacementPass::Always;
+    recorder.placement_pass_took(always, Duration::from_millis(20), jobs(5, 2));
+    let if_changed = PlacementPass::IfChanged;
+    recorder.placement_pass_took(if_changed, Duration::from_millis(1), jobs(0, 0));
+    recorder.placement_pass_took(if_changed, Duration::from_millis(3), jobs(3, 1));
     let mut ids = Vec::new();
     let named = [
         queued, placed_job, starting, cancelled, refused, whole, young,
@@ -419,7 +422,7 @@ fn only_a_capacity_or_quota_refusal_fails_over() {
 fn the_pass_sink_counts_each_refusal_by_host_and_reason() {
     use js_sched_placer::engine::jobs::PassMetrics;
     let recorder = Recorder::default();
-    let sink = PassSink(&recorder);
+    let sink = PassSink::new(&recorder);
     let (a, b) = (HostId::new("a").unwrap(), HostId::new("b").unwrap());
     sink.refused(&a, "cpu");
     sink.refused(&a, "cpu");
