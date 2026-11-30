@@ -734,8 +734,8 @@ impl Runtime for CrunRuntime {
         }
         // A SIGTERM finds nothing to signal (and succeeds) for a container that is not
         // made yet or already over: the wait below ends at once for one that is over, and
-        // the kill does the rest for one that is not. One that fails is not the stop's
-        // failure either.
+        // the kill does the rest for one that is not. One that fails (after a short wait for
+        // a state being removed) is not the stop's failure either.
         // Nor is a `crun kill` that does not answer within the call limit (it is dropped,
         // which kills it): the cgroup kill below does the rest.
         let _ = rt

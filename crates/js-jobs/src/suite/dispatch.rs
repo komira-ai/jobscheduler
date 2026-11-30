@@ -478,8 +478,9 @@ pub fn a_whole_host_job_queues_its_start_when_it_moves_to_starting<B: Backend>(b
 /// Each way a job ends, or its cancel is asked for, leaves its host's queue as the start's fate
 /// says: a start never handed out is deleted and nothing is sent; a start handed out, one of a job
 /// the host reports running (the heartbeat's reply carried it), or one acknowledged (or never
-/// queued, by an earlier release) for a job whose start was due, is replaced by one stop; an end the host reported sends none; a cancel already decided sends no
-/// second stop; a whole-host job not yet starting sends none. A start handed out that the agent
+/// queued, by an earlier release) for a job whose start was due, is replaced by one stop; an end
+/// the host reported sends none; a cancel already decided sends no second stop; a whole-host job
+/// not yet starting sends none. A start handed out that the agent
 /// acknowledges between the end's read and its commit (the dispatch poll's acknowledgement beside
 /// the heartbeat that reports the start refused) changes none of it: the end commits. Catches an
 /// orphan start, a stop for a job that never reached its host or that the host already ended, two

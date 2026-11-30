@@ -527,7 +527,7 @@ impl Crun {
     }
 }
 
-/// How long a failed `crun delete` waits for the container's state to be removed by
+/// How long a failed `crun kill` or `crun delete` waits for the container's state to be removed by
 /// the `crun run` that owns it. That run is removing it already; the wait ends the moment
 /// the directory is gone.
 const STATE_REMOVAL_WAIT: Duration = Duration::from_secs(3);
