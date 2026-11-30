@@ -815,7 +815,11 @@ impl Recorder {
     /// it is read, so a pass that tells one between the two reads is kept for the next take.
     pub(crate) fn take_oldest_queued(&self) -> [Duration; 2] {
         let take = |micros: &AtomicU64| Duration::from_micros(micros.swap(0, Ordering::Relaxed));
-        self.oldest_queued.each_ref().map(take)
+        // The slot with room is taken first: a pass between the two takes then raises only
+        // what the next take reads, and never leaves the wait with room above the longest.
+        let [any, free] = &self.oldest_queued;
+        let free = take(free);
+        [take(any), free]
     }
 }
 
