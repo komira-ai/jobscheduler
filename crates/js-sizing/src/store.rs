@@ -399,13 +399,16 @@ impl Summaries {
     }
 
     /// The memory the high end of the recent samples of `key` asks for on `now`, whatever
-    /// their number or dispersion: `round_up_256MiB(max(1.2 * max(p95, held) + 128 MiB,
-    /// floor))`, at least [`crate::MIN_MEMORY`], where `p95` is the nearest-rank 95th
+    /// their number or dispersion: `round_up_256MiB(max(1.2 * max(p95, returning, held) +
+    /// 128 MiB, floor))`, at least [`crate::MIN_MEMORY`], where `p95` is the nearest-rank 95th
     /// percentile of the last 32 samples (the largest under 20 samples, the second largest
-    /// from 20 on) and `held` the largest held sample of the last 256 or more runs, over the
-    /// fresh summaries of the key's levels (the larger of L1 and L2). One outlier run among 20
-    /// or more, and any run older than the last 32, does not hold it up; a run that reached
-    /// its booking and a kill's floor do. `None` when no fresh summary holds a memory sample.
+    /// from 20 on), `returning` the heavy mode that came back over the last 256 or more runs
+    /// (the second largest of their nine chunk maxima: what runs in two different chunks of 32
+    /// reached) and `held` the largest held sample of those runs, over the fresh summaries of
+    /// the key's levels (the larger of L1 and L2). One outlier run among 20 or more does not
+    /// hold it up, nor does a heavy run older than the last 32 that no run of another chunk
+    /// matched; a heavy mode that comes back after longer stretches of light runs, a run that
+    /// reached its booking and a kill's floor do. `None` when no fresh summary holds a memory sample.
     /// It ignores the default booking, [`N_MIN`] and the mixed rule, and it can reach
     /// `bounds.host_memory`: the caller decides what that means.
     pub fn peak_memory(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u64> {
