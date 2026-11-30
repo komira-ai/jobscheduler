@@ -244,7 +244,10 @@ own memory limit, which the job service runs again outside the policy by a rule 
 - **Mount providers.** A node-local provider's `INVALID_ARGUMENT` to `Prepare` or `Mount` is the request wrong in itself, a ref no
   provider can read: the agent fails the start `provider-refused`, a code of the job. Its `FAILED_PRECONDITION` is the provider's own
   state (a source it does not hold as prepared, as after its restart; one prepared with another ref; a tree it will not make here):
-  `provider-failed`, a code of the host, retried on another host. Each code is followed by `: ` and the provider's reason
+  `provider-failed`, a code of the host, retried on another host. The first `Mount` of a source answered so is not a failure yet:
+  the agent asks the source from the start again (`Prepare`, then `Mount`), as after an unavailable `Mount`, because every host
+  restarts its provider at a rollout and a retry on another host would meet the same answer; a second `FAILED_PRECONDITION` to
+  that source's `Mount` fails the start `provider-failed`. Each code is followed by `: ` and the provider's reason
   (one line, host paths as `<path>`, at most 256 bytes), which the retry does not read. Every other answer, and none within the call's bound, is asked
   again until the agent's `--mount-provider-wait` and then fails `input-unavailable`, also the host's. An agent from before
   `provider-failed` sends `provider-refused` for both, which this server still ends as the job's.

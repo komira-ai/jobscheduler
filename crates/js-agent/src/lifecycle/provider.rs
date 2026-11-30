@@ -105,8 +105,9 @@ pub enum ProviderAnswer {
     Refused(String),
     /// The provider cannot serve the source in its present state (`FAILED_PRECONDITION`: a
     /// source it does not hold as prepared, one prepared with another ref, a tree it will not
-    /// make here), with its reason. Not asked again on this host; another host's provider
-    /// may serve the same request.
+    /// make here), with its reason. Not asked again on this host (but for a source's first
+    /// `Mount` answered so, which the lifecycle asks from the start once, `Prepare` and then
+    /// `Mount`); another host's provider may serve the same request.
     Failed(String),
     /// The provider could not be reached, did not answer within the call's bound, or
     /// answered that it cannot yet (`UNAVAILABLE` and every other failure), with why. The
