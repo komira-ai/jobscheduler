@@ -10,6 +10,7 @@ use super::{JobCurve, KindCurves};
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{
     burst_at, failed_of, queued_falling_back, series_run_of, spec_falling_back, teach,
+    without_series_of,
 };
 use crate::sizes::tests::{GIB, booked};
 use crate::sizes::{Curves, JobSizes, bounds_of};
@@ -35,7 +36,8 @@ fn bursting(start: usize) -> Vec<u16> {
 
 /// Teaches `sizes` `runs` runs of `kind` through targets of their own: run `n` is of the class
 /// `thin-n` and names `kind` as its fallback, with the CPU series `points` (a point every 2 s).
-/// No target has more than one run, so none passes its checks.
+/// No target has more than one run: each has a one-run curve of its own, which a job of that
+/// target would book; a job of a class with no run books its kind's.
 fn teach_kind(sizes: &mut JobSizes, tables: &Tables, (kind, runs): (&str, usize), points: &[u16]) {
     let series = [(points.to_vec(), 2)];
     teach_kind_by(sizes, tables, (kind, 0..runs), &series);
@@ -66,20 +68,20 @@ fn curves_of(sizes: &JobSizes, tables: &Tables, (class, kind): (&str, &str)) -> 
     sizes.job_curve(&key, fallback.as_ref(), 750, now())
 }
 
-/// The curve the class `class` passes with, read by its own key, booking 750 m flat.
+/// The curve of the class `class`, read by its own key, booking 750 m flat.
 fn class_curve(sizes: &JobSizes, tables: &Tables, class: &str) -> js_sizing::Curve {
     let job = crate::sizes::curve_rig::queued_of(tables, &format!("probe-{class}"), class);
     let curve = sizes.curve_of(&JobSizes::key_of(&job), 750, now());
-    curve.expect("the class passes its checks")
+    curve.expect("the class has a curve")
 }
 
 /// Asserts that under `--placement-kind-curves on` the 24 runs of 24 different targets of the
-/// kind `early` teach the kind a curve that passes its checks, and that a job of a class with no
-/// run of its own books that curve: 22 cores at the slots of the burst (seconds 20 to 23), a
-/// quarter core elsewhere. Catches a run taught to its class alone (the kind never passes), and
-/// a thin class that books flat though its kind passes.
+/// kind `early` teach the kind a curve, and that a job of a class with no run of its own books
+/// that curve: 22 cores at the slots of the burst (seconds 20 to 23), a quarter core elsewhere.
+/// Catches a run taught to its class alone (the kind never learns), and a thin class that books
+/// flat though its kind has a curve.
 #[test]
-fn a_thin_class_with_a_passing_kind_books_the_kinds_curve() {
+fn a_thin_class_with_a_kind_that_has_a_curve_books_the_kinds_curve() {
     let tables = Tables::new();
     let mut sizes = sizes_in(KindCurves::On);
     teach_kind(&mut sizes, &tables, ("early", 24), &bursting(20));
@@ -97,28 +99,36 @@ fn a_thin_class_with_a_passing_kind_books_the_kinds_curve() {
     );
 }
 
-/// Asserts that a thin class books flat when its kind does not pass: a kind of 23 runs (15
-/// scored, short of 16), a kind whose curve predicts no better than its flat level (runs flat at
-/// one core or two, by turns), and a kind with no profile at all; in every case no kind curve is recorded
-/// either. Catches a kind read before it passes its checks.
+/// Asserts that a thin class books its kind's curve whatever the kind's checks say, and flat only
+/// when its kind has no curve: a kind of one run (none scored), a kind of 23 (15 scored, short of
+/// 16) and a kind whose curve predicts no better than its flat level (runs flat at one core or
+/// two, by turns) each give the kind curve, booked and recorded; a kind with no profile, and one
+/// whose runs recorded no series, give none. Catches a kind curve the checks still gate, and one
+/// read for a kind that has kept no run.
 #[test]
-fn a_thin_class_whose_kind_fails_its_checks_books_flat() {
+fn a_thin_class_books_its_kinds_curve_whatever_the_kinds_checks() {
     let tables = Tables::new();
     let mut sizes = sizes_in(KindCurves::On);
+    teach_kind(&mut sizes, &tables, ("single", 1), &bursting(20));
     teach_kind(&mut sizes, &tables, ("short", 23), &bursting(20));
     let level = [16_u16, 32].map(|level| (vec![level; 10], 1));
     teach_kind_by(&mut sizes, &tables, ("level", 0..24), &level);
+    for kind in ["single", "short", "level"] {
+        let got = curves_of(&sizes, &tables, ("cold", kind));
+        let curve = class_curve(&sizes, &tables, kind);
+        assert_eq!(got.booked.as_ref(), Some(&curve), "{kind}");
+        assert_eq!(got.kind, Some(curve), "{kind}");
+    }
+    let spec = spec_falling_back("bare-target", "bare");
+    let bare = without_series_of(&tables, "bare-run", spec);
+    assert!(sizes.observe(&bare, booked(2000, 4 * GIB)));
     let flat = JobCurve {
         booked: None,
         kind: None,
     };
-    for kind in ["short", "level", "unknown"] {
+    for kind in ["bare", "unknown"] {
         assert_eq!(curves_of(&sizes, &tables, ("cold", kind)), flat, "{kind}");
     }
-    let series = [(bursting(20), 2)];
-    teach_kind_by(&mut sizes, &tables, ("short", 23..24), &series);
-    let passes = curves_of(&sizes, &tables, ("cold", "short"));
-    assert!(passes.booked.is_some(), "the 24th run of the kind");
 }
 
 /// Asserts that a class that passes its own checks books its own curve, never its kind's, and
@@ -178,22 +188,26 @@ fn off_reads_no_kind_curve_though_the_kinds_profile_passes() {
 }
 
 /// Asserts that a run of a target that is no success counts in its kind's check 4 as a run with
-/// no usable series: a kind that passes stops passing once 5 of its last 16 runs failed (11 of
-/// 16 usable, under the 12 it needs). Catches a failed run left out of its kind's window.
+/// no usable series, and that the kind keeps its curve: once 5 of its last 16 runs failed (11 of
+/// 16 usable, under the 12 of check 4) the kind no longer counts as usable on `/metrics`, and a
+/// thin class still books the kind's curve, unchanged. Catches a failed run left out of its
+/// kind's window, and a kind curve check 4 still turns flat.
 #[test]
-fn a_failed_run_counts_in_its_kinds_window_as_no_usable_series() {
+fn a_failed_run_counts_in_its_kinds_window_and_the_kind_keeps_its_curve() {
     let tables = Tables::new();
     let mut sizes = sizes_in(KindCurves::On);
     teach_kind(&mut sizes, &tables, ("early", 24), &bursting(20));
+    let before = curves_of(&sizes, &tables, ("cold", "early"));
+    assert!(before.booked.is_some());
+    assert_eq!(sizes.curve_counts().2.usable, 1, "the kind alone");
     for n in 0..5 {
-        let got = curves_of(&sizes, &tables, ("cold", "early"));
-        assert!(got.booked.is_some(), "{n} failed runs");
         let spec = spec_falling_back(&format!("failing-{n}"), "early");
         let job = failed_of(&tables, &format!("failed-{n}"), spec);
         let _ = sizes.observe(&job, booked(2000, 4 * GIB));
     }
-    let got = curves_of(&sizes, &tables, ("cold", "early"));
-    assert_eq!(got.booked, None, "5 failed runs");
+    assert_eq!(sizes.curve_counts().2.usable, 0, "5 failed runs");
+    let after = curves_of(&sizes, &tables, ("cold", "early"));
+    assert_eq!(after.booked, before.booked);
 }
 
 /// Asserts the words of the kind mode: `off`, `shadow` and `on` read as the mode they name and
