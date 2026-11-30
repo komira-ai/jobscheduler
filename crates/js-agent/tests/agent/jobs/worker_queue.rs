@@ -4,11 +4,11 @@
 //! own thread over the fake world; every wait for it is a hang guard, never a time the test
 //! expects.
 
-use js_agent::Delivery;
+use js_agent::{Delivery, Worker};
 use js_agent_wire::HeartbeatReply;
 
 use super::fake::{FakeMachine, HANG_GUARD};
-use super::{start, starts};
+use super::{STEP_NEVER, plan, start, starts};
 use crate::support::Scratch;
 
 /// Asserts that a start delivered while a finished job's post-job check is inside its read of
@@ -20,7 +20,10 @@ use crate::support::Scratch;
 fn a_start_delivered_while_a_check_reads_the_host_is_taken_before_the_read_ends() {
     let dir = Scratch::new("jobs-worker-queue-start-during-check");
     let machine = FakeMachine::new();
-    let worker = start(&dir, &machine);
+    // The agent's plan: the cleanup off the worker, and the checks' reads with it.
+    let mut planned = plan(&dir, &machine, STEP_NEVER);
+    planned.cleanup_threads = 4;
+    let worker = Worker::start(planned).unwrap();
     assert_eq!(worker.try_deliver(starts(&["r1"])), Delivery::Delivered);
     assert!(worker.handle().settle());
     machine.world.hold_checks();

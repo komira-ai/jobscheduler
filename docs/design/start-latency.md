@@ -731,7 +731,9 @@ One of the nodes had 4,341 processes at a load average of 158. A loop reading ev
 - **The checks read the host off the worker** (`integrity/off.rs`, `Integrity::reading_off`).
   - The agent's checks read the host on a pool of one thread of their own (`js-checks`). The pool
     makes its view of the host there, from the machine (`Machine::view`), as the worker makes the
-    runtime on its own thread.
+    runtime on its own thread. The thread comes with the cleanup's threads
+    (`Plan::cleanup_threads`, four in the agent). With none (the worker tests that look at a
+    run's cleanup as soon as the worker settled), the checks read on the worker as before.
   - The first poll for a run (and the first after its settle wait) asks for a reading and answers
     `Checked::Wait` of no time. The job waits in its checks with its slot booked, and the next
     step asks again. The thread rings the worker's wake when the reading is in.
@@ -747,8 +749,10 @@ One of the nodes had 4,341 processes at a load average of 158. A loop reading ev
     `QUEUE` more. It applies them in the order they came and then steps once.
   - A start waits for the step under way and the applies of the orders before it, however many
     orders were queued.
-  - A park among them keeps its own step. If it parks, it answers the orders taken after it as
-    a parked worker answers those of its queue.
+  - A park among them keeps its own step, and what the orders before it did is published before
+    its look, as when each order had its own step. If it parks, it answers the settles taken
+    before it (its step is theirs) and the orders taken after it, as a parked worker answers
+    those of its queue.
 - **The cleanup builds its books only for a job in its cleanup.** `clean` returns at once for a job
   that is not removing, cleaning its scratch or waiting for its checks. Nothing such a job does
   changes.

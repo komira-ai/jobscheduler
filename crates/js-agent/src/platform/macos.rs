@@ -772,7 +772,7 @@ pub(crate) fn checks(
     _backend: &Backend,
     _machine: &std::sync::Arc<dyn Machine>,
     _watch: Vec<PathBuf>,
-    _settle: (Duration, crate::lifecycle::Wake),
+    _settle: (Duration, Option<crate::lifecycle::Wake>),
 ) -> Result<Checks, String> {
     let sampler: Box<dyn NodeSampler> = Box::new(HostSampler::new(MacHost::new()));
     Ok((Box::new(NoChecks), Ok(sampler)))

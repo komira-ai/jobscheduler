@@ -295,8 +295,8 @@
 //! # How it is wired
 //!
 //! Nothing here touches the network. The worker feeds [`Lifecycle::apply_at`] each
-//! heartbeat reply (stamped with the moment it arrived), calls [`Lifecycle::step`] after
-//! each order and whenever it has had none for a second, and the session puts the held
+//! heartbeat reply (stamped with the moment it arrived), calls [`Lifecycle::step`] once
+//! after the orders it takes and whenever it has had none for a second, and the session puts the held
 //! jobs, their results and the taint in the next heartbeat. The [`Config`] is built from
 //! the flags ([`Local`]) and the hello's shape ([`Capacity::of`]).
 

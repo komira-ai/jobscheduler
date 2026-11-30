@@ -880,8 +880,9 @@ pub(crate) type Checks = (
 );
 
 /// The post-job checks of `backend`'s jobs, which watch `watch`, wait `settle` for the host
-/// to settle, and read the host after each job on a thread of their own through a view the
-/// machine makes there, ringing `wake` once the reading is in (`Integrity::reading_off`);
+/// to settle, and, given a wake, read the host after each job on a thread of their own
+/// through a view the machine makes there, ringing the wake once the reading is in
+/// (`Integrity::reading_off`; without one they read on the worker);
 /// and the sampler of the cgroup directory the usage of the leases is read from, over the
 /// machine's cgroup files (or why there is none).
 ///
@@ -892,13 +893,15 @@ pub(crate) fn checks(
     backend: &Backend,
     machine: &Arc<dyn Machine>,
     watch: Vec<PathBuf>,
-    (settle, wake): (Duration, Wake),
+    (settle, reading): (Duration, Option<Wake>),
 ) -> Result<Checks, String> {
     let settings = backend.settings();
     let views = Arc::clone(machine);
-    let integrity = Integrity::start(machine.view(), settings.uid(), watch)?
-        .with_settle(settle)
-        .reading_off(Arc::new(move || views.view()), wake);
+    let integrity = Integrity::start(machine.view(), settings.uid(), watch)?.with_settle(settle);
+    let integrity = match reading {
+        Some(wake) => integrity.reading_off(Arc::new(move || views.view()), wake),
+        None => integrity,
+    };
     // The engines give each slot a user of its own; every crun job runs as the one id of the
     // job user's range, so there are no slots to tell apart.
     let integrity = match settings.crun() {

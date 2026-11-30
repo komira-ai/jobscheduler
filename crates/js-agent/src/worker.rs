@@ -212,7 +212,9 @@ pub struct Plan {
     /// The VM backend (`--vm-driver`, `--vm-store`); none when it is off.
     pub vm: Option<VmSettings>,
     /// The threads that remove each finished run's directories off the worker
-    /// ([`Lifecycle::with_cleanup_threads`]); 0 removes them on the worker, for a test that
+    /// ([`Lifecycle::with_cleanup_threads`]), beside which the post-job checks read the host on
+    /// a thread of their own (`Integrity::reading_off`); 0 removes them and reads the host on
+    /// the worker, for a test that
     /// looks at a run's cleanup as soon as the worker settled.
     pub cleanup_threads: usize,
 }
@@ -820,7 +822,9 @@ fn build(plan: Plan, clock: SharedClock, wake: Wake) -> Result<Built, String> {
     // At start only: the rescue at the agent's end builds its runtime by `machine.runtime`
     // alone, so a firewall that has gone never keeps it from stopping the containers.
     runtime.check_egress().map_err(|why| why.to_string())?;
-    let waits = (settle, wake.clone());
+    // The checks read the host off the worker when the cleanup runs off it.
+    let reading = (cleanup_threads > 0).then(|| wake.clone());
+    let waits = (settle, reading);
     let (checks, actions) = crate::platform::checks(&backend, &machine, watch, waits)?;
     let (life, events) = Lifecycle::adopt(config, runtime, checks, Box::new(clock))
         .map_err(|why| format!("cannot list the containers of an earlier run: {why}"))?;
@@ -925,7 +929,12 @@ fn work(
                     // first hello parks within the first wait, and its step stops a run past its
                     // wall limit, which then holds the park until it is stopped.
                     lines.extend(describe(&life.step()));
-                    if park::park(&life, shared, &done, (&mut orders, inbox)) {
+                    // What the orders before it did is published before the look, as it was
+                    // when each order had its own step.
+                    let said = std::mem::take(&mut lines);
+                    shared.publish_news(&mut told, (Snapshot::of(&life), &answers, said));
+                    let rest = (&mut settled, &mut orders as &mut dyn Iterator<Item = Order>);
+                    if park::park(&life, shared, &done, (rest, inbox)) {
                         return;
                     }
                 }
