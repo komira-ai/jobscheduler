@@ -1,11 +1,11 @@
 //! The make and start of a lease, on the worker or off it.
 //!
-//! A start writes and syncs the lease's sidecar, pins and makes sure of its image, makes its
+//! A start writes the lease's sidecar, pins and makes sure of its image, makes its
 //! directories and cgroup, writes its bundle, spawns its supervisor and waits for its ready
-//! word, wires its network and syncs the sidecar again: work that waits on the disk and on
+//! word, wires its network and rewrites the sidecar: work that waits on the disk and on
 //! other processes. [`Runtime::begin_create`](crate::lifecycle::Runtime::begin_create) runs it
 //! on a thread of the create pool ([`THREADS`] threads, `js-create`), so the lifecycle's
-//! worker goes on with every other job while one disk sync is slow, and the start that waits
+//! worker goes on with every other job while one disk wait is slow, and the start that waits
 //! on it is the only one held.
 //!
 //! The worker keeps what reads or changes the runtime's own books: the checks of the start
