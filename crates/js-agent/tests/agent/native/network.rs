@@ -109,6 +109,7 @@ fn every_level_above_the_ceiling_is_refused_through_the_lifecycle() {
     let levels = [
         (NetworkLevel::Off, Ceiling::Off),
         (NetworkLevel::Loopback, Ceiling::Loopback),
+        (NetworkLevel::LoopbackUnix, Ceiling::Loopback),
         (NetworkLevel::On, Ceiling::On),
         (NetworkLevel::Open, Ceiling::Open),
     ];
@@ -209,8 +210,8 @@ fn only_a_ceiling_of_on_needs_the_check_to_open() {
 }
 
 /// Asserts that a runtime that does not say how it limits a native job's network refuses an
-/// `open` job as it refuses an `on` one, and passes `off` and `loopback`. Catches a default
-/// that runs an `open` job unlimited because it predates the value.
+/// `open` job as it refuses an `on` one, and passes `off`, `loopback` and `loopback_unix`.
+/// Catches a default that runs an `open` job unlimited because it predates the value.
 #[test]
 fn a_runtime_with_nothing_to_check_refuses_an_open_job() {
     let runtime = FakeRuntime::new(&Log::default(), &ManualClock::default());
@@ -218,6 +219,7 @@ fn a_runtime_with_nothing_to_check_refuses_an_open_job() {
         (NetworkLevel::Open, true),
         (NetworkLevel::On, true),
         (NetworkLevel::Loopback, false),
+        (NetworkLevel::LoopbackUnix, false),
         (NetworkLevel::Off, false),
     ] {
         let body = job_at("r1", level).native.unwrap();
@@ -288,4 +290,122 @@ fn a_start_naming_host_ports_reaches_those_ports_alone() {
         ]
     );
     assert!(!network.iter().any(|line| line.contains("localhost")));
+}
+
+/// The three rules that give a run Unix sockets below its own run directory.
+const UNIX_RULES: [&str; 3] = [
+    "(allow network-bind (local unix-socket (subpath (param \"RUN\"))))",
+    "(allow network-inbound (local unix-socket (subpath (param \"RUN\"))))",
+    "(allow network-outbound (remote unix-socket (subpath (param \"RUN\"))))",
+];
+
+/// Asserts that a start that asks for the level `loopback_unix` under the ceiling `loopback`
+/// has the three Unix-socket rules of its run directory beside loopback, and that a start that
+/// asks `loopback`, or the level `none`, under the same ceiling has loopback and none of them.
+/// Catches a level read as `loopback` (a job that asked for Unix sockets run without them) and
+/// a ceiling that hands every job the sockets.
+#[test]
+fn only_a_loopback_unix_start_gets_unix_sockets_below_its_run_directory() {
+    let loopback = "(allow network* (remote ip \"localhost:*\"))";
+    let cases = [
+        (NetworkLevel::LoopbackUnix, true),
+        (NetworkLevel::Loopback, false),
+        (NetworkLevel::Off, false),
+    ];
+    for (n, (asked, granted)) in cases.into_iter().enumerate() {
+        let mut rig = Rig::new(&format!("net-unix{n}"));
+        let mut body = native("/usr/bin/true", &[]);
+        body.network = asked;
+        let spec = rig.spec("r1", body);
+        rig.rt.create_and_start(&spec).unwrap();
+        let network = launched_network(&rig);
+        assert!(network.iter().any(|line| line == loopback), "{asked:?}");
+        for rule in UNIX_RULES {
+            let found = network.iter().any(|line| line == rule);
+            assert_eq!(found, granted, "{asked:?}: {rule}");
+        }
+    }
+}
+
+/// Asserts that the level `loopback_unix` is above the ceiling `off` and is refused with the
+/// code `network-above-ceiling` and a text that names the level, and that every ceiling from
+/// `loopback` up admits it. Catches a level that reaches a Mac whose operator allowed no
+/// network at all.
+#[test]
+fn a_loopback_unix_start_needs_a_ceiling_of_loopback_or_above() {
+    let mut body = native("/usr/bin/true", &[]);
+    body.network = NetworkLevel::LoopbackUnix;
+    let off = Rig::with("net-unix-off", |config| config.network = Ceiling::Off);
+    let refused = off.rt.check_native(&body).expect_err("above off");
+    assert_eq!(
+        (refused.code, refused.why.as_str()),
+        (
+            refusal::NETWORK_ABOVE_CEILING,
+            "network loopback_unix asked, the agent allows at most off"
+        )
+    );
+    for ceiling in [Ceiling::Loopback, Ceiling::On, Ceiling::Open] {
+        let rig = Rig::with(&format!("net-unix-{ceiling}"), |config| {
+            config.network = ceiling;
+            config.egress = Some(Fake::new(Verdict::Enforced));
+        });
+        assert_eq!(rig.rt.check_native(&body).map_err(|why| why.code), Ok(()));
+    }
+}
+
+/// Asserts that a start that asks for `local_mounts` has the grant of the mount below its run
+/// directory after the deny every profile has, followed by the denies at the run directory
+/// itself and below the read-denied path, and that a start that does not ask has the deny
+/// alone: under the ceiling `loopback` and under `off`, where the grant is no network level.
+/// Catches a grant given to every run, one lost under a low ceiling, and one that comes before
+/// the deny it must follow (the last rule wins).
+#[test]
+fn local_mounts_grant_a_mount_below_the_run_directory_only_to_a_start_that_asks() {
+    let deny = "(deny file-mount)";
+    let grant = "(allow file-mount (subpath (param \"RUN\")))";
+    let at_run = "(deny file-mount (literal (param \"RUN\")))";
+    let at_denied = "(deny file-mount (subpath (param \"RD_0\")))";
+    let cases = [
+        (Ceiling::Loopback, true),
+        (Ceiling::Off, true),
+        (Ceiling::Loopback, false),
+        (Ceiling::Off, false),
+    ];
+    for (ceiling, asked) in cases {
+        let name = format!("mounts-{ceiling}-{asked}");
+        let mut rig = Rig::with(&name, |config| config.network = ceiling);
+        let mut body = native("/usr/bin/true", &[]);
+        body.local_mounts = asked;
+        let spec = rig.spec("r1", body);
+        rig.rt.create_and_start(&spec).unwrap();
+        let profile = rig.launcher.last().profile;
+        let lines: Vec<&str> = profile
+            .lines()
+            .filter(|line| line.contains("file-mount"))
+            .collect();
+        let said = format!("{ceiling}, asked {asked}");
+        match asked {
+            true => assert_eq!(lines, [deny, grant, at_run, at_denied], "{said}"),
+            false => assert_eq!(lines, [deny], "{said}"),
+        }
+    }
+}
+
+/// Asserts, through the lifecycle, that a job start whose native body asks for `loopback_unix`
+/// and `local_mounts` starts on an agent whose ceiling is `loopback` and has both in the
+/// profile its supervisor is asked to apply. Catches a body whose new fields the lifecycle
+/// drops on the way to the runtime.
+#[test]
+fn a_job_start_carries_loopback_unix_and_local_mounts_to_the_profile() {
+    let check = Fake::new(Verdict::Enforced);
+    let mut h = gated("net-unix-life", Ceiling::Loopback, &check);
+    let mut spec = job_at("r1", NetworkLevel::LoopbackUnix);
+    spec.native.as_mut().unwrap().local_mounts = true;
+    assert_eq!(h.start(spec), ["started r1"]);
+    let profile = h.launch(0).profile;
+    let lines: Vec<&str> = profile.lines().collect();
+    for rule in UNIX_RULES {
+        assert!(lines.contains(&rule), "{rule}");
+    }
+    assert!(lines.contains(&"(allow file-mount (subpath (param \"RUN\")))"));
 }

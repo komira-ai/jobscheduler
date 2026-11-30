@@ -332,6 +332,7 @@ fn native(program: &str, args: &[&str]) -> NativeSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     }
 }

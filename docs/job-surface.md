@@ -89,6 +89,16 @@ with (`Job.spec`) holds every default spelled out (`MOUNT_MODE_READ_ONLY`,
 `MOUNT_PROPAGATION_PRIVATE`, `PORT_PROTOCOL_TCP`, a `containerPort` equal to the `hostPort`),
 so a client can check that the server kept each list it sent.
 
+A native job on a Mac (`os` macos, or `sandbox-exec`, with an image, and no layers or host
+port at a job port of its own) may ask for two things beyond its network level, both off by
+default: `--spec.native.unix-sockets true` binds and connects Unix sockets below its own run
+directory, and `--spec.native.local-mounts true` mounts a file system (an NFS export served from
+the host's loopback, a disk image attached with `hdiutil`) at a directory below the run
+directory, which is unmounted when the run ends. A job that does not run natively and sets either
+is refused naming `spec.native`. The job requires the capability `unix-sockets` or `local-mounts`,
+and is placed and started only on a host that reports it. The job a submit answers with shows
+`spec.native`.
+
 A layer or a mount may also come from a node-local provider the host's operator named
 (`docs/design/mount-providers.md`): its source is a `provider` member holding the provider's
 name (1 to 32 bytes of `a-z`, `0-9` and `-`, the first a letter) and a `ref` (1 to 1024 bytes,

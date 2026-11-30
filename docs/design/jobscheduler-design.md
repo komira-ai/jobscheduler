@@ -750,7 +750,7 @@ One concept covers both operating systems: a per-job policy and an agent ceiling
 | `allow-list` | `on` (Built) | the packet-filter anchor, checked before each job |
 | `open` | `open`, a new value (Planned, step 15) | no anchor; the sandbox allows the network |
 
-The existing `loopback` value has no job level and stays an agent ceiling: under it, as under `on` and `open`, a `none` job gets loopback. The sandbox cannot restrict hosts, which is why the filter exists. **Declared ports are refused on macOS** until a root test proves that the packet filter handles inbound traffic by uid. DNS through the system resolver is outside the filter.
+The existing `loopback` value has no job level and stays an agent ceiling: under it, as under `on` and `open`, a `none` job gets loopback. A native job may also ask for the wire level `loopback_unix` (the job API's `spec.native.unix_sockets`), loopback plus Unix sockets below its own run directory, under every ceiling but `off`. The sandbox cannot restrict hosts, which is why the filter exists. **Declared ports are refused on macOS** until a root test proves that the packet filter handles inbound traffic by uid. DNS through the system resolver is outside the filter.
 
 **Mac isolation on loopback (Built).** A Mac has one loopback for every user: a job that has loopback can reach the host's own services on loopback and the listeners of the other jobs on the Mac, which a Linux job, in its own namespace, cannot. Accepted while every job is our own.
 

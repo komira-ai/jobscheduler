@@ -341,6 +341,7 @@ fn spec(fixture: &Fixture, exe: &Path, text: &str) -> RunSpec {
             inputs: Vec::new(),
             outputs: Vec::new(),
             network: NetworkLevel::Off,
+            local_mounts: false,
             ports: Vec::new(),
         }),
         cpu_millis: 1000,

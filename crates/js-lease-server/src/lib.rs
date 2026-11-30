@@ -542,6 +542,8 @@
 //! A job's Xcode build (`xcode`) is not asked at admission: a job that names a build no host
 //! lists is accepted and waits queued, and is placed and started only on a host whose hello lists
 //! the build among its comma-joined `xcode` builds.
+//! Nor are a native job's Unix sockets and mounts (`unix-sockets`, `local-mounts`): such a job is
+//! accepted and waits queued, and is placed and started only on a host whose hello reports each.
 //! A provider may offer when the request is inside its capabilities and its catalog has an
 //! offer that fits the request (availability now is not asked) and the pool's
 //! `provider_limits` (an allowed instance type, at most the maximum price, an unpriced offer

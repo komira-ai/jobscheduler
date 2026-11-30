@@ -351,6 +351,7 @@ fn run_with(program: &str, input: InputRef) -> RunSpec {
         ],
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 

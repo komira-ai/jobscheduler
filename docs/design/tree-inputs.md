@@ -636,8 +636,10 @@ agent reports no `tierstore-trees` and receives no tree job.
 
 At boot root mounts the frontend at `/private/var/tierstore/fs`, before the agent starts. If C9 chooses NFS, the mount
 is made with `nosuid,nodev` given explicitly: tierstore measured that a loopback NFS mount made by root has neither by
-default, which would let a setuid file in a tree take effect (tierstore 8, Measured: macos E14). The profile's floor
-denies `file-mount` to every job (`FLOOR` in `crates/js-mac-pool/src/seatbelt/profile.rs`), so the agent's jobs never mount.
+default, which would let a setuid file in a tree take effect (tierstore 8, Measured: macos E14). The profile
+denies `file-mount` to every job (`MOUNT_DENY` in `crates/js-mac-pool/src/seatbelt/profile.rs`), so the agent's jobs do not
+mount; a job that asks for local mounts (`Policy::with_local_mounts`) may mount a file system only at a directory strictly
+below its own run directory, and the agent unmounts everything below the run directory when the run ends.
 
 launchd has no ordering between daemons, and the agent's plist
 (`packaging/js-agent-macos/hostkeeper/units/js-agent.plist`) starts the agent on its token's path only. A Mac whose

@@ -26,6 +26,7 @@ fn run() -> RunSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 
@@ -466,6 +467,7 @@ fn full_run() -> RunSpec {
             },
         ],
         network: NetworkLevel::Loopback,
+        local_mounts: false,
     }
 }
 
@@ -536,6 +538,7 @@ fn a_run_body_decodes_its_defaults_and_refuses_what_it_cannot_read() {
             inputs: Vec::new(),
             outputs: Vec::new(),
             network: NetworkLevel::Off,
+            local_mounts: false,
         }
     );
     let future = json!({"program": "/bin/true", "field_from_the_future": {"nested": [1]}});

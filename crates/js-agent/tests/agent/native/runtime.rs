@@ -195,7 +195,7 @@ fn a_run_lives_in_the_home_of_the_account_the_pool_lent_it() {
 }
 
 /// Asserts the network rules of the profile: a job of the level `none` (`off` on the wire) and
-/// one asking `loopback` have the loopback rule under every ceiling but `off`, which denies the
+/// one asking `loopback` or `loopback_unix` have the loopback rule under every ceiling but `off`, which denies the
 /// network, and an open network has no network rule at all; a request above the ceiling,
 /// given to the runtime directly, is still held at the ceiling. An agent refuses such a start before it
 /// reaches the runtime (`check_native`); the profile's own bound is a defence in depth.
@@ -209,6 +209,8 @@ fn a_runs_network_is_the_lower_of_its_request_and_the_agents_cap() {
         (Ceiling::Loopback, NetworkLevel::Off, true, true),
         (Ceiling::Off, NetworkLevel::Off, false, true),
         (Ceiling::Loopback, NetworkLevel::Loopback, true, true),
+        (Ceiling::Loopback, NetworkLevel::LoopbackUnix, true, true),
+        (Ceiling::Off, NetworkLevel::LoopbackUnix, false, true),
         (Ceiling::Loopback, NetworkLevel::On, true, true),
         (Ceiling::Off, NetworkLevel::On, false, true),
         (Ceiling::On, NetworkLevel::On, false, false),

@@ -279,6 +279,7 @@ fn an_image_may_be_empty_only_beside_layers() {
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 network: Default::default(),
+                local_mounts: false,
             });
         },
         "run",

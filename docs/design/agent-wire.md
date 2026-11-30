@@ -432,7 +432,10 @@ options A and B: HTTP request and response heads, TLS records, and the TCP and T
   each name and tag. `tests/previous_release.rs` decodes the bodies kept in `tests/fixtures/v0.1.135` with the current types and
   the current types' bodies with a copy of that release's structs; `tests/one_job_previous_release.rs` does both ways for starts,
   from `tests/data/previous_release_starts.jsonl`; `tests/native_old_agent.rs` checks with a frozen copy that an agent from before
-  the `native` body refuses a native start.
+  the `native` body refuses a native start, that an agent from before the level `loopback_unix` reads a start at that level as an
+  unknown command and runs nothing, and that the same agent ignores the field `local_mounts` (`the_previous_release_reads_and_is_read_as_before`),
+  which is left out of every body that does not set it. A server sends the level only to a host that reports `unix-sockets` and the
+  field only to one that reports `local-mounts`.
 - *Compatibility.* The capability rule above, used for `run-files`, `one-job` and `per-job` within major 1. The per-job set is
   tested both ways against the previous release's bodies; the server side is built (section 1).
 - *Size and CPU.* The JSON column of section 2. The busy case is 979,456 bytes a second, about 1 MB/s, for 256 hosts at the

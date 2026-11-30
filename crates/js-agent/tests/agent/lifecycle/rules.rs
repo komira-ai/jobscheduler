@@ -144,6 +144,7 @@ fn a_run_beside_an_image_is_refused_on_a_container_agent() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
     });
     spec.os = Some(js_types::Os::Linux);
     spec.arch = Some(js_types::Arch::X86_64);
@@ -178,6 +179,7 @@ fn native_job_is_refused_while_the_agent_has_no_native_runtime() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     });
     let events = h.start(spec);
