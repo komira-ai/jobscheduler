@@ -127,6 +127,73 @@ pub fn memory_retry(job: &JobRecord, booked: Booked, held: Option<u64>) -> Memor
     }
 }
 
+/// What follows an attempt of a job that the kernel ended for its host's memory
+/// ([`host_memory_retry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostMemoryRetry {
+    /// Another attempt, at once and on another host, which books at least `at_least` bytes
+    /// ([`crate::JobStore::retry_for_host_memory`]); `None`: the booking its client gave, or none
+    /// to step up from ([`crate::JobStore::retry_txn`]).
+    Retry {
+        /// The least the next attempt books, in bytes.
+        at_least: Option<u64>,
+    },
+    /// The job ends failed with the reason `Memory`: the attempt alone held at least all it could
+    /// be booked, so the job's own memory filled the host, and no host books it more
+    /// ([`MemoryEnd::Named`] or [`MemoryEnd::NoLargerHost`]).
+    End(MemoryEnd),
+}
+
+/// What follows the attempt of `job`, booked as `booked`, that the kernel ended for its host's
+/// memory holding at most `held` bytes (when its host reported it)
+/// (`docs/design/memory-over-time.md`, build step 1a). The kill was the host's, so the job is run
+/// again whatever its retry policy and however often its attempts were ended so, and the attempt
+/// never ends it for its host's memory:
+///
+/// - **A job whose memory the service sizes** books at least [`after_kill`] of the attempt's
+///   booking and what it held next time, and never less than an earlier retry asked for. The host
+///   it was ended on had less room than its booking said; a larger booking needs more room where
+///   it goes next. The placement holds that at the largest host's bookable memory
+///   (`js_sched_placer::sizes`), as for a kill at the job's own limit.
+/// - **A job that names its memory or books the whole host** runs again as its client asked.
+///
+/// The one end: an attempt that held at least all it was booked when its booking could not grow
+/// (its client named it, [`MemoryEnd::Named`], or it was booked less than an earlier retry asked
+/// for, which only the largest host's memory holds back, [`MemoryEnd::NoLargerHost`]). The job's
+/// own memory then filled a host on which nothing else was booked past its share, and every next
+/// attempt would do the same: the job ends failed for memory, as a kill at its own limit with no
+/// larger host does. An attempt that held less than its booking (or whose host reported nothing
+/// held) was another's victim and always runs again. The gates every retry has (the job is
+/// placed, starting or running, and no cancel was asked for) are the caller's.
+#[must_use]
+pub fn host_memory_retry(job: &JobRecord, booked: Booked, held: Option<u64>) -> HostMemoryRetry {
+    let named = match &job.spec.needs {
+        Needs::Shape(resources) => resources.memory_bytes() != 0,
+        Needs::WholeHost => true,
+    };
+    let Booked::Shape { memory_bytes, .. } = booked else {
+        return HostMemoryRetry::Retry { at_least: None };
+    };
+    let filled = held.is_some_and(|held| held >= memory_bytes) & (memory_bytes != 0);
+    if named {
+        return match filled {
+            true => HostMemoryRetry::End(MemoryEnd::Named),
+            false => HostMemoryRetry::Retry { at_least: None },
+        };
+    }
+    let asked = job.retry_memory_bytes.unwrap_or(0);
+    if filled & (memory_bytes < asked) {
+        return HostMemoryRetry::End(MemoryEnd::NoLargerHost {
+            booked: memory_bytes,
+            asked,
+        });
+    }
+    let at_least = after_kill(memory_bytes, held).max(asked);
+    HostMemoryRetry::Retry {
+        at_least: (at_least != 0).then_some(at_least),
+    }
+}
+
 #[cfg(test)]
 #[path = "memory_retry_tests.rs"]
 mod tests;

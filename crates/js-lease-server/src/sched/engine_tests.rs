@@ -118,21 +118,84 @@ fn slack_1_1_lets_cpu_book_ten_percent_over() {
     assert_eq!(r.place("job-16", 1_000, 1), None);
 }
 
-/// What 90 percent of 16 GiB books, rounded down: 15461882265.6 bytes.
-const NINETY: u64 = 16 * GIB / 100 * 90 + 16 * GIB % 100 * 90 / 100;
+/// What 80 percent of 16 GiB books, rounded down: 13743895347.2 bytes.
+const EIGHTY: u64 = 16 * GIB / 100 * 80 + 16 * GIB % 100 * 80 / 100;
+
+/// The memory of a farm host (88 cores, 252 GiB).
+const FARM_HOST: u64 = 252 * GIB;
+/// The most one job has been seen to hold on the farm: 22 GB. The room a host keeps is at least
+/// this, so one job rising from nothing to it between two readings leaves the host memory.
+const FARM_JOB_PEAK: u64 = 22_000_000_000;
+/// What the host's own services (its agent, its storage service, the kernel) hold, measured.
+const SERVICES: u64 = 8 * GIB;
+/// What each job of [`a_host_keeps_room_for_a_jobs_peak_when_its_jobs_hold_more_than_they_book`]
+/// books: 6.5 GiB.
+const BOOKING: u64 = 13 * GIB / 2;
+/// What each of those jobs holds once it runs, more than it booked: 7.25 GiB.
+const HELD: u64 = 29 * GIB / 4;
+
+/// Asserts that a farm host in a pool that sets no `memory_schedulable_percent`, whose jobs each
+/// hold more than they book and whose readings show it, takes jobs only while its measured memory
+/// and the next booking leave room for the most one job has been seen to hold, so the jobs it
+/// took, all at their peak with the host's own services, stay that far below its memory; and that
+/// it still takes them until the next booking would pass the default share, so the room is the
+/// default's tenth and not a host refused early. It catches a default that books all of a host's
+/// memory (the host then takes jobs until its measured memory reaches all of it), and readings
+/// that placement does not count against the share.
+#[test]
+fn a_host_keeps_room_for_a_jobs_peak_when_its_jobs_hold_more_than_they_book() {
+    let mut r = rig("headroom", &pool(1, 88_000, ""), &[], &[]);
+    r.hello(&hello_of("node", 88_000, FARM_HOST));
+    let mut seq = 0;
+    let mut read = |r: &Rig, working_set: u64| {
+        for _ in 0..2 {
+            seq += 1;
+            r.advance(5_000);
+            r.beat("node", Some(reading(seq, 0, working_set)));
+        }
+    };
+    read(&r, SERVICES);
+    let mut took = 0;
+    loop {
+        let measured = SERVICES + took * HELD;
+        let Some(host) = r.place(&format!("job-{took}"), 1_000, BOOKING) else {
+            assert!(
+                measured + BOOKING > js_types::MemoryPercent::POOL_DEFAULT.of(FARM_HOST),
+                "refused at {measured} measured, below the default share"
+            );
+            break;
+        };
+        assert_eq!(host, "node");
+        assert!(
+            measured + BOOKING + FARM_JOB_PEAK <= FARM_HOST,
+            "job {took} taken at {measured} measured leaves no room for a job's peak"
+        );
+        took += 1;
+        assert!(took < 64, "the host never refused a job");
+        // The jobs run at what they hold, and two readings cover the new one.
+        read(&r, SERVICES + took * HELD);
+    }
+    assert!(
+        SERVICES + took * HELD + FARM_JOB_PEAK <= FARM_HOST,
+        "{took} jobs at their peak leave no room for a job's peak"
+    );
+    // Job `k` is taken while 8 GiB + k * 7.25 GiB + 6.5 GiB is within 90% of 252 GiB (226.8 GiB):
+    // jobs 0 to 29.
+    assert_eq!(took, 30, "the jobs a farm host takes at the default share");
+}
 
 /// Asserts that the pool's `memory_schedulable_percent` is the engine's rule for queued jobs:
-/// at 90 a host of 16 GiB takes jobs totalling 90% of it, and one byte more is placed
+/// at 80 a host of 16 GiB takes jobs totalling 80% of it, and one byte more is placed
 /// nowhere, while the registry's view of the host still reports the percent and the memory
-/// that may be booked. It catches the engine ignoring the key (which places the fourth job)
-/// and a percent that is not the registry's.
+/// that may be booked. It catches the engine ignoring the key (which places the fourth job at
+/// the default's 90) and a percent that is not the registry's.
 #[test]
 fn memory_percent_cuts_bookable_memory_in_the_engine() {
-    let percent = "memory_schedulable_percent = 90";
+    let percent = "memory_schedulable_percent = 80";
     let mut r = rig("percent_engine", &pool(2, 8000, percent), &[], &[]);
     r.hello(&hello_of("h1", 8000, 16 * GIB));
-    assert_eq!(NINETY, 15_461_882_265);
-    let third = NINETY - 10 * GIB;
+    assert_eq!(EIGHTY, 13_743_895_347);
+    let third = EIGHTY - 10 * GIB;
     for (n, bytes) in [(1, 5 * GIB), (2, 5 * GIB), (3, third)] {
         assert_eq!(
             r.place(&format!("job-{n}"), 1_000, bytes).as_deref(),
@@ -141,8 +204,8 @@ fn memory_percent_cuts_bookable_memory_in_the_engine() {
     }
     assert_eq!(r.place("job-4", 1_000, 1), None);
     let hosts = r.agents.registry.hosts();
-    assert_eq!(hosts[0].memory.percent().get(), 90);
-    assert_eq!(hosts[0].memory.bookable_bytes(), NINETY);
+    assert_eq!(hosts[0].memory.percent().get(), 80);
+    assert_eq!(hosts[0].memory.bookable_bytes(), EIGHTY);
 }
 
 /// Asserts that a host whose hello claims far more memory than the pool lists (512 GiB) is

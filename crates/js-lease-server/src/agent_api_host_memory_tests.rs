@@ -2,19 +2,24 @@
 //! (`docs/design/memory-over-time.md`, build step 1a): a server that places with `js-sched`,
 //! hosts that register and beat, and fake agents, on one manual clock that only a test moves.
 //! The agent's result says the kill was its host's (`host_memory`); the server ends the attempt
-//! for host memory and runs the job again at once on another host, whatever its retry policy,
-//! until its bound, then fails it with that reason. An agent from before the flag sends a plain
-//! failure, which ends the job as before.
+//! for host memory and runs the job again at once on another host, whatever its retry policy and
+//! however often, and the job ends as its last attempt does. An agent from before the flag sends
+//! a plain failure, which ends the job as before.
 
 use std::time::Duration;
 
 use js_agent_wire::Outcome;
-use js_jobs::{AllocationStep, EndReason, JobId, JobSpec, JobState, MAX_HOST_MEMORY_RETRIES};
+use js_jobs::{AllocationStep, EndReason, JobId, JobSpec, JobState};
 use js_proto::v1;
 
 use super::job_rig::{BOOKED, FakeAgent, Rig, clocked_rig, placed, spec};
 use crate::job_api::read::view;
 use crate::job_expiry::JobLimits;
+
+/// How many attempts of the job the kernel ends for their host's memory in
+/// [`a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_succeeds`]: more than
+/// a few, so a bound on them shows.
+const HOST_MEMORY_ENDS: u32 = 5;
 
 /// How long a round of beats steps the clock: below the registry's grace, so a host that beats
 /// each round is never silent.
@@ -72,19 +77,20 @@ async fn run_on(rig: &Rig, agent: &mut FakeAgent, id: &JobId) {
 /// host's memory is queued again at once, its attempt shown failed with the host-memory reason
 /// and exit status 137 and marked retried, and, once the host lists it no more, placed again
 /// in that same beat under a new allocation on another host, with no wait; that this repeats
-/// [`MAX_HOST_MEMORY_RETRIES`] times, each attempt on a host none of the earlier ones held; and
-/// that the next such kill ends the job failed, its result's reason host memory and its exit
-/// status 137, after one attempt more than its bound, its allocation freed for memory. Catches
-/// a host-memory kill that fails a job with no policy, one run again on the host that ran
-/// short, one held back by a backoff, one shown as the job's own memory stop or a plain exit,
-/// and one that loops without end.
+/// [`HOST_MEMORY_ENDS`] times, each attempt on a host none of the earlier ones held, the job
+/// never shown failed; and that the attempt after them runs and succeeds, so the job, as a client
+/// reads it, ends succeeded with that attempt's result, every kill in its history, and its
+/// allocation freed for an exit. Catches a host-memory kill that fails a job with no policy, one
+/// that fails it after a count of such kills, one run again on the host that ran short, one held
+/// back by a backoff, one shown as the job's own memory stop or a plain exit, and a final read
+/// that is not the last attempt's.
 #[tokio::test]
-async fn a_host_memory_kill_runs_the_job_again_elsewhere_until_its_bound() {
-    let hosts = usize::try_from(MAX_HOST_MEMORY_RETRIES).unwrap() + 1;
-    let (rig, mut agents) = farm("bound", hosts);
+async fn a_host_memory_kill_runs_the_job_again_elsewhere_however_often_until_it_succeeds() {
+    let hosts = usize::try_from(HOST_MEMORY_ENDS).unwrap() + 1;
+    let (rig, mut agents) = farm("unbounded", hosts);
     let id = placed(&rig.jobs, "job-hm", "host-0", once(), BOOKED).0.id;
     let mut used = Vec::new();
-    for attempt in 1..=MAX_HOST_MEMORY_RETRIES {
+    for attempt in 1..=HOST_MEMORY_ENDS {
         let at = holder(&rig, &agents, &id);
         assert!(
             !used.contains(&at),
@@ -144,23 +150,43 @@ async fn a_host_memory_kill_runs_the_job_again_elsewhere_until_its_bound() {
         "the last attempt is on a host used before"
     );
     run_on(&rig, &mut agents[at], &id).await;
-    agents[at].end_for_host_memory(id.as_str(), Outcome::Failed, Some(137));
+    agents[at].end(id.as_str(), Outcome::Succeeded, Some(0));
     beat(&rig, &mut agents[at]).await;
 
-    let failed = rig.job(&id);
-    assert_eq!(failed.state, JobState::Failed);
-    let shown = view::job(&failed);
-    assert_eq!(shown.attempt, MAX_HOST_MEMORY_RETRIES + 1);
-    let result = view::result(&failed);
+    let done = rig.job(&id);
+    assert_eq!(done.state, JobState::Succeeded);
+    let shown = view::job(&done);
+    assert_eq!(shown.attempt, HOST_MEMORY_ENDS + 1);
+    let history: Vec<_> = shown
+        .attempt_history
+        .iter()
+        .map(|a| (a.number, a.outcome, a.reason, a.retried))
+        .collect();
+    let killed = (1..=HOST_MEMORY_ENDS).map(|n| {
+        let failed = i32::from(v1::AttemptOutcome::Failed);
+        (n, failed, i32::from(v1::ResultReason::HostMemory), true)
+    });
+    let last = (
+        HOST_MEMORY_ENDS + 1,
+        i32::from(v1::AttemptOutcome::Succeeded),
+        i32::from(v1::ResultReason::Exit),
+        false,
+    );
+    assert_eq!(history, killed.chain([last]).collect::<Vec<_>>());
+    let result = view::result(&done);
     assert_eq!(
-        (result.reason, result.exit_code),
-        (i32::from(v1::ResultReason::HostMemory), Some(137))
+        (result.reason, result.exit_code, result.attempt),
+        (
+            i32::from(v1::ResultReason::Exit),
+            Some(0),
+            HOST_MEMORY_ENDS + 1
+        )
     );
     beat(&rig, &mut agents[at]).await;
     let freed = rig.allocation(&id);
     assert_eq!(
         (freed.step, freed.end_reason),
-        (AllocationStep::Freed, Some(EndReason::Memory))
+        (AllocationStep::Freed, Some(EndReason::Exited))
     );
 }
 

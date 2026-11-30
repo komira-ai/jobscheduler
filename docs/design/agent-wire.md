@@ -71,7 +71,7 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   killer ending the job because its host ran short of memory from it ending the job for a memory limit inside its lease (on the
   `crun` runtime, `OomOutcome::BusyNode` from the lease cgroup's `memory.events` and the actions cgroup's
   `memory.events.local`); the exit status (137) is kept. The lease server then ends the attempt with reason `HOST_MEMORY` and runs
-  the job again on another host, whatever its retry policy, at most 3 times
+  the job again on another host, whatever its retry policy and however often
   ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.3;
   [memory-over-time.md](memory-over-time.md), build step 1a). The flag beside any other outcome is not read. A value that is not a
   boolean reads as false and is never part of a result's acceptance. A server from before the field ignores it, and an agent from

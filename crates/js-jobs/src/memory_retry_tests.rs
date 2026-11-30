@@ -224,3 +224,86 @@ fn a_job_no_host_fits_ends_after_the_doublings_to_the_largest_host() {
     let gib: Vec<u64> = bookings.iter().map(|bytes| bytes / GIB).collect();
     assert_eq!(gib, [1, 2, 4, 8, 16, 32, 64, 128, 256, 256]);
 }
+
+// Catches a host-memory kill of a job the service sizes that runs again at its old booking, one
+// whose step ignores what was held, one that steps below what an earlier retry asked for, and one
+// that ends a victim (an attempt that held less than its booking, or whose host reported nothing)
+// however often its booking was already raised.
+#[test]
+fn a_host_memory_kill_of_a_sized_job_runs_again_with_more_and_a_victim_always_runs_again() {
+    let none = Needs::Shape(Resources::new(1000, 0, 0, None).expect("resources"));
+    let cases = [
+        (None, GIB, None, 2 * GIB),
+        (None, GIB, Some(3 * GIB), 6 * GIB),
+        (None, GIB, Some(GIB / 2), 2 * GIB),
+        (None, 0, Some(GIB), 2 * GIB),
+        (Some(8 * GIB), 4 * GIB, Some(GIB), 8 * GIB),
+        (Some(8 * GIB), 4 * GIB, None, 8 * GIB),
+        (Some(2 * GIB), 4 * GIB, Some(5 * GIB), 10 * GIB),
+        (Some(16 * GIB), 4 * GIB, Some(4 * GIB - 1), 16 * GIB),
+    ];
+    for (asked, booked, held, next) in cases {
+        let rule = host_memory_retry(&job(none.clone(), asked), booking(booked), held);
+        assert_eq!(
+            rule,
+            HostMemoryRetry::Retry {
+                at_least: Some(next)
+            },
+            "{asked:?} {booked} {held:?}"
+        );
+    }
+    let rule = host_memory_retry(&job(none, None), booking(0), None);
+    assert_eq!(rule, HostMemoryRetry::Retry { at_least: None });
+}
+
+// Catches a job held back by the largest host that loops for ever once its own memory fills that
+// host, and one that ends at the first attempt that filled its booking while the booking can grow.
+#[test]
+fn a_host_memory_kill_that_filled_a_booking_that_cannot_grow_ends_the_job() {
+    let none = Needs::Shape(Resources::new(1000, 0, 0, None).expect("resources"));
+    for held in [4 * GIB, 9 * GIB] {
+        let rule = host_memory_retry(
+            &job(none.clone(), Some(8 * GIB)),
+            booking(4 * GIB),
+            Some(held),
+        );
+        assert_eq!(
+            rule,
+            HostMemoryRetry::End(MemoryEnd::NoLargerHost {
+                booked: 4 * GIB,
+                asked: 8 * GIB,
+            }),
+            "{held}"
+        );
+    }
+    let grows = host_memory_retry(&job(none, Some(4 * GIB)), booking(4 * GIB), Some(4 * GIB));
+    assert_eq!(
+        grows,
+        HostMemoryRetry::Retry {
+            at_least: Some(8 * GIB)
+        }
+    );
+}
+
+// Catches a host-memory kill that raises a booking its client gave, one that ends a victim that
+// named its memory or booked the whole host, and one that runs again for ever a job whose own
+// memory went past what its client named.
+#[test]
+fn a_job_its_client_sized_runs_again_as_booked_unless_it_held_all_it_named() {
+    let named = shape(1000, 4 * GIB);
+    for held in [None, Some(GIB), Some(4 * GIB - 1)] {
+        let rule = host_memory_retry(&job(named.clone(), None), booking(4 * GIB), held);
+        assert_eq!(rule, HostMemoryRetry::Retry { at_least: None }, "{held:?}");
+    }
+    for held in [4 * GIB, 64 * GIB] {
+        let rule = host_memory_retry(&job(named.clone(), None), booking(4 * GIB), Some(held));
+        assert_eq!(rule, HostMemoryRetry::End(MemoryEnd::Named), "{held}");
+    }
+    for (needs, booked) in [
+        (Needs::WholeHost, Booked::WholeHost),
+        (named, Booked::WholeHost),
+    ] {
+        let rule = host_memory_retry(&job(needs, None), booked, Some(512 * GIB));
+        assert_eq!(rule, HostMemoryRetry::Retry { at_least: None });
+    }
+}

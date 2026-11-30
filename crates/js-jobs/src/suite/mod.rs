@@ -321,7 +321,7 @@ where
     a_dispatch_row_of_another_build_is_read_or_left(backend);
     a_failed_claim_or_ack_changes_nothing_and_says_so(backend);
     a_retry_is_refused_as_an_illegal_move_and_writes_nothing(backend);
-    a_host_memory_retry_needs_no_policy_and_stops_at_its_bound(backend);
+    a_host_memory_retry_needs_no_policy_and_has_no_bound(backend);
     no_job_has_an_attempt_row_or_a_callback_yet(backend);
     an_answer_to_a_claim_no_row_holds_is_stale(backend);
     job_without_a_policy_ends_after_one_attempt(backend);
@@ -334,6 +334,7 @@ where
     cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt(backend);
     a_cancel_and_a_retry_on_one_version_make_one_change(backend);
     two_retry_decisions_on_one_version_make_one_attempt(backend);
+    a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least(backend);
     a_retry_for_memory_is_refused_unless_its_booking_grows(backend);
     a_retry_for_memory_leaves_the_policy_its_whole_budget(backend);
     a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking(backend);
@@ -562,7 +563,7 @@ macro_rules! job_store_tests {
             a_dispatch_row_of_another_build_is_read_or_left,
             a_failed_claim_or_ack_changes_nothing_and_says_so,
             a_retry_is_refused_as_an_illegal_move_and_writes_nothing,
-            a_host_memory_retry_needs_no_policy_and_stops_at_its_bound,
+            a_host_memory_retry_needs_no_policy_and_has_no_bound,
             no_job_has_an_attempt_row_or_a_callback_yet,
             an_answer_to_a_claim_no_row_holds_is_stale,
             job_without_a_policy_ends_after_one_attempt,
@@ -575,6 +576,7 @@ macro_rules! job_store_tests {
             cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt,
             a_cancel_and_a_retry_on_one_version_make_one_change,
             two_retry_decisions_on_one_version_make_one_attempt,
+            a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least,
             a_retry_for_memory_is_refused_unless_its_booking_grows,
             a_retry_for_memory_leaves_the_policy_its_whole_budget,
             a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking,

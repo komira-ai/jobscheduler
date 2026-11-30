@@ -697,3 +697,105 @@ async fn a_job_whose_host_is_lost_is_retried_and_called_back_once() {
     let delivered = "js_callback_deliveries_total{result=\"delivered\"} 1";
     assert!(text.lines().any(|line| line == delivered), "{text}");
 }
+
+/// Asserts what a client sees of a job with no retry policy and a completion callback whose first
+/// attempt the kernel ends for its host's memory, end to end through the JSON gateway, the job
+/// pass, the placer and two hosts' agents: after the kill the job reads queued, never failed, its
+/// attempt 1 in its history failed for host memory and retried, its callback still armed, and a
+/// delivery pass sends nothing; attempt 2 is placed on the other host at once, runs and succeeds;
+/// the read then shows it succeeded, attempt 2, the result of attempt 2 (exit 0), and its callback
+/// pending, and one delivery pass sends exactly one POST. Catches a host-memory kill that fails a
+/// job a client waits on, a callback sent for the kill, a retry placed on the host that ran short,
+/// and a final read that is not the last attempt's success.
+#[tokio::test]
+async fn a_job_ended_for_its_hosts_memory_is_retried_and_called_back_once_with_its_success() {
+    let mut rig = clocked_rig("callback_after_host_memory", true, NEVER);
+    rig.register("host-a", true);
+    rig.register("host-b", true);
+    let mut agents = [FakeAgent::new("host-a"), FakeAgent::new("host-b")];
+    let authority = Authority::new();
+    let receiver = Receiver::start(&authority, &[status(200)]);
+    let writes = accepting(rig.jobs.clone(), rig.shared.clone(), AddressRule::new([])).await;
+    let recorder = Arc::new(Recorder::default());
+    let deliveries = delivery(&rig.jobs, &authority, &recorder);
+    let given = callback(&receiver.url("/js-done/hm-1"), &[6; 32], None);
+    let request = SubmitJobRequest {
+        spec: Some(v1::JobSpec {
+            callback: Some(given),
+            ..wire("hm-1")
+        }),
+    };
+    let (http, _) = writes
+        .post("/v1/jobs", &to_json("SubmitJobRequest", &request))
+        .await;
+    assert_eq!(http, StatusCode::CREATED);
+
+    // Attempt 1 is placed, taken and run, and the kernel ends it for its host's memory.
+    let id = JobId::parse("hm-1").expect("an id");
+    rig.tick();
+    let first = rig.allocation(&id).host.as_str().to_owned();
+    let (short, other) = match first.as_str() {
+        "host-a" => (0, 1),
+        _ => (1, 0),
+    };
+    beat_all(&rig, &mut agents).await;
+    agents[short].run("hm-1");
+    beat_all(&rig, &mut agents).await;
+    agents[short].end_for_host_memory("hm-1", Outcome::Failed, Some(137));
+    beat_all(&rig, &mut agents).await;
+    let waiting = read_json(&writes, "hm-1").await;
+    assert_eq!(waiting.state(), v1::JobState::Queued);
+    let ended: Vec<_> = waiting
+        .attempt_history
+        .iter()
+        .map(|a| (a.number, a.outcome(), a.reason(), a.retried))
+        .collect();
+    assert_eq!(
+        ended,
+        [(
+            1,
+            v1::AttemptOutcome::Failed,
+            v1::ResultReason::HostMemory,
+            true
+        )]
+    );
+    assert_eq!(callback_state(&waiting), (v1::CallbackState::Armed, 0));
+    assert!(!deliveries.pass(), "nothing is due at a retry");
+    assert_eq!(receiver.heads(), Vec::<String>::new());
+
+    // Attempt 2 is placed at once on the other host, runs and succeeds.
+    beat_all(&rig, &mut agents).await;
+    rig.tick();
+    beat_all(&rig, &mut agents).await;
+    assert_eq!(rig.allocation(&id).host.as_str(), agents[other].host);
+    agents[other].run("hm-1");
+    beat_all(&rig, &mut agents).await;
+    agents[other].end("hm-1", Outcome::Succeeded, Some(0));
+    beat_all(&rig, &mut agents).await;
+    beat_all(&rig, &mut agents).await;
+    let done = read_json(&writes, "hm-1").await;
+    assert_eq!(done.state(), v1::JobState::Succeeded);
+    assert_eq!(done.attempt, 2);
+    let outcomes: Vec<_> = done
+        .attempt_history
+        .iter()
+        .map(|a| (a.number, a.outcome(), a.retried))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (1, v1::AttemptOutcome::Failed, true),
+            (2, v1::AttemptOutcome::Succeeded, false),
+        ]
+    );
+    assert_eq!(callback_state(&done), (v1::CallbackState::Pending, 0));
+    assert!(deliveries.pass(), "the callback is due at the final end");
+    let heads = receiver.heads();
+    assert_eq!(heads.len(), 1, "{heads:?}");
+    assert!(
+        heads[0].starts_with("POST /js-done/hm-1 HTTP/1.1\r\n"),
+        "{}",
+        heads[0]
+    );
+    assert!(!deliveries.pass(), "a delivered callback is not sent again");
+}

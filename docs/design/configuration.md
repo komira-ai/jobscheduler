@@ -110,7 +110,7 @@ exec  = "container"                   # optional; absent or "none": no host cont
 shape = { cpu_millis = 16000, memory_bytes = 68719476736 }   # optional keys: gpus, gpu_class
 capabilities = { os = "linux", arch = "x86_64" }               # optional; as the agent pool file's [capabilities]
 max_machines    = 6                   # required; from 1 to 262144, as in the agent pool file
-memory_schedulable_percent = 90          # optional; from 1 to 100, default 100: the share of the shape's memory the pool books
+memory_schedulable_percent = 90          # optional; from 1 to 100, default 90: the share of the shape's memory the pool books
 join_token_file = "/run/credentials/js/join-token"           # optional shared pool token
 heartbeat_interval = "10s"            # optional; as are grace ("1m") and lost_retention ("24h")
 prepare_timeout = "20m"               # optional; class whole-node only (refused on any other); default 10m: how long a whole-node lease may take to become ready
@@ -120,7 +120,7 @@ A node joins with a one-time token (the mint refuses any other `provider` than t
 mints it, and the node's `--instance-file` holds `nodes:node-1`. The first hello swaps the token for a host credential. What the old
 `--agent-pool-config` file had and this kind lacks: the whole-node keys other than `prepare_timeout` (`max_whole_node`, `drain_after`, ...).
 
-**Memory headroom.** One key, `memory_schedulable_percent`, a whole number from 1 to 100 (default 100), sets how much of the memory an
+**Memory headroom.** One key, `memory_schedulable_percent`, a whole number from 1 to 100 (default 90, `MemoryPercent::POOL_DEFAULT`), sets how much of the memory an
 operator configured the server books; there is no other memory knob. It is written in two places, each in its own format and read the
 same way (0, 101, a negative number or a word is refused at the check that reads it, naming the key):
 

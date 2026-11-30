@@ -1,7 +1,8 @@
 # Booking memory from the learned profiles, without killing a job on a wrong estimate
 
 Status: design for review. Nothing on this page is built except its step 2, the memory shadow
-(komira-ai/jobscheduler#1254), step 1a, the retry of a job the kernel ends for host memory, step 1b, what such a run
+(komira-ai/jobscheduler#1254), step 1a, the retry of a job the kernel ends for host memory (at once on another host, whatever
+its policy and however often), the pools' default of 90 for `memory_schedulable_percent`, step 1b, what such a run
 teaches its class (komira-ai/jobscheduler#1317), and step 1d, the retry with more memory of a job killed at its own memory
 limit. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
@@ -120,8 +121,8 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 |---|---|---|
 | 1 | What a running job is charged | Its remaining maximum: the most its class's kept runs held from the job's age on (the curve's 90th percentile where 4 or more runs reached, those runs' own values where 1 to 3 did), with the flat margin, never above flat, and flat once it has outlived every kept run. A queued job books flat (section 2) |
 | 2 | The margin, and how it is learned | The curve's own margin, x1.2 + 128 MiB on the class's 90th percentile, not tuned per class. A class learns whether it may use its curve, from a held-out check (sections 2, 4) |
-| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). A measured floor. `memory_schedulable_percent` 95 as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
-| 4 | A job the kernel ends for host memory | Retried on another host with the same booking, outside the job's retry policy, at most 3 times; its class is taught from the run (build step 1) |
+| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). A measured floor. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
+| 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
 | 4b | A job the kernel kills at its own memory limit | Run again at once with twice the larger of its booking and the most it held, outside the job's retry policy, while its booking can still grow; its class is taught the kill (build step 1d) |
 | 5 | Fallback to flat | Six checks. Any failure books flat at the next pass (section 4) |
 | 6 | Canary | `--memory-curve-hosts` (file key `server.memory_curve_hosts`), named hosts, a subset of the CPU curve hosts (section 5) |
@@ -140,14 +141,21 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
        gain a host-memory case.
      - **Job service.** It ends the attempt with that reason and puts the job back in the queue at once, barring the
        host as a retry does (`crates/js-lease-server/src/job_retry.rs`).
-       - It does this whatever the job's retry policy. Today `next` ends a job that has none (`job_retry.rs:90-98`),
+       - It does this whatever the job's retry policy, and however often: there is no count. Today `next` ends a job that has none (`job_retry.rs:90-98`),
          so this is a branch of its own before that.
        - The branch keeps `next`'s gates: the job is placed, starting or running, and no cancel was asked for.
        - The requeue does not count against `max_attempts`, as the retry design plans for an evicted attempt (D63).
          The policy's decision, and the backoff it computes, are given the attempt number less the host-memory
          attempts. So a later real retry keeps its whole budget.
-       - The host-memory count is read from the end reasons of the job's stored attempts. After 3 the job ends
-         `Failed` with that reason, so a job that fills any host cannot loop.
+       - A job whose memory the service sizes (it names none and does not book the whole host) books at least twice
+         the larger of its booking and what it held (`js_jobs::host_memory_retry`, `after_kill`), and never less
+         than an earlier retry asked (`JobRecord::retry_memory_bytes`). A job that names its memory or books the
+         whole host runs again as booked.
+       - The only end is an attempt that held at least all its booking when the booking could not grow. A job that
+         names its memory ends `FAILED`, reason `MEMORY`. A service-sized job booked less than an earlier retry
+         asked, because the largest host held it back, ends `FAILED`, reason `MEMORY` too. So each raise doubles
+         until the largest host, and a job that fills every host cannot loop. `RESULT_REASON_HOST_MEMORY` is the
+         reason of a retried attempt only, never of a job's final result.
      - **The same pull request amends** [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md):
        its decision 3 and the table of what retries gain the host-memory row.
    - **1b: taught.**
@@ -198,16 +206,27 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
      - **The same pull request amends** [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md):
        its decision 3, the row of the table of what retries, and its sections on backoff, host bars, metrics,
        compatibility and kbf.
-   - **kbf** reads `HOST_MEMORY` at the bound as a farm fault against its own rerun budget, not as a step up its memory
-     ladder. That is kbf's change, because kbf owns its budgets. It also stops rerunning a `MEMORY` end (its
-     `RESUBMITS`): the service already ran the job up to the largest host.
+   - **kbf** sees only the final end of a job: `HOST_MEMORY` no longer ends a job, since the service retries it
+     whatever the policy and however often. `MEMORY` now also ends a job whose own memory filled a host its booking
+     could not grow past. kbf stops rerunning a `MEMORY` end (its `RESUBMITS`): the service already ran the job up to
+     the largest host. That is kbf's change, because kbf owns its budgets.
+   - **The host reserve: the default of 90.**
+     - A pool that sets no `memory_schedulable_percent` books 90% of each host's memory (`MemoryPercent::POOL_DEFAULT`,
+       `crates/js-types/src/memory.rs`). It was 100. The pool files of the agent, elastic and joined pools read it.
+       `MemoryPercent::FULL` still exists, and the scheduler's own default (`crates/js-sched/src/scheduler.rs`) and
+       the fake pool are unchanged.
+     - The reason is room for one job's peak, 22 GB, on a 252 GiB host: 25.2 GiB stays unbooked.
+     - The reserve for the agent and the storage service is the measured floor plus the unbooked tenth. Both appear in
+       the host's non-file memory reading that placement counts.
+     - `memory.min` on the agent's supervisor leaf is a separate flag, added by its own change. `memory.min` or
+       `MemoryLow` for the storage service is set in that service's own unit, outside this repository.
 2. **The memory shadow.** Built (komira-ai/jobscheduler#1254). Its per-slot counts on the farm set the margin and the
    cushion.
 3. **The remaining maximum on named hosts,** behind `--memory-curve-hosts`, with the checks of section 4 and the tests
    of section 7. Under `shadow` it adds the remaining maximum's own `sooner` and too-low counts beside the per-slot
    ones, so the two can be compared on the same days. It runs under `shadow` for at least two working days before
    step 4.
-4. **Host preparation, then the canary.** Swap on the named host and `memory_schedulable_percent` at 95. Then one
+4. **Host preparation, then the canary.** Swap on the named host; `memory_schedulable_percent` is already the pools' default, 90. Then one
    host for a working day, three hosts, all six.
 
 ## 2. What a job is charged
@@ -261,7 +280,7 @@ The figures the charge needs, each kept run's slot maxima and its peak after 128
 - Per class: two 16-run windows, for the classes the profiles' 256 MiB holds (`PROFILE_BYTES`; 2048 classes,
   `MAX_PROFILES`, when this was written).
 - Per curve host and pass: one memory charge, beside the 65-slot CPU table it is computed with.
-- Per job: at most 3 host-memory attempts.
+- Per job: no count of host-memory attempts; each raise of a service-sized job's booking doubles it, up to the largest host.
 
 ### What it covers, and what it does not
 - **It covers a peak still ahead on the clock.** Suppose a job whose class peaks at 20 s is now 10 s old. It is
@@ -334,16 +353,19 @@ From the first defence to the last.
 3. **The level where a host stops taking jobs: its schedulable memory.**
    - Once measured use reaches it, nothing fits, flat or curve, until use falls.
    - B14 allows one memory setting, `memory_schedulable_percent`, so the level is that setting.
-   - **Recommend 95,** set before the first host is named. That leaves 12.6 GiB of each Linux host unbooked, for the
-     kernel, the agent and the start of a miss.
+   - **The pools' default is 90** (`MemoryPercent::POOL_DEFAULT`), where a pool sets no key. The reason is room for one
+     job's peak, 22 GB, on a 252 GiB host: 25.2 GiB stays unbooked. At 95 it was 12.6 GiB, which one such peak
+     fills.
    - **It applies to every host.** The setting is one per server: every pool must give the first pool's percent
-     (`crates/js-lease-server/src/config/agent_setup.rs:102-107`). So the flat hosts and the Macs book 5% less too.
-   - **Cost:** 94.7 GiB of the farm's 1,894 bookable: 75.5 on the Linux hosts and 19.2 on the Macs.
+     (`crates/js-lease-server/src/config/agent_setup.rs:102-107`). So the flat hosts and the Macs book 10% less too.
+   - **Cost, measured at 95:** 94.7 GiB of the farm's 1,894 bookable: 75.5 on the Linux hosts and 19.2 on the Macs.
+     At 90 the cost is larger, and this page states it rather than hides it (below).
      - In the measured hour the Linux hosts could book 1,435 of 1,510 GiB, against a peak minute of 1,472 booked.
        INFERRED: about 37 GiB of jobs wait longer in peak minutes.
      - The Macs ran 36 jobs in that hour, so their cost is small (INFERRED).
-     - 90 would cost the Linux hosts 113 GiB in that minute, so this page does not ask for it.
-   - **A job that names more than 95% of a host's memory can no longer be placed (INFERRED from the fit test against
+     - 90 costs the Linux hosts 113 GiB in that minute (the same hour's figures). It is the default all the same,
+       for the room above: more jobs wait longer in peak minutes, and a host is less often killed for its memory.
+   - **A job that names more than 90% of a host's memory can no longer be placed (INFERRED from the fit test against
      the cut capacity).** It waits with no host. Before the
      change the lead reads the largest named memory in `js usage`. Today's largest common booking is 16 GiB.
 4. **Swap with zswap in front: the cushion.**
@@ -474,9 +496,12 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
     kills stay plain failures, as today.
   - A client of the release before reads `RESULT_REASON_HOST_MEMORY` as an unknown reason on a failed job.
   - A server of the release before reads a stored attempt and ignores its usage. After a rollback it reads a
-    host-memory attempt's reason as unknown, so it no longer counts that attempt toward the bound of 3.
+    host-memory attempt's reason as unknown, so it no longer treats that attempt as one of the attempts outside the policy.
   - A kbf of the release before reads `HOST_MEMORY` as an unknown reason on a failed job, and treats it as a failure,
-    as today.
+    as today. It now never sees that reason on a job's final result.
+  - A server of the release before the unbounded host-memory retry bounds a job's host-memory attempts at 3. Rolled
+    back, it ends a job that already has 3 of them `FAILED`, reason `HOST_MEMORY`, at its next such kill, and books the
+    job at least the job tag 77 a host-memory retry raised.
   - The retry for memory (build step 1d) adds job tag 77 and nothing on any wire. A client of the release before sees
     a job it did not ask to retry go back to `QUEUED`, with fields it already reads. A server of the release before
     carries the tag, sizes such a job by its class alone and counts the retried kill as an attempt of the policy.
@@ -487,8 +512,8 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
 - **Drop `--memory-curve-hosts` from the service's arguments, or delete its file key, and restart** through the
   update hook. Every class books memory flat at the next pass. CPU curves and the profiles are untouched.
   `--placement-curves shadow` turns both off.
-- **`memory_schedulable_percent` stays at 95 until it is put back to 100.** That is a change to the pool config, in
-  the same restart or a later one. At 95 the farm is safe, and it books 5% less.
+- **`memory_schedulable_percent` stays at the pools' default, 90, until a pool sets it higher.** That is a change to
+  the pool config, in the same restart or a later one. At 90 the farm books 10% less than a host holds.
 - **Nothing stored needs undoing,** because bookings are stored flat.
 - **A host may stay full for a while.** A host packed by memory curves may hold more flat bookings than its
   schedulable memory. The flat check refuses it new jobs until enough of them end, which can take as long as its
@@ -505,7 +530,7 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
 | Readings above the remaining maximum's own projection | its too-low count over its checks in shadow (build step 3), per host | under 1% |
 | Shortfall when above: p99, and the largest | the "held more memory than its jobs' memory curves projected" lines, measured minus projected | p99 at most 12.6 GiB; largest at most half the swap |
 | Refusals by reason, `booked-memory` against `cpu` and `cpu-curve` | `js_placement_refusals_total` | memory refuses at least as often as CPU |
-| Largest memory a job names | `js usage` | below 95% of a host |
+| Largest memory a job names | `js usage` | below 90% of a host |
 | Host-memory ends on the flat farm | `/metrics` (build step 1) | the rate before, to compare with |
 
 These are measured at flat density (section 2). Only the canary measures a named host packed by curves.
@@ -568,8 +593,10 @@ The minimum, in the repository's simulator and unit tests:
   - with the key absent, placement matches main's placer on the same queue, job for job.
 - **Host-memory end:**
   - a job the kernel ended for host memory ends with `RESULT_REASON_HOST_MEMORY`;
-  - it is requeued at once with the same booking, without a retry policy and outside `max_attempts`;
-  - it avoids that host, and it fails after 3 such ends;
+  - it is requeued at once without a retry policy and outside `max_attempts`, a service-sized job booking at least
+    twice the larger of its booking and what it held;
+  - it avoids that host, and it is retried however often;
+  - an attempt that held all its booking when the booking could not grow ends the job `FAILED`, reason `MEMORY`;
   - a job with a retry policy keeps its whole `max_attempts` for its own retries after a host-memory end;
   - its class is taught a held sample of its peak, and the run is scored in check 3 by its series up to the kill;
   - an agent of the release before sends a plain failure, handled as today.
