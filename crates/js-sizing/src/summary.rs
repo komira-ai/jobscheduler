@@ -43,7 +43,8 @@ pub const TAIL_PERMILLE: usize = 900;
 /// The percentile of a key's last 32 memory samples its own booking follows
 /// ([`Summaries::peak_memory`](crate::Summaries::peak_memory)), in thousandths: the 95th,
 /// nearest-rank. Under 20 samples that is the largest; from 20 on, the second largest, so one
-/// outlier run no longer holds the key's booking up.
+/// outlier run no longer holds the key's booking up. A heavy mode older than these 32 still
+/// books while runs in two chunks of the long span reached it ([`Summary::returning_max`]).
 pub(crate) const PEAK_PERMILLE: usize = 950;
 /// The fewest of a key's last 32 CPU samples that must carry a peak before its tail is
 /// judged: below it the key books the median of its means, whatever its peaks.
@@ -243,6 +244,16 @@ impl Summary {
     /// The maximum measured (not held) memory sample over the last 257 to 288 runs (at least 256).
     pub fn long_max(&self) -> u64 {
         self.chunk_max.iter().copied().fold(0, u64::max)
+    }
+
+    /// The heavy mode that came back over the span of [`Summary::long_max`]: the second
+    /// largest of the maxima of its nine chunks of 32 measured samples, so the most that runs
+    /// in two different chunks reached; 0 while fewer than two chunks hold a sample. One
+    /// outlier reaches one chunk and does not count.
+    pub(crate) fn returning_max(&self) -> u64 {
+        let mut maxima = self.chunk_max;
+        maxima.sort_unstable();
+        maxima[SLOTS - 2]
     }
 
     /// Whether the last 32 samples are far apart: such a key (a shared or bimodal
@@ -526,20 +537,25 @@ impl Summary {
     }
 
     /// What the high end of the recent samples asks for whatever their number or dispersion:
-    /// `round_up(max(1.2 * max(p95, held) + 128 MiB, floor))`, at least [`MIN_MEMORY`], where
-    /// `p95` is the nearest-rank 95th percentile of the last 32 memory samples (kills and held
-    /// samples as recorded: the largest under 20 samples, the second largest from 20 on) and
-    /// `held` the largest held sample of the last 256 or more runs; `None` when the summary
-    /// holds no memory sample. One outlier among 20 or more runs, and any run older than the
-    /// last 32, does not hold it up; a held sample (a run that reached its booking) and a
-    /// kill's floor do.
+    /// `round_up(max(1.2 * max(p95, returning, held) + 128 MiB, floor))`, at least
+    /// [`MIN_MEMORY`], where `p95` is the nearest-rank 95th percentile of the last 32 memory
+    /// samples (kills and held samples as recorded: the largest under 20 samples, the second
+    /// largest from 20 on), `returning` the heavy mode that came back over the last 256 or more
+    /// runs ([`Summary::returning_max`]: what runs in two different chunks of 32 reached) and
+    /// `held` the largest held sample of those runs; `None` when the summary holds no memory
+    /// sample. One outlier among 20 or more runs does not hold it up, nor does a heavy run
+    /// older than the last 32 that no run of another chunk of the span matched; a heavy mode
+    /// that comes back between longer stretches of light runs (a target's few large compile
+    /// actions after its many small ones) does, as do a held sample (a run that reached its
+    /// booking) and a kill's floor.
     pub(crate) fn peak_memory(&self, bounds: &Bounds) -> Option<u64> {
         let held = self.chunk_held.iter().copied().fold(0, u64::max);
+        let returning = self.returning_max();
         let samples = self.recent_samples();
         // The rank is 0 only for no sample, where the empty list has nothing at 0 either.
         let rank = (samples.len() * PEAK_PERMILLE).div_ceil(1000);
         samples.get(rank.saturating_sub(1)).map(|high| {
-            round_up(sized((*high).max(held)), MEMORY_STEP)
+            round_up(sized((*high).max(returning).max(held)), MEMORY_STEP)
                 .max(round_up(self.floor(bounds), MEMORY_STEP))
                 .max(MIN_MEMORY)
         })

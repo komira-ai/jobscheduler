@@ -90,7 +90,8 @@ The estimator is `js-sizing`: memory is `1.2 x` the high end of the recent peaks
 its runs' mean CPU (CPU time over wall time) rounded up to a quarter core, whatever its runs' five-second peaks (7.11; the
 heavy-tail rule of 7.10, which booked the 90th percentile of the peaks, books no job of the placer). A class with a fresh memory sample of its own books what its own runs ask for
 (`Summaries::peak_memory`: `1.2 x` the nearest-rank 95th percentile of the peaks of its last 32 runs, which is their largest under
-20 runs and the second largest from 20 on, plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, at least the same figure of a run of
+20 runs and the second largest from 20 on, or, when it is higher, the most that runs in two different chunks of 32 of its last 256
+to 288 runs reached (the heavy mode that came back), plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, at least the same figure of a run of
 its last 256 that reached its booking, and its kill floor), from its first run on, whatever their number or spread. The kind's maximum and the client's no longer apply to it, and the
 estimator's own rules for mixed runs (the largest of 32 samples over 4x their median books at least the default) and for fewer than
 `N_MIN` samples no longer hold a job class at the cold size: the placer does not call `Summaries::estimate` for memory. A class with
@@ -119,11 +120,28 @@ success near or above its booking could not raise it.
 for 256 runs: on the same farm a compile target whose runs peaked at 2.2 to 4.3 GiB in an hour booked 15 GiB in all of them, from a
 run of 12.4 GiB two hours before, and its hosts refused jobs for booked memory with under half of their memory in use. The 95th
 percentile of the last 32 runs drops one outlier among 20 or more and forgets a heavy run 32 runs later; a heavy mode that comes back
-(two or more of the last 32) still books. What it no longer holds is safe to leave: the booking is no limit (a run that needs more
+(two or more of the last 32, or runs in two chunks of 32 of the last 256 to 288: the next paragraph) still books. What it no longer holds is safe to leave: the booking is no limit (a run that needs more
 uses what its host has), placement counts a host's measured memory as well as its bookings, a run killed for the node's memory runs
 again elsewhere, and a run that reached its booking or was killed at its own limit raises its class (a held sample counts over the
 last 256 runs, and a kill's floor until it decays). With these rules, a replay of that farm's hour books 14% fewer GiB-seconds,
 and each host's median booked memory is 11 to 22 GiB lower.
+
+**Why a heavy mode that comes back over 256 runs still books.** The last 32 runs see a heavy mode only while it comes back within
+32 runs. A build target's compile actions share one class (the target and the action's tool), and one build of a large Mojo target
+runs hundreds of small compile actions of 2 to 4 GiB before a few large ones of 8 to 14 GiB; many builds run at once, so their
+large actions run together. When they are placed, the last 32 runs are small ones, and every one of them books the small figure
+(5 GiB for a run that peaks at 12 GiB), on every build. On a farm of five hosts of 251 GiB, over one day, 365 runs peaked more
+than 4 GiB above their booking, 233 of them of one such target; nine large compiles of another target at once on one host took
+its used memory 104 GiB past what its jobs booked, to under 5 GiB available. The class
+therefore books the larger of the 95th percentile of its last 32 runs and the second largest of the maxima of the nine chunks of 32
+runs it already keeps (`Summary::returning_max`), the most that runs in two different chunks reached. One outlier reaches one chunk
+and still books nothing 32 runs later (the 12.4 GiB run above); a mode that two chunks reached books for the 256 to 288 runs of the
+span. A replay of four hours of that farm's runs (every Linux run the history sized, each class's own peaks in the order its runs
+ended) books 9.6% more GiB-hours than was booked, and leaves 28% fewer GiB-hours above the bookings; runs more than 4 GiB above
+their booking fall from 121 to 53, and the most a host's running jobs held above their bookings at once (each counted at its
+peak for its whole run) falls by 8 to 34 GiB on each of the five hosts. A mode no earlier run of the class reached (a target whose compile doubled in one change) still books the
+lower figure until its first run ends: no history holds it, and what protects the host then is the unbooked tenth, the measured
+memory placement counts, and a rerun with more memory for a run its host's memory ended.
 
 The cold default is a fixed size, not a share of the hosts. It was 16 GiB, which a farm whose hosts have 88 cores and 251 GiB
 filled at 15 jobs a host while its build jobs peaked at 0.6 to 3.2 GB; it is 4 GiB, above the largest of those peaks, and it books
@@ -266,7 +284,8 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
 - Every run a job teaches is taught to its own class and to its fallback class (once, when they are the same class). The kind
   therefore learns from every target of the kind, and each target from its own runs, so the target takes over as its runs come.
 - **Booking.** A job whose own class has a fresh memory sample books what its own runs ask for (`1.2 x` the 95th percentile of
-  the peaks of its last 32 runs plus 128 MiB, from the first run on, whatever their number or spread) and its own kill floor. A job
+  the peaks of its last 32 runs, or the heavy mode that came back over its last 256 if higher, plus 128 MiB, from the first run
+  on, whatever their number or spread) and its own kill floor. A job
   whose own class has no run books its fallback class's typical run (`1.2 x` the median peak of the kind's last 32 runs plus
   128 MiB, at least 1 GiB, and the kind's kill floor only while the kind's kills are frequent) and its own kill floor. A fallback class with no fresh
   run (none, idle over 60 days, or one whose runs reach the host) is no fallback: the client's whole history on the job's platform
