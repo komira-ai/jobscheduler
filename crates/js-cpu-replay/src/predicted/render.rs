@@ -11,7 +11,7 @@ use super::judge::{HOST_SLOTS, Row, analyse};
 use super::kinds;
 
 /// Millicores (or millicore-seconds) as cores (core-seconds) with two decimals.
-pub(super) fn cores(milli: u64) -> String {
+pub(crate) fn cores(milli: u64) -> String {
     let hundredths = milli.saturating_add(5) / 10;
     format!("{}.{:02}", hundredths / 100, hundredths % 100)
 }

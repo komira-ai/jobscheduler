@@ -58,6 +58,8 @@ mod kinds;
 mod render;
 
 pub use input::{Input, Run, parse};
+pub(crate) use input::{number, prediction, series, text};
+pub(crate) use render::cores;
 pub use render::report;
 
 /// A line of the records that does not read.
