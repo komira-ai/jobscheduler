@@ -29,10 +29,13 @@
 //   FAILED_PRECONDITION says the provider cannot serve it in its present state (a source
 //   it does not hold as prepared, one prepared with another ref, a tree it will not make
 //   here) and fails the start as the host's, so the job is placed again on another host
-//   (provider-failed); every other code, and no answer within the call's bound, is asked
-//   again until the agent's wait for the provider ends (input-unavailable, also the
-//   host's). A provider answers INVALID_ARGUMENT only when every provider would refuse the
-//   same request.
+//   (provider-failed), but for the first Mount of a source answered so: a provider that
+//   restarted holds no source as prepared, so that source is asked from the start again
+//   (Prepare, then Mount) as after an UNAVAILABLE Mount, and only a second
+//   FAILED_PRECONDITION to its Mount fails the start; every other code, and no answer
+//   within the call's bound, is asked again until the agent's wait for the provider ends
+//   (input-unavailable, also the host's). A provider answers INVALID_ARGUMENT only when
+//   every provider would refuse the same request.
 // - Release of a source the provider does not know succeeds, and so does one that arrives
 //   while the source's Prepare is still being answered: the provider ends what the Prepare
 //   began. It answers within 5 seconds.

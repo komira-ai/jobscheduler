@@ -182,11 +182,15 @@ fn a_refused_ref_fails_the_start_provider_refused() {
 }
 
 /// The detail of the `failed_to_start` result of `j1`, started with a provider layer whose
-/// provider answers its `Mount` with `answer`, and the message of its finding.
+/// provider answers its `Mount` with `answer` every time, and the message of its finding. The
+/// clock passes the first wait after the admission's step: a `Mount` answered `Failed` is
+/// asked from the start once before it fails the start.
 fn ended_with(name: &str, answer: ProviderAnswer) -> (Option<String>, String) {
     let (mut h, providers) = rig(name, |_| {});
     providers.always("tier", &mount("j1", 0), answer);
     h.apply(vec![job_start(with_layer("j1"))]);
+    h.life.step();
+    h.clock.advance(1_000);
     h.life.step();
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
@@ -268,11 +272,14 @@ fn a_refusal_without_a_reason_keeps_the_code_alone() {
 
 /// Asserts that a provider that cannot serve a source in its present state (`Failed`, its
 /// `FAILED_PRECONDITION`: at `Prepare`, a source prepared with another ref; at `Mount`, one it
-/// does not hold as prepared, as after its restart) fails the start `provider-failed` at once,
-/// not `provider-refused`, with the provider's reason after the code in the detail and in the
-/// finding, naming the provider and the source, and that the source is released all the same. Catches a provider's own state reported as
-/// the job's fault (which the server never retries), and a failure waited out on this host
-/// until `--mount-provider-wait`.
+/// does not hold as prepared, as after its restart) fails the start `provider-failed`, not
+/// `provider-refused`: a `Prepare` at once, a `Mount` once the source was asked from the start
+/// again (its `Prepare` and `Mount` sent a second time after the first wait) and failed so
+/// again, well before `--mount-provider-wait`. The provider's reason follows the code in the
+/// detail and in the finding, naming the provider and the source, and the source is released
+/// all the same. Catches a provider's own state reported as the job's fault (which the server
+/// never retries), a failure waited out on this host until `--mount-provider-wait`, and a
+/// `Mount` that fails `FAILED_PRECONDITION` asked from the start more than once.
 #[test]
 fn a_provider_state_fails_the_start_provider_failed() {
     for (n, at_mount) in [false, true].into_iter().enumerate() {
@@ -284,6 +291,20 @@ fn a_provider_state_fails_the_start_provider_failed() {
         }
         h.apply(vec![job_start(with_layer("j1"))]);
         h.life.step();
+        if at_mount {
+            assert!(
+                listing(&h, "j1").result.is_none(),
+                "asked from the start first"
+            );
+            h.clock.advance(1_000);
+            h.life.step();
+        }
+        let (prepares, mounts) = match at_mount {
+            false => (1, 0),
+            true => (2, 2),
+        };
+        assert_eq!(providers.sent("prepare").len(), prepares, "{n}");
+        assert_eq!(providers.sent("mount").len(), mounts, "{n}");
         let result = listing(&h, "j1").result.expect("a result");
         assert_eq!(result.outcome, Outcome::FailedToStart, "{n}");
         assert_eq!(

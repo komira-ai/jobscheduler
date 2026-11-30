@@ -171,6 +171,7 @@ mod tests {
             active_file_bytes: 0,
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             actions_cpu_limited: true,
             covered: vec!["3-4".into()],
             clocks: vec![LeaseClock {

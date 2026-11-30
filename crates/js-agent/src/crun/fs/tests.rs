@@ -341,10 +341,10 @@ fn the_pool_answers_once_waits_to_the_deadline_and_survives_a_panic() {
 pub(super) const GUARD: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Catches a pool whose answer is had only at the lifecycle's next step: a pool given a wake
-/// rings it once for each task that answered, after the answer is there to be had, and a
-/// task that panics (no answer) rings nothing.
+/// rings it once for each task that answered, after the answer is there to be had, and once
+/// for a task that panicked, after its loss is there to be had.
 #[test]
-fn a_task_that_answered_rings_the_pools_wake() {
+fn a_task_rings_the_pools_wake_once_its_answer_or_its_loss_is_there() {
     let (rung, rings) = channel::<()>();
     let rung = std::sync::Mutex::new(rung);
     let mut pool = Pool::named(1, "js-paths").expect("a pool");
@@ -357,20 +357,20 @@ fn a_task_that_answered_rings_the_pools_wake() {
         .expect("rung once the task answered");
     assert_eq!(answered.poll(0), Poll::Answered(7));
     let panicked = pool.run(u64::MAX, task(None, true));
-    let after = pool.run(u64::MAX, task(None, false));
-    // One thread: the second task ran after the first panicked, and only it rang.
     rings
         .recv_timeout(GUARD)
-        .expect("rung once the next task answered");
-    assert_eq!(after.poll(0), Poll::Answered(7));
+        .expect("rung once the task that panicked lost its answer");
     assert_eq!(
         panicked.poll(0),
         Poll::Unanswered("ended without an answer")
     );
-    assert!(
-        rings.try_recv().is_err(),
-        "a task with no answer rings nothing"
-    );
+    // One thread: the next task ran after the first panicked, and rang once it answered.
+    let after = pool.run(u64::MAX, task(None, false));
+    rings
+        .recv_timeout(GUARD)
+        .expect("rung once the next task answered");
+    assert_eq!(after.poll(0), Poll::Answered(7));
+    assert!(rings.try_recv().is_err(), "each task rang once");
 }
 
 /// A task of the pool's test, of one type whatever it does: it waits for `gate` when it

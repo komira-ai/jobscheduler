@@ -185,7 +185,9 @@ update hook's steps; on a crun node they go like this:
    that the old agent had not had acknowledged is kept in the state root and sent by the new
    agent, once. The new agent says hello as the agent process that handed the jobs over (the old
    agent leaves its process id in the state root, the file `handover-process`, and the new one
-   takes it at its start), so the server takes that hello at once: the node stays live in
+   takes it at its start; beside it the old agent leaves its version in `handover-version`, which
+   the new agent names in its start line, `js-agent: starting <version> pid <pid> (handed over
+   from <previous version>)`), so the server takes that hello at once: the node stays live in
    `js host list` through the update and is placed work again from the new agent's first
    heartbeat. Only when no id could be left or taken (an old agent from before the file, a file
    the new agent refuses, which it names in a warning, or one left longer ago than the old

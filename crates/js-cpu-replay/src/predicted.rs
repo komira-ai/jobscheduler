@@ -15,7 +15,7 @@
 //!   series), the core-seconds they used above their prediction (short) and the prediction
 //!   left over (spare), the most memory a run used, what was predicted of that run at the slot
 //!   it reached it, and how many runs used more memory than predicted;
-//! - **kind curves**: how many placements a class's own passing curve booked, how many a kind's
+//! - **kind curves**: how many placements a class's own curve booked, how many a kind's
 //!   curve booked (`--placement-kind-curves on`) and how many it would have booked (`shadow`),
 //!   for each: the runs with a CPU series, how many overran the curve and the core-seconds they
 //!   used above it, and the same for each class that had a kind curve;
@@ -29,8 +29,10 @@
 //! points is not used.
 //!
 //! A class-curve placement has the basis curve and no kind curve. A kind-curve placement has a
-//! kind curve (`kindCurveMillis`): the kind's passing curve, present when the job's class has
-//! none, which booked the job when its host booked it by curve (`judgedByCurve`) and booked
+//! kind curve (`kindCurveMillis`): the kind's curve, present when the job's class has none
+//! (in records of a release before curves were booked from a class's first run, the kind's
+//! passing curve, present when the class had no passing one), which booked the job when its
+//! host booked it by curve (`judgedByCurve`) and booked
 //! nothing otherwise. A run overran a curve when its peak CPU over its seconds is more than 25%
 //! above the curve's peak over the slots those seconds reach, the 25% of the profiles'
 //! calibrated check. A kind curve of a wrong length is left off its prediction, which stays
@@ -58,6 +60,8 @@ mod kinds;
 mod render;
 
 pub use input::{Input, Run, parse};
+pub(crate) use input::{number, prediction, series, text};
+pub(crate) use render::cores;
 pub use render::report;
 
 /// A line of the records that does not read.

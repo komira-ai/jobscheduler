@@ -1,7 +1,7 @@
 //! What each placement of a walk predicts, kept for its commit (`js_types::Prediction`): under
 //! `--placement-curves shadow` and `on`, when the walk places a job on a host, the job's own CPU
 //! and memory (its class's curve, or its flat number and why), its kind's curve when its class
-//! has no passing curve and its kind's passes (`--placement-kind-curves`), and the host's CPU and
+//! has no curve and its kind has one (`--placement-kind-curves`), and the host's CPU and
 //! memory tables as the walk held them before the job was added. Nothing is predicted under
 //! `off`. The prediction places, books and refuses nothing: it rides in the placement's commit.
 //! A placement with a kind curve also logs one line, under the target
@@ -53,6 +53,8 @@ impl Engine {
                 %host,
                 kind_mode = %self.sizes.kind_curves().as_str(),
                 booked_by_curve,
+                // The words predate curves booked from a class's first run, when the class had no
+                // passing curve; they stay the same so a search of the logs finds both releases'.
                 "placement curves: a job whose class has no passing curve has its kind's curve"
             );
         }

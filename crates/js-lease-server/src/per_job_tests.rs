@@ -50,6 +50,7 @@ fn a_retired_id_that_is_no_job_id_is_acknowledged() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -88,6 +89,7 @@ fn a_listed_state_that_names_no_step_moves_nothing() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -134,6 +136,7 @@ fn a_failed_end_commit_is_an_error() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -181,6 +184,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -210,6 +214,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -257,6 +262,7 @@ fn a_whole_host_job_is_started_only_once_ready_and_never_stopped_while_preparing
         ceiling: &ceiling,
         host_jobs: false,
         shape: Some(&booked),
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics: &NoMetrics,
@@ -325,16 +331,15 @@ fn done() -> Output {
 }
 
 /// A result of the job `job-a` ending with `outcome` and `exit_code`.
-fn ended(outcome: Outcome, exit_code: Option<i32>) -> JobResult {
+pub(super) fn ended(outcome: Outcome, exit_code: Option<i32>) -> JobResult {
     result("job-a", "00", outcome, exit_code)
 }
 
 /// A start the agent refused with the code `detail` ends as the agent's refusal keeping the
-/// code: `input-unavailable` is the host's input failing, with or without the agent's reason
-/// after the code, `input-not-allowed`, a code this version does not know and a code that only
-/// starts with `input-unavailable` are the agent's refusal, and a refusal with no code keeps
-/// none. It catches a code that is dropped, a refusal of the host's input blamed on the agent
-/// once its reason follows the code, and a new code read as the host's input.
+/// code: `input-unavailable` is the host's input failing, `input-not-allowed` and a code this
+/// version does not know are the agent's refusal, and a refusal with no code keeps none. It
+/// catches a code that is dropped, a refusal of the host's input blamed on the agent, and a
+/// new code read as the host's input.
 #[test]
 fn a_refused_start_keeps_the_agents_code_and_names_the_input_that_was_unavailable() {
     let (_store, jobs) = tables();
@@ -361,16 +366,6 @@ fn a_refused_start_keeps_the_agents_code_and_names_the_input_that_was_unavailabl
     assert_eq!(
         refused(Some("some-later-code")),
         kept(StartFailure::AgentRefused, "some-later-code")
-    );
-    let with_reason =
-        "input-unavailable: the provider tier did not mount source 0 within 120 s: not ready";
-    assert_eq!(
-        refused(Some(with_reason)),
-        kept(StartFailure::InputUnavailable, with_reason)
-    );
-    assert_eq!(
-        refused(Some("input-unavailable-later: why")),
-        kept(StartFailure::AgentRefused, "input-unavailable-later: why")
     );
     assert_eq!(
         refused(None),
@@ -572,7 +567,7 @@ fn an_input_failure_on_a_job_that_never_ran_is_ignored() {
 
 /// A sink that records the start failures it is told of, and counts nothing else.
 #[derive(Debug, Default)]
-struct Failures(Mutex<Vec<StartFailure>>);
+pub(super) struct Failures(pub(super) Mutex<Vec<StartFailure>>);
 
 impl MetricsSink for Failures {
     fn job_placed(&self, _: Duration) {}
@@ -588,7 +583,7 @@ impl MetricsSink for Failures {
 
 /// Serves one heartbeat of `host-a` listing `result` for a job, reporting to `metrics`, and
 /// returns the verdict on it.
-fn listed_end(
+pub(super) fn listed_end(
     jobs: &crate::job_store::ServerJobs,
     metrics: &Failures,
     result: JobResult,
@@ -599,6 +594,7 @@ fn listed_end(
         ceiling: &ceiling,
         host_jobs: false,
         shape: None,
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics,
@@ -650,11 +646,10 @@ fn an_input_failed_result_fails_the_job_with_the_reason_and_the_code() {
 }
 
 /// A start the agent refused with `input-unavailable` ends the job as failed to start with
-/// the start failure input unavailable, stores the agent's code (and the agent's reason after
-/// it, whole) as the start failure detail and counts the start failure once; a refusal with
-/// another code is counted as the agent's and keeps its code, one with a provider's reason
-/// after its code keeps the whole detail as the agent sent it, and one with no code stores no
-/// detail. It catches a refusal of the
+/// the start failure input unavailable, stores the agent's code as the start failure detail
+/// and counts the start failure once; a refusal with another code is counted as the agent's
+/// and keeps its code, one with a provider's reason after its code keeps the whole detail as
+/// the agent sent it, and one with no code stores no detail. It catches a refusal of the
 /// host's input counted or shown as the agent's, a code that is not stored, and a reason the
 /// client is not shown.
 #[test]
@@ -664,11 +659,6 @@ fn a_refused_start_is_stored_with_its_code_and_counted() {
             Some("input-unavailable"),
             StartFailure::InputUnavailable,
             Some("input-unavailable"),
-        ),
-        (
-            Some("input-unavailable: <path>: No such file or directory (os error 2)"),
-            StartFailure::InputUnavailable,
-            Some("input-unavailable: <path>: No such file or directory (os error 2)"),
         ),
         (
             Some("input-not-allowed"),

@@ -55,8 +55,8 @@ fn get(address: &str, path: &str) -> String {
     text
 }
 
-/// A sleeper that asks the route at every wait, once the agent has said where it is, and
-/// stops the agent at its `stop_at`th wait.
+/// A sleeper that asks the route at every wait, once the agent has said where it is (and, at the
+/// first wait, `/metrics` and `/version` too), and stops the agent at its `stop_at`th wait.
 struct Probe {
     log: Shared,
     answers: Rc<RefCell<Vec<String>>>,
@@ -72,6 +72,7 @@ impl Sleeper for Probe {
         answers.push(get(&address, "/healthz"));
         if answers.len() == 1 {
             answers.push(get(&address, "/metrics"));
+            answers.push(get(&address, "/version"));
         }
         match answers.len() > self.stop_at {
             true => Wake::Stop,
@@ -117,9 +118,11 @@ fn an_address_that_is_not_loopback_or_is_taken_or_is_no_address_ends_the_agent()
 /// Asserts the route of a running agent over a loopback socket bound to port 0: the agent
 /// says where it listens, the route answers `200` and `placeable` once the session is admitted,
 /// `503` with the reason, check and run of the taint the server's reply names, and `200` again
-/// when a later reply names none, `404` for another path, and the log holds one line for each
+/// when a later reply names none, `404` for another path, `200` with the program's version and
+/// its start (from the machine's clock) on `/version`, and the log holds one line for each
 /// change of the verdict. It catches a flag that binds nothing, a route that is not fed by the
-/// session, and a verdict that is not in the journal.
+/// session, a verdict that is not in the journal, and a `/version` that answers `404` or says
+/// another start than the one the program read.
 #[test]
 fn the_agent_serves_its_verdict_on_the_loopback_address_it_was_given() {
     let held = reply(
@@ -132,10 +135,12 @@ fn the_agent_serves_its_verdict_on_the_loopback_address_it_was_given() {
     let mut probe = Probe {
         log: log.clone(),
         answers: Rc::clone(&answers),
-        stop_at: 3,
+        stop_at: 4,
         budget: WakeBudget::new(),
     };
     let host = linux_host();
+    let machine = FakeMachine::new();
+    machine.clock.set_unix_ms(Some(1_800_000_000_999));
     let connector = ScriptConnector::of(script);
     let mut services = Services {
         platform: host.platform.clone(),
@@ -145,7 +150,7 @@ fn the_agent_serves_its_verdict_on_the_loopback_address_it_was_given() {
         dispatch: &Dialer,
         jitter: &mut Lowest,
         sleeper: &mut probe,
-        machine: Arc::new(FakeMachine::new()),
+        machine: Arc::new(machine),
         bundle: FakeHost::new(),
         long_bundle_values: false,
         worker_hook: None,
@@ -177,20 +182,30 @@ fn the_agent_serves_its_verdict_on_the_loopback_address_it_was_given() {
         "{}",
         answers[1]
     );
+    let version = format!(
+        "version {}\nstarted 1800000000\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let said = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{version}",
+        version.len()
+    );
+    assert_eq!(answers[2], said);
     assert!(
-        answers[2].starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
+        answers[3].starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
         "{}",
-        answers[2]
+        answers[3]
     );
     assert!(
-        answers[2].ends_with(
+        answers[3].ends_with(
             "\r\n\r\nnot placeable: the lease server holds a taint on this host \
              (reason residue, check daemonised-child, run r1)\n"
         ),
         "{}",
-        answers[2]
+        answers[3]
     );
-    assert_eq!(answers[3], placeable);
+    assert_eq!(answers[4], placeable);
     let text = log.text();
     let lines: Vec<&str> = text
         .lines()

@@ -8,7 +8,8 @@
 //! 1. **The listing is committed** ([`commit_listing`]). Each listed job is compared with the
 //!    store, one transaction per step, each step carrying the allocation change that goes with
 //!    it: `starting` moves placed to starting; `running` moves to running and stamps the start
-//!    (the wall clock runs from there); a result moves the job to its end (or, for a start
+//!    (the wall clock runs from there), and tells the metrics the time from the job's placement
+//!    to that commit ([`MetricsSink::job_started`]); a result moves the job to its end (or, for a start
 //!    refused for a cause of the host with an attempt left under the job's retry policy, back
 //!    to the queue for its next attempt, [`crate::job_retry`]) and its allocation to
 //!    releasing, and is acknowledged; a start the host refused as held (`host-held`), for
@@ -63,7 +64,7 @@ use js_jobs::{
     JobEnd, JobId, JobRecord, JobState, JobStoreError, LogLengths, Orphan, Output, ResourceUsage,
     StartFailure,
 };
-use js_types::{CpuSeries, HostId, MemorySeries, Resources};
+use js_types::{CpuSeries, HostId, MemorySeries, Os, Resources};
 use tracing::warn;
 
 use crate::job_alloc::{self, Freed};
@@ -160,6 +161,10 @@ pub(crate) struct BeatContext<'a> {
     /// What the registry books for the host, which a start of the whole host books; `None`
     /// when it is not known.
     pub(crate) shape: Option<&'a Resources>,
+    /// The operating system the host's agent reported (its `os` capability), which a job's
+    /// first move to running is counted under ([`MetricsSink::job_started`]); `None` for a host
+    /// that reported none the server knows.
+    pub(crate) os: Option<Os>,
     /// The sinks of live logs a start carries, when the server has one and the host's agent
     /// reported that it uploads ([`crate::logs`]); `None` otherwise.
     pub(crate) logs: Option<&'a LogGrants>,
@@ -444,7 +449,12 @@ fn report(
     let Some(result) = &held.result else {
         match held.state {
             HeldState::Starting => advance(jobs, job, JobState::Starting)?,
-            HeldState::Running => advance(jobs, job, JobState::Running)?,
+            HeldState::Running => {
+                let before = job.state;
+                let job = advance(jobs, job, JobState::Running)?;
+                tell_started(context, before, &job);
+                job
+            }
             HeldState::ExitedUnacked | HeldState::Unknown => job,
         };
         return Ok(None);
@@ -529,6 +539,21 @@ fn commit_result(
             Ok(Some(Ack::Stale))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Tells the metrics of `job`'s start when the listing just moved it to running from `before`
+/// (placed or starting), once its commit landed: from its placement to that commit, both the
+/// store's stamps (`placed_at` and `started_at`) and so the server's clock, never a host's. A
+/// job that was running already, one the listing could not move (ended, or queued again) and
+/// one without both stamps is not told.
+fn tell_started(context: &BeatContext<'_>, before: JobState, job: &JobRecord) {
+    let moved =
+        matches!(before, JobState::Placed | JobState::Starting) & (job.state == JobState::Running);
+    let stamps = job.started_at.zip(job.placed_at).filter(|_| moved);
+    if let Some((started_at, placed_at)) = stamps {
+        let took = started_at.since(placed_at);
+        context.metrics.job_started(context.os, took);
     }
 }
 
@@ -827,6 +852,10 @@ pub(crate) fn exclusive_of(live: &[(AllocationRecord, Option<JobRecord>)]) -> Op
 #[cfg(test)]
 #[path = "per_job_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "per_job_refused_tests.rs"]
+mod refused_tests;
 
 #[cfg(test)]
 #[path = "per_job_unknown_tests.rs"]

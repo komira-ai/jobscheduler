@@ -2,8 +2,9 @@
 //! `/proc/pressure/cpu`, which the per-second series reads.
 
 use js_agent::usage::{
-    HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_STAT, host_cpu, host_nonfile,
+    HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_SELF_STATUS, PROC_STAT, host_cpu, host_nonfile,
     parse_meminfo_nonfile_bytes, parse_meminfo_swap_used_bytes, parse_proc_stat_busy_usec,
+    parse_status_rss_bytes,
 };
 
 use crate::support::FakeFiles;
@@ -179,4 +180,31 @@ fn meminfo_swap_used_table() {
     assert_eq!(parse_meminfo_swap_used_bytes(""), None);
     let huge = "SwapTotal: 18446744073709551615 kB\nSwapFree: 0 kB\n";
     assert_eq!(parse_meminfo_swap_used_bytes(huge), Some(u64::MAX));
+}
+
+/// A `/proc/self/status` with the lines around `VmRSS`, which are not it.
+const STATUS: &str = "Name:\tjs-agent\nVmPeak:\t  900000 kB\nVmHWM:\t  300000 kB\n\
+                      VmRSS:\t  123456 kB\nRssAnon:\t   100000 kB\nThreads:\t4\n";
+
+/// Asserts the agent's own resident memory read from `/proc/self/status`: the `VmRSS` line in
+/// bytes (kibibytes times 1024), with or without the `kB` suffix, in any line order, an overflow
+/// saturating, and `None` for a missing line or a value that is not a number. Catches `VmHWM` or
+/// `RssAnon` read as `VmRSS`, kibibytes sent as bytes, and a missing line read as 0.
+#[test]
+fn status_rss_table() {
+    assert_eq!(parse_status_rss_bytes(STATUS), Some(123_456 * 1024));
+    let reversed = STATUS.lines().rev().collect::<Vec<_>>().join("\n");
+    assert_eq!(parse_status_rss_bytes(&reversed), Some(123_456 * 1024));
+    assert_eq!(parse_status_rss_bytes("VmRSS:\t7\n"), Some(7 * 1024));
+    assert_eq!(parse_status_rss_bytes("VmRSS: 0 kB\n"), Some(0));
+    let without = STATUS.replace("VmRSS", "VmRSX");
+    assert_eq!(parse_status_rss_bytes(&without), None);
+    assert_eq!(
+        parse_status_rss_bytes(&STATUS.replace("123456", "many")),
+        None
+    );
+    assert_eq!(parse_status_rss_bytes(""), None);
+    let huge = "VmRSS: 18446744073709551615 kB\n";
+    assert_eq!(parse_status_rss_bytes(huge), Some(u64::MAX));
+    assert_eq!(PROC_SELF_STATUS, "/proc/self/status");
 }

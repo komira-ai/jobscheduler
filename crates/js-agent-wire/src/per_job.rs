@@ -47,7 +47,10 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// remembers the fences of the jobs it stopped, was told to stop or saw end (the newest of
 /// them, a bounded number), keeps them in its state root across a restart, and runs
 /// nothing for a start whose fence is among them (a stop that names no allocation retires
-/// every fence of the job). The same job id under a new allocation is a new fence and
+/// every fence of the job, but for a [`StopReason::Replaced`] one of a job whose ended
+/// attempt the agent holds the fence of, which is for that attempt and retires nothing
+/// more). The
+/// same job id under a new allocation is a new fence and
 /// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
 /// it holds that wait to start are not started and their fences are retired, and the starts
 /// that reach it while the silence lasts are refused; its running jobs run on to their wall
@@ -856,6 +859,9 @@ pub struct JobResultAck {
 ///
 /// The agent stops the job whatever the reason, and an agent from before the field ignores
 /// it: the reason is what the agent tells its operator, never a second rule of what to stop.
+/// It only says which fences a stop of a job the agent does not hold retires: every fence of
+/// the job, but for a [`StopReason::Replaced`] stop of a job whose ended attempt the agent
+/// fenced, which is for that attempt alone.
 /// A reason this version does not know reads as [`StopReason::Unknown`], so a stop from a
 /// newer server is still a stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -206,10 +206,10 @@ impl FakeRuntime {
         });
     }
 
-    /// From now on `check_image` refuses every start named by its image with `code` and `why`,
-    /// as the Mac runtime does without a bundle store.
-    pub fn refuse_images(&self, code: &'static str, why: &str) {
-        self.state.borrow_mut().image_refusal = Some((code, why.to_owned()));
+    /// From now on `check_image` refuses every start named by its image with the code and why
+    /// of `refusal`, as a Mac does without a bundle store or while it fetches one; `None`: none.
+    pub fn refuse_images(&self, refusal: Option<(&'static str, &str)>) {
+        self.state.borrow_mut().image_refusal = refusal.map(|(code, why)| (code, why.to_owned()));
     }
 
     /// From now on `check_native` refuses every body with `code` and `why`; the runtime runs

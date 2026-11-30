@@ -9,7 +9,8 @@ use js_testkit::dir::TestDir;
 
 use super::{
     HANDOVER_FILE, HANDOVER_TEMP_FILE, HANDOVER_TEXT, Handover, Left, PROCESS_FILE,
-    PROCESS_TEMP_FILE, leave_process, read, remove, take_process, write,
+    PROCESS_TEMP_FILE, VERSION_FILE, VERSION_TEMP_FILE, leave_process, process_id, read, remove,
+    take_process, take_version, write,
 };
 
 fn scratch(name: &str) -> TestDir {
@@ -111,6 +112,9 @@ fn a_root_that_cannot_be_looked_in_is_no_request_and_a_removal_there_fails() {
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 
+/// The version the tests' processes say they run.
+const VERSION: &str = "0.1.0-before";
+
 /// The grace the tests' sessions were welcomed with.
 const GRACE: Duration = Duration::from_secs(15);
 
@@ -123,7 +127,7 @@ fn a_left_process_id_is_taken_once() {
     let dir = scratch("handover-process");
     let root = dir.path();
     assert_eq!(take_process(root, me()), Left::Absent);
-    leave_process(root, ID, GRACE).unwrap();
+    leave_process(root, ID, GRACE, VERSION).unwrap();
     let file = root.join(PROCESS_FILE);
     assert_eq!(fs::read_to_string(&file).unwrap(), format!("{ID}\n15000\n"));
     assert_eq!(
@@ -132,7 +136,13 @@ fn a_left_process_id_is_taken_once() {
     );
     assert!(!root.join(PROCESS_TEMP_FILE).exists());
     // Left again by a later hand-over, it is the later id.
-    leave_process(root, &ID.replace('0', "f"), Duration::from_secs(60)).unwrap();
+    leave_process(
+        root,
+        &ID.replace('0', "f"),
+        Duration::from_secs(60),
+        VERSION,
+    )
+    .unwrap();
     let written = fs::metadata(&file).unwrap().modified().ok();
     assert!(written.is_some());
     assert_eq!(
@@ -145,7 +155,7 @@ fn a_left_process_id_is_taken_once() {
     assert!(!file.exists());
     assert_eq!(take_process(root, me()), Left::Absent);
     // The handover file is another file: the process file does not stand for it.
-    leave_process(root, ID, GRACE).unwrap();
+    leave_process(root, ID, GRACE, VERSION).unwrap();
     assert_eq!(read(root, me()), Handover::Absent);
 }
 
@@ -158,7 +168,7 @@ fn a_process_file_that_breaks_the_form_is_not_used_and_is_removed() {
     let root = dir.path();
     let file = root.join(PROCESS_FILE);
 
-    leave_process(root, ID, GRACE).unwrap();
+    leave_process(root, ID, GRACE, VERSION).unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
         take_process(root, me()),
@@ -166,7 +176,7 @@ fn a_process_file_that_breaks_the_form_is_not_used_and_is_removed() {
     );
     assert!(!file.exists());
 
-    leave_process(root, ID, GRACE).unwrap();
+    leave_process(root, ID, GRACE, VERSION).unwrap();
     let other = me().wrapping_add(1);
     assert_eq!(
         take_process(root, other),
@@ -221,5 +231,105 @@ fn a_process_file_that_cannot_be_read_or_removed_is_not_used() {
         panic!("a root that is a file is read as an id or as none");
     };
     assert!(why.starts_with("it cannot be removed: "));
-    assert!(leave_process(&not_dir, ID, GRACE).is_err());
+    assert!(leave_process(&not_dir, ID, GRACE, VERSION).is_err());
+}
+
+/// Proves the version a stop leaves is written private, through its temporary file, as the
+/// version and the process id each on a line, beside a process file whose two lines are as they were (the release
+/// before this one reads the second as a number), and that the next process takes it once:
+/// read, removed, and gone for a later start. Catches a version put in the process file, a file
+/// left world-readable or half written, and one read twice.
+#[test]
+fn a_left_version_is_written_private_beside_the_process_file_and_taken_once() {
+    let dir = scratch("handover-version");
+    let root = dir.path();
+    assert_eq!(take_version(root, me()), Left::Absent);
+    leave_process(root, ID, GRACE, VERSION).unwrap();
+    let file = root.join(VERSION_FILE);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("0.1.0-before\n{ID}\n")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(PROCESS_FILE)).unwrap(),
+        format!("{ID}\n15000\n")
+    );
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!root.join(VERSION_TEMP_FILE).exists());
+    let written = fs::metadata(&file).unwrap().modified().ok();
+    assert_eq!(
+        take_version(root, me()),
+        Left::Kept {
+            text: format!("{VERSION}\n{ID}"),
+            written,
+        }
+    );
+    assert!(!file.exists());
+    assert_eq!(take_version(root, me()), Left::Absent);
+    // The process file is another file: taking the version leaves it.
+    assert!(root.join(PROCESS_FILE).exists());
+}
+
+/// Proves the process id is read from the first line of the process file and the file is left
+/// for the hello, and that there is none when no process file is there or it is empty. Catches
+/// a read that takes the file the next hello needs.
+#[test]
+fn the_process_id_is_read_and_the_process_file_left() {
+    let dir = scratch("handover-process-id");
+    let root = dir.path();
+    assert_eq!(process_id(root), None);
+    leave_process(root, ID, GRACE, VERSION).unwrap();
+    assert_eq!(process_id(root).as_deref(), Some(ID));
+    assert!(root.join(PROCESS_FILE).exists());
+    fs::write(root.join(PROCESS_FILE), "").unwrap();
+    assert_eq!(process_id(root), None);
+}
+
+/// Proves a version file that breaks the form (open to group and others, a link, another user's)
+/// is not used, says why, and is removed all the same, a link itself and not what it names.
+/// Catches a version taken from a file another user or a link put there.
+#[test]
+fn a_version_file_that_breaks_the_form_is_not_used_and_is_removed() {
+    let dir = scratch("handover-version-form");
+    let root = dir.path();
+    let file = root.join(VERSION_FILE);
+
+    leave_process(root, ID, GRACE, VERSION).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        take_version(root, me()),
+        Left::Refused("group or others have permission on it (mode 0644)".to_owned())
+    );
+    assert!(!file.exists());
+
+    let target = root.join("elsewhere");
+    fs::write(&target, "0.0.1\n").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&target, &file).unwrap();
+    assert_eq!(
+        take_version(root, me()),
+        Left::Refused("it is not a regular file (a link is not accepted)".to_owned())
+    );
+    assert!(fs::symlink_metadata(&file).is_err(), "the link is removed");
+    assert!(target.exists(), "what the link named is left");
+}
+
+/// Proves a version that cannot be left is no error: the process file is still written and
+/// leaving succeeds, and no version file is there for the next start. Catches a hand-over whose
+/// process id is lost to a version file that could not be written.
+#[test]
+fn a_version_that_cannot_be_left_does_not_fail_leaving_the_process_id() {
+    let dir = scratch("handover-version-fail");
+    let root = dir.path();
+    // A directory where the temporary file is written: the write fails, for root too.
+    fs::create_dir(root.join(VERSION_TEMP_FILE)).unwrap();
+    leave_process(root, ID, GRACE, VERSION).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join(PROCESS_FILE)).unwrap(),
+        format!("{ID}\n15000\n")
+    );
+    assert_eq!(take_version(root, me()), Left::Absent);
 }
