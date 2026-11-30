@@ -68,9 +68,10 @@ impl Shared {
     fn wait_reads(&self, n: usize) {
         let (lock, turn) = &*self.0;
         let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let (_, waited) = turn
+        let (state, waited) = turn
             .wait_timeout_while(state, GUARD, |state| state.reads < n)
             .unwrap_or_else(PoisonError::into_inner);
+        drop(state);
         assert!(!waited.timed_out(), "the thread never began read {n}");
     }
 
