@@ -44,7 +44,8 @@ fn refused(stderr: &str) -> Answer {
 struct Fake {
     root: PathBuf,
     calls: RefCell<Vec<String>>,
-    /// The program (by file name) whose run is refused, with what it says.
+    /// A command line (the program's file name and its arguments, joined by spaces) holding the
+    /// text is refused, with what it says.
     refuse: Option<(&'static str, &'static str)>,
     /// The program (by file name) that cannot be started, run or started.
     missing: Option<&'static str>,
@@ -115,7 +116,8 @@ impl Machine for Fake {
                 why: "No such file or directory (os error 2)".to_owned(),
             });
         }
-        if let Some((_, says)) = self.refuse.filter(|(refused, _)| *refused == name) {
+        let line = format!("{name} {}", args.join(" "));
+        if let Some((_, says)) = self.refuse.filter(|(text, _)| line.contains(text)) {
             return Ok(refused(says));
         }
         match name.as_str() {
@@ -174,6 +176,7 @@ impl Machine for Fake {
                 why: "No such file or directory (os error 2)".to_owned(),
             });
         }
+        std::fs::write(log, format!("{name} started\n")).expect("the log");
         self.started
             .borrow_mut()
             .push((program.to_path_buf(), args.to_vec(), log.to_path_buf()));
@@ -386,6 +389,7 @@ fn a_linux_run_installs_the_released_package_starts_its_unit_and_passes_once_the
     assert_eq!(
         machine.calls(),
         [
+            "dpkg-query --show apparmor crun uidmap xfsprogs".to_owned(),
             format!("truncate --size 4G {image}"),
             format!("mkfs.xfs -q {image}"),
             format!("mount -o loop,prjquota {image} {mount_point}"),
@@ -463,108 +467,6 @@ fn the_package_of_1013_fails_the_run_before_anything_is_installed() {
         run.status_json(),
         status("linux-amd64", "1.2.3", "package", why)
     );
-}
-
-#[test]
-fn a_directory_left_closed_on_the_disk_fails_the_install_step() {
-    // Catches: a host whose mount root or parent stays closed after boot's tmpfiles step (the
-    // agent's start check would then refuse to run jobs) read as installed.
-    let run = Run::new("disk-closed");
-    run.linux_assets(PACKAGED);
-    let mut machine = Fake::new(&run.root());
-    machine.reset = Some(("var/lib", 0o700));
-    let paths = run.paths();
-    let err = install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None)).unwrap_err();
-    let why = format!(
-        "{} has mode 0700 after the install: a job's ids cannot search it (others need x)",
-        run.root().join("var/lib").display()
-    );
-    assert_eq!(err, Error::Failed(format!("install-smoke install: {why}")));
-    assert_eq!(
-        run.status_json(),
-        status("linux-amd64", "1.2.3", "install", &why)
-    );
-
-    let run = Run::new("disk-missing");
-    run.linux_assets(PACKAGED);
-    let mut machine = Fake::new(&run.root());
-    machine.tmpfiles = false;
-    let paths = run.paths();
-    let Err(Error::Failed(why)) =
-        install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None))
-    else {
-        panic!("failed");
-    };
-    // The mount point is made before the mount; nothing makes the scratch root.
-    assert_eq!(
-        why,
-        format!(
-            "install-smoke install: {}: No such file or directory (os error 2)",
-            run.root().join("var/lib/js-agent/scratch/runs").display()
-        )
-    );
-}
-
-#[test]
-fn a_program_of_the_install_that_fails_names_itself_and_ends_the_run() {
-    // Catches: a failed mount or package install read as a pass, or reported without the command.
-    let run = Run::new("refused");
-    run.linux_assets(PACKAGED);
-    let mut machine = Fake::new(&run.root());
-    machine.refuse = Some(("mount", "mount: /dev/loop0: not a block device"));
-    let paths = run.paths();
-    let err = install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None)).unwrap_err();
-    let why = format!(
-        "mount -o loop,prjquota {} {} failed: mount: /dev/loop0: not a block device",
-        run.work().join("scratch.xfs").display(),
-        run.root().join(SCRATCH).display()
-    );
-    assert_eq!(err, Error::Failed(format!("install-smoke install: {why}")));
-    assert_eq!(machine.calls().len(), 3);
-
-    let run = Run::new("missing-dpkg");
-    run.linux_assets(PACKAGED);
-    let mut machine = Fake::new(&run.root());
-    machine.missing = Some("dpkg");
-    let paths = run.paths();
-    let err = install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None)).unwrap_err();
-    assert_eq!(
-        err,
-        Error::Failed(
-            "install-smoke install: dpkg: No such file or directory (os error 2)".to_owned()
-        )
-    );
-}
-
-#[test]
-fn a_unit_or_a_server_that_cannot_be_started_ends_the_run_at_its_step() {
-    // Catches: a run that goes on to wait for a host whose agent or server never started.
-    let run = Run::new("no-unit");
-    run.linux_assets(PACKAGED);
-    let mut machine = Fake::new(&run.root());
-    machine.refuse = Some(("systemctl", "Unit js-agent-crun.service not found."));
-    let paths = run.paths();
-    let err = install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None)).unwrap_err();
-    assert_eq!(
-        err,
-        Error::Failed(
-            "install-smoke agent: systemctl daemon-reload failed: Unit js-agent-crun.service not found."
-                .to_owned()
-        )
-    );
-
-    let run = Run::new("no-server");
-    run.linux_assets(PACKAGED);
-    let mut machine = Fake::new(&run.root());
-    machine.missing = Some("js-lease-server");
-    let paths = run.paths();
-    let Err(Error::Failed(why)) =
-        install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None))
-    else {
-        panic!("failed");
-    };
-    assert!(why.starts_with("install-smoke server: "), "{why}");
-    assert_eq!(run.status_json()["step"], "server");
 }
 
 #[test]
@@ -666,7 +568,39 @@ fn never_live(
     // It looked for the whole wait and no longer.
     assert_eq!(machine.now(), LIVE_WITHIN);
     assert_eq!(run.status_json()["step"], "live");
-    why
+    // The last lines of the run's logs follow what was seen: the server's, and the agent's on
+    // macOS (the Linux agent's are its unit's journal).
+    let mut logs = format!(
+        "\n{}:\njs-lease-server started",
+        run.work().join("server.log").display()
+    );
+    if platform == Platform::MacosArm64 {
+        logs.push_str(&format!(
+            "\n{}:\njs-agent started",
+            run.work().join("agent.log").display()
+        ));
+    }
+    assert!(why.contains(&logs), "{why}");
+    why.replacen(&logs, "", 1)
+}
+
+#[test]
+fn a_log_is_cut_to_its_last_lines_and_a_missing_one_is_none() {
+    // Catches: a failed run's detail that carries a whole log, or none of it.
+    let dir = scratch("tail");
+    let log = dir.join("server.log");
+    let text: String = (1..=TAIL_LINES + 10)
+        .map(|n| format!("line {n}\n"))
+        .collect();
+    std::fs::write(&log, text).expect("log");
+    let last: Vec<String> = (11..=TAIL_LINES + 10)
+        .map(|n| format!("line {n}"))
+        .collect();
+    assert_eq!(
+        tail(&log),
+        Some(format!("{}:\n{}", log.display(), last.join("\n")))
+    );
+    assert_eq!(tail(&dir.join("agent.log")), None);
 }
 
 #[test]
@@ -747,86 +681,6 @@ fn a_linux_host_never_live_adds_the_units_journal_when_it_can_be_read() {
         ),
         lead
     );
-}
-
-#[test]
-fn assets_that_do_not_hold_the_release_fail_the_first_step_and_still_write_the_status() {
-    // Catches: a run that installs bytes the release's sums do not vouch for, or that leaves no
-    // status for the recorder when it fails early.
-    let run = Run::new("no-assets");
-    let machine = Fake::new(&run.root());
-    let paths = run.paths();
-    let Err(Error::Failed(why)) =
-        install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None))
-    else {
-        panic!("failed");
-    };
-    assert!(why.starts_with("install-smoke assets: read "), "{why}");
-    assert_eq!(run.status_json()["version"], "");
-
-    let run = Run::new("tampered");
-    run.linux_assets(PACKAGED);
-    let target = Platform::LinuxAmd64.target();
-    std::fs::write(
-        run.assets().join(format!("js-1.2.3-{target}.tar.gz")),
-        b"other",
-    )
-    .expect("tamper");
-    let machine = Fake::new(&run.root());
-    let paths = run.paths();
-    let Err(Error::Failed(why)) =
-        install_smoke(&machine, &run.smoke(Platform::LinuxAmd64, &paths, None))
-    else {
-        panic!("failed");
-    };
-    assert!(
-        why.starts_with(&format!(
-            "install-smoke assets: js-1.2.3-{target}.tar.gz: sha256 "
-        )),
-        "{why}"
-    );
-    assert_eq!(run.status_json()["version"], "1.2.3");
-    assert_eq!(machine.calls(), Vec::<String>::new());
-
-    // An archive the sums vouch for that does not unpack.
-    let run = Run::new("broken-archive");
-    run.macos_assets();
-    let client = format!("js-1.2.3-{}.tar.gz", Platform::MacosArm64.target());
-    let agent = format!("js-agent-1.2.3-{}.tar.gz", Platform::MacosArm64.target());
-    let agent_bytes = std::fs::read(run.assets().join(&agent)).expect("agent");
-    write_assets(
-        &run.assets(),
-        &[(agent, agent_bytes), (client, b"not gzip".to_vec())],
-        &[],
-    );
-    let machine = Fake::new(&run.root());
-    let paths = run.paths();
-    let server = run.dir.join("built/js-lease-server");
-    let Err(Error::Failed(why)) = install_smoke(
-        &machine,
-        &run.smoke(Platform::MacosArm64, &paths, Some(&server)),
-    ) else {
-        panic!("failed");
-    };
-    assert!(why.starts_with("install-smoke unpack: unpack "), "{why}");
-}
-
-#[test]
-fn a_status_file_that_cannot_be_written_is_an_error_of_its_own() {
-    // Catches: a run that reports a pass the recorder never sees.
-    let run = Run::new("no-status");
-    run.macos_assets();
-    std::fs::create_dir_all(run.status()).expect("a directory where the file goes");
-    let machine = Fake::new(&run.root());
-    let paths = run.paths();
-    let server = run.dir.join("built/js-lease-server");
-    let Err(Error::Spawn { what, .. }) = install_smoke(
-        &machine,
-        &run.smoke(Platform::MacosArm64, &paths, Some(&server)),
-    ) else {
-        panic!("a spawn error");
-    };
-    assert_eq!(what, format!("write {}", run.status().display()));
 }
 
 #[test]
@@ -914,4 +768,5 @@ fn the_host_list_is_read_for_this_host_alone() {
     assert_eq!(host_seen("not json"), None);
 }
 
+mod failures;
 mod real;

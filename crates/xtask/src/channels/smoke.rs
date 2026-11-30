@@ -14,15 +14,17 @@
 //! | `assets` | finds the release in `SHA256SUMS` (the one js-agent archive of the platform's target it lists) and checks every file the run installs against it ([`asset::verify`]) |
 //! | `package` | (Linux) reads the `.deb`'s tmpfiles.d file and refuses one that closes a directory a job's ids walk down to its run directory ([`asset::walk_problems`]), as komira-ai/jobscheduler#1013's package did (scratch `0700`) |
 //! | `unpack` | unpacks the client's archive, the lease server's (unless `--server-bin`) and, on macOS, the agent's |
-//! | `install` | (Linux) as a farm host is set up: an XFS image with project quota mounted on the scratch mount point, `dpkg --install` of the `.deb`, then `systemd-tmpfiles --create` of its tmpfiles.d file, as boot applies it; then every directory from `/var` down to the scratch root must let others search it |
+//! | `install` | (Linux) the runner has the distribution's packages the agent needs and the package does not depend on ([`HOST_PACKAGES`]); then, as a farm host is set up: an XFS image with project quota mounted on the scratch mount point, `dpkg --install` of the `.deb`, then `systemd-tmpfiles --create` of its tmpfiles.d file, as boot applies it; then every directory from `/var` down to the scratch root must let others search it |
 //! | `server` | starts the throwaway lease server on the loopback, with a pool the agent joins by a join token, the job service on, as the install page's "Start the server" says |
 //! | `agent` | (Linux) writes the join token and the flags file the packaged `js-agent-crun.service` reads and starts that unit; (macOS) starts the archive's `js-agent --no-jobs` |
 //! | `live` | within [`LIVE_WITHIN`], the released client (`js host list`) lists the host live with the release's version and the agent's health route answers 200 |
 //!
 //! The status file (`--status`) is written whatever the outcome: one JSON object with the
 //! platform, the release's version (empty when the assets named none), whether the run passed, the
-//! exit status, the step that failed and why. The workflow uploads it; a run is green when every
-//! platform's file says it passed.
+//! exit status, the step that failed and why; when the host was never live, the why ends with the
+//! last lines of the run's logs (`server.log`, and `agent.log` on macOS) and, on Linux, of the
+//! unit's journal. The workflow uploads it with the logs; a run is green when every platform's
+//! file says it passed.
 //!
 //! What it does not do: run a job. The install page's "Submit a job" example needs an image the
 //! agent may pull, and the agent refuses Docker Hub (its token realm is another host) while the
@@ -86,6 +88,11 @@ pub const DISK_WALK: [&str; 5] = [
     "var/lib/js-agent/scratch",
     "var/lib/js-agent/scratch/runs",
 ];
+
+/// The distribution's packages the crun agent needs that the `.deb` does not depend on (the host's
+/// part, `packaging/js-agent/deb/README.md`), and `xfsprogs` for the scratch image: a runner
+/// image without one fails the `install` step naming it.
+pub const HOST_PACKAGES: [&str; 4] = ["apparmor", "crun", "uidmap", "xfsprogs"];
 
 /// The packaged agent unit the farm's hosts run.
 pub const UNIT: &str = "js-agent-crun.service";
@@ -250,12 +257,11 @@ fn health_status(addr: &str) -> Option<String> {
     use std::io::{Read as _, Write as _};
     let timeout = Some(Duration::from_secs(5));
     let mut stream = std::net::TcpStream::connect(addr).ok()?;
-    stream.set_read_timeout(timeout).ok()?;
-    stream
-        .write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n")
-        .ok()?;
+    // A failure of any of these leaves an answer that is short or empty, which is not a 200.
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n");
     let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).ok()?;
+    let _ = stream.read_to_end(&mut answer);
     let text = String::from_utf8_lossy(&answer);
     let first = text.lines().next()?;
     let mut fields = first.split(' ');
@@ -343,6 +349,10 @@ fn steps(
         Some(bin) => bin.to_path_buf(),
         None => unpack(&needed[2])?.join("js-lease-server"),
     };
+    let agent = match &deb {
+        Some(_) => None,
+        None => Some(unpack(&needed[0])?.join("js-agent")),
+    };
 
     if let Some(deb) = &deb {
         progress.step = "install";
@@ -356,19 +366,22 @@ fn steps(
     lines.push(format!("the lease server is started on {SERVER_LISTEN}"));
 
     progress.step = "agent";
-    let _agent = match &deb {
-        Some(_) => start_unit(machine, smoke.root)?,
-        None => start_agent(machine, smoke, &unpack(&needed[0])?.join("js-agent"))?,
+    let _agent = match &agent {
+        None => start_unit(machine, smoke.root)?,
+        Some(agent) => start_agent(machine, smoke, agent)?,
     };
 
     progress.step = "live";
     let token = server_dir.join("client-token");
     let seen = wait_live(machine, &client, &token, &version).map_err(|why| {
-        let tail = deb.as_ref().and_then(|_| journal(machine));
-        Error::Failed(match tail {
-            Some(tail) => format!("{why}\n{tail}"),
-            None => why,
-        })
+        let mut detail = why;
+        let logs = ["server.log", "agent.log"].map(|name| tail(&smoke.work.join(name)));
+        let journal = deb.as_ref().and_then(|_| journal(machine));
+        for part in logs.into_iter().chain([journal]).flatten() {
+            detail.push('\n');
+            detail.push_str(&part);
+        }
+        Error::Failed(detail)
     })?;
     lines.push(seen);
     progress.step = "done";
@@ -384,7 +397,10 @@ fn install(machine: &dyn Machine, smoke: &Smoke<'_>, deb: &Path) -> Result<(), E
         .map_err(Error::spawn(format!("make {}", mount_point.display())))?;
     let tmpfiles = smoke.root.join(asset::TMPFILES.trim_start_matches('/'));
     let text = |path: &Path| path.display().to_string();
+    let mut prerequisites = vec!["--show".to_owned()];
+    prerequisites.extend(HOST_PACKAGES.map(str::to_owned));
     for (program, args) in [
+        ("dpkg-query", prerequisites),
         (
             "truncate",
             vec!["--size".into(), SCRATCH_SIZE.into(), text(&image)],
@@ -586,10 +602,23 @@ fn wait_live(
     }
 }
 
+/// How many of a log's last lines a failed run's detail carries.
+pub const TAIL_LINES: usize = 50;
+
+/// The last [`TAIL_LINES`] lines of the log at `path`, headed by its name; none when there is
+/// no such log (the Linux agent logs to the journal).
+fn tail(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    let last = &lines[lines.len().saturating_sub(TAIL_LINES)..];
+    Some(format!("{}:\n{}", path.display(), last.join("\n")))
+}
+
 /// The unit's last lines of journal, for a run whose host was never live; none when the journal
 /// cannot be read.
 fn journal(machine: &dyn Machine) -> Option<String> {
-    let args = ["--unit", UNIT, "--no-pager", "--lines", "50"].map(str::to_owned);
+    let lines = TAIL_LINES.to_string();
+    let args = ["--unit", UNIT, "--no-pager", "--lines", &lines].map(str::to_owned);
     machine
         .run(Path::new("journalctl"), &args)
         .ok()

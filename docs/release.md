@@ -856,7 +856,7 @@ platform is a job on a fresh hosted runner: Linux amd64 (`ubuntu-24.04`), Linux 
 | `assets` | `SHA256SUMS` names one js-agent archive of the platform's target (the release's version), and each file the run installs is listed there with its bytes' digest |
 | `package` | (Linux) the `.deb`'s tmpfiles.d file (`/usr/lib/tmpfiles.d/js-agent-crun.conf`, read out of the package's own bytes) gives `/var/lib/js-agent`, the scratch mount point and the scratch root a mode others can search (`x`): a crun job's ids walk down them to their run directory |
 | `unpack` | the client's archive, the lease server's and (macOS) the agent's unpack |
-| `install` | (Linux) a 4 GiB XFS image is mounted with project quota on `/var/lib/js-agent/scratch`, `dpkg --install` installs the `.deb`, `systemd-tmpfiles --create` applies its tmpfiles.d file as boot does, and every directory from `/var` down to the scratch root then lets others search it |
+| `install` | (Linux) the runner has the distribution's packages the agent needs and the `.deb` does not depend on (`apparmor`, `crun`, `uidmap`, and `xfsprogs` for the scratch image, by `dpkg-query --show`), a 4 GiB XFS image is mounted with project quota on `/var/lib/js-agent/scratch`, `dpkg --install` installs the `.deb`, `systemd-tmpfiles --create` applies its tmpfiles.d file as boot does, and every directory from `/var` down to the scratch root then lets others search it |
 | `server` | the throwaway lease server starts on the loopback (`127.0.0.1:7300`, the job service on `127.0.0.1:7301`) with a pool of one host the agent joins by a join token |
 | `agent` | (Linux) the join token and the flags file (`--server`, `--pool`, `--host-id`) are written to `/etc/js-agent` and `js-agent-crun.service`, the unit hostkeeper runs, is started; (macOS) the archive's `js-agent --no-jobs` is started |
 | `live` | within 180 s the release's client (`js --json host list`) lists the host live at the release's version and the agent's health route (`127.0.0.1:7311/healthz`) answers 200 |
@@ -865,8 +865,9 @@ The lease server is the release's archive on Linux. The release ships none for m
 workflow builds `js-lease-server` from its own commit; that and xtask are all it builds. Each job
 uploads the artifact `install-smoke-<platform>`: the status file `<platform>.json`, one JSON object
 (`platform`, `version`, `passed`, `exit`, `step`, `detail`) written whatever the outcome, and the
-server's and the agent's logs. On Linux a host that is never live adds the unit's last journal lines
-to the detail.
+run's logs: the server's, and on macOS the agent's (the Linux agent logs to the journal). When the
+host is never live, the detail ends with the last 50 lines of each log and, on Linux, of the unit's
+journal.
 
 What it does not run: a job. The install page's "Submit a job" example needs an image the agent may
 pull, and the agent refuses Docker Hub (its token realm is another host) while the release publishes

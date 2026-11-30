@@ -16,7 +16,9 @@
 #
 # What. `gh release download` takes the assets of the tag (or of the latest release) with
 # `SHA256SUMS`; `cargo xtask channels install-smoke` (crates/xtask/src/channels/smoke.rs), run as
-# root, checks them against the sums, refuses a package whose tmpfiles.d file closes a directory
+# root, checks them against the sums, checks on Linux that the runner has the distribution's
+# packages the agent needs and the package does not depend on (apparmor, crun, uidmap, and
+# xfsprogs for the scratch image), refuses a package whose tmpfiles.d file closes a directory
 # a job's ids walk down (komira-ai/jobscheduler#1013's shape), installs the `.deb` on Linux (an XFS
 # image with project quota on the scratch mount point, `dpkg --install`, then the package's
 # tmpfiles.d file applied as boot applies it) or unpacks the agent's archive on macOS, starts the
@@ -28,7 +30,9 @@
 #
 # The result. Each job uploads the artifact `install-smoke-<platform>`: the status file
 # `<platform>.json` (platform, version, passed, exit, the step that failed and why), written
-# whatever the outcome, and the server's and agent's logs. A job is green only when the run passed.
+# whatever the outcome, and the run's logs: the server's, and on macOS the agent's (the Linux
+# agent logs to the journal, whose last lines a failed run's status carries). A job is green only
+# when the run passed.
 #
 # One job definition, `contents: read` alone (to download the release), no secret, no
 # environment. Every step is one command, and no command expands an expression: it reads its
