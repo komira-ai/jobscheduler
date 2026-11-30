@@ -526,6 +526,16 @@ impl Profiles {
 }
 
 impl JobSizes {
+    /// The life of `key`'s class at the flat number `flat_millis` ([`Curve::level`]), which a
+    /// running job of the class that books flat is charged by: `Some` for a class with a profile
+    /// (under [`Curves::Shadow`] and [`Curves::On`]), whatever its checks; `None` otherwise, and
+    /// the job is charged its flat number at every slot.
+    pub(crate) fn life_of(&self, key: &Key, flat_millis: u64) -> Option<Curve> {
+        let profiles = self.profiles.as_ref();
+        let class = profiles.and_then(|profiles| profiles.classes.get(key));
+        class.map(|class| Curve::level(&class.cpu, flat_millis))
+    }
+
     /// The CPU curve `key`'s class books under [`Curves::On`] for a job whose flat CPU is
     /// `flat_millis`, at `now` ([`Curve::of`]): `Some` for a class
     /// with a profile (so under [`Curves::Shadow`] and [`Curves::On`]) that has kept a run, while

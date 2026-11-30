@@ -164,6 +164,21 @@ impl Curve {
         Self { booking, reach }
     }
 
+    /// The curve of a class that books one flat number, `flat_millis` at every slot, with the
+    /// reach of `profile`'s slots: a running job of the class is then charged its flat number
+    /// weighted by the share of the class's runs that lasted to each slot ahead
+    /// ([`Curve::charge`]), so a job near the end of its class's runs is charged less ahead
+    /// than one that just started, where a flat charge held it at every slot for as long as it
+    /// ran. A job booked flat still books `flat_millis` at every slot when it is placed.
+    pub fn level(profile: &Profile, flat_millis: u64) -> Self {
+        let mut reach: Vec<usize> = (0..START_SLOTS).map(|s| profile.slot_runs(s)).collect();
+        reach.push(profile.tail_runs());
+        Self {
+            booking: vec![flat_millis; CURVE_SLOTS],
+            reach,
+        }
+    }
+
     /// What a job books at `slot`; a slot past [`TAIL_SLOT`] reads [`TAIL_SLOT`].
     pub fn booking(&self, slot: usize) -> u64 {
         self.booking[slot.min(TAIL_SLOT)]

@@ -465,3 +465,97 @@ fn a_slot_ahead_past_the_start_slots_is_the_tail() {
     assert_eq!(c.charge(0, TAIL_SLOT + 5, 777), 1000);
     assert_eq!(c.charge(2000, usize::MAX, 777), 1000, "no overflow");
 }
+
+/// A class of 4 runs of 40 s, 4 of 80 s and `long` of 130 s, all clean: 12 runs with `long` at
+/// 4, whose slots 0 to 19 all reached, slots 20 to 39 8 of them, slots 40 to 63 and the tail
+/// the `long`.
+fn lasting(long: usize) -> Profile {
+    let mut p = class(&[32; 40], 4);
+    learn(&mut p, &[32; 80], 4);
+    learn(&mut p, &[32; 130], long);
+    p
+}
+
+/// Asserts that the level curve of a class books the flat number it is given, 1000, at every
+/// one of the 65 slots (and for a slot past the tail), whatever the runs used (the runs here
+/// used 2000 m), and reaches what the profile's runs reached: 12 at slots 0 to 19, 8 at 20 to
+/// 39, 4 at 40 to 63 and 4 in the tail, each the profile's own count of runs that lasted to it.
+/// Catches a level that books the profile's percentiles, one whose reach is not the profile's
+/// (so a charge weights by the wrong share), and a tail slot that books nothing.
+#[test]
+fn a_level_books_its_flat_number_at_every_slot_and_reaches_what_the_runs_reached() {
+    let p = lasting(4);
+    let c = Curve::level(&p, 1000);
+    for s in 0..CURVE_SLOTS {
+        assert_eq!(c.booking(s), 1000, "slot {s}");
+    }
+    assert_eq!(c.booking(usize::MAX), 1000);
+    assert_eq!(c.peak(), 1000);
+    for s in 0..TAIL_SLOT {
+        assert_eq!(c.reach(s), p.slot_runs(s), "slot {s}");
+    }
+    assert_eq!(c.reach(TAIL_SLOT), p.tail_runs());
+    let reach = |s| c.reach(s);
+    assert_eq!((reach(0), reach(19), reach(20), reach(39)), (12, 12, 8, 8));
+    assert_eq!((reach(40), reach(63), reach(TAIL_SLOT)), (4, 4, 4));
+    assert_eq!(reach(TAIL_SLOT + 9), 4);
+}
+
+/// Asserts that a running job of a level is charged its flat number weighted by the share of the
+/// runs at its slot that lasted to the slot ahead, rounded up. With flat 1000 over the 12 runs
+/// of `lasting(4)`: a job at age 0 is charged 1000 while all 12 reach (k 0 to 19), 1000 x 8 / 12
+/// = 666.67 so 667 where 8 reach (k 20, 39), 1000 x 4 / 12 = 333.33 so 334 where 4 reach (k 40,
+/// 63) and in the tail (k 64 and past it); a job at 40 s (slot 20, 8 reach) is charged 1000
+/// at k 0 and 1000 x 4 / 8 = 500 from k 20 on, the tail included.
+/// Catches a level charged flat at every slot ahead (the old rule), a share that rounds down,
+/// and a weight taken against the runs of slot 0 instead of the job's own slot.
+#[test]
+fn a_running_job_of_a_level_is_charged_its_flat_number_by_the_share_that_lasted() {
+    let c = Curve::level(&lasting(4), 1000);
+    let at_start = |k| c.charge(0, k, 555);
+    assert_eq!((at_start(0), at_start(19)), (1000, 1000));
+    assert_eq!((at_start(20), at_start(39)), (667, 667));
+    assert_eq!((at_start(40), at_start(63)), (334, 334));
+    assert_eq!((at_start(TAIL_SLOT), at_start(TAIL_SLOT + 5)), (334, 334));
+    let at_40s = |k| c.charge(40_000, k, 555);
+    assert_eq!((at_40s(0), at_40s(19)), (1000, 1000));
+    assert_eq!((at_40s(20), at_40s(43)), (500, 500));
+    assert_eq!(at_40s(TAIL_SLOT), 500);
+}
+
+/// Asserts that a job of a level whose own slot fewer than 4 runs reached is charged the flat
+/// number the caller gives (555, not the level's 1000) at every slot ahead, the tail slot
+/// included, while the job one slot younger (slot 39, reached by 7 of the 11 runs) is weighted:
+/// 1000 at k 0 and 1000 x 3 / 7 = 428.57 so 429 at k 1, where 3 runs reach slot 40. A class with
+/// no runs reaches no slot, so its jobs are charged the caller's flat number.
+/// Catches a level that weights by a share of a handful of runs, and one that charges the
+/// level's own number where the runs have run out.
+#[test]
+fn a_job_of_a_level_past_the_recorded_runs_is_charged_the_flat_it_is_given() {
+    let c = Curve::level(&lasting(3), 1000);
+    for k in [0, 1, 24, TAIL_SLOT, TAIL_SLOT + 3] {
+        assert_eq!(c.charge(80_000, k, 555), 555, "k {k}");
+    }
+    assert_eq!(c.charge(78_000, 0, 555), 1000);
+    assert_eq!(c.charge(78_000, 1, 555), 429);
+    let empty = Curve::level(&Profile::new(CPU_UNIT), 1000);
+    assert_eq!((empty.reach(0), empty.reach(TAIL_SLOT)), (0, 0));
+    assert_eq!(empty.booking(0), 1000);
+    for k in [0, 7, TAIL_SLOT] {
+        assert_eq!(empty.charge(0, k, 555), 555, "k {k}");
+    }
+}
+
+/// Asserts that a job past 128 s of a level is charged the level's flat number at every slot,
+/// unweighted (1000 whatever the share of runs that lasted, and whatever the flat the caller
+/// gives, 555): the tail slot books the flat number.
+/// Catches a tail charge that is weighted or falls back to the caller's flat number.
+#[test]
+fn a_job_of_a_level_in_the_tail_is_charged_the_flat_number() {
+    let c = Curve::level(&lasting(4), 1000);
+    for age in [128_000, 500_000] {
+        for k in [0, 1, 40, TAIL_SLOT, TAIL_SLOT + 3] {
+            assert_eq!(c.charge(age, k, 555), 1000, "age {age} k {k}");
+        }
+    }
+}

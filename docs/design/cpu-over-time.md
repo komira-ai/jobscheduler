@@ -474,7 +474,8 @@ negative and fades; each release reads the other's results.
   live mode's other setting is `--curve-hosts`, the flag of the file key `server.curve_hosts`
   ([placement-profiles-live.md](placement-profiles-live.md) section 5); a job waits for its curve to fit with no wait
   bound (the removed `--curve-max-wait-seconds` and `server.curve_max_wait_seconds` are refused at start); the slot length, horizon, run minimum and fit
-  ratio are the profile's constants, not settings, and the readings residual is carried, not faded.
+  ratio are the profile's constants, not settings, and the readings residual, carried and not faded here, is faded into the
+  predictions in both directions in [placement-profiles-live.md](placement-profiles-live.md) section 3.
 
 ## 14. Considered and not chosen
 - **A reserve from the classes' spread:** 0.8% less total time than today's rule at the recorded speed, 5% more at 4x
