@@ -41,9 +41,10 @@ enum PredictionBasis {
   PREDICTION_BASIS_NAMED = 2;
   // The job's class has no profile, so the flat number is the prediction.
   PREDICTION_BASIS_NO_PROFILE = 3;
-  // The class has a CPU curve that did not pass every check, so the flat number is the
-  // prediction; CpuPrediction.failed_checks names the checks that failed. Memory
-  // never has this basis.
+  // The class has a CPU profile but no curve to book, so the flat number is the prediction;
+  // CpuPrediction.failed_checks names the checks that failed. A class books its curve from
+  // its first CPU run kept, so a profile with none; a server of a release before booked a
+  // curve only while all four checks held. Memory never has this basis.
   PREDICTION_BASIS_GATED = 4;
   // The memory of the job's class was not scored, so the flat number is the prediction.
   // CPU never has this basis.
@@ -190,7 +191,8 @@ message CpuPrediction {
   // host the settings name for curves.
   bool judged_by_curve = 5;
   // The curve of the job's kind, in millicores: 65 values, as for curve_millis. Set when the
-  // class has no passing curve and the kind's passes. It booked the job when the basis is
+  // class has no curve and the kind has one (for a server of a release before: no passing
+  // curve, and the kind's passed). It booked the job when the basis is
   // CURVE (the kind curves mode on); with any other basis it is recorded and booked nothing.
   // Empty when there is none.
   repeated uint64 kind_curve_millis = 6;

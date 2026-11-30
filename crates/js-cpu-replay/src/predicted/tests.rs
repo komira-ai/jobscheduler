@@ -38,7 +38,7 @@ const HOST_MEMORY_HEAD: &str = "\n### Host memory, by the worst slot's use above
 /// The text under the heading of the kind-curves section.
 const KINDS_TEXT: &str = "A class-curve placement has the curve basis and no kind curve. A \
     kind-curve placement has a kind curve: the curve of the job's kind, present when its class \
-    has no passing curve; it booked the job when its host booked it by curve (booked) and booked \
+    has no curve; it booked the job when its host booked it by curve (booked) and booked \
     nothing otherwise (shadow: it would have booked, or was only judged by). A run overran a curve when its peak CPU is \
     more than 25% above the curve's peak over the slots its seconds reach. Short core-s is the \
     CPU used above the curve, summed over the seconds of the runs with a CPU series.\n";

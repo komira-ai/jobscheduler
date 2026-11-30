@@ -155,6 +155,10 @@
 //! mean is above the level, so it can only raise its class. [`series_agrees`] says
 //! whether a recorded CPU series matches the run's exact CPU time within 5%.
 //!
+//! A [`Curve`] reads a CPU profile into what a job of the class books at each slot of its
+//! age, from the class's first kept run: each start slot books the decayed mean of the runs
+//! that reached it. More runs refine it; the [`Checks`] measure the fit and gate nothing.
+//!
 //! [`Profile::tail_p90`] is the 90th percentile of the runs' peaks after 128 s, which a
 //! memory profile needs: its tail mean is no bound on what a run holds at once. A
 //! [`MemoryCurve`] reads a memory profile into what a job of the class would hold at each slot
