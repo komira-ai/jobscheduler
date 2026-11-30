@@ -268,6 +268,7 @@ fn the_node_layout_is_pinned() {
         (13, b"proc-9".to_vec()),
         (14, [number(3), b"2.0.1".to_vec()].concat()),
         (17, [number(3), number(32 << 30)].concat()),
+        (18, [number(3), number(1_700_000_000)].concat()),
     ];
     fields.extend(shape_fields(20, 2000, 4096, 2, "a100", 9, &[b"zone", b"a"]));
     fields.extend(shape_fields(
