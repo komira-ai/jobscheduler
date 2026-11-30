@@ -31,6 +31,8 @@ mod engine_rig;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
+mod restart_tests;
+#[cfg(test)]
 mod walk_tests;
 #[cfg(test)]
 mod wiring_tests;
