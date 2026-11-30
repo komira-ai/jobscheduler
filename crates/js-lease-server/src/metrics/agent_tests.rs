@@ -79,7 +79,9 @@ async fn beat_with(rig: &Rig, host: &str, load: NodeLoad) {
 /// The series of the three agent families in the answer of `rig`'s metrics router to a private
 /// peer's `GET /metrics`.
 async fn agent_series(rig: &Rig) -> Vec<String> {
-    let app = router(shared_over(rig), Arc::new(Recorder::default()));
+    let procfs = super::process_tests::procfs("agent");
+    let process = super::Process::start(&procfs);
+    let app = router(shared_over(rig), Arc::new(Recorder::default()), process);
     let mut request = HttpRequest::get("/metrics").body(Body::empty()).unwrap();
     let peer: SocketAddr = "10.0.0.9:4000".parse().unwrap();
     request.extensions_mut().insert(ConnectInfo(peer));
