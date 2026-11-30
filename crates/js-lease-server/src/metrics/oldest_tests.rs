@@ -131,7 +131,7 @@ fn the_recorder_keeps_the_longest_wait_until_a_take_sets_it_back() {
     let secs = Duration::from_secs;
     assert_eq!(recorder.take_oldest_queued(), [secs(90), secs(60)]);
     assert_eq!(recorder.take_oldest_queued(), [Duration::ZERO; 2]);
-    let sink = PassSink(&recorder);
+    let sink = PassSink::new(&recorder);
     js_sched_placer::engine::jobs::PassMetrics::oldest_queued(&sink, told(5, true));
     assert_eq!(recorder.take_oldest_queued(), [secs(5), secs(5)]);
 }

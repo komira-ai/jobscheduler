@@ -653,9 +653,9 @@ impl SchedPlacer {
     /// One pass over the queued jobs of `jobs`, on `hosts`, handing each committed placement to
     /// `starts` (the steps of the module docs): the jobs it placed, in queue order, those that
     /// need the whole host first. A write that fails is logged and let go, and a placement whose
-    /// commit fails leaves its job queued for the next pass. Each committed placement, with how
-    /// long its job waited since its submit, and each write that did not commit, are told to
-    /// `metrics`.
+    /// commit fails leaves its job queued for the next pass. The count of queued jobs, each
+    /// committed placement with how long its job waited, and each write that did not commit
+    /// are told to `metrics`.
     ///
     /// A stored mark of a whole-host job waits for its host to say hello until the time the mark
     /// stores, on the store's clock (design section 6.7, step 3). A job that needs the

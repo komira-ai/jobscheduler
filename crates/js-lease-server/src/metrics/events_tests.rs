@@ -355,3 +355,62 @@ fn each_placement_pass_is_timed_under_its_kind() {
         ]
     );
 }
+
+/// Asserts that a placement pass over a queue of three jobs, one that fits `host-a` and two
+/// that no host can run (64 cores), is timed once and counts the three it examined and the one
+/// it placed under `always`; and that the heartbeat's pass after it, which runs because the
+/// placement wrote, counts the two left examined and none placed under `if-changed`. It
+/// catches a pass whose examined jobs are not counted, counted as the jobs placed, or counted
+/// under the other kind, and a count told more than once for one pass.
+#[test]
+fn a_placement_pass_counts_the_queued_jobs_it_examined_and_placed() {
+    let mut rig = clocked_rig("metrics_pass_jobs", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    let fits = queue(&rig, "fits");
+    for id in ["huge-1", "huge-2"] {
+        let mut spec = spec();
+        spec.needs =
+            js_jobs::Needs::Shape(js_types::Resources::new(64_000, 1 << 30, 0, None).unwrap());
+        let new = NewJob {
+            id: Some(JobId::parse(id).unwrap()),
+            spec,
+            priority: 0,
+            client: None,
+        };
+        rig.jobs.insert_queued(new).unwrap();
+    }
+    let counts = |recorder: &Recorder| {
+        let text = rendered(recorder);
+        let kept = text.lines().filter(|line| {
+            line.starts_with("js_placement_pass_duration_seconds_count")
+                || line.starts_with("js_placement_pass_jobs_")
+        });
+        kept.map(str::to_owned).collect::<Vec<String>>()
+    };
+    rig.agents.place_jobs();
+    assert_eq!(rig.job(&fits).state, JobState::Placed);
+    assert_eq!(
+        counts(&recorder),
+        [
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 0",
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 3",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 0",
+            "js_placement_pass_jobs_placed_total{pass=\"always\"} 1",
+            "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
+        ]
+    );
+    rig.agents.place_jobs_after_beat();
+    assert_eq!(
+        counts(&recorder),
+        [
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 1",
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 3",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 2",
+            "js_placement_pass_jobs_placed_total{pass=\"always\"} 1",
+            "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
+        ]
+    );
+}

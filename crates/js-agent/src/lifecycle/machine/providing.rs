@@ -536,10 +536,11 @@ impl Lifecycle {
         let at = (&self.config.mounts, now_ms);
         providing.poll(run_id, &mut self.providers, at, events)?;
         provider_record::write(&self.config.state, (run_id, attempt), &sources).map_err(|why| {
+            let why = format!("the record of the run's provider sources cannot be written: {why}");
             (
-                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
+                Cow::Owned(reason::detail(refusal::INPUT_UNAVAILABLE, &why)),
                 code::PROVIDER_RECORD_FAILED,
-                format!("the record of the run's provider sources cannot be written: {why}"),
+                why,
                 false,
             )
         })?;

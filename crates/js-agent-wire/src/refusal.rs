@@ -246,11 +246,15 @@ pub const INPUT_NOT_ALLOWED: &str = "input-not-allowed";
 /// mount's source the job's user cannot reach. The host's state: another host or a later
 /// try may succeed.
 ///
-/// The detail is the code alone, or, for a start whose node-local provider did not mount a
-/// source within the agent's wait, the code, `: ` and [`PROVIDER_WAIT`], then `: ` and the
-/// provider's last reason, changed as for [`PROVIDER_REFUSED`]
-/// (`input-unavailable: provider-wait: connection refused`). A reader of the code takes the
-/// part before the first `:`, as for every code that carries a reason.
+/// The detail is the code, `: ` and the reason, changed as for [`PROVIDER_REFUSED`]. For a
+/// start whose node-local provider did not mount a source within the agent's wait, the reason
+/// is [`PROVIDER_WAIT`], then `: ` and the provider's last reason
+/// (`input-unavailable: provider-wait: connection refused`); for a host path that could not be
+/// looked up or reached, or a provider record that could not be written, it is the agent's
+/// own text (`input-unavailable: <path>: No such file or directory (os error 2)`), which never
+/// starts with [`PROVIDER_WAIT`]. A reader of the code takes the part before the first `:`, as
+/// for every code that carries a reason. An agent from before the reason was carried gives the
+/// code alone.
 pub const INPUT_UNAVAILABLE: &str = "input-unavailable";
 /// The word after [`INPUT_UNAVAILABLE`] in the detail of a start whose node-local provider
 /// did not mount a source before the agent's wait on it ended: the provider was not

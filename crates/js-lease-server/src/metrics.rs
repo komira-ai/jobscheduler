@@ -32,7 +32,9 @@
 //!   [`crate::orphans`]), and each request the server answered, by route, with how long it
 //!   took, the store statements it sent and the tasks it ran on the pool for blocking calls
 //!   (`js_requests_total` and its kin, [`crate::cost`]), and how long each placement pass took
-//!   (`js_placement_pass_duration_seconds`, by `pass`). A start failure or a loss is
+//!   (`js_placement_pass_duration_seconds`, by `pass`) and the queued jobs it examined and
+//!   placed (`js_placement_pass_jobs_examined_total`, `js_placement_pass_jobs_placed_total`,
+//!   by `pass`, [`PassJobs`]). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
@@ -91,6 +93,7 @@ mod scrape;
 mod start;
 mod work;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -108,7 +111,7 @@ use js_types::{HostId, Monotonic, Os};
 use crate::cost::Bill;
 
 pub(crate) use process::Process;
-pub(crate) use requests::PlacementPass;
+pub(crate) use requests::{PassJobs, PlacementPass};
 pub(crate) use scrape::router;
 
 /// Told of each event the metrics count. Called on the paths that make the event happen, so
@@ -174,8 +177,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A request of `route` was answered: it took `took` and spent `bill`; by default,
     /// nothing is counted.
     fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
-    /// A placement pass of kind `pass` took `took`; by default, nothing is counted.
-    fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration) {}
+    /// A placement pass of kind `pass` took `took`, and examined and placed `jobs`; by default,
+    /// nothing is counted.
+    fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration, _jobs: PassJobs) {}
     /// A pass over the queued jobs found `oldest`, the oldest job of the queue it read, before
     /// it placed any; by default, nothing is kept.
     fn oldest_queued(&self, _oldest: OldestQueued) {}
@@ -274,8 +278,9 @@ fn retry_slot(outcome: RetryOutcome) -> usize {
 const CODE_LABEL_MAX: usize = 64;
 
 /// The label value an agent's refusal `detail` is counted under: its code, the part before the
-/// first `:` (a provider's refusal carries the provider's reason after it), when that is 1 to
-/// [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and `-`, and `other` otherwise.
+/// first `:` (an `input-unavailable`, `provider-refused` or `provider-failed` refusal carries
+/// its reason after it), when that is 1 to [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and
+/// `-`, and `other` otherwise.
 fn code_label(detail: &str) -> &str {
     let code = detail.split(':').next().unwrap_or_default();
     let plain = (1..=CODE_LABEL_MAX).contains(&code.len())
@@ -301,14 +306,34 @@ impl MetricsSink for NoMetrics {
 }
 
 /// The sink it holds, as the placer's job pass reports to it: each placement it committed,
-/// each whose commit failed, and where the pass took the job tables from.
-pub(crate) struct PassSink<'a>(pub(crate) &'a dyn MetricsSink);
+/// each whose commit failed, and where the pass took the job tables from; and the queued jobs
+/// the pass examined, kept for the caller to tell with the pass's time
+/// ([`MetricsSink::placement_pass_took`]).
+pub(crate) struct PassSink<'a> {
+    sink: &'a dyn MetricsSink,
+    examined: Cell<usize>,
+}
+
+impl<'a> PassSink<'a> {
+    /// Reports to `sink`, with no queued job examined yet.
+    pub(crate) fn new(sink: &'a dyn MetricsSink) -> Self {
+        Self {
+            sink,
+            examined: Cell::new(0),
+        }
+    }
+
+    /// The queued jobs the pass said it examined.
+    pub(crate) fn examined(&self) -> usize {
+        self.examined.get()
+    }
+}
 
 // The pass's trait is named by its path, so that its methods never meet the sink's own in a
 // call here.
 impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
     fn job_placed(&self, waited: Duration) {
-        self.0.job_placed(waited);
+        self.sink.job_placed(waited);
     }
 
     fn job_placed_as(&self, waited: Duration, class: JobClass) {
@@ -316,23 +341,27 @@ impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
     }
 
     fn store_write_failed(&self) {
-        self.0.store_write_failed();
+        self.sink.store_write_failed();
+    }
+
+    fn jobs_examined(&self, count: usize) {
+        self.examined.set(self.examined.get().saturating_add(count));
     }
 
     fn job_tables(&self, from: TablesFrom) {
-        self.0.job_tables(from);
+        self.sink.job_tables(from);
     }
 
     fn refused(&self, host: &HostId, reason: &'static str) {
-        self.0.placement_refused(host, reason);
+        self.sink.placement_refused(host, reason);
     }
 
     fn queue_status_written(&self) {
-        self.0.queue_status_written();
+        self.sink.queue_status_written();
     }
 
     fn oldest_queued(&self, oldest: OldestQueued) {
-        self.0.oldest_queued(oldest);
+        self.sink.oldest_queued(oldest);
     }
 }
 
@@ -843,8 +872,8 @@ impl MetricsSink for Recorder {
         self.requests.served(route, took, bill);
     }
 
-    fn placement_pass_took(&self, pass: PlacementPass, took: Duration) {
-        self.requests.placement_pass(pass, took);
+    fn placement_pass_took(&self, pass: PlacementPass, took: Duration, jobs: PassJobs) {
+        self.requests.placement_pass(pass, took, jobs);
     }
 
     fn oldest_queued(&self, oldest: OldestQueued) {

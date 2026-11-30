@@ -1081,7 +1081,10 @@ and is not reported as the user's build error.
 
 **The detail reaches the client.** `JobState::FailedToStart` gains the agent's code, stored in a new tag of the job's
 row and shown in `Job.start_failure_detail`; `end_of` maps `input-unavailable` to `StartFailure::InputUnavailable` and
-every other refusal to `AgentRefused`, with the code. A result with `input_failure` maps to `FAILED` with reason
+every other refusal to `AgentRefused`, with the code. The code is the part of the detail before its first `:`: an
+`input-unavailable` refusal carries the agent's reason after it (`input-unavailable: <path>: No such file or directory
+(os error 2)`), one line, each host path replaced with `<path>`, at most 256 bytes, so a burst of them can be explained
+from the job records. A result with `input_failure` maps to `FAILED` with reason
 `INPUT_FAILED` and the code, whatever its outcome; a result without it maps as today.
 
 ## 9. Compatibility (B8)

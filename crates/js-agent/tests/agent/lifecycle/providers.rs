@@ -656,11 +656,15 @@ fn a_record_that_cannot_be_written_fails_the_start_and_releases_what_was_asked()
     h.apply(vec![job_start(with_layer_and_mount("j1"))]);
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
     let message = finding(&h, "j1", "provider-record-failed");
     assert!(
         message.starts_with("the record of the run's provider sources cannot be written: "),
         "{message}"
+    );
+    assert!(!message.contains('/'), "{message}");
+    assert_eq!(
+        result.detail,
+        Some(format!("{}: {message}", refusal::INPUT_UNAVAILABLE))
     );
     assert_eq!(
         providers.sent("prepare"),
