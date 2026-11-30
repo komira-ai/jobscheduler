@@ -526,13 +526,13 @@ const MIX_FLAT: u64 = 49_408 * MIB;
 const MIX_LIMIT_MIB: u64 = 248_832;
 
 /// Teaches `placer` the class `mix`, one build target's compiles: nine small ones (3000 MiB for
-/// 30 s) then a large one (3000 MiB for 30 s, then 40 GiB until its 200th second), five times,
+/// 30 s) then a large one (3000 MiB for 30 s, then 40 GiB until its 120th second), five times,
 /// then fourteen small ones: 59 small and 5 large, the last 32 holding two large. Each run ends
 /// when the one before it ended plus its own wall time, so the large runs, which end earlier
 /// than the last small ones, weigh a little less: about 8% of the weight.
 fn teach_mix(placer: &SchedPlacer, tables: &Tables) {
     let small = vec![3_000; 30];
-    let mut large = vec![3_000; 200];
+    let mut large = vec![3_000; 120];
     large[30..].fill(40_960);
     for at in 0..64 {
         let points = if at % 10 == 9 && at < 50 {
