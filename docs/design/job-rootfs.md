@@ -552,7 +552,7 @@ New agent refusal codes, added to `refusal.rs` (add-only, `refusal_codes_snapsho
 | Code | When |
 |---|---|
 | `input-not-allowed` | a host path lies under no `--mount-root`/`--mount-root-ro` (after links are followed), a read-write mount lies under a read-only root, a `sub_path` leads out of its source by a link, or a host port is not in `--host-port`; on macOS also a provider's tree mounted other than read-only (at admission, 5.1) and a mount that breaks the trees root's rules (5.4): the root itself, out of it once resolved, not a tree the provider answered for the run, read-write or without `no_exec`, or a mount that holds the root. That case can follow the provider's answer, and a provider answering at a path the agent does not take is refused so on every Mac |
-| `input-unavailable` | a host path, or its `sub_path`, is missing, not a directory, cannot be read, or its lookup passed its bound (4.7); a mount's source the job cannot reach (4.2) |
+| `input-unavailable` | a host path, or its `sub_path`, is missing, not a directory, cannot be read, or its lookup passed its bound (4.7); a mount's source the job cannot reach (4.2); the record of a start's provider sources cannot be written. As `input-unavailable: provider-wait: <reason>`: a node-local provider did not mount a source within `--mount-provider-wait`, which the server requeues on another host (at most 3 times) before it ends the job |
 | `rootfs-unsupported-here` | `layers` on an agent whose runtime has no root to replace (macOS) |
 | `mount-target-unsupported-here` | on macOS, a mount target outside `/work`, or a read-only or read-write mount at `/work` itself (5.1) |
 | `host-port-remap-unsupported-here` | on macOS, a host port whose job port differs from its host port (5.1); placement never sends one there (2.6) |
@@ -1399,5 +1399,7 @@ Each is decided here; the owner may overturn any.
   8 measures it short of what the uploads it is built for need, the next step is `splice(2)` between the two sockets,
   then host sockets (2.4, build item 12) for providers that offer one: the job then connects to the provider's socket,
   and the agent copies nothing. Neither changes a shipped field.
-- **Q3. Retrying a start that failed `input-unavailable`** on another host is the client's today (a start failure ends
-  the job). Whether the server should place it again belongs with `retries-and-runs.md`, not here.
+- **Q3. Retrying a start that failed `input-unavailable`** on another host is the client's (or its retry policy's) for a
+  host path that is not there. A start whose node-local provider did not mount a source within the agent's wait fails
+  `input-unavailable: provider-wait`, and the server places the job again on another host, at most three times, before
+  it ends (`js-lease-server` `job_held.rs`).

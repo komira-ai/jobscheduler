@@ -10,7 +10,7 @@ use crate::agent_api::job_rig::{BOOKED, placed, result, spec, tables};
 
 /// The detail of an `input-unavailable` refusal from an agent that sends its reason.
 const WITH_REASON: &str =
-    "input-unavailable: the provider tier did not mount source 0 within 120 s: not ready";
+    "input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)";
 
 /// A refusal `input-unavailable` with the agent's reason after the code is the host's input
 /// failing, keeping the detail whole, while a code that only starts with `input-unavailable`

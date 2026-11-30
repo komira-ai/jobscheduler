@@ -189,7 +189,8 @@ async fn old_hello_with_gpu_class_still_registers() {
         host["shape"],
         json!({
             "cpu_millis": 8000,
-            "memory_bytes": 17179869184u64,
+            // The claimed 16 GiB, cut to the 90% a pool that sets no percent books.
+            "memory_bytes": 17179869184u64 * 90 / 100,
             "gpus": 8,
             "gpu_class": A100_80,
         })

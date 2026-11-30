@@ -2,10 +2,11 @@
 //! the start's `failed_to_start` result carries it: `provider-refused: <reason>` or
 //! `provider-failed: <reason>`, so a client that knows the provider can act on what it said
 //! (`refusal::PROVIDER_REFUSED`, `refusal::PROVIDER_FAILED`); and the reason an input was
-//! unavailable, `input-unavailable: <reason>` (`refusal::INPUT_UNAVAILABLE`: a provider that
-//! did not mount a source in time, a provider record that could not be written, a host path
-//! the runtime could not look up or the job could not reach), so a burst of them can be
-//! explained from the job records afterwards.
+//! unavailable, `input-unavailable: <reason>` (`refusal::INPUT_UNAVAILABLE`:
+//! `provider-wait: <reason>` for a provider that did not mount a source in time, or the
+//! agent's own text for a provider record that could not be written or a host path the
+//! runtime could not look up or the job could not reach), so a burst of them can be explained
+//! from the job records afterwards.
 //!
 //! The code comes first and is followed by `: `, which is how every reader of a detail
 //! already finds the code (the lease server's retry reads the part before the first `:`, and

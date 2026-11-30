@@ -23,8 +23,8 @@ use rcgen::{
 use tokio::runtime::Runtime;
 
 use crate::agent::{self, Agent, HOST_ID, SERVER_NAME};
+use crate::host::watch;
 use crate::server::{Files, Server};
-use crate::watch;
 
 /// The URI SAN hostkeeper puts in a host certificate beside the host's DNS name.
 const HOST_ROLE_URI: &str = "urn:hostkeeper:host-role:host";

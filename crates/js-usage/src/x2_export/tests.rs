@@ -57,6 +57,7 @@ fn run_row(id: &str, end: u64, run_ms: u64, granularity: u32, points: Vec<u16>) 
         memory_series: None,
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 

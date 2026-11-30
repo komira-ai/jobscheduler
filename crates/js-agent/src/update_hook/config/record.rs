@@ -6,7 +6,8 @@
 //! above it, and the save that is the old record or the new one and never a part of either are
 //! its. This module holds what is the config hook's: the record and the rule it is held to.
 //! Each mark is written before the act it names, except `restarted`, `verified` and
-//! `unchanged`, which are written after the observation they name.
+//! `unchanged`, which are written after the observation they name (`in_place` is written with
+//! `restart_begun`, before the request it names).
 
 use js_update_hook::Document;
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,12 @@ pub struct Record {
     /// is written as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unchanged: bool,
+    /// `cutover` hands the new flags over in place: written with `restart_begun`, before the
+    /// request and the signal, so that a rerun signals again instead of stopping the unit (see
+    /// `cutover`). Absent from the file when `false`, so a record of an update that restarts
+    /// the unit is written as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
 }
 
 impl Record {
@@ -58,6 +65,7 @@ impl Record {
             restarted: false,
             verified: false,
             unchanged: false,
+            in_place: false,
         }
     }
 }

@@ -15,38 +15,46 @@ use crate::jobs_support::{
 use crate::support::{Harness, Kept, Scratch, request};
 
 /// The refusals the test drives, one job each: the job's id, the detail its agent sends, the
-/// code it is counted under and the start failure the job ends with. An agent of this release
-/// sends `input-unavailable` with its reason; one from before sends the code alone.
-const REFUSALS: [(&str, &str, &str, &str); 5] = [
+/// code it is counted under, and the start failure the job ends with, or `None` for a refusal
+/// that sends the job back to the queue. An agent of this release sends `input-unavailable`
+/// with its reason, `provider-wait: ...` for a provider that did not mount a source in time;
+/// one from before sends the code alone.
+const REFUSALS: [(&str, &str, &str, Option<&str>); 6] = [
     (
-        "refused-late-mount",
-        "input-unavailable: the provider tier did not mount source 0 within 120 s: not ready",
+        "refused-missing-path",
+        "input-unavailable: <path>: No such file or directory (os error 2)",
         "input-unavailable",
-        "START_FAILURE_CODE_INPUT_UNAVAILABLE",
+        Some("START_FAILURE_CODE_INPUT_UNAVAILABLE"),
     ),
     (
         "refused-bare",
         "input-unavailable",
         "input-unavailable",
-        "START_FAILURE_CODE_INPUT_UNAVAILABLE",
+        Some("START_FAILURE_CODE_INPUT_UNAVAILABLE"),
+    ),
+    (
+        "refused-provider-wait",
+        "input-unavailable: provider-wait: connection refused",
+        "input-unavailable",
+        None,
     ),
     (
         "refused-by-provider",
         "provider-refused: ref cas/l/abc cannot be read",
         "provider-refused",
-        "START_FAILURE_CODE_AGENT_REFUSED",
+        Some("START_FAILURE_CODE_AGENT_REFUSED"),
     ),
     (
         "failed-by-provider",
         "provider-failed: tree list not supported: missing_sidecar",
         "provider-failed",
-        "START_FAILURE_CODE_AGENT_REFUSED",
+        Some("START_FAILURE_CODE_AGENT_REFUSED"),
     ),
     (
         "not-allowed",
         "input-not-allowed",
         "input-not-allowed",
-        "START_FAILURE_CODE_AGENT_REFUSED",
+        Some("START_FAILURE_CODE_AGENT_REFUSED"),
     ),
 ];
 
@@ -90,15 +98,16 @@ fn refused(id: &str, allocation: &str, detail: &str) -> Value {
 
 /// Asserts that each start an agent refused is counted once on `/metrics` as
 /// `js_agent_start_refusals_total{host="burst-1",code="<code>"}`, the code being the part of
-/// the detail before its first `:`: two `input-unavailable` refusals, one with the agent's
-/// reason after the code and one with the code alone, count 2 under `input-unavailable` (not
-/// `other`), and `provider-refused`, `provider-failed` and `input-not-allowed` count 1 each;
-/// `js_job_start_failures_total` counts the two as `input-unavailable` and the other three as
-/// `agent-refused`. Before any refusal the host has no line. Each job ends failed to start
-/// with its start failure and its detail as the agent sent it, reason included. It catches a
-/// refusal of the host's input read as the agent's once its reason follows the code, a reason
-/// counted as a code of its own (one series per distinct text), and a reason the job's record
-/// does not keep.
+/// the detail before its first `:`: three `input-unavailable` refusals (one with a host path's
+/// reason, one with the code alone, one `provider-wait` that sends its job back to the queue)
+/// count 3 under `input-unavailable` (not `other`), and `provider-refused`, `provider-failed`
+/// and `input-not-allowed` count 1 each; `js_job_start_failures_total`, which counts the jobs
+/// that ended, counts 2 as `input-unavailable` and 3 as `agent-refused`. Before any refusal the
+/// host has no line. Each job that ended is failed to start with its start failure and its
+/// detail as the agent sent it, reason included; the `provider-wait` one is queued again. It
+/// catches a refusal of the host's input read as the agent's once its reason follows the code,
+/// a reason counted as a code of its own (one series per distinct text), a requeued refusal
+/// left out of the count, and a reason the job's record does not keep.
 #[tokio::test]
 async fn each_refused_start_is_counted_by_host_and_code_and_keeps_its_reason() {
     let scratch = Scratch::new("start_refusals_counted");
@@ -155,7 +164,7 @@ async fn each_refused_start_is_counted_by_host_and_code_and_keeps_its_reason() {
     };
     assert_eq!(
         counted("input-unavailable").as_deref(),
-        Some("2"),
+        Some("3"),
         "{after}"
     );
     for code in ["provider-refused", "provider-failed", "input-not-allowed"] {
@@ -175,6 +184,10 @@ async fn each_refused_start_is_counted_by_host_and_code_and_keeps_its_reason() {
         let read = job_of(&h, id).await;
         assert_eq!(read.status, 200, "{}", read.body);
         let job = &read.json()["job"];
+        let Some(failure) = failure else {
+            assert_eq!(job["state"], "JOB_STATE_QUEUED", "{id}: {job}");
+            continue;
+        };
         assert_eq!(job["state"], "JOB_STATE_FAILED_TO_START", "{id}: {job}");
         assert_eq!(job["startFailure"], failure, "{id}: {job}");
         assert_eq!(job["startFailureDetail"], detail, "{id}: {job}");

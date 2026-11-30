@@ -97,6 +97,7 @@ fn the_layout_is_pinned_byte_for_byte() {
             67,
             framed(&[&3u32.to_be_bytes(), &seconds(5), &seconds(60)]),
         ),
+        (82, framed(&[b"host-f", b"host-a"])),
     ]);
     // The rootfs fields (tags 54 to 58) are pinned by `rootfs_fields`' own tests.
     let full = super::rootfs_fields::tests::plain_job();
