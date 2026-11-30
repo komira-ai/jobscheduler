@@ -352,7 +352,8 @@ async fn hosts_lists_registered_hosts_with_their_state() {
     );
     assert_eq!(
         host["shape"],
-        json!({ "cpu_millis": 8000, "memory_bytes": 17179869184u64, "gpus": 1, "gpu_class": "nvidia-a100" })
+        // The claimed 16 GiB, cut to the 90% a pool that sets no percent books.
+        json!({ "cpu_millis": 8000, "memory_bytes": 17179869184u64 * 90 / 100, "gpus": 1, "gpu_class": "nvidia-a100" })
     );
     assert!(host.get("lease").is_none());
 

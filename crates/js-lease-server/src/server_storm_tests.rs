@@ -46,9 +46,10 @@ const SETTLING: usize = 2;
 /// The heartbeats each host sends.
 const BEATS: u64 = 3;
 
-/// The hosts' pool: ten hosts of 8 cores and 16 GiB, each with room for a few of the queued
-/// jobs, so the queue stays deep.
-const POOL: &str = "name = \"farm\"\nclass = \"build-host\"\nmax_machines = 10\n[shape]\ncpu_millis = 8000\nmemory_bytes = 17179869184\n[capabilities]\narch = \"x86_64\"\nisa = \"x86-64-v3\"\n";
+/// The hosts' pool: ten hosts of 8 cores and 16 GiB, all of it bookable
+/// (`memory_schedulable_percent = 100`, so the cold booking of 16 GiB fits a host), each with room
+/// for a few of the queued jobs, so the queue stays deep.
+const POOL: &str = "name = \"farm\"\nclass = \"build-host\"\nmax_machines = 10\nmemory_schedulable_percent = 100\n[shape]\ncpu_millis = 8000\nmemory_bytes = 17179869184\n[capabilities]\narch = \"x86_64\"\nisa = \"x86-64-v3\"\n";
 
 /// A server over the database of `url` with the farm's flags, its agent routes on a port of
 /// their own and its ticks stepped by the handle returned; its job store reads `store_clock`.

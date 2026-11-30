@@ -211,7 +211,7 @@ message JobSpec {
 // job that sets this can go from a run back to queued, except an attempt killed at its own
 // memory limit, which the service runs again with more memory whatever this says and without
 // counting it in max_attempts (RESULT_REASON_MEMORY), and an attempt the kernel ended for its
-// host's memory, which goes back to queued whatever this says, at most three times, and is not
+// host's memory, which goes back to queued whatever this says, however often, and is not
 // counted against max_attempts either (RESULT_REASON_HOST_MEMORY). In one case two attempts can
 // overlap: a static host an operator removed while it still ran the job.
 message RetryPolicy {
@@ -555,8 +555,10 @@ enum ResultReason {
   // The kernel ended the job because its host ran short of memory, not for the job's own
   // limit: the fault is the host's. The state is failed. On an attempt, the service queued the
   // job again at once on another host, whatever its retry policy and without counting the
-  // attempt against max_attempts. On a job, it ended failed after three such attempts had been
-  // queued again. A reader of an earlier release reads it as unspecified.
+  // attempt against max_attempts, however often. On a job, it is the end of one whose cancel
+  // was asked for before the kill: a cancel wins over the retry. An attempt that held all its
+  // booking when the booking could not grow ends the job failed with RESULT_REASON_MEMORY. A
+  // reader of an earlier release reads it as unspecified.
   RESULT_REASON_HOST_MEMORY = 6;
 }
 

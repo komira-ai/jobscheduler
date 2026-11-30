@@ -125,8 +125,8 @@ pub struct JoinedPool {
     pub cpu_millis: u64,
     /// The memory every host books, in bytes, before `memory_percent` cuts it.
     pub memory_bytes: u64,
-    /// The share of `memory_bytes` the pool books (`memory_schedulable_percent`); all of
-    /// it unless set.
+    /// The share of `memory_bytes` the pool books (`memory_schedulable_percent`); 90 unless
+    /// set ([`MemoryPercent::POOL_DEFAULT`]).
     pub memory_percent: MemoryPercent,
     /// The GPUs every host books.
     pub gpus: u64,
@@ -464,7 +464,7 @@ mod tests {
         let id = ProviderId::new("nodes").unwrap();
         let class = js_types::ResourceClass::whole_node();
         PoolConfig::new(id, class, Shape::new(booked, BTreeMap::new()), 3)
-            .with_memory_percent(MemoryPercent::FULL)
+            .with_memory_percent(MemoryPercent::POOL_DEFAULT)
             .with_whole_node(whole)
             .unwrap()
             .with_timing(DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_GRACE_MS)
@@ -556,20 +556,21 @@ mod tests {
         );
     }
 
-    /// `memory_schedulable_percent` on a joined pool is read into `memory_percent` (all of
-    /// it when absent) and reaches the registry's pool, and a value outside 1 to 100 is
-    /// refused naming the key. It catches a key that is refused as unknown, one that is
-    /// read and dropped, and a joined pool that books `MemoryPercent::FULL` regardless.
+    /// `memory_schedulable_percent` on a joined pool is read into `memory_percent` (90 when
+    /// absent, [`MemoryPercent::POOL_DEFAULT`]) and reaches the registry's pool, and a value
+    /// outside 1 to 100 is refused naming the key. It catches a key that is refused as
+    /// unknown, one that is read and dropped, and a joined pool that books the default
+    /// regardless.
     #[test]
     fn the_memory_percent_is_read_and_reaches_the_registry_pool() {
         let whole = JoinedPool::from_table(with("")).unwrap();
-        assert_eq!(whole.memory_percent, MemoryPercent::FULL);
+        assert_eq!(whole.memory_percent, MemoryPercent::POOL_DEFAULT);
         let booked = whole.validate().unwrap();
-        assert_eq!(booked.memory_percent(), MemoryPercent::FULL);
-        let cut = JoinedPool::from_table(with("memory_schedulable_percent = 90")).unwrap();
-        let ninety = MemoryPercent::new(90).unwrap();
-        assert_eq!(cut.memory_percent, ninety);
-        assert_eq!(cut.validate().unwrap().memory_percent(), ninety);
+        assert_eq!(booked.memory_percent(), MemoryPercent::POOL_DEFAULT);
+        let cut = JoinedPool::from_table(with("memory_schedulable_percent = 80")).unwrap();
+        let eighty = MemoryPercent::new(80).unwrap();
+        assert_eq!(cut.memory_percent, eighty);
+        assert_eq!(cut.validate().unwrap().memory_percent(), eighty);
         for value in ["0", "101"] {
             let said = refused(with(&format!("memory_schedulable_percent = {value}")));
             assert_eq!(

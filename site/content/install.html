@@ -42,7 +42,9 @@ class = "whole-node"
 max_machines = 4
 [shape]
 cpu_millis = 8000
-memory_bytes = 17179869184</pre></div>
+memory_bytes = 17179869184
+[capabilities]
+arch = "x86_64"</pre></div>
     <div class="code"><pre><span class="p">$</span> js-lease-server --listen 127.0.0.1:7300 --state-file /var/lib/jobscheduler/state --boot initialise \
     --token-file /etc/jobscheduler/client-token \
     --job-listen 127.0.0.1:7301 \

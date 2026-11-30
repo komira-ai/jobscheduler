@@ -33,6 +33,8 @@ mod crun_machine;
 #[cfg(target_os = "linux")]
 mod crun_roots;
 #[cfg(target_os = "linux")]
+mod crun_supervisor_memory;
+#[cfg(target_os = "linux")]
 mod crun_tmp;
 #[cfg(target_os = "linux")]
 mod crun_usage;

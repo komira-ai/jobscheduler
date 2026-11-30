@@ -165,7 +165,7 @@ fn a_second_pool_file_is_refused_naming_it() {
         (named_burst, "name: also the name of an earlier pool".to_owned()),
         (
             percent,
-            "memory_schedulable_percent must be the first pool's (100): the placement engine books one share of every host's memory".to_owned(),
+            "memory_schedulable_percent must be the first pool's (90): the placement engine books one share of every host's memory".to_owned(),
         ),
         (
             whole,

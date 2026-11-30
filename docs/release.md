@@ -838,6 +838,27 @@ runs no job and refuses the farm's job runtime flags, kept in
 The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
 build of that suite (`buck2 build`) runs no `blackbox_test`.
 
+## The install smoke
+
+`//crates/js-blackbox:install_smoke` is a second `blackbox_test` of the same package: a clean
+install as the install page (`site/content/install.html`) has a user make one. `buck2 test` runs it
+on the build farm, on the farm's bare Ubuntu 24.04 image, with the released js-agent `.deb`
+unpacked onto it (pinned to a release, and replaced by `-c blackbox.js_agent_url=...
+-c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the other test's is). Its driver,
+the binary `js-blackbox-install-smoke` (`crates/js-blackbox/tests/bin/install_smoke.rs`), says
+`PASS` or `FAIL` for each step, and the test is its exit status:
+
+| Step | Passes when |
+|---|---|
+| `package-walk` | the package's tmpfiles.d file (`/usr/lib/tmpfiles.d/js-agent-crun.conf`, as the package put it) gives `/var/lib/js-agent`, the scratch mount point and the scratch root a mode others can search (`x`): a crun job's ids walk down them to their run directory. komira-ai/jobscheduler#1013's package (the scratch mount point `0700`) fails it |
+| `install-page` | this repository's js-lease-server, started in the driver's process with the install page's command line and pool file (`crates/js-blackbox/install/`, which `tests/judge.rs` holds to the page and to what the server takes), with the three flags the page names for agents (`--tls-cert`, `--tls-key` and `--agent-client-ca`, over certificates the driver mints for the run), and the released agent, given the page's `--pool` and the host's certificate and key, reaching the server over TLS on the loopback, with `--no-jobs`, are in a session (the host listed live with the package's version, the agent's health route 200) within 60 s of the agent's start |
+
+What the farm's job cannot do, which a host's install does: run dpkg and the package's maintainer
+script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is an
+ordinary user, and the agent's job runtime needs root). The page's "Submit a job" is not run. The
+test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. Nothing
+starts it on a schedule yet, and it is not in the suite `//:blackbox`.
+
 ## The smoke bundle
 
 A darwin bundle of one program that prints the host name, the user and uid it runs as, the macOS

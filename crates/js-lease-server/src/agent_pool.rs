@@ -33,7 +33,8 @@ struct RawPool {
     class: String,
     max_machines: usize,
     shape: RawShape,
-    // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, all of it.
+    // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, 90
+    // (`MemoryPercent::POOL_DEFAULT`).
     memory_schedulable_percent: Option<u64>,
     #[serde(default)]
     capabilities: BTreeMap<String, String>,
@@ -238,7 +239,7 @@ fn pool_of(
     let grace = millis("grace", raw.grace, DEFAULT_GRACE_MS)?;
     let percent = match raw.memory_schedulable_percent {
         Some(percent) => MemoryPercent::new(percent).map_err(|err| err.to_string())?,
-        None => MemoryPercent::FULL,
+        None => MemoryPercent::POOL_DEFAULT,
     };
     let shape = Shape::new(resources, raw.capabilities);
     let pool = PoolConfig::new(name, class, shape, raw.max_machines)
@@ -479,7 +480,8 @@ mod tests {
             BTreeMap::from([("scratch-quota".to_owned(), "project".to_owned())]),
         );
         let name = ProviderId::new("mac").unwrap();
-        let built = PoolConfig::new(name, class("mac-host").unwrap(), shape, 4);
+        let built = PoolConfig::new(name, class("mac-host").unwrap(), shape, 4)
+            .with_memory_percent(MemoryPercent::POOL_DEFAULT);
         assert_eq!(loaded, built);
     }
 
@@ -500,6 +502,7 @@ mod tests {
         assert_eq!(
             sized,
             PoolConfig::new(name, class("mac-host").unwrap(), shape, 4)
+                .with_memory_percent(MemoryPercent::POOL_DEFAULT)
         );
         let max = limits::MAX_DISK_BYTES;
         assert!(parse(&format!("{MINIMAL}disk_bytes = {max}\n")).is_ok());
@@ -508,20 +511,21 @@ mod tests {
     }
 
     /// `memory_schedulable_percent` cuts the memory of `[shape]` the pool books, rounding
-    /// down, and leaves the memory of the shape itself whole; a file without it books all of
-    /// it; 0, 101, -1, a word and 90.5 are refused naming the key; the key placed after `[shape]` is a key of
-    /// that table and refused. It catches a percent read and dropped, one that cuts the
+    /// down, and leaves the memory of the shape itself whole; a file without it books 90 percent
+    /// of it ([`MemoryPercent::POOL_DEFAULT`]); 0, 101, -1, a word and 90.5 are refused naming
+    /// the key; the key placed after `[shape]` is a key of that table and refused. It catches a percent read and dropped, one that cuts the
     /// shape instead of the booking, and one that rounds up.
     #[test]
     fn the_memory_percent_cuts_what_is_booked_and_not_the_shape() {
         let whole = parse(MINIMAL).unwrap().memory_headroom();
-        assert_eq!(whole.percent(), MemoryPercent::FULL);
-        assert_eq!(whole.bookable_bytes(), 8_589_934_592);
-        let cut = parse(&with("memory_schedulable_percent = 90")).unwrap();
+        assert_eq!(whole.percent(), MemoryPercent::POOL_DEFAULT);
+        assert_eq!(whole.percent().get(), 90);
+        assert_eq!(whole.bookable_bytes(), 7_730_941_132);
+        let cut = parse(&with("memory_schedulable_percent = 80")).unwrap();
         assert_eq!(cut.memory_headroom().configured_bytes(), 8_589_934_592);
-        assert_eq!(cut.memory_headroom().percent().get(), 90);
-        assert_eq!(cut.memory_headroom().bookable_bytes(), 7_730_941_132);
-        assert_eq!(cut.memory_percent().get(), 90);
+        assert_eq!(cut.memory_headroom().percent().get(), 80);
+        assert_eq!(cut.memory_headroom().bookable_bytes(), 6_871_947_673);
+        assert_eq!(cut.memory_percent().get(), 80);
         for bad in ["0", "101"] {
             let said = parse(&with(&format!("memory_schedulable_percent = {bad}"))).unwrap_err();
             assert_eq!(said, "memory_schedulable_percent must be from 1 to 100");
@@ -577,7 +581,8 @@ mod tests {
                 Resources::new(4000, 8_589_934_592, 0, None).unwrap(),
                 BTreeMap::new(),
             );
-            let pool = PoolConfig::new(ProviderId::new("mac").unwrap(), expected, shape, 4);
+            let pool = PoolConfig::new(ProviderId::new("mac").unwrap(), expected, shape, 4)
+                .with_memory_percent(MemoryPercent::POOL_DEFAULT);
             // A `Whole` class takes the dedicated defaults; a `BookAll` one takes none.
             let pool = match name {
                 "whole-node" => pool.with_whole_node(WholeNodeConfig::dedicated(4)).unwrap(),
@@ -823,7 +828,8 @@ mod tests {
             BTreeMap::new(),
         );
         let name = ProviderId::new("gpus").unwrap();
-        let built = PoolConfig::new(name, ResourceClass::gpu_host(), shape, 8);
+        let built = PoolConfig::new(name, ResourceClass::gpu_host(), shape, 8)
+            .with_memory_percent(MemoryPercent::POOL_DEFAULT);
         assert_eq!(loaded, built);
         assert_eq!(loaded.whole_node(), None);
         let keyed = parse(&format!("max_whole_node = 2\n{old}")).unwrap_err();

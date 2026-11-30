@@ -713,7 +713,7 @@ mod tests {
     fn the_other_platforms_flags_are_refused_by_name() {
         use clap::CommandFactory as _;
         let command = super::Cli::command();
-        for name in super::OTHER_PLATFORM {
+        for &name in super::OTHER_PLATFORM.iter() {
             let known = command
                 .get_arguments()
                 .any(|arg| arg.get_long() == Some(name));
@@ -747,7 +747,7 @@ mod tests {
         let own = crate::platform::LINUX_ONLY;
         #[cfg(target_os = "macos")]
         let own = crate::platform::MACOS_ONLY;
-        let listed: BTreeSet<&str> = own.into_iter().collect();
+        let listed: BTreeSet<&str> = own.iter().copied().collect();
         assert_eq!(listed.len(), own.len(), "a name is listed twice");
         assert_eq!(known, listed);
         let cli = super::Cli::try_parse_from(["js-agent", "--server", "s", "--pool", "p"]);

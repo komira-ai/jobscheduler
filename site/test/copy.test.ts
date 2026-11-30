@@ -312,7 +312,7 @@ const EXPECTED: Record<string, (string | null)[]> = {
       '--source-digest "$(git rev-parse vX.Y.Z^{commit})"',
       '',
     ].join('\n'),
-    ['name = "hosts"', 'class = "whole-node"', 'max_machines = 4', '[shape]', 'cpu_millis = 8000', 'memory_bytes = 17179869184', ''].join('\n'),
+    ['name = "hosts"', 'class = "whole-node"', 'max_machines = 4', '[shape]', 'cpu_millis = 8000', 'memory_bytes = 17179869184', '[capabilities]', 'arch = "x86_64"', ''].join('\n'),
     [
       'js-lease-server --listen 127.0.0.1:7300 --state-file /var/lib/jobscheduler/state --boot initialise \\',
       '--token-file /etc/jobscheduler/client-token \\',

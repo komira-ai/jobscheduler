@@ -1,7 +1,7 @@
 //! The operator's metrics: `GET /metrics` in the Prometheus text format (version 0.0.4), on
 //! a listener of its own (`--metrics-listen`, `server.metrics_listen`), off unless given.
 //!
-//! Two kinds of figure are served, and nothing else:
+//! Three kinds of figure are served, and nothing else:
 //!
 //! - **Events**, counted as they happen: each job placed (and how long it waited in the
 //!   queue, from its submit to its placement), each job that first reached running (and how
@@ -62,6 +62,12 @@
 //!   takes it, and the job tables are read on the pool for blocking
 //!   calls. The parts are read one after another, not in one transaction: a job placed between
 //!   two reads can show as queued while its booking already counts.
+//! - **Peaks between scrapes**: the longest the oldest queued job had waited, of what each pass
+//!   over the queued jobs found before it placed anything
+//!   ([`js_sched_placer::engine::jobs_oldest`]), kept at its largest and set back by each scrape
+//!   that reads it (`js_queue_oldest_age_seconds_max`, which also takes the scrape's own reading,
+//!   and `js_queue_oldest_age_seconds_while_free_cpu`, of the passes that found an open host
+//!   with room on its booked CPU for that job), so that a wait between two scrapes is not missed.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
@@ -89,6 +95,7 @@ use js_callback::{CallbackAnswer, FailureClass};
 use js_elastic::{Acquired, Refusal, RefusalCode};
 use js_jobs::StartFailure;
 use js_sched_placer::engine::TablesFrom;
+use js_sched_placer::engine::jobs_oldest::OldestQueued;
 use js_state::{Clock, StoreTime};
 use js_types::{HostId, Monotonic, Os};
 
@@ -157,6 +164,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
     /// A placement pass of kind `pass` took `took`; by default, nothing is counted.
     fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration) {}
+    /// A pass over the queued jobs found `oldest`, the oldest job of the queue it read, before
+    /// it placed any; by default, nothing is kept.
+    fn oldest_queued(&self, _oldest: OldestQueued) {}
 }
 
 /// An agent route whose body is read whole and held to the cap: the label of
@@ -303,6 +313,10 @@ impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
 
     fn queue_status_written(&self) {
         self.0.queue_status_written();
+    }
+
+    fn oldest_queued(&self, oldest: OldestQueued) {
+        self.0.oldest_queued(oldest);
     }
 }
 
@@ -662,6 +676,10 @@ pub(crate) struct Recorder {
     /// The queue statuses of unplaced jobs the passes wrote, served with the server's own work
     /// ([`work`]).
     queue_status_writes: AtomicU64,
+    /// The longest wait of the oldest queued job the passes found since the last scrape, in
+    /// microseconds: of every pass, and of the passes that found an open host with booked CPU
+    /// free for it ([`Recorder::take_oldest_queued`]).
+    oldest_queued: [AtomicU64; 2],
     requests: requests::Requests,
 }
 
@@ -687,6 +705,7 @@ impl Default for Recorder {
             unknown_found: Mutex::default(),
             unknown_guarded: Mutex::default(),
             queue_status_writes: AtomicU64::new(0),
+            oldest_queued: Default::default(),
             requests: requests::Requests::default(),
         }
     }
@@ -796,6 +815,29 @@ impl MetricsSink for Recorder {
     fn placement_pass_took(&self, pass: PlacementPass, took: Duration) {
         self.requests.placement_pass(pass, took);
     }
+
+    fn oldest_queued(&self, oldest: OldestQueued) {
+        let micros = u64::try_from(oldest.waited.as_micros()).unwrap_or(u64::MAX);
+        let [any, free] = &self.oldest_queued;
+        any.fetch_max(micros, Ordering::Relaxed);
+        if oldest.cpu_room {
+            free.fetch_max(micros, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Recorder {
+    /// The longest wait of the oldest queued job the passes found since this was last taken, of
+    /// every pass and of the passes that found booked CPU free for it, each set back to zero as
+    /// it is read, so a pass that tells one between the two reads is kept for the next take.
+    pub(crate) fn take_oldest_queued(&self) -> [Duration; 2] {
+        let take = |micros: &AtomicU64| Duration::from_micros(micros.swap(0, Ordering::Relaxed));
+        // The slot with room is taken first: a pass between the two takes then raises only
+        // what the next take reads, and never leaves the wait with room above the longest.
+        let [any, free] = &self.oldest_queued;
+        let free = take(free);
+        [take(any), free]
+    }
 }
 
 /// The text a scrape of no job tables and no hosts answers, with the events `recorder` counted.
@@ -868,6 +910,10 @@ mod agent_tests;
 #[cfg(test)]
 #[path = "metrics/events_tests.rs"]
 mod events_tests;
+
+#[cfg(test)]
+#[path = "metrics/oldest_tests.rs"]
+mod oldest_tests;
 
 #[cfg(test)]
 #[path = "metrics/retry_tests.rs"]

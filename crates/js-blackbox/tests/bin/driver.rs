@@ -24,6 +24,9 @@ mod agent;
 #[path = "driver/host.rs"]
 mod host;
 #[cfg(target_os = "linux")]
+#[path = "driver/pki.rs"]
+mod pki;
+#[cfg(target_os = "linux")]
 #[path = "driver/scenarios.rs"]
 mod scenarios;
 #[cfg(target_os = "linux")]
@@ -53,35 +56,4 @@ fn drive(_root: &std::path::Path) -> ExitCode {
 #[cfg(target_os = "linux")]
 fn drive(root: &std::path::Path) -> ExitCode {
     scenarios::run(root)
-}
-
-/// 32 random bytes from the kernel, in hex: a token of the test's.
-#[cfg(target_os = "linux")]
-fn random_hex() -> String {
-    let mut bytes = [0u8; 32];
-    std::io::Read::read_exact(
-        &mut std::fs::File::open("/dev/urandom").expect("open /dev/urandom"),
-        &mut bytes,
-    )
-    .expect("read /dev/urandom");
-    hex::encode(bytes)
-}
-
-/// A port no one listens on, on the loopback, picked by the kernel.
-#[cfg(target_os = "linux")]
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a free port")
-        .port()
-}
-
-/// Runs `body` with a watch on the system's monotonic clock, probing every
-/// [`js_blackbox::PROBE_EVERY`].
-#[cfg(target_os = "linux")]
-fn watch<R>(body: impl FnOnce(&mut js_blackbox::Watch<'_>) -> R) -> R {
-    let clock = js_system_clock::SystemMonotonic::default();
-    let mut pause = std::thread::sleep;
-    let mut watch = js_blackbox::Watch::new(&clock, &mut pause, js_blackbox::PROBE_EVERY);
-    body(&mut watch)
 }

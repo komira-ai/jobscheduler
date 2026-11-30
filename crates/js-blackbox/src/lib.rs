@@ -18,15 +18,28 @@
 //! | J1, the released agent with the farm's flags | the host is in a session (listed live by the server with the package's version, its health route 200) within [`SESSION_WITHIN`] of the agent's start |
 //! | the server unreachable for [`OUTAGE`] | the agent is back in a session within [`BACK_WITHIN`] of the server's return |
 //! | the server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within [`SESSION_WITHIN`]) |
+//!
+//! # The install smoke
+//!
+//! A second test of the same package, `//crates/js-blackbox:install_smoke` (driver
+//! tests/bin/install_smoke.rs), is a clean install as the install page (`site/content/install.html`)
+//! has a user make one, on the same bare image:
+//!
+//! | step | passes when |
+//! |---|---|
+//! | the package's tmpfiles.d file | it lets a job's ids walk down to the run directory ([`walk_problems`] finds nothing in the file the package put at [`TMPFILES`]) |
+//! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`]) and pool file ([`INSTALL_POOL`]), with the three flags the page names for agents (`--tls-cert`, `--tls-key`, `--agent-client-ca`), and the released agent, given the page's `--pool` and the host's certificate and key (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
 
 mod read;
 mod render;
+mod walk;
 mod watch;
 
 use std::time::Duration;
 
 pub use read::{HostSeen, host};
 pub use render::{arguments, render};
+pub use walk::{TMPFILES, WALK, directories, walk_problems};
 pub use watch::{Held, Seen, Waited, Watch};
 
 /// J1: how long after the agent starts the host must be in a session; also how long a restarted
@@ -66,3 +79,13 @@ pub const FARM_POOL: &str = include_str!("../farm/pool.toml");
 
 /// The shape of the farm's Mac pool file, which the server's second `--agent-pool-config` names.
 pub const MAC_POOL: &str = include_str!("../farm/pool-mac.toml");
+
+/// The shape of the lease server's command line on the install page (`install/js-server.args`),
+/// one argument a line, with placeholders for the ports and the files.
+pub const INSTALL_SERVER_ARGS: &str = include_str!("../install/js-server.args");
+
+/// The install page's pool file, as the page prints it (`install/agent-pool.toml`).
+pub const INSTALL_POOL: &str = include_str!("../install/agent-pool.toml");
+
+/// The pool of [`INSTALL_POOL`]: the pool the install page's agent joins.
+pub const INSTALL_POOL_NAME: &str = "hosts";
