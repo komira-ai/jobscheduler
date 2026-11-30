@@ -345,7 +345,12 @@ fn a_start_refused_after_its_provider_answered_releases_its_source() {
             .collect();
         assert_eq!(failed, [why], "{at}");
         assert!(h.fake.created().is_empty(), "{at}: no container");
-        let assembled = h.log.borrow().iter().filter(|l| *l == "assemble j1").count();
+        let assembled = h
+            .log
+            .borrow()
+            .iter()
+            .filter(|l| *l == "assemble j1")
+            .count();
         assert_eq!(
             assembled,
             usize::from(at == "assembly"),
