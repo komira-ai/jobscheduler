@@ -746,7 +746,8 @@ fn a_drain_beats_on_while_the_stopped_jobs_cleanup_goes_on() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
-    assert_eq!(rig.view(&run).0, "JOB_STATE_LOST");
+    // The server requeues the stopped job (the farm's requeue of a job with no policy).
+    assert_eq!(rig.view(&run).0, "JOB_STATE_QUEUED");
     rig.machine.world.wait_checking(1);
     assert!(rig.worker.settle());
     let held = rig.worker.snapshot();
