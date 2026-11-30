@@ -148,7 +148,7 @@ pub enum HostMemoryRetry {
 /// memory holding at most `held` bytes (when its host reported it)
 /// (`docs/design/memory-over-time.md`, build step 1a). The kill was the host's, so the job is run
 /// again whatever its retry policy and however often its attempts were ended so, and the attempt
-/// never ends it for its host's memory:
+/// never ends it for its host's memory once the caller's gates let it run again:
 ///
 /// - **A job whose memory the service sizes** books at least [`after_kill`] of the attempt's
 ///   booking and what it held next time, and never less than an earlier retry asked for. The host

@@ -63,7 +63,8 @@ pub enum ResultReason {
     /// The kernel ended it because its host ran short of memory, not for its own limit
     /// ([`JobEnd::HostMemory`]): the fault is the host's (`docs/design/memory-over-time.md`,
     /// build step 1). It is the reason of an attempt the job service ran again on another
-    /// host, never of a job: such an end never ends the job ([`crate::host_memory_retry()`]).
+    /// host; of a job only when a cancel was asked for before the kill, since a cancel wins over
+    /// the retry ([`crate::host_memory_retry()`]).
     /// Job sizing takes what it held until then as a lower bound of what its class needs.
     HostMemory,
 }

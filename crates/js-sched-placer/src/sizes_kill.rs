@@ -1,9 +1,9 @@
 //! The runs the kernel ended because their host ran short of memory
 //! (`docs/design/memory-over-time.md`, build step 1b). A job so ended is retried on another host,
 //! and its attempt keeps what it used up to the kill ([`js_jobs::AttemptUsage`]); the reason of
-//! such an attempt is [`ResultReason::HostMemory`]. A job's final result never has that reason: an
-//! attempt that held all its booking when the booking could not grow ends the job as its own
-//! memory (`MEMORY`).
+//! such an attempt is [`ResultReason::HostMemory`]. A job's final result has that reason only when a
+//! cancel was asked for before the kill (a cancel wins over the retry); an attempt that held all its
+//! booking when the booking could not grow ends the job as its own memory (`MEMORY`).
 //!
 //! - **Its class is taught it as a held sample,** as a run that swapped is
 //!   ([`Outcome::NodePressureKill`]): its peak (its memory series' when the series is whole, else

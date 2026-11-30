@@ -155,7 +155,8 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
          names its memory ends `FAILED`, reason `MEMORY`. A service-sized job booked less than an earlier retry
          asked, because the largest host held it back, ends `FAILED`, reason `MEMORY` too. So each raise doubles
          until the largest host, and a job that fills every host cannot loop. `RESULT_REASON_HOST_MEMORY` is the
-         reason of a retried attempt only, never of a job's final result.
+         reason of a retried attempt, and of a job's final result only when a cancel was asked for before the
+         kill (a cancel wins over the retry).
      - **The same pull request amends** [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md):
        its decision 3 and the table of what retries gain the host-memory row.
    - **1b: taught.**
@@ -498,7 +499,7 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
   - A server of the release before reads a stored attempt and ignores its usage. After a rollback it reads a
     host-memory attempt's reason as unknown, so it no longer treats that attempt as one of the attempts outside the policy.
   - A kbf of the release before reads `HOST_MEMORY` as an unknown reason on a failed job, and treats it as a failure,
-    as today. It now never sees that reason on a job's final result.
+    as today. It now sees that reason on a job's final result only for a job it cancelled before the kill.
   - A server of the release before the unbounded host-memory retry bounds a job's host-memory attempts at 3. Rolled
     back, it ends a job that already has 3 of them `FAILED`, reason `HOST_MEMORY`, at its next such kill, and books the
     job at least the job tag 77 a host-memory retry raised.

@@ -156,7 +156,7 @@ service sizes the memory: a kill at the job's own memory limit is run again with
 `max_attempts` (section 3.3). Eviction is not built. When it is, an evicted attempt is requeued without counting against
 `max_attempts`, as D63 says, and gets an outcome value of its own then.
 A host-memory attempt (section 3.3) does not count either: it keeps the outcome `FAILED` and is told apart by its reason,
-`HOST_MEMORY`, which is the reason of a retried attempt only, never of a job's final result.
+`HOST_MEMORY`, which is the reason of a retried attempt, and of a job's final result only when a cancel was asked for before the kill (a cancel wins over the retry).
 
 ## 3. Retry policy
 

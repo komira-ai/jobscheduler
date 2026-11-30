@@ -26,6 +26,15 @@ fn killed() -> AttemptRecord {
     })
 }
 
+/// Runs every check of this module against `backend`, one after another, as
+/// [`super::run_job_store_suite`] runs the suite's.
+pub(crate) fn run_memory_retry_checks<B: Backend>(backend: &B) {
+    a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least(backend);
+    a_retry_for_memory_is_refused_unless_its_booking_grows(backend);
+    a_retry_for_memory_leaves_the_policy_its_whole_budget(backend);
+    a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking(backend);
+}
+
 /// The end of an attempt the kernel ended for its host's memory, as the job service ends it.
 fn host_killed() -> AttemptRecord {
     AttemptRecord::of_end(&JobEnd::HostMemory {

@@ -334,10 +334,7 @@ where
     cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt(backend);
     a_cancel_and_a_retry_on_one_version_make_one_change(backend);
     two_retry_decisions_on_one_version_make_one_attempt(backend);
-    a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least(backend);
-    a_retry_for_memory_is_refused_unless_its_booking_grows(backend);
-    a_retry_for_memory_leaves_the_policy_its_whole_budget(backend);
-    a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking(backend);
+    memory_retry::run_memory_retry_checks(backend);
     attempt_hosts_outlives_the_history_bound(backend);
     attempt_history_keeps_its_bound_and_counts_the_dropped(backend);
     each_attempt_writes_its_row_in_its_commit(backend);

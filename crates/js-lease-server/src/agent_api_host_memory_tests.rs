@@ -8,9 +8,10 @@
 
 use std::time::Duration;
 
-use js_agent_wire::Outcome;
+use js_agent_wire::{JobUsage, Outcome};
 use js_jobs::{AllocationStep, EndReason, JobId, JobSpec, JobState};
 use js_proto::v1;
+use serde_json::json;
 
 use super::job_rig::{BOOKED, FakeAgent, Rig, clocked_rig, placed, spec};
 use crate::job_api::read::view;
@@ -37,7 +38,12 @@ fn once() -> JobSpec {
 fn farm(name: &str, count: usize) -> (Rig, Vec<FakeAgent>) {
     let mut rig = clocked_rig(&format!("host_memory_{name}"), true, JobLimits::DEFAULT);
     let names: Vec<String> = (0..count).map(|n| format!("host-{n}")).collect();
-    names.iter().for_each(|host| rig.register(host, true));
+    // Each agent tells two placements of one job apart (`start-fence`), so a host whose bar has
+    // lapsed may take a later attempt of a job it ran before.
+    let capabilities = json!({ "per-job": "true", "arch": "x86_64", "start-fence": "true" });
+    names
+        .iter()
+        .for_each(|host| rig.register_with(host, capabilities.clone()));
     let agents = names.iter().map(|host| FakeAgent::new(host)).collect();
     (rig, agents)
 }
@@ -243,4 +249,53 @@ async fn a_plain_137_and_a_flag_beside_a_stop_end_the_job_as_before() {
     assert_eq!(ended.state, JobState::Failed);
     let result = view::result(&ended);
     assert_ne!(result.reason, i32::from(v1::ResultReason::HostMemory));
+}
+
+/// Asserts that a job that names its memory, whose host's agent reports a kill for its host's
+/// memory with a usage that held all the job named, ends through the route failed for memory
+/// (its own), its result's reason `MEMORY` and its exit status 137, its one attempt in its
+/// history with that reason and not retried, and its allocation freed for memory. Catches a job
+/// whose own memory filled a booking that cannot grow run again on host after host, and one that
+/// ends with the reason of its host's memory.
+#[tokio::test]
+async fn a_host_memory_kill_that_held_all_a_named_booking_ends_the_job_for_memory() {
+    let (rig, mut agents) = farm("filled", 2);
+    let id = placed(&rig.jobs, "job-filled", "host-0", once(), BOOKED)
+        .0
+        .id;
+    run_on(&rig, &mut agents[0], &id).await;
+    agents[0].end_for_host_memory(id.as_str(), Outcome::Failed, Some(137));
+    agents[0].report(
+        id.as_str(),
+        JobUsage {
+            peak_memory_bytes: 1 << 30,
+            cpu_usage_usec: 30_000_000,
+            cpu_throttle: None,
+            cpu_pressure_some_usec: None,
+            cpu_peak: None,
+            peak_swap_bytes: None,
+        },
+    );
+    beat(&rig, &mut agents[0]).await;
+
+    let ended = rig.job(&id);
+    assert_eq!(ended.state, JobState::Failed);
+    let result = view::result(&ended);
+    assert_eq!(
+        (result.reason, result.exit_code, result.attempt),
+        (i32::from(v1::ResultReason::Memory), Some(137), 1)
+    );
+    let shown = view::job(&ended);
+    let history: Vec<_> = shown
+        .attempt_history
+        .iter()
+        .map(|a| (a.number, a.reason, a.retried))
+        .collect();
+    assert_eq!(history, [(1, i32::from(v1::ResultReason::Memory), false)]);
+    beat(&rig, &mut agents[0]).await;
+    let freed = rig.allocation(&id);
+    assert_eq!(
+        (freed.step, freed.end_reason),
+        (AllocationStep::Freed, Some(EndReason::Memory))
+    );
 }

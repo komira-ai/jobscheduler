@@ -32,9 +32,9 @@
 //! policy and with none, under the same gates and however often, a job whose memory the service
 //! sizes booking at least twice the larger of what the attempt booked and held
 //! ([`js_jobs::host_memory_retry()`], [`js_jobs::JobStore::retry_for_host_memory`]). A host-memory
-//! end never ends the job: only an attempt that alone held all a booking that could not grow
-//! does, and that ends it failed for memory (`Memory`), its own. The policy does not count those
-//! attempts either.
+//! end ends the job only when a cancel was asked for (a cancel wins, and the job ends for its host's
+//! memory as before) or when the attempt alone held all a booking that could not grow, which ends
+//! it failed for memory (`Memory`), its own. The policy does not count those attempts either.
 //!
 //! Each retry is counted by how its attempt ended (`js_job_retries_total`: a start failure, a
 //! lost host, memory or host memory), and each end that would have retried under the policy with
