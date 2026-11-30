@@ -309,30 +309,30 @@ fn every_class_with_a_kept_run_is_charged_its_remaining_maximum() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     let flat = flat_of("compile", BIG);
     let now = at(NOW_MS);
-    let mut curve = |class: &str| {
+    let mut curve_at = |class: &str, flat: u64| {
         let key = JobSizes::key_of(&queued_of(&tables, &format!("probe-{class}"), class));
         engine.sizes().memory_charge_of(&key, flat, now)
     };
-    let compile = curve("compile").unwrap();
+    let compile = curve_at("compile", flat).unwrap();
     assert_eq!(compile.age0(), peak());
     assert_eq!(compile.remaining_max(4_000), peak());
     assert_eq!(compile.remaining_max(30_000), low());
     assert_eq!(compile.present(30_000), low());
     assert_eq!(compile.remaining_max(60_000), flat);
-    let link = curve("link").unwrap();
+    let link = curve_at("link", flat).unwrap();
     assert_eq!((link.age0(), link.remaining_max(50_000)), (peak(), peak()));
-    let spike = curve("spike").unwrap();
+    let spike = curve_at("spike", flat).unwrap();
     assert_eq!(spike.remaining_max(20_000), peak());
     assert_eq!(spike.remaining_max(30_000), low());
     assert_eq!(spike.remaining_max(45_000), low());
-    let short = curve("short").unwrap();
     let short_flat = flat_of("short", BIG);
+    let short = curve_at("short", short_flat).unwrap();
     assert!(margined(2_048) < short_flat);
     assert_eq!(short.age0(), margined(2_048));
     assert_eq!(short.remaining_max(10_000), margined(2_048));
     assert_eq!(short.present(10_000), margined(2_048));
     assert_eq!(short.remaining_max(30_000), short_flat);
-    assert_eq!(curve("untaught"), None);
+    assert_eq!(curve_at("untaught", flat), None);
 }
 
 /// Asserts a job past its peak: a job of `compile` 30 s old (its peak ended at 20 s) is charged
