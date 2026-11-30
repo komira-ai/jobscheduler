@@ -45,7 +45,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 - **Memory is booked flat in every mode.** A job books the 95th percentile of its class's last 32 peaks (or the heavy
   mode that came back in two chunks of 32 of its last 256 to 288 runs, if higher, `sizing.md` 7.7), x1.2 +
   128 MiB, rounded up to 256 MiB, at least 1 GiB. It is never below the class's held samples or its kill floor
-  (`crates/js-sizing/src/summary.rs:525-535`, [sizing.md](sizing.md)).
+  (`Summary::peak_memory` in `crates/js-sizing/src/summary.rs`, [sizing.md](sizing.md)).
 - **The profile is learned and projected, not booked.** Under `shadow` and `on` the service learns a memory profile
   per class from the runs' memory series. The memory shadow turns it into a class's memory curve
   (`MemoryCurve::of`, `crates/js-sizing/src/memory_curve.rs:32`).

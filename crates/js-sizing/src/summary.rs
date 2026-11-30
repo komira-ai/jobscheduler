@@ -253,7 +253,7 @@ impl Summary {
     pub(crate) fn returning_max(&self) -> u64 {
         let mut maxima = self.chunk_max;
         maxima.sort_unstable();
-        maxima.iter().rev().nth(1).copied().unwrap_or(0)
+        maxima[SLOTS - 2]
     }
 
     /// Whether the last 32 samples are far apart: such a key (a shared or bimodal

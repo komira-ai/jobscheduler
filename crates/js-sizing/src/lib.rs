@@ -53,7 +53,8 @@
 //!   20 samples, the second largest from 20 on, so one outlier run does not hold it up), at
 //!   least the heavy mode that came back over the 256 or more runs above (the second largest
 //!   of their nine chunk maxima: what runs in two different chunks of 32 reached), its largest
-//!   held sample of those runs and its floor, with the same margin; [`Summaries::median_memory`] what its typical recent sample asks for (the median
+//!   held sample of those runs and its floor, with the same margin;
+//!   [`Summaries::median_memory`] what its typical recent sample asks for (the median
 //!   of its last 32 samples, the larger middle one for an even count, with the same margin),
 //!   the figure of a key that stands in for another one, which takes the key's floor only
 //!   while the key is raise-only (its kills are frequent: a kill raises the key killed, not

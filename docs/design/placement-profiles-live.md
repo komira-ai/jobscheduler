@@ -264,7 +264,8 @@ one whose own slot no run reached has outlived them and is charged its flat numb
     (`crates/js-agent/src/crun/spec.rs:225-241`). So no class learns from it.
 - **So memory books today's figure in every mode.** That was the largest non-file peak over the last 257 to 288
   runs, times 1.2 plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, never below the class's kill floor
-  (komira-ai/jobscheduler#1035); it is now the 95th percentile of the last 32 runs' peaks in its place (`sizing.md`, 7.7).
+  (komira-ai/jobscheduler#1035); it is now the larger of the 95th percentile of the last 32 runs' peaks and the heavy mode that came back over the
+  last 256 (`sizing.md`, 7.7).
 - The memory profile, which keeps 64 runs with a 6 h half-life, stays in shadow.
 - **Memory over time is not booked either.** Freeing a running job's memory as its curve falls is the memory half
   of the curve idea. For jobs of which 92.5% end within 128 s (MEASURED, `cpu-over-time.md` section 3) it frees

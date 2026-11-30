@@ -120,7 +120,7 @@ success near or above its booking could not raise it.
 for 256 runs: on the same farm a compile target whose runs peaked at 2.2 to 4.3 GiB in an hour booked 15 GiB in all of them, from a
 run of 12.4 GiB two hours before, and its hosts refused jobs for booked memory with under half of their memory in use. The 95th
 percentile of the last 32 runs drops one outlier among 20 or more and forgets a heavy run 32 runs later; a heavy mode that comes back
-(two or more of the last 32) still books. What it no longer holds is safe to leave: the booking is no limit (a run that needs more
+(two or more of the last 32, or runs in two chunks of 32 of the last 256 to 288: the next paragraph) still books. What it no longer holds is safe to leave: the booking is no limit (a run that needs more
 uses what its host has), placement counts a host's measured memory as well as its bookings, a run killed for the node's memory runs
 again elsewhere, and a run that reached its booking or was killed at its own limit raises its class (a held sample counts over the
 last 256 runs, and a kill's floor until it decays). With these rules, a replay of that farm's hour books 14% fewer GiB-seconds,
