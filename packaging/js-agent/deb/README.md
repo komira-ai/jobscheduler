@@ -229,8 +229,10 @@ which the first update of a host that ran one still compares the units with.
 A host group's flags file and certificate come in a config package, `js-agent-config-<group>`,
 which installs `/etc/js-agent/flags` and the `ca.pem` the flags name and runs no service of its
 own. The agent reads its flags once, at its start, so the package's hook hands the new files
-over by restarting the agent, unless every file the package places is as it was before the update
-(a package re-versioned with the same files): then it restarts nothing. Its manifest names
+over by running the agent's program again: in place when the agent the unit runs can (below), so
+that the unit is not stopped, the running jobs are adopted and the host stays in service; else by
+restarting the unit, which drains the host. When every file the package places is as it was before
+the update (a package re-versioned with the same files), it restarts nothing. Its manifest names
 
 ```
 "hook": {
@@ -262,13 +264,31 @@ those files itself (the kept copy, below) and puts them back in `rollback`.
   counts as a change. Otherwise it notes the session the lease
   server shows for the host (none when the server does not know the host or shows it in no
   session); a server that cannot be reached or refuses the question defers the step
-  (`lease_unreachable`, retried after 60 s) before anything is restarted. Then it stops the unit, waits for it to be down, starts it and waits
-  for it to be active. The restart is not preceded by a cordon or a drain: running jobs are
-  stopped as they are on any stop of the agent. A run after the restart was recorded does not
-  restart again. The stopping agent leaves its process id in its state root (`handover-process`)
-  and the started one says hello as that process, so the lease server takes that hello at once
-  instead of refusing it `host-live` until the old session's grace has run out: the host stays
-  `live` through the restart.
+  (`lease_unreachable`, retried after 60 s) before anything is restarted. Then it hands the files
+  over in place when the agent the unit runs can take them so. The hook reads the agent off the
+  unit's main process (`systemctl show --property=MainPID`): the program it runs
+  (`/proc/<pid>/exe`) must list `handover` and `in-place` on the `stops:` line of its
+  `--version`, the program its command line names (the one that runs again) `in-place`, and both
+  `egress-handover` when the flags set an `--egress` ceiling; and its command line
+  (`/proc/<pid>/cmdline`), its flags file read as it is now, must run the jobs on crun (neither
+  `--no-jobs` nor `--allow-container-engine`) with `--state-root` the `state_root` of the params.
+  In place, the hook writes the handover file in the state root and sends the agent SIGHUP
+  (`systemctl kill --kill-whom=main`), as an update of the agent's own package does: the agent
+  takes no new job, waits until no start, stop or post-job check is under way (seconds), and runs
+  its command line again in the same process, which reads the new flags file, adopts every
+  running job and removes the handover file; the step waits for that. The unit is not stopped
+  and the host is never out of service. A signal `systemctl` refuses while the unit is active,
+  or a request not taken within what is left of the bound after the start wait, fails the step
+  (`stop_failed`, class environment) with the request left, and a rerun signals again; a unit
+  that is not active meanwhile is started and waited for. Otherwise the hook stops the unit,
+  waits for it to be down, starts it and waits for it to be active, and the detail of the success
+  says why it was not in place. That restart is not preceded by a cordon or a drain: the stop
+  drains as any stop of the agent does. A run after the hand-over was recorded does not hand
+  over again, and a rerun keeps the way the first run chose. The stopping agent leaves its
+  process id in its state root (`handover-process`) and the started one says hello as that
+  process, so the lease server takes that hello at once instead of refusing it `host-live` until
+  the old session's grace has run out: the host stays `live` through the restart, as through a
+  hand-over in place.
 - `verify` waits until the unit is active and the lease server shows the host `live` in a session
   other than the noted one: `no_hello` when none comes in `verify_timeout_secs` less 15 s,
   `lease_unreachable` (class environment) when the server could not be asked, `start_failed` when
@@ -284,7 +304,10 @@ those files itself (the kept copy, below) and puts them back in `rollback`.
   previous version, which the installer put back) is not written; one where nothing was is left to
   the installer. Its detail says which were put back, which were already as before and where
   nothing was. A copy it cannot put back fails it (`restore_failed`, class environment) before the
-  unit is touched. Then it restarts the unit onto those files. With `/etc/js-agent/token` in place
+  unit is touched. Then it hands those files over as `cutover` does, in place when the agent can
+  take them so and else by restarting the unit; before such a restart it removes a handover file
+  a `cutover` in place left, so that the stop drains (`stop_failed`, class environment, when it
+  cannot). With `/etc/js-agent/token` in place
   it also waits up to 60 s for the agent's hello, and tells in its detail when none came: a missing
   hello never fails a rollback. A `cutover` that restarted nothing leaves the unit alone.
 - `cleanup` deletes the kept copy, if `verify` left one, and the hook's record once `verify`
@@ -328,8 +351,9 @@ next install's `prepare`. A `prepare` that finds a copy keeps it as it is unless
 it says `verify` succeeded: the copy is then of an update that neither took nor rolled back, whose
 files may be the ones in place. The bounds must
 exceed what the steps wait for: `cutover` 180 s (the wait for the start and a margin) plus the
-wait for the agent to stop, which is what is left of it, so 420 s allows 240 s; `verify` 15 s;
-`rollback` 240 s plus its wait for the stop, so 420 s allows 180 s. The hook refuses shorter
+wait for the agent to stop (or to take the request of a hand-over in place), which is what is
+left of it, so 420 s allows 240 s; `verify` 15 s; `rollback` 240 s plus its wait for the stop (or
+the request), so 420 s allows 180 s. The hook refuses shorter
 values (`bad_params`). The agent's own stop takes up to 120 s to stop its jobs.
 
 ## Moving a host from the setup script's unit
