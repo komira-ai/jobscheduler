@@ -16,7 +16,7 @@
 //!   so, as the server said;
 //! - **CPU peak over**: of the class's last 16 scored lines, the share whose peak was more than
 //!   25% above the predicted peak (a scored line with no predicted peak did not overrun);
-//!   check 3 of the four that measure a class's curve (each overrun past 3 widens its margin);
+//!   check 3 of the four that measure a class's curve;
 //! - **CPU series usable**: of the class's last 16 lines, the share whose CPU status is
 //!   `learned` or `not-learned`, as against a missing or disagreeing series; check 4;
 //! - **CPU checks hold**: `yes` when all four checks hold at the class's last line (the shaped

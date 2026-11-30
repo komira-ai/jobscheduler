@@ -1,7 +1,7 @@
 # Booking from the learned profiles: the live mode after `--placement-curves shadow`
 
-Status: built behind `--placement-curves on`, off by default: the curve booking from a class's first run with its
-margin (section 2, "Every class from its first run"), the four checks as measurements, the packing rule
+Status: built behind `--placement-curves on`, off by default: the curve booking from a class's first run (section 2,
+"Every class from its first run"), the four checks as measurements, the packing rule
 on the curve hosts, the pack limit's fullest slot, a job placed only where its curve fits however long it waits (the
 wait bound that once tested it flat, and its settings, were removed), `server.curve_hosts` with its flag `--curve-hosts`,
 the metrics of section 5,
@@ -60,12 +60,11 @@ what it books until then, and how the mode is turned on and back off.
 
 ### The design, in ten lines
 1. **Every class books its curve from its first clean run.** For each 2 s slot of its first 128 s, the booking is
-   the slot's decayed mean over the class's recent runs, widened while the class has few runs: each slot books
-   the largest of the slots within `8 / runs` of it. From 128 s on it is the class's tail level. Each slot is held
+   the slot's decayed mean over the class's recent runs that reached it; more runs refine it. From 128 s on it is the class's tail level. Each slot is held
    to a quarter of the host (section 2).
 2. **A class with no kept run books one flat number**, its sustained level. This covers classes whose runs carry
-   no usable series, evicted classes, and new classes. Beyond the margin a curve's first runs need, the margin is
-   the host's 1.1x slack, not a margin per job (section 2, question 1).
+   no usable series, evicted classes, and new classes. The margin is the host's 1.1x slack, not a margin per job
+   (section 2, question 1).
 3. **A cold class** books `--cold-cpu-millis` and `--cold-memory-bytes` (and the `-on <os>` tables), as today
    (section 2).
 4. **The packing rule.** A job fits a host when, at every 2 s slot of the next 128 s and at the slot from 128 s
@@ -82,12 +81,12 @@ what it books until then, and how the mode is turned on and back off.
    busy host, and that kill teaches no class (section 2).
 8. **Per class, curve booking is automatic.** A class books its curve from its first run. Four checks measure how
    well it fits, and gate nothing: they are logged per class, counted on `/metrics`, and printed by
-   `js-cpu-replay shadow`. A class whose runs keep overrunning their predicted peak widens its own margin (section 4).
+   `js-cpu-replay shadow` (section 4).
 9. **Farm-wide, the switch is an operator's.** `server.placement_curves = "on"` turns it on, first on the hosts named
    in `server.curve_hosts`. It goes on after a day of check lines, two days deciding in shadow, and a replay that
    shows no loss against the flat step. `shadow` plus a restart undoes it (section 5).
 10. **When a curve is wrong**, nothing running is throttled, killed or moved. The next reading charges the host what
-    it uses, and a class that keeps overrunning widens its margin. A job whose curve does not fit waits until it does,
+    it uses, and the class's next runs refine its curve. A job whose curve does not fit waits until it does,
     in queue order, and is never tested with its flat number instead (section 4).
 
 ### What this buys, and what it does not (INFERRED)
@@ -118,7 +117,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
 2. On curve hosts, the slot-by-slot rule replaces the check of summed flat CPU numbers: yes.
 3. A curve slot books the 90th percentile of the class's runs at that age, held to a quarter of the host: yes.
    Since replaced: with a curve for every class from its first run, a slot books the decayed mean of the class's runs
-   there, widened by the margin (section 2).
+   that reached it (section 2).
 4. Memory stays on today's rule: yes.
 5. The four per-class checks and their thresholds: yes, as starting values.
 6. Canary on named hosts: yes.
@@ -149,57 +148,39 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
   - Shadow books nothing. The test `the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow`
     (`crates/js-sched-placer/src/sizes_profile_tests.rs:663`) pins it, and it keeps pinning `shadow` against `off`.
 
-### Every class from its first run: its curve and its margin
+### Every class from its first run: its curve
 A class books its curve from its first kept run (a clean successful run whose CPU series agrees with its CPU time).
-How many runs it has sets the curve's margin, not whether it has one. For a job `n` of a class with `N >= 1` kept
-runs, of which `k` of its last 16 scored runs overran their predicted peak (check 3 of section 4), its booking at its
-own age slot `s` is:
+More runs only refine it: each slot is booked from the runs that reached it, by the same statistic whatever their
+number. Nothing turns a class flat for want of runs, and nothing widens a curve for having few: a curve that is wrong
+is corrected by the host's reading (section 3), not by a margin, and no rule is tuned to one kind of job. For a job
+`n` of a class with at least one kept run, its booking at its own age slot `s` is:
 ```
-m      = 8 / N (rounded down) + max(0, k - 3)                                (margin_slots, curve.rs)
-B_n(s) = clamp( max { slot_mean(j) : |j - s| <= m, slot_runs(j) >= 1 } )  for s in 0..63
-       = clamp( flat_n )        for s in 0..63, when no kept run reached any slot within m of s
-B_n(H) = clamp( tail )          the slot "from 128 s on", when a kept run lasted past 128 s; the margin does not reach it
+B_n(s) = clamp( slot_mean(s) )  for s in 0..63, once a kept run reached s       (Curve::of, curve.rs)
+       = clamp( flat_n )        for s in 0..63, while no kept run reached s
+B_n(H) = clamp( tail )          the slot "from 128 s on", once a kept run lasted past 128 s
        = clamp( flat_n )        otherwise
 clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the host's cores (sizes.rs:185)
 ```
-- **The margin, in slots of 2 s on either side:** 8 (16 s) with one run, 4 with two, 2 with three or four, 1 with five
-  to eight, none from nine (`WIDEN_RUNS = 8`). Each overrun past 3 of the last 16 scored runs adds a slot
-  (`MAX_OVERRUNS`); the overruns are counted from the ninth run, when scoring starts (`MIN_RUNS`).
+`slot_mean(s)` is the decayed mean of the slot over the kept runs that reached it, each weighted by the age of its end
+(`profile.rs`). A running job is charged by survival from the runs that reached its own slot, however few (section 3);
+one whose own slot no run reached has outlived them and is charged its flat number.
 - **Why the mean of each slot, not its 90th percentile (REPLAY, below).** While the checks gated the curve, only a
   shaped class booked one, and its 90th percentile per slot was its burst where the burst came. Booked for every
-  class, the 90th percentile sits near a class's burst wherever its runs' bursts land: the curves booked 3.06 times
-  what the jobs used, and the replay of the farm's day placed half the jobs an hour (3,692 against 7,486) with
-  waits of 35,313 s at the median. Without the margin it was the same (3,725 jobs an hour), so the margin is not
-  the cause. The mean of each slot books what the class's runs use there, 1.08 times in all, as the flat step does,
-  and places it where they use it.
-- **Why a window of neighbours, and why `8 / N` (MEASURED, the 24 h export of the farm's six Linux hosts that the
-  replay below uses: 181,732 records, 4,681 classes with a series that agrees with its CPU time).** Each class's runs
-  were taken in order, and each run was laid against the curve its class would have booked from the runs before it:
-  whether that curve covered the run's burst (its largest 2 s slot) within the 25% of check 3, the share of the run's
-  CPU-seconds above the curve, and what the curve booked over what the run used. A mean curve of 16 runs or more
-  covers 31.6% of its runs' bursts, leaves 37.8% of their CPU-seconds above it, and books 1.01 times their use. With
-  one run and no margin it leaves 43.1% above it: the next run bursts a few seconds from where the first did, which
-  a window of neighbours covers.
-
-  | kept runs before the run | 1 | 2 | 3 | 4 | 5 to 7 | 8 to 15 | 16 or more |
-  |---|--:|--:|--:|--:|--:|--:|--:|
-  | burst covered, no margin | 52.5% | 51.5% | 50.2% | 48.0% | 45.7 to 47.0% | 39.9% | 31.6% |
-  | burst covered, margin `8 / N` | 71.7% | 68.3% | 61.8% | 60.4% | 54.0 to 55.1% | 41.3% | 31.6% |
-  | CPU-seconds above the curve, no margin | 43.1% | 37.3% | 35.9% | 37.2% | 37.9 to 39.1% | 36.3% | 37.8% |
-  | CPU-seconds above the curve, margin `8 / N` | 31.5% | 25.4% | 28.3% | 30.2% | 34.2 to 35.0% | 35.7% | 37.8% |
-  | booked over used, margin `8 / N` | 1.60 | 1.66 | 1.37 | 1.30 | 1.14 to 1.15 | 1.06 | 1.01 |
-
-  With `8 / N` a class's first runs are covered at least as well as its mature curve on both measures, and the
-  margin is gone, at the mature curve's cost, from the ninth run. A narrower rule (`2 / N`, a margin at the first run
-  alone) also leaves no more above the curve than the mature one, at 1.19 times use; the replay chose between them:
-  `2 / N` asked the hosts for 3.01 million core-seconds past their cores at 1x against `8 / N`'s 2.90 million, and
-  3.42 against 3.38 million at 4x, for 0.3% more jobs an hour at 4x. `8 / N` is the rule.
-- **Why a slot per overrun (MEASURED on the 90th-percentile curve, the same export, the 785 classes with 17 runs or
-  more).** A class whose last 16 scored runs overran 4 to 7 times covered 71.9% of its next runs' bursts unwidened; a
-  slot per overrun past 3 brought it to 81.5%, and 8 or more overruns from 76.8% to 94.8%. Raising the level instead
-  (x 1 plus a sixteenth per overrun) gave 77.0% and 86.5%. An overrunning class therefore widens; it does not fall
-  back to flat. Check 3's predicted peak is still the largest 90th percentile of the slots a run reached
-  (section 4), so it counts the runs whose peak is well above what the class's runs usually reach.
+  class, the 90th percentile sits near a class's burst wherever its runs' bursts land: the curves booked 3.02 times
+  what the jobs used, and the replay of the farm's day placed half the jobs an hour (3,725 against 7,486) with waits
+  of 34,093 s at the median. The mean of each slot books what the class's runs use there, and places it where they
+  use it; what a run uses above it the host's reading and the 1.1x slack take, as they do for the flat step.
+- **What the first runs miss (MEASURED, the 24 h export of the farm's six Linux hosts that the replay below uses:
+  181,732 records, 4,681 classes with a series that agrees with its CPU time).** Each class's runs were taken in
+  order, and each run laid against the curve its class would have booked from the runs before it. A class of one run
+  leaves 43.1% of its next run's CPU-seconds above its curve, two runs 37.3%, and 16 runs or more 37.8%: after the
+  first run, more runs refine the shape, not how much of the use lies above it. The curve books 0.93 to 1.06 times
+  what the runs use at every count, as the flat step books 1.09.
+- **Measured and not chosen: a margin of neighbouring slots** (each slot booking the largest of the slots within
+  `8 / runs` of it). It covered more of the next runs' bursts with few runs (71.7% against 52.5% after one) for 1.6
+  times the use, and in the replay it asked the hosts for 2.90 million core-seconds past their cores at 1x against the
+  plain rule's 3.06 million, at the same jobs an hour and waits (7,485, 113 s at the median). The owner ruled it out: a margin shaped to where bursts land is tuned to
+  one kind of job, and the next version of that job may change its shape; the reading corrects a curve that is wrong.
 - **The replay (REPLAY).** `js-cpu-replay run` on the trace of that export (181,514 jobs, 181,461 with a CPU series),
   six hosts of 88 threads, every job living its recorded series; the gated rule is the release before this one on the
   same trace. Jobs an hour, CPU used, host-time asked for more than the cores, core-seconds asked past them, and
@@ -209,21 +190,23 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   |---|---|--:|--:|--:|--:|--:|
   | flat step | 1x | 7,483 | 61.0% | 22.1% | 3,579,449 | 112 / 847 |
   | gated 90th-percentile curves | 1x | 7,486 | 61.0% | 20.0% | 3,059,644 | 148 / 890 |
-  | curves from the first run, mean, `8 / N` | 1x | 7,485 | 61.0% | 20.4% | 2,902,175 | 113 / 861 |
-  | curves from the first run, 90th percentile | 1x | 3,692 | 30.1% | 1.1% | 389,088 | 35,313 / 82,403 |
+  | curves from the first run | 1x | 7,485 | 61.0% | 21.0% | 3,063,104 | 113 / 859 |
+  | the same with the margin (not chosen) | 1x | 7,485 | 61.0% | 20.4% | 2,902,175 | 113 / 861 |
+  | curves from the first run, 90th percentile | 1x | 3,725 | 30.3% | 1.2% | 480,169 | 34,093 / 80,839 |
   | each job's own series (oracle) | 1x | 7,488 | 61.0% | 9.3% | 203,855 | 208 / 1,041 |
   | flat step | 4x | 8,735 | 71.2% | 28.4% | 3,717,517 | 29,390 / 47,637 |
   | gated 90th-percentile curves | 4x | 8,489 | 69.2% | 24.1% | 3,044,594 | 29,863 / 49,760 |
-  | curves from the first run, mean, `8 / N` | 4x | 8,696 | 70.8% | 27.3% | 3,383,926 | 29,631 / 47,976 |
+  | curves from the first run | 4x | 8,737 | 71.2% | 28.1% | 3,579,887 | 29,401 / 47,626 |
+  | the same with the margin (not chosen) | 4x | 8,696 | 70.8% | 27.3% | 3,383,926 | 29,631 / 47,976 |
   | each job's own series (oracle) | 4x | 8,298 | 67.6% | 11.8% | 237,047 | 30,611 / 51,440 |
 
-  At the recorded load the curves from the first run ask the hosts for the fewest core-seconds past their cores of
-  the learned rules, at the flat step's waits. Saturated (4x) they place more jobs an hour than the gated curves and
-  ask for more past the cores, between those and the flat step.
-- **A slot one run reached books that run's value.** `MIN_SLOT_RUNS` (4) no longer holds a slot flat; the margin is
-  what covers a thin slot. It still sets how a running job is charged (section 3): a job whose own slot fewer than 4
-  kept runs reached is charged each slot's booking unweighted by survival, since so few runs say nothing of how long it
-  lives, and one whose own slot no run reached has outlived them and is charged its flat number.
+  At the recorded load the curves from the first run place as many jobs as the gated curves, ask the hosts for as
+  much past their cores (3.06 million core-seconds each, against the flat step's 3.58 million), and wait less (113 s
+  at the median against 148 s). Saturated (4x) they place 2.9% more jobs an hour and use 2.0 points more CPU than the
+  gated curves, and ask for 18% more past the cores, 4% less than the flat step: what is left of the overlap is
+  prediction of the run, which the oracle bounds, and the live reading's fade (komira-ai/jobscheduler#1334) corrects.
+- **`MIN_SLOT_RUNS` no longer holds a CPU slot flat or a charge unweighted.** It still sets the slots a run's score
+  reads its curve from (section 4) and the memory curve's slots (section 2, "Memory over time").
 - **Why the 90th percentile per slot, while the checks gated the curve (superseded).** The design first booked a
   slot's 90th percentile, so that a slot booked the class's peak where the peak is regular: the mean per slot would
   book the typical run, and every other run of the class would push its host over in its burst. It held while only
@@ -233,7 +216,6 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   (`profile.rs:284`), and only about 7.5% of jobs run that long (MEASURED, `cpu-over-time.md` section 3). Placement
   acts at a job's start, where the shape is kept. Past 128 s a job is booked its class's level there, as the flat
   step books a whole run. A class with no kept run past 128 s books its flat number there.
-- **Where the margin counts runs.** `N` counts kept runs, not decayed weight, as the profile does.
 - **Why held to a quarter of the host.** It is the bound every CPU booking has today. Four bursts of shaped classes
   can still meet on an 88-core host, and the slack absorbs that. A burst above a quarter of the host runs slower,
   which CPU allows.
@@ -268,7 +250,7 @@ clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the ho
   `--cold-memory-bytes` (default 4 GiB), or the `--cold-*-on <os>` entry for its os (`sizes.rs:161-166`,
   `crates/js-lease-server/src/lib.rs:54-56`). This is unchanged, as is the scheduler's cold cap.
 - **A cold class books flat** at its cold size at every slot. A class's first runs move it from cold to flat after
-  one run, and to its curve, widened by 8 slots, with that same run when its series is usable.
+  one run, and to its curve with that same run when its series is usable.
 
 ### Memory: one number, from the peak
 - **CPU over its booking runs slower.** Memory over its booking can kill.
@@ -451,11 +433,11 @@ A job `n` fits host `h` when both hold:
 
 ### Per class: four checks, computed by the job service at each pass
 The four checks are measurements of how well a class's curve fits, not gates: a class books its curve whatever they
-say (section 2), and check 3's overruns widen its margin. They were gates until a class's first runs were found to
+say (section 2), and they are kept for tuning, to show where curves miss. They were gates until a class's first runs were found to
 book flat for 24 runs (8 kept, then 16 scored), so that about 621 of about 16,900 classes had a curve; the owner asked
 for a curve from the first run, with more runs adding fidelity. Each class's are logged with its check line
-(`cpu_shaped` and `cpu_fit_permille` for checks 1 and 2, `cpu_overruns` for 3, `cpu_usable_series` for 4, and the
-margin they set, `cpu_margin_slots`), and `/metrics` counts the classes passing each
+(`cpu_shaped` and `cpu_fit_permille` for checks 1 and 2, `cpu_overruns` for 3, `cpu_usable_series` for 4), and
+`/metrics` counts the classes passing each
 (`js_curve_class_checks{check}`).
 - Checks 1 and 2 are the profile's own `shaped` rule, over the window of 16 scores it keeps (`profile.rs:322-337`).
 - That window holds only each scored run's curve and flat errors (`profile.rs:190`), so checks 3 and 4 need new
@@ -478,7 +460,7 @@ margin they set, `cpu_margin_slots`), and `/metrics` counts the classes passing 
     (`profile.rs:434-436`). It is not the 90th percentile of the runs' peaks, so its overrun rate is not 10% by
     construction, and it is not yet measured.
   - A class whose burst lands in a different slot each run has a low 90th percentile in every slot, and most of
-    its runs overrun it. Check 3 catches exactly that class, which widens its margin a slot per overrun past 3.
+    its runs overrun it. Check 3 measures exactly that class; it books its curve all the same.
   - 3 in 16 with a 25% margin is ASSUMED, to be set from the decide-in-shadow days.
 - **Check 4, ASSUMED.** In the measured window, 44% of the lines' series disagreed with the exact CPU time
   (MEASURED, #1077). A class that learns from only a minority of its runs learns from a biased minority, for
@@ -554,10 +536,9 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   jobs' bursts do meet runs above its cores until they pass.
 - **Within one reading** (5 s), what the host uses beyond its jobs' bookings enters `R_h`, which is charged at
   every slot. The next job is tested against what the host does.
-- **From the fourth overrun of its last 16 scored runs,** the class widens its margin by a slot at the next pass,
-  and by another for each overrun after; it keeps booking its curve, and narrows again as the overruns leave the
-  window of 16.
-  - A run with no usable series adds no score and no kept run, so it moves neither the margin nor the curve.
+- **At its next run** the class learns what the run used, and its curve follows; its overruns are counted (check 3)
+  and exported, and change nothing. Nothing widens a curve or turns it flat.
+  - A run with no usable series adds no score and no kept run, so it moves neither the checks 1 to 3 nor the curve.
 - **No wait bound.** A job of a curve class whose curve fits no host waits, however long, and is tested by its curve
   at every pass. It is never tested with its flat number instead: the flat number is the class's sustained level,
   below its bursts, so a job tested by it after a wait is placed exactly where its bursts do not fit. (A bound of
@@ -722,8 +703,9 @@ against them, not built in this one.
   whose own age no kept run reached charges its flat number at every slot; one whose own age 1 to 3 reached charges
   each slot's booking unweighted. The boundary pair is 3 and 4 runs reaching a slot.
 - **The tail.** A class with no kept run past 128 s books its flat number from 128 s on; one with one books its tail.
-- **From the first run.** A class with one clean run books a curve, not flat; a second run whose burst is shifted
-  by the margin is covered by it; the margin narrows as runs are added; an overrunning class widens, not flat.
+- **From the first run.** A class with one clean run books a curve, not flat; adding runs changes the slots; a slot
+  one run reached books from it, and nothing falls back to flat for want of runs; a class failing a check keeps its
+  curve.
 - **The residual.** A host whose reading exceeds its jobs' bookings keeps the excess at every slot, and `R_h` is
   never below 0. A job placed and not started is never netted from a reading.
 - **Two servers.** Two servers placing on one curve host at once never book it past its CPU room: the placing
@@ -777,7 +759,7 @@ against them, not built in this one.
 3. **What a curve slot books: the 90th percentile at that age, held to a quarter of the host?**
    **Recommend: yes.** The mean per slot under-books half the runs of the class in its burst. The maximum books
    every rare spike. The quarter is the bound every CPU booking has.
-   **Since decided: the mean, widened, once every class books a curve.** Ungated, the 90th percentile booked three
+   **Since decided: the mean, once every class books a curve.** Ungated, the 90th percentile booked three
    times what the jobs used and halved the replayed farm's jobs an hour (section 2, "Every class from its first run").
 4. **Does memory book from the profile, now or later?**
    **Recommend: not now.** Revisit only if all three hold:
@@ -795,8 +777,8 @@ against them, not built in this one.
    **Recommend: yes, as starting values to set from the decide-in-shadow days.** Checks 1 and 2 are the profile's
    own rule already.
    **Since decided: they gate nothing.** The owner asked why a class needs 24 runs before it books a curve, and for a
-   curve from the first run with more runs adding fidelity. They are measured and exported, and check 3's overruns
-   widen the margin (section 2, "Every class from its first run").
+   curve from the first run with more runs adding fidelity. They are measured and exported for tuning (section 2,
+   "Every class from its first run").
 6. **Canary by named hosts, by pool, or by class?**
    **Recommend: named hosts.** One engine places every pool, and classes are too many and too short-lived to list.
 7. **The wait bound: 30 s, then flat?**

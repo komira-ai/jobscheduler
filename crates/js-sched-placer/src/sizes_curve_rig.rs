@@ -127,9 +127,8 @@ pub(crate) fn series_run_of(
 }
 
 /// Teaches `sizes` `runs` runs of `class` whose CPU series is `points` at [`GRANULARITY`]
-/// seconds a point. One run gives the class its curve, widened by 8 slots; from nine its curve
-/// has no margin, and 24 runs score 16 (a profile scores none of its first eight), which fills
-/// the window of its checks.
+/// seconds a point. One run gives the class its curve; 24 runs score 16 (a profile scores none
+/// of its first eight), which fills the window of its checks.
 pub(crate) fn teach(
     sizes: &mut JobSizes,
     tables: &Tables,

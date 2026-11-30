@@ -89,8 +89,8 @@ pub enum Bookings {
         quantile_permille: Option<u64>,
     },
     /// [`Bookings::Learned`], and a job of a class that has kept a run books its CPU curve over
-    /// its age instead (`js_sizing::Curve::of`, widened by `js_sizing::margin_slots`, whatever
-    /// the four checks of `js_sizing::Checks` say): each class learns, at
+    /// its age instead (`js_sizing::Curve::of`, whatever the four checks of `js_sizing::Checks`
+    /// say): each class learns, at
     /// each successful run's end, the CPU series its host recorded ([`Job::cpu_series`]), as
     /// the job service learns it. A job's `booking` stays its flat step; the curve books
     /// beside it ([`Rule::Packed`] places by it, and the outcome's `booked` integrates it). See

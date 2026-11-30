@@ -156,10 +156,8 @@
 //! whether a recorded CPU series matches the run's exact CPU time within 5%.
 //!
 //! A [`Curve`] reads a CPU profile into what a job of the class books at each slot of its
-//! age, from the class's first kept run: each start slot books the largest per-slot mean
-//! within [`margin_slots`] of it, a margin that shrinks as runs are kept ([`WIDEN_RUNS`]) and
-//! grows by one slot for each overrun past [`MAX_OVERRUNS`]. The [`Checks`] measure the fit
-//! and gate nothing.
+//! age, from the class's first kept run: each start slot books the decayed mean of the runs
+//! that reached it. More runs refine it; the [`Checks`] measure the fit and gate nothing.
 //!
 //! [`Profile::tail_p90`] is the 90th percentile of the runs' peaks after 128 s, which a
 //! memory profile needs: its tail mean is no bound on what a run holds at once. A
@@ -188,7 +186,7 @@ mod tests;
 
 pub use curve::{
     CURVE_SLOTS, Checks, Clamp, Curve, MAX_OVERRUNS, MIN_USABLE_SERIES, SeriesWindow, TAIL_SLOT,
-    WIDEN_RUNS, age_slot, margin_slots,
+    age_slot,
 };
 pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
 pub use memory_curve::{HeldOut, MemoryCurve};

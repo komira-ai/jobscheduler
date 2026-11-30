@@ -55,8 +55,8 @@ fn teach(class: &mut Learning, points: &[u32], ended_ms: u64) {
     class.teach(Some(&series), cpu_ms, ended_ms, true);
 }
 
-/// A class that has learned 24 runs of `points`, one a minute: enough that its curve has no
-/// margin, and its checks pass when the points are not constant.
+/// A class that has learned 24 runs of `points`, one a minute: its checks pass when the points
+/// are not constant.
 fn taught(points: &[u32]) -> Learning {
     let mut class = Learning::new();
     for run in 1..=24 {
@@ -285,8 +285,8 @@ fn a_curve_job_waits_at_the_head_by_its_curve_until_a_host_fits_it() {
 }
 
 /// Asserts a class books its curve from its first kept run, whatever its four checks say: with
-/// no run it books flat; after one clean run it books the run's burst, widened by 8 slots (its
-/// 4000 at slot 10 booked from slot 2 to 18, 3000 at slot 1 and 19); with every one of its last
+/// no run it books flat; after one clean run it books the run's curve (its 4000 at slot 10, 3000
+/// at slots 9 and 11); with every one of its last
 /// 16 series unusable (check 4 failing) it still books it; a class of constant runs, which has
 /// no shape (check 2), books its curve too. Catches a curve the checks still gate.
 #[test]
@@ -302,12 +302,10 @@ fn a_class_books_its_curve_from_its_first_run_whatever_its_checks() {
     assert!(class.learned());
     world.curves.classes.insert(1, class.clone());
     let one = books(&mut world).expect("a curve from one run");
-    assert_eq!(one.margin(), 8);
     let slots = |curve: &Curve, from: usize, to: usize| -> Vec<u64> {
         (from..=to).map(|slot| curve.booking(slot)).collect()
     };
-    assert_eq!(slots(one.as_ref(), 1, 2), [3000, 4000]);
-    assert_eq!(slots(one.as_ref(), 18, 19), [4000, 3000]);
+    assert_eq!(slots(one.as_ref(), 9, 11), [3000, 4000, 3000]);
     for _ in 0..CHECK_RUNS {
         class.series.push(false);
     }

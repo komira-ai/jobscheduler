@@ -32,7 +32,7 @@ fn bursting() -> Vec<u16> {
     burst_at(20, 352, 140)
 }
 
-/// Asserts the curve a class of 24 runs books under `on`, with no margin left: its mean per
+/// Asserts the curve a class of 24 runs books under `on`: its mean per
 /// 2 s slot held to a quarter core and to a quarter of the host (22 cores of 88)
 /// at the two slots the burst is in (the seconds 20 to 23), a quarter core in every other slot
 /// and in the slot from 128 s on, which no run's CPU rises in. Catches a curve read in any other
@@ -46,7 +46,6 @@ fn a_class_of_many_runs_books_its_curve_on_the_slots_of_its_burst() {
     let key = JobSizes::key_of(&job);
     let curve = sizes.curve_of(&key, 750, now()).expect("it has runs");
     assert_eq!(age_slot(20_000), 10);
-    assert_eq!(curve.margin(), 0);
     let booked: Vec<u64> = [0, 9, 10, 11, 12, 63, TAIL_SLOT]
         .iter()
         .map(|slot| curve.booking(*slot))
@@ -56,9 +55,9 @@ fn a_class_of_many_runs_books_its_curve_on_the_slots_of_its_burst() {
 }
 
 /// Asserts a class books a curve from its first clean run, not its flat number: the run's burst
-/// of 22 cores at slots 10 and 11, widened by 8 slots on either side (slots 2 to 19), and a
-/// quarter core elsewhere, where its flat number (750) would book 750 at every slot. Catches a
-/// class held to flat until it has scored runs, and a one-run curve booked unwidened.
+/// of 22 cores at slots 10 and 11 and a quarter core in every other slot and from 128 s on, where
+/// its flat number (750) would book 750 at every slot. Catches a class held to flat until it has
+/// scored runs.
 #[test]
 fn a_class_with_one_clean_run_books_a_curve_not_its_flat_number() {
     let tables = Tables::new();
@@ -68,42 +67,35 @@ fn a_class_with_one_clean_run_books_a_curve_not_its_flat_number() {
     let curve = sizes
         .curve_of(&key, 750, now())
         .expect("a curve from one run");
-    assert_eq!(curve.margin(), 8);
-    let booked: Vec<u64> = [0, 1, 2, 10, 11, 19, 20, 63, TAIL_SLOT]
+    let booked: Vec<u64> = [0, 9, 10, 11, 12, 63, TAIL_SLOT]
         .iter()
         .map(|slot| curve.booking(*slot))
         .collect();
-    assert_eq!(
-        booked,
-        [250, 250, 22_000, 22_000, 22_000, 22_000, 250, 250, 250]
-    );
+    assert_eq!(booked, [250, 250, 22_000, 22_000, 250, 250, 250]);
 }
 
-/// Asserts the margin narrows as runs are added: the burst of the class books 22 cores over 18
-/// slots after one run, 10 after two, 6 after three and four, 4 after five to eight and its own
-/// 2 from nine. Catches a margin that does not narrow, or narrows on another count of runs.
+/// Asserts that adding runs changes the slots, each from the runs that reached it: after a run
+/// bursting at 20 s, one bursting at 60 s makes the slots of both bursts (10 and 30) the mean of
+/// a burst and a quiet second, (352 + 4) / 2 = 178 sixteenths, 11 125 m. Catches a curve that
+/// keeps its first run, and one that books another statistic.
 #[test]
-fn the_margin_of_a_class_narrows_as_its_runs_are_added() {
+fn adding_runs_changes_the_slots_of_a_class() {
     let tables = Tables::new();
     let mut sizes = sizes_in(Curves::On);
     let key = JobSizes::key_of(&queued_of(&tables, "next", "burst"));
     let granularity = u32::try_from(crate::sizes::curve_rig::GRANULARITY).unwrap();
-    let mut wide = Vec::new();
-    for at in 0..10 {
+    let mut seen = Vec::new();
+    for (at, start) in [20, 60].into_iter().enumerate() {
         let run = series_run(
             &tables,
             (&format!("burst-{at}"), "burst"),
-            (&bursting(), granularity),
+            (&burst_at(start, 352, 140), granularity),
         );
         assert!(sizes.observe(&run, booked_by()));
         let curve = sizes.curve_of(&key, 750, now()).expect("a curve");
-        wide.push(
-            (0..TAIL_SLOT)
-                .filter(|slot| curve.booking(*slot) == 22_000)
-                .count(),
-        );
+        seen.push([10, 30].map(|slot| curve.booking(slot)));
     }
-    assert_eq!(wide, [18, 10, 6, 6, 4, 4, 4, 4, 2, 2]);
+    assert_eq!(seen, [[22_000, 250], [11_125, 11_125]]);
 }
 
 /// Asserts when a class has a curve: under [`Curves::Shadow`], which only judges by it, and

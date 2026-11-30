@@ -20,11 +20,11 @@ pub const MAX_RUNS: usize = 64;
 /// A run's weight halves every 6 h of age, by its end.
 pub const HALF_LIFE_MS: u64 = 21_600_000;
 /// With fewer kept runs no run is scored: the checks have nothing to measure yet. The class
-/// books its curve, widened ([`crate::margin_slots`]), from its first kept run.
+/// books its curve from its first kept run all the same.
 pub const MIN_RUNS: usize = 8;
 /// In a run's score a slot that fewer runs reached predicts the level, and in a
-/// [`crate::MemoryCurve`] it books the flat memory booking; a running job whose own slot fewer
-/// runs reached is charged its CPU curve unweighted by survival ([`crate::Curve::charge`]).
+/// [`crate::MemoryCurve`] it books the flat memory booking. The CPU curve does not read it: a
+/// slot any run reached is booked from the runs that reached it ([`crate::Curve::of`]).
 pub const MIN_SLOT_RUNS: usize = 4;
 /// The self-check's window of scored runs.
 pub const CHECK_RUNS: usize = 16;

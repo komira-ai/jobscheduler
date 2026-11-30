@@ -18,8 +18,7 @@ pub const FLAT_STEP: Arm = Arm {
 };
 
 /// The curve mode against [`FLAT_STEP`]: a class that has kept a run booked by its curve,
-/// widened while it has few runs or keeps overrunning, packed slot by slot within the same
-/// slack.
+/// packed slot by slot within the same slack.
 pub const CURVE_MODE: Arm = Arm {
     name: "A median, curves packed, 1.1",
     bookings: Bookings::Curve,

@@ -1,6 +1,6 @@
 //! The curve mode of the replay: classes learn their CPU over a job's age, and the jobs of
-//! a class that has kept a run book it, widened while the class has few runs or keeps
-//! overrunning (`docs/design/placement-profiles-live.md` sections 2 to 4).
+//! a class that has kept a run book it (`docs/design/placement-profiles-live.md` sections 2
+//! to 4).
 //!
 //! Each class learns as the job service's history does (`sizes_profile.rs` in
 //! `js-sched-placer`): at each successful run's end, the series its host recorded
@@ -11,7 +11,7 @@
 //! slowed it by less than a tenth of its run ([`clean`]), the bound the job service puts on its
 //! node's CPU pressure. Nothing is taught from a job of the held-out part ([`super::Setup`]). A job of
 //! a class whose profile has kept a run books [`Curve::of`] the profile, with the flat step (the
-//! `Learned` booking) where no run reached a slot or its margin; every other job books flat. The
+//! `Learned` booking) where no run reached a slot; every other job books flat. The
 //! four checks ([`js_sizing::Checks`]) gate nothing, as in the job service.
 //!
 //! [`Rule::Packed`](super::Rule::Packed) places by the curves: a host takes a job when, at
@@ -106,7 +106,7 @@ impl Learning {
         self.profile.runs() > 0
     }
 
-    /// The curve of the class with `flat` booked where no run reached a slot or its margin, held
+    /// The curve of the class with `flat` booked where no run reached a slot, held
     /// to `clamp`, as of `now`.
     fn curve(&mut self, flat: u64, clamp: Clamp, now: u64) -> Rc<Curve> {
         match &self.booked {

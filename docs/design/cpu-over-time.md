@@ -235,7 +235,7 @@ Class and fallbacks are unchanged (READ: `sizes.rs` `key_under`: class, fallback
   checked against at admission, the only moment placement acts, and so the only place a high quantile pays.
   REPLAY: used for a whole run, the load-weighted 90th percentile packs far less (2.2% slowdown, against 14.3%) but
   adds 2.9% total time, so it is kept to the start. Since a curve is booked for every class from its first run, the
-  start books each slot's decayed mean, widened while the class has few runs: the 90th percentile, booked for every
+  start books each slot's decayed mean: the 90th percentile, booked for every
   class, booked three times what the jobs used (`placement-profiles-live.md` section 2).
 - **The tail:** the decayed mean after 128 s. A burst shorter than a point is averaged away, and the host reading
   (`B_h`) catches it.
@@ -350,8 +350,8 @@ accepts. What corrects is the next placement:
   field under the header `# js-cpu-replay trace 2`; a trace with no series is written as before, under `trace 1`.
   Each class learns as the job service's history does: a successful run's recorded series when it is whole and
   agrees with the run's CPU time, and an unusable series (check 4) for a run without one, a partial or disagreeing
-  one, or a failure of a class that exists. A job of a class that has kept a run books its curve, widened while the
-  class has few runs or keeps overrunning (`placement-profiles-live.md` section 2), a host takes
+  one, or a failure of a class that exists. A job of a class that has kept a run books its curve
+  (`placement-profiles-live.md` section 2), a host takes
   a job when the curves fit at every slot ahead (`Rule::Packed`), and a job whose curve fits no host waits at the head
   until one does, never tested flat. Its `booked/used` integrates the curve over each job's wall time. The residual of the design is the replay's
   measured CPU beyond the jobs' charges. A trace that carries series is also replayed under the shape `recorded`, each

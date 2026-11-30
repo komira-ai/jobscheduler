@@ -11,8 +11,7 @@
 //! ([`JobSizes::sized`]) are the same in every mode, and no profile is read by anything that
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
 //! reads a class's CPU profile once it has kept one run ([`JobSizes::curve_of`]), to book the
-//! job's CPU by its curve, widened while the class has few runs or keeps overrunning
-//! ([`js_sizing::margin_slots`]), on the curve hosts (`docs/design/placement-profiles-live.md`),
+//! job's CPU by its curve on the curve hosts (`docs/design/placement-profiles-live.md`),
 //! and its kind's when the class has none and the kind mode says so (`super::kind`); under
 //! [`Curves::Shadow`] it reads the same curve only to log each job the curve would place
 //! differently from the flat placement it makes. The four checks gate nothing: each class's are
@@ -41,7 +40,7 @@ use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checked, Checks, Clamp, Curve, HeldOut, Key,
     MEMORY_UNIT, MemoryCurve, Outcome, Profile, Run, RunSeries, SeriesWindow, StoredClass,
-    margin_slots, series_agrees,
+    series_agrees,
 };
 use js_types::sched::FarmTime;
 use js_types::{CpuBasis, MemoryBasis, Slots};
@@ -225,15 +224,13 @@ impl Shown {
 }
 
 /// What a class's check line says of its CPU curve after the run, beside the run's own check:
-/// the measurements the four checks are taken from, and the margin they set.
+/// the measurements checks 3 and 4 are taken from, for tuning.
 #[derive(Debug, Clone, Copy)]
 struct Measured {
     /// Its last scored runs that overran their predicted peak (check 3).
     overruns: usize,
     /// Its last runs whose CPU series was usable (check 4).
     usable: usize,
-    /// The slots its curve is widened by on either side ([`margin_slots`]).
-    margin: usize,
 }
 
 impl Measured {
@@ -242,7 +239,6 @@ impl Measured {
         Self {
             overruns: class.cpu.overruns(),
             usable: class.series.usable(),
-            margin: margin_slots(&class.cpu),
         }
     }
 }
@@ -513,7 +509,6 @@ impl Profiles {
                 cpu_fit_permille = cpu.fit_permille,
                 cpu_overruns = after.map(|after| after.overruns),
                 cpu_usable_series = after.map(|after| after.usable),
-                cpu_margin_slots = after.map(|after| after.margin),
                 memory = memory.status,
                 memory_runs = memory.runs,
                 memory_shaped = memory.shaped,
@@ -532,7 +527,7 @@ impl Profiles {
 
 impl JobSizes {
     /// The CPU curve `key`'s class books under [`Curves::On`] for a job whose flat CPU is
-    /// `flat_millis`, at `now` ([`Curve::of`], widened by [`margin_slots`]): `Some` for a class
+    /// `flat_millis`, at `now` ([`Curve::of`]): `Some` for a class
     /// with a profile (so under [`Curves::Shadow`] and [`Curves::On`]) that has kept a run, while
     /// the bounds of the hosts are known, held to a quarter core and to a quarter of the largest
     /// host's cores, whatever its four checks say. Under `shadow` the placer only judges by it
