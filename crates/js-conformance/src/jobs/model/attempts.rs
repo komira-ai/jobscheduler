@@ -83,17 +83,32 @@ impl Kind {
 /// How long the callback of a job that names no deadline is tried after the job's end.
 const DEFAULT_DEADLINE_MS: u64 = 86_400_000;
 
+/// How many times the real service requeues a job whose submitter set no retry policy when
+/// the farm loses it (`js_jobs::FARM_REQUEUES`): the job runs at most `1 + FARM_REQUEUES`
+/// attempts, each requeued at once.
+const FARM_REQUEUES: u32 = 3;
+
 /// The wait before the next attempt when `kind` ends the current attempt of `stored` and the
 /// job retries: its policy leaves an attempt, `off` does not switch this kind's retry off, and
-/// no cancel was asked for (or `cancel_retries` ignores it). `None`: the job ends.
+/// no cancel was asked for (or `cancel_retries` ignores it). A job with no policy retries as
+/// the real service requeues it: [`FARM_REQUEUES`] times, with no wait. `None`: the job ends.
 fn retry_wait(stored: &Stored, kind: Kind, off: bool, cancel_retries: bool) -> Option<Duration> {
     let asked = stored.job.cancel_requested & !cancel_retries;
-    let given = stored.key.retry.as_ref().filter(|_| !off & !asked)?;
+    if off | asked {
+        return None;
+    }
     let seconds = |seconds: u32| Duration::from_secs(seconds.into());
-    let policy = RetryPolicy {
-        max_attempts: given.max_attempts,
-        initial_backoff: given.initial_backoff_seconds.map(seconds),
-        max_backoff: given.max_backoff_seconds.map(seconds),
+    let policy = match stored.key.retry.as_ref() {
+        Some(given) => RetryPolicy {
+            max_attempts: given.max_attempts,
+            initial_backoff: given.initial_backoff_seconds.map(seconds),
+            max_backoff: given.max_backoff_seconds.map(seconds),
+        },
+        None => RetryPolicy {
+            max_attempts: 1 + FARM_REQUEUES,
+            initial_backoff: Some(Duration::ZERO),
+            max_backoff: Some(Duration::ZERO),
+        },
     };
     let number = stored.job.attempt;
     let decision = JobId::parse(&stored.job.id).map_or(Decision::End, |id| {

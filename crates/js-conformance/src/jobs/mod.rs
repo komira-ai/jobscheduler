@@ -30,8 +30,8 @@
 //!   ended shows it false, a queued job cancelled at once and a marked job that then exits
 //!   alike. A move the state machine has no edge for is refused and leaves the job as it
 //!   was.
-//! - A job with a retry policy (`spec.retry`) is retried when an attempt ends for a cause of
-//!   its host, and only then: a host that is lost while the job is placed, starting or
+//! - A job is retried, under its retry policy (`spec.retry`) or the default one, when an
+//!   attempt ends for a cause of its host, and only then: a host that is lost while the job is placed, starting or
 //!   running, and a start that fails ([`Step::HostLost`], [`Step::StartFailed`]). The job
 //!   is queued again, not ended: it shows the attempt that ended in `attempt_history` as
 //!   retried (its number, host, times, outcome `HOST_LOST` or `START_FAILED` and start
@@ -41,7 +41,11 @@
 //!   time; the next placement counts the next attempt, and the time is no longer shown. The
 //!   attempt count and the history of every ended attempt, the last included (not retried),
 //!   show on the job and on its result (`attempt`). When the policy leaves no attempt, or
-//!   the job has none, the job ends `LOST` or `FAILED_TO_START` (`START_TIMEOUT`).
+//!   the policy is one attempt, the job ends `LOST` or `FAILED_TO_START` (`START_TIMEOUT`).
+//!   A job with no policy is requeued under a default policy of four attempts and no wait
+//!   (the server requeues what the farm loses, as Slurm does a batch job on a node failure):
+//!   it is queued again at once, as the same job, until it has run four attempts, and the
+//!   next such end ends it.
 //! - Nothing else retries: a process that exits with a nonzero code ends `FAILED` on its
 //!   first attempt, and a job whose cancel was asked for while an attempt held a host ends
 //!   `LOST` when that host is lost, still showing `cancel_requested`. A cancel of a job that
@@ -116,9 +120,10 @@ pub enum Step {
     Exit(i32),
     /// The job's host is lost while the job is placed, starting or running: the provider
     /// reads the host absent, or the host comes back and does not list the job. The real
-    /// service retries the attempt when the job's retry policy leaves another attempt and no
-    /// cancel was asked for (the job is queued again, its attempt in the history, and it may
-    /// be placed once its wait has passed); otherwise the job ends lost. A job that is in
+    /// service retries the attempt when the job's retry policy (the default one of four
+    /// attempts when it has none) leaves another attempt and no cancel was asked for (the job
+    /// is queued again, its attempt in the history, and it may be placed once its wait has
+    /// passed); otherwise the job ends lost. A job that is in
     /// none of those states is refused.
     HostLost,
     /// The job's start fails for a cause of its host, as a start that times out does: the

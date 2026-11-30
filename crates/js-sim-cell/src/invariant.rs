@@ -253,8 +253,9 @@ pub enum Invariant {
     FreeHostBeatsAcquire,
     /// Step check. No job is launched under more allocations than its retry policy allows
     /// (the launch ledger's runs `<job>/<allocation>`, counted by allocation), and no attempt
-    /// number read of its row exceeds it; a job without a policy allows one
-    /// (`invariant/attempts.rs`).
+    /// number read of its row exceeds it; a job without a policy allows the server's farm
+    /// requeues, `1 + js_jobs::FARM_REQUEUES` attempts, and one whose policy asks for 0 or 1
+    /// allows one (`invariant/attempts.rs`).
     AttemptsBounded,
     /// Step check. No two attempts of a job hold an allocation at once: no agent reads the
     /// start of a job under an allocation while an agent, the same or another, still holds

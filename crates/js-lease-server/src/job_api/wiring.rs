@@ -117,12 +117,19 @@ pub(crate) fn from_server(
 /// The router of the job service's port: gRPC and the gateway over `api`, each behind the
 /// bearer layer of `clients`, chosen by the request's content type.
 pub(crate) fn port(api: JobApi, clients: LiveClients) -> Router {
-    let api = Arc::new(api);
+    let api = Arc::new(classed(api, &clients));
     let both = Both {
         grpc: grpc(Arc::clone(&api), clients.clone()),
         gateway: gateway(api, clients),
     };
     Router::new().fallback_service(both)
+}
+
+/// `api`, its submits recording each job of a client in the class `clients` give that client
+/// ([`JobApi::classing`]). A client's class is read at start, as its role is: changing it takes a
+/// restart.
+fn classed(api: JobApi, clients: &LiveClients) -> JobApi {
+    api.classing(clients.now().classes())
 }
 
 /// The two transports of the job service, as one service.

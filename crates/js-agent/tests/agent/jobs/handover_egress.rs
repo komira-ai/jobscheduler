@@ -426,8 +426,8 @@ fn an_update_under_an_egress_ceiling_leaves_the_wiring_and_the_next_agent_adopts
 
 /// Asserts that a run whose wiring the next agent cannot take over is not left running
 /// unwired and not hidden: the egress refuses the adoption, the agent removes the run (tears
-/// it down) and reports it, and the server shows its job as it shows a run the agent
-/// lost, never as still running. The server's stop of each lost job reaches the agent by its
+/// it down) and reports it, and the server requeues its job as it requeues a run the agent
+/// lost (the farm's requeue of a job with no policy), never shows it as still running. The server's stop of each lost job reaches the agent by its
 /// dispatch poll, and the agent retires both; stopped then, it drains at the pool's interval
 /// until the server has acknowledged them and exits 0 with nothing left. It catches an agent
 /// that adopts a run with no network, or drops it without saying so, and a drain that ends
@@ -446,7 +446,7 @@ fn a_run_whose_wiring_the_next_agent_cannot_take_over_is_removed_and_reported() 
         let adopt = format!("adopt {container} allow-list 0");
         assert!(port.calls().contains(&adopt), "{:?}", port.calls());
         rig.until(job, |seen| seen.0 != RUNNING);
-        assert_eq!(rig.view(job), ("JOB_STATE_LOST".into(), None));
+        assert_eq!(rig.view(job), ("JOB_STATE_QUEUED".into(), None));
     }
     assert!(
         !port.calls().iter().any(|call| call.starts_with("release")),

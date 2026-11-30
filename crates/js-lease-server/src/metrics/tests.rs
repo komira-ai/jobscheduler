@@ -12,7 +12,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
-use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
+use js_jobs::{Booked, JobClass, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
 use js_sched_placer::curves::{CurveView, MemoryShadowView};
 use js_testkit::dir::TestDir;
 use js_types::HostId;
@@ -123,8 +123,8 @@ async fn fixture(name: &str) -> Fixture {
         .drain(&HostId::new("host-d").unwrap())
         .unwrap();
     let recorder = Arc::new(Recorder::default());
-    recorder.job_placed(Duration::from_secs(1));
-    recorder.job_placed(Duration::from_secs(45));
+    recorder.job_placed_as(Duration::from_secs(1), JobClass::PrCheck);
+    recorder.job_placed_as(Duration::from_secs(45), JobClass::Release);
     recorder.job_started(Some(Os::Linux), Duration::from_millis(80));
     recorder.job_started(Some(Os::Linux), Duration::from_secs(3));
     recorder.job_started(Some(Os::Macos), Duration::from_secs(90));

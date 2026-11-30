@@ -41,9 +41,11 @@
 //!    refusal `no-capable-host` (`FAILED_PRECONDITION`, 422) and nothing is recorded: no row,
 //!    no id.
 //! 4. **Commit before the answer.** The job is inserted as queued in one transaction of the
-//!    store ([`js_jobs::JobStore::insert_queued_after_get`], handed what step 2 read, so the
-//!    id is read once), with the name of the client the bearer layer named (never a value of
-//!    the request) and the store's clock as that transaction reads it as its submit time;
+//!    store ([`js_jobs::JobStore::insert_queued_classed`], handed what step 2 read, so the
+//!    id is read once), with the name of the client the bearer layer named and that client's
+//!    priority class from the configuration ([`Ctx::classing`], the default for a client given
+//!    none; never a value of the request), and the request's strict priority only for an
+//!    `operator` (a `client`'s job is recorded at priority 0, so no request outranks its class) and the store's clock as that transaction reads it as its submit time;
 //!    only after it returns is the answer built, from the record it returns, with its
 //!    callback's status when it has one (read in the same call of the tables; a status that
 //!    cannot be read is left out). A job step 2 found is answered from what step 2 read. A
@@ -88,11 +90,12 @@
 //!
 //! The call calls no provider.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use js_callback::AddressRule;
-use js_jobs::{Inserted, Isolation, JobRecord, JobStoreError, NewJob};
+use js_jobs::{ClientName, Inserted, Isolation, JobClass, JobRecord, JobStoreError, NewJob};
 use js_proto::refusal::refusal_status;
 use js_proto::v1::{self, RefusalCode, SubmitJobRequest, SubmitJobResponse};
 use js_state::StoreError;
@@ -105,6 +108,7 @@ use super::read::{statuses, view};
 use super::roles::Caller;
 use super::validate::{self, Fault};
 use crate::agents::Agents;
+use crate::config::Role;
 use crate::metrics::{Meter, SubmitPhase};
 use crate::util::blocking;
 
@@ -148,6 +152,9 @@ struct Served {
     poking: Option<Handle<Agents>>,
     /// The address rule an address literal in a job's callback URL is judged by (step 1).
     callbacks: Handle<AddressRule>,
+    /// The priority class of each client the configuration gives one, recorded on the jobs it
+    /// submits (step 4); a client not here submits jobs of the default class.
+    classes: BTreeMap<ClientName, JobClass>,
 }
 
 impl Ctx {
@@ -164,6 +171,7 @@ impl Ctx {
                 admission: Handle(admission),
                 poking: None,
                 callbacks: Handle(Arc::new(AddressRule::new([]))),
+                classes: BTreeMap::new(),
             }),
         }
     }
@@ -191,6 +199,14 @@ impl Ctx {
         });
         self
     }
+
+    /// This context, recording each job of a client of `classes` in that client's class (step 4
+    /// of the module docs). Nothing for a context that is not served.
+    #[must_use]
+    pub(crate) fn classing(mut self, classes: BTreeMap<ClientName, JobClass>) -> Ctx {
+        self.served = self.served.map(|served| Served { classes, ..served });
+        self
+    }
 }
 
 impl Ctx {
@@ -212,6 +228,16 @@ impl JobApi {
     #[must_use]
     pub fn with_submit(self, submit: Ctx) -> JobApi {
         JobApi { submit, ..self }
+    }
+
+    /// The service, its submits recording each job of a client of `classes` in that client's
+    /// class ([`Ctx::classing`]).
+    #[must_use]
+    pub(crate) fn classing(self, classes: BTreeMap<ClientName, JobClass>) -> JobApi {
+        JobApi {
+            submit: self.submit.classing(classes),
+            ..self
+        }
     }
 }
 
@@ -283,6 +309,11 @@ pub(super) async fn submit_job(
         return super::unimplemented();
     };
     let client = Some(caller.name.clone());
+    let class = served
+        .classes
+        .get(&caller.name)
+        .copied()
+        .unwrap_or_default();
     let request = request.into_inner();
     let meter = match &served.poking {
         Some(Handle(agents)) => agents.meter().clone(),
@@ -313,14 +344,20 @@ pub(super) async fn submit_job(
     let new = NewJob {
         id: valid.id,
         spec: valid.spec,
-        priority: valid.priority,
+        // The strict priority orders before the class, so only an operator may set it: a
+        // client's request cannot outrank the class its configuration gives it.
+        priority: if caller.role == Role::Operator {
+            valid.priority
+        } else {
+            0
+        },
         client,
     };
     let inserting = meter.clone();
     let (inserted, statuses) = api
         .on_tables(move |jobs| {
             let (inserted, took, checkout) =
-                inserting.timed_checkouts(|| jobs.insert_queued_after_get(new, stored));
+                inserting.timed_checkouts(|| jobs.insert_queued_classed(new, class, stored));
             let sink = inserting.sink();
             sink.submit_phase(SubmitPhase::InsertCheckout, checkout);
             sink.submit_phase(
@@ -389,3 +426,7 @@ mod reads_tests;
 #[cfg(test)]
 #[path = "submit_phase_tests.rs"]
 mod phase_tests;
+
+#[cfg(test)]
+#[path = "submit_class_tests.rs"]
+mod class_tests;

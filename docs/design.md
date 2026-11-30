@@ -613,7 +613,7 @@ behaviour changes), the lease server's engine also places queued jobs (`crates/j
 after a heartbeat of a host that speaks the per-job messages when something the pass depends on changed since the last pass (the
 job tables' content, the engine's bookings of the hosts, the hosts offered and tainted, the hellos or what pass 2 told; a load
 reading alone, and a commit that changes no row of those tables, are not such changes; `crates/js-sched-placer/src/jobs_seen.rs`),
-it reads the live allocations and the queued jobs (higher priority first, then earlier submit, then job id) from the tables as they
+it reads the live allocations and the queued jobs (higher priority first, then earlier submit less the class's credit, [queue-place.md](design/queue-place.md), then job id) from the tables as they
 stand: after a write of the job store it brings the tables it kept up to date from the store's change feed, taking only the rows that
 changed (`JobStore::table_changes`), and reads them in full only where the feed cannot tell, so no queued job has to be presented
 again. It walks the

@@ -502,7 +502,8 @@ answer from what the commit returned; neither holds anything of its own outside 
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the
    priority, compared on the job as recorded; the retry policy and the callback are part of the job, the callback's key
    compared by its SHA-256 digest, so a resubmit with another policy, URL or key is `job-id-conflict`), is answered with that job as it is now, in
-   whatever state, with its own priority, and the same answer as a new job's (OK, 201): a
+   whatever state, with its own priority (a job of a `client` is recorded at priority 0, whatever its request asks: only an
+   `operator` sets one, [design/queue-place.md](design/queue-place.md)), and the same answer as a new job's (OK, 201): a
    retry cannot tell. A different job is `job-id-conflict`. An id is held for as long as its
    job's row is: until the sweep on the server's tick deletes it once its retention window has
    passed (seven days after it ended, by default); after that the id is free. A submit without

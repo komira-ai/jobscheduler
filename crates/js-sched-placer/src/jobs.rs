@@ -128,7 +128,7 @@ use super::curve_room::shadow::ShadowRound;
 use super::jobs_retry::placeable;
 use super::jobs_walker::{Walker, walker};
 use super::whole_jobs::{WholeJobStep, WholeJobs};
-use super::{Engine, Placed, TablesFrom, recovered_as};
+use super::{Engine, Placed, recovered_as};
 use crate::map::{self, MapError};
 use crate::place::SchedPlacer;
 use crate::room::{self, Room};
@@ -141,27 +141,6 @@ pub fn job_network(policy: NetworkPolicy) -> JobNetwork {
         NetworkPolicy::AllowList => JobNetwork::AllowList,
         NetworkPolicy::Open => JobNetwork::Open,
     }
-}
-
-/// What a pass tells the server's metrics: each committed placement, with how long its job
-/// waited since its submit, each write whose commit failed, and where it took the job tables.
-pub trait PassMetrics {
-    /// A queued job was placed, `waited` after it was submitted.
-    fn job_placed(&self, waited: Duration);
-    /// A write of the pass (a placement's commit, or a whole-host job's mark) did not land.
-    fn store_write_failed(&self);
-    /// The pass examined `count` queued jobs, all its job tables hold; by default, nothing.
-    fn jobs_examined(&self, _count: usize) {}
-    /// The pass took the job tables `from` there ([`TablesFrom`]); by default, nothing is told.
-    fn job_tables(&self, _from: TablesFrom) {}
-    /// A host refused a queued job for the predicate named `reason` (`cpu`, `cpu-curve`,
-    /// `predicted-memory`, `booked-memory`, `cold-cap`, `unread-cpu`); by default, nothing.
-    fn refused(&self, _host: &HostId, _reason: &'static str) {}
-    /// The queue status of a job the pass did not place was written, its own commit, because the
-    /// pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is told.
-    fn queue_status_written(&self) {}
-    /// The oldest job of the queue the pass read, before it placed any; by default, nothing.
-    fn oldest_queued(&self, _oldest: super::jobs_oldest::OldestQueued) {}
 }
 
 /// The term of the leases the engine places for jobs: each is numbered by its operation, so
@@ -185,6 +164,10 @@ pub struct JobHold {
 }
 
 pub use crate::room::OpenHost;
+pub use pass_metrics::PassMetrics;
+
+#[path = "jobs_pass_metrics.rs"]
+mod pass_metrics;
 
 /// The capacity the pass holds a placement on `host` to, when the host offers one.
 pub(super) fn capacity_of<'a>(hosts: &'a JobHosts<'_>, host: &HostId) -> Option<&'a Capacity> {
@@ -931,7 +914,7 @@ impl Noted {
 /// store committed: its start, and for a job that runs on the host itself the host's taint.
 fn told(record: &JobRecord, host: &HostId, (starts, metrics): (&dyn JobStarts, &dyn PassMetrics)) {
     let at = record.placed_at.unwrap_or(record.submitted_at);
-    metrics.job_placed(at.since(record.submitted_at));
+    metrics.job_placed_as(at.since(record.submitted_at), record.class);
     starts.placed(&record.id, host);
     if record.spec.constraints.isolation == Isolation::Host {
         starts.tainted(host, &record.id);

@@ -34,6 +34,7 @@ fn job(needs: Needs, asked: Option<u64>) -> JobRecord {
         start_failure_detail: None,
         lost_cause: None,
         retry_memory_bytes: asked,
+        class: crate::JobClass::Default,
         retention_ends: None,
         deadline_floor: None,
         client: None,

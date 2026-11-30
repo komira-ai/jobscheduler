@@ -228,6 +228,12 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         help,
         &recorder.queue_wait,
     );
+    let help = "How long each placed job of the class release waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let release = &recorder.class_waits.release;
+    histogram(&mut out, "js_queue_wait_release_seconds", help, release);
+    let help = "How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let pr_check = &recorder.class_waits.pr_check;
+    histogram(&mut out, "js_queue_wait_pr_check_seconds", help, pr_check);
     super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";

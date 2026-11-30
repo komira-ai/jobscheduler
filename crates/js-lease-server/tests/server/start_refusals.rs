@@ -125,7 +125,11 @@ async fn each_refused_start_is_counted_by_host_and_code_and_keeps_its_reason() {
     );
 
     for (id, ..) in REFUSALS {
-        let queued = submit_body(&h, &JobBody::new(id).needs(500, 1 << 28).json()).await;
+        // One attempt: a job with no policy would be requeued by the farm's requeue after a
+        // refusal of the host's cause, and the test reads each job's end.
+        let mut body = JobBody::new(id).needs(500, 1 << 28).json();
+        body["spec"]["retry"] = json!({ "maxAttempts": 1 });
+        let queued = submit_body(&h, &body).await;
         assert_eq!(queued.status, 201, "{}", queued.body);
         assert_eq!(left_the_queue(&h, id).await["state"], "JOB_STATE_PLACED");
     }

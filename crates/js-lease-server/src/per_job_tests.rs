@@ -20,12 +20,15 @@ use js_types::{CpuSeries, HostId, MemorySeries, Resources};
 use js_state::Store;
 
 use super::{BeatContext, Command, NO_EXIT_CODE, RowState, end_of, serve};
-use crate::agent_api::job_rig::{BOOKED, placed, result, spec, starts, stops, tables};
+use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, starts, stops, tables};
 use crate::metrics::{MetricsSink, NoMetrics};
 
 fn host() -> HostId {
     HostId::new("host-a").unwrap()
 }
+
+#[path = "per_job_requeue_tests.rs"]
+mod requeue;
 
 fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob {
     HeldJob {
@@ -651,7 +654,8 @@ fn an_input_failed_result_fails_the_job_with_the_reason_and_the_code() {
 /// and keeps its code, one with a provider's reason after its code keeps the whole detail as
 /// the agent sent it, and one with no code stores no detail. It catches a refusal of the
 /// host's input counted or shown as the agent's, a code that is not stored, and a reason the
-/// client is not shown.
+/// client is not shown. The job asks for one attempt ([`spec_once`]), so a refusal of the host's
+/// cause ends it, where the farm would requeue a job with no policy (the next test but one).
 #[test]
 fn a_refused_start_is_stored_with_its_code_and_counted() {
     let cases = [
@@ -674,7 +678,7 @@ fn a_refused_start_is_stored_with_its_code_and_counted() {
     ];
     for (detail, failure, stored_detail) in cases {
         let (_store, jobs) = tables();
-        let (job, allocation) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+        let (job, allocation) = placed(&jobs, "job-a", "host-a", spec_once(), BOOKED);
         let mut refusal = result(
             "job-a",
             &allocation.allocation_id.to_string(),

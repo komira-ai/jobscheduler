@@ -58,7 +58,14 @@ table:
 name       = "ci"                             # 1 to 40 bytes of letters, digits, '.', '_' and '-'; unique; not "default"
 token_file = "/run/credentials/js/ci-token"   # owner-only (0600 or 0400), one token of at least 32 bytes, as client_token_file
 role       = "client"                         # optional: "client" (the default) or "operator"; anything else is refused
+class      = "pr-check"                       # optional: "default" (the default), "pr-check" or "release"; anything else is refused
 ```
+
+The `class` is the priority class of every job the client submits ([queue-place.md](queue-place.md)): a release job goes ahead of
+the pull-request checks submitted less than 30 minutes before it, and a check ahead of the default class's jobs likewise. No
+request names a class, and a `client`'s request is recorded at priority 0 whatever priority it asks (only an `operator` sets
+one), so a client's jobs are raised only by its entry here; give release workflows a client of their own. A
+change of class takes a restart, as a change of role does, and applies to the jobs submitted after it.
 
 A start is refused, naming the entry and never the token, for two clients of one name, a client named `default`, a name that is not
 one, a short token, a token file others can read, and the same token in two entries. The server keeps each named client's token only as its SHA-256 digest, compares a presented token with every
@@ -218,6 +225,8 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 | `js_callback_pending` | gauge | | the completion callbacks of ended jobs not yet delivered, abandoned or expired, claimed or not, read from the store's due entries; one past its deadline counts until a try finds it expired; only with the job service on |
 | `js_job_placements_total` | counter | | the queued jobs placed on a host |
 | `js_queue_wait_seconds` | histogram | | each placed job's wait from its submit to its placement |
+| `js_queue_wait_release_seconds` | histogram | | the waits of the placed jobs of the class `release` ([queue-place.md](queue-place.md)), a part of `js_queue_wait_seconds` |
+| `js_queue_wait_pr_check_seconds` | histogram | | the waits of the placed jobs of the class `pr-check`, a part of `js_queue_wait_seconds` |
 | `js_job_start_seconds` | histogram | `os` (`linux`, `macos`, `unknown`) | each job's start: from the commit of its placement to the commit of the heartbeat that first listed it running, both stamps of the store and so the server's clock alone, with no skew between the server's clock and a host's in it; by the operating system its host reported in its hello (`unknown` for a host that reported none, or a word other than `linux` and `macos`). A job is counted once per attempt, when that commit lands; a job that ran and ended between two heartbeats is never listed running and is not counted ([start-timeline.md](../runbooks/start-timeline.md)). Buckets from 50 ms to 60 s |
 | `js_job_start_failures_total` | counter | `code` | the jobs that failed to start, by code (`no-capacity`, `start-timeout`, `exclusive-not-ready`, `agent-refused`, `input-unavailable`); a start failure that a job's retry policy follows with another attempt is a retry, not counted here |
 | `js_jobs_lost_total` | counter | | the jobs lost: their host read gone by the job pass, or their container missing from the first listing after a new hello; a loss that a job's retry policy follows with another attempt is a retry, not counted here |

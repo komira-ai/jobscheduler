@@ -64,7 +64,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// ended for its host's memory ([`ResultReason::HostMemory`]) always leaves one, whatever
     /// the job's retry policy; any other, while its retry policy leaves one after the current one
     /// as it counts them ([`AttemptTrail::policy_number`], the host-memory attempts left out; a
-    /// job without a policy has one attempt); [`JobStoreError::Stale`] when the job or its
+    /// job without a policy has [`crate::JobSpec::requeue_policy`]: `1 +`
+    /// [`crate::FARM_REQUEUES`] attempts); [`JobStoreError::Stale`] when the job or its
     /// allocation changed before the commit; as for any read and write.
     pub fn retry_txn(
         &self,
@@ -82,8 +83,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             Some(ResultReason::HostMemory) => true,
             _ => {
                 let counted = job.attempt.policy_number();
-                let policy = job.spec.retry;
-                policy.is_some_and(|policy| policy.max_attempts > counted)
+                job.spec.requeue_policy().max_attempts > counted
             }
         };
         let host = retryable_host(&job, live & left)?;
