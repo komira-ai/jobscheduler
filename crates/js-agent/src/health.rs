@@ -31,15 +31,18 @@
 //! # The route
 //!
 //! [`Route`] is a listener on a loopback address. `GET /healthz` answers `200` with the body
-//! `placeable` and a newline, or `503` with `not placeable: <reason>` and a newline; any other
-//! request is `404`. Only the first line of a request is judged, at most [`REQUEST_CAP`] bytes
+//! `placeable` and a newline, or `503` with `not placeable: <reason>` and a newline. `GET /version`
+//! answers `200` with the body `version <version>` and a newline, then `started <seconds>` and a
+//! newline (the program's start in Unix seconds, or `unknown`), as [`Running::body`] says; it is
+//! the same whatever the verdict. Any other request is `404`. Only the first line of a request is
+//! judged, at most [`REQUEST_CAP`] bytes
 //! of it: a line that does not end within the cap, and a client that closes or says nothing for
 //! [`READ_LIMIT`], are answered `404` too. After the answer the rest of the request is read and
 //! dropped (at most [`DRAIN_CAP`] bytes) until the client closes, so that the close does not
 //! reset the connection under the answer. The route answers one connection at a time, each
 //! read bounded by [`READ_LIMIT`].
-//! An address that is not a loopback one is refused when the route is bound: the verdict is for
-//! the host's own supervisor, and the route has no authentication.
+//! An address that is not a loopback one is refused when the route is bound: the verdict and the
+//! version are for the host's own supervisor and operator, and the route has no authentication.
 
 use std::fmt;
 use std::io::{Read, Write};
@@ -50,6 +53,8 @@ use std::time::Duration;
 
 use js_agent_wire::Taint;
 
+use crate::running::Running;
+
 /// The most bytes of a request the route reads before it answers: a request line is short, and
 /// a client that sends more without ending the line is answered `404` and closed.
 pub const REQUEST_CAP: usize = 1024;
@@ -59,8 +64,11 @@ pub const REQUEST_CAP: usize = 1024;
 /// once.
 pub const READ_LIMIT: Duration = Duration::from_secs(2);
 
-/// The path of the route.
+/// The path of the verdict.
 pub const PATH: &str = "/healthz";
+
+/// The path of the running program's version and start.
+pub const VERSION_PATH: &str = "/version";
 
 /// The most bytes of a request read after its answer was written, until the client closes,
 /// each read bounded by [`READ_LIMIT`].
@@ -266,36 +274,39 @@ fn request_line(stream: &mut impl Read) -> Vec<u8> {
 }
 
 /// What the route answers a request whose first line is `line`.
-fn respond(health: &Health, line: &[u8]) -> String {
+fn respond(health: &Health, running: &Running, line: &[u8]) -> String {
     let text = String::from_utf8_lossy(line);
     let mut words = text.split_whitespace();
     match (words.next(), words.next()) {
         (Some("GET"), Some(PATH)) => render(&health.verdict()),
+        (Some("GET"), Some(VERSION_PATH)) => answer(200, "OK", &running.body()),
         _ => answer(404, "Not Found", "not found\n"),
     }
 }
 
 /// Reads one request from `stream` and answers it.
-fn serve_one<S: Read + Write>(health: &Health, stream: &mut S) {
+fn serve_one<S: Read + Write>(health: &Health, running: &Running, stream: &mut S) {
     let line = request_line(stream);
-    let _ = stream.write_all(respond(health, &line).as_bytes());
+    let _ = stream.write_all(respond(health, running, &line).as_bytes());
 }
 
-/// A listener on a loopback address that answers [`PATH`] (see the module documentation).
+/// A listener on a loopback address that answers [`PATH`] and [`VERSION_PATH`] (see the module
+/// documentation).
 pub struct Route {
     listener: TcpListener,
     addr: SocketAddr,
+    running: Running,
 }
 
 impl Route {
     /// Listens on `addr`, which must be a loopback address; port 0 takes a free port, which
-    /// [`Route::addr`] then names.
+    /// [`Route::addr`] then names. [`VERSION_PATH`] answers with `running`.
     ///
     /// # Errors
     ///
     /// The text of the refusal, which names `--health-listen`: the address is not a loopback
     /// one, or it cannot be bound.
-    pub fn bind(addr: SocketAddr) -> Result<Self, String> {
+    pub fn bind(addr: SocketAddr, running: Running) -> Result<Self, String> {
         if !addr.ip().is_loopback() {
             return Err(format!(
                 "--health-listen: {addr} is not a loopback address: the route has no \
@@ -305,7 +316,11 @@ impl Route {
         let listener = TcpListener::bind(addr)
             .map_err(|why| format!("--health-listen: cannot listen on {addr}: {why}"))?;
         let addr = listener.local_addr().unwrap_or(addr);
-        Ok(Self { listener, addr })
+        Ok(Self {
+            listener,
+            addr,
+            running,
+        })
     }
 
     /// The address the route listens on, with the port that was taken.
@@ -324,7 +339,7 @@ impl Route {
             }
             let _ = stream.set_read_timeout(Some(READ_LIMIT));
             let _ = stream.set_write_timeout(Some(READ_LIMIT));
-            serve_one(health, &mut stream);
+            serve_one(health, &self.running, &mut stream);
             // The rest of the request is read before the stream closes: a close with unread
             // input resets the connection, which can lose the answer at the client.
             let _ = stream.shutdown(Shutdown::Write);

@@ -769,6 +769,7 @@ fn accepted(gpus: Gpus) -> Result<Gpus, String> {
         pool: "gpu-check".to_owned(),
         agent_version: "0".to_owned(),
         swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 0,

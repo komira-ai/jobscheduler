@@ -90,6 +90,7 @@ fn a_sample_reads_every_field() {
             working_set_bytes: 4300,
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             active_file_bytes: 300,
             cpu_limited: false,
             leases: vec![lease("a", 111, 40, 850), lease("b", 222, 41, 990)],
@@ -391,4 +392,21 @@ fn a_sample_carries_the_actions_groups_oom_count_when_it_can_be_read() {
             .with(&format!("{ACTIONS}/memory.events.local"), text);
         assert_eq!(sample(files, &[]).unwrap(), without, "{text:?}");
     }
+}
+
+/// Asserts that a sample carries the agent's own resident memory, the `VmRSS` of the fake
+/// `/proc/self/status` in bytes, none when the file is missing, none when it has no such line,
+/// and that the rest of the sample stands in each case. Catches a status file whose absence
+/// fails the whole sample, a zero invented for a missing line, and kibibytes kept as bytes.
+#[test]
+fn a_sample_carries_the_agents_resident_memory_when_its_status_reads() {
+    let files = node(1000, 5000, 700, 300, "max 100000\n");
+    let missing = sample(files.clone(), &[]).unwrap();
+    assert_eq!(missing.agent_rss_bytes, None);
+    let no_line = files.clone().with("/proc/self/status", "Name:\tjs-agent\n");
+    assert_eq!(sample(no_line, &[]).unwrap().agent_rss_bytes, None);
+    let status = "Name:\tjs-agent\nVmRSS:\t   5000 kB\n";
+    let present = sample(files.with("/proc/self/status", status), &[]).unwrap();
+    assert_eq!(present.agent_rss_bytes, Some(5000 * 1024));
+    assert_eq!(present.cpu_usage_usec, missing.cpu_usage_usec);
 }

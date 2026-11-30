@@ -363,6 +363,12 @@ js_host_load_fallback{host="host-b"} 1
 # TYPE js_host_actions_oom_events_total counter
 # HELP js_host_swap_used_bytes The swap in use on each host, from the host's /proc/meminfo (SwapTotal less SwapFree), in bytes, as of its newest reading. Swap is never room: nothing books it. No series for a host that reported none.
 # TYPE js_host_swap_used_bytes gauge
+# HELP js_host_agent_info The version of the agent program running on each host, from the hello of its session: one series of value 1 for each host, by host and version. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_info gauge
+# HELP js_host_agent_start_seconds When the agent program running on each host started, in seconds since the Unix epoch, as its hello reported it. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_start_seconds gauge
+# HELP js_host_agent_rss_bytes The resident memory of the agent program on each host, in bytes (VmRSS of its /proc/self/status), as of its newest reading. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_rss_bytes gauge
 # HELP js_hosts_kept_empty Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.
 # TYPE js_hosts_kept_empty gauge
 js_hosts_kept_empty 0

@@ -163,6 +163,8 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
         )
     };
     let (cpu, memory) = allocated.fold((0, 0), add);
+    // A lost host's agent is not known to be running: what it said of itself is not shown.
+    let running = entry.state != Some(HostState::Lost);
     HostSeen {
         host: entry.id,
         cpu: Split::of(whole.0, cpu),
@@ -172,5 +174,8 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
         cpu_pressure_some_usec: entry.cpu_pressure_some_usec,
         actions_oom_events: entry.actions_oom_events,
         host_swap_used_bytes: entry.host_swap_used_bytes,
+        agent_version: entry.agent_version.filter(|_| running),
+        agent_start_secs: entry.agent_start_secs.filter(|_| running),
+        agent_rss_bytes: entry.agent_rss_bytes.filter(|_| running),
     }
 }
