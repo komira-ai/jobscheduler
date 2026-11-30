@@ -10,10 +10,10 @@
 //! [`js_sizing::Curve::level`], or its flat number at every slot when its class has no
 //! profile), and the reading's correction fades into those predictions over the slots ahead
 //! ([`FADE_PERMILLE`]): `R(k)` is the larger of what the scheduler books beyond the jobs and
-//! what the host's readings show beyond the started jobs' charges, faded to slot `k`, and `D(k)`
-//! what the readings show below those charges, faded the same way and never more than the
-//! charges at `k` of the started jobs that book a curve ([`reading`]): a job that books flat is
-//! never lowered by a reading. A job
+//! what the host's readings show beyond the charges of the jobs they cover, faded to slot `k`,
+//! and `D(k)` what the readings show below those charges, faded the same way and never more than
+//! the charges at `k` of the covered jobs that book a curve ([`reading`]): a job that books flat
+//! is never lowered by a reading. A job
 //! fits the host when, at every slot, `L(k) + B(k)` is within the host's cores times the CPU
 //! slack, `B` being the job's own booking per slot ([`booking_of`]): its curve, or its flat
 //! number at every slot, each slot held to the host's cores ([`HostTable::held`]), which is the
@@ -31,10 +31,15 @@
 //! differently ([`shadow`]); nothing it places, books or refuses reads them, and a placement's
 //! commit keeps the projection of its host as a record of what the placer saw ([`predict`]).
 //!
-//! A job allocated and not yet started is age 0, and no reading can hold its use yet, so the
-//! residual nets only the started jobs' charges from the readings ([`reading`]): a job placed
-//! and not started stays booked at its whole charge however far the running jobs are above
-//! their curves. The engine learns each live job's class, kind and start from the job table once
+//! A job allocated and not yet started is age 0, and no reading can hold its use yet; nor can the
+//! newest reading hold all of the use of a job that started inside or after its window. So the
+//! residual nets from the readings only the charges of the started jobs the newest reading covers
+//! (their leases ran its whole window, [`js_sched::Scheduler::covered_leases`]) ([`reading`]): a
+//! job placed and not started, or started since the reading, stays booked at its whole charge
+//! however far the running jobs are above their curves, and every pass until a reading covers it
+//! counts it. Netted from the reading as soon as it started, a job a few hundred milliseconds old
+//! vanished from slot 0 (the reading held none of its use, and its charge cancelled out of the
+//! excess), and each pass between two readings, seconds apart, filled the host again. The engine learns each live job's class, kind and start from the job table once
 //! a pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
 //! flat number and, its start unknown, is netted from no reading.
 //!
@@ -135,8 +140,8 @@ pub(super) struct CurveBook {
     predictions: BTreeMap<JobId, js_types::Prediction>,
 }
 
-/// How much of what a host's reading shows beyond or below its started jobs' charges is still
-/// there `k` slots (2 s each) ahead, in thousandths, for `k` from 0 to 30; nothing from 60 s on.
+/// How much of what a host's reading shows beyond or below the charges of the jobs it covers is
+/// still there `k` slots (2 s each) ahead, in thousandths, for `k` from 0 to 30; nothing from 60 s on.
 /// MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts
 /// (`docs/design/placement-profiles-live.md`, "The packing rule"): the regression on itself of what the jobs on a host used
 /// beyond what they booked, second by second, at lags of 2 to 60 s (0.76 at 2 s, 0.59 at 4 s,
@@ -158,17 +163,20 @@ fn faded(value: u64, slot: usize) -> u64 {
 pub(super) struct HostTable {
     /// `sum_j C_j(k)` for each slot `k`, the last being the slot from 128 s on.
     charges: Vec<u64>,
-    /// The part of `charges` of the jobs that started.
-    started: Vec<u64>,
-    /// The part of `started` of the jobs that book a curve and whose lease the newest accepted
-    /// reading covers (it ran the whole window, [`js_sched::Scheduler::covered_leases`]): the
-    /// only charges a reading below them lowers.
+    /// The part of `charges` of the jobs that started and whose lease the newest accepted reading
+    /// covers (it ran the whole window, [`js_sched::Scheduler::covered_leases`]): the jobs whose
+    /// use the reading holds, the only charges netted from it.
+    seen: Vec<u64>,
+    /// The part of `seen` of the jobs that book a curve: the only charges a reading below them
+    /// lowers.
     covered: Vec<u64>,
     /// What the scheduler books beyond the jobs, at every slot ([`reading`]).
     booked: u64,
-    /// What the readings show beyond the started jobs' charges now, faded over the slots ahead.
+    /// What the readings show beyond the charges of the jobs they cover now, faded over the slots
+    /// ahead.
     above: u64,
-    /// What the readings show below the started jobs' charges now, faded over the slots ahead.
+    /// What the readings show below the charges of the jobs they cover now, faded over the slots
+    /// ahead.
     below: u64,
     /// The host's cores, in millicores: the most a job can use there at any slot.
     cores: u64,
@@ -254,13 +262,14 @@ impl HostTable {
         self.charges.iter().copied().max().unwrap_or(0)
     }
 
-    /// Adds a job's `charges` to the table; to the started part too when it has `started`, and
-    /// to the covered part when it started and a reading `covered` its lease.
-    fn add(&mut self, charges: &[u64], (started, covered): (bool, bool)) {
+    /// Adds a job's `charges` to the table; to the seen part too when the newest reading `seen`
+    /// it (it started, and the reading covers its lease), and to the covered part when it was
+    /// seen and books a `curve`.
+    fn add(&mut self, charges: &[u64], (seen, curve): (bool, bool)) {
         let parts = [
             (&mut self.charges, true),
-            (&mut self.started, started),
-            (&mut self.covered, started & covered),
+            (&mut self.seen, seen),
+            (&mut self.covered, seen & curve),
         ];
         for (part, adds) in parts {
             let part = part.iter_mut().filter(|_| adds);
@@ -291,33 +300,30 @@ fn charges_of(curve: Option<&Curve>, age_ms: u64, flat_millis: u64) -> Vec<u64> 
 
 /// What a host's readings and its scheduler charge say beside its jobs' charges, as
 /// `(booked, above, below)`, all saturating: `booked = bookings - flat_sum`, what the scheduler
-/// books beyond the jobs at every slot; `above = measured + vm - started`, what the readings
-/// show beyond the started jobs' charges now; and `below = started - measured - vm`, what they
-/// show below them (one of the two is 0), counting only the charges of the jobs the readings
-/// cover that book a curve: `covered` is the slot-0 charges of the started jobs that book a
-/// curve and whose lease ran the whole newest window (a job that started inside it uses CPU no
-/// reading shows yet, and a job that books flat is booked at its flat number, so neither is
-/// lowered), so `below = covered - measured - vm`. `bookings` is what the scheduler books on the
+/// books beyond the jobs at every slot; `above = measured + vm - seen`, what the readings show
+/// beyond the charges of the jobs they hold now; and `below = covered - measured - vm`, what they
+/// show below them (one of the two is 0). `seen` is the slot-0 charges of the started jobs whose
+/// lease ran the whole newest window, the only jobs whose use the reading holds: a job that
+/// started inside the window, or since, uses CPU no reading shows yet, so netting its charge from
+/// the reading would hide it, and it is charged in full until a reading covers it. `covered` is
+/// the part of `seen` of the jobs that book a curve: a job that books flat is booked at its flat
+/// number, so it is not lowered. `bookings` is what the scheduler books on the
 /// host, every action lease at its flat cost and the VMs, and no reading (a reading in it would
 /// hold the host at the reading at every slot, and nothing would fade), `flat_sum` what the host's
 /// live jobs book, `measured` the cores its readings show demanded, busy and waiting for a CPU
-/// ([`LoadView::measured_cpu_millis`]; 0 with no usable reading, which lowers nothing), `vm` the
-/// VMs' CPU and `started` the charges at slot 0 of the jobs that started: a job not started uses
-/// nothing a reading shows, so netting its charge from the readings would let the excess of the
-/// running jobs swallow it. The table fades `above` and `below` into the jobs' predictions over
+/// ([`LoadView::measured_cpu_millis`]; 0 with no usable reading, which lowers nothing) and `vm`
+/// the VMs' CPU. The table fades `above` and `below` into the jobs' predictions over
 /// the slots ahead ([`FADE_PERMILLE`]): the reading says what the host uses now, and the
 /// further ahead, the less of it is still there.
 fn reading(
     bookings: u64,
     flat_sum: u64,
     (measured, vm): (Option<u64>, u64),
-    (started, covered): (u64, u64),
+    (seen, covered): (u64, u64),
 ) -> (u64, u64, u64) {
     let booked = bookings.saturating_sub(flat_sum);
     let read = measured.map(|measured| measured.saturating_add(vm));
-    let above = read.map_or(vm.saturating_sub(started), |read| {
-        read.saturating_sub(started)
-    });
+    let above = read.map_or(vm.saturating_sub(seen), |read| read.saturating_sub(seen));
     let below = read.map_or(0, |read| covered.saturating_sub(read));
     (booked, above, below)
 }
@@ -544,7 +550,7 @@ impl Engine {
         let (cores, limit) = self.limit_of(&worker);
         let mut table = HostTable {
             charges: vec![0; CURVE_SLOTS],
-            started: vec![0; CURVE_SLOTS],
+            seen: vec![0; CURVE_SLOTS],
             covered: vec![0; CURVE_SLOTS],
             booked: 0,
             above: 0,
@@ -554,6 +560,7 @@ impl Engine {
         };
         let mut flat_sum = 0u64;
         let covered = self.sched.covered_leases(&worker);
+        let opened = self.window_opened(host);
         let live = self.book.live.iter().filter(|(_, held)| held.host == *host);
         for (job, held) in live {
             let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
@@ -573,20 +580,24 @@ impl Engine {
             let curve = booked.or_else(life);
             let charges = charges_of(curve.as_ref(), age.unwrap_or(0), held.flat_millis);
             let charges = table.held(&charges);
-            // Only a job that books a curve is lowered by a reading below the charges: one that
-            // books flat is charged a number the scheduler books it at, which a reading taken
-            // while it waits on I/O or starts up would lower just ahead of its burst.
-            let read = by_curve
+            // Only a job the newest reading saw is netted from it: its lease ran the reading's
+            // whole window and the job had started when the window opened. One placed or started
+            // since uses CPU the reading does not hold yet, or holds only part of. Only a job
+            // that books a curve is lowered by a reading below the charges: one that books flat
+            // is charged a number the scheduler books it at, which a reading taken while it waits
+            // on I/O or starts up would lower just ahead of its burst.
+            let began = held.started_ms.zip(opened);
+            let seen = began.is_some_and(|(started, opened)| started <= opened)
                 && self
                     .job_lease(job)
                     .is_some_and(|lease| covered.contains(&lease));
-            table.add(&charges, (age.is_some(), read));
+            table.add(&charges, (seen, by_curve));
             flat_sum = flat_sum.saturating_add(held.flat_millis);
         }
-        let started = table.started.first().copied().unwrap_or(0);
+        let seen = table.seen.first().copied().unwrap_or(0);
         let covered = table.covered.first().copied().unwrap_or(0);
         let view = self.sched.load_view(&worker);
-        let read = view.map(|view| reading_of(&view, flat_sum, (started, covered)));
+        let read = view.map(|view| reading_of(&view, flat_sum, (seen, covered)));
         (table.booked, table.above, table.below) = read.unwrap_or((0, 0, 0));
         table
     }
@@ -767,9 +778,10 @@ impl Engine {
     }
 }
 
-/// [`reading`] of the host the scheduler's `view` shows, `started` the slot-0 charges of its
-/// jobs that started and of those a reading covers; a host in fallback has no usable reading.
-fn reading_of(view: &LoadView, flat_sum: u64, started: (u64, u64)) -> (u64, u64, u64) {
+/// [`reading`] of the host the scheduler's `view` shows, `seen` the slot-0 charges of its jobs
+/// the newest reading covers and of those of them that book a curve; a host in fallback has no
+/// usable reading.
+fn reading_of(view: &LoadView, flat_sum: u64, seen: (u64, u64)) -> (u64, u64, u64) {
     let measured = view.measured_cpu_millis.filter(|_| !view.fallback);
     let bookings = view.predicted_cpu_millis.saturating_add(view.vm_cpu_millis);
     // A host with no usable reading (none yet, a stale or implausible one) keeps the scheduler's
@@ -783,7 +795,7 @@ fn reading_of(view: &LoadView, flat_sum: u64, started: (u64, u64)) -> (u64, u64,
         bookings,
         flat_sum,
         (measured.map(u64::from), view.vm_cpu_millis),
-        started,
+        seen,
     )
 }
 
@@ -847,3 +859,7 @@ mod canary_tests;
 #[cfg(test)]
 #[path = "curve_two_servers_tests.rs"]
 mod two_servers_tests;
+
+#[cfg(test)]
+#[path = "curve_burst_tests.rs"]
+mod burst_tests;
