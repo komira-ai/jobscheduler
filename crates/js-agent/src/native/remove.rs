@@ -18,7 +18,11 @@
 //!   noted; a second stop changes neither. The lifecycle owns the wall limit and calls the
 //!   stop.
 //! - **Removal**, in this order: the run's processes are swept (whether or not the job has
-//!   ended: a process it detached may still write into its folder), its declared outputs copied
+//!   ended: a process it detached may still write into its folder), every file system mounted
+//!   at or below `exec/` unmounted (a run that asked for `local_mounts` may have left some; a
+//!   mount hides what is under its mount point, so this comes before the outputs are read, and
+//!   a failure is logged and goes no further: the retirement unmounts below the home again and
+//!   holds the account if one stays), its declared outputs copied
 //!   out of `exec/` into its scratch directory (once: a removal that is tried again does not
 //!   copy them again), its account retired (every process of the uid killed, the record and
 //!   the home deleted, the per-user folder emptied, all shown gone) and its lease marked done.
@@ -35,7 +39,7 @@ use std::time::Duration;
 use rustix::process::Signal;
 
 use super::run::{Job, exit_of};
-use super::{NativeRuntime, accounts, end, logs, outputs, put};
+use super::{NativeRuntime, accounts, end, logs, outputs, profile, put};
 use crate::lifecycle::{RunHandle, RuntimeError, Status};
 use crate::mac_sweep::ProcessTable;
 use crate::mac_usage::ProcessUsage;
@@ -102,6 +106,14 @@ impl NativeRuntime {
         // A sweep that is not clean goes on to the retirement, which kills the uid again.
         if let Some(job) = &run.job {
             let _ = end::end_processes(&id.0, job, &*self.table);
+            // Then, before anything is read from `exec/`: a file system mounted below it hides
+            // what is under the mount point.
+            if let Err(why) = (self.unmounter)(&profile::run_dir(&job.home)) {
+                tracing::warn!(
+                    "native {}: not every mount below exec/ was unmounted: {why}",
+                    id.0
+                );
+            }
         }
         run.collect(&id.0, max_file_bytes);
         logs::close(&mut run.logs, &run.scratch);

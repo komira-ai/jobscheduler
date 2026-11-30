@@ -22,12 +22,14 @@
 //! | [`FUSE_URING`] | [`FLAG_SET`] | as [`FUSE_JOBS`], and the fuse module's `enable_uring` is on and `kernel.io_uring_disabled` is 0, so FUSE over io_uring is usable; reported only together with [`FUSE_JOBS`] |
 //! | [`OS_VERSION`] | the major version of the host's operating system, a decimal number such as `26` | the agent runs on macOS and could read the version |
 //! | [`XCODE`] | the builds of the Xcodes installed in `/Applications` that answered the agent's survey, ascending, comma-separated | the agent runs on macOS and at least one Xcode is ready |
+//! | [`UNIX_SOCKETS`] | [`FLAG_SET`] | the agent runs native jobs on a Mac and its `--native-network` ceiling is loopback or above, so it can give a job Unix sockets below the run's own directory |
+//! | [`LOCAL_MOUNTS`] | [`FLAG_SET`] | the agent runs native jobs on a Mac, which can allow a job to mount a file system below its own run directory and unmounts it when the run ends |
 //! | `mount-provider.<name>` ([`mount_provider_key`]) | [`FLAG_SET`] | the agent reports layered rootfs and was given the node-local provider `<name>` (`--mount-provider`) |
 //!
 //! A job request may require [`EXEC`] (the same mode), [`DISK_GIB`] (at least that
 //! much free disk), [`LAYERED_ROOTFS`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
-//! value), [`XCODE`] (one build the host has) and [`OS_VERSION`] (at least that major
-//! version); see [`crate::Request`]. The provider keys are a family, not names, so they are
+//! value), [`XCODE`] (one build the host has), [`OS_VERSION`] (at least that major
+//! version), [`UNIX_SOCKETS`] and [`LOCAL_MOUNTS`]; see [`crate::Request`]. The provider keys are a family, not names, so they are
 //! not among [`DETECTED_KEYS`]: [`is_mount_provider_key`] says whether a key is one.
 //!
 //! A pool that declares an execution mode makes a [`HostContract`] of it: `runtime` must
@@ -60,6 +62,23 @@ pub const OS_VERSION: &str = js_types::OS_VERSION_KEY;
 /// it, and a host is capable when
 /// that build is among its builds (membership, not equality).
 pub const XCODE: &str = "xcode";
+
+/// The capability key of a Mac agent that can give a native job Unix sockets: the network
+/// level `loopback_unix`, the loopback interface plus binding and connecting Unix sockets
+/// below the run's own directory. Its value is [`FLAG_SET`]. The agent reports it when its
+/// `--native-network` ceiling is loopback or above. An agent without it fails to decode a
+/// start at that level and runs nothing, so a job that asks for Unix sockets is placed only
+/// on a host that reports this key. An operator cannot set it with a flag; a request
+/// compares it exactly.
+pub const UNIX_SOCKETS: &str = "unix-sockets";
+
+/// The capability key of a Mac agent that can allow a native job to mount a file system
+/// below its own run directory (`local_mounts` of a start's `run`) and unmounts everything
+/// mounted there when the run ends. Its value is [`FLAG_SET`]. An agent without it ignores
+/// the field and would run the job with the mount denied, so a job that asks for it is
+/// placed only on a host that reports this key, and its start is sent only there. An
+/// operator cannot set it with a flag; a request compares it exactly.
+pub const LOCAL_MOUNTS: &str = "local-mounts";
 
 /// The capability key of whether the Mac's agent holds Full Disk Access (the privacy service
 /// `SystemPolicyAllFiles`), which a native job needs of the host: the agent lists the privacy
@@ -154,7 +173,7 @@ pub fn is_mount_provider_key(key: &str) -> bool {
 }
 
 /// The keys an agent detects and an operator cannot set with a flag.
-pub const DETECTED_KEYS: [&str; 16] = [
+pub const DETECTED_KEYS: [&str; 18] = [
     RUNTIME,
     GPU_TOOLKIT,
     GPU_PASSTHROUGH,
@@ -168,6 +187,8 @@ pub const DETECTED_KEYS: [&str; 16] = [
     LAYERED_ROOTFS,
     FUSE_JOBS,
     FUSE_URING,
+    LOCAL_MOUNTS,
+    UNIX_SOCKETS,
     OS_VERSION,
     XCODE,
     FULL_DISK_ACCESS,

@@ -51,9 +51,8 @@ fn ports(list: &[u16]) -> Ports {
     Ports::new(list).expect("ports")
 }
 
-/// The last nine lines of every profile, written out here on its own.
+/// The last eight lines of every profile, written out here on its own.
 const FLOOR_TEXT: &str = "(deny mach-register)
-(deny file-mount)
 (deny ipc-posix-shm-write-create)
 (deny job-creation)
 (deny lsopen)
@@ -118,12 +117,17 @@ fn host_ports_at_ports_join_the_levels_ports() {
     assert_eq!(text_of(&policy), want);
 }
 
-/// Asserts that host ports add nothing at `Loopback`, `Remote` and `On`, where loopback is not
+/// Asserts that host ports add nothing at `Loopback`, `LoopbackUnix`, `Remote` and `On`, where loopback is not
 /// filtered: each profile is the one of its level without them, to the byte. Catches a host
 /// port rule that narrows an open loopback, and one rendered where it cannot matter.
 #[test]
 fn host_ports_add_nothing_where_loopback_is_open() {
-    for net in [Net::Loopback, Net::Remote(ports(&[443])), Net::On] {
+    for net in [
+        Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ] {
         let without = Policy::base(layout(), caps(net.clone())).unwrap();
         let with = without.clone().with_host_ports(ports(&[5432]));
         assert_eq!(text_of(&with), text_of(&without), "{net:?}");
@@ -164,6 +168,189 @@ fn host_ports_outlive_a_narrowing_and_the_last_given_win() {
 fn the_loopback_profile_matches_its_golden() {
     let policy = Policy::base(layout(), caps(Net::Loopback)).unwrap();
     assert_eq!(text_of(&policy), include_str!("goldens/open_loopback.sb"));
+}
+
+/// Asserts that the `LoopbackUnix` profile is the `Loopback` profile with the run's three
+/// unix-socket rules (bind, inbound, outbound, each on `RUN` alone) right after the loopback
+/// rules, matching the golden whole. Catches a unix rule on a path other than the run
+/// directory, one missing, and one placed after the read denies' socket denies, which it
+/// would then override.
+#[test]
+fn the_loopback_unix_profile_matches_its_golden() {
+    let policy = Policy::base(layout(), caps(Net::LoopbackUnix)).unwrap();
+    assert_eq!(
+        text_of(&policy),
+        include_str!("goldens/open_loopback_unix.sb")
+    );
+}
+
+/// Asserts that a policy with local mounts renders, after the one mount deny every profile
+/// has, a mount grant below `RUN`, a deny at `RUN` itself and a deny below each read deny and
+/// each input, and nothing else differs from the policy without them (golden whole). Catches
+/// a mount grant that reaches `RUN` itself, a read-denied path or an input, and a mount rule
+/// placed after the process-info lines.
+#[test]
+fn local_mounts_match_their_golden() {
+    let policy = Policy::base(layout(), caps(Net::Off))
+        .unwrap()
+        .with_local_mounts();
+    assert_eq!(
+        text_of(&policy),
+        include_str!("goldens/open_off_local_mounts.sb")
+    );
+}
+
+/// Asserts that a policy without local mounts has the one `(deny file-mount)` line and no
+/// other mount rule, in every network level, directly before the process-info lines, and
+/// that the mount rules of a policy with local mounts lie between that line and the
+/// process-info lines. Catches a mount deny left in the floor (after the grants it must
+/// precede) and a mount grant that is on by default.
+#[test]
+fn every_profile_denies_mounting_right_before_the_process_info_lines() {
+    let deny = "(deny file-mount)\n(deny process-info* (target others))\n";
+    let nets = [
+        Net::Off,
+        Net::Ports(ports(&[1])),
+        Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ];
+    assert!(!FLOOR_TEXT.contains("file-mount"));
+    for net in nets {
+        for local in [false, true] {
+            let mut policy = Policy::base(layout(), caps(net.clone())).unwrap();
+            if local {
+                policy = policy.with_local_mounts();
+            }
+            let text = text_of(&policy);
+            assert_eq!(text.matches("(deny file-mount)\n").count(), 1, "{net:?}");
+            assert_eq!(
+                text.matches("file-mount").count(),
+                if local { 6 } else { 1 }
+            );
+            if local {
+                let from = text.find("(deny file-mount)\n").expect("the deny");
+                let to = text.find("(deny process-info*").expect("process info");
+                let between = &text[from..to];
+                assert!(between.starts_with("(deny file-mount)\n(allow"));
+                assert!(
+                    between.lines().all(|line| line.contains("file-mount")),
+                    "{net:?}:\n{text}"
+                );
+            } else {
+                assert!(text.contains(deny), "{net:?}:\n{text}");
+            }
+        }
+    }
+}
+
+/// Asserts that a narrowing applied after `with_local_mounts` keeps the mount rules, and
+/// that one applied before keeps them too (the order does not matter), while the level it
+/// lowers and the denies it adds still apply: a read deny added by the narrowing gets its own
+/// mount deny. Catches local mounts lost to a narrowing, which would refuse a mount the job
+/// asked for, and a deny added later that the mount grant reopens.
+#[test]
+fn a_narrowing_keeps_local_mounts_and_its_denies_get_mount_denies() {
+    let narrowing = || Narrowing {
+        net: Some(Net::Off),
+        deny_read: vec![path("/Volumes/work/secret")],
+        protect: vec![path("/Volumes/work/other")],
+        ..Narrowing::default()
+    };
+    let after = Policy::base(layout(), caps(Net::LoopbackUnix))
+        .unwrap()
+        .with_local_mounts()
+        .narrowed(narrowing())
+        .unwrap();
+    let before = Policy::base(layout(), caps(Net::LoopbackUnix))
+        .unwrap()
+        .narrowed(narrowing())
+        .unwrap()
+        .with_local_mounts();
+    assert_eq!(after, before);
+    assert_eq!(after.net(), &Net::Off);
+    let text = text_of(&after);
+    for rule in [
+        "(allow file-mount (subpath (param \"RUN\")))",
+        "(deny file-mount (literal (param \"RUN\")))",
+        "(deny file-mount (subpath (param \"RD_0\")))",
+        "(deny file-mount (subpath (param \"RD_1\")))",
+        "(deny file-mount (subpath (param \"RD_2\")))",
+        "(deny file-mount (subpath (param \"IN_0\")))",
+        "(deny file-mount (subpath (param \"IN_1\")))",
+    ] {
+        assert_eq!(text.matches(rule).count(), 1, "{rule}:\n{text}");
+    }
+}
+
+/// Asserts that every mount deny that follows a mount grant (at `RUN` itself, at each read
+/// deny, at each input) is emitted after the grant, in every network level, so the later rule
+/// wins. Catches a deny placed before the grant it must beat.
+#[test]
+fn the_mount_denies_follow_the_mount_grant() {
+    let nets = [
+        Net::Off,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ];
+    for net in nets {
+        let policy = Policy::base(layout(), caps(net.clone()))
+            .unwrap()
+            .with_local_mounts();
+        let text = text_of(&policy);
+        let lines: Vec<&str> = text.lines().collect();
+        let grant = lines
+            .iter()
+            .position(|line| *line == "(allow file-mount (subpath (param \"RUN\")))")
+            .expect("the grant");
+        let denies: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with("(deny file-mount ("))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(denies.len(), 4, "{net:?}:\n{text}");
+        assert!(denies.iter().all(|at| *at > grant), "{net:?}:\n{text}");
+    }
+}
+
+/// Asserts that the unix-socket rules of the run come before the read denies' unix-socket
+/// denies at `LoopbackUnix` and `Remote`, that `Remote` has them before its TCP port rules,
+/// and that no level below has them. Catches a run-directory socket rule that comes after a
+/// read deny and reopens a denied socket directory below the run directory, and a level that
+/// gains sockets it was not given.
+#[test]
+fn the_run_unix_rules_precede_the_read_denies_socket_denies() {
+    let bind = "(allow network-bind (local unix-socket (subpath (param \"RUN\"))))";
+    let deny = "(deny network-bind (local unix-socket (subpath (param \"RD_0\"))))";
+    let tcp = "(allow network-outbound (remote tcp \"*:443\"))";
+    let loopback = "(allow network* (remote ip \"localhost:*\"))";
+    for net in [Net::LoopbackUnix, Net::Remote(ports(&[443]))] {
+        let text = text_of(&Policy::base(layout(), caps(net.clone())).unwrap());
+        let at = |needle: &str| text.find(needle).expect(needle);
+        assert!(at(bind) < at(deny), "{net:?}:\n{text}");
+        assert!(at(loopback) < at(bind), "{net:?}:\n{text}");
+        for rule in [
+            "(allow network-inbound (local unix-socket (subpath (param \"RUN\"))))",
+            "(allow network-outbound (remote unix-socket (subpath (param \"RUN\"))))",
+        ] {
+            assert!(at(rule) < at(deny), "{net:?}: {rule}");
+        }
+        if matches!(net, Net::Remote(_)) {
+            assert!(at(bind) < at(tcp), "{net:?}:\n{text}");
+        }
+    }
+    for net in [
+        Net::Off,
+        Net::Ports(ports(&[443, 444])),
+        Net::Loopback,
+        Net::On,
+    ] {
+        let text = text_of(&Policy::base(layout(), caps(net.clone())).unwrap());
+        assert!(!text.contains(bind), "{net:?}:\n{text}");
+    }
 }
 
 #[test]
@@ -242,6 +429,8 @@ fn the_floor_is_last_in_every_profile() {
         Net::Ports(ports(&[1])),
         Net::Ports(ports(&[1, 2, 3])),
         Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
         Net::On,
     ];
     for net in nets {
@@ -269,7 +458,7 @@ fn the_floor_is_last_in_every_profile() {
 #[test]
 fn a_narrowing_meets_levels_and_never_raises_one() {
     let two = ports(&[80, 8080]);
-    let cases: [(Net, Net, Net); 11] = [
+    let cases: [(Net, Net, Net); 21] = [
         (Net::On, Net::Off, Net::Off),
         (Net::Off, Net::On, Net::Off),
         (Net::On, Net::Loopback, Net::Loopback),
@@ -291,6 +480,32 @@ fn a_narrowing_meets_levels_and_never_raises_one() {
             Net::Ports(two.clone()),
             Net::Ports(ports(&[8080, 9000])),
             Net::Ports(ports(&[8080])),
+        ),
+        (Net::LoopbackUnix, Net::On, Net::LoopbackUnix),
+        (Net::On, Net::LoopbackUnix, Net::LoopbackUnix),
+        (Net::LoopbackUnix, Net::Loopback, Net::Loopback),
+        (Net::Loopback, Net::LoopbackUnix, Net::Loopback),
+        (Net::LoopbackUnix, Net::Off, Net::Off),
+        (Net::LoopbackUnix, Net::LoopbackUnix, Net::LoopbackUnix),
+        (
+            Net::LoopbackUnix,
+            Net::Ports(two.clone()),
+            Net::Ports(two.clone()),
+        ),
+        (
+            Net::Remote(two.clone()),
+            Net::LoopbackUnix,
+            Net::LoopbackUnix,
+        ),
+        (
+            Net::LoopbackUnix,
+            Net::Remote(two.clone()),
+            Net::LoopbackUnix,
+        ),
+        (
+            Net::Ports(two.clone()),
+            Net::LoopbackUnix,
+            Net::Ports(two.clone()),
         ),
         (Net::Ports(two), Net::Ports(ports(&[9000])), Net::Off),
     ];

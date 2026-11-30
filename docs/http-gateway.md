@@ -492,7 +492,12 @@ answer from what the commit returned; neither holds anything of its own outside 
    `container` when it gave none, and is refused with `sandbox-exec` (naming
    `spec.constraints.exec`). Each default is recorded in its explicit form (read-only,
    private, TCP, the job port of a host port), so a resubmit that spells a default either way
-   is the same job. The job id is empty (the service mints one) or 1
+   is the same job. The native options (`spec.native`: `unixSockets`, `localMounts`) are for a
+   job that runs natively on a Mac (an image, and `sandbox-exec`, or no mode and `os` of `macos`,
+   once layers and host ports have decided the mode); any other job that sets either is refused
+   naming `spec.native`. Each option set is recorded as the capability `unix-sockets=true` or
+   `local-mounts=true`, which admission leaves unasked and placement asks a host for, so a
+   resubmit that leaves one out is `job-id-conflict`. The job id is empty (the service mints one) or 1
    to 63 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId`. A
    refusal never repeats a value of the request. Every check runs before the id is looked
    up, so a retry of a job the ceiling now refuses is refused, not answered.

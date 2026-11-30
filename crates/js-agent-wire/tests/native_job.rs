@@ -50,6 +50,7 @@ fn spec() -> JobSpec {
             },
         ],
         network: NetworkLevel::Loopback,
+        local_mounts: false,
         ports: Vec::new(),
     });
     spec
@@ -111,6 +112,101 @@ fn native_spec_wire_form() {
     let decoded: JobSpec = serde_json::from_value(expected).unwrap();
     assert_eq!(decoded, spec);
     assert_eq!(spec.validate(), Ok(()));
+}
+
+/// A native body that asks for the level `loopback_unix` and for `local_mounts`.
+fn unix_and_mounts() -> NativeSpec {
+    let mut native = spec().native.unwrap();
+    native.network = NetworkLevel::LoopbackUnix;
+    native.local_mounts = true;
+    native
+}
+
+/// Asserts the wire form of a native body that asks for `loopback_unix` and `local_mounts`:
+/// the level is the word `loopback_unix`, the option is the member `local_mounts: true`, the
+/// body reads back as itself and passes the body's checks. Catches a level spelled in
+/// another case, an option that is not written when set, and one that is lost on the way
+/// back.
+#[test]
+fn a_body_asking_for_unix_sockets_and_local_mounts_has_its_own_words() {
+    let body = unix_and_mounts();
+    assert_eq!(body.validate(), Ok(()));
+    let wire = serde_json::to_value(&body).unwrap();
+    assert_eq!(wire["network"], json!("loopback_unix"));
+    assert_eq!(wire["local_mounts"], json!(true));
+    let back: NativeSpec = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, body);
+    let mut job = spec();
+    job.native = Some(body);
+    assert_eq!(job.validate(), Ok(()));
+    let wire = serde_json::to_value(&job).unwrap();
+    assert_eq!(wire["native"]["local_mounts"], json!(true));
+    assert_eq!(serde_json::from_value::<JobSpec>(wire).unwrap(), job);
+}
+
+/// Asserts that a body without `local_mounts` reads it as false, and that a body that does
+/// not ask is written without the member, for the native body and the run body alike, so a
+/// start that asks for neither is the text it was before the field. Catches a default of
+/// true and a member written as `false`, which would change the text of every existing start.
+#[test]
+fn local_mounts_is_false_when_absent_and_left_out_when_false() {
+    let minimal: NativeSpec = serde_json::from_value(json!({"program": "/bin/true"})).unwrap();
+    assert!(!minimal.local_mounts);
+    let run: RunSpec = serde_json::from_value(json!({"program": "/bin/true"})).unwrap();
+    assert!(!run.local_mounts);
+    assert_eq!(
+        serde_json::to_string(&minimal).unwrap(),
+        concat!(
+            r#"{"program":"/bin/true","args":[],"env":{},"cwd":"","inputs":[],"#,
+            r#""outputs":[],"network":"off"}"#
+        )
+    );
+    assert_eq!(
+        serde_json::to_string(&run).unwrap(),
+        serde_json::to_string(&minimal).unwrap()
+    );
+    let mut body = unix_and_mounts();
+    body.local_mounts = false;
+    let wire = serde_json::to_value(&body).unwrap();
+    assert!(wire.get("local_mounts").is_none(), "{wire}");
+    assert_eq!(wire["network"], json!("loopback_unix"));
+}
+
+/// Asserts that the two conversions between the legacy native body and the run body keep
+/// `local_mounts` and the new level, in both directions, and that the run body writes the
+/// member as the native body does. Catches a conversion that resets the option to false,
+/// which would run a job that asked to mount with every mount denied.
+#[test]
+fn both_conversions_keep_the_option_and_the_level() {
+    let body = unix_and_mounts();
+    let run = RunSpec::from(body.clone());
+    assert!(run.local_mounts);
+    assert_eq!(run.network, NetworkLevel::LoopbackUnix);
+    assert_eq!(run.validate(), Ok(()));
+    let wire = serde_json::to_value(&run).unwrap();
+    assert_eq!(wire["local_mounts"], json!(true));
+    assert_eq!(wire["network"], json!("loopback_unix"));
+    assert_eq!(NativeSpec::from(run), body);
+}
+
+/// Asserts that a job start whose `run` asks for both reads back whole, from the text a
+/// reply carries it in. Catches a `run` that drops either member when it is a command of a
+/// heartbeat reply.
+#[test]
+fn a_job_start_carries_both_in_its_run() {
+    let mut start = job_start();
+    start.command = Vec::new();
+    start.run = Some(RunSpec::from(unix_and_mounts()));
+    let wire = serde_json::to_value(Command::JobStart(Box::new(start))).unwrap();
+    assert_eq!(wire["run"]["network"], json!("loopback_unix"));
+    assert_eq!(wire["run"]["local_mounts"], json!(true));
+    let reply: HeartbeatReply = serde_json::from_value(json!({"commands": [wire]})).unwrap();
+    let [Command::JobStart(read)] = reply.commands.as_slice() else {
+        panic!("a start reads as itself: {:?}", reply.commands);
+    };
+    let run = read.run.as_ref().unwrap();
+    assert!(run.local_mounts);
+    assert_eq!(run.network, NetworkLevel::LoopbackUnix);
 }
 
 /// A container spec encodes without a `native` key, so the existing wire form is
@@ -747,6 +843,7 @@ fn run_with(inputs: Vec<InputRef>) -> RunSpec {
         inputs,
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 

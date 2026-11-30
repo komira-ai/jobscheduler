@@ -278,7 +278,7 @@ impl NativeRuntime {
             &home,
             (&read_only, &grants),
             (trees, reads),
-            &spec.host_ports,
+            (&spec.host_ports, native.local_mounts),
         )?;
         self.mark(marks, STEPS[5]);
         // The job start's environment over the agent's (its values win), then the account's
@@ -474,6 +474,7 @@ fn probe(scratch: PathBuf) -> RunSpec {
             inputs: Vec::new(),
             outputs: Vec::new(),
             network: NetworkLevel::Off,
+            local_mounts: false,
             ports: Vec::new(),
         }),
         env: Vec::new(),

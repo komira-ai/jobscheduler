@@ -351,6 +351,20 @@ impl Pool {
     pub fn ready_count(&self) -> usize {
         self.ledger().in_state(State::Ready).len()
     }
+
+    /// Unmounts every file system mounted at or below `dir`, the deepest first, through the
+    /// pool's own operating-system calls, as the retirement does below a home: how the removal
+    /// of a run clears what the run mounted below its run directory before its outputs are
+    /// read. A refusal does not stop the other unmounts, and nothing is unmounted through a
+    /// link.
+    ///
+    /// # Errors
+    /// `dir` is a link, the mount table could not be read, or a mount point was not unmounted
+    /// (each is named).
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn unmount_below(&self, dir: &Path) -> Result<(), String> {
+        super::mounts::unmount_in(&*self.os, dir)
+    }
 }
 
 #[cfg(test)]

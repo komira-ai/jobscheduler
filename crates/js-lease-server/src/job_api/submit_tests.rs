@@ -26,6 +26,9 @@ use crate::job_api::writes_rig::{
 #[path = "submit_provider_tests.rs"]
 mod provider;
 
+#[path = "submit_native_tests.rs"]
+mod native;
+
 #[path = "submit_xcode_tests.rs"]
 mod xcode;
 

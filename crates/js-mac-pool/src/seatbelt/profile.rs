@@ -54,11 +54,29 @@ const LOOPBACK_RULES: [&str; 2] = [
 /// resolver's Mach service needs no rule.
 const RESOLVER: &str = "(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))";
 
+/// Unix sockets below the run's own directory (the parameter `RUN`): binding one, accepting
+/// on it and connecting to one. Emitted at [`Net::LoopbackUnix`] and [`Net::Remote`], after
+/// the loopback rules and before the read denies' socket denies, so those still win below
+/// `RUN`. The class is never allowed as a whole, only these paths.
+const UNIX_RULES: [&str; 3] = [
+    "(allow network-bind (local unix-socket (subpath (param \"RUN\"))))",
+    "(allow network-inbound (local unix-socket (subpath (param \"RUN\"))))",
+    "(allow network-outbound (remote unix-socket (subpath (param \"RUN\"))))",
+];
+
+/// Denied for every policy, emitted right before [`PROCESS_INFO`] and after the network
+/// rules: mounting a file system anywhere. A policy with local mounts
+/// ([`Policy::with_local_mounts`]) follows it with the grants of [`local_mount_rules`], so
+/// a mount is allowed only where those name.
+const MOUNT_DENY: &str = "(deny file-mount)";
+
 /// The floor, emitted last and not removable: nothing in a policy reaches this constant.
-/// Denied services: registering a mach name, mounting, creating a POSIX shared memory
+/// Denied services: registering a mach name, creating a POSIX shared memory
 /// object, creating a launchd job, opening an application through Launch Services, the
 /// OS-owned protected stores, and what reaches an attached device (CoreDevice, `remoted`,
-/// the `usbmuxd` socket).
+/// the `usbmuxd` socket). Mounting is denied just before the process-info rules
+/// ([`MOUNT_DENY`]), not here, so that a policy with local mounts can allow it below its run
+/// directory.
 ///
 /// A POSIX shared memory object outlives every process of its user until it is unlinked
 /// or the Mac restarts, and no interface of macOS lists the names, so the helper's reset
@@ -69,9 +87,8 @@ const RESOLVER: &str = "(allow network-outbound (literal \"/private/var/run/mDNS
 /// not denied: Python's `multiprocessing` locks are made with `sem_open`, and a semaphore
 /// holds a count, not data. One a run leaves is found by no one either, so the next run
 /// of the uid can open it by its name until the Mac restarts.
-const FLOOR: [&str; 9] = [
+const FLOOR: [&str; 8] = [
     "(deny mach-register)",
-    "(deny file-mount)",
     "(deny ipc-posix-shm-write-create)",
     "(deny job-creation)",
     "(deny lsopen)",
@@ -130,7 +147,14 @@ impl Profile {
     /// grant so no grant reopens them; the network (with the run's host ports at `Off` and
     /// `Ports`, [`Policy::with_host_ports`]); a deny of unix-socket connect and bind
     /// under each read-denied path (after the network rules, so no network allow
-    /// reaches the agent's sockets); process info; the floor.
+    /// reaches the agent's sockets); the mount deny, and for a policy with local mounts
+    /// ([`Policy::with_local_mounts`]) the mount grant below the run directory followed by
+    /// the mount denies at the run directory itself, at each read deny and at each input;
+    /// process info; the floor.
+    ///
+    /// The network rules of [`Net::LoopbackUnix`] and [`Net::Remote`] include the run's
+    /// Unix-socket rules, right after the loopback rules, so the read denies' socket denies
+    /// that follow still close a denied path below the run directory.
     ///
     /// A later rule wins, so the floor beats everything before it.
     ///
@@ -193,6 +217,10 @@ impl Profile {
             lines.push(format!(
                 "(deny network-bind (local unix-socket (subpath (param \"RD_{i}\"))))"
             ));
+        }
+        lines.push(MOUNT_DENY.to_owned());
+        if policy.local_mounts() {
+            local_mount_rules(policy, &mut lines);
         }
         push_all(&mut lines, &PROCESS_INFO);
         push_all(&mut lines, &FLOOR);
@@ -350,9 +378,15 @@ fn net_rules(policy: &Policy, lines: &mut Vec<String>) {
             push_all(lines, &OFF_RULES);
             push_all(lines, &LOOPBACK_RULES);
         }
+        Net::LoopbackUnix => {
+            push_all(lines, &OFF_RULES);
+            push_all(lines, &LOOPBACK_RULES);
+            push_all(lines, &UNIX_RULES);
+        }
         Net::Remote(ports) => {
             push_all(lines, &OFF_RULES);
             push_all(lines, &LOOPBACK_RULES);
+            push_all(lines, &UNIX_RULES);
             for port in ports.iter() {
                 lines.push(format!(
                     "(allow network-outbound (remote tcp \"*:{port}\"))"
@@ -360,6 +394,23 @@ fn net_rules(policy: &Policy, lines: &mut Vec<String>) {
             }
             lines.push(RESOLVER.to_owned());
         }
+    }
+}
+
+/// The mount rules of a policy with local mounts, after [`MOUNT_DENY`]: a grant for
+/// everything below the run directory, then a deny for the run directory itself (so a
+/// mount is strictly below it), for each read-denied path and for each input (so a mount
+/// reopens no place a deny closes). A later rule wins, so each deny beats the grant. Which
+/// file system is mounted is not a matter of the profile; macOS lets a non-root user mount
+/// only on a directory it owns.
+fn local_mount_rules(policy: &Policy, lines: &mut Vec<String>) {
+    lines.push("(allow file-mount (subpath (param \"RUN\")))".to_owned());
+    lines.push("(deny file-mount (literal (param \"RUN\")))".to_owned());
+    for i in 0..policy.read_denies().len() {
+        lines.push(format!("(deny file-mount (subpath (param \"RD_{i}\")))"));
+    }
+    for i in 0..policy.inputs().len() {
+        lines.push(format!("(deny file-mount (subpath (param \"IN_{i}\")))"));
     }
 }
 

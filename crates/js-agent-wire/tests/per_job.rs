@@ -755,6 +755,7 @@ fn run_body() -> js_agent_wire::RunSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 

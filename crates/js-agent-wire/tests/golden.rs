@@ -213,6 +213,7 @@ fn one_job_start_wire_form() {
             kind: OutputKind::Dir,
         }],
         network: NetworkLevel::Loopback,
+        local_mounts: false,
     });
     spec.os = Some(Os::Macos);
     spec.arch = Some(Arch::Arm64);

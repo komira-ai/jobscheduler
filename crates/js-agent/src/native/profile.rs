@@ -61,7 +61,9 @@ pub(super) fn run_dir(home: &Path) -> PathBuf {
 
 /// The level of a run's profile: what its start asks ([`net_of`]), met with the agent's
 /// ceiling and, for a run that pins a bundle, with the bundle's `network_max`. A job of the
-/// level `none` gets loopback under every ceiling but `off`, which leaves it no network.
+/// level `none` gets loopback under every ceiling but `off`, which leaves it no network, and
+/// one that asks `loopback_unix` gets loopback and Unix sockets below its run directory under
+/// every ceiling but `off` (the ceiling `loopback` allows them, `Ceiling::net`).
 pub(super) fn level(config: &NativeConfig, asked: NetworkLevel, bundle: Option<Net>) -> Net {
     let level = config.network.net().narrow(net_of(asked));
     match bundle {
@@ -89,7 +91,11 @@ pub(super) enum Reads {
 /// `trees` are the shared trees of the run, if any, and `host_ports` the host ports its start
 /// names, which the run reaches on the host's loopback at their own numbers whatever `net`
 /// is ([`Policy::with_host_ports`]: under the ceiling `off` too, since `--host-port`, not the
-/// ceiling, bounds them, and the admission held each to it). `reads` is the read model of the
+/// ceiling, bounds them, and the admission held each to it). With `local_mounts` the run may
+/// also mount a file system at a directory strictly below its run directory
+/// ([`Policy::with_local_mounts`]: a grant of its own, outside the level, so under every
+/// ceiling), and the profile keeps mounting denied at the run directory itself, below each
+/// read deny and below each input. `reads` is the read model of the
 /// run: under [`Reads::Allow`] the policy is given its grants with the assurance, and a run
 /// with shared trees is refused (the trees' rules are the open model's).
 ///
@@ -109,7 +115,7 @@ pub(super) fn build(
     home: &Path,
     (read_only, mounts): (&[(&str, PathBuf)], &[MountGrant]),
     (trees, reads): (Option<MountTrees>, Reads),
-    host_ports: &[HostPort],
+    (host_ports, local_mounts): (&[HostPort], bool),
 ) -> Result<Profile, RuntimeError> {
     let run_path = run_dir(home);
     let run = AbsPath::new(&run_path).map_err(|why| fail(&run_path.display(), &why))?;
@@ -170,17 +176,24 @@ pub(super) fn build(
         Err(PortsError::Empty) => policy,
         Err(why) => return Err(fail(&"the host ports", &why)),
     };
+    // A grant of its own, like the host ports: the level does not carry it.
+    let policy = match local_mounts {
+        true => policy.with_local_mounts(),
+        false => policy,
+    };
     Profile::for_policy(&policy).map_err(|why| fail(&"the profile", &why))
 }
 
 /// The network level of a start as the profile's. `off`, the job level `none`, is loopback, as
-/// a Linux job of that level has its own (the ceiling `off` lowers it to no network). `on` and
-/// `open` are one profile, with no network rule: the packet filter, which only `on` requires,
-/// is what tells them apart.
+/// a Linux job of that level has its own (the ceiling `off` lowers it to no network).
+/// `loopback_unix` is loopback with Unix sockets below the run directory. `on` and `open` are
+/// one profile, with no network rule: the packet filter, which only `on` requires, is what
+/// tells them apart.
 fn net_of(level: NetworkLevel) -> Net {
     match level {
         NetworkLevel::Off => Net::Loopback,
         NetworkLevel::Loopback => Net::Loopback,
+        NetworkLevel::LoopbackUnix => Net::LoopbackUnix,
         NetworkLevel::On | NetworkLevel::Open => Net::On,
     }
 }

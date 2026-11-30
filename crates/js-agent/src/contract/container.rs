@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn a_native_agents_job_half_reports_per_job_start_fence_held_beat_and_layered_rootfs() {
         let mut native = hello();
-        crate::contract::report_native_jobs(&mut native);
+        crate::contract::report_native_jobs(&mut native, false);
         for key in [
             PER_JOB_CAPABILITY,
             START_FENCE_CAPABILITY,
@@ -275,6 +275,28 @@ mod tests {
             );
         }
         assert_eq!(native.validate(), Ok(()));
+    }
+
+    /// Asserts that a native agent's hello reports `local-mounts` always, and `unix-sockets`
+    /// only when the agent runs the level `loopback_unix` (the macOS build passes whether its
+    /// `--native-network` ceiling is `loopback` or above), each as `true`, and that the hello
+    /// still validates. Catches a Mac agent that hides what it gives a job, so a server never
+    /// places the job, and one that reports Unix sockets it refuses.
+    #[test]
+    fn a_native_hello_reports_local_mounts_and_unix_sockets_when_it_runs_them() {
+        for unix_sockets in [false, true] {
+            let mut native = hello();
+            crate::contract::report_native_jobs(&mut native, unix_sockets);
+            let flag = |key: &str| native.capabilities.get(key).map(String::as_str);
+            assert_eq!(
+                flag(js_caps::LOCAL_MOUNTS),
+                Some(FLAG_SET),
+                "{unix_sockets}"
+            );
+            let sockets = unix_sockets.then_some(FLAG_SET);
+            assert_eq!(flag(js_caps::UNIX_SOCKETS), sockets, "{unix_sockets}");
+            assert_eq!(native.validate(), Ok(()), "{unix_sockets}");
+        }
     }
 
     /// Asserts that `log-upload` is in the hello of an agent whose runtime uploads live logs

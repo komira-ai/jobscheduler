@@ -166,6 +166,8 @@ mod read_attempts_tests;
 #[cfg(test)]
 mod read_list_tests;
 #[cfg(test)]
+mod read_native_tests;
+#[cfg(test)]
 mod read_queue_tests;
 #[cfg(test)]
 mod read_tests;
