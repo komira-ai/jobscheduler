@@ -4,7 +4,9 @@
 //! Two kinds of figure are served, and nothing else:
 //!
 //! - **Events**, counted as they happen: each job placed (and how long it waited in the
-//!   queue, from its submit to its placement), each start failure by its code, each job lost,
+//!   queue, from its submit to its placement), each job that first reached running (and how
+//!   long it took from its placement, by its host's operating system, [`start`]), each start
+//!   failure by its code, each job lost,
 //!   each pass over the job tables the server makes itself that failed, so its write did not
 //!   commit (the job pass, a placement, a heartbeat's job listing), how long each job pass
 //!   took, where each pass over the queued jobs took the job tables from (read from the store,
@@ -61,7 +63,7 @@
 //!   two reads can show as queued while its booking already counts.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
-//! code, a host's id, a pool's name, a host's mark, a callback's result, a phase of a
+//! code, a host's id, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, a decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
 //! placement pass's kind and a bucket bound,
@@ -73,6 +75,7 @@ mod placement;
 mod render;
 mod requests;
 mod scrape;
+mod start;
 mod work;
 
 use std::collections::BTreeMap;
@@ -86,7 +89,7 @@ use js_elastic::{Acquired, Refusal, RefusalCode};
 use js_jobs::StartFailure;
 use js_sched_placer::engine::TablesFrom;
 use js_state::{Clock, StoreTime};
-use js_types::{HostId, Monotonic};
+use js_types::{HostId, Monotonic, Os};
 
 use crate::cost::Bill;
 
@@ -104,6 +107,11 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     fn job_lost(&self);
     /// A pass the server made over the job tables failed, so its write did not commit.
     fn store_write_failed(&self);
+    /// A job first reached running on a host that reported `os` (`None` for one that reported
+    /// no operating system the server knows), `took` after its placement: from the commit of
+    /// its placement to the commit of the heartbeat that first listed it running, both stamps
+    /// of the store's, on the server's clock ([`start`]); by default, nothing is counted.
+    fn job_started(&self, _os: Option<Os>, _took: Duration) {}
     /// A job pass took `took`.
     fn job_pass_took(&self, took: Duration);
     /// A pass over the queued jobs took the job tables `from` there.
@@ -632,6 +640,9 @@ fn fails_over(answer: &Acquired) -> bool {
 pub(crate) struct Recorder {
     placed: AtomicU64,
     queue_wait: Histogram,
+    /// How long each job took from its placement to running, by its host's `os`
+    /// ([`start::START_OS`]).
+    job_start: [Histogram; start::START_OS.len()],
     start_failures: [AtomicU64; 5],
     lost: AtomicU64,
     store_write_failures: AtomicU64,
@@ -658,6 +669,7 @@ impl Default for Recorder {
         Self {
             placed: AtomicU64::new(0),
             queue_wait: Histogram::new(QUEUE_WAIT),
+            job_start: start::histograms(),
             start_failures: Default::default(),
             lost: AtomicU64::new(0),
             store_write_failures: AtomicU64::new(0),
@@ -683,6 +695,10 @@ impl MetricsSink for Recorder {
     fn job_placed(&self, waited: Duration) {
         self.placed.fetch_add(1, Ordering::Relaxed);
         self.queue_wait.observe(waited);
+    }
+
+    fn job_started(&self, os: Option<Os>, took: Duration) {
+        self.job_start[start::os_slot(os)].observe(took);
     }
 
     fn start_failed(&self, failure: StartFailure) {
@@ -851,6 +867,10 @@ mod events_tests;
 #[cfg(test)]
 #[path = "metrics/retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "metrics/start_tests.rs"]
+mod start_tests;
 
 #[cfg(test)]
 #[path = "metrics/swap_tests.rs"]
