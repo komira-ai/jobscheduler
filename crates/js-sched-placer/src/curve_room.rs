@@ -33,14 +33,15 @@
 //!
 //! A job allocated and not yet started is age 0, and no reading can hold its use yet; nor can the
 //! newest reading hold all of the use of a job that started inside or after its window. So the
-//! residual nets from the readings only the charges of the started jobs the newest reading covers
-//! (their leases ran its whole window, [`js_sched::Scheduler::covered_leases`]) ([`reading`]): a
-//! job placed and not started, or started since the reading, stays booked at its whole charge
-//! however far the running jobs are above their curves, and every pass until a reading covers it
-//! counts it. Netted from the reading as soon as it started, a job a few hundred milliseconds old
-//! vanished from slot 0 (the reading held none of its use, and its charge cancelled out of the
-//! excess), and each pass between two readings, seconds apart, filled the host again. The engine learns each live job's class, kind and start from the job table once
-//! a pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
+//! residual nets from the readings only the charges of the jobs that had started by the time the
+//! newest reading's window opened ([`Engine::window_opened`]) and whose leases ran that whole
+//! window ([`js_sched::Scheduler::covered_leases`]) ([`reading`]): a job placed and not started,
+//! or started since the window opened, stays booked at its whole charge however far the running
+//! jobs are above their curves, and every pass until a reading covers it counts it. Netted from
+//! the reading as soon as it started, a job a few hundred milliseconds old vanished from slot 0
+//! (the reading held none of its use, and its charge cancelled out of the excess), and each pass
+//! between two readings, seconds apart, filled the host again. The engine learns each live job's
+//! class, kind and start from the job table once a pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
 //! flat number and, its start unknown, is netted from no reading.
 //!
 //! The store holds a placement on a curve host to every axis but its CPU
@@ -163,9 +164,10 @@ fn faded(value: u64, slot: usize) -> u64 {
 pub(super) struct HostTable {
     /// `sum_j C_j(k)` for each slot `k`, the last being the slot from 128 s on.
     charges: Vec<u64>,
-    /// The part of `charges` of the jobs that started and whose lease the newest accepted reading
-    /// covers (it ran the whole window, [`js_sched::Scheduler::covered_leases`]): the jobs whose
-    /// use the reading holds, the only charges netted from it.
+    /// The part of `charges` of the jobs that had started by the time the newest accepted
+    /// reading's window opened and whose lease that reading covers (it ran the whole window,
+    /// [`js_sched::Scheduler::covered_leases`]): the jobs whose use the reading holds, the only
+    /// charges netted from it.
     seen: Vec<u64>,
     /// The part of `seen` of the jobs that book a curve: the only charges a reading below them
     /// lowers.
@@ -263,7 +265,8 @@ impl HostTable {
     }
 
     /// Adds a job's `charges` to the table; to the seen part too when the newest reading `seen`
-    /// it (it started, and the reading covers its lease), and to the covered part when it was
+    /// it (it had started when the reading's window opened, and the reading covers its lease),
+    /// and to the covered part when it was
     /// seen and books a `curve`.
     fn add(&mut self, charges: &[u64], (seen, curve): (bool, bool)) {
         let parts = [

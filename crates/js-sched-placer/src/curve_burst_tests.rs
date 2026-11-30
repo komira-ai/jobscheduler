@@ -143,7 +143,8 @@ struct Burst {
     done_s: Option<u64>,
 }
 
-/// The settings of the curve mode with a CPU slack of `slack_permille` thousandths.
+/// The settings of the curve mode with a CPU slack of `slack_permille` thousandths of the cores
+/// above them (0: 1.0x, 100: 1.1x).
 fn slack(slack_permille: u32) -> Settings {
     let load = LoadConfig {
         s_cpu_permille: slack_permille,
@@ -189,7 +190,7 @@ fn started(
 }
 
 /// Places a burst of [`BURST`] jobs of a class that uses four cores for [`RUN_S`] seconds (taught
-/// so: its curve is what its jobs use) over the [`HOSTS`], at a CPU slack of `slack_permille`,
+/// so: its curve is what its jobs use) over the [`HOSTS`], at a CPU slack of `slack_permille` above 1.0,
 /// second by second from [`NOW_MS`]: each second the jobs that ran their time end, every
 /// [`READ_EVERY_S`] seconds each host reads what it demanded over the window before (as the demand
 /// figure counts it, busy cores and the CPU that waited for them, so above the cores when the

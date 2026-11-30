@@ -374,8 +374,8 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
   regression on itself, second by second, of what the jobs on a host used beyond what they booked.
 - `P_h` is every action lease of the host at its flat cost, with no reading: a reading in `B_h` would hold the host
   at the reading at every slot.
-- With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU beside the
-  started jobs and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
+- With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU (no job is
+  seen without a reading) and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
   (`L_h(0) - sum_j flat_j`), as the scheduler charges such a host.
 - A reading nets and lowers only the jobs it holds: `j seen` is a job that had started when the newest accepted
   reading's window opened (the time the reading before it was taken in, `Engine::window_opened`) and whose lease that

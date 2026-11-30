@@ -184,8 +184,8 @@ fn a_reading_fades_to_what_the_scheduler_books_beyond_the_jobs_and_no_further() 
 /// of `early`, a class that books its curve, a second old and charged 250 m now) under a reading
 /// of 2000 m has nothing below their charges, booked or above: the reading holds the 60 000 m of
 /// jobs that ran its whole window and none of the job of `early`, which started inside it, so no
-/// charge it covers books a curve and nothing can be lowered; its load is its charges, 60 250 m at slots 0 and 3,
-/// 82 000 m at slot 10 (the burst of the job of `early`) and 60 250 m from slot 31 on. Two jobs
+/// charge it covers books a curve and nothing can be lowered; its load is its charges, 60 250 m
+/// at slots 0 and 3, 82 000 m at slot 10 (the burst of the job of `early`) and 60 250 m from slot 31 on. Two jobs
 /// of `early` are then walked: the first is refused as `cpu-curve` at the 10th slot with 82 000 m
 /// counted (its burst of 22 000 m does not fit the 96 800 m) and the second waits behind it. The
 /// rule before lowered the flat jobs by the reading, 58 250 m below their charges, a load of
@@ -290,8 +290,8 @@ fn a_running_job_is_charged_less_ahead_as_the_runs_of_its_class_end() {
 /// Asserts what a live job whose start is or is not read is charged. Four jobs of `brief`
 /// (20 000 m each) 30 s old are charged 80 000 m for the 5 slots their class's runs reached and 0
 /// after; the same four with no start read are charged their curve from age 0, 80 000 m for the
-/// 20 slots of their class's runs and 0 after (with no reading, none of it netted from one). Four jobs of
-/// `bare`, whose profile has kept no CPU run and so books flat, are charged 80 000 m at every one
+/// 20 slots of their class's runs and 0 after (with no reading, none of it netted from one). Four
+/// jobs of `bare`, whose profile has kept no CPU run and so books flat, are charged 80 000 m at every one
 /// of the 65 slots, started or not. A job of `late` (a burst of 22 000 m at the 30th slot) is
 /// placed beside the jobs of `brief`, and refused as `cpu-curve` at the 30th slot beside those of
 /// `bare`, with 80 000 m counted and 22 000 m new (102 000 m of 96 800). Catches an unstarted job
