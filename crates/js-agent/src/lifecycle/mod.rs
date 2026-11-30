@@ -41,7 +41,9 @@
 //!   fence of a job that ended is retired when the job leaves the listing; that of a job
 //!   the server stopped, or that the agent did not start for silence, when the stop
 //!   is asked, and it is in the state root before the stop is reported; a stop of a job
-//!   the agent does not hold names no allocation and retires every fence of the job. Such
+//!   the agent does not hold names no allocation and retires every fence of the job, unless
+//!   an attempt of the job the agent held has ended and its fence is retired (the stop is
+//!   then for that attempt, and retires nothing more). Such
 //!   a start is skipped (`Skip::FenceRetired`) before anything is booked or made; the same
 //!   job under a new allocation is a new fence and runs.
 //! - **A silence of the server stops the starts, not the running jobs**
