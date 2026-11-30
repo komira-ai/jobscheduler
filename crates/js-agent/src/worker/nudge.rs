@@ -4,11 +4,12 @@
 //! interval.
 //!
 //! A ring puts at most one nudge in the queue: a flag set by the ring that sends it and
-//! cleared by the worker when it takes any order (every order is followed by a step, which
-//! sees what was done before it). So rings never crowd replies out of the queue. A ring
-//! that finds the queue full sends nothing and clears the flag: the orders in the queue each
-//! bring a step. The wake holds the queue weakly, so a worker whose handles are all gone
-//! ends as it did before (its queue disconnects), whatever the lifecycle still holds.
+//! cleared by the worker once it has taken the orders waiting in the queue (they are
+//! followed by a step, which sees what was done before it). So rings never crowd replies out
+//! of the queue. A ring that finds the queue full sends nothing and clears the flag: the
+//! orders in the queue bring a step. The wake holds the queue weakly, so a worker whose
+//! handles are all gone ends as it did before (its queue disconnects), whatever the
+//! lifecycle still holds.
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::SyncSender;

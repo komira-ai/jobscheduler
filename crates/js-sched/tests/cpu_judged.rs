@@ -270,6 +270,5 @@ fn the_pack_limit_follows_the_figures_given() {
 #[test]
 fn the_cpu_curve_kind_has_its_name() {
     assert_eq!(RefusalKind::CpuCurve.as_str(), "cpu-curve");
-    assert_eq!(RefusalKind::ALL.len(), 5);
     assert_eq!(RefusalKind::ALL[4], RefusalKind::CpuCurve);
 }

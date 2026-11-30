@@ -48,12 +48,13 @@
 //!    against each pass's time, so a cordon placed through another server keeps the host out
 //!    too), each as an [`OpenHost`]:
 //!    the network ceiling its hello advertises, whether it reported that it runs host jobs and
-//!    the machine provider it is of, read again on every pass. Of the hosts that could take a
-//!    job now (capable, with room under the CPU slack and the memory percent, and with room in the
-//!    host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
+//!    the machine provider it is of, read again on every pass. Of the hosts that could take a job
+//!    now (capable, within the unread bound, `unread`, with room under the CPU slack and the memory
+//!    percent and in the host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
 //!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
 //!    within the slack instead of the CPU of both, and a job whose curve fits such a host
-//!    offered those hosts before any other: `Engine::by_curve`; under `shadow` the
+//!    offered first the one where its fullest slot is the lowest, before any other host:
+//!    `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
 //!    section 5.6),
@@ -153,7 +154,7 @@ pub trait PassMetrics {
     /// The pass took the job tables `from` there ([`TablesFrom`]); by default, nothing is told.
     fn job_tables(&self, _from: TablesFrom) {}
     /// A host refused a queued job for the predicate named `reason` (`cpu`, `cpu-curve`,
-    /// `predicted-memory`, `booked-memory`, `cold-cap`); by default, nothing is told.
+    /// `predicted-memory`, `booked-memory`, `cold-cap`, `unread-cpu`); by default, nothing.
     fn refused(&self, _host: &HostId, _reason: &'static str) {}
     /// The queue status of a job the pass did not place was written, its own commit, because
     /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
@@ -215,6 +216,11 @@ impl Engine {
     ) -> impl Iterator<Item = SchedLeaseId> + 'a {
         let here = self.jobs.values().filter(move |hold| hold.host == *host);
         here.map(|hold| hold.placed.lease)
+    }
+
+    /// The engine's lease of the job allocation of `job`, when it holds one.
+    pub(super) fn job_lease(&self, job: &JobId) -> Option<SchedLeaseId> {
+        self.jobs.get(job).map(|hold| hold.placed.lease)
     }
 
     /// Whether the engine holds a job allocation on `host` that holds one of the host ports
