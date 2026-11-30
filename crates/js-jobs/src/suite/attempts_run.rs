@@ -10,17 +10,17 @@ use js_state::conformance::Backend;
 use js_types::{JobEventKind, QueueCode, QueueNote, RetryPolicy};
 
 use super::{
-    allocation_of, job_of, messages_of, now_of, place_and_run, refused_as, running_spec, submit,
-    timed_out,
+    allocation_of, job_of, messages_of, now_of, place_and_run, refused_as, retrying, running_spec,
+    submit, timed_out,
 };
 use crate::suite::whole::{engine_placement, history, later, placed_whole, queue_of, requeue_with};
 use crate::suite::{
     Rig, attempt_end, exited, first_ended, full_spec, host, job_id, policy, rig, share,
 };
 use crate::{
-    AllocationRecord, AllocationStep, AttemptOutcome, AttemptRecord, AttemptRow, Booked,
-    DispatchKind, EndReason, Exclusion, JobFiles, JobRecord, JobSpec, JobState, JobStoreError,
-    RETRY_HOST_BAR, RequeuedFor, ResultReason, StartFailure,
+    AllocationRecord, AllocationStep, AttemptOutcome, AttemptRecord, AttemptRow, AttemptUsage,
+    Booked, DispatchKind, EndReason, Exclusion, JobFiles, JobRecord, JobSpec, JobState,
+    JobStoreError, RETRY_HOST_BAR, RequeuedFor, ResultReason, StartFailure,
 };
 
 /// A job with no retry policy that is placed, runs and exits has one attempt: a retry of it is
@@ -96,6 +96,73 @@ pub fn job_without_a_policy_ends_after_one_attempt<B: Backend>(backend: &B) {
             })
         ),
         "{name}: a retry of an ended job"
+    );
+}
+
+/// An attempt retried with what its host reported it used keeps it in the job's history, as
+/// stored, through the next attempt and the job's end; the attempt that ends the job keeps no
+/// usage of its own, which the job's result holds. Catches a retry that drops the usage on the
+/// way to the row, a later write of the job that loses it, and an end that stores the result's
+/// usage twice.
+pub fn a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result<B: Backend>(
+    backend: &B,
+) {
+    let name = "a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result";
+    let rig = rig(backend);
+    let id = running_spec(&rig, "ku-job", retrying(3));
+    let series = js_types::MemorySeries::new(1, vec![512, 3072, 6144], 3_000_000, false)
+        .expect("a well-formed series");
+    let used = AttemptUsage {
+        peak_memory_bytes: Some(6 << 30),
+        peak_swap_bytes: Some(1 << 30),
+        memory_series: Some(series),
+    };
+    let killed = AttemptRecord {
+        usage: Some(used.clone()),
+        ..attempt_end(
+            AttemptOutcome::Failed,
+            Some(137),
+            Some(ResultReason::HostMemory),
+            None,
+        )
+    };
+    rig.jobs
+        .retry_txn(&id, killed.clone(), now_of(&rig))
+        .expect("a running job with attempts left is retried");
+    let usage_of = |job: &JobRecord| {
+        let history = job.attempt.history();
+        history
+            .iter()
+            .map(|a| a.end.usage.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        usage_of(&job_of(&rig, &id)),
+        vec![Some(used.clone())],
+        "{name}: the retried attempt"
+    );
+    rig.jobs
+        .free(&id, EndReason::StartTimeout)
+        .expect("frees the allocation");
+    rig.tick();
+    place_and_run(&rig, &id);
+    let ended = rig.jobs.end_job(&id, exited(0)).expect("the exit ends");
+    assert_eq!(
+        usage_of(&ended),
+        vec![Some(used), None],
+        "{name}: the history once the job ended"
+    );
+    assert_eq!(job_of(&rig, &id), ended, "{name}: the stored job");
+    let result = ended.result.expect("an exit has a result");
+    assert_eq!(
+        result.usage.map(|usage| usage.peak_memory_bytes),
+        Some(64 << 20),
+        "{name}: the result's usage"
+    );
+    assert_eq!(
+        AttemptRecord::of_end(&exited(0)).usage,
+        AttemptUsage::of(&crate::suite::output()),
+        "{name}: the end's own record"
     );
 }
 
@@ -205,7 +272,7 @@ pub fn a_resubmit_with_another_policy_conflicts<B: Backend>(backend: &B) {
 }
 
 /// A retry of a running whole-host job that was refused and requeued before (a failed prepare,
-/// a held and a capacity refusal) is one commit that answers, and stores, the job as queued
+/// a held, a capacity and an input refusal) is one commit that answers, and stores, the job as queued
 /// with no host and no placement or start time, no result, its failed prepares and refusals
 /// none, its host's bar of an hour kept (it outlasts the retry's own) and its other bars
 /// kept, its next placement not before the time given, its attempt
@@ -247,6 +314,11 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
     place(&rig);
     start(&rig);
     rig.jobs
+        .requeue_held(&id, refused_as(&rig, RequeuedFor::Input), &history)
+        .expect("an input refusal requeues");
+    place(&rig);
+    start(&rig);
+    rig.jobs
         .transition(&id, JobState::Starting, JobState::Running)
         .expect("starting to running");
     rig.tick();
@@ -258,9 +330,15 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
         (
             before.failed_prepares,
             before.held_refusals.clone(),
-            before.capacity_refusals.clone()
+            before.capacity_refusals.clone(),
+            before.input_refusals.clone()
         ),
-        (1, vec![host("host-a")], vec![host("host-a")]),
+        (
+            1,
+            vec![host("host-a")],
+            vec![host("host-a")],
+            vec![host("host-a")]
+        ),
         "{name}: the job holds no counts to reset"
     );
     let allocation = allocation_of(&rig, &id);
@@ -297,6 +375,7 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
         ]),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         attempt: first_ended(&before, now, end, true).waiting(not_before),
         queue: {
             let mut queue = before.queue.clone();

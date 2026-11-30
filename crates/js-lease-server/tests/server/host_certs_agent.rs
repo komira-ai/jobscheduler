@@ -30,11 +30,11 @@ fn place(dir: &Path, identity: &Identity) {
 }
 
 /// Asserts that the agent's own transport, given the host's certificate and key (the key mode
-/// 0640) and no token anywhere, says hello and beats over mutual TLS; that after the pair is
+/// 0640), says hello and beats over mutual TLS; that after the pair is
 /// renewed in place (a new key and serial, issued by a new CA) and the server trusts the new CA
 /// alone, the same transport, with no restart, beats on in the session its hello opened, which
 /// is possible only if it presented the renewed pair (the server refuses the old one from then
-/// on); and that the server issued no host credential.
+/// on); and that the welcome carries no host credential.
 #[tokio::test]
 async fn the_agents_transport_logs_in_with_the_host_certificate_and_its_renewal() {
     let rig = Rig::start("host_cert_agent", Options::FILES).await;

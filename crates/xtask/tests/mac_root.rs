@@ -74,21 +74,21 @@ fn the_real_machine_builds_with_cargo_in_the_root() {
         Ok(messages.to_owned())
     );
     assert_eq!(
-        machine.build_bin("js-mac-provision", "js-mac-provision"),
+        machine.build_example("js-mac-provision", "pf_probe"),
         Ok(messages.to_owned())
     );
     assert_eq!(
         place.read(root.join("target/debug/cargo-args")),
         "test --locked --no-run --message-format=json -p js-agent --test a --test b\n\
-         build --locked --message-format=json -p js-mac-provision --bin js-mac-provision\n"
+         build --locked --message-format=json -p js-mac-provision --example pf_probe\n"
     );
     place.defect("build-fails");
     assert_eq!(
         machine
-            .build_bin("js-mac-provision", "js-mac-provision")
+            .build_example("js-mac-provision", "pf_probe")
             .map_err(|e| e.to_string()),
         Err(
-            "cargo build -p js-mac-provision --bin js-mac-provision failed: exit status: 101"
+            "cargo build -p js-mac-provision --example pf_probe failed: exit status: 101"
                 .to_owned()
         )
     );
@@ -98,7 +98,7 @@ fn the_real_machine_builds_with_cargo_in_the_root() {
         ..machine
     };
     let e = machine
-        .build_bin("p", "p")
+        .build_example("p", "p")
         .expect_err("no cargo")
         .to_string();
     assert!(e.starts_with("cargo: "), "{e}");
@@ -232,4 +232,58 @@ fn the_verb_refuses_before_it_builds_or_runs_anything() {
         .output()
         .expect("run xtask");
     assert_eq!(usage.status.code(), Some(2));
+}
+
+/// Catches `--only` not reaching the verb, or a misspelt target run as "every target": the
+/// real program refuses a name that is no target's, on any system, naming the targets, with
+/// nothing built and nothing run as root; a known name parses and goes on to the next check.
+#[test]
+fn the_verb_refuses_an_unknown_only_name_first() {
+    let place = Place::new("verb-only");
+    let work = place.dir.join("missing/work");
+    let run = |only: &str| {
+        Command::new(XTASK)
+            .arg("mac-root-tests")
+            .arg("--work")
+            .arg(&work)
+            .arg("--root")
+            .arg(place.root())
+            .arg("--sudo")
+            .arg(place.bin("sudo"))
+            .arg("--only")
+            .arg(only)
+            .env("CARGO", place.bin("cargo"))
+            .output()
+            .expect("run xtask")
+    };
+    let out = run("native-isolation");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "xtask: --only native-isolation: no such target; the targets are pf_as_root, \
+         treestore, mac_pool, mac_pool_trace, native_privileged, native_isolation, \
+         native_inbound_pf, native_fence\n"
+    );
+    assert_eq!(out.status.code(), Some(1));
+
+    let out = run("native_isolation");
+    let next = match cfg!(target_os = "macos") {
+        true => format!(
+            "xtask: --work {}: its parent is not a directory\n",
+            work.display()
+        ),
+        false => format!(
+            "xtask: mac-root-tests runs on a Mac; this is {}\n",
+            std::env::consts::OS
+        ),
+    };
+    assert_eq!(String::from_utf8_lossy(&out.stderr), next);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        !Path::new(&place.bin("sudo-args")).exists(),
+        "nothing ran as root"
+    );
+    assert!(
+        !place.root().join("target/debug/cargo-args").exists(),
+        "nothing was built"
+    );
 }

@@ -22,6 +22,7 @@ use serde_json::json;
 use super::crun_e2e::{NODE_IN_USE, Rig, crun_flags, node, seams};
 use super::crun_machine::CrunMachine;
 use super::dispatch::GUARD;
+use crate::beat_note::BeatNote;
 use crate::server::QUICK_INTERVAL;
 use crate::support::code;
 
@@ -273,7 +274,13 @@ impl Gap {
     /// session as live, and waited for until it has said hello.
     fn next(self) -> Rig {
         self.server.clock.advance(Duration::from_secs(61));
-        let agent = Rig::spawn(&self.server, &self.address, &self.flags, &self.machine);
+        let note = BeatNote::default();
+        let agent = Rig::spawn(
+            &self.server,
+            &self.address,
+            &self.flags,
+            (&self.machine, &note),
+        );
         let worker = agent.try_worker().expect("the next agent's worker");
         assert_eq!(agent.next_wait(), QUICK_INTERVAL, "the hello");
         let Self {
@@ -289,6 +296,7 @@ impl Gap {
             machine,
             flags,
             address,
+            note,
         }
     }
 }
@@ -305,6 +313,7 @@ fn handed_over(rig: Rig, port: &RecordingPort) -> (Gap, crate::support::Ran) {
         flags,
         address,
         worker,
+        ..
     } = rig;
     let ran = agent.finish();
     // The worker's thread ends when the last handle on its queue is gone, and drops its
@@ -391,7 +400,11 @@ fn an_update_under_an_egress_ceiling_leaves_the_wiring_and_the_next_agent_adopts
         )
     );
     assert!(
-        rig.worker.snapshot().results.is_empty(),
+        rig.worker
+            .snapshot()
+            .jobs
+            .iter()
+            .all(|j| j.result.is_none()),
         "both acknowledged"
     );
     let log = fs::read_to_string(node.dir.path().join("calls")).expect("calls");

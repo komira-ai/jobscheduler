@@ -88,6 +88,35 @@ For a job start the line's `run_id` is the job's id, so the line joins by that i
 line of the same job. The stamps are on the node's wall clock: a difference with a time the server
 logged spans two hosts' clocks.
 
+## The line of step durations (`job: start`)
+
+Right after each `Started` line the agent logs one more line for the same start, of `key=value`
+words, with `-` for a figure it does not have:
+
+```text
+js-agent: job: start run=<run> placed_to_received_ms=A-P taken_ms=a admitted_ms=b-a ... created_ms=e-d start_ms=e
+```
+
+- `placed_to_received_ms` is `A - P` (above): two hosts' clocks, so it holds their skew, and it is
+  negative when the node's clock is that far behind the server's.
+- Each `<step>_ms` is how long the step took: from the step before it (from the arrival, for
+  `taken`) to the step, on the agent's clock alone, in the order the steps were done; a step marked
+  before the one before it gives 0.
+- `start_ms` is from the arrival to the last step (`created`).
+
+`grep 'job: start run='` picks these lines out of the journal.
+
+## The server's series (`js_job_start_seconds`)
+
+The server keeps a histogram of each job's start, `js_job_start_seconds{os}`, on its metrics port
+([configuration.md](../design/configuration.md)): from the commit of the job's placement to the
+commit of the heartbeat that first listed it running. Both are stamps of the server's store, so no
+skew between the server and a node is in it; it also holds the time the start took to reach the
+node and the time the running listing took to come back, which no node's line has. A job that ran
+and ended between two heartbeats is never listed running, and is not in it. Its quantiles over a
+window come from the difference of two scrapes, for example
+`histogram_quantile(0.5, sum by (le, os) (increase(js_job_start_seconds_bucket[5m])))`.
+
 ## The cleanup's line (`Cleaned`)
 
 When a run's cleanup has passed (its container and directories are gone, its post-job checks
@@ -103,8 +132,12 @@ its cleanup (the step after its container ended) at which the step that did each
 directories beside it are gone) and `checks` (the post-job checks passed and the slot is free).
 `worker_ms` is the time the job worker itself spent on the run's cleanup, summed over the steps.
 `crun` removes the container off the worker and the agent removes the directories off it, so their
-time is in `steps` and not in `worker_ms`; what is left in `worker_ms` (the record of the owed
-checks, the quota and the checks) is time every reply waiting in the worker's queue waited too.
+time is in `steps` and not in `worker_ms`, and so are the checks' settle wait (the job waits it out
+in its cleanup while the worker goes on) and the checks' reads of the host (the process table, the
+mounts, the users, the groups, the modules and the watched directories, read on the checks' own
+thread, `js-checks`); what is left in `worker_ms` (the record of the owed checks, the quota and the
+comparison of each reading with the baseline) is time every reply waiting in the worker's queue
+waited too.
 
 ## What the line does not hold
 

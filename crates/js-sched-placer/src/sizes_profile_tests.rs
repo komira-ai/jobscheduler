@@ -2,17 +2,16 @@
 //! the job tables on the in-memory fake, each with the series its host recorded, every clock the
 //! test's. What a run is checked against is read from the line a run freed while serving logs.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use js_jobs::{Booked, CpuThrottle, JobEnd, JobId, JobRecord, NewJob, Output};
-use js_sizing::{Basis, Day, Instance, Key, PlatformClass, Shape};
+use js_sizing::Day;
 use js_types::sched::Resources as Capacity;
 use js_types::{CpuSeries, ManualClock, MemorySeries, Timestamp};
 
-use super::{ClassProfile, Curves, MAX_PROFILES, evict_for};
+use super::{ClassProfile, Curves};
 use crate::engine::rig::{Tables, at};
 use crate::engine::{Engine, Settings};
 use crate::place::SchedPlacer;
@@ -119,12 +118,12 @@ fn subscribed(target: bool) -> (Lines, tracing::subscriber::DefaultGuard) {
 }
 
 /// What every run of this module booked.
-fn bk() -> Booked {
+pub(super) fn bk() -> Booked {
     booked(2000, 4 * GIB)
 }
 
 /// A history that profiles by `curves`, with the cold size of two cores and 4 GiB.
-fn sizes_with(curves: Curves) -> JobSizes {
+pub(super) fn sizes_with(curves: Curves) -> JobSizes {
     let cold = crate::sizes::ColdSize {
         cpu_millis: 2000,
         memory_bytes: 4 * GIB,
@@ -133,13 +132,13 @@ fn sizes_with(curves: Curves) -> JobSizes {
 }
 
 /// A CPU series of `points` sixteenths of a core, one second a point.
-fn cpu_series(points: &[u16], partial: bool) -> CpuSeries {
+pub(super) fn cpu_series(points: &[u16], partial: bool) -> CpuSeries {
     let run_usec = u64::try_from(points.len()).unwrap() * 1_000_000;
     CpuSeries::new(1, points.to_vec(), run_usec, partial).unwrap()
 }
 
 /// A memory series of `points` MiB, one second a point.
-fn memory_series(points: &[u32], partial: bool) -> MemorySeries {
+pub(super) fn memory_series(points: &[u32], partial: bool) -> MemorySeries {
     let run_usec = u64::try_from(points.len()).unwrap() * 1_000_000;
     MemorySeries::new(1, points.to_vec(), run_usec, partial).unwrap()
 }
@@ -147,7 +146,7 @@ fn memory_series(points: &[u32], partial: bool) -> MemorySeries {
 /// The run of `class` recorded as `id`, ended and freed in `tables` ten seconds after the last,
 /// that exited with `code` and recorded `cpu` and `memory`; its CPU time is what its CPU series
 /// holds (ten seconds without one), and `tweak` changes what the host reported before it ends.
-fn run_with(
+pub(super) fn run_with(
     tables: &Tables,
     (id, class): (&str, &str),
     code: i32,
@@ -187,8 +186,9 @@ fn phased(burst: u16) -> Vec<u16> {
 }
 
 /// The profiles of `job`'s class in `sizes`.
-fn class<'a>(sizes: &'a JobSizes, job: &JobRecord) -> &'a ClassProfile {
-    &sizes.profiles.as_ref().unwrap().classes[&JobSizes::key_of(job)]
+pub(super) fn class<'a>(sizes: &'a JobSizes, job: &JobRecord) -> &'a ClassProfile {
+    let profiles = sizes.profiles.as_ref().unwrap();
+    profiles.classes.get(&JobSizes::key_of(job)).unwrap()
 }
 
 /// Asserts that the server's three words name the three modes, that anything else names none,
@@ -258,18 +258,21 @@ fn shadow_learns_each_class_and_logs_one_line_per_run_freed() {
     let expected = [
         format!(
             "{PREFIX} job=a0 class=a cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
-             cpu_mean_millicores=1000 cpu_peak_millicores=1000 memory=\"learned\" \
+             cpu_mean_millicores=1000 cpu_peak_millicores=1000 cpu_overruns=0 \
+             cpu_usable_series=1 memory=\"learned\" \
              memory_runs=1 memory_shaped=false memory_mean_mib=1024 memory_peak_mib=1024"
         ),
         format!(
             "{PREFIX} job=a1 class=a cpu=\"learned\" cpu_runs=2 cpu_shaped=false \
              cpu_mean_millicores=1000 cpu_level_millicores=1000 cpu_peak_millicores=1000 \
+             cpu_overruns=0 cpu_usable_series=2 \
              memory=\"learned\" memory_runs=2 memory_shaped=false memory_mean_mib=1024 \
              memory_level_mib=1024 memory_peak_mib=1024"
         ),
         format!(
             "{PREFIX} job=b0 class=b cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
-             cpu_mean_millicores=2000 cpu_peak_millicores=2000 memory=\"learned\" \
+             cpu_mean_millicores=2000 cpu_peak_millicores=2000 cpu_overruns=0 \
+             cpu_usable_series=1 memory=\"learned\" \
              memory_runs=1 memory_shaped=false memory_mean_mib=2048 memory_peak_mib=2048"
         ),
     ];
@@ -311,8 +314,8 @@ fn a_teaching_logs_the_runs_it_held_and_not_the_ended_jobs_it_read() {
         },
         ManualClock::new(Timestamp::from_millis(0)),
     );
-    let mut teaching = placer.begin_teaching(&tables.jobs).unwrap();
-    assert!(!teaching.read_page(&tables.jobs).unwrap());
+    let mut teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
+    assert!(!teaching.read_page(&placer, &tables.jobs).unwrap());
     let held = good(&tables, "h2", "h", &[16; 10]);
     placer.engine().sizes().freed_run(held, bk());
     assert!(lines.checked().is_empty(), "a held run logs when taught");
@@ -349,8 +352,8 @@ fn a_teaching_in_shadow_logs_once_that_the_checks_start_before_the_held_runs() {
     good(&tables, "g0", "g", &[16; 10]);
     let clock = ManualClock::new(Timestamp::from_millis(1_000));
     let placer = placer_with(Curves::Shadow, &clock);
-    let mut teaching = placer.begin_teaching(&tables.jobs).unwrap();
-    assert!(!teaching.read_page(&tables.jobs).unwrap());
+    let mut teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
+    assert!(!teaching.read_page(&placer, &tables.jobs).unwrap());
     let held = good(&tables, "h2", "h", &[16; 10]);
     placer.engine().sizes().freed_run(held, bk());
     assert_eq!(lines.profile_lines(), Vec::<String>::new());
@@ -387,7 +390,7 @@ fn a_teaching_not_read_through_logs_that_the_checks_start_from_nothing() {
     good(&tables, "h0", "h", &[16; 10]);
     let clock = ManualClock::new(Timestamp::from_millis(0));
     let placer = placer_with(Curves::Shadow, &clock);
-    let teaching = placer.begin_teaching(&tables.jobs).unwrap();
+    let teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
     placer.teach(teaching);
     let expected = vec![format!("{START} classes=0 ended_jobs=0 took_secs=0")];
     assert_eq!(lines.profile_lines(), expected);
@@ -402,13 +405,13 @@ fn a_teaching_with_the_profiles_off_logs_no_start() {
     good(&tables, "h0", "h", &[16; 10]);
     let clock = ManualClock::new(Timestamp::from_millis(0));
     let placer = placer_with(Curves::Off, &clock);
-    let mut teaching = placer.begin_teaching(&tables.jobs).unwrap();
-    assert!(!teaching.read_page(&tables.jobs).unwrap());
+    let mut teaching = placer.begin_teaching(&tables.jobs, 0).unwrap();
+    assert!(!teaching.read_page(&placer, &tables.jobs).unwrap());
     let held = good(&tables, "h1", "h", &[16; 10]);
     placer.engine().sizes().freed_run(held, bk());
     clock.advance(Duration::from_secs(60));
     placer.teach(teaching);
-    placer.teach(placer.begin_teaching(&tables.jobs).unwrap());
+    placer.teach(placer.begin_teaching(&tables.jobs, 0).unwrap());
     assert_eq!(lines.profile_lines(), Vec::<String>::new());
 }
 
@@ -432,7 +435,7 @@ fn a_run_that_did_not_succeed_is_not_learned() {
             "{PREFIX} job=f0 class=f cpu=\"not-a-success\" memory=\"not-a-success\""
         )]
     );
-    assert!(sizes.profiles.as_ref().unwrap().classes.is_empty());
+    assert_eq!(sizes.profiles.as_ref().unwrap().classes.len(), 0);
 }
 
 /// Asserts that a series the learner cannot trust is skipped and says why: none recorded, one
@@ -572,7 +575,8 @@ fn a_run_checked_against_eight_runs_logs_its_predicted_level_and_peak_and_both_e
             "{PREFIX} job=p8 class=p cpu=\"learned\" cpu_runs=9 cpu_shaped=false \
              cpu_mean_millicores=375 cpu_level_millicores=250 cpu_peak_millicores=3000 \
              cpu_predicted_peak_millicores=2000 cpu_curve_error=4000 cpu_flat_error=17500 \
-             cpu_fit_permille=228 memory=\"no-series\""
+             cpu_fit_permille=228 cpu_overruns=1 cpu_usable_series=9 \
+             memory=\"no-series\""
         )
     );
 }
@@ -636,43 +640,36 @@ fn a_class_remembers_the_end_of_its_latest_run() {
     assert_eq!(class(&sizes, &early).last_ended_ms, ended_ms(&late));
 }
 
-/// The key of the class of hash `n`.
-fn key(n: u64) -> Key {
-    Key::new(
-        Instance::new(""),
-        PlatformClass::new("/".to_owned()),
-        Basis::Cgroup,
-        Shape(n),
-        None,
-    )
-}
-
-/// Asserts the room a class makes: a class already held, or any class while the map is under its
-/// cap, evicts nothing; a new class at the cap evicts the class whose last run ended earliest,
-/// the smallest key of those that tie; a cap of nothing evicts nothing from an empty map; and
-/// the server's cap is 2048 classes. Catches an eviction of the class being fed, one of the
-/// newest class, a tie broken by the largest key, and a map that grows without a bound.
+/// Asserts that a class keeps what it learned while a busy hour's classes run once each after
+/// it: a phased class shaped by its 24 runs, then 4,096 other classes of one run each (twice the
+/// 2,047 classes the farm ran in its busiest hour measured, most of them once), and the phased
+/// class still holds its 24 runs and its shape, with every class kept. Catches a cap that drops
+/// a class within the hour, which is how the farm's compile classes lost their 64 runs.
 #[test]
-fn a_new_class_at_the_cap_evicts_the_class_whose_last_run_ended_earliest() {
-    assert_eq!(MAX_PROFILES, 2048);
-    let mut classes = BTreeMap::new();
-    for (n, ended) in [(5, 10), (1, 10), (7, 20)] {
-        let mut class = ClassProfile::new();
-        class.last_ended_ms = ended;
-        classes.insert(key(n), class);
+fn a_shaped_class_keeps_its_profile_while_an_hours_classes_run_once_after_it() {
+    let tables = Tables::new();
+    let mut sizes = sizes_with(Curves::Shadow);
+    let phased_jobs: Vec<JobRecord> = (0..24)
+        .map(|at| good(&tables, &format!("p{at:02}"), "phased", &phased(32)))
+        .collect();
+    for job in &phased_jobs {
+        sizes.freed_run(job.clone(), bk());
     }
-    let held =
-        |classes: &BTreeMap<Key, ClassProfile>| -> Vec<Key> { classes.keys().cloned().collect() };
-    evict_for(&mut classes, &key(5), 3);
-    evict_for(&mut classes, &key(9), 4);
-    assert_eq!(held(&classes), [key(1), key(5), key(7)]);
-    evict_for(&mut classes, &key(9), 3);
-    assert_eq!(held(&classes), [key(5), key(7)], "the tie: the smaller key");
-    evict_for(&mut classes, &key(9), 2);
-    assert_eq!(held(&classes), [key(7)], "the earlier end");
-    let mut none = BTreeMap::new();
-    evict_for(&mut none, &key(1), 0);
-    assert!(none.is_empty());
+    for at in 0..4096 {
+        let once = good(
+            &tables,
+            &format!("o{at:04}"),
+            &format!("once-{at:04}"),
+            &[16; 10],
+        );
+        sizes.freed_run(once, bk());
+    }
+    let profiles = sizes.profiles.as_ref().unwrap();
+    assert_eq!(profiles.classes.len(), 4097);
+    let phased_class = profiles.classes.get(&JobSizes::key_of(&phased_jobs[0]));
+    let phased_class = phased_class.expect("the phased class is kept");
+    assert_eq!(phased_class.cpu.runs(), 24);
+    assert!(phased_class.cpu.shaped());
 }
 
 /// Asserts that the sizes booked are the same with the profiles off, in shadow and on: after the

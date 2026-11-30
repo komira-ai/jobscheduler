@@ -15,8 +15,8 @@ use axum::http::{Request, StatusCode};
 use js_proto::v1::job_service_server::JobService;
 use js_proto::v1::{
     Accelerator, Callback, CancelJobRequest, Constraints, GetJobRequest, HostPort, JobFile,
-    JobSpec, Layer, ListJobsRequest, Mount, Needs, PortForward, ProviderSource, RetryPolicy,
-    SubmitJobRequest, SubmitJobResponse, layer, mount,
+    JobSpec, Layer, ListJobsRequest, Mount, NativeOptions, Needs, PortForward, ProviderSource,
+    RetryPolicy, SubmitJobRequest, SubmitJobResponse, layer, mount,
 };
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use proptest::collection::{btree_map, vec};
@@ -255,6 +255,16 @@ fn retry_and_callback() -> impl Strategy<Value = (Option<RetryPolicy>, Option<Ca
     (proptest::option::of(retry), proptest::option::of(callback))
 }
 
+/// A job spec's native options, absent or with either flag set or not.
+fn native_options() -> impl Strategy<Value = Option<NativeOptions>> {
+    let flags = (any::<bool>(), any::<bool>());
+    let options = flags.prop_map(|(unix_sockets, local_mounts)| NativeOptions {
+        unix_sockets,
+        local_mounts,
+    });
+    proptest::option::of(options)
+}
+
 fn job_spec() -> impl Strategy<Value = JobSpec> {
     let strings = (job_id(), text(), text(), vec(text(), 0..4), entries());
     let resources = (
@@ -269,12 +279,13 @@ fn job_spec() -> impl Strategy<Value = JobSpec> {
         any::<i32>(),
         entries(),
         text(),
+        native_options(),
     );
     (strings, resources, rest, rootfs(), retry_and_callback()).prop_map(
         |(
             (job_id, image, command, args, env),
             (needs, constraints, wall_limit_seconds, network),
-            (ports, files, priority, labels, history_key),
+            (ports, files, priority, labels, history_key, native),
             (host_ports, layers, mounts),
             (retry, callback),
         )| JobSpec {
@@ -301,6 +312,7 @@ fn job_spec() -> impl Strategy<Value = JobSpec> {
             priority,
             labels: labels.into_iter().collect(),
             host_ports,
+            native,
             layers,
             mounts,
             history_key,

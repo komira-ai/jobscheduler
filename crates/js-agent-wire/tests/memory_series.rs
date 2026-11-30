@@ -92,6 +92,7 @@ fn result(memory_series: Option<MemorySeries>) -> JobResult {
         usage: Some(usage()),
         cpu_series: None,
         memory_series,
+        host_memory: false,
     }
 }
 

@@ -9,15 +9,19 @@
 //!   row cannot be written is refused 503 `state-write-failed`, and the registry gives up the
 //!   session it admitted, so the agent's next hello is not refused `host-live` by a session
 //!   nobody holds.
+//! - **A live host** is judged on its row twice: the registry judges the hello on the row the
+//!   refresh read ([`refresh`]), and the row's write judges it again on the row as it stands
+//!   ([`js_jobs::JobStore::hello_node_in_pool`]): a row heard within the pool's grace whose
+//!   agent process is not the hello's refuses it 409 `host-live`, so of two hellos of one host
+//!   by two agent processes on two servers at once one is admitted. As for the cap below, the
+//!   token's use and the binding the refused hello committed before the row stand.
 //! - **The pool's cap** counts every server's rows. A hello of a host that has no row is judged
 //!   against it before anything of the hello is written ([`room_in_pool`]): a full pool refuses
-//!   it 403 `pool-full`, with no token used and no binding written. The row's write decides it
+//!   it 403 `pool-full`, with no binding written. The row's write decides it
 //!   again under the pool's admission row, so of two hellos that both found room one is
 //!   written; the other is the 503 of a row that could not be written, as for any row that
-//!   cannot be written: its token's use and its binding were committed before the row's write,
-//!   so a hello with a one-time token that was to be given a host credential cannot use the
-//!   token again (it is issued again), and any other agent's next hello is refused `pool-full`
-//!   before anything of it is written.
+//!   cannot be written: its binding was committed before the row's write, so the agent's next
+//!   hello is refused `pool-full` before anything of it is written.
 //! - **The registry is a cache of the rows.** Before a hello is judged, and before a heartbeat
 //!   whose epoch the registry does not hold is checked, the row and the host's binding are read
 //!   and the session another server's hello wrote is adopted ([`refresh`]): its epoch, the
@@ -44,7 +48,7 @@ use axum::http::StatusCode;
 use js_agent_wire::NodeLoad;
 use js_agent_wire::{Heartbeat, Hello, Welcome};
 use js_jobs::{
-    Beat, JobId, JobStoreError, LoadReading, NodeHello, NodeRow, NodeState, SessionDigest,
+    Beat, JobId, JobStoreError, LoadReading, NodeHello, NodeRow, NodeState, Orphan, SessionDigest,
 };
 use js_registry::{NodeSession, Refusal, session_digest};
 use js_types::HostId;
@@ -93,6 +97,9 @@ pub(crate) async fn refresh(agents: &Arc<Agents>, host: &HostId) -> io::Result<(
             labels: record.labels,
             phase: record.state.phase,
             agent_process: record.agent_process,
+            agent_version: record.agent_version,
+            swap_bytes: record.swap_bytes,
+            agent_start_secs: record.agent_start_secs,
             silent_for: now.since(record.heard_at),
             binding: binding.map(|binding| binding.with_taint(None).with_cordon(None)),
         };
@@ -164,8 +171,9 @@ pub(super) async fn room_in_pool(
 ///
 /// # Errors
 ///
-/// The row could not be written: 503 `state-write-failed`, and the registry has given up the
-/// session it admitted.
+/// `409 host-live` when the row, read again in the write, holds a live session of another agent
+/// process; otherwise the row could not be written: 503 `state-write-failed`. Either way the
+/// registry has given up the session it admitted.
 pub(super) async fn hello_row(
     agents: &Arc<Agents>,
     host: &HostId,
@@ -187,6 +195,9 @@ pub(super) async fn hello_row(
             *welcome = answer;
             Ok(())
         }
+        // Another agent process's hello was written to the row since the registry judged this
+        // one on it: the host is live, as the registry would have answered on that row.
+        Err(JobStoreError::HostLive { .. }) => Err(super::refused_hello(hello, &Refusal::HostLive)),
         Err(error) => {
             warn!(%error, %host, "agent hello refused: its session could not be written");
             Err(Refused::new(
@@ -198,18 +209,20 @@ pub(super) async fn hello_row(
 }
 
 /// Writes the hello the registry admitted as `welcome` into the row of `host`
-/// ([`js_jobs::JobStore::hello_node_in_pool`], under the pool's cap when it has one): the digest
-/// of the welcome's secret, what the hello announced, and the shape the registry books. The
+/// ([`js_jobs::JobStore::hello_node_in_pool`], under the pool's cap when it has one, and judged
+/// live on the row by the pool's grace): the digest
+/// of the welcome's secret, what the hello announced (its agent version included), and the
+/// shape the registry books. The
 /// store numbers the epoch, and the registry and `welcome` take that number. Nothing without
 /// the job tables. It blocks on the store.
 ///
 /// # Errors
 ///
-/// The row could not be written, or the pool filled since [`room_in_pool`] read it
-/// ([`JobStoreError::PoolFull`]): the registry has given up the session it admitted
+/// The row could not be written, the pool filled since [`room_in_pool`] read it
+/// ([`JobStoreError::PoolFull`]), or the row holds a live session of another agent process
+/// ([`JobStoreError::HostLive`]: another server wrote its hello since the refresh): the registry has given up the session it admitted
 /// ([`js_registry::Registry::abandon`]), so no beat of it is taken and the next hello is not
-/// refused `host-live` for it. The token's use and the binding the hello committed before the
-/// row stand.
+/// refused `host-live` for it. The binding the hello committed before the row stands.
 pub(crate) fn record_hello(
     agents: &Agents,
     host: &HostId,
@@ -228,9 +241,14 @@ pub(crate) fn record_hello(
         labels: hello.labels.clone(),
         phase: hello.phase,
         agent_process: hello.agent_process.clone(),
+        agent_version: Some(hello.agent_version.clone()),
+        swap_bytes: hello.swap_bytes,
+        agent_start_secs: hello.agent_start_secs,
     };
     let cap = agents.registry.pool_cap(&hello.pool).unwrap_or(usize::MAX);
-    match jobs.hello_node_in_pool(host, &row, cap) {
+    // The registry admitted the hello into its pool, so it serves the pool and has its grace.
+    let grace = agents.registry.pool_grace(&hello.pool).unwrap_or_default();
+    match jobs.hello_node_in_pool(host, &row, cap, grace) {
         Ok(row) => {
             agents
                 .registry
@@ -304,16 +322,22 @@ fn reading(load: &NodeLoad) -> LoadReading {
 }
 
 /// Records in `row`, at the version the beat wrote, what its applied listing left: the first
-/// listing since the hello is applied, whether the listing was `clean`, and the confirmed
-/// containers `missing` left out by applied beats in a row. When a newer beat or hello moved
-/// the row first, nothing is written, and that one's own write stands. A write that fails is
-/// logged: the flag stays as it was, and the next beat's listing (the agent's whole account)
-/// is judged as the first again.
-pub(super) fn settle(jobs: &ServerJobs, row: &NodeRow, clean: bool, missing: BTreeMap<JobId, u32>) {
+/// listing since the hello is applied, whether the listing was `clean`, the confirmed
+/// containers `missing` left out by applied beats in a row, and the host's `orphans`. When a
+/// newer beat or hello moved the row first, nothing is written, and that one's own write
+/// stands. A write that fails is logged: the flag stays as it was, and the next beat's listing
+/// (the agent's whole account) is judged as the first again.
+pub(super) fn settle(
+    jobs: &ServerJobs,
+    row: &NodeRow,
+    clean: bool,
+    (missing, orphans): (BTreeMap<JobId, u32>, BTreeMap<String, Orphan>),
+) {
     let state = NodeState {
         first_listing_pending: false,
         last_listing_clean: clean,
         missing_in_a_row: missing,
+        orphans,
         ..row.record.state.clone()
     };
     if let Err(error) = jobs.settle_node(row, state) {

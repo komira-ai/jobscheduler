@@ -84,7 +84,7 @@ pub struct HostView {
     /// cannot tell, and a scaler must not read silence there as a failed boot.
     pub heard_since_hello: bool,
     /// Whether the host's last hello or heartbeat listed a run (`held`): a run of the
-    /// previous release's lease protocol, which the registry answers with a cancel, so the
+    /// previous release's lease protocol, which the registry answers with nothing, so the
     /// host is not yet clear of it.
     pub releasing: bool,
     /// The taint the host reported, once it has: it can no longer be trusted clean, so it
@@ -121,6 +121,24 @@ pub struct HostView {
     /// The per-second lists of the same load, for the hosts listing only: empty exactly when
     /// `load` is `None` or the agent sent none.
     pub load_seconds: crate::load::LoadSeconds,
+    /// How many times the OOM killer ran for the actions cgroup's own limit, as of the same
+    /// reading as `load` (a kill at a lease's own limit is not counted): `None` exactly when
+    /// `load` is `None` or the agent sent none.
+    pub actions_oom_events: Option<u64>,
+    /// The host's swap in use, in bytes, as of the same reading as `load`: `None` exactly when
+    /// `load` is `None` or the agent sent none.
+    pub host_swap_used_bytes: Option<u64>,
+    /// The host's swap size, in bytes, as its last hello reported it (or the hello its row
+    /// holds, for a host adopted from its row); `None` for a host that has not said hello since
+    /// a restart and for an agent that reports none. Swap is never room.
+    pub swap_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the same reading as `load`:
+    /// `None` exactly when `load` is `None` or the agent sent none.
+    pub agent_rss_bytes: Option<u64>,
+    /// When the agent program started, in whole seconds since the Unix epoch, as its last hello
+    /// reported it (or the hello its row holds, for a host adopted from its row); `None` for a
+    /// host that has not said hello since a restart and for an agent that reports none.
+    pub agent_start_secs: Option<u64>,
 }
 
 struct State {
@@ -371,18 +389,16 @@ impl Registry {
     /// session stops working.
     ///
     /// The binding is as strong as what the first hello presented. With an instance
-    /// identity it names the machine. Without one it holds at the level of the pool
-    /// credential only: whoever holds the pool's token can say hello for the id once
-    /// the host is lost. Per-host tokens or client
-    /// certificates close that later (design D18). A binding is not upgraded by a later
-    /// hello that names an instance.
+    /// identity it names the machine. Without one it holds at the level of the credential
+    /// only: whoever holds that credential can say hello for the id once the host is lost.
+    /// A host certificate's credential is the host's alone. A binding is not upgraded by a
+    /// later hello that names an instance.
     ///
-    /// The pool-full check does not stop a holder of the pool token from locking the pool
-    /// out: retention bounds only silent squatters. Such a holder can say hello for
-    /// `max_machines` made-up ids and keep them live with the sessions it was issued, or
-    /// refill the pool every grace plus retention, and every real new host then gets
-    /// pool-full. The transport must rate-limit hellos per credential, and per-host
-    /// credentials (design D18) close it; there is no per-credential cap here.
+    /// The pool-full check does not stop one credential from filling the pool: retention
+    /// bounds only silent squatters. A caller can say hello for `max_machines` made-up ids
+    /// and keep them live with the sessions it was issued, or refill the pool every grace
+    /// plus retention, and every real new host then gets pool-full. The transport
+    /// rate-limits hellos per credential; there is no per-credential cap here.
     ///
     /// A pool that names `scratch-quota` also refuses (`shape-not-accepted`) a host whose
     /// quota default does not count (see `quota_default`) or is more than the disk the host
@@ -392,16 +408,16 @@ impl Registry {
     /// that counts: the pool would book nothing for jobs the host books at its default.
     ///
     /// The runs a hello lists as held (the previous release's lease protocol) are never
-    /// adopted: each is answered with a cancel in the host's next heartbeat reply (a
-    /// welcome carries no commands).
+    /// adopted, and no heartbeat reply carries a command for them (a welcome carries no
+    /// commands either).
     pub fn hello(&self, hello: &Hello, credential: &Credential) -> Result<Welcome, Refusal> {
         let admission = self.judge_hello(hello, credential, false)?;
         Ok(self.take_hello(admission))
     }
 
     /// [`Registry::hello`] for a hello authenticated by a host certificate
-    /// ([`Credential::of_host_certificate`]): a host id bound to another credential (a
-    /// join token, say) that is not live is bound to `credential` instead, by this hello,
+    /// ([`Credential::of_host_certificate`]): a host id bound to another credential (one
+    /// from before host certificates, say) that is not live is bound to `credential` instead, by this hello,
     /// keeping its taint and cordon; its instance becomes the hello's. A live host is
     /// refused [`Refusal::HostLive`] as for any hello, and every other check is as
     /// `hello`'s. The caller keeps its own record of the binding in step (see
@@ -428,22 +444,18 @@ impl Registry {
     /// the first and the epoch refusal by saying hello again.
     ///
     /// The session secret is what proves the sender is the host that was admitted: the
-    /// pool's join token is shared by every host of the pool, and the host id and epoch
-    /// are guessable, so neither names a session. The registry keeps only the SHA-256
+    /// host id and epoch are guessable, so neither names a session. The registry keeps only the SHA-256
     /// digest of the secret and compares digests in constant time. A refusal for the
     /// session (`session-mismatch`) is the last check and, like every refusal, changes
     /// nothing: the host's last-heard time, phase and epoch stay as they were. A hello
     /// replaces the secret, so the old one stops working at once.
     ///
     /// What this does not cover: the secret travels in the heartbeat, so it protects a
-    /// session only as far as the transport does, and a pool-token holder can still
-    /// take an id over with a hello, as [`Registry::hello`] says.
+    /// session only as far as the transport does.
     ///
-    /// The reply is the one for a previous release's agent that still keys its work by run
-    /// ([`beat::answer`]): a cancel for each run the heartbeat lists as held, at most
-    /// [`js_agent_wire::limits::MAX_COMMANDS`], and an `UnknownLease` acknowledgement for
-    /// each result it carries; nothing is queued for it. The job half of the reply is added
-    /// by the transport.
+    /// The reply carries no command and no result acknowledgement, whatever held runs and
+    /// results the heartbeat lists ([`beat::answer`]); nothing is queued for the host. The
+    /// job half of the reply is added by the transport.
     ///
     /// **Taint.** The first taint report a host sends is kept, and the reply says
     /// `taint_ack` whenever the heartbeat carries one, and `taint_cleared_ack` whenever it

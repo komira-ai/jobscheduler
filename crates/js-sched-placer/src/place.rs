@@ -1,8 +1,9 @@
 //! The registry's placer, with `js-sched` choosing the host.
 //!
 //! [`SchedPlacer`] keeps one scheduler for the life of the server ([`Engine`]), built once
-//! from the server's configuration: the backfill ceiling (`server.max_lease_wall`), the
-//! CPU slack (`--cpu-slack`, js-sched's default 1.1x unless given) and the share of each
+//! from the server's configuration: the backfill setting (whether bounds are enforced, the
+//! ceiling, `server.max_job_wall`, and the margin,
+//! `server.backfill_margin`), the CPU slack (`--cpu-slack`, js-sched's default 1.1x unless given) and the share of each
 //! host's memory it may book (`memory_schedulable_percent` of the pool). The registry
 //! tells it of every hello, accepted heartbeat and host it forgets as they happen
 //! ([`Placer::host_up`], [`Placer::heard`], [`Placer::host_gone`]), so the engine's picture
@@ -15,9 +16,9 @@
 //! the job tables hold, with the server's start ([`SchedPlacer::boot`]) deciding how long a
 //! stored mark waits for its host to say hello.
 //!
-//! A host the registry removes is told to the engine and also recorded for the job pass of
-//! the tick, which reads it absent and settles the job allocations left on it
-//! ([`SchedPlacer::gone`]); a host the engine holds a job allocation on is never forgotten for
+//! A host the registry removes is told to the engine; the job allocations left on it are
+//! settled by the job pass from the store's rows, not from anything the placer records (design
+//! `multi-instance.md`, G6). A host the engine holds a job allocation on is never forgotten for
 //! silence ([`Placer::holds_work_on`]).
 //!
 //! Locks: the registry tells the placer of its hosts under its own lock, and a pass over the
@@ -28,9 +29,9 @@
 //! first thing when it is next taken ([`SchedPlacer::engine`]). The registry's lock, which the
 //! job service's read calls and the agents' heartbeats take on the server's async workers,
 //! is so never held while a pass decides. The placer never calls the registry, and a pass
-//! takes its own lock, then the engine's, and reads the registry before either. The record
-//! of removed hosts has a lock of its own, a leaf, and so have the calls kept for the engine
-//! and the record of what pass 2 told of the queued jobs.
+//! takes its own lock, then the engine's, and reads the registry before either. The calls kept
+//! for the engine and the record of what pass 2 told of the queued jobs have locks of their
+//! own, leaves.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,19 +46,17 @@ use js_types::Shape;
 use js_types::sched::FarmTime;
 use js_types::sched::usage::NodeLoad;
 
-use super::curves::{CurveSettings, CurveView};
+use super::curves::{CurveSettings, CurveView, MemoryShadowView};
 use super::engine::jobs::Decided;
 use super::engine::jobs_seen::{Kept, Seen};
 use super::engine::{Engine, Settings};
 use super::sizes::{ColdCpuOn, ColdMemoryOn, day_of};
+use super::telemetry::Telemetry;
 
 /// The placer the registry is given: it keeps the engine, the scheduler that places the
 /// queued jobs, and follows the registry's hosts.
 pub struct SchedPlacer {
     pub(crate) clock: Arc<dyn Clock + Send + Sync>,
-    /// The placer's clock when it was made: the server's start, which the marks of the
-    /// whole-host jobs the store held then wait from for their hosts' hellos.
-    boot: FarmTime,
     engine: Mutex<Engine>,
     /// The registry's calls that found the engine held by a pass, in the order the registry
     /// made them, until the engine is next taken ([`SchedPlacer::engine`]). Its lock is a
@@ -66,17 +65,11 @@ pub struct SchedPlacer {
     /// Held for each pass over the queued jobs, so two passes never decide at once
     /// ([`super::engine::jobs`]); taken before the engine's lock, never under it.
     passes: Mutex<()>,
-    /// The hosts the registry removed (given back after the provider read them gone), each
-    /// with the number of its removal, until the job pass has settled the job allocations
-    /// left on them ([`SchedPlacer::gone`]). Its lock is a leaf.
-    gone: Mutex<BTreeMap<HostId, u64>>,
-    /// How many removals were recorded.
-    removals: AtomicU64,
     /// What pass 2 told of each job since the last pass over the queued jobs, in the order it
     /// came ([`SchedPlacer::note_outcomes`]); the pass takes them all. Its lock is a leaf.
     pub(crate) outcomes: Mutex<BTreeMap<JobId, Vec<Outcome>>>,
     /// How many times the registry changed the engine: the calls the passes over the queued
-    /// jobs depend on, and every call kept while the engine was held
+    /// jobs depend on, a call kept while the engine was held counted when it is told
     /// ([`SchedPlacer::engine_changes`]).
     changes: AtomicU64,
     /// What the last pass over the queued jobs that ran found, while it failed nothing
@@ -85,6 +78,10 @@ pub struct SchedPlacer {
     /// The job tables the last pass read ([`SchedPlacer::tables`]). Its lock is a leaf, held
     /// while the tables are read.
     pub(crate) tables: Mutex<Option<Kept>>,
+    /// How many changes of what the job tables hold were counted: each read of them in full,
+    /// each job a submit added, and each bringing up to date from the store's feed that changed
+    /// a row they hold ([`SchedPlacer::tables`]).
+    pub(crate) tables_changed: AtomicU64,
     /// How many passes over the queued jobs were skipped, counted for the tests.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) skipped: AtomicU64,
@@ -100,13 +97,11 @@ impl SchedPlacer {
             kept: Mutex::default(),
             passes: Mutex::new(()),
             clock,
-            boot: now,
-            gone: Mutex::default(),
-            removals: AtomicU64::new(0),
             outcomes: Mutex::default(),
             changes: AtomicU64::new(0),
             seen: Mutex::default(),
             tables: Mutex::default(),
+            tables_changed: AtomicU64::new(0),
             #[cfg(any(test, feature = "test-support"))]
             skipped: AtomicU64::new(0),
         }
@@ -154,11 +149,25 @@ impl SchedPlacer {
         }
     }
 
-    /// What `/metrics` reads of the curve mode ([`Engine::curve_view`]); `None` unless it is
-    /// [`crate::sizes::Curves::On`].
+    /// What `/metrics` reads of the curve mode ([`Engine::curve_view`]): the class counts
+    /// under [`crate::sizes::Curves::Shadow`] and [`crate::sizes::Curves::On`], the hosts'
+    /// peaks under `On` alone; `None` under [`crate::sizes::Curves::Off`].
     #[must_use]
     pub fn curve_view(&self) -> Option<CurveView> {
         self.engine().curve_view()
+    }
+
+    /// What `/metrics` reads of the placement ([`Engine::telemetry`]).
+    #[must_use]
+    pub fn telemetry(&self) -> Telemetry {
+        self.engine().telemetry()
+    }
+
+    /// What `/metrics` reads of the memory shadow ([`Engine::memory_shadow_view`]); `None` under
+    /// [`crate::sizes::Curves::Off`].
+    #[must_use]
+    pub fn memory_shadow_view(&self) -> Option<MemoryShadowView> {
+        self.engine().memory_shadow_view()
     }
 
     /// `decided` with each placement's [`Placement::sized_from`](js_jobs::Placement::sized_from):
@@ -214,23 +223,30 @@ impl SchedPlacer {
         Some(self.caught_up(engine))
     }
 
-    /// `engine` told of the calls kept for it, in the order they came. They were counted
-    /// when they were kept ([`SchedPlacer::tell`]).
+    /// `engine` told of the calls kept for it, in the order they came, each counted as it
+    /// is told when it answers that it changed something ([`SchedPlacer::engine_changes`]).
+    /// A pass reads the count after the engine is caught up ([`SchedPlacer::seen_now`]), so a
+    /// kept call is counted before it or after it, never missed.
     fn caught_up<'a>(&self, mut engine: MutexGuard<'a, Engine>) -> MutexGuard<'a, Engine> {
         let kept = std::mem::take(&mut *self.kept.lock().unwrap_or_else(PoisonError::into_inner));
         for tell in kept {
-            let _ = tell.apply(&mut engine);
+            if tell.apply(&mut engine) {
+                self.changes.fetch_add(1, Ordering::SeqCst);
+            }
         }
         engine
     }
 
     /// Tells the engine `tell` now when it is free, counting the change when it answers one;
-    /// keeps it for the engine's next taker when a pass holds the engine, counting it as a
-    /// change, so the next pass is not skipped for one it has not seen
-    /// ([`SchedPlacer::engine_changes`]).
+    /// keeps it for the engine's next taker when a pass holds the engine, which counts it when
+    /// it is told ([`SchedPlacer::caught_up`]).
     fn tell(&self, tell: Tell) {
-        let changed = match self.free_engine() {
-            Some(mut engine) => tell.apply(&mut engine),
+        match self.free_engine() {
+            Some(mut engine) => {
+                if tell.apply(&mut engine) {
+                    self.changes.fetch_add(1, Ordering::SeqCst);
+                }
+            }
             None => {
                 self.kept
                     .lock()
@@ -239,11 +255,7 @@ impl SchedPlacer {
                 // The holder may have let go between the try and the push: an engine free now
                 // is told of the kept calls here rather than at its next taker.
                 drop(self.free_engine());
-                true
             }
-        };
-        if changed {
-            self.changes.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -262,10 +274,11 @@ impl SchedPlacer {
     }
 
     /// How many times the registry changed the engine, through the [`Placer`] calls that can
-    /// change what a pass over the queued jobs reads of it: every call that changes the
-    /// engine counts, except a heartbeat with no load reading that gives no allocation up. A
-    /// call kept while a pass held the engine counts when it is kept, whatever it changes. The
-    /// passes' own changes are not counted (`engine::jobs_seen`).
+    /// change what a pass over the queued jobs reads of it: a hello, a host forgotten and a
+    /// heartbeat that gives an allocation up count; a heartbeat that gives none up does not,
+    /// whatever load reading it brings ([`Engine::heard_changed`]). A call kept while a pass held
+    /// the engine counts when it is told, by what it changes. The passes' own changes are not
+    /// counted (`engine::jobs_seen`).
     pub fn engine_changes(&self) -> u64 {
         self.changes.load(Ordering::SeqCst)
     }
@@ -273,8 +286,7 @@ impl SchedPlacer {
     /// `host`, booked as `shape`, is one a pass may offer jobs although its hello may have been
     /// taken by another server (its `node/` row is live): the engine is told of it as at a
     /// hello ([`Placer::host_up`]) when it does not know the host booked as `shape`, and the
-    /// change is counted then only ([`SchedPlacer::engine_changes`]). Unlike a hello, it leaves
-    /// a removal the job pass has not settled ([`SchedPlacer::gone`]) as it is.
+    /// change is counted then only ([`SchedPlacer::engine_changes`]).
     pub fn host_seen(&self, host: &HostId, shape: &Shape) {
         let now = self.now();
         self.changing(|engine| {
@@ -298,25 +310,9 @@ impl SchedPlacer {
         self.passes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The farm time of the placer's clock when the placer was made: the server's start.
-    pub fn boot(&self) -> FarmTime {
-        self.boot
-    }
-
     /// The farm time of the placer's clock now.
     pub fn now(&self) -> FarmTime {
         farm_time(&*self.clock)
-    }
-
-    fn removed(&self) -> MutexGuard<'_, BTreeMap<HostId, u64>> {
-        self.gone.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The hosts the registry removed that the job pass has not settled yet, each with the
-    /// number of its removal: the provider reads each of them absent (design section 6.3).
-    /// A host that says hello again is taken off at its hello.
-    pub fn gone(&self) -> BTreeMap<HostId, u64> {
-        self.removed().clone()
     }
 
     /// Notes `outcomes`, what pass 2 reached for jobs (a refused acquire, a launch), for the
@@ -344,13 +340,6 @@ impl SchedPlacer {
     /// Takes what pass 2 told since the last pass ([`SchedPlacer::note_outcomes`]).
     pub(super) fn take_outcomes(&self) -> BTreeMap<JobId, Vec<Outcome>> {
         std::mem::take(&mut *self.outcomes.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// Takes off each of `settled`, removals the job pass has settled (every job allocation on
-    /// the host freed), unless the host was removed again since.
-    pub fn settle_gone(&self, settled: &BTreeMap<HostId, u64>) {
-        self.removed()
-            .retain(|host, removal| settled.get(host) != Some(&*removal));
     }
 
     /// What the engine charges `host` by its load, for a test that reads it: `None` for a
@@ -413,7 +402,6 @@ impl Tell {
 /// ([`SchedPlacer::tell`]).
 impl Placer for SchedPlacer {
     fn host_up(&self, host: &HostId, shape: &Shape) {
-        self.removed().remove(host);
         self.tell(Tell::Up(host.clone(), shape.clone(), self.now()));
     }
 
@@ -421,12 +409,10 @@ impl Placer for SchedPlacer {
         self.tell(Tell::Heard(host.clone(), load.cloned(), self.now()));
     }
 
-    /// Recorded for the job pass ([`SchedPlacer::gone`]) as well as told to the engine: a
-    /// removed host's job allocations are freed only by the pass, never here.
+    /// Told to the engine only: a removed host's job allocations are freed by the job pass,
+    /// from the store's rows, never here.
     fn host_gone(&self, host: &HostId) {
         self.tell(Tell::Gone(host.clone()));
-        let removal = self.removals.fetch_add(1, Ordering::Relaxed);
-        self.removed().insert(host.clone(), removal);
     }
 
     /// A host the engine holds a job allocation on is not forgotten for silence: only its

@@ -76,6 +76,7 @@ fn build_for(
             ceiling,
             host_jobs,
             shape,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -319,6 +320,7 @@ fn build_layered(
             ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -506,6 +508,7 @@ fn build_providers(
             ceiling: &allow_list(),
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
@@ -596,6 +599,7 @@ fn build_xcodes(
             ceiling: &allow_list(),
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             metrics: &NoMetrics,
             layered_rootfs: false,
@@ -958,6 +962,9 @@ fn the_sizing_names_the_jobs_size_class() {
     );
     assert!(unlabelled.class.unwrap().starts_with("run-"));
 }
+
+#[path = "job_start_native_tests.rs"]
+mod native;
 
 #[path = "job_start_os_tests.rs"]
 mod os;

@@ -133,7 +133,7 @@ Non-goals:
   action is a job whose payload references CAS digests. A ucdk Job is a job whose payload is a container image and arguments.
 - **Request.** One submission of a job, with a request id. It enters the queue and ends in one outcome. In kbf it is
   `kbf_sched::input::Request` (`crates/kbf-sched/src/input.rs`) and the scheduler calls it an operation.
-- **Attempt.** One try at a request on one host. Retries and reruns create attempts. Exactly one attempt's result is accepted.
+- **Attempt.** One try at a request on one host. Retries and reruns create attempts. Exactly one attempt's result is accepted. For a job, an attempt is one placement (`Job.attempt`, `Job.attempt_history`; [design/job-retry-and-completion-callback.md](design/job-retry-and-completion-callback.md), section 3.2).
 - **Lease.** Two levels (9.1). A *machine lease* is the scheduler's grant of a host, or a share of one, to a consumer until it is released or its max wall time ends
   (the lease table that held it was deleted; the job service replaced it). A *placement* is a consumer's grant of resources inside its lease to one attempt, identified by (term, sequence)
   (`LeaseId`, `crates/kbf-types/src/lease.rs`). Per R1, a machine lease covers a node or half a node. A lease is recorded durably before
@@ -402,7 +402,7 @@ A full example (shapes, a `default` provider, an aws provider, pools with a hier
 kbf's own file that maps its classes to pool selectors are in [design/configuration.md](design/configuration.md). A consumer picks pools
 in its own configuration, never the scheduler's. A pool is `name`, `providers` (the ordered hierarchy; `provider` is shorthand, 5.8),
 `shape`, `class`, `labels`, `max_machines`, `provider_max_machines`, `max_step`, `idle_timeout`, `cooldown`, `boot_timeout`,
-`max_boot_failures`, `max_taints_in_a_row`, `regain_grace`, `swap_window`, `swap_drain_grace`, `scale_down_window`, `scale_down_util`, `max_evictions` (the swap at the cap and scale-down, 5.18), `allow_host_jobs` (default false) and, to admit registering hosts, `join_token_file`.
+`max_boot_failures`, `max_taints_in_a_row`, `regain_grace`, `swap_window`, `swap_drain_grace`, `scale_down_window`, `scale_down_util`, `max_evictions` (the swap at the cap and scale-down, 5.18), `allow_host_jobs` (default false) and, and, accepted but ignored since G3, `join_token_file`.
 
 Rules, enforced when the file loads and refused with the key and the line:
 
@@ -464,7 +464,7 @@ pool, each tick:
 is unservable (8.2). Cold start is paid by the queue (D38). Reuse, caps and taint: 5.10 to 5.12.
 
 **Registration.** Every host registers: a machine says hello, so that nothing needs listing in advance, and a machine an elastic provider
-launched registers itself the same way, with the cloud's signed identity instead of a join token. The rules (identity, admission with the
+launched registers itself the same way, with the cloud's signed identity instead of a certificate (the join token it once used is removed by G3). The rules (identity, admission with the
 tainted-set check, join credentials and the deny file, instance identity, lifecycle, and the `default` provider's source) are in
 [design/registration.md](design/registration.md). Proof of admission travels with the hello in message metadata, never in a log line.
 
@@ -611,10 +611,12 @@ any request. See [design/placement.md](design/placement.md).
 When the server holds the job and allocation tables (the job service, off by default; no default
 behaviour changes), the lease server's engine also places queued jobs (`crates/js-sched-placer/src/jobs.rs`). On each tick, and
 after a heartbeat of a host that speaks the per-job messages when something the pass depends on changed since the last pass (the
-job tables, the engine's picture of the hosts, the hosts offered, the hellos or what pass 2 told;
-`crates/js-sched-placer/src/jobs_seen.rs`), it reads the live allocations and the queued jobs (higher priority first, then earlier
-submit, then job id) from the tables as they stand, again only when the job store wrote since the last read, so no queued job has
-to be presented again. It walks the
+job tables' content, the engine's bookings of the hosts, the hosts offered and tainted, the hellos or what pass 2 told; a load
+reading alone, and a commit that changes no row of those tables, are not such changes; `crates/js-sched-placer/src/jobs_seen.rs`),
+it reads the live allocations and the queued jobs (higher priority first, then earlier submit, then job id) from the tables as they
+stand: after a write of the job store it brings the tables it kept up to date from the store's change feed, taking only the rows that
+changed (`JobStore::table_changes`), and reads them in full only where the feed cannot tell, so no queued job has to be presented
+again. It walks the
 queue in that order and the order is binding (`js_sched::walk_in_order`): a job that fits no host now closes to every job behind it
 each host it could use, so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
 placed, its allocation booked) before the host is told; a failed commit books nothing and the job stays queued. The engine counts
@@ -648,6 +650,14 @@ leasing it is level 2 (9.1). In short:
 ## 8. Retries, loss and run records
 
 ### 8.1 Retry policy
+The job API's retry is `JobSpec.retry`, which is not the policy below. It is opt-in: absent means one attempt. The service retries a
+job only after a start failure or a lost host, never after a job's own failure, a cancel, `NO_CAPACITY` or `EXCLUSIVE_NOT_READY`, and a
+job with a `callback` is called once after its final end. Outside the policy, a job whose memory the service sizes and that is killed at
+its own memory limit runs again with twice the memory while its booking can grow, and an attempt the kernel ended for its host's
+memory is retried at once on another host, whatever the policy says and however often (`HOST_MEMORY` marks the retried attempt; a job whose booking could not grow ends `MEMORY`). It is specified in
+[design/job-retry-and-completion-callback.md](design/job-retry-and-completion-callback.md), which supersedes this section for jobs. The
+rest of this section is the generic scheduling core's policy from the lease design; none of it is in the job API.
+
 `RetryPolicy` has the four axes of 4.1 by name (own-limit, platform fault, not started, loss) and adds *task failure*; instance reclaim
 spends the platform-fault budget. The portable `max_retries` of a ucdk Job (UJ1) counts every failed attempt on three axes together. The
 account is in [design/retries-and-runs.md](design/retries-and-runs.md).
@@ -777,8 +787,8 @@ drivers, iOS device vocabulary and Xcode properties, the macOS logic that decide
 | `js-agent` | generic half of `crates/kbf-daemon` | the agent of 5.2 and 5.4: session, leases, acks, fence, drain, pressure, hello and registration, start and stop containers with limits, host mounts; facts and probes (5.13); the VM backend (5.14) |
 | `js-contain` | `delegate.rs`, `cgroup.rs`, `cgroup_usage.rs`, `numa.rs`, `subids.rs`, `container.rs`, `keeper.rs`, `remove.rs`, `running.rs` and `oci/*` (with the container init) of `kbf-driver-container` | node-local containment; `js-agent` depends on it. In review, not merged yet (mark it (merged) in the pull request that merges it). The move keeps no REAPI types: a lease's booking is `js_types::Resources`; the cgroup's OOM outcome (`OomOutcome`), the usage counters (`CgroupUsage`) and the node's capacity (`Capacity`) are its own types; `memory_max` is the one function for a lease's memory cap under the build-host policy; `LeasePolicy::TrackedMemory`, the agent's, writes no memory or swap limit (the booking is tracked, not enforced; the booked CPU is a `cpu.weight` share, never a `cpu.max`). The OCI runner takes what it cannot own as plain data or a trait: the registry client (`ImageSource`), the arguments of the helper modes of the host binary (`HelperModes`), the environment scrub and the keeper launcher (`KeeperLauncher`). The helper modes of the host binary live here too: `unpack.rs` (the hostile-tar unpacker of `kbf-image`), `unpack_layers.rs`, `give.rs` (`chown_dirs.rs` of kbf, on this crate's `walk`) and `modes.rs` (`dispatch`, which `js-agent`'s `main` calls first with the default `HelperModes`); the mode names kbf called `__chown-dirs` are `HelperModes::give`, `__give-dirs`. The modules that name the CAS, the output tree or the program lookup (`logs`, `outputs`, `tree`, `program`, `hashing`, `cas`, `credential`, `input_phases`) are not moved. |
 | `js-supervise` | the platform-free core of `js-contain`'s `oci/supervise.rs` | the per-run supervisor's core, shared by its arms (`docs/design/mac-one-program.md` section 4.2, komira-ai/jobscheduler#991): the exit record, the handshake with its ready word, the supervisor's process identity (`/proc` on Linux, `proc_pidinfo` and `KERN_PROCARGS2` on macOS), the handle that reads how a run ended, and the supervise mode's signal mask. It starts no process. `js-contain` keeps the crun arm and re-exports the items it has always offered |
-| `js-mac-session` | `crates/kbf-mac-session` | the Mac node's root helper: a user of its pool per lease (reset between leases, replaced when a reset is not clean), the standing VM user's session, `role-run` of the configured VMM only, image verbs, the whole-machine session switch, and its client; macOS-gated as it is in kbf; the move changed neither its socket protocol nor its files (the pool added the `pool-create` and `pool-status` verbs and the `pool` file since) |
-| `js-mac-provision` | new | the Mac host step that limits a pool's users to named endpoints with a pf anchor keyed on the uid range (app layer): the pure rule renderer, install, check and remove over an injectable `pfctl`, the LaunchDaemon plist, and a `probe` verb; see `crates/js-mac-provision/README.md` |
+| `js-mac-session` | `crates/kbf-mac-session` | moved from kbf as the Mac node's root helper (a user of its pool per lease, the standing VM user's session, image verbs, the whole-machine session switch, and its client). The helper program is retired: what stays is a library crate of two modules, `disclaim` (the start of every program on macOS with its privacy responsibility disclaimed) and `full_disk_access` (the judgement of whether a process holds Full Disk Access); the account work now runs in `js-agent` (`crates/js-agent/src/mac_accounts`, `mac_supervisor`, `mac_sweep`), and the pool, the socket protocol, the client, the VM user's verbs and the image verbs are deleted (`docs/design/mac-one-program.md`, section 13) |
+| `js-mac-provision` | new | the Mac host step that limits a pool's users to named endpoints with a pf anchor keyed on the uid range (app layer): the pure rule renderer, install, check and remove over an injectable `pfctl`, the LaunchDaemon plists, and a `probe` function (a library: the agent's hidden verb `__pf-anchor` runs the install, and the crate has no program); see `crates/js-mac-provision/README.md` |
 | `js-vmm` (binary `js-vmm`) | `crates/kbf-vmm` | the macOS VM helper: `vm-run`, the base-image builder, the probes and gates, the guest sink; moved by renaming only, macOS-only code stays gated; the binary name is pinned by kbf's helper allow-list (kbf-side change follows) |
 | `js-sim` | `crates/kbf-sim*` | invariants and replay |
 
@@ -868,11 +878,14 @@ in and never skips it silently) and runs two suites, each over every implementat
 `acquire` and terminates nothing on `release`. The admission and hierarchy cases (refusal when no host could ever serve, queueing when a
 busy host could, fall-through, the booting machine kept) are in [design/invariants.md](design/invariants.md).
 
-*Agent suite:* the cases are in [design/agent-suite.md](design/agent-suite.md): start idempotency, cancel resend, stale and duplicate
-results, graded absence, validity bound and `NeverStarted`, unknown phase, usage on failure, each start-contract rule, the reuse and
-taint cases (container and scratch gone before the slot frees, the three consents for a host job, each post-job check that taints and each that is only noted, sticky and
-resent taint, no `Start` on a tainted host), the per-session rules, and the VM cases (no VM serves two runs, destroy before the slot frees,
-one VM per run, the whole-node sequence; listed in [design/agent-suite.md](design/agent-suite.md)). A third suite, the
+*Agent suite:* the cases are in [design/agent-suite.md](design/agent-suite.md). Those an agent's lifecycle shows are scenarios of
+the suite: start idempotency, cancel resend, the validity bound and `NeverStarted`, the self-fence, resent results and the verdicts that
+end them, retired fences, usage on failure and on kill, each start-contract rule and the GPU rule, the reuse and taint cases (container
+and scratch gone before the slot frees, the operator's consent to a host job, a host job tainting whatever its end, each post-job check
+that taints, sticky and resent taint, no `Start` on a tainted host), the first heartbeat after a restart, and the whole-node wait. The
+page also names where the rest is tested: the scheduler's half (stale and duplicate verdicts, graded absence, the pool's and the
+consumer's consents), the agent's session, worker and VM runtime, and the VM cases not built yet (no VM serves two runs, one VM per
+run, the VM part of the whole-node sequence). A third suite, the
 **constraint suite** of [design/capabilities.md](design/capabilities.md), runs the evaluator over every op, kind and refusal code and the
 ordering properties of versions; the server and the kbf table both pass its worked example.
 The hooks **read the real state**: for the fakes, their internal tables; for aws, an independent `DescribeInstances` made apart from the

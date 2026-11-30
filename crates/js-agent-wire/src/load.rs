@@ -54,6 +54,13 @@ pub struct NodeLoad {
     /// pressure accounting (a Mac, a kernel without it) or whose read of the file failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_cpu_pressure_some_usec: Option<u64>,
+    /// How many times the kernel's OOM killer ran for the actions cgroup's own limit since the
+    /// group was made: the `oom` count of its `memory.events.local`, a counter that only grows.
+    /// A kill at a lease's own limit is not counted. Optional: an agent of an earlier release
+    /// does not send it, nor one on a host with no control groups (a Mac) or whose read of the
+    /// file failed; a server from before it ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions_oom_events: Option<u64>,
     /// Memory in use by the actions, in bytes (`memory.current - inactive_file`),
     /// required. At most [`limits::MAX_MEMORY_BYTES`]. A Mac, which has no actions group,
     /// sends the whole host's non-file memory here as in `host_nonfile_bytes`.
@@ -70,6 +77,20 @@ pub struct NodeLoad {
     /// `working_set_bytes` ([`NodeLoad::node_memory_bytes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_nonfile_bytes: Option<u64>,
+    /// The whole host's swap in use, in bytes: `SwapTotal - SwapFree` of `/proc/meminfo`, 0 on a
+    /// host with no swap or none in use. Pages in swap have left `host_nonfile_bytes`, so a
+    /// receiver that reads the host's memory in use adds the two. At most
+    /// [`limits::MAX_MEMORY_BYTES`]. Optional: an agent of an earlier release does not send it,
+    /// nor one that could not read the file, nor a Mac's agent; a server from before it ignores
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_swap_used_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`, read
+    /// with the rest of the sample. At most [`limits::MAX_MEMORY_BYTES`]. Optional: an agent of
+    /// an earlier release does not send it, nor one that could not read the file, nor a Mac's
+    /// agent; a server from before it ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_rss_bytes: Option<u64>,
     /// Whether the actions cgroup has a CPU limit.
     #[serde(default)]
     pub actions_cpu_limited: bool,
@@ -226,9 +247,9 @@ impl NodeLoad {
     /// Drops the records that break a rule and counts them in [`NodeLoad::dropped`].
     ///
     /// Fails only for a scalar out of range (`working_set_bytes`, `active_file_bytes`,
-    /// `host_nonfile_bytes`);
+    /// `host_nonfile_bytes`, `host_swap_used_bytes`, `agent_rss_bytes`);
     /// the receiver then discards the load and keeps the heartbeat. Counters (`seq`,
-    /// `mono_usec`, `cpu_usage_usec`, `host_cpu_usec`, `host_cpu_pressure_some_usec`) are
+    /// `mono_usec`, `cpu_usage_usec`, `host_cpu_usec`, `host_cpu_pressure_some_usec`, `actions_oom_events`) are
     /// unbounded here: whether one goes
     /// backwards is
     /// the receiver's state to judge. Calling it twice changes nothing the second time.
@@ -249,6 +270,17 @@ impl NodeLoad {
         )?;
         if let Some(held) = self.host_nonfile_bytes {
             check::range(at.field("heartbeat.load.host_nonfile_bytes"), held, 0, max)?;
+        }
+        if let Some(swapped) = self.host_swap_used_bytes {
+            check::range(
+                at.field("heartbeat.load.host_swap_used_bytes"),
+                swapped,
+                0,
+                max,
+            )?;
+        }
+        if let Some(resident) = self.agent_rss_bytes {
+            check::range(at.field("heartbeat.load.agent_rss_bytes"), resident, 0, max)?;
         }
         let mono = self.mono_usec;
         sweep(
@@ -379,9 +411,12 @@ impl NodeLoad {
             cpu_usage_usec,
             host_cpu_usec: number(object, "host_cpu_usec"),
             host_cpu_pressure_some_usec: number(object, "host_cpu_pressure_some_usec"),
+            actions_oom_events: number(object, "actions_oom_events"),
             working_set_bytes,
             active_file_bytes: number(object, "active_file_bytes").unwrap_or_default(),
             host_nonfile_bytes: number(object, "host_nonfile_bytes"),
+            host_swap_used_bytes: number(object, "host_swap_used_bytes"),
+            agent_rss_bytes: number(object, "agent_rss_bytes"),
             actions_cpu_limited: object
                 .get("actions_cpu_limited")
                 .and_then(Value::as_bool)

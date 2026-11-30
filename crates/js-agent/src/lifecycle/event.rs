@@ -1,7 +1,7 @@
 //! What the lifecycle reports of what it did ([`Event`]), why it did not act on a start
 //! ([`Skip`]) and what it keeps for a person ([`Finding`]).
 
-use js_agent_wire::{JobUsage, StartSizing, Taint};
+use js_agent_wire::{JobUsage, StartSizing, StopReason, Taint};
 
 /// Something the agent keeps because it needs a person or a later step: a cleanup that
 /// failed, a check that found something, a container it could not account for. The text
@@ -20,22 +20,16 @@ pub struct Finding {
 /// Why a start was not acted on, when that is worth a log line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skip {
-    /// It reached the agent after its validity window.
-    Stale,
-    /// The run was finished, or stopped, earlier: a run start whose run id is retired.
-    Retired,
-    /// The fence of this job start (its job id with its allocation id) is retired: the job
-    /// ended, was stopped or cancelled, was stopped for a silence of the server, or a stop
-    /// that named no allocation retired every fence of the job. Nothing is made or booked.
+    /// The fence of this start (its job id with its allocation id) is retired: the job
+    /// ended, was stopped or cancelled, was not started for a silence of the server, or a stop
+    /// that named no allocation retired every fence of the job (any stop of a job the agent
+    /// does not hold but a `replaced` one of a job with a fence retired under an allocation it
+    /// names). Nothing is made or booked.
     /// The same job under another allocation is another fence.
     FenceRetired,
-    /// The agent already holds as many runs as a heartbeat can list, so it took on no
+    /// The agent already holds as many jobs as a heartbeat can list, so it took on no
     /// more; the server may send the start again once results are acknowledged.
     Full,
-    /// The agent holds a run whose run id is the job id of this job start, or a job whose
-    /// job id is the run id of this run start: the two would share one scratch directory
-    /// and one set of labels, so the start is not taken.
-    Clash,
 }
 
 /// What a job booked and where the booking came from, carried by [`Event::Started`] and
@@ -51,8 +45,9 @@ pub struct JobBooking {
     /// has no `memory.max`, and the job may use swap).
     pub memory_bytes: u64,
     /// The size class and which history gave the CPU and the memory, as the job's start said
-    /// ([`JobStartSpec::sizing`](js_agent_wire::JobStartSpec::sizing)); `None` for a run start,
-    /// for a server that sends none, and for a job taken over from an earlier agent.
+    /// ([`JobStartSpec::sizing`](js_agent_wire::JobStartSpec::sizing)); `None` for a server
+    /// that sends none, a start that is not on the wire, and a job taken over from an earlier
+    /// agent.
     pub sizing: Option<StartSizing>,
 }
 
@@ -67,7 +62,7 @@ pub struct StartTimeline {
     pub received_ms: u64,
     /// The server's Unix time in milliseconds at which it placed the job, as its start says
     /// ([`JobStartSpec::placed_at_ms`](js_agent_wire::JobStartSpec::placed_at_ms)); `None`
-    /// for a run start and for a server that sends none.
+    /// for a start that is not on the wire and for a server that sends none.
     pub placed_at_ms: Option<u64>,
     /// When the reply arrived in Unix time (milliseconds), taken from the clock's Unix time
     /// at the start's admission less the time since `received_ms`; `None` when the clock has
@@ -149,7 +144,8 @@ impl std::fmt::Debug for LookupStamps {
 /// logged with it: where the time from a run's end to its free slot went, and how much of it
 /// the lifecycle's worker spent itself. The container's removal and the removal of the run's
 /// directories run off the worker when the runtime and the lifecycle can (on their pools),
-/// and their time is then in the steps and not in `worker_ms`.
+/// and their time is then in the steps and not in `worker_ms`; so is the checks' wait for
+/// the host to settle, which the job waits out in its cleanup while the worker goes on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupTimeline {
     /// The lifecycle's steps, each with the milliseconds, on the lifecycle's clock, after
@@ -160,7 +156,7 @@ pub struct CleanupTimeline {
     pub steps: Vec<(&'static str, u64)>,
     /// The milliseconds the worker spent in the run's cleanup, on the lifecycle's clock,
     /// summed over the steps that took it on: the record of the owed checks, what of the
-    /// removals runs on the worker, the quota and the checks.
+    /// removals runs on the worker, the quota and the checks' looks at the host.
     pub worker_ms: u64,
 }
 
@@ -242,6 +238,25 @@ pub enum Event {
         /// that no check found (a host job, a container that cannot be removed); the
         /// `cgroup-not-found` taint carries its message.
         detail: Option<String>,
+    },
+    /// The server stopped a job and said why ([`StopReason`]): pushed once, at the stop that
+    /// asks a job the agent runs or waits to start to stop, or at the first stop of a job it
+    /// does not hold. A stop that names no reason (from a server from before the field, or
+    /// carried by the dispatch queue) is not pushed; it stops the job all the same.
+    StopReasoned {
+        /// The job.
+        run_id: String,
+        /// Why the server stopped it.
+        reason: StopReason,
+    },
+    /// The jobs the agent holds that the server holds no record of
+    /// ([`HeartbeatReply::unknown_jobs`](js_agent_wire::HeartbeatReply::unknown_jobs)), in
+    /// the reply's order: they keep running, and the server places nothing more on the host
+    /// while it lists them. Pushed when the list changes, so an empty one says the server
+    /// knows every job again.
+    UnknownToServer {
+        /// The jobs.
+        run_ids: Vec<String>,
     },
     /// The slot is free again.
     SlotFreed {

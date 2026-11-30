@@ -15,7 +15,8 @@ Both are rendered by `cargo xtask gen-job-surface` (`crates/xtask/src/job_surfac
 descriptor set js-proto builds, and both are checked in: a build needs no protobuf compiler,
 and the generated code is reviewed with the change that makes it. The hand-written parts are
 the connection and the classification of failures in js-client (`jobs/mod.rs`, `jobs/wire.rs`,
-`jobs/error.rs`) and the interpreter in js-cli (`jobs/mod.rs`, `jobs/text.rs`), which builds
+`jobs/error.rs`), its reading of a submit's answer for a retry policy or callback the server
+dropped (`jobs/dropped.rs`: `dropped_policies`), and the interpreter in js-cli (`jobs/mod.rs`, `jobs/text.rs`), which builds
 the commands from the table and names no call.
 
 Three commands are written by hand because each is a loop over several calls, not one call:
@@ -87,6 +88,16 @@ and a host-ports file `[{"hostPort": 7070, "containerPort": 7171}]`. The job a s
 with (`Job.spec`) holds every default spelled out (`MOUNT_MODE_READ_ONLY`,
 `MOUNT_PROPAGATION_PRIVATE`, `PORT_PROTOCOL_TCP`, a `containerPort` equal to the `hostPort`),
 so a client can check that the server kept each list it sent.
+
+A native job on a Mac (`os` macos, or `sandbox-exec`, with an image, and no layers or host
+port at a job port of its own) may ask for two things beyond its network level, both off by
+default: `--spec.native.unix-sockets true` binds and connects Unix sockets below its own run
+directory, and `--spec.native.local-mounts true` mounts a file system (an NFS export served from
+the host's loopback, a disk image attached with `hdiutil`) at a directory below the run
+directory, which is unmounted when the run ends. A job that does not run natively and sets either
+is refused naming `spec.native`. The job requires the capability `unix-sockets` or `local-mounts`,
+and is placed and started only on a host that reports it. The job a submit answers with shows
+`spec.native`.
 
 A layer or a mount may also come from a node-local provider the host's operator named
 (`docs/design/mount-providers.md`): its source is a `provider` member holding the provider's

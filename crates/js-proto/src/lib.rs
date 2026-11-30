@@ -179,9 +179,10 @@ mod tests {
             concat!(
                 r#"SubmitJobRequest { spec: Some(JobSpec { job_id: "", image: "", command: "", "#,
                 r#"args: [], env: {}, needs: None, constraints: None, wall_limit_seconds: None, "#,
-                r#"network: Unspecified, ports: [], host_ports: [], files: [JobFile { "#,
-                r#"name: "upload-url", contents_len: 16, .. }], priority: 0, labels: {}, "#,
-                r#"history_key: "", layers: [], mounts: [], retry: None, callback: None }) }"#,
+                r#"network: Unspecified, ports: [], host_ports: [], native: None, "#,
+                r#"files: [JobFile { name: "upload-url", contents_len: 16, .. }], priority: 0, "#,
+                r#"labels: {}, history_key: "", layers: [], mounts: [], "#,
+                r#"retry: None, callback: None }) }"#,
             )
         );
     }
@@ -238,9 +239,9 @@ mod tests {
             concat!(
                 r#"SubmitJobRequest { spec: Some(JobSpec { job_id: "", image: "", command: "", "#,
                 r#"args: [], env: {}, needs: None, constraints: None, wall_limit_seconds: None, "#,
-                r#"network: Unspecified, ports: [], host_ports: [], files: [], priority: 0, "#,
-                r#"labels: {}, history_key: "", layers: [], mounts: [], retry: None, "#,
-                r#"callback: Some(Callback { url_origin: "https://h.example", "#,
+                r#"network: Unspecified, ports: [], host_ports: [], native: None, files: [], "#,
+                r#"priority: 0, labels: {}, history_key: "", layers: [], mounts: [], "#,
+                r#"retry: None, callback: Some(Callback { url_origin: "https://h.example", "#,
                 r#"signing_key_len: 32, deadline_seconds: Some(60), .. }) }) }"#,
             )
         );

@@ -4,17 +4,20 @@
 //! again; and [`Step`]: what one commit of the job store's own moved them by, so a caller that
 //! knows what the commit wrote can bring the tables it read up to date without reading them
 //! again. A host's node row (`node/<host>`) is not a job table: every heartbeat writes its
-//! host's row, and those writes alone leave a reading as it was.
+//! host's row, and those writes alone leave a reading as it was. Nor is a row of the learned
+//! sizes (`sizes/`), which a server writes after its passes.
 
+use std::collections::BTreeSet;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
-use js_state::{Commit, Conflict, Op, Revision, Store, Txn};
+use js_state::{Commit, Conflict, Notice, Op, Revision, Store, StoreError, StoreTime, Txn};
 
 use super::JobStore;
 use crate::error::JobStoreError;
 use crate::ids::{IdSource, JobId};
 use crate::keys;
+use crate::wake::{Wake, wakes_of};
 
 /// How many rows of the store's feed one reading looks at past the head it last read: more
 /// than that since then counts as a change of the tables.
@@ -23,6 +26,21 @@ const FEED_PAGE: usize = 512;
 /// How many transactions one store batch of [`JobStore::write_each`] carries. Each is one
 /// row's (with its index entries), so a batch locks about this many rows for one round trip.
 pub(crate) const GROUP: usize = 100;
+
+/// What one write of the job store answers: its commit with the [`Step`] it made, or the
+/// conflict that kept it from committing.
+pub(super) type Stepped = Result<(Commit, Step), Conflict>;
+
+/// How many rows `txn` writes, each at a revision of its own, when every operation of it is a
+/// put; `None` otherwise ([`Step::rows`]).
+fn row_count(txn: &Txn) -> Option<u64> {
+    let puts = txn.ops().iter().all(|op| matches!(op, Op::Put { .. }));
+    puts.then_some(txn.change_count())
+}
+
+/// The text of the failure a stamped write answers when the store applied nothing although its
+/// transaction was built, which a store that keeps [`Store::txn_stamped`]'s contract never does.
+const DECLINED: &str = "the store declined a transaction that was built";
 
 /// The store's head as the last reading read it, and the head at the last commit that changed
 /// a job table as far as the readings since have told.
@@ -68,6 +86,16 @@ pub struct Step {
     rows: Option<u64>,
 }
 
+impl Written {
+    /// Whether `other` was taken from the same job store as this reading: only then can a
+    /// reader that holds tables read from one follow them with that job store's changes
+    /// ([`JobStore::table_changes`]).
+    #[must_use]
+    pub fn same_job_store(&self, other: &Written) -> bool {
+        self.instance == other.instance
+    }
+}
+
 impl Step {
     /// What [`JobStore::written`] reads just after this step's commit, when `at` is the reading
     /// it follows: one of the same job store, with every write before this one counted and none
@@ -103,32 +131,79 @@ impl Step {
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// Sends `txn` to the store and counts it ([`JobStore::written`]): the one way this job
     /// store writes the job tables once it is made, but for [`JobStore::place_claimed`]. A commit
-    /// comes with the [`Step`] it made.
+    /// comes with the [`Step`] it made, and is told of ([`JobStore::tell`]) when it asks for a
+    /// wake.
     ///
     /// A guarded view ([`JobStore::guarded`]) adds the check of its node row to `txn`, and a
     /// conflict on that row is [`JobStoreError::NodeMoved`]. A job store that is not guarded
     /// sends `txn` as it is.
-    pub(super) fn write_stepped(
-        &self,
-        txn: Txn,
-    ) -> Result<Result<(Commit, Step), Conflict>, JobStoreError> {
+    pub(super) fn write_stepped(&self, txn: Txn) -> Result<Stepped, JobStoreError> {
         let txn = self.guard_txn(txn);
-        let puts = txn.ops().iter().all(|op| matches!(op, Op::Put { .. }));
-        let rows = puts.then_some(txn.change_count());
+        let rows = row_count(&txn);
+        let wakes = wakes_of(&txn);
         let answer = self.store.txn(txn);
         let writes = self.writes.fetch_add(1, Ordering::SeqCst);
-        let step = |commit: Commit| {
-            let revision = commit.revision;
-            let step = Step {
-                instance: self.instance,
-                writes,
-                revision,
-                rows,
-            };
-            (commit, step)
-        };
-        match answer? {
-            Ok(commit) => Ok(Ok(step(commit))),
+        self.tell(matches!(answer, Ok(Ok(_))), &wakes);
+        self.stepped(answer?, writes, rows)
+    }
+
+    /// Tells the other servers of the store what a commit asks them to look at again
+    /// (`wakes`, [`crate::Wake`]), when it `committed` and asks for anything: the notices go
+    /// out after the commit ([`Store::notify`]), best effort.
+    pub(super) fn tell(&self, committed: bool, wakes: &BTreeSet<Wake>) {
+        if committed && !wakes.is_empty() {
+            let notices: Vec<Notice> = wakes.iter().map(Wake::notice).collect();
+            self.store.notify(&notices);
+        }
+    }
+
+    /// [`JobStore::write_stepped`] of the transaction `build` makes from the store's clock as
+    /// the transaction reads it ([`Store::txn_stamped`]), with what `build` made beside it (the
+    /// record the transaction writes, stamped with that reading). When the store runs the
+    /// transaction again, `build` is called again and its last answer is the one given.
+    ///
+    /// # Errors
+    /// What `build` failed with, and nothing is written; as for [`JobStore::write_stepped`].
+    pub(super) fn write_stamped<T>(
+        &self,
+        build: &mut dyn FnMut(StoreTime) -> Result<(Txn, T), JobStoreError>,
+    ) -> Result<(T, Stepped), JobStoreError> {
+        let (mut made, mut failed, mut rows) = (None, None, None);
+        let mut wakes = BTreeSet::new();
+        let answer = self.store.txn_stamped(&mut |now| {
+            let (txn, value) = build(now).map_err(|error| failed = Some(error)).ok()?;
+            let txn = self.guard_txn(txn);
+            rows = row_count(&txn);
+            wakes = wakes_of(&txn);
+            made = Some(value);
+            Some(txn)
+        });
+        let writes = self.writes.fetch_add(1, Ordering::SeqCst);
+        self.tell(matches!(answer, Ok(Some(Ok(_)))), &wakes);
+        failed.map_or(Ok(()), Err)?;
+        // `build` answered, so the store applied what it built.
+        let declined = JobStoreError::Store(StoreError::Failed(DECLINED.to_owned()));
+        let (answer, value) = answer?.zip(made).ok_or(declined)?;
+        Ok((value, self.stepped(answer, writes, rows)?))
+    }
+
+    /// The answer of a write that `writes` writes came before, of a transaction of `rows` rows.
+    fn stepped(
+        &self,
+        answer: Result<Commit, Conflict>,
+        writes: u64,
+        rows: Option<u64>,
+    ) -> Result<Stepped, JobStoreError> {
+        match answer {
+            Ok(commit) => {
+                let step = Step {
+                    instance: self.instance,
+                    writes,
+                    revision: commit.revision,
+                    rows,
+                };
+                Ok(Ok((commit, step)))
+            }
             Err(conflict) => self.refuse_moved(conflict).map(Err),
         }
     }
@@ -148,9 +223,17 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         while txns.peek().is_some() {
             let batch: Vec<Txn> = txns.by_ref().take(GROUP).collect();
             let sent = u64::try_from(batch.len()).unwrap_or(u64::MAX);
+            let wakes: Vec<BTreeSet<Wake>> = batch.iter().map(wakes_of).collect();
             let answers = self.store.apply_batch(batch);
             self.writes.fetch_add(sent, Ordering::SeqCst);
-            for answer in answers? {
+            let answers = answers?;
+            // Only the transactions that committed are told of.
+            let committed = answers
+                .iter()
+                .zip(wakes)
+                .filter(|(answer, _)| answer.is_ok());
+            self.tell(true, &committed.flat_map(|(_, told)| told).collect());
+            for answer in answers {
                 held.push(match answer {
                     Ok(_) => true,
                     Err(conflict) => self.refuse_moved(conflict).map(|_| false)?,
@@ -207,8 +290,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 
     /// The store's head at the last commit that changed a job table, as far as the store's feed
     /// tells, or `None` for a store that tells no head. When the head moved since the last
-    /// reading, the feed's rows since are read: a page whose every row is a node row leaves the
-    /// answer as it was; a row of any other key, more rows than one page, or a feed that cannot
+    /// reading, the feed's rows since are read: a page whose every row is a node row or a row of
+    /// the learned sizes leaves the answer as it was; a row of any other key, more rows than one page, or a feed that cannot
     /// be read (trimmed past the last reading) moves it to the head now. Only ever moved too
     /// often, never too seldom: a reader then reads the tables again for nothing.
     fn tables_head(&self) -> Result<Option<Revision>, JobStoreError> {
@@ -219,7 +302,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let moved = match heads.seen {
             Some(seen) if seen == head => false,
             Some(seen) => self.store.changes(seen, FEED_PAGE).map_or(true, |page| {
-                let tables = page.rows.iter().any(|row| !row.key.starts_with(keys::NODE));
+                let tables = page.rows.iter().any(|row| is_table(&row.key));
                 tables || page.cursor < head
             }),
             None => true,
@@ -230,6 +313,12 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         heads.seen = Some(head);
         Ok(heads.tables)
     }
+}
+
+/// Whether a row of `key` is a job table's: not a host's node row, nor a row of the learned
+/// sizes (`sizes/`), which a pass does not read either.
+fn is_table(key: &str) -> bool {
+    !(key.starts_with(keys::NODE) | key.starts_with(keys::SIZES))
 }
 
 #[cfg(test)]
@@ -293,6 +382,19 @@ mod tests {
             assert_eq!(step.after(before), Some(after), "{id:?}");
             assert_eq!(step.after(after), None, "{id:?}");
         }
+    }
+
+    /// Asserts that two readings of one job store are of the same job store, before and after a
+    /// write, and that a reading of another job store over the same store is not. Catches a
+    /// reader that follows tables read from one job store with another's changes.
+    #[test]
+    fn readings_tell_whether_they_are_of_the_same_job_store() {
+        let (store, jobs) = opened();
+        let other = JobStore::new(Arc::clone(&store), RandomIds).expect("opens");
+        let before = reading(&jobs);
+        recorded(&jobs, job(Some("written")));
+        assert!(before.same_job_store(&reading(&jobs)));
+        assert!(!before.same_job_store(&reading(&other)));
     }
 
     /// Asserts that a step follows no reading with another commit between it and the step's:
@@ -426,6 +528,9 @@ mod tests {
             labels: std::collections::BTreeMap::new(),
             phase: js_agent_wire::Phase::Serving,
             agent_process: None,
+            agent_version: None,
+            swap_bytes: None,
+            agent_start_secs: None,
         };
         jobs.hello_node(&host, &hello).expect("a hello");
         assert_eq!(

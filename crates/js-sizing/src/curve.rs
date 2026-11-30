@@ -1,11 +1,17 @@
-//! The booked CPU curve of a shaped class: what a job of the class books at each 2 s slot
-//! of its age, the four checks that let a class book it, and what a running job of the
-//! class is still charged at each slot ahead of it.
+//! The booked CPU curve of a class: what a job of the class books at each 2 s slot of its
+//! age, the four checks that measure how well it fits, and what a running job of the class is
+//! still charged at each slot ahead of it.
+//!
+//! A class books its curve from its first kept run: each slot from the runs that reached it.
+//! More runs only refine it; nothing turns it flat for want of runs, and nothing widens it. A
+//! curve that is wrong is corrected by the host's reading, not by a margin. The four checks
+//! ([`Checks`]) gate nothing: they are measurements of the fit, for tuning.
 //!
 //! The curve is read from a [`Profile`] in sixteenths of a core and booked in millicores.
 //! All arithmetic is integer, so every architecture agrees.
 
-use crate::profile::{CHECK_RUNS, MIN_SLOT_RUNS, Profile, SLOT_SECS, START_SLOTS};
+use crate::profile::{CHECK_RUNS, Profile, SLOT_SECS, START_SLOTS};
+use crate::stored::{Reader, Writer};
 use std::collections::VecDeque;
 
 /// The slots of a curve: the start slots of 2 s, then the slot from 128 s on.
@@ -34,12 +40,32 @@ pub struct SeriesWindow {
 }
 
 impl SeriesWindow {
+    /// Writes the window's stored form ([`crate::StoredClass`]): each run's flag, oldest first.
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.len(self.runs.len());
+        self.runs.iter().for_each(|usable| out.flag(*usable));
+    }
+
+    /// Reads a window [`SeriesWindow::write`] wrote: at most [`CHECK_RUNS`] runs.
+    pub(crate) fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            runs: input.list(CHECK_RUNS, Reader::flag)?,
+        })
+    }
+
     /// Records one run; the window keeps the last [`CHECK_RUNS`].
     pub fn push(&mut self, usable: bool) {
-        self.runs.push_back(usable);
-        if self.runs.len() > CHECK_RUNS {
+        if self.runs.len() == CHECK_RUNS {
             self.runs.pop_front();
         }
+        self.runs.push_back(usable);
+    }
+
+    /// The bytes the window holds outside itself: its buffer, by its capacity, which never
+    /// grows past [`CHECK_RUNS`] runs.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.runs.capacity() * size_of::<bool>()
     }
 
     /// Runs in the window whose series was usable.
@@ -53,7 +79,8 @@ impl SeriesWindow {
     }
 }
 
-/// The four checks a class passes to book its curve; while any fails it books flat.
+/// The four checks of a class's curve, measured at each pass and gating nothing: a class books
+/// its curve whatever they say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Checks {
     /// Check 1: the profile scored [`CHECK_RUNS`] runs.
@@ -78,7 +105,8 @@ impl Checks {
         }
     }
 
-    /// Whether all four hold.
+    /// Whether all four hold (what the checks gated before they became measurements; still
+    /// counted on `/metrics`).
     pub fn pass(self) -> bool {
         self.scored && self.shaped && self.calibrated && self.usable
     }
@@ -105,9 +133,7 @@ fn millicores(sixteenths: u32) -> u64 {
     (u64::from(sixteenths) * 1000).div_ceil(16)
 }
 
-/// What a class books at each slot of a job's age, and how many kept runs reached each
-/// slot. A slot few runs reached books the class's flat number: a few runs say nothing
-/// of a 90th percentile.
+/// What a class books at each slot of a job's age, and how many kept runs reached each slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Curve {
     booking: Vec<u64>,
@@ -115,25 +141,42 @@ pub struct Curve {
 }
 
 impl Curve {
-    /// The curve of `profile` at `at_ms`. A start slot books the load-weighted 90th
-    /// percentile of its runs, and [`TAIL_SLOT`] the mean past 128 s, each held to
-    /// `clamp`, while at least [`MIN_SLOT_RUNS`] kept runs reached it; else it books
-    /// `flat_millis` held to `clamp`.
+    /// The curve of `profile` at `at_ms`. A start slot books the decayed mean of the kept runs
+    /// that reached it ([`Profile::slot_mean`]), held to `clamp`, from the first such run; one no
+    /// run reached (or whose runs are all too old to weigh) books `flat_millis` held to `clamp`.
+    /// [`TAIL_SLOT`] books the mean past 128 s, held to `clamp`, from the first run that lasted
+    /// past 128 s, else `flat_millis` so held. The mean, not the 90th percentile: booked for every
+    /// class, a slot's 90th percentile sits near the class's burst wherever its runs' bursts land
+    /// and books about three times what they use (`docs/design/placement-profiles-live.md`
+    /// section 2). A class with no kept run books `flat_millis` at every slot.
     pub fn of(profile: &Profile, flat_millis: u64, clamp: Clamp, at_ms: u64) -> Self {
         let flat = clamp.hold(flat_millis);
+        let means = profile.slot_means(at_ms);
         let mut booking = Vec::with_capacity(CURVE_SLOTS);
         let mut reach = Vec::with_capacity(CURVE_SLOTS);
-        for s in 0..START_SLOTS {
-            let runs = profile.slot_runs(s);
-            let own = profile.slot_p90(s, at_ms).filter(|_| runs >= MIN_SLOT_RUNS);
-            booking.push(own.map_or(flat, |v| clamp.hold(millicores(v))));
-            reach.push(runs);
+        for (s, mean) in means.into_iter().enumerate() {
+            booking.push(mean.map_or(flat, |v| clamp.hold(millicores(v))));
+            reach.push(profile.slot_runs(s));
         }
-        let runs = profile.tail_runs();
-        let own = profile.tail(at_ms).filter(|_| runs >= MIN_SLOT_RUNS);
-        booking.push(own.map_or(flat, |v| clamp.hold(millicores(v))));
-        reach.push(runs);
+        let tail = profile.tail(at_ms);
+        booking.push(tail.map_or(flat, |v| clamp.hold(millicores(v))));
+        reach.push(profile.tail_runs());
         Self { booking, reach }
+    }
+
+    /// The curve of a class that books one flat number, `flat_millis` at every slot, with the
+    /// reach of `profile`'s slots: a running job of the class is then charged its flat number
+    /// weighted by the share of the class's runs that lasted to each slot ahead
+    /// ([`Curve::charge`]), so a job near the end of its class's runs is charged less ahead
+    /// than one that just started, where a flat charge held it at every slot for as long as it
+    /// ran. A job booked flat still books `flat_millis` at every slot when it is placed.
+    pub fn level(profile: &Profile, flat_millis: u64) -> Self {
+        let mut reach: Vec<usize> = (0..START_SLOTS).map(|s| profile.slot_runs(s)).collect();
+        reach.push(profile.tail_runs());
+        Self {
+            booking: vec![flat_millis; CURVE_SLOTS],
+            reach,
+        }
     }
 
     /// What a job books at `slot`; a slot past [`TAIL_SLOT`] reads [`TAIL_SLOT`].
@@ -154,18 +197,18 @@ impl Curve {
 
     /// What a running job of this curve, `age_ms` old, is charged `k` slots ahead
     /// (`k == TAIL_SLOT` and more mean from 128 s on). A job in the tail books the tail. A
-    /// job whose own slot fewer than [`MIN_SLOT_RUNS`] kept runs reached has outlived the
-    /// recorded runs and books `flat_millis` throughout. Otherwise the booking of the slot
-    /// it will be in is weighted by survival, the share of the runs that reached the
-    /// job's slot that also reached that one, since the others had ended by then; a slot
-    /// no run reached charges 0. Products are rounded up.
+    /// job whose own slot no kept run reached has outlived the recorded runs and books
+    /// `flat_millis` throughout. Otherwise the booking of the slot it will be in is weighted by
+    /// survival, the share of the runs that reached the job's slot that also reached that one,
+    /// since the others had ended by then, from the first such run; a slot no run reached
+    /// charges 0. Products are rounded up.
     pub fn charge(&self, age_ms: u64, k: usize, flat_millis: u64) -> u64 {
         let i = age_slot(age_ms);
         if i == TAIL_SLOT {
             return self.booking(TAIL_SLOT);
         }
         let own = self.reach(i);
-        if own < MIN_SLOT_RUNS {
+        if own == 0 {
             return flat_millis;
         }
         let slot = i.saturating_add(k).min(TAIL_SLOT);

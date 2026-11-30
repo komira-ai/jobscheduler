@@ -16,12 +16,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use js_agent::lifecycle::{Exit, RunHandle, RunSpec, Runtime, Status};
 use js_agent::mac_accounts::Settings;
 use js_agent::mac_supervisor::SystemLauncher;
-use js_agent::native::{Ceiling, NativeConfig, NativeRuntime};
+use js_agent::native::{Ceiling, NativeConfig, NativeRuntime, ReadAllow};
 use js_agent_wire::NativeSpec;
-use js_mac_pool::seatbelt::AbsPath;
+use js_mac_pool::seatbelt::{AbsPath, ReadModel};
 
 use super::{
-    FakeAccounts, Scratch, TERM, config, native, open_pool, pool_settings, settle, spec_in,
+    FakeAccounts, Scratch, TERM, config, native, open_pool, pool_settings, reopen_pool, settle,
+    spec_in,
 };
 
 fn exited(code: i32) -> Status {
@@ -36,6 +37,7 @@ struct MacRig {
     rt: NativeRuntime,
     dir: Scratch,
     settings: Settings,
+    accounts: Arc<FakeAccounts>,
 }
 
 impl MacRig {
@@ -55,7 +57,30 @@ impl MacRig {
         let rt = NativeRuntime::over(Some(pool), launcher, config, TERM)
             .unwrap()
             .without_new_session();
-        Self { rt, dir, settings }
+        Self {
+            rt,
+            dir,
+            settings,
+            accounts,
+        }
+    }
+
+    /// A second runtime over the same state and the real supervisor, as the agent's next
+    /// process opens it: its pool keeps the accounts of the runs it takes back.
+    fn reopened(&self) -> NativeRuntime {
+        let pool = reopen_pool(&self.dir, &self.settings, &self.accounts);
+        let launcher = Arc::new(SystemLauncher::at(env!("CARGO_BIN_EXE_js-agent")));
+        let config = config(&self.dir, &self.settings);
+        NativeRuntime::over(Some(pool), launcher, config, TERM + 1)
+            .unwrap()
+            .without_new_session()
+    }
+
+    /// Replaces the runtime with [`MacRig::reopened`], the earlier one dropped as a process
+    /// that ends drops it: its supervisors are left running.
+    fn restart(&mut self) {
+        let next = self.reopened();
+        drop(std::mem::replace(&mut self.rt, next));
     }
 
     fn spec(&self, run_id: &str, body: NativeSpec) -> RunSpec {
@@ -459,6 +484,64 @@ ls "$2" >/dev/null 2>&1 && echo root-listed || echo root-refused
 (echo x > .kbf-tree/new) 2>/dev/null && echo wrote || echo write-refused
 ./.kbf-tree/run.sh 2>/dev/null || echo exec-refused"#;
 
+/// Starts run r1 under the real profile, with the trees root the one mount root that is no
+/// read deny (as `native_fs::denied_roots` makes the denies), or with it among the read
+/// denies too (`deny_root`), its tree at `rel` below the run's folder of the provider and run
+/// r2's tree at the same `rel` below r2's, and runs [`TREE_CHECKS`]: what it printed, once its
+/// link was found to lead to its tree and its tree was found unwritten.
+fn tree_checks(name: &str, deny_root: bool, rel: &str) -> (Status, String) {
+    use js_agent::lifecycle::FsPrepared;
+    use js_agent::native::MountRoot;
+
+    let mut rig = MacRig::with(&format!("{name}-{deny_root}"), |config, dir| {
+        let root = denied(dir, "trees");
+        let roots = vec![MountRoot {
+            path: root.as_str().into(),
+            read_only: true,
+            trees: true,
+        }];
+        config.read_denies = js_agent::native_fs::denied_roots(&roots)
+            .map(|root| AbsPath::new(&root.path).unwrap())
+            .collect();
+        if deny_root {
+            config.read_denies.push(root);
+        }
+        config.mount_roots = roots;
+    });
+    let root = fs::canonicalize(rig.dir.path("trees")).unwrap();
+    let (own, other) = (
+        root.join("mount-provider/aa/6a732e7231").join(rel),
+        root.join("mount-provider/aa/6a732e7232").join(rel),
+    );
+    for (tree, text) in [(&own, "tree one\n"), (&other, "tree two\n")] {
+        fs::create_dir_all(tree).unwrap();
+        fs::write(tree.join("data.txt"), text).unwrap();
+        let script = tree.join("run.sh");
+        fs::write(&script, "#!/bin/sh\necho ran\n").unwrap();
+        fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let mounts = tree_mount(&own);
+    assert_eq!(rig.rt.check_job_fs(&mounts, &[]), Ok(()));
+    assert_eq!(rig.rt.resolve_fs("r1", "", &mounts, 0), FsPrepared::Ready);
+    let (other, listed) = (other.display().to_string(), root.display().to_string());
+    let id = rig.start(
+        "r1",
+        "/bin/sh",
+        &["-c", TREE_CHECKS, "sh", other.as_str(), listed.as_str()],
+    );
+    let status = rig.settle(&id);
+    let tail = rig.rt.log_tail(&id).unwrap().unwrap();
+    let link = fs::read_link(rig.exec().join(".kbf-tree")).unwrap();
+    let wrote = own.join("new").exists();
+    rig.rt.remove(&id).unwrap();
+    assert_eq!(link, own);
+    assert!(!wrote, "the job wrote its tree");
+    (status, tail.stdout)
+}
+
+/// What [`TREE_CHECKS`] prints in a job that reads its own tree and nothing else.
+const OWN_TREE_ONLY: &str = "tree one\nother-refused\nroot-refused\nwrite-refused\nexec-refused\n";
+
 /// Asserts under the real profile, with the trees root the one mount root that is no read
 /// deny (as `native_fs::denied_roots` makes the denies), that a job reads its own tree
 /// through its link `exec/.kbf-tree`, is refused run B's tree beside it and the listing of the
@@ -469,67 +552,29 @@ ls "$2" >/dev/null 2>&1 && echo root-listed || echo root-refused
 /// hides every tree.
 #[test]
 fn a_job_reads_its_own_tree_and_nothing_else_below_the_trees_root() {
-    use js_agent::lifecycle::FsPrepared;
-    use js_agent::native::MountRoot;
-
-    let run = |deny_root: bool| {
-        let mut rig = MacRig::with(&format!("trees-{deny_root}"), |config, dir| {
-            let root = denied(dir, "trees");
-            let roots = vec![MountRoot {
-                path: root.as_str().into(),
-                read_only: true,
-                trees: true,
-            }];
-            config.read_denies = js_agent::native_fs::denied_roots(&roots)
-                .map(|root| AbsPath::new(&root.path).unwrap())
-                .collect();
-            if deny_root {
-                config.read_denies.push(root);
-            }
-            config.mount_roots = roots;
-        });
-        let root = fs::canonicalize(rig.dir.path("trees")).unwrap();
-        let (own, other) = (
-            root.join("mount-provider/aa/6a732e7231/0"),
-            root.join("mount-provider/aa/6a732e7232/0"),
-        );
-        for (tree, text) in [(&own, "tree one\n"), (&other, "tree two\n")] {
-            fs::create_dir_all(tree).unwrap();
-            fs::write(tree.join("data.txt"), text).unwrap();
-            let script = tree.join("run.sh");
-            fs::write(&script, "#!/bin/sh\necho ran\n").unwrap();
-            fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
-        }
-        let mounts = tree_mount(&own);
-        assert_eq!(rig.rt.check_job_fs(&mounts, &[]), Ok(()));
-        assert_eq!(rig.rt.resolve_fs("r1", "", &mounts, 0), FsPrepared::Ready);
-        let (other, listed) = (other.display().to_string(), root.display().to_string());
-        let id = rig.start(
-            "r1",
-            "/bin/sh",
-            &["-c", TREE_CHECKS, "sh", other.as_str(), listed.as_str()],
-        );
-        let status = rig.settle(&id);
-        let tail = rig.rt.log_tail(&id).unwrap().unwrap();
-        let link = fs::read_link(rig.exec().join(".kbf-tree")).unwrap();
-        let wrote = own.join("new").exists();
-        rig.rt.remove(&id).unwrap();
-        assert_eq!(link, own);
-        assert!(!wrote, "the job wrote its tree");
-        (status, tail.stdout)
-    };
     assert_eq!(
-        run(false),
-        (
-            exited(0),
-            "tree one\nother-refused\nroot-refused\nwrite-refused\nexec-refused\n".to_owned()
-        )
+        tree_checks("trees", false, "0"),
+        (exited(0), OWN_TREE_ONLY.to_owned())
     );
-    let (_, denied_root) = run(true);
+    let (_, denied_root) = tree_checks("trees", true, "0");
     assert!(
         !denied_root.starts_with("tree one"),
         "a job read its tree with the trees root denied: {denied_root}"
+    );
+}
+
+/// Asserts under the real profile that a job whose tree the provider answered under a
+/// numbered attempt (`<run>/a44/0`, as tierstore answers a source whose calls name attempt
+/// 44) is admitted, started, and reads its tree through its link, and is refused run B's tree
+/// of the same attempt, the listing of the root, a write into its tree and a run of a script
+/// there, as a job whose tree is unnumbered is. Catches the refusal at the lookup of every
+/// start whose provider answered a numbered attempt, which on the Macs is every start that
+/// mounts a tree, and a numbered tree granted wider than an unnumbered one.
+#[test]
+fn a_job_whose_tree_has_a_numbered_attempt_starts_and_reads_it() {
+    assert_eq!(
+        tree_checks("trees-a", false, "a44/0"),
+        (exited(0), OWN_TREE_ONLY.to_owned())
     );
 }
 
@@ -576,4 +621,78 @@ fn the_supervisor_of_a_removed_run_is_reaped() {
         rustix::process::test_kill_process(pid).is_err(),
         "the supervisor {pid:?} is still there, a zombie of the agent"
     );
+}
+
+/// Asserts that a job outlives the restart of the runtime that started it, with the real
+/// supervisor: the job waits for a file, the runtime is dropped and a second one opened over
+/// the same state, which lists the run (once) and polls it running; once the file is made, the
+/// job ends and the second runtime reads its exit from the supervisor's record, with what it
+/// printed, and removes it. Catches a restart that ends or loses a running job, and an end a
+/// supervisor recorded with no agent that is not read.
+#[test]
+fn a_job_runs_on_across_a_restart_and_its_exit_is_read_from_its_supervisor() {
+    let mut rig = MacRig::new("restart");
+    let go = rig.dir.path("go");
+    let script = "while [ ! -e \"$1\" ]; do /bin/sleep 0.05; done; echo ran on; exit 3";
+    let gate = go.display().to_string();
+    let id = rig.start("r1", "/bin/sh", &["-c", script, "sh", &gate]);
+    assert_eq!(rig.rt.poll(&id).unwrap(), Status::Running);
+    rig.restart();
+    let found = rig.rt.list_labelled().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, id);
+    assert_eq!(rig.rt.poll(&id).unwrap(), Status::Running);
+    fs::write(&go, "").unwrap();
+    assert_eq!(rig.settle(&id), exited(3));
+    let tail = rig.rt.log_tail(&id).unwrap().unwrap();
+    assert_eq!(tail.stdout, "ran on\n");
+    rig.rt.remove(&id).unwrap();
+    assert!(rig.rt.list_labelled().unwrap().is_empty());
+}
+
+/// Asserts that a job taken back after a restart is stopped as one the runtime started: the
+/// stop's `SIGTERM` reaches the job's process group, the real supervisor records the signal,
+/// and the run reads as a shell tells a job `SIGTERM` ended (143). Catches a run taken back
+/// that cannot be stopped, or whose stop reads as a lost run.
+#[test]
+fn a_job_taken_back_is_stopped_and_its_end_is_its_supervisors() {
+    let mut rig = MacRig::new("restart-stop");
+    let id = rig.start("r1", "/bin/sleep", &["600"]);
+    assert_eq!(rig.rt.poll(&id).unwrap(), Status::Running);
+    rig.restart();
+    assert_eq!(rig.rt.list_labelled().unwrap().len(), 1);
+    rig.rt
+        .stop(&id, std::time::Duration::from_secs(600))
+        .unwrap();
+    assert_eq!(rig.settle(&id), exited(128 + 15));
+    rig.rt.remove(&id).unwrap();
+}
+
+/// Asserts that under the allow read model the start-up self-test passes on this Mac with the
+/// real supervisor and the real profile: every step runs as the lent account, each denied place
+/// is refused under the profile and read without it, the pinned tree is read and `true` runs,
+/// so the runtime holds the assurance; and it leaves no canary in the shared places and no live
+/// lease. The canaries in `/Users/Shared` and `/private/var/tmp` are named for the rig's term
+/// and removed by the self-test itself.
+///
+/// Catches: a base set or a rule order that does not hold on this macOS build (a canary read
+/// under the profile, or the toolchain blocked), and steps that are never run as the account
+/// through the supervisor.
+#[test]
+fn the_allow_read_models_self_test_passes_under_the_real_supervisor_and_profile() {
+    let mut rig = MacRig::with("allow", |config, _| config.read_model = ReadModel::Allow);
+    let allow = ReadAllow::of_host(&js_agent::SystemCommands::default(), &[]).unwrap();
+    rig.rt = rig.rt.with_read_allow(allow);
+    rig.rt.self_test().unwrap();
+    assert!(rig.rt.read_allow_assured());
+    for left in [
+        format!("/Users/Shared/js-agent-self-test-{TERM}"),
+        format!("/private/var/tmp/js-agent-self-test-{TERM}"),
+    ] {
+        assert!(!std::path::Path::new(&left).exists(), "{left}");
+    }
+    let live = js_agent::native::Journal::new(&rig.dir.path("native-leases"))
+        .live()
+        .unwrap();
+    assert_eq!(live, Vec::<String>::new());
 }

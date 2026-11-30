@@ -1,7 +1,8 @@
 //! The requeue after a start a host refused ([`JobStore::requeue_held`]): a host held for
 //! maintenance refuses every start with the code `host-held`, a host with no room for the job
-//! refuses it with the code `no-capacity`, and a host still fetching the job's bundle refuses
-//! it with the code `bundle-pending`; each makes nothing, so the job goes back to the queue and its allocation is freed at once, as after a failed whole-host prepare, without
+//! refuses it with the code `no-capacity`, a host still fetching the job's bundle refuses
+//! it with the code `bundle-pending`, and a host whose input provider did not mount a source of
+//! the job within its agent's wait refuses it `input-unavailable: provider-wait`; each makes nothing, so the job goes back to the queue and its allocation is freed at once, as after a failed whole-host prepare, without
 //! counting a failure. One transaction whose preconditions are the versions of the
 //! rows it read, so a row that changed in between makes it [`JobStoreError::Stale`].
 
@@ -30,6 +31,10 @@ pub enum RequeuedFor {
     /// `bundle-pending`): the host is appended to no list. The fetch ends on its own, held or
     /// failed, so nothing counts these requeues; the job's queue deadline bounds the wait.
     BundlePending,
+    /// The host's input provider did not mount a source of the job within its agent's wait (the
+    /// agent's detail `input-unavailable: provider-wait`): the host is appended to
+    /// [`JobRecord::input_refusals`].
+    Input,
 }
 
 /// What the requeue after a start a host refused writes beside the move, as the caller decided
@@ -48,14 +53,16 @@ pub struct HeldRequeue {
 
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// A placed or starting job whose start the host of its allocation refused, as held, for
-    /// capacity or while it fetches the job's bundle, goes back to queued, in one transaction:
+    /// capacity, while it fetches the job's bundle or for its input provider's wait, goes back to
+    /// queued, in one transaction:
     ///
     /// - the job row, at its version, becomes queued with no host and no placement time (its
     ///   submit time is kept, so it keeps its place in the queue), takes `requeue`'s bars and
     ///   queue note, and appends the allocation's host to [`JobRecord::held_refusals`] when
     ///   `requeue` is for [`RequeuedFor::Held`] and to [`JobRecord::capacity_refusals`] when
-    ///   it is for [`RequeuedFor::Capacity`], and to neither when it is for
-    ///   [`RequeuedFor::BundlePending`]; its failed-prepare count is kept as it is;
+    ///   it is for [`RequeuedFor::Capacity`], to [`JobRecord::input_refusals`] when it is for
+    ///   [`RequeuedFor::Input`], and to none when it is for [`RequeuedFor::BundlePending`]; its
+    ///   failed-prepare count is kept as it is;
     /// - the allocation row, at its version, becomes freed with [`EndReason::Refused`] (the
     ///   host made no container, so there is nothing for it to confirm);
     /// - the rows `beside` gives for the freed allocation are put, as [`JobStore::free_with`]
@@ -100,9 +107,11 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let now = self.store.now()?;
         let mut held_refusals = job.held_refusals.clone();
         let mut capacity_refusals = job.capacity_refusals.clone();
+        let mut input_refusals = job.input_refusals.clone();
         match requeue.refused {
             RequeuedFor::Held => held_refusals.push(allocation.host.clone()),
             RequeuedFor::Capacity => capacity_refusals.push(allocation.host.clone()),
+            RequeuedFor::Input => input_refusals.push(allocation.host.clone()),
             RequeuedFor::BundlePending => {}
         }
         let mut queued = JobRecord {
@@ -112,6 +121,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             prepare_bars: requeue.prepare_bars,
             held_refusals,
             capacity_refusals,
+            input_refusals,
             ..job.clone()
         };
         queued.queue.apply_all(requeue.queue.as_slice(), now);

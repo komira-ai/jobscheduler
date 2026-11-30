@@ -3,24 +3,34 @@
 //!
 //! Where the lease server is, and the host id the agent registers under, come from the flags
 //! file now in place, read as `js-agent --flags-file` reads it (the same words as the update
-//! hook's: see [`Machine`]); the host authenticates by its own certificate and key when the flags
-//! file names `--host-cert` and `--host-key` (no bearer), else by the host credential in the
-//! agent's state root, else by the token file. Nothing here is an environment variable.
+//! hook's: see [`Machine`]); the host authenticates by its own certificate and key, which the
+//! flags file names with `--host-cert` and `--host-key`. Nothing here is an environment
+//! variable.
+//!
+//! What the agent the unit runs can take in place is read off its main process (see
+//! [`agent_of`]): `systemctl show` names it, its program (`/proc/<pid>/exe`, the program it runs
+//! even when the file was replaced since) prints the words of the stop that reaches it, and its
+//! command line (`/proc/<pid>/cmdline`) names the program the signal runs again and the flags
+//! that program starts on, the flags file read as it is now.
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::time::Duration;
 
 use js_mac_provision::daemon::AGENT_EXIT_TIMEOUT_SECS;
 use js_types::HostId;
-use js_update_hook::{Clock, Outcome, Step, Units};
+use js_update_hook::{Clock, Outcome, SYSTEMCTL, Step, Units};
 
-use crate::facts::SystemCommands;
+use crate::cli::{Cli, parse_agent_flags};
+use crate::facts::{CommandRunner, SystemCommands};
 use crate::own_host::{Lease, RequestLimit};
-use crate::update_hook::machine::{connect_with, platform_units};
+use crate::update_hook::machine::{connect_with, egress_of, platform_units};
+use crate::update_hook::step::stops_words;
 use crate::update_hook::{FLAGS_FILE_KEY, Machine, MachineLease, StopRunner, SystemClock};
 
 use super::reason::{Reason, Report};
-use super::steps::{self, Env};
+use super::steps::{self, Env, RunningAgent};
 use super::{Done, Params};
 use crate::update_hook::ArgsError;
 
@@ -31,12 +41,7 @@ use crate::update_hook::ArgsError;
 /// The flags file cannot be used (see the update hook's `flags_file` errors), or no valid host
 /// id can be had. The text starts with the params key, `flags_file`.
 fn lease_of(params: &Params, machine: &Machine<'_>) -> Result<Box<dyn Lease>, String> {
-    let mut connect = connect_with(
-        &params.flags_file,
-        &params.state_root,
-        &params.token_file,
-        machine,
-    )?;
+    let mut connect = connect_with(&params.flags_file, machine)?;
     let id = match connect.host_id.take() {
         Some(id) => id,
         None => {
@@ -52,25 +57,107 @@ fn lease_of(params: &Params, machine: &Machine<'_>) -> Result<Box<dyn Lease>, St
     )))
 }
 
-/// Runs `step` over `units` and `clock` and the rest of `machine`, on the host's root `/`.
-/// `artifact` is the staged release directory, which `prepare` needs and no other step takes;
-/// `prepare` without it fails `bad_args` and does nothing.
+/// What a step runs on besides the params and the rest of the machine.
+pub struct Tools<'a> {
+    /// The unit manager.
+    pub units: &'a dyn Units,
+    /// Time, and waiting for it to pass.
+    pub clock: &'a dyn Clock,
+    /// Runs `systemctl` (`show` for the unit's main process, `kill` for the signal of a
+    /// hand-over in place) and the agent's programs' `--version`.
+    pub runner: &'a dyn CommandRunner,
+    /// Where the processes are (`/proc` on a machine): `<pid>/cmdline` is a process's command
+    /// line and `<pid>/exe` its program.
+    pub proc: &'a Path,
+}
+
+/// The agent the unit runs, read off its main process: the pid `systemctl show` names, the
+/// `stops:` words of its program (`<pid>/exe` below `tools.proc`) and of the program its command
+/// line names (the one the signal runs again), and that command line parsed as the agent parses
+/// it, its flags file read as it is now.
+///
+/// # Errors
+/// The unit has no main process (on a Mac `systemctl` is not there), or its command line cannot
+/// be read or is not the agent's.
+fn agent_of(
+    params: &Params,
+    machine: &Machine<'_>,
+    tools: &Tools<'_>,
+) -> Result<RunningAgent, String> {
+    let unit = params.unit.as_str();
+    let args = ["show", "--property=MainPID", "--value", "--", unit];
+    let shown = tools
+        .runner
+        .run(SYSTEMCTL, &args)
+        .map_err(|why| format!("cannot read the main process of {unit}: {why}"))?;
+    let pid = shown
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|pid| *pid != 0)
+        .ok_or_else(|| format!("{unit} has no main process"))?;
+    let dir = tools.proc.join(pid.to_string());
+    let line = std::fs::read(dir.join("cmdline"))
+        .map_err(|why| format!("cannot read the command line of process {pid} of {unit}: {why}"))?;
+    let args = words_of(&line);
+    let program = args.first().cloned().unwrap_or_default();
+    let cli = parse_agent_flags(args, machine.euid, machine.flags)
+        .map_err(|why| format!("the command line of process {pid} of {unit}: {why}"))?;
+    let stops = |program: &Path| {
+        let printed = tools.runner.run(&program.to_string_lossy(), &["--version"]);
+        printed.as_deref().map(stops_words).unwrap_or_default()
+    };
+    Ok(RunningAgent {
+        running: stops(&dir.join("exe")),
+        next: stops(Path::new(&program)),
+        crun: crun_of(&cli),
+        egress: egress_of(&cli),
+        state_root: cli.state_root,
+    })
+}
+
+/// Whether the agent's flags `cli` run its jobs on crun: neither `--no-jobs` nor the container
+/// engine (`--allow-container-engine`).
+#[cfg(target_os = "linux")]
+fn crun_of(cli: &Cli) -> bool {
+    !cli.no_jobs && !cli.os.allow_container_engine
+}
+
+/// Off Linux there is no crun.
+#[cfg(not(target_os = "linux"))]
+fn crun_of(_cli: &Cli) -> bool {
+    false
+}
+
+/// The words of a command line as `/proc/<pid>/cmdline` holds it: each ended by a NUL.
+fn words_of(line: &[u8]) -> Vec<OsString> {
+    let line = line.strip_suffix(&[0]).unwrap_or(line);
+    line.split(|byte| *byte == 0)
+        .map(|word| OsString::from_vec(word.to_vec()))
+        .collect()
+}
+
+/// Runs `step` over `tools` and the rest of `machine`, on the host's root `/`. `artifact` is
+/// the staged release directory, which `prepare` needs and no other step takes; `prepare`
+/// without it fails `bad_args` and does nothing.
 #[must_use]
 pub fn run_on(
     step: Step,
     artifact: Option<&Path>,
     params: &Params,
     machine: &Machine<'_>,
-    units: &dyn Units,
-    clock: &dyn Clock,
+    tools: &Tools<'_>,
 ) -> Done {
     let lease = |params: &Params| lease_of(params, machine);
+    let agent = |params: &Params| agent_of(params, machine, tools);
     let env = Env {
-        units,
-        clock,
+        units: tools.units,
+        clock: tools.clock,
         stat: machine.stat,
         lease: &lease,
         root: Path::new("/"),
+        runner: tools.runner,
+        agent: &agent,
     };
     match (step, artifact) {
         (Step::Prepare, Some(staged)) => steps::prepare(&env, params, staged),
@@ -86,8 +173,8 @@ pub fn run_on(
 }
 
 /// Runs `step` on this machine: the unit manager of the platform (`systemctl`, or `launchctl`
-/// with the kickstart held back while the flags file is absent) and the real clock. `artifact`
-/// is as [`run_on`] takes it.
+/// with the kickstart held back while the flags file is absent), the real clock, the system's
+/// programs and `/proc`. `artifact` is as [`run_on`] takes it.
 #[must_use]
 pub fn run_step(
     step: Step,
@@ -98,5 +185,11 @@ pub fn run_step(
     let commands = SystemCommands::default();
     let stop = StopRunner::new(Duration::from_secs(u64::from(AGENT_EXIT_TIMEOUT_SECS)));
     let units = platform_units(&commands, &stop, &params.flags_file);
-    run_on(step, artifact, params, machine, &units, &SystemClock)
+    let tools = Tools {
+        units: &units,
+        clock: &SystemClock,
+        runner: &commands,
+        proc: Path::new("/proc"),
+    };
+    run_on(step, artifact, params, machine, &tools)
 }

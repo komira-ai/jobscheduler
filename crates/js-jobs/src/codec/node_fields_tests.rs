@@ -13,7 +13,7 @@ use super::{decode_node, encode_node};
 use crate::codec::tests::{at, framed, with, without};
 use crate::codec::{Carried, DecodeError, FORMAT, LATER_FORMAT, field_of};
 use crate::ids::JobId;
-use crate::node::{AppliedBeat, LoadReading, NodeRecord, NodeState, SessionDigest};
+use crate::node::{AppliedBeat, LoadReading, NodeRecord, NodeState, Orphan, SessionDigest};
 
 fn host(text: &str) -> HostId {
     HostId::new(text).expect("a host")
@@ -72,12 +72,16 @@ fn full_node() -> NodeRecord {
         shape: Some(booked()),
         labels: pairs(&[("os", "linux"), ("rack", "r1")]),
         agent_process: Some("proc-9".to_owned()),
+        agent_version: Some("2.0.1".to_owned()),
+        swap_bytes: Some(32 << 30),
+        agent_start_secs: Some(1_700_000_000),
         state: NodeState {
             phase: Phase::Draining,
             load: Some(load()),
             first_listing_pending: true,
             last_listing_clean: false,
             missing_in_a_row: BTreeMap::from([(job("job-1"), 1), (job("job-2"), 2)]),
+            orphans: BTreeMap::new(),
         },
         last_beat: Some(AppliedBeat {
             epoch: 3,
@@ -99,12 +103,16 @@ fn bare_node() -> NodeRecord {
         shape: None,
         labels: BTreeMap::new(),
         agent_process: None,
+        agent_version: None,
+        swap_bytes: None,
+        agent_start_secs: None,
         state: NodeState {
             phase: Phase::Serving,
             load: None,
             first_listing_pending: false,
             last_listing_clean: true,
             missing_in_a_row: BTreeMap::new(),
+            orphans: BTreeMap::new(),
         },
         last_beat: None,
         heard_at: at(2),
@@ -258,6 +266,9 @@ fn the_node_layout_is_pinned() {
             framed(&[b"job-1", &1u32.to_be_bytes(), b"job-2", &2u32.to_be_bytes()]),
         ),
         (13, b"proc-9".to_vec()),
+        (14, [number(3), b"2.0.1".to_vec()].concat()),
+        (17, [number(3), number(32 << 30)].concat()),
+        (18, [number(3), number(1_700_000_000)].concat()),
     ];
     fields.extend(shape_fields(20, 2000, 4096, 2, "a100", 9, &[b"zone", b"a"]));
     fields.extend(shape_fields(
@@ -308,8 +319,8 @@ fn the_optional_markers_are_written_only_when_set() {
 }
 
 // Catches a row holding only the required fields read as anything but the defaults: no
-// session, shape, labels, load, beat or missed container, the phase quarantined, the first
-// listing applied and the last listing clean.
+// session, shape, labels, load, beat, missed container, agent process or agent version, the
+// phase quarantined, the first listing applied and the last listing clean.
 #[test]
 fn a_row_with_only_the_required_fields_reads_as_the_defaults() {
     assert_eq!(
@@ -323,12 +334,16 @@ fn a_row_with_only_the_required_fields_reads_as_the_defaults() {
             shape: None,
             labels: BTreeMap::new(),
             agent_process: None,
+            agent_version: None,
+            swap_bytes: None,
+            agent_start_secs: None,
             state: NodeState {
                 phase: Phase::Quarantined,
                 load: None,
                 first_listing_pending: false,
                 last_listing_clean: true,
                 missing_in_a_row: BTreeMap::new(),
+                orphans: BTreeMap::new(),
             },
             last_beat: None,
             heard_at: at(6),
@@ -530,4 +545,247 @@ fn the_agent_process_is_optional_and_additive() {
     assert_eq!(decode_node(&row), Ok(node));
     let bad = with(&row, 13, &[0xff, 0xfe]);
     assert!(decode_node(&bad).is_err(), "a text that is not UTF-8");
+}
+
+// Catches an agent version lost, invented or misread by the codec: a row written before the
+// field (the required fields only) reads with none, a record with none writes no tag 14, a
+// record with one writes the row's epoch and then the text and reads it back, an empty text
+// reads back empty, and a value too short to hold an epoch or whose text is not UTF-8 is
+// refused.
+#[test]
+fn the_agent_version_is_optional_and_additive() {
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.agent_version),
+        Ok(None),
+        "a row from before the field"
+    );
+    let mut node = bare_node();
+    assert_eq!(field_of(&node_row(&node), 14), None);
+    node.agent_version = Some("0.9.4".to_owned());
+    let row = node_row(&node);
+    assert_eq!(
+        field_of(&row, 14),
+        Some([number(1), b"0.9.4".to_vec()].concat())
+    );
+    assert_eq!(decode_node(&row), Ok(node.clone()));
+    node.agent_version = Some(String::new());
+    assert_eq!(decode_node(&node_row(&node)), Ok(node.clone()));
+
+    for short in [Vec::new(), vec![0; 7]] {
+        assert_eq!(
+            decode_node(&with(&row, 14, &short)),
+            Err(DecodeError::BadLength { tag: 14 }),
+            "{} bytes",
+            short.len()
+        );
+    }
+    let bad = [number(1), vec![0xff, 0xfe]].concat();
+    assert_eq!(
+        decode_node(&with(&row, 14, &bad)),
+        Err(DecodeError::NotUtf8 { tag: 14 })
+    );
+}
+
+// Catches the version of an earlier session read as that of the agent now in session. A build
+// that does not know tag 14 carries it, so a hello it takes moves the epoch on and leaves the
+// tag as the hello before wrote it: that row reads with no version, a rewrite of it drops the
+// tag, and a beat such a build applies (the epoch unchanged) leaves the version readable.
+#[test]
+fn a_version_another_epoch_wrote_reads_as_none() {
+    let mut node = full_node();
+    node.epoch = 4;
+    node.carried = Carried::default();
+    let ours = node_row(&node);
+    let earlier_hello = with(&ours, 2, &number(5));
+    let read = decode_node(&earlier_hello).expect("a row");
+    assert_eq!((read.epoch, read.agent_version.clone()), (5, None));
+    assert_eq!(field_of(&node_row(&read), 14), None, "the rewrite");
+
+    let earlier_beat = with(&ours, 11, &number(99));
+    assert_eq!(
+        decode_node(&earlier_beat).map(|node| node.agent_version),
+        Ok(Some("2.0.1".to_owned()))
+    );
+}
+
+// Catches a swap size lost, invented or misread by the codec: a row written before the field
+// (the required fields only) reads with none, a record with none writes no tag 17, a record with
+// one (0, a host with no swap, included) writes the row's epoch and then the size and reads it
+// back, and a value that is not two u64 (too short for the epoch, or with a size of the wrong
+// width) is refused.
+#[test]
+fn the_swap_size_is_optional_and_additive() {
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.swap_bytes),
+        Ok(None),
+        "a row from before the field"
+    );
+    let mut node = bare_node();
+    assert_eq!(field_of(&node_row(&node), 17), None);
+    for size in [0, 32 << 30] {
+        node.swap_bytes = Some(size);
+        let row = node_row(&node);
+        assert_eq!(field_of(&row, 17), Some([number(1), number(size)].concat()));
+        assert_eq!(decode_node(&row), Ok(node.clone()));
+    }
+    let row = node_row(&node);
+    for bad in [Vec::new(), vec![0; 7], vec![0; 8], vec![0; 15], vec![0; 17]] {
+        assert_eq!(
+            decode_node(&with(&row, 17, &bad)),
+            Err(DecodeError::BadLength { tag: 17 }),
+            "{} bytes",
+            bad.len()
+        );
+    }
+}
+
+// Catches the swap size of an earlier session read as that of the host now in session. A build
+// that does not know tag 17 carries it, so a hello it takes moves the epoch on and leaves the tag
+// as the hello before wrote it: that row reads with no swap size, a rewrite of it drops the tag,
+// and a beat such a build applies (the epoch unchanged) leaves the size readable.
+#[test]
+fn a_swap_size_another_epoch_wrote_reads_as_none() {
+    let mut node = full_node();
+    node.epoch = 4;
+    node.carried = Carried::default();
+    let ours = node_row(&node);
+    let earlier_hello = with(&ours, 2, &number(5));
+    let read = decode_node(&earlier_hello).expect("a row");
+    assert_eq!((read.epoch, read.swap_bytes), (5, None));
+    assert_eq!(field_of(&node_row(&read), 17), None, "the rewrite");
+
+    let earlier_beat = with(&ours, 11, &number(99));
+    assert_eq!(
+        decode_node(&earlier_beat).map(|node| node.swap_bytes),
+        Ok(Some(32 << 30))
+    );
+}
+
+// Catches a start time lost, invented or misread by the codec: a row written before the field
+// (the required fields only) reads with none, a record with none writes no tag 18, a record with
+// one (0 included) writes the row's epoch and then the time and reads it back, and a value that
+// is not two u64 (too short for the epoch, or with a time of the wrong width) is refused.
+#[test]
+fn the_agent_start_time_is_optional_and_additive() {
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.agent_start_secs),
+        Ok(None),
+        "a row from before the field"
+    );
+    let mut node = bare_node();
+    assert_eq!(field_of(&node_row(&node), 18), None);
+    for start in [0, 1_700_000_000] {
+        node.agent_start_secs = Some(start);
+        let row = node_row(&node);
+        assert_eq!(
+            field_of(&row, 18),
+            Some([number(1), number(start)].concat())
+        );
+        assert_eq!(decode_node(&row), Ok(node.clone()));
+    }
+    let row = node_row(&node);
+    for bad in [Vec::new(), vec![0; 7], vec![0; 8], vec![0; 15], vec![0; 17]] {
+        assert_eq!(
+            decode_node(&with(&row, 18, &bad)),
+            Err(DecodeError::BadLength { tag: 18 }),
+            "{} bytes",
+            bad.len()
+        );
+    }
+}
+
+// Catches the start time of an earlier session read as that of the agent now in session. A build
+// that does not know tag 18 carries it, so a hello it takes moves the epoch on and leaves the tag
+// as the hello before wrote it: that row reads with no start time, a rewrite of it drops the
+// tag, and a beat such a build applies (the epoch unchanged) leaves the time readable.
+#[test]
+fn an_agent_start_time_another_epoch_wrote_reads_as_none() {
+    let mut node = full_node();
+    node.epoch = 4;
+    node.carried = Carried::default();
+    let ours = node_row(&node);
+    let earlier_hello = with(&ours, 2, &number(5));
+    let read = decode_node(&earlier_hello).expect("a row");
+    assert_eq!((read.epoch, read.agent_start_secs), (5, None));
+    assert_eq!(field_of(&node_row(&read), 18), None, "the rewrite");
+
+    let earlier_beat = with(&ours, 11, &number(99));
+    assert_eq!(
+        decode_node(&earlier_beat).map(|node| node.agent_start_secs),
+        Ok(Some(1_700_000_000))
+    );
+}
+
+fn orphan(secs: u64, end_asked: bool) -> Orphan {
+    Orphan {
+        first_seen: StoreTime::from_duration(Duration::new(secs, 7)),
+        end_asked,
+    }
+}
+
+// Catches orphans lost or changed on the way through a row, and a change of the bytes an
+// earlier build reads: each orphan is its id and first-seen time under tag 15, the ones an
+// operator asked to end are listed under tag 16 (absent when there is none), and a row with
+// no orphan writes neither tag (the bare row's layout is pinned above).
+#[test]
+fn the_orphans_read_back_as_written_and_their_layout_is_pinned() {
+    let mut node = bare_node();
+    node.state.orphans = BTreeMap::from([
+        ("ghost-1".to_owned(), orphan(5, false)),
+        ("ghost-2".to_owned(), orphan(6, true)),
+    ]);
+    let row = node_row(&node);
+    assert_eq!(decode_node(&row), Ok(node.clone()));
+    assert_eq!(
+        field_of(&row, 15),
+        Some(framed(&[b"ghost-1", &time(5, 7), b"ghost-2", &time(6, 7)]))
+    );
+    assert_eq!(field_of(&row, 16), Some(framed(&[b"ghost-2"])));
+
+    node.state.orphans = BTreeMap::from([("ghost-1".to_owned(), orphan(5, false))]);
+    let row = node_row(&node);
+    assert_eq!(field_of(&row, 16), None);
+    assert_eq!(decode_node(&row), Ok(node));
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.state.orphans),
+        Ok(BTreeMap::new())
+    );
+}
+
+// Catches an orphan map that does not parse taken for one: a time that is not twelve bytes,
+// an id named twice and an id without its time are each the error that names the field.
+#[test]
+fn every_malformed_orphan_field_is_an_error() {
+    let mut node = bare_node();
+    node.state.orphans = BTreeMap::from([("ghost-1".to_owned(), orphan(5, true))]);
+    let row = node_row(&node);
+    let at = time(5, 7);
+    let cases: [(&[&[u8]], DecodeError); 3] = [
+        (&[b"ghost-1", &[0, 1]], DecodeError::BadLength { tag: 15 }),
+        (
+            &[b"ghost-1", &at, b"ghost-1", &at],
+            DecodeError::BadValue { tag: 15 },
+        ),
+        (&[b"ghost-1"], DecodeError::BadValue { tag: 15 }),
+    ];
+    for (items, error) in cases {
+        assert_eq!(
+            decode_node(&with(&row, 15, &framed(items))),
+            Err(error),
+            "orphans {items:?}"
+        );
+    }
+}
+
+// Catches a row refused for an operator's end of a job that is no orphan of it (data another
+// build may write): the id is passed by, and the orphans read as the other tag holds them.
+#[test]
+fn an_end_of_a_job_that_is_no_orphan_is_passed_by() {
+    let mut node = bare_node();
+    node.state.orphans = BTreeMap::from([("ghost-1".to_owned(), orphan(5, false))]);
+    let row = node_row(&node);
+    let stray = with(&row, 16, &framed(&[b"ghost-9"]));
+    assert_eq!(decode_node(&stray), Ok(node));
+    let alone = decode_node(&without(&stray, 15)).map(|node| node.state.orphans);
+    assert_eq!(alone, Ok(BTreeMap::new()));
 }

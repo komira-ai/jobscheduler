@@ -46,7 +46,9 @@ pub(crate) mod dispatch_fields;
 mod file_fields;
 pub(crate) mod host_fields;
 mod key_fields;
+mod lost_fields;
 mod mark_fields;
+mod memory_retry_fields;
 pub(crate) mod node_fields;
 mod queue_fields;
 mod result_fields;
@@ -69,7 +71,9 @@ pub(crate) const FORMAT: u8 = 1;
 /// The tags of a job row (whole-host tags 45, 46, 59 and 63 are in `whole_fields`, isolation tag
 /// 47 in `host_fields`, queue tags 48 to 53 in `queue_fields`, 54 to 58 in `rootfs_fields`, the
 /// history key 66 in `key_fields`, the callback 68 in `callback_fields`, the retry policy 67 and
-/// the attempts 69 to 73 in `attempt_fields`).
+/// the attempts 69 to 73 in `attempt_fields`, the usage's CPU tags 60 to 62, the series 64 and 65
+/// and the usage's swap peak 74 in `result_fields`, the lost cause 75 in `lost_fields`, the
+/// memory after a kill at the job's own limit 77 in `memory_retry_fields`).
 pub(crate) mod job_tag {
     /// The job's id (text).
     pub const ID: u16 = 1;
@@ -397,6 +401,7 @@ pub(crate) fn encode_job(job: &JobRecord) -> Result<Vec<u8>, JobStoreError> {
     row.put_opt(t::RETENTION_ENDS, job.retention_ends.map(time));
     result_fields::put_result(&mut row, job.result.as_ref());
     rootfs_fields::put_detail(&mut row, job.start_failure_detail.as_deref());
+    lost_fields::put_job(&mut row, job.lost_cause);
     row.put_opt(t::DEADLINE_FLOOR, job.deadline_floor.map(time));
     row.put_opt(
         t::CLIENT,
@@ -405,6 +410,7 @@ pub(crate) fn encode_job(job: &JobRecord) -> Result<Vec<u8>, JobStoreError> {
     whole_fields::put_job(&mut row, job);
     queue_fields::put_job(&mut row, &job.queue);
     attempt_fields::put_job(&mut row, &job.attempt)?;
+    memory_retry_fields::put_job(&mut row, job.retry_memory_bytes);
     let format = rootfs_fields::format_of(job.spec.image.as_ref());
     row.finish_as(format, &job.carried)
 }
@@ -913,6 +919,7 @@ pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
         cancel_requested_at,
         result,
         start_failure_detail,
+        lost_cause: lost_fields::take_job(&mut fields),
         retention_ends,
         deadline_floor: fields.opt(t::DEADLINE_FLOOR, time_of)?,
         client,
@@ -920,8 +927,10 @@ pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
         prepare_bars: whole.prepare_bars,
         held_refusals: whole.held_refusals,
         capacity_refusals: whole.capacity_refusals,
+        input_refusals: whole.input_refusals,
         queue: queue_fields::take_job(&mut fields)?,
         attempt: attempt_fields::take_job(&mut fields)?,
+        retry_memory_bytes: memory_retry_fields::take_job(&mut fields),
         carried: fields.carried(),
     })
 }
@@ -953,7 +962,8 @@ pub(crate) fn decode_allocation(row: &[u8]) -> Result<AllocationRecord, DecodeEr
     let created_at = fields.need(t::CREATED_AT, time_of)?;
     let freed_at = fields.opt(t::FREED_AT, time_of)?;
     let end_reason = fields.opt(t::END_REASON, reason_of)?;
-    let (prepare_deadline, wall_limit_secs, sized_from) = whole_fields::take_alloc(&mut fields)?;
+    let (prepare_deadline, wall_limit_secs, sized_from, prediction) =
+        whole_fields::take_alloc(&mut fields)?;
     Ok(AllocationRecord {
         job,
         allocation_id,
@@ -967,6 +977,7 @@ pub(crate) fn decode_allocation(row: &[u8]) -> Result<AllocationRecord, DecodeEr
         prepare_deadline,
         wall_limit_secs,
         sized_from,
+        prediction,
         carried: fields.carried(),
     })
 }
@@ -978,3 +989,7 @@ mod tests;
 #[cfg(test)]
 #[path = "codec_props.rs"]
 mod props;
+
+#[cfg(test)]
+#[path = "codec_props_prediction.rs"]
+mod prediction_props;

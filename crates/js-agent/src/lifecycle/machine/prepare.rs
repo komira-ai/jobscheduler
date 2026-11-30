@@ -2,8 +2,8 @@
 //! the image of each image layer), for the directories its providers make for the layers
 //! and mounts that name one (`providing`), and for the lookups and then the assembly of its
 //! file system ([`Runtime::resolve_fs`], [`Runtime::assemble_fs`]), each off the worker,
-//! asking the runtime again at every step; then its container is created, unless the run
-//! was stopped or its lease ended first.
+//! asking the runtime again at every step; then its container is created, unless the job
+//! was stopped first.
 //!
 //! A start with layers or mounts runs its independent waits side by side. At its admission,
 //! before the worker's step returns, its providers are asked to prepare their sources, its
@@ -22,21 +22,22 @@
 //! ([`Runtime::begin_create`]): the start then waits as `starting` in the phase `Creating`, its
 //! slot booked, and the runtime is asked at every step until the create answers, so a create
 //! that is slow (a slow disk under its sidecar's sync, a slow supervisor) holds its own start
-//! and no other. A stop, a cancel or the end of its lease that comes meanwhile waits for the
+//! and no other. A stop that comes meanwhile waits for the
 //! answer: a container that was made is then stopped as any running one is.
 //!
 //! [`Runtime::resolve_fs`]: crate::lifecycle::Runtime::resolve_fs
 //! [`Runtime::assemble_fs`]: crate::lifecycle::Runtime::assemble_fs
 //! [`Runtime::begin_create`]: crate::lifecycle::Runtime::begin_create
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
-use js_agent_wire::{Isolation, JobSpec};
+use js_agent_wire::{Isolation, JobSpec, refusal};
 
-use super::job::{Given, Keyed, Phase, Stage, Waiting, run_spec};
+use super::job::{Given, Phase, Stage, Waiting, run_spec};
 use super::providing::{Follow, Providing, follow};
 use super::timeline::mark_at;
-use super::{Bound, Failure, Lifecycle, runtime_failure};
+use super::{Bound, Failure, Lifecycle, reason, runtime_failure};
 use crate::lifecycle::runtime::{
     Created, FsPrepared, JobFs, Prepared, ResolvedMount, RunHandle, Runtime, RuntimeError, Ticket,
 };
@@ -75,7 +76,7 @@ fn ask(
 enum Next {
     /// It waits on.
     Wait,
-    /// It ends without a container, as asked or at the end of its lease.
+    /// It ends without a container, as asked.
     End,
     /// Its preparation failed.
     Fail(Failure),
@@ -98,20 +99,18 @@ impl Lifecycle {
     /// the worker.
     pub(super) fn prepare_or_begin(
         &mut self,
-        (spec, keyed): (&JobSpec, Keyed),
+        spec: &JobSpec,
         given: &Given,
         (mounts, slot, booked): (Vec<ResolvedMount>, u32, u64),
-        received: u64,
         events: &mut Vec<Event>,
     ) {
-        let at = (None, u64::MAX);
         // The providers are asked first, before the images: a provider fetches while the
         // image is pulled and the container made.
         let now = self.clock.now_ms();
-        let providing = match self.provide(&spec.run_id, &given.fs, now) {
+        let providing = match self.provide(&spec.run_id, &given.fs, now, events) {
             Ok(providing) => providing,
             Err(failure) => {
-                self.settle((spec, keyed), Err(failure), (slot, booked), at, events);
+                self.settle(spec, Err(failure), (slot, booked), None, events);
                 return;
             }
         };
@@ -123,28 +122,17 @@ impl Lifecycle {
             Ok(tickets) => tickets,
             Err(why) => {
                 let failure = runtime_failure(&why);
-                self.settle((spec, keyed), Err(failure), (slot, booked), at, events);
+                self.settle(spec, Err(failure), (slot, booked), None, events);
                 return;
             }
         };
         let phase = match (given.fs.is_empty(), tickets.is_empty()) {
             (true, true) => {
-                let begun = self.begin(
-                    (spec, keyed),
-                    given,
-                    (mounts.clone(), None),
-                    (slot, booked),
-                    events,
-                );
+                let begun = self.begin(spec, given, (mounts.clone(), None), (slot, booked), events);
                 let Some(started) = begun else {
-                    return self.wait_created(
-                        (spec, keyed),
-                        given,
-                        (mounts, slot, booked),
-                        received,
-                    );
+                    return self.wait_created(spec, given, (mounts, slot, booked));
                 };
-                self.settle((spec, keyed), started, (slot, booked), at, events);
+                self.settle(spec, started, (slot, booked), None, events);
                 return;
             }
             (true, false) => Phase::Images,
@@ -152,7 +140,7 @@ impl Lifecycle {
                 match self.resolve_and_make_dirs((spec, given), providing, (slot, booked), events) {
                     Ok(phase) => phase,
                     Err(failure) => {
-                        self.settle((spec, keyed), Err(failure), (slot, booked), at, events);
+                        self.settle(spec, Err(failure), (slot, booked), None, events);
                         return;
                     }
                 }
@@ -166,19 +154,17 @@ impl Lifecycle {
             booked,
             tickets,
             phase,
-            lease_end_ms: lease_end(spec, received),
         };
-        self.hold_waiting((spec, keyed), waiting);
+        self.hold_waiting(spec, waiting);
     }
 
     /// Holds the start `spec`, whose create the runtime makes off the worker, as `starting`
     /// until the create answers.
     fn wait_created(
         &mut self,
-        (spec, keyed): (&JobSpec, Keyed),
+        spec: &JobSpec,
         given: &Given,
         (mounts, slot, booked): (Vec<ResolvedMount>, u32, u64),
-        received: u64,
     ) {
         let waiting = Waiting {
             spec: spec.clone(),
@@ -188,34 +174,32 @@ impl Lifecycle {
             booked,
             tickets: Vec::new(),
             phase: Phase::Creating,
-            lease_end_ms: lease_end(spec, received),
         };
-        self.hold_waiting((spec, keyed), waiting);
+        self.hold_waiting(spec, waiting);
     }
 
     /// Records how a start went: a running job (its wall-time limit begins now, after any
-    /// wait for the image, and ends no later than `cap`, the end of its lease), or a
+    /// wait for the image), or a
     /// `failed_to_start` result whose cleanup is owed. It takes the place of the job at
     /// `replace` (a start that waited), or is added.
     pub(super) fn settle(
         &mut self,
-        (spec, keyed): (&JobSpec, Keyed),
+        spec: &JobSpec,
         started: Result<RunHandle, Failure>,
         (slot, booked): (u32, u64),
-        (replace, cap): (Option<usize>, u64),
+        replace: Option<usize>,
         events: &mut Vec<Event>,
     ) {
         let run_id = &spec.run_id;
-        let mut job = match started {
+        let job = match started {
             Ok(id) => {
                 self.mark(run_id, "created");
                 let timeline = self.take_timeline(run_id, &id);
                 let now = self.clock.now_ms();
-                let deadline = now.saturating_add(spec.limits.wall_ms).min(cap);
+                let deadline = now.saturating_add(spec.limits.wall_ms);
                 let cgroup = self.runtime.cgroup(&id);
                 let mut job =
                     super::Job::of(spec, Stage::Running(id), deadline, Some(slot), booked);
-                job.started_at(now);
                 job.cgroup = cgroup;
                 job.sizing = self.sizing.remove(run_id);
                 events.push(Event::Started {
@@ -236,7 +220,7 @@ impl Lifecycle {
                     job.taint(&mut self.taint, super::blind_taint(run_id), events);
                 }
                 job.result =
-                    Some(job.report(js_agent_wire::Outcome::FailedToStart, None, Some(why)));
+                    Some(job.report(js_agent_wire::Outcome::FailedToStart, None, Some(&*why)));
                 job.note(finding, message, events);
                 events.push(Event::ResultReady {
                     run_id: run_id.clone(),
@@ -246,7 +230,6 @@ impl Lifecycle {
                 job
             }
         };
-        job.keyed = keyed;
         match replace {
             Some(index) => self.jobs[index] = job,
             None => self.jobs.push(job),
@@ -255,7 +238,7 @@ impl Lifecycle {
 
     /// Holds a start that waits as `starting`, booking its slot, with what its booking came
     /// from, so that a start stopped while it waits is logged with it.
-    fn hold_waiting(&mut self, (spec, keyed): (&JobSpec, Keyed), waiting: Waiting) {
+    fn hold_waiting(&mut self, spec: &JobSpec, waiting: Waiting) {
         let (slot, booked) = (waiting.slot, waiting.booked);
         let sizing = waiting.given.sizing.clone();
         let mut job = super::Job::of(
@@ -265,7 +248,6 @@ impl Lifecycle {
             Some(slot),
             booked,
         );
-        job.keyed = keyed;
         job.sizing = sizing;
         self.jobs.push(job);
     }
@@ -290,8 +272,8 @@ impl Lifecycle {
         Ok(Phase::Resolving { providing, scratch })
     }
 
-    /// Takes the job at `index`, if it waits, one step on: stopped or cancelled while it
-    /// waited, or past the end of its lease, it ends without a container (once an assembly
+    /// Takes the job at `index`, if it waits, one step on: stopped while it waited, it ends
+    /// without a container (once an assembly
     /// under way has answered: what it mounts is unmounted by the cleanup, never while it is
     /// mounting); with its providers answered, its host paths found and its images here, its
     /// assembly is asked for, and once that is done its container is created and its
@@ -311,14 +293,14 @@ impl Lifecycle {
         let Stage::Preparing(waiting) = &mut job.stage else {
             return;
         };
-        let stopping = job.cause.is_some() || now >= waiting.lease_end_ms;
+        let stopping = job.cause.is_some();
         // A create under way is waited for whether or not the start is to end: what it made
         // is stopped once it runs.
         let creating = waiting.phase == Phase::Creating;
         let next = match stopping {
             _ if creating => created(runtime.poll_create(&waiting.spec.run_id)),
             true => ending(runtime.as_mut(), waiting, now),
-            false => match follow(waiting, (providers, &config.mounts), now) {
+            false => match follow(waiting, (providers, &config.mounts), now, events) {
                 Follow::Go => step(runtime.as_mut(), waiting, now),
                 Follow::Bound => {
                     mark_at(starting, &waiting.spec.run_id, "provided", now);
@@ -327,14 +309,14 @@ impl Lifecycle {
                 Follow::Fail(failure) => Next::Fail(failure),
             },
         };
-        let (keyed, cause, silent) = (job.keyed, job.cause, job.silent);
+        let cause = job.cause;
         let (spec, given, mounts) = (
             waiting.spec.clone(),
             waiting.given.clone(),
             waiting.mounts.clone(),
         );
-        let (slot, booked, lease_end_ms) = (waiting.slot, waiting.booked, waiting.lease_end_ms);
-        let at = (Some(index), lease_end_ms);
+        let (slot, booked) = (waiting.slot, waiting.booked);
+        let at = Some(index);
         match next {
             Next::Wait => {}
             Next::End => {
@@ -342,7 +324,7 @@ impl Lifecycle {
                 self.drop_timeline(&spec.run_id);
             }
             Next::Fail(failure) => {
-                self.settle((&spec, keyed), Err(failure), (slot, booked), at, events);
+                self.settle(&spec, Err(failure), (slot, booked), at, events);
             }
             Next::Assemble(scratch) => {
                 // Everything the assembly needs is here: it is asked for at once, so a start
@@ -358,22 +340,19 @@ impl Lifecycle {
                     booked,
                     tickets: Vec::new(),
                     phase: Phase::Assembling(scratch),
-                    lease_end_ms,
                 };
                 self.jobs[index].stage = Stage::Preparing(Box::new(waiting));
             }
             Next::Begin(scratch) => {
                 let begun = self.begin(
-                    (&spec, keyed),
+                    &spec,
                     &given,
                     (mounts.clone(), scratch),
                     (slot, booked),
                     events,
                 );
                 match begun {
-                    Some(started) => {
-                        self.settle((&spec, keyed), started, (slot, booked), at, events)
-                    }
+                    Some(started) => self.settle(&spec, started, (slot, booked), at, events),
                     None => {
                         let waiting = Waiting {
                             spec,
@@ -383,18 +362,17 @@ impl Lifecycle {
                             booked,
                             tickets: Vec::new(),
                             phase: Phase::Creating,
-                            lease_end_ms,
                         };
                         self.jobs[index].stage = Stage::Preparing(Box::new(waiting));
                     }
                 }
             }
             Next::Created(started) => {
-                self.settle((&spec, keyed), started, (slot, booked), at, events);
+                self.settle(&spec, started, (slot, booked), at, events);
                 // A stop asked for while the create was under way stops what it made.
                 let job = &mut self.jobs[index];
                 cause.iter().for_each(|cause| {
-                    job.request_stop_for(*cause, silent);
+                    job.request_stop_for(*cause);
                 });
             }
         }
@@ -405,7 +383,7 @@ impl Lifecycle {
     /// `None` while the runtime makes it off the worker ([`Created::Pending`]).
     pub(super) fn begin(
         &mut self,
-        (spec, keyed): (&JobSpec, Keyed),
+        spec: &JobSpec,
         given: &Given,
         (mounts, scratch): (Vec<ResolvedMount>, Option<PathBuf>),
         (slot, booked): (u32, u64),
@@ -431,7 +409,7 @@ impl Lifecycle {
             Ok(files) => files,
             Err(why) => return Some(Err(scratch_failure(why))),
         };
-        let run = run_spec((spec, keyed), given, (mounts, scratch, files), slot, booked);
+        let run = run_spec(spec, given, (mounts, scratch, files), slot, booked);
         match created(self.runtime.begin_create(&run)) {
             Next::Created(started) => Some(started),
             _ => None,
@@ -479,15 +457,6 @@ impl Lifecycle {
     }
 }
 
-/// When the lease a start names ends: `valid_for_ms` after the reply came (`received`); a run
-/// that waits is held to that end when it starts.
-fn lease_end(spec: &JobSpec, received: u64) -> u64 {
-    match spec.valid_for_ms {
-        0 => u64::MAX,
-        valid => received.saturating_add(valid),
-    }
-}
-
 /// What a step makes of the runtime's answer about a create.
 fn created(answer: Created) -> Next {
     match answer {
@@ -499,7 +468,7 @@ fn created(answer: Created) -> Next {
 /// The failure of a run whose directories or files could not be made.
 fn scratch_failure(why: std::io::Error) -> Failure {
     (
-        detail::SCRATCH_FAILED,
+        Cow::Borrowed(detail::SCRATCH_FAILED),
         code::SCRATCH_FAILED,
         why.to_string(),
         false,
@@ -520,12 +489,25 @@ fn ending(runtime: &mut dyn Runtime, waiting: &Waiting, now: u64) -> Next {
 ///
 /// # Errors
 ///
-/// The runtime refused the start's file system or a call of it failed.
+/// The runtime refused the start's file system or a call of it failed. A refusal
+/// `input-unavailable` carries the runtime's reason after the code, as `reason` gives it (the
+/// host paths in it replaced), so the job's record says what was unavailable; every other code
+/// goes alone.
 fn fs_ready(answer: FsPrepared) -> Result<bool, Failure> {
     match answer {
         FsPrepared::Ready => Ok(true),
         FsPrepared::Pending => Ok(false),
-        FsPrepared::Refused(refused) => Err((refused.code, code::START_FAILED, refused.why, false)),
+        FsPrepared::Refused(refused) => Err((
+            match refused.code {
+                refusal::INPUT_UNAVAILABLE => {
+                    Cow::Owned(reason::detail(refused.code, &refused.why))
+                }
+                code => Cow::Borrowed(code),
+            },
+            code::START_FAILED,
+            refused.why,
+            false,
+        )),
         FsPrepared::Failed(why) => Err(runtime_failure(&why)),
     }
 }

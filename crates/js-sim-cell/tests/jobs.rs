@@ -44,7 +44,7 @@ use js_sim_cell::actions::{
 };
 use js_sim_cell::{
     Call, CallKind, Cell, Counter, Expect, HowEnded, ItemId, JobFront, LostAnswer, Route, Scenario,
-    ServerSpec, Shape, Work,
+    ServerSpec, Shape, Work, run_seed_range_on_threads,
 };
 
 /// Every scenario of the family runs over this many seeds.
@@ -70,6 +70,9 @@ const SILENT_CUT_AT: Duration = Duration::from_secs(45);
 const SILENT_CUT_FOR: Duration = Duration::from_secs(1_155);
 const SILENT_CHECK_AT: Duration = Duration::from_secs(1_100);
 const SILENT_SETTLE: Duration = Duration::from_secs(300);
+/// The server's silence limit in the silent-host scenario: longer than the cut, so the start
+/// timeout, not the silence limit (ten minutes by default), is what ends the job.
+const SILENT_LIMIT: Duration = Duration::from_secs(3_600);
 
 /// The cancel before the start is listed: hosts beat every second; every job is cancelled
 /// while its start is on the way, on a bus that delays a message by more than the interval
@@ -89,9 +92,9 @@ const EARLY_CANCEL_AT: Duration = Duration::from_millis(6_500);
 const EARLY_QUIET_AT: Duration = Duration::from_secs(30);
 const EARLY_SETTLE: Duration = Duration::from_secs(120);
 
-/// The headline's seeds run on this many threads, a quarter each: it is the family's
-/// largest by far.
-const HEADLINE_THREADS: u64 = 4;
+/// The headline's seeds run on this many threads ([`run_seed_range_on_threads`]): it is
+/// the family's largest by far. `.config/nextest.toml` reserves this many slots for it.
+const HEADLINE_THREADS: usize = 4;
 
 /// The restart: four hosts at the server's default heartbeat, room for 32 jobs at once,
 /// and 36 jobs of 150 s, so four wait queued; the server is stopped at 60 s, while the
@@ -165,7 +168,8 @@ fn a_resubmitted_job_id_after_a_lost_answer_is_one_job() {
 /// until the host confirms) and 43 (a start never completes: failed to start,
 /// `start-timeout`; the allocation freed once the host confirms, kept while it is
 /// silent). One host is placed a job and cut off after the start reached it and before
-/// any heartbeat listed the job, for longer than the start timeout. States, while it is
+/// any heartbeat listed the job, for longer than the start timeout, under a silence limit
+/// longer than the cut ([`SILENT_LIMIT`]: the default ten minutes would end the job first). States, while it is
 /// still cut off, that the job was last read failed to start with `start-timeout` and its
 /// allocation releasing; and at the end, after the host came back still running the job,
 /// was told to stop it and confirmed it gone, that the allocation was freed, that the job
@@ -180,7 +184,8 @@ fn a_resubmitted_job_id_after_a_lost_answer_is_one_job() {
 fn a_silent_host_never_requeues_a_placed_job_and_start_timeout_ends_it() {
     let timeout = JobState::FailedToStart(StartFailure::StartTimeout);
     let spec = ServerSpec::registered_pool("burst", Shape::gpu_host(), 1)
-        .heartbeat(SILENT_INTERVAL, SILENT_GRACE);
+        .heartbeat(SILENT_INTERVAL, SILENT_GRACE)
+        .silence_limit(SILENT_LIMIT);
     Scenario::new("a_silent_host_never_requeues_a_placed_job_and_start_timeout_ends_it")
         .scratch(env!("CARGO_TARGET_TMPDIR"))
         .server(spec)
@@ -274,25 +279,14 @@ fn a_cancel_before_the_host_lists_the_start_ends_cancelled_and_frees_the_allocat
 /// allocation on silence (`freed-only-when-confirmed`), never ends a killed host's jobs
 /// (`jobs-ended`, `all-items-terminal`), or leaves their allocations booked
 /// (`no-allocation-live`). Its seeds run on [`HEADLINE_THREADS`] threads, each building
-/// the scenario for its quarter.
+/// the scenario for itself.
 #[test]
 fn the_headline_over_jobs() {
-    let parts: Vec<_> = (0..HEADLINE_THREADS)
-        .map(|part| {
-            let seeds = part * SEEDS / HEADLINE_THREADS..(part + 1) * SEEDS / HEADLINE_THREADS;
-            std::thread::spawn(move || {
-                let ran = jobs_headline::the_headline_over_jobs().try_run_seed_range(seeds);
-                ran.map(|_| ()).map_err(|failure| failure.to_string())
-            })
-        })
-        .collect();
-    for part in parts {
-        match part.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(failure)) => panic!("{failure}"),
-            Err(panicked) => std::panic::resume_unwind(panicked),
-        }
-    }
+    run_seed_range_on_threads(
+        jobs_headline::the_headline_over_jobs,
+        0..SEEDS,
+        HEADLINE_THREADS,
+    );
 }
 
 /// What a restart over the store must not cost an agent: a host's session is its row in the

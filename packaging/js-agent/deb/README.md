@@ -94,14 +94,12 @@ reads that directory for the `ExecStart=` it extends (`--dropin-dir`).
 ## What the operator places
 
 A package is public and the same on every host, so it can place neither a secret nor a host's
-own settings. These three files are the operator's (or the machine image's), root's, in
+own settings. The flags file is the operator's (or the machine image's), root's, in
 `/etc/js-agent`, which the package's tmpfiles file makes mode 0700:
 
 | file | holds | mode |
 |---|---|---|
-| `/etc/js-agent/token` | the join token, one line: the pool's token, or the one-time token minted for this instance (`js join-token mint`). Not needed on a host whose flags file names `--host-cert` and `--host-key` (below) | root:root 0600 |
 | `/etc/js-agent/flags` | the host's own agent flags, one per line (below) | root-owned, not writable by group or others |
-| `/etc/js-agent/instance` | `PROVIDER:INSTANCE_ID`, the instance a one-time token is bound to (not secret) | root-owned |
 
 The flags file is read by `js-agent --flags-file /etc/js-agent/flags`, which the unit passes, and
 by the update hook. One argument word per line; empty lines and lines that start with `#` are
@@ -110,12 +108,16 @@ skipped:
 ```
 --server=https://js.example.com:8443
 --pool=farm
---instance-file=/etc/js-agent/instance
 --host-id=node-5
+--host-cert=/var/lib/hostkeeper/identity/host.crt
+--host-key=/var/lib/hostkeeper/identity/host.key
 --ca-cert=/etc/js-agent/ca.pem
 ```
 
-`--server` and `--pool` are required; the others are optional. The agent refuses a flags file
+`--server`, `--pool`, `--host-cert` and `--host-key` are required; the others are optional. The
+paths of the two certificate flags above are the ones hostkeeper keeps on a host it manages. A
+unit or flags file written for an earlier release may still carry `--token-file` or
+`--instance-file`: the agent accepts them, warns once for each and never reads the files. The agent refuses a flags file
 that is not a regular file owned by root (or the user running the agent), is writable by group or
 others, or holds a line that is not a flag.
 
@@ -128,21 +130,19 @@ not writable by group or others, at most 64 KiB, JSON with `"schema":1` and a `h
 accepts; a file that is missing or refused stops the agent (it never falls back to the machine
 id).
 
-The first install of a host defers (the hook reports `join_token_missing` and hostkeeper retries)
-until the host has a way to authenticate to the lease server. On a host that hostkeeper manages
-that is the host's own certificate and key: hostkeeper keeps them at fixed paths, renews both in place before
-the certificate expires, and the host group's config package names them in `/etc/js-agent/flags`
-with `--host-cert PATH` and `--host-key PATH` (both or neither). The key is mode 0640, owned by root, in a group that the agent's account
-belongs to; after following links it must be a regular file owned by root or by the user running
-the agent, with no access for others and not writable by its group (0600, 0400, 0640 and 0440
-pass). When the flags file names both, the hook does not look at the token file: it goes on when
-the certificate file is there and the key passes that rule, and the agent presents the certificate
-to the lease server (which needs `--agent-client-ca`) and sends no token (it neither reads
-`--token-file` nor keeps a `host-credential`). Otherwise the install defers and the detail names the
-file. A host whose flags file names neither flag, or cannot be read, or a node launched with a
-one-time token, has no certificate: the install defers until `/etc/js-agent/token` is a regular
-file, owned by root, mode 0600 or 0400. Place the files first, then let hostkeeper install
-`js-agent`.
+The first install of a host defers (the hook reports `join_token_missing`, a reason name kept
+from the time a host joined with a token, and hostkeeper retries) until the host has its
+certificate and key, which are its only identity. hostkeeper keeps them at fixed paths
+(`/var/lib/hostkeeper/identity/host.crt` and `host.key`), renews both in place before the
+certificate expires, and the host group's config package names them in `/etc/js-agent/flags`
+with `--host-cert PATH` and `--host-key PATH` (both are required). The key is mode 0640, owned by
+root, in a group that the agent's account belongs to; after following links it must be a regular
+file owned by root or by the user running the agent, with no access for others and not writable
+by its group (0600, 0400, 0640 and 0440 pass). The hook goes on when the certificate file is
+there and the key passes that rule, and the agent presents the certificate to the lease server
+(which needs `--agent-client-ca`) and sends no bearer. Otherwise the install defers and the detail
+names the file; a flags file that names neither flag, or cannot be read, defers it too. Place the
+files first, then let hostkeeper install `js-agent`.
 
 ## The hook manifest
 
@@ -175,9 +175,14 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   `GET /healthz` answers `200` and `placeable` while the agent holds a welcome of the lease server
   and neither the agent (its marker) nor the lease server (the `host_taint` of its last reply)
   holds a taint on the host, and `503` and `not placeable: <reason>` otherwise; `journalctl -u
-  js-agent-crun` has one `health:` line for each change. The route has no authentication, so the
-  agent refuses an address that is not a loopback one. The Mac package's entry has no
-  `healthUrl`: its agent is started without the flag.
+  js-agent-crun` has one `health:` line for each change. The same route answers `GET /version`
+  with `200` and two lines, `version <agent version>` and `started <unix seconds>` (`started
+  unknown` when the host's clock gave no time), whatever the verdict: `curl
+  http://127.0.0.1:7311/version` on the host says which version of the agent program runs. The
+  route has no authentication, so the agent refuses an address that is not a loopback one. The
+  Mac package's entry has no `healthUrl`, and the Mac agent has no listener: it is started
+  without the flag, so it has no `/version` either (its start line and `js host list` say the
+  version).
 - `hook.command` is the program of every step. hostkeeper runs the update steps (prepare,
   cutover, verify, rollback, cleanup) as `/usr/bin/js-agent update-hook <step> [<dir>] --params
   <file>`.
@@ -214,7 +219,7 @@ the package: `cargo xtask release desired` writes it into the `targets` that
 - There is no `uninstall` bound: hostkeeper refuses an uninstall order for this package.
 - `params` is what the hook reads, as the `--params` file hostkeeper writes: the unit it
   restarts (`js-agent-crun.service`), its state directory, hostkeeper's `current` link, the flags
-  file and token file, the agent's state root and runtime (`crun`), the cordon and drain bounds
+  file, the agent's state root and runtime (`crun`), the cordon and drain bounds
   and the step bounds above. The keys are `js_agent::update_hook::params::KEYS`;
   the tests of `cargo xtask release desired` check that the manifest carries exactly those.
 
@@ -229,7 +234,10 @@ which the first update of a host that ran one still compares the units with.
 A host group's flags file and certificate come in a config package, `js-agent-config-<group>`,
 which installs `/etc/js-agent/flags` and the `ca.pem` the flags name and runs no service of its
 own. The agent reads its flags once, at its start, so the package's hook hands the new files
-over by restarting the agent. Its manifest names
+over by running the agent's program again: in place when the agent the unit runs can (below), so
+that the unit is not stopped, the running jobs are adopted and the host stays in service; else by
+restarting the unit, which drains the host. When every file the package places is as it was before
+the update (a package re-versioned with the same files), it restarts nothing. Its manifest names
 
 ```
 "hook": {
@@ -248,41 +256,78 @@ those files itself (the kept copy, below) and puts them back in `rollback`.
 - `prepare` reads and checks the params, keeps the kept copy, and deletes the record an earlier
   update left when its `cleanup` did not run, so the update it begins restarts the agent again. A
   path it cannot keep (a directory where the package places a file, a file it cannot read) ends it
-  `keep_failed` (class environment) before the installer replaces anything.
+  `keep_failed` (class environment) before the installer replaces anything. A copy it finds from
+  an earlier update that neither verified nor rolled back is kept as it is and marked as that
+  update's (`kept/earlier`), so `cutover` never compares the files in place with it.
 - `cutover` checks that the flags file now in place parses as the agent's flags and names a host
   id (a facts file read included). If it does not, the step ends `bad_config` (reversible) with
-  nothing restarted, and hostkeeper rolls the files back. Otherwise it notes the session the lease
+  nothing restarted, and hostkeeper rolls the files back. When every path of this update's kept
+  copy holds what was kept (a file with the same bytes, mode, owner and group, a link with the same
+  target, nothing where nothing was), the package placed the files that were already there: a
+  config package re-versioned with the same files. The step then restarts nothing, records that
+  the files are unchanged and succeeds, without asking the lease server. A copy it cannot compare
+  counts as a change. Otherwise it notes the session the lease
   server shows for the host (none when the server does not know the host or shows it in no
   session); a server that cannot be reached or refuses the question defers the step
-  (`lease_unreachable`, retried after 60 s) before anything is restarted. Then it stops the unit, waits for it to be down, starts it and waits
-  for it to be active. The restart is not preceded by a cordon or a drain: running jobs are
-  stopped as they are on any stop of the agent. A run after the restart was recorded does not
-  restart again.
+  (`lease_unreachable`, retried after 60 s) before anything is restarted. Then it hands the files
+  over in place when the agent the unit runs can take them so. The hook reads the agent off the
+  unit's main process (`systemctl show --property=MainPID`): the program it runs
+  (`/proc/<pid>/exe`) must list `handover` and `in-place` on the `stops:` line of its
+  `--version`, the program its command line names (the one that runs again) `in-place`, and both
+  `egress-handover` when the flags set an `--egress` ceiling; and its command line
+  (`/proc/<pid>/cmdline`), its flags file read as it is now, must run the jobs on crun (neither
+  `--no-jobs` nor `--allow-container-engine`) with `--state-root` the `state_root` of the params.
+  In place, the hook writes the handover file in the state root and sends the agent SIGHUP
+  (`systemctl kill --kill-whom=main`), as an update of the agent's own package does: the agent
+  takes no new job, waits until no start, stop or post-job check is under way (seconds), and runs
+  its command line again in the same process, which reads the new flags file, adopts every
+  running job and removes the handover file; the step waits for that. The unit is not stopped
+  and the host is never out of service. A signal `systemctl` refuses while the unit is active,
+  or a request not taken within what is left of the bound after the start wait, fails the step
+  (`stop_failed`, class environment) with the request left, and a rerun signals again; a unit
+  that is not active meanwhile is started and waited for. Otherwise the hook stops the unit,
+  waits for it to be down, starts it and waits for it to be active, and the detail of the success
+  says why it was not in place. That restart is not preceded by a cordon or a drain: the stop
+  drains as any stop of the agent does. A run after the hand-over was recorded does not hand
+  over again, and a rerun keeps the way the first run chose. The stopping agent leaves its
+  process id in its state root (`handover-process`) and the started one says hello as that
+  process, so the lease server takes that hello at once instead of refusing it `host-live` until
+  the old session's grace has run out: the host stays `live` through the restart, as through a
+  hand-over in place.
 - `verify` waits until the unit is active and the lease server shows the host `live` in a session
   other than the noted one: `no_hello` when none comes in `verify_timeout_secs` less 15 s,
   `lease_unreachable` (class environment) when the server could not be asked, `start_failed` when
-  the unit is down. Once it has seen the hello it removes the kept copy; a copy it cannot remove is
-  told in its detail and left for `cleanup`.
+  the unit is down. When `cutover` found the files unchanged there is no restart to wait for: it
+  waits until the unit is active and the lease server shows the host `live` in any session, the
+  agent that runs on the files in place, which a healthy agent passes at the first look. It fails
+  `agent_down` at once when the unit is down and `agent_not_live` when the server does not show
+  the host `live` within the same bound, both class environment, and `lease_unreachable` as above.
+  Once it has seen the hello (or the agent that runs) it removes the kept copy; a copy it cannot
+  remove is told in its detail and left for `cleanup`.
 - `rollback` first puts the kept files back: each path that holds other than what was there before
   the update is written back, bytes, mode, owner and group; one that already holds it (an update's
   previous version, which the installer put back) is not written; one where nothing was is left to
   the installer. Its detail says which were put back, which were already as before and where
   nothing was. A copy it cannot put back fails it (`restore_failed`, class environment) before the
-  unit is touched. Then it restarts the unit onto those files. With `/etc/js-agent/token` in place
-  it also waits up to 60 s for the agent's hello, and tells in its detail when none came: a missing
-  hello never fails a rollback. A `cutover` that restarted nothing leaves the unit alone.
+  unit is touched. Then it hands those files over as `cutover` does, in place when the agent can
+  take them so and else by restarting the unit; before such a restart it removes a handover file
+  a `cutover` in place left, so that the stop drains (`stop_failed`, class environment, when it
+  cannot). When the flags file names the host's certificate and key it also waits up to 60 s for
+  the agent's hello, and tells in its detail when none came: a missing hello never fails a
+  rollback. A `cutover` that restarted nothing leaves the unit alone.
 - `cleanup` deletes the kept copy, if `verify` left one, and the hook's record once `verify`
   succeeded (`not_verified`, reversible, before).
 - `uninstall` does nothing to the service: the files go with the package, and the agent keeps
   running on what it read.
 
 `params` is a flat table of exactly these keys (the updater's `updater.*` keys are ignored, any
-other key is refused; paths are absolute and plain):
+other key is refused, except the retired `token_file`, which a manifest issued before hosts were
+identified by their certificate alone still carries and which is ignored; paths are absolute and
+plain):
 
 ```
 unit = "js-agent-crun.service"
 flags_file = "/etc/js-agent/flags"
-token_file = "/etc/js-agent/token"
 state_root = "/var/lib/js-agent/state"
 state_dir = "/var/lib/js-agent-config"
 cutover_timeout_secs = 420
@@ -297,7 +342,9 @@ The kept copy is `kept/` in `state_dir`: `kept/index.json` says what was at each
 file's mode, owner and group, a link's target, owner and group, or nothing) and `kept/<n>` holds the
 bytes of the file of the entry at position `n` of its `entries` (counted from 0, links and paths
 where nothing was included). The paths are every file and link below `tree/` of the staged release
-directory `prepare` is given, at the same path below `/`, and the flags file. The copy is written
+directory `prepare` is given, at the same path below `/`, and the flags file. An empty file
+`kept/earlier` marks a copy `prepare` kept as it was from an earlier update that did not finish;
+`cutover` compares the files in place only with a copy without it. The copy is written
 as `kept.making` and renamed to `kept` when whole, and is removed the same way. It is removed after
 a `verify` that succeeded (or by `cleanup`), and at the end of a `rollback`, except a first install's
 whose copy holds a file or link: hostkeeper removes a first install's package after its hook's
@@ -310,8 +357,9 @@ next install's `prepare`. A `prepare` that finds a copy keeps it as it is unless
 it says `verify` succeeded: the copy is then of an update that neither took nor rolled back, whose
 files may be the ones in place. The bounds must
 exceed what the steps wait for: `cutover` 180 s (the wait for the start and a margin) plus the
-wait for the agent to stop, which is what is left of it, so 420 s allows 240 s; `verify` 15 s;
-`rollback` 240 s plus its wait for the stop, so 420 s allows 180 s. The hook refuses shorter
+wait for the agent to stop (or to take the request of a hand-over in place), which is what is
+left of it, so 420 s allows 240 s; `verify` 15 s; `rollback` 240 s plus its wait for the stop (or
+the request), so 420 s allows 180 s. The hook refuses shorter
 values (`bad_params`). The agent's own stop takes up to 120 s to stop its jobs.
 
 ## Moving a host from the setup script's unit

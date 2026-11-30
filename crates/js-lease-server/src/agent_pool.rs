@@ -33,7 +33,8 @@ struct RawPool {
     class: String,
     max_machines: usize,
     shape: RawShape,
-    // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, all of it.
+    // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, 90
+    // (`MemoryPercent::POOL_DEFAULT`).
     memory_schedulable_percent: Option<u64>,
     #[serde(default)]
     capabilities: BTreeMap<String, String>,
@@ -58,8 +59,8 @@ struct RawPool {
     regain_grace: Option<String>,
     // A class that books part of a host, served beside `class`.
     share_class: Option<String>,
-    // The pool's shared join tokens, as `--agent-token-file` holds them; absent, none (or
-    // the first pool's `--agent-token-file`).
+    // Accepted and not read: a host is admitted by its certificate only. A file that still
+    // names it starts, and the start says the key is ignored.
     join_token_file: Option<PathBuf>,
 }
 
@@ -107,12 +108,16 @@ struct RawShape {
     disk_bytes: u64,
 }
 
-/// A pool file as read: the pool, and the file of its shared join tokens when it names one.
+/// A pool file as read: the pool, and whether the file names `join_token_file`, a key that is
+/// accepted and not read.
 #[derive(Debug)]
 pub(crate) struct PoolFile {
     pub(crate) pool: PoolConfig,
-    /// The file's `join_token_file`.
-    pub(crate) join_token_file: Option<PathBuf>,
+    /// Whether the file names `join_token_file`.
+    pub(crate) names_join_token_file: bool,
+    /// One warning for each deprecated key the file sets ([`deprecated_keys`]): each still
+    /// loads and does nothing.
+    pub(crate) deprecated: Vec<String>,
 }
 
 /// Reads the pool file at `path`.
@@ -125,7 +130,31 @@ pub(crate) fn read(path: &Path) -> Result<PoolFile, StartupError> {
     if let Some(note) = surplus_warning(&file.pool) {
         warn!("{}: {note}", path.display());
     }
+    for note in &file.deprecated {
+        warn!("{}: {note}", path.display());
+    }
     Ok(file)
+}
+
+/// The warning for each key of the whole-node class `raw` sets that is deprecated: it is
+/// still parsed and checked, so an older pool file loads, and it does nothing.
+fn deprecated_keys(raw: &RawPool) -> Vec<String> {
+    let keys = [
+        (
+            "drain_after",
+            raw.drain_after.is_some(),
+            "a whole-node request reserves a host at once",
+        ),
+        (
+            "max_reserve_attempts",
+            raw.max_reserve_attempts.is_some(),
+            "a reservation is never given up",
+        ),
+    ];
+    keys.into_iter()
+        .filter(|(_, set, _)| *set)
+        .map(|(key, _, why)| format!("{key} is deprecated and does nothing: {why} (drop the key)"))
+        .collect()
 }
 
 /// What to tell the operator when a dedicated pool allows fewer whole hosts than
@@ -153,17 +182,20 @@ fn parse_with(
     parse_file(text, classes).map(|file| file.pool)
 }
 
-/// The pool and the token file a file's text describes, the class names read by `classes`.
+/// The pool a file's text describes, and whether it names `join_token_file`, the class names
+/// read by `classes`.
 fn parse_file(
     text: &str,
     classes: fn(&str) -> Result<ResourceClass, String>,
 ) -> Result<PoolFile, String> {
     let raw: RawPool = toml::from_str(text).map_err(|err| err.to_string())?;
-    let join_token_file = raw.join_token_file.clone();
+    let names_join_token_file = raw.join_token_file.is_some();
+    let deprecated = deprecated_keys(&raw);
     let pool = pool_of(raw, classes)?;
     Ok(PoolFile {
         pool,
-        join_token_file,
+        names_join_token_file,
+        deprecated,
     })
 }
 
@@ -207,7 +239,7 @@ fn pool_of(
     let grace = millis("grace", raw.grace, DEFAULT_GRACE_MS)?;
     let percent = match raw.memory_schedulable_percent {
         Some(percent) => MemoryPercent::new(percent).map_err(|err| err.to_string())?,
-        None => MemoryPercent::FULL,
+        None => MemoryPercent::POOL_DEFAULT,
     };
     let shape = Shape::new(resources, raw.capabilities);
     let pool = PoolConfig::new(name, class, shape, raw.max_machines)
@@ -276,9 +308,10 @@ fn whole_node(raw: &RawPool, admission: &Admission) -> Result<Option<WholeNodeCo
             raw.reserve_backoff.clone(),
             base.reserve_backoff_ms,
         )?,
-        // `max_reserve_attempts` is deprecated and ignored: it is still parsed and checked
-        // (zero is refused) so a pool file that sets it loads, but a reservation is never
-        // given up, so nothing counts attempts.
+        // `drain_after` and `max_reserve_attempts` are deprecated and ignored: each is still
+        // parsed and checked (a bad duration, and zero attempts, are refused) so a pool file
+        // that sets it loads, but a request reserves at once and a reservation is never
+        // given up, so nothing waits and nothing counts attempts ([`deprecated_keys`]).
         max_reserve_attempts: raw
             .max_reserve_attempts
             .unwrap_or(base.max_reserve_attempts),
@@ -447,7 +480,8 @@ mod tests {
             BTreeMap::from([("scratch-quota".to_owned(), "project".to_owned())]),
         );
         let name = ProviderId::new("mac").unwrap();
-        let built = PoolConfig::new(name, class("mac-host").unwrap(), shape, 4);
+        let built = PoolConfig::new(name, class("mac-host").unwrap(), shape, 4)
+            .with_memory_percent(MemoryPercent::POOL_DEFAULT);
         assert_eq!(loaded, built);
     }
 
@@ -468,6 +502,7 @@ mod tests {
         assert_eq!(
             sized,
             PoolConfig::new(name, class("mac-host").unwrap(), shape, 4)
+                .with_memory_percent(MemoryPercent::POOL_DEFAULT)
         );
         let max = limits::MAX_DISK_BYTES;
         assert!(parse(&format!("{MINIMAL}disk_bytes = {max}\n")).is_ok());
@@ -476,20 +511,21 @@ mod tests {
     }
 
     /// `memory_schedulable_percent` cuts the memory of `[shape]` the pool books, rounding
-    /// down, and leaves the memory of the shape itself whole; a file without it books all of
-    /// it; 0, 101, -1, a word and 90.5 are refused naming the key; the key placed after `[shape]` is a key of
-    /// that table and refused. It catches a percent read and dropped, one that cuts the
+    /// down, and leaves the memory of the shape itself whole; a file without it books 90 percent
+    /// of it ([`MemoryPercent::POOL_DEFAULT`]); 0, 101, -1, a word and 90.5 are refused naming
+    /// the key; the key placed after `[shape]` is a key of that table and refused. It catches a percent read and dropped, one that cuts the
     /// shape instead of the booking, and one that rounds up.
     #[test]
     fn the_memory_percent_cuts_what_is_booked_and_not_the_shape() {
         let whole = parse(MINIMAL).unwrap().memory_headroom();
-        assert_eq!(whole.percent(), MemoryPercent::FULL);
-        assert_eq!(whole.bookable_bytes(), 8_589_934_592);
-        let cut = parse(&with("memory_schedulable_percent = 90")).unwrap();
+        assert_eq!(whole.percent(), MemoryPercent::POOL_DEFAULT);
+        assert_eq!(whole.percent().get(), 90);
+        assert_eq!(whole.bookable_bytes(), 7_730_941_132);
+        let cut = parse(&with("memory_schedulable_percent = 80")).unwrap();
         assert_eq!(cut.memory_headroom().configured_bytes(), 8_589_934_592);
-        assert_eq!(cut.memory_headroom().percent().get(), 90);
-        assert_eq!(cut.memory_headroom().bookable_bytes(), 7_730_941_132);
-        assert_eq!(cut.memory_percent().get(), 90);
+        assert_eq!(cut.memory_headroom().percent().get(), 80);
+        assert_eq!(cut.memory_headroom().bookable_bytes(), 6_871_947_673);
+        assert_eq!(cut.memory_percent().get(), 80);
         for bad in ["0", "101"] {
             let said = parse(&with(&format!("memory_schedulable_percent = {bad}"))).unwrap_err();
             assert_eq!(said, "memory_schedulable_percent must be from 1 to 100");
@@ -545,7 +581,8 @@ mod tests {
                 Resources::new(4000, 8_589_934_592, 0, None).unwrap(),
                 BTreeMap::new(),
             );
-            let pool = PoolConfig::new(ProviderId::new("mac").unwrap(), expected, shape, 4);
+            let pool = PoolConfig::new(ProviderId::new("mac").unwrap(), expected, shape, 4)
+                .with_memory_percent(MemoryPercent::POOL_DEFAULT);
             // A `Whole` class takes the dedicated defaults; a `BookAll` one takes none.
             let pool = match name {
                 "whole-node" => pool.with_whole_node(WholeNodeConfig::dedicated(4)).unwrap(),
@@ -733,6 +770,50 @@ mod tests {
         assert!(zero.contains("max_reserve_attempts"), "{zero}");
     }
 
+    /// Asserts that each deprecated whole-node key a pool file sets loads and is named in
+    /// one warning, by its exact text and in key order, whatever its value (zero too),
+    /// that a file setting neither has no warning, and that through `read` such a file
+    /// loads as it parses, with the same warnings, and logs each as one WARN line naming the
+    /// file, in key order, and no other warning. It catches a deprecated key refused, a
+    /// warning lost or given for a key the file leaves out, and `drain_after` read again.
+    #[test]
+    fn deprecated_whole_node_keys_load_with_one_warning_each() {
+        let after = "drain_after is deprecated and does nothing: a whole-node request \
+                     reserves a host at once (drop the key)";
+        let attempts = "max_reserve_attempts is deprecated and does nothing: a reservation \
+                        is never given up (drop the key)";
+        let notes = |text: &str| parse_file(&whole(text), class).unwrap().deprecated;
+        assert_eq!(notes(""), Vec::<String>::new());
+        assert_eq!(notes("drain_after = \"1m\""), [after]);
+        assert_eq!(notes("max_reserve_attempts = 5"), [attempts]);
+        let both = "drain_after = \"0\"\nmax_reserve_attempts = 1";
+        assert_eq!(notes(both), [after, attempts]);
+        crate::api::rig::process_sink();
+        let lines = crate::api::rig::Lines::default();
+        let scope = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(lines.clone())
+                .with_ansi(false)
+                .finish(),
+        );
+        let text = whole("drain_after = \"30s\"\nmax_reserve_attempts = 3");
+        let file = TempFile::new("deprecated-keys", &text);
+        let loaded = read(&file.0).unwrap();
+        drop(scope);
+        assert_eq!(loaded.pool, parse(&text).unwrap());
+        assert_eq!(loaded.deprecated, [after, attempts]);
+        let logged = lines.take();
+        let path = file.0.display();
+        let warned: Vec<&str> = logged
+            .lines()
+            .filter(|line| line.contains(" WARN "))
+            .collect();
+        assert_eq!(warned.len(), 2, "{logged}");
+        for (line, note) in warned.iter().zip([after, attempts]) {
+            assert!(line.ends_with(&format!("{path}: {note}")), "{logged}");
+        }
+    }
+
     /// A pool file written before the whole-node keys loads unchanged in every old field:
     /// a `gpu-host` file (class `BookAll`) equals the pool built from the old settings
     /// alone, with no whole-node settings, exactly as merged; and it refuses whole-node
@@ -747,12 +828,27 @@ mod tests {
             BTreeMap::new(),
         );
         let name = ProviderId::new("gpus").unwrap();
-        let built = PoolConfig::new(name, ResourceClass::gpu_host(), shape, 8);
+        let built = PoolConfig::new(name, ResourceClass::gpu_host(), shape, 8)
+            .with_memory_percent(MemoryPercent::POOL_DEFAULT);
         assert_eq!(loaded, built);
         assert_eq!(loaded.whole_node(), None);
         let keyed = parse(&format!("max_whole_node = 2\n{old}")).unwrap_err();
         assert!(keyed.contains("whole-node class"), "{keyed}");
         assert_eq!(parse(MINIMAL).unwrap().whole_node(), None);
+    }
+
+    /// A pool file that names `join_token_file` still loads, whatever the path is (a path that
+    /// does not exist, or that nothing could read, is not looked at), and says that it named
+    /// it; a file that does not name it says so too. It catches a read of the retired key that
+    /// refuses a file for a path it no longer uses, and one that loses the note for the start.
+    #[test]
+    fn a_retired_join_token_file_key_loads_unread_and_is_noted() {
+        let named = with("join_token_file = \"/nowhere/at/all\"");
+        let plain = parse_file(MINIMAL, class).unwrap();
+        let kept = parse_file(&named, class).unwrap();
+        assert!(!plain.names_join_token_file);
+        assert!(kept.names_join_token_file);
+        assert_eq!(kept.pool, plain.pool);
     }
 
     /// A dedicated pool that allows fewer whole hosts than machines loads, and the

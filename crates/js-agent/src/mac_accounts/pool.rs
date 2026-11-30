@@ -17,7 +17,8 @@ use super::{Account, AccountError, Held, Lent, Retired, Step, generated_uid};
 pub struct Pool {
     pub(super) host: Arc<dyn AccountHost>,
     /// What the removal of files asks of the operating system besides the plain calls: the
-    /// user flags and ACLs of the per-user folders' contents.
+    /// user flags and ACLs of the per-user folders' contents, and the filesystems mounted in
+    /// a home.
     pub(super) os: Box<dyn Os + Send + Sync>,
     pub(super) settings: Settings,
     /// The ledger file, for the errors that name it.
@@ -160,7 +161,20 @@ impl Pool {
             before_record: Mutex::new(None),
         };
         pool.sweep(adopted)?;
-        pool.refill()?;
+        match pool.refill() {
+            // The accounts of adopted jobs hold their uids until their jobs end, so a range
+            // they fill leaves none to make one ready with: the next retirement refills.
+            Err(AccountError::NoFreeUid { range, reasons }) if !adopted.is_empty() => {
+                tracing::warn!(
+                    "no account made ready at open: the jobs taken back hold the uids \
+                     ({range}: {})",
+                    reasons.join("; ")
+                );
+            }
+            done => {
+                done?;
+            }
+        }
         Ok(pool)
     }
 
@@ -320,10 +334,36 @@ impl Pool {
             .collect()
     }
 
+    /// The account lent to the job `job`, which is still lent: after the open, the account of
+    /// an adopted job that the sweep kept; `None` for a job no lent account belongs to.
+    #[must_use]
+    pub fn lent_to(&self, job: &str) -> Option<Account> {
+        let ledger = self.ledger();
+        let (n, entry) = ledger
+            .in_state(State::Lent)
+            .into_iter()
+            .find(|(n, _)| ledger.job(*n) == Some(job))?;
+        Some(self.account(n, entry.uid))
+    }
+
     /// How many accounts are ready to be lent.
     #[must_use]
     pub fn ready_count(&self) -> usize {
         self.ledger().in_state(State::Ready).len()
+    }
+
+    /// Unmounts every file system mounted at or below `dir`, the deepest first, through the
+    /// pool's own operating-system calls, as the retirement does below a home: how the removal
+    /// of a run clears what the run mounted below its run directory before its outputs are
+    /// read. A refusal does not stop the other unmounts, and nothing is unmounted through a
+    /// link.
+    ///
+    /// # Errors
+    /// `dir` is a link, the mount table could not be read, or a mount point was not unmounted
+    /// (each is named).
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn unmount_below(&self, dir: &Path) -> Result<(), String> {
+        super::mounts::unmount_in(&*self.os, dir)
     }
 }
 

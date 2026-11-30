@@ -2,6 +2,14 @@
 
 Companion to [docs/design.md](../design.md), sections 8.1 and 8.3. Section numbers refer to design.md.
 
+The job API's retry policy (`JobSpec.retry`) is specified in [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md),
+which supersedes section 8.1 for jobs (that page, section 2.1). It is opt-in, retries only a start failure or a lost host, and keeps an
+attempt history and each attempt's logs. Outside it, an attempt the kernel ended for its host's memory is retried whatever the policy,
+however often, and does not count against `max_attempts`. The text of 8.1 below is the generic core's `RetryPolicy` from the lease design. None of its
+budgets is in the job API. Only two axes have a counterpart there: not started is a start failure, and loss is a lost host. Task
+failure stays with the client. The own-limit ladder is the service's, outside the policy: a job whose memory it sizes and that is
+killed at its own limit runs again with twice the memory (that page, section 3.3). Eviction is not built.
+
 ## 8.1 Retry policy
 Four budgets exist (4.1). The generic core gets `RetryPolicy` with those four axes by name: *own-limit* (sizing ladder, spends nothing
 shared), *platform fault* (shared budget, which also takes instance reclaim, that is preempted capacity), *not started*, and *loss*. It adds a fifth,
@@ -20,7 +28,8 @@ A submit returns only after a durable run record exists. kbf's store retention i
 Jobs need a configurable floor, with a default of days, and the state store holds it. Record fields: request id, definition reference,
 phase, tenant, labels, the resolved fence, attempts (provider, lease, start, end, outcome, usage), final
 outcome, log cursor. Log text itself is not in the record; the record holds a cursor and a `complete` flag. The record is written with
-additive fields (step 6).
+additive fields (step 6). A job's attempts are `Job.attempt_history`, one `attempt/<job id>/<n>` row each and
+`UsageRecord.attempt` ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.7).
 
 ## Log tail of a contained run
 A contained run that exited returns the end of what it wrote: the agent reads the last 8 KiB of the job's standard output and of its standard
@@ -33,4 +42,4 @@ collect their output.
 
 **The tail is the job's own text, returned as written to whoever can read the run. A task must not print secrets.** It is also untrusted bytes (it may hold ANSI escapes, U+202E or NUL): a consumer that prints it to a terminal must strip control characters.
 
-The agent keeps the held results within the heartbeat body (a job that prints control characters serialises six times as large): it halves the largest tails again and again, keeping the end and setting `truncated`; a tail that is empty and still does not fit is left out and the run notes a `log-tail-shed` finding.
+The agent keeps the held results within the heartbeat body (a job that prints control characters serialises six times as large): it halves the largest tails again and again, keeping the end and setting `truncated`, and the run notes a `log-tail-cut` finding; a tail that is empty and still does not fit is left out and the run notes a `log-tail-shed` finding. Results that still do not fit wait for a later heartbeat, oldest first out, the job listed without its result meanwhile.

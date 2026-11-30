@@ -12,7 +12,8 @@ use js_agent_wire::{
 use super::VmRuntime;
 use crate::lifecycle::{
     Created, Found, FsPrepared, JobFs, LookupStamps, NativeRefusal, OutputsReport, Prepared,
-    Removal, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket, Wake, Whereabouts, label,
+    Removal, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket, UnreadLease, Wake,
+    Whereabouts, label,
 };
 
 /// The agent's runtime and its VM runtime; see the [module](self).
@@ -229,6 +230,12 @@ impl Runtime for WithVms {
         self.other.ends_held(id)
     }
 
+    /// The other runtime's: a VM tells no kill for its host's memory, and the other runtime
+    /// holds none of its runs.
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        self.other.host_memory_kill(id)
+    }
+
     fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {
         self.owner(id).cgroup(id)
     }
@@ -247,5 +254,9 @@ impl Runtime for WithVms {
 
     fn whereabouts(&mut self, id: &RunHandle) -> Whereabouts {
         self.owner(id).whereabouts(id)
+    }
+
+    fn unread_leases(&self) -> Vec<UnreadLease> {
+        self.other.unread_leases()
     }
 }

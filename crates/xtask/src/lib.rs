@@ -6,13 +6,15 @@
 //!   HTTPS (or taken from the file the actions cache restored at `--cache`) and refused unless
 //!   its SHA-256 matches, before anything is unpacked or written; `--extract zst` is one
 //!   zstd-compressed file (buck2's release form), decompressed whole.
-//! - `farm-build --buck2 <path> --target <label> --patch <path> --summary <path> --repo
-//!   <owner/name> --run-id <id>` ([`farm`]): the build of the farm lane
-//!   (`.github/workflows/farm.yml`): refused unless buck2 has a worker property set; refused when
-//!   the generated build table is stale, with what `buildrules sync` changed written as a patch to
-//!   `--patch` and the command that applies it to the job summary `--summary`; then
-//!   `buck2 build <label>` with its progress in the log, failed unless its summary says `local: 0`
-//!   (every action ran on the build farm or came from its cache), and buck2's daemon stopped after.
+//! - `farm-workers --buck2 <path>` ([`farm::workers`]): the farm lane's first check
+//!   (`.github/workflows/farm.yml`): refused unless buck2 gives buildrules the farm's worker
+//!   property set.
+//! - `farm-table --buck2 <path> --buildrules <path> --patch <path> --summary <path> --repo
+//!   <owner/name> --run-id <id>` ([`farm::table`]): the farm lane's check of the generated build
+//!   table with the `buildrules` command line the lane built: refused when it is stale, with what
+//!   `buildrules sync` changed written as a patch to `--patch` and the command that applies it to
+//!   the job summary `--summary`. The lane's buck2 builds on the farm run through komira's
+//!   buck2-farm action, not through xtask.
 //! - `mac-farm --address <grpc://host:port> --properties <k=v,...> --scratch <dir> [--output
 //!   <path>]... [--env NAME=VALUE]... -- <cargo arguments>` ([`mac_farm`]): one Cargo command of
 //!   this checkout run on a Mac of the build farm as one REAPI action, with the checkout, the
@@ -68,7 +70,14 @@
 //!   compared with the tree, every byte.
 //! - `merge-profiles --dir <dir> --out <file> [--rustc <program>]` ([`merge_profiles`]): one
 //!   indexed coverage profile from the raw ones a coverage shard wrote at the top of `--dir`,
-//!   merged by the toolchain's llvm-profdata from a list file.
+//!   merged by the toolchain's llvm-profdata from a list file; a raw profile cut short is
+//!   left out by name and counted, and a merge llvm-profdata refuses names each profile it
+//!   refuses alone.
+//! - `coverage-shard --plan <file> --shard <k> --of <n> -- <program> <args>...`
+//!   ([`coverage_shard`]): one coverage shard of `ci.yml`: the program run once for the named
+//!   long tests the plan (`.config/coverage-shards.toml`) gives shard `k`, and once for each
+//!   light slice it gives it, with the filterset and partition of the run appended to its
+//!   arguments; every run is started even when an earlier one failed.
 //! - `postgres-for-tests --bin-dir <dir> --data-dir <dir> --socket-dir <dir> --github-env <file>`
 //!   ([`postgres_for_tests`]): a Postgres server for the tests that need one, on a runner with
 //!   no service container (the macOS job), and its URL for the later steps.
@@ -76,6 +85,11 @@
 //!   <sha> --summary <file> --github-env <file>` ([`mac_test_artifact`]): a Mac root test binary
 //!   and the `js-agent` it starts, staged for an operator with their SHA-256 sums.
 //!
+//! - `agent-handover-check --server <url> --token-file <file> --out-dir <dir> --host <id>...
+//!   [--ca-cert <file>] [--samples <n>] [--interval-secs <s>] [--js <program>]` ([`handover`]):
+//!   read-only, through `js`, while a js-agent release rolls onto the hosts: fails a host that
+//!   did not move to a new agent version, was seen cordoned (it drained) or tainted, or lost,
+//!   failed or started again a job that ran on it before (docs/runbooks/agent-handover-check.md).
 //! - `deploy --service NAME... --version X.Y.Z --url <coordinator>` ([`deploy`]): the gamma
 //!   step of a release, setting the version of each service on the update coordinator in
 //!   order and waiting for it to converge (docs/release.md).
@@ -84,9 +98,10 @@
 //!   each test target built as this user and run in a `Delegate=yes` system unit of its own;
 //!   with `--job-user`, the targets of a root daemon, run as root, which start every
 //!   container as that user.
-//! - `mac-root-tests --work <dir> [--sudo <path>] [--root <dir>]` ([`mac_root`]): on a Mac
-//!   with no lease users, the root tests of `js-mac-provision`, `js-treestore`, `js-mac-pool` and
-//!   `js-agent` (every one `#[ignore]`d under a plain `cargo test`), built as this user and run as
+//! - `mac-root-tests --work <dir> [--sudo <path>] [--root <dir>] [--only <target>]...`
+//!   ([`mac_root`]): on a Mac with no lease users, the root tests of `js-mac-provision`,
+//!   `js-treestore`, `js-mac-pool` and `js-agent` (every one `#[ignore]`d under a plain
+//!   `cargo test`; with `--only`, the named targets alone), built as this user and run as
 //!   root through `sudo -n` from the new directory `--work`, the users the `js-agent` ones make
 //!   deleted after each, and a table of every test's result printed and written to
 //!   `target/mac-root-tests/table.tsv`.
@@ -109,9 +124,9 @@
 //!   payload (it has no script), laid down for `pkgbuild`, and the built package read back with
 //!   `pkgutil` and `lsbom` and refused unless it is exactly that.
 //! - `pkg build-macos --version <X.Y.Z>` ([`macpkg::build`]): the package of a stamped checkout
-//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: the three
-//!   programs, their version lines and the cdhash, the plists, the stage, `pkgbuild` and
-//!   `productbuild`, the read-back, and the sums of the package and of the programs.
+//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: `js-agent`
+//!   and its version line, the stage (which renders the two plists) and the plists' lint,
+//!   `pkgbuild` and `productbuild`, the read-back, and the sums of the package and of the program.
 //! - `site-demo [--out <path>] [--bin-dir <dir>] [--port <n>] [--job-port <n>] [--ready-timeout <s>]` ([`site_demo`]):
 //!   records the demonstration on the landing page of jobscheduler.dev, `site/test/demo.transcript`:
 //!   builds the server and the client, starts the server with the job service on and a pool no agent
@@ -119,6 +134,10 @@
 //! - `site-changed --event <name> --base <ref> [--group-base <commit>] --paths <file> --github-output <file>`
 //!   ([`site_changed`]): whether the site steps of the `lint` job run, from the event and the
 //!   files a pull request or a merge group changes against the entries of `site/ci-paths`.
+//! - `queue-run --repo <owner/name> --workflow <file> --job <name>... --key-input <path>...
+//!   --before <commit> --attempt <n> --github-output <file>` ([`queue_run`]): whether a push to
+//!   main takes the result of the merge queue's run that passed the same tree, instead of running
+//!   the jobs again.
 //! - `gen-job-surface --out <dir> [--descriptor <path>] [--check]` ([`job_surface`]): the job
 //!   commands of `js` and the methods of `js_client::jobs::JobClient`, rendered from the job
 //!   service's descriptor set into the two checked-in files, and the generated blocks of
@@ -157,8 +176,13 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+/// `agent-handover-check`: the check lives in its own crate, so the build farm can build its
+/// program (`js-handover-check`) without this one.
+pub use js_handover_check as handover;
+
 pub mod channels;
 pub mod count_run;
+pub mod coverage_shard;
 pub mod crun_tests;
 pub mod debs;
 pub mod deploy;
@@ -175,6 +199,7 @@ pub mod mac_test_artifact;
 pub mod macpkg;
 pub mod merge_profiles;
 pub mod postgres_for_tests;
+pub mod queue_run;
 pub mod release;
 pub mod report;
 pub mod site_changed;
@@ -203,13 +228,16 @@ pub enum Error {
     /// `release smoke-bundle` failed.
     #[error(transparent)]
     SmokeBundle(#[from] release::smoke_bundle::Error),
+    /// The agent hand-over check did not pass. A usage error of it is [`Error::Usage`].
+    #[error(transparent)]
+    Handover(handover::Error),
     /// The deploy verb failed.
     #[error(transparent)]
     Deploy(#[from] deploy::Error),
     /// The determinism lint failed, or could not read the tree.
     #[error(transparent)]
     Determinism(#[from] determinism::Error),
-    /// The farm lane's build failed.
+    /// A check of the farm lane failed.
     #[error(transparent)]
     Farm(#[from] farm::Error),
     /// A Cargo command on a build farm Mac failed, or its outputs could not be fetched.
@@ -240,12 +268,19 @@ pub enum Error {
     /// The site decision could not be written.
     #[error(transparent)]
     SiteChanged(#[from] site_changed::Error),
+    /// The answer of `queue-run` could not be written.
+    #[error(transparent)]
+    QueueRun(#[from] queue_run::Error),
     /// The Postgres server for the tests could not be started.
     #[error(transparent)]
     PostgresForTests(#[from] postgres_for_tests::Error),
     /// A Mac root test binary could not be staged.
     #[error("mac-test-artifact: {0}")]
     MacTestArtifact(#[from] mac_test_artifact::Error),
+    /// A coverage shard could not be run, or a run of it failed. A usage error of it is
+    /// [`Error::Usage`].
+    #[error("coverage-shard: {0}")]
+    CoverageShard(coverage_shard::Error),
     /// A coverage shard's raw profiles could not be merged.
     #[error("merge-profiles: {0}")]
     MergeProfiles(#[from] merge_profiles::Error),
@@ -307,15 +342,22 @@ enum Verb {
         #[arg(long)]
         cache: Option<PathBuf>,
     },
-    /// Build a target with buck2 on the build farm, failing unless the generated build table is
-    /// fresh and every action ran there or came from its cache (the `farm` workflow's build step).
-    FarmBuild {
+    /// Fail unless buck2 gives buildrules the build farm's worker property set (the `farm`
+    /// workflow's first check, before any build).
+    FarmWorkers {
         /// The buck2 program.
         #[arg(long)]
         buck2: PathBuf,
-        /// The label to build, `//:ci` for the lane.
+    },
+    /// Fail unless the generated build table is fresh, handing over a stale table's fix as a
+    /// patch (the `farm` workflow's step between its two builds on the farm).
+    FarmTable {
+        /// The buck2 program, which `buildrules sync` is given.
         #[arg(long)]
-        target: String,
+        buck2: PathBuf,
+        /// The `buildrules` command line, built from the pinned buildrules cell.
+        #[arg(long)]
+        buildrules: PathBuf,
         /// Where a stale table's patch (what `buildrules sync` changed) is written.
         #[arg(long)]
         patch: PathBuf,
@@ -344,6 +386,9 @@ enum Verb {
     },
     /// Set the release's version for services on the update coordinator and wait for them.
     Deploy(deploy::Args),
+    /// Watch hosts, read-only, while a js-agent release rolls onto them, and fail one that did
+    /// not hand its running jobs to the new agent.
+    AgentHandoverCheck(handover::Args),
     /// Fail unless every clock and random-source site in the crates the simulation cell
     /// links is on the lint's allow-list, and every entry of the list matches a site.
     Determinism {
@@ -380,6 +425,10 @@ enum Verb {
         /// The repository root, where cargo builds the test targets.
         #[arg(long, default_value = ".")]
         root: PathBuf,
+        /// Run only the target of this key (repeatable, e.g. `native_isolation`); every
+        /// target when not given.
+        #[arg(long)]
+        only: Vec<String>,
     },
     /// Fail unless the system unit a step ran with `systemd-run --wait` (without
     /// `--collect`) exited 0, reading the unit's own result rather than `systemd-run`'s
@@ -406,6 +455,9 @@ enum Verb {
         #[arg(last = true)]
         command: Vec<std::ffi::OsString>,
     },
+    /// Run one coverage shard: the command once for the long tests the plan gives the shard,
+    /// and once for each light slice it gives it, each with its own filterset appended.
+    CoverageShard(coverage_shard::Args),
     /// Record the demonstration on the landing page of jobscheduler.dev (a build of the server and
     /// the client, a server on 127.0.0.1 with the job service on, a job submitted and the jobs listed).
     SiteDemo {
@@ -435,6 +487,9 @@ enum Verb {
     /// Whether the site steps of the `lint` job run: always off a pull request, and on one when a
     /// changed file matches `site/ci-paths` (writes `run=true` or `run=false`).
     SiteChanged(site_changed::Args),
+    /// Whether a push to main takes the result of the merge queue's run of the same tree
+    /// (writes `reused=true` and the run's id, or `reused=false`, with the reason).
+    QueueRun(queue_run::Args),
     /// Start a Postgres server for the tests that need one, from an installed Postgres's
     /// programs, and append its URL (`KBF_TEST_POSTGRES_URL`) to the workflow's environment file.
     PostgresForTests(postgres_for_tests::Args),
@@ -482,7 +537,7 @@ enum PkgVerb {
     /// Refuse a macOS package that is not exactly the js-agent package (a Mac only).
     #[command(name = "check-macos")]
     Check(macpkg::CheckArgs),
-    /// Build the macOS package of the stamped checkout here, on a Mac: programs, plists, stage,
+    /// Build the macOS package of the stamped checkout here, on a Mac: the program, stage,
     /// `pkgbuild`, `productbuild`, the read-back and the sums.
     #[command(name = "build-macos")]
     Build(macpkg::build::BuildArgs),
@@ -557,9 +612,10 @@ fn run(cli: Cli) -> Result<String, Error> {
                 )),
             }
         }
-        Verb::FarmBuild {
+        Verb::FarmWorkers { buck2 } => Ok(farm::workers(&buck2)?),
+        Verb::FarmTable {
             buck2,
-            target,
+            buildrules,
             patch,
             summary,
             repo,
@@ -571,9 +627,9 @@ fn run(cli: Cli) -> Result<String, Error> {
                 repo,
                 run_id,
             };
-            Ok(farm::build(
+            Ok(farm::table::ensure_fresh(
+                &buildrules,
                 &buck2,
-                &target,
                 &handoff,
                 &mut std::io::stderr(),
             )?)
@@ -590,6 +646,10 @@ fn run(cli: Cli) -> Result<String, Error> {
             )?)
         }
         Verb::Deploy(args) => Ok(deploy::run(&args)?),
+        Verb::AgentHandoverCheck(args) => handover::run(&args).map_err(|e| match e {
+            handover::Error::Usage(why) => Error::Usage(why),
+            other => Error::Handover(other),
+        }),
         Verb::Determinism { root } => Ok(determinism::run(&root)?),
         Verb::CrunTests {
             sudo,
@@ -605,7 +665,12 @@ fn run(cli: Cli) -> Result<String, Error> {
                 job_user: job_user.as_deref(),
             })?)
         }
-        Verb::MacRootTests { work, sudo, root } => {
+        Verb::MacRootTests {
+            work,
+            sudo,
+            root,
+            only,
+        } => {
             // `cargo xtask` runs this program under cargo, which sets `CARGO`.
             let cargo = std::env::var_os("CARGO").unwrap_or_default();
             let machine = mac_root::RealMachine {
@@ -619,6 +684,7 @@ fn run(cli: Cli) -> Result<String, Error> {
                 root: &root,
                 work: &work,
                 owner_uid: rustix::process::getuid().as_raw(),
+                only: &only,
             })?)
         }
         Verb::UnitResult {
@@ -634,6 +700,10 @@ fn run(cli: Cli) -> Result<String, Error> {
             count_file,
             command,
         } => count_run::run(&count_file, &command),
+        Verb::CoverageShard(args) => coverage_shard::run(&args).map_err(|e| match e {
+            coverage_shard::Error::Usage(why) => Error::Usage(why),
+            other => Error::CoverageShard(other),
+        }),
         Verb::SiteDemo {
             root,
             out,
@@ -658,6 +728,7 @@ fn run(cli: Cli) -> Result<String, Error> {
             })?)
         }
         Verb::SiteChanged(args) => Ok(site_changed::run(&args)?),
+        Verb::QueueRun(args) => Ok(queue_run::run(&args)?),
         Verb::PostgresForTests(args) => Ok(postgres_for_tests::run(&args)?),
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),
         Verb::MergeProfiles(args) => Ok(merge_profiles::run(&args)?),

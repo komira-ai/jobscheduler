@@ -29,11 +29,13 @@
 //! A start that a **held host** refused (the agent's code `host-held`: the host is held for
 //! maintenance and made nothing) or that a host refused for **capacity** (the agent's code
 //! `no-capacity`: the job's booking did not fit what the host holds) or that a host refused
-//! while it **fetches the job's bundle** (the agent's code `bundle-pending`) sends its job back
-//! to the queue: [`JobStore::requeue_held`] frees the allocation, keeps the job off the host
-//! with a bar in [`JobRecord::prepare_bars`] and appends the host to
-//! [`JobRecord::held_refusals`] or [`JobRecord::capacity_refusals`] (as [`RequeuedFor`] says;
-//! a bundle-pending refusal to neither), in one transaction, counting no failure.
+//! while it **fetches the job's bundle** (the agent's code `bundle-pending`) or because its
+//! **input provider** did not mount a source of the job within the agent's wait (the agent's
+//! detail `input-unavailable: provider-wait`) sends its job back to the queue:
+//! [`JobStore::requeue_held`] frees the allocation, keeps the job off the host with a bar in
+//! [`JobRecord::prepare_bars`] and appends the host to [`JobRecord::held_refusals`],
+//! [`JobRecord::capacity_refusals`] or [`JobRecord::input_refusals`] (as [`RequeuedFor`] says;
+//! a bundle-pending refusal to none), in one transaction, counting no failure.
 //!
 //! A **taint** is the mark a host-isolation job's placement puts on its host ([`HostTaint`],
 //! reason [`HOST_JOB_TAINT`]): [`JobStore::place`] and [`JobStore::place_with`] write it in the
@@ -65,10 +67,13 @@
 //! [`JobStore::beat_node`], [`JobStore::read_node`], [`JobStore::live_nodes`],
 //! [`JobStore::forget_node`]), and listed by [`JobStore::live_nodes`] and [`JobStore::nodes`]: every
 //! server places over the live rows, whichever server took the host's hello. A hello of a host
-//! new to its pool is counted against the pool's cap over every server's rows
+//! new to its pool is counted against the pool's cap over every server's rows, and a hello of a
+//! host whose row is live is refused unless it names the row's agent process
 //! ([`JobStore::hello_node_in_pool`]), and a row silent long enough that holds nothing is
 //! deleted ([`JobStore::forget_silent_nodes`]), or sooner, when the operator retires the host,
-//! once it is silent past the grace and holds nothing ([`JobStore::retire_node`]).
+//! once it is silent past the grace and holds no work, taint, cordon or mark
+//! ([`JobStore::retire_node`]): a releasing allocation whose job has ended is not work, and the
+//! caller frees it once the row is gone.
 //!
 //! The **dispatch queue** holds what a host's agent is to do, one [`DispatchMessage`] per row
 //! (`dispatch/<host>/<seq>`): a start, queued by the transaction that books the host (by the
@@ -141,6 +146,8 @@
 //! | `hostbook/<host>` | the reservation row of `<host>`: the allocation id of the last placement made with [`JobStore::place_reserving`], whose version is what a placement's picture of the host is checked against; an earlier build has none, and a host with none is placed on as one whose row is absent |
 //! | `node/<host>` | the [`NodeRecord`] of `<host>`: its session (the epoch of its last hello and the digest of that hello's secret), what the hello announced, its phase, load and listing flags, the epoch and sequence of the last applied beat and `heard_at`, the store's clock at the last hello or applied beat; written by [`JobStore::hello_node`] and [`JobStore::beat_node`], deleted by [`JobStore::forget_node`], [`JobStore::forget_silent_nodes`] and [`JobStore::retire_node`]; a store written before nodes has none and opens unchanged |
 //! | `attempt/<id>/<n>` | the [`AttemptRow`] of attempt `<n>` (ten digits) of the job `<id>`, an attempt that ran: written in the commit that ends or retries it, read by [`JobStore::attempt_row`], deleted by the retention sweep before the job's row and, when the job's row is gone without it (an older build's sweep), by the tick's search ([`JobStore::tick`]); a store written before attempts has none and opens unchanged |
+//! | `sizes/head` | the [`SizesHead`] of the learned job sizes a server keeps: the server that writes them (a later one takes them over at the version it read) and the job allocations live at its last pass; written with the rows, last, at the version its writer read or last wrote ([`JobStore::write_sizes`]); not a job table; a store written before it has none, and its server teaches the sizes from the ended jobs |
+//! | `sizes/row/<name>` | one row of the learned job sizes, named and encoded by the placer: written and deleted only with the head; not a job table |
 //! | `meta/cordons/restored` | empty: the cordons an earlier release kept only in a server's host bindings were carried into `cordon/` ([`JobStore::restore_cordons`]); no later start carries any again |
 //! | `meta/jobs/schema` | the schema version, four bytes big-endian, written once with `Cond::Absent` by the first store to open; a higher one is accepted |
 //! | `idx/job/active/<id>` | empty: the job has not ended |
@@ -185,17 +192,17 @@
 //! | [`JobStore::place`] | put `job/<id>` at its version (queued to placed), put `alloc/<id>` if absent or at the version of a freed one (booked, with the job's declared host ports); for a host-isolation job ([`Isolation::Host`]) also put `taint/<host>` if absent, and for a contained job check it absent, so a host already tainted makes the placement [`JobStoreError::Stale`]; and check `cordon/<host>` and `hostmark/<host>` absent, so a cordoned or marked host makes it [`JobStoreError::Stale`] |
 //! | [`JobStore::place_with`] | as [`JobStore::place`], with the allocation's prepare deadline (the store's time now plus [`Placement::prepare_timeout`]) and wall limit, and delete `mark/<id>` at its version, or check it absent |
 //! | [`JobStore::place_reserving`] | as [`JobStore::place_with`], and put `hostbook/<host>` if absent or at the version the caller's picture of the host was read at ([`JobStore::host_books`]), so a placement made since, by this server or another, makes it stale |
-//! | [`JobStore::place_claimed`] | as [`JobStore::place_with`], decided on the rows the transaction locked; it reads `cordon/<host>`, `taint/<host>`, `hosts/binding/<host>`, `hostmark/<host>` and the host's live allocations, answers [`JobStoreError::HostCordoned`], [`JobStoreError::HostTainted`], [`JobStoreError::HostMarked`] or [`JobStoreError::PortTaken`] when one closes the host to the job, and checks the cordon, the taint and the mark absent and the binding at the version read in the commit |
+//! | [`JobStore::place_claimed`] | as [`JobStore::place_with`], decided on the rows the transaction locked; it reads `cordon/<host>`, `taint/<host>`, `hosts/binding/<host>`, `hostmark/<host>` and the host's live allocations, answers [`JobStoreError::HostCordoned`], [`JobStoreError::HostTainted`], [`JobStoreError::HostMarked`] or [`JobStoreError::PortTaken`] when one closes the host to the job and [`JobStoreError::HostMoved`] when the host holds a live allocation its [`Placement::seen`] does not name, and checks the cordon, the taint and the mark absent and the binding at the version read in the commit |
 //! | [`JobStore::cordon_host`] | put `cordon/<host>` with the time left as its time to live, if absent or at the version read; nothing when the cordon in force is another holder's |
 //! | [`JobStore::uncordon_host`] | delete `cordon/<host>` at the version read when the rule lifts it; nothing otherwise |
 //! | [`JobStore::restore_cordon`] | put `cordon/<host>` with the time given as its time to live, if absent |
 //! | [`JobStore::restore_cordons`] | nothing when `meta/cordons/restored` is there; else, as [`JobStore::restore_cordon`] for each cordon given (a transaction each), then put `meta/cordons/restored` if absent |
 //! | [`JobStore::hello_node`] | put `node/<host>` if absent or at the version read, with the next epoch; a lost race reads the row again |
 //! | [`JobStore::beat_node`] | put `node/<host>` at the version read, when the beat's (epoch, sequence) is the row's to take; nothing otherwise; a lost race reads the row again and judges the beat on it |
-//! | [`JobStore::hello_node_in_pool`] | as [`JobStore::hello_node`] for a host that has a row; for one that has none, put `node/<host>` if absent and `pool/<pool>` if absent or at the version read, when the pool's rows are fewer than its cap; nothing otherwise |
+//! | [`JobStore::hello_node_in_pool`] | for a host that has a row: nothing when the row was heard within the grace and names another agent process than the hello's (or either names none), else put `node/<host>` at the version read, with the next epoch, a lost race reading the row again and judging it again; for one that has none, put `node/<host>` if absent and `pool/<pool>` if absent or at the version read, when the pool's rows are fewer than its cap; nothing otherwise |
 //! | [`JobStore::forget_node`] | delete `node/<host>` at the version given; nothing when the row is not at it |
 //! | [`JobStore::forget_silent_nodes`] | per silent host, claim `node/<host>` and delete it at the version read when the host holds no live allocation, taint, cordon or mark; nothing otherwise |
-//! | [`JobStore::retire_node`] | when the host's row is silent past the grace, claim `node/<host>` and delete it at the version read when the host holds no live allocation, taint, cordon or mark; nothing otherwise; a row that moved or went first is read again |
+//! | [`JobStore::retire_node`] | when the host's row is silent past the grace, claim `node/<host>` and delete it at the version read when the host holds no work (no booked allocation, none releasing under a job that has not ended), taint, cordon or mark; nothing otherwise; a row that moved or went first is read again |
 //! | [`JobStore::mark_host`] | put `hostmark/<host>` if absent or at the version read |
 //! | [`JobStore::unmark_host`] | delete `hostmark/<host>` at the version given |
 //! | [`JobStore::drop_taints`] | delete each `taint/<host>` it is given at the version read, while it names the job given, in one transaction; nothing when none is left |
@@ -229,6 +236,10 @@
 //! Every operation that writes also moves the `idx/` entries of the rows it writes, in the
 //! same transaction (the table above names only the rows).
 //!
+//! After a commit that queues a job, frees an allocation or writes a dispatch message, and
+//! after a cancel, the job store tells the other servers of its store what to look at again
+//! ([`Wake`], sent as notices of the store, [`js_state::Store::notify`]): see the `wake` module.
+//!
 //! Times are the store's own clock ([`Store::now`](js_state::Store::now)); nothing here reads
 //! a system clock.
 //!
@@ -245,6 +256,7 @@ mod ids;
 #[cfg(any(test, feature = "test-support"))]
 pub mod interfere;
 pub mod keys;
+mod memory_retry;
 mod node;
 mod queue;
 mod record;
@@ -254,13 +266,14 @@ pub mod rows;
 mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod suite;
+mod wake;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use ids::ScriptedIds;
 
 pub use attempt::{
-    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, MAX_ATTEMPT_HISTORY,
-    RETRY_HOST_BAR,
+    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage,
+    MAX_ATTEMPT_HISTORY, RETRY_HOST_BAR,
 };
 pub use callback::{
     CallbackClaim, CallbackKey, CallbackState, CallbackStatus, JobCallback, KeyDigest,
@@ -271,9 +284,12 @@ pub use ids::{
     AllocationId, ClientName, ClientNameError, DEFAULT_CLIENT_NAME, IdSource, InstanceId, JobId,
     JobIdError, MAX_CLIENT_NAME_LEN, MAX_JOB_ID_LEN, MintError, RandomIds,
 };
+pub use memory_retry::{
+    HostMemoryRetry, MemoryEnd, MemoryRetry, after_kill, host_memory_retry, memory_retry,
+};
 pub use node::{
-    AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Retire,
-    SessionDigest,
+    AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Orphan,
+    Retire, SessionDigest,
 };
 pub use queue::{JobEvent, MAX_JOB_EVENTS, QueueTrail};
 pub use record::{
@@ -283,11 +299,13 @@ pub use record::{
     SizedFrom, StartFailure,
 };
 pub use result::{
-    BOOT_GRACE, CpuPeak, CpuThrottle, JobEnd, JobResult, JobTiming, LogLengths, Output,
+    BOOT_GRACE, CpuPeak, CpuThrottle, JobEnd, JobResult, JobTiming, LogLengths, LostCause, Output,
     ResourceUsage, ResultReason, Retention, RetentionError, SWEEP_BATCH, sweep,
 };
 pub use store::{
-    Backfill, Beside, CordonWrite, FailedPrepare, HeldRequeue, Inserted, JobPage, JobStore,
-    MAX_PAGE, MINT_TRIES, NewJob, Placement, RequeuedFor, Row, SCHEMA_VERSION, Step, UncordonWrite,
-    Written, queue_order,
+    Backfill, Beside, CordonWrite, FailedPrepare, FreedPage, HeldRequeue, Inserted, JobPage,
+    JobStore, MAX_PAGE, MINT_TRIES, MOST_TABLE_CHANGES, NewJob, Placement, RequeuedFor, Row,
+    SCHEMA_VERSION, SizesHead, SizesPage, SizesWrite, Step, StoredHead, TableChanges,
+    UncordonWrite, Written, queue_order,
 };
+pub use wake::{CHANNELS, HOST_CHANNEL, QUEUE_CHANNEL, Wake};

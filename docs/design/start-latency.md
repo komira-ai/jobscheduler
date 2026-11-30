@@ -158,9 +158,11 @@ agents' journals:
   drain's) does not. So the heartbeat after a start leaves the moment its container runs, carries
   `running`, and is then the heartbeat the server holds for the next placement on the host: a
   placement waits at most for the start before it, not for the interval.
-- **A full worker is backed off from.** After a reply the worker had no room for, the next heartbeat
-  waits the session's backoff (500 ms to 1 s at first, doubling while the worker stays full, reset
-  by a reply it takes), not the interval and never 0 ms.
+- **A full worker is backed off from, within the interval.** After a reply the worker had no room
+  for, the next heartbeat waits a backoff of its own (500 ms to 1 s at first, doubling while the
+  worker stays full, reset by a reply it takes), never 0 ms and never more than the interval, so a
+  busy worker never makes the host miss its grace. The reply is still an accepted heartbeat: it ends
+  a run of failed exchanges, so a failure after it waits the first failure's backoff.
 
 ### Decisions
 
@@ -243,8 +245,10 @@ Read with `js-start-timeline` over that node's `journalctl -u js-agent-crun` for
   asks each provider, and then writes the record, in the same call and before the worker steps
   again. A record that cannot be written still fails the start, and its cleanup releases what was
   asked. A crash between a `Prepare` and the record leaves a source that no record names: the sweep
-  each provider is asked when the agent starts keeps only the runs the agent adopted, and a start
-  that had no container is not one, so the sweep releases it.
+  each provider is asked when the agent starts keeps only the runs the agent holds (those it
+  adopted, and those whose lease the runtime left alone because it cannot read the lease's ledger
+  file), each from the attempt its record names, and a start that had no container is not one, so
+  the sweep releases it.
 - **Every start is advanced before any job is watched or cleaned** (`Lifecycle::step`): one pass
   advances every job, then a second watches and cleans each. A start that settled in the first pass
   is watched in the second, as before.
@@ -258,7 +262,8 @@ Read with `js-start-timeline` over that node's `journalctl -u js-agent-crun` for
   every heartbeat until the agent lists it, so a `beat_now` there would ask a slow agent in a loop.
   A beat that lists the start is answered with nothing, and is held briefly.
 - **200 ms for that hold.** A host with a start under way beats about five times a second, and each
-  beat is a new connection and a commit of the listing at the server. Shorter would add beats;
+  beat is a commit of the listing at the server (and was a new connection, until `js-client` kept
+  its connection between requests, komira-ai/jobscheduler#1146). Shorter would add beats;
   longer would report `running` later. A placement ends the hold at once whatever its bound.
 - **Only for 2 s of each start.** A start can wait minutes as `starting` (a provider's `Mount`, up to
   `--mount-provider-wait`; an image pull). Holding its host's beats short all that time would make
@@ -273,9 +278,8 @@ Read with `js-start-timeline` over that node's `journalctl -u js-agent-crun` for
   record of every start whose admission returned.
 - **Two pools of four, not one larger pool.** One larger pool would still let assemblies take every
   thread; two keep a lookup from ever queueing behind an assembly.
-- **`Mount` is still sent on the step after `Prepare` is answered.** Sending it from the provider
-  client when `Prepare` answers would save one worker step per source, but it changes how the
-  client's flights are kept and is left for its own change.
+- **`Mount` was still sent on the step after `Prepare` was answered** in this part. The eighth part
+  below sends it from the provider client when `Prepare` answers.
 
 ### Compatibility and failure modes
 
@@ -291,11 +295,15 @@ Read with `js-start-timeline` over that node's `journalctl -u js-agent-crun` for
 ### What is left
 
 - The farm table after this agent and server ship, on the busy node and a node at normal load.
-- `Mount` sent by the provider client as soon as `Prepare` is answered (one worker step a source).
-- The connection of each heartbeat (a new TCP and TLS handshake every beat, `js-client`).
+- `Mount` sent by the provider client as soon as `Prepare` is answered (one worker step a source):
+  done in the eighth part below.
+- The connection of each heartbeat (a new TCP and TLS handshake every beat, `js-client`). Built
+  (komira-ai/jobscheduler#1146): `js-client` keeps one connection between requests, idle for at
+  most 8 s (`IDLE_LIMIT` in `crates/js-client/src/client.rs`), so a host's beats ride one TCP and
+  TLS connection until the server ends it. Still to measure: the start-latency gain on the farm.
 - The p99: the integrity check's settle wait (1 s, on the worker, only after a job that left a
   process or mount behind) and the image budget's first walk after a restart, both on threads a
-  start waits behind.
+  start waits behind (done in the seventh part below).
 
 ## Fourth part: a finished job's cleanup off the worker
 
@@ -390,7 +398,8 @@ the same `received->taken` row is 0 ms p50 and 3 ms p90.
 
 - The farm measurement after this agent ships: `received->taken` p50 in a burst of the same size,
   `the job worker is busy` counts, and the `Cleaned` lines' `worker_ms` against their steps.
-- The post-job checks and the owed record's syncs still run on the worker, once for each job.
+- The post-job checks and the owed record's syncs still run on the worker, once for each job (the
+  checks' settle wait no longer does: the seventh part).
 
 ## Fifth part: the held beat of a host that polls dispatch
 
@@ -535,6 +544,352 @@ nodes' measured demand fits in the pool with room to spare.
 - After deploy: the `queue_ms` of the `Started` lines, the target being a p90 under 20 ms on every
   node.
 
+## Seventh part: the checks' settle wait and the budget's first walk off a start's threads
+
+### Why, read in the code
+
+- **The settle wait slept on the worker.** The cleanup's `Stage::Checks` called `CheckHook::run`
+  on the worker's one thread (`lifecycle/machine/cleanup.rs`). When the first look of the process
+  check saw a process of the job users' range that the baseline did not have, `Integrity` slept
+  the settle wait (`--settle-ms`, 1 s by default, `ProcHost::settle`) and looked again
+  (`integrity/compare.rs`). For that second every order, start and step of the host waited.
+- **The image budget's first listing ran under the budget's turn.** `budget::load` counted the
+  images the store held (a walk of every image's tree, `disk::held_images`) the first time a pull
+  or a start's use of an image asked for it after the agent started, holding the turn every
+  admission takes. Every pull, and the first start of each image, waited behind that walk.
+
+### What this part changes
+
+- **The checks answer the wait instead of sleeping.** `CheckHook::poll` asks the checks as a step
+  that does not wait: the verdict, or `Checked::Wait(settle)` when the first look would look
+  again. `Integrity` keeps the first look's processes for the run, and the next call for that run
+  takes the second look and judges, with the lifecycle's books as they are then. The job waits in
+  `Stage::Checks` with its slot booked and its owed record on disk until the wait has passed on
+  the lifecycle's clock (`Job::checks_due`); the first step after that asks again. Meanwhile the
+  worker takes orders, starts and steps as it does for a removal that runs off it. The trait's
+  default is `run`, so the other hooks (the macOS scan, the tests' fakes) are unchanged.
+- **The budget counts the store when the runtime starts.** `CrunRuntime` runs `load` on a blocking
+  thread of its runtime as soon as its images are set up (`Images::count_held`). A start's use of
+  an image before the listing has ended takes no turn: it is the store's own `ensure` (a stat when
+  the image is there) and a use the book keeps for the listing, which gives it to the image when
+  it counts it, so the order of eviction is what it was. A pull still lists the store first when
+  the count at the start failed.
+- **The cleanup's line.** The settle wait is now in the `Cleaned` line's `checks` step and not in
+  its `worker_ms`.
+
+### Decisions
+
+- **One job's checks wait at a time.** A job that reaches its checks while another job's checks
+  wait waits too, and is checked after it, in the same step once it is done. The checks compare
+  the host with one baseline that each verdict moves; two looks interleaved would judge each
+  job against a host the other had half settled. The cost is the second job's slot, booked up to
+  one settle wait longer, never the worker.
+- **No timer.** The job is asked again by the first step after the wait has passed, and the worker
+  steps at least once each step interval (1 s), so the second look comes at most one interval
+  late on an idle host, and at once on a busy one, which steps for every order. A wake rung at the
+  wait's end would need a timer thread for a case (a process of the job user left as the job
+  ended) that is rare.
+- **The other checks keep `run` and its wait.** The re-check of a taint, a whole-node lease's
+  checks and the checks owed at start run only when no job runs (`host_idle`, `is_quiet`, before
+  the first start) and their callers need the verdict in the same call; they still wait on the
+  caller's thread.
+- **The count on a blocking thread, not a worker of the runtime.** The walk is a synchronous read of
+  the store; on a task it would take one of the runtime's two workers for as long as it lasts.
+- **A start before the listing ends does not measure its image.** It is counted by the listing when
+  it was in the store, or, when the listing ended while the start fetched it, as a pull counts it
+  (under the turn). An image a start fetched that the listing missed while it was under way is
+  counted once a pull meets it, as an image another agent on the store pulled always was.
+
+### Compatibility and failure modes
+
+- No wire, record or configuration format changes. The `Started` line is unchanged; the `Cleaned`
+  line keeps its fields, and only what its `worker_ms` holds changes, as above.
+- A restart while a job's checks wait leaves the owed record, and the next start runs the owed
+  check, as a restart during a check on the worker did.
+- A store that cannot be listed at the start is logged (`the image budget: reading the image
+  store`) and the first pull lists it again and fails with it, as before.
+- `CheckHook::poll` and `Checked` are additions to js-agent's library API, with a default, so a
+  hook written for the trait before builds and behaves as before.
+
+### What is left
+
+- After deploy: the p99 of the `Started` lines' `received->taken` on a node that runs jobs which
+  leave processes ending as they end, and the first starts after an agent restart on a node with
+  a full store, over `js-start-timeline`.
+
+## Eighth part: `Mount` sent by the provider client when `Prepare` answers
+
+### Why, read in the code
+
+A source's `Mount` was sent only by the lifecycle: `Source::ask` (`lifecycle/machine/providing.rs`)
+asks `Prepare` and, in the ask that is handed its success, asks `Mount`. The client
+(`provider/mod.rs`) carried each call in a task of its own, and a `Prepare`'s success rang the wake,
+so the `Mount` went out only once the worker had stepped for that ring: after whatever the step was
+doing for other jobs, and after the steps of other starts queued before it. Each source waited for
+one worker step between the two calls, with the provider idle meanwhile.
+
+### What this part changes
+
+- **The task that carried a `Prepare` that succeeded sends its source's `Mount`.** The answer of the
+  `Prepare` is recorded and the `Mount` marked out in one turn of the flight table's lock
+  (`Flights::finish`, with the call that follows), and the same task then sends it. The `Mount` is
+  sent only once the `Prepare`'s answer is in, so the provider sees the two in the protocol's order.
+- **The lifecycle is unchanged.** Its next step is handed the `Prepare`'s success and asks `Mount`,
+  which finds the call out (`Pending`, nothing sent) or answered (the directory, handed over once).
+  A `Mount` the lifecycle had asked already is not replaced.
+- **One ring for the two calls.** A `Prepare` that is followed rings nothing; the `Mount`'s answer
+  rings as any answer does (at once for a success, after the retry pause for a failure, which the
+  lifecycle's ask then sends again as before).
+- **A `Release` forgets the source's `Prepare` and `Mount`** (`Flights::forget`). A start stopped
+  while its `Prepare` is out is released at its cleanup; without this its `Prepare` would still be
+  followed by a `Mount` after the release. The answers it forgets are of calls no one asks again.
+  It forgets only the calls of its own attempt (a call names the run's attempt, and the client's
+  table keys calls by it): another start of the same job on this agent keeps its calls.
+
+### Decisions
+
+- **In the client, not the lifecycle.** The lifecycle only polls; the client is what knows the
+  moment an answer arrives. The `Providers` contract says an implementation may send the `Mount`
+  itself, so the lifecycle's fakes, which do not, keep the same behaviour.
+- **Only after a success.** A refused `Prepare` ends the start, and an unavailable one is sent again
+  by the lifecycle; a `Mount` after either would be refused or premature.
+- **No chain past `Mount`.** Nothing follows a `Mount`, a `Release` or a `Sweep`.
+
+### Compatibility and failure modes
+
+- No wire, record or configuration format changes. The provider receives the same calls in the same
+  order: `Mount` after `Prepare` was answered, now sooner.
+- A provider that fails the `Mount` the client sent gets it again from the lifecycle's next ask, as a
+  `Mount` the lifecycle sent would. (Later, komira-ai/jobscheduler#1274: after a `Mount` answered
+  unavailable, the source's next ask, once its wait is over, sends its `Prepare` again and the
+  `Mount` only once that is taken, so a provider that restarted and lost the source is asked from
+  the start; `lifecycle/machine/providing.rs`. The first `Mount` of a source answered
+  `FAILED_PRECONDITION` is asked from the start the same way before the start fails
+  `provider-failed`, since the provider contract names a source not held as prepared among that
+  code's causes.)
+
+### What is left
+
+- The farm measurement after this agent ships: `admitted` to `provided` on starts with providers.
+
+## Ninth part: the post-job checks' read off the worker, one step for the orders queued, a budget
+
+### Measured on the farm (before)
+
+js-agent 0.1.530 on five nodes of one pool, the 24 hours to 2026-11-30 00:28Z: 172,351 `Started`
+lines and 172,242 `Cleaned` lines (`journalctl -u js-agent-crun`). The rows are
+`js-start-timeline`'s segments. "Over 100 a minute" is the starts of the node-minutes in which that
+node logged more than 100 `Started` lines: 12,842 starts in 104 node-minutes. Times in ms.
+
+| Segment | p50 | p90 | p99 | over 100 a minute, p50 / p90 |
+|---|---|---|---|---|
+| placement to `running` | 561 | 9,579 | 33,049 | 5,007 / 20,644 |
+| placement to the reply's arrival | 23 | 155 | 4,442 | 75 / 2,080 |
+| arrival to `taken` | 30 | 4,890 | 22,486 | 1,814 / 15,755 |
+| `taken` to `admitted` | 0 | 0 | 1 | 0 / 0 |
+| `admitted` to `provided` | 193 | 757 | 4,079 | 249 / 1,738 |
+| `provided` to `resolved` | 10 | 186 | 3,255 | 30 / 1,355 |
+| `resolved` to `ready` | 9 | 202 | 4,088 | 24 / 1,878 |
+| the runtime's `begin` to `running` | 42 | 515 | 10,843 | 70 / 567 |
+
+Every start had a provider (`provided`), and the lookup itself was 2 ms at the median (`open_ms`).
+
+The `Cleaned` lines' `worker_ms` (the worker's own time on one run's cleanup) was 405 ms at the
+median, 800 ms at p90 and 1,766 ms at p99. Over the five nodes it summed to 85,236 s, about 4.7
+hours of each node's one worker a day.
+
+The wait for the worker follows that time. Each start's `taken` is set against the sum of the
+`worker_ms` of the `Cleaned` lines its node logged in the same minute:
+
+| Cleanup on the worker in the minute | Starts | `taken` p50 | `taken` p90 |
+|---|---|---|---|
+| under 10 s | 48,994 | 4 | 321 |
+| 10 to 30 s | 80,011 | 32 | 2,940 |
+| 30 to 50 s | 36,301 | 734 | 11,839 |
+| 50 s and more | 7,045 | 4,080 | 19,842 |
+
+One of the nodes had 4,341 processes at a load average of 158. A loop reading every process's
+`stat`, `status` and `cgroup` in `/proc`, as the checks read them, took 770 to 786 ms in three runs.
+
+### Why, read in the code
+
+- **The checks read the host on the worker.** After a job's cleanup, `Stage::Checks` asks
+  `CheckHook::poll`. `Integrity::poll_after` read the whole host on the worker's thread and then
+  compared it with the baseline (`integrity/compare.rs`, `observe`). The read covers the process
+  table (three files a process), the mounts, the users, the groups, the modules and the watched
+  directories. That read is most of a run's `worker_ms`. The rest is the owed record's syncs and
+  the quota's calls. This split is inferred: the line does not separate them. While the read ran,
+  the worker took no order, admitted no start and stepped no job, once for every job that ended.
+- **Every order cost a full step.** `work` took one order, applied it, and stepped every job of
+  the host before it took the next. A reply that waited behind `n` orders waited for `n` steps. Each
+  ring of work done off the worker, each reply that only acknowledges, and each start the server
+  sent again while the first copy waited added one more step.
+- **Every step built the other jobs' books for every job.** `Lifecycle::step` asks `clean` of
+  every job. `clean_pass` built the containers, slots and mount directories of all the other jobs
+  before it looked at the job's stage. That is a pass over all jobs for each job in each step, and
+  a running job used none of it.
+
+### What this part changes
+
+- **The checks read the host off the worker** (`integrity/off.rs`, `Integrity::reading_off`).
+  - The agent's checks read the host on a pool of one thread of their own (`js-checks`). The pool
+    makes its view of the host there, from the machine (`Machine::view`), as the worker makes the
+    runtime on its own thread. The thread comes with the cleanup's threads
+    (`Plan::cleanup_threads`, four in the agent). With none (the worker tests that look at a
+    run's cleanup as soon as the worker settled), the checks read on the worker as before.
+  - The first poll for a run (and the first after its settle wait) asks for a reading and answers
+    `Checked::Wait` of no time. The job waits in its checks with its slot booked, and the next
+    step asks again. The thread rings the worker's wake when the reading is in.
+  - The poll after that compares the reading with the baseline on the worker, and so does the
+    second look after a settle wait. Only the read leaves the worker, not the judging.
+  - Every poll while a reading is out adds the containers, slots and mount directories it names
+    to those of the polls before it. The reading is judged against all of them (Decisions below
+    say why).
+  - The other calls of the checks (`run`, `run_restored`, `idle`) read on the caller's thread as
+    before.
+- **The worker takes every waiting order before one step** (`worker/drain.rs`).
+  - When the worker's wait takes an order, it also takes every order waiting behind it, at most
+    `QUEUE` more. It applies them in the order they came and then steps once.
+  - A start waits for the step under way and the applies of the orders before it, however many
+    orders were queued.
+  - A park among them keeps its own step, and what the orders before it did is published before
+    its look, as when each order had its own step. If it parks, it answers the settles taken
+    before it (its step is theirs) and the orders taken after it, as a parked worker answers
+    those of its queue.
+- **The cleanup builds its books only for a job in its cleanup.** `clean` returns at once for a job
+  that is not removing, cleaning its scratch or waiting for its checks. Nothing such a job does
+  changes.
+- **A pool task that loses its answer rings the wake** (`pool.rs`). A task that panics used to
+  ring nobody, so its loss was seen only at the next step. Its ring now comes once its answer's
+  sender is gone, for every pool. This is how a reading whose thread panicked is judged at once.
+
+### The budget
+
+Placement to `running` at the median, segment by segment. The budget adds to 88 ms; the p90 goal
+for the whole is 250 ms.
+
+| Segment | Before, p50 / p90 | Budget, p50 | Goal, p90 | What holds it |
+|---|---|---|---|---|
+| placement to the reply's arrival | 23 / 155 | 20 | 50 | the server's held beat and the host's poll (parts 3 and 5) |
+| arrival to `taken` | 30 / 4,890 | 2 | 20 | this part: no read of the host and one step for the orders queued |
+| `taken` to `admitted` | 0 / 0 | 1 | 5 | the admission |
+| `admitted` to `provided` | 193 / 757 | 20 | 50 | the tier store's `Mount` (below) |
+| `provided` to `resolved` | 10 / 186 | 5 | 20 | one worker step and the lookup (2 ms) |
+| `resolved` to `ready` | 9 / 202 | 5 | 20 | one worker step and the assembly |
+| `ready` to the runtime's `begin` | 0 / 1 | 0 | 1 | the create pool |
+| the runtime's `begin` to `running` | 42 / 515 | 35 | 100 | the create: its sidecar's sync, `begin` to `recorded`, is 13 ms p50 and 402 ms p90 |
+
+Medians do not add, so the budget is a target for each segment and not a prediction of the whole.
+The worker's share (`taken`, and the steps inside `provided` to `ready`) is what this part changes.
+The provider's share, 193 of the 307 ms the medians of the segments add to, is the tier store's.
+
+### The mount provider and the tree list's sidecar
+
+- **The share of starts whose list has a sidecar.** The agent does not see it: the provider's
+  `Mount` answers a path. The tier store counts it.
+  - Read from the five nodes' tier stores for the 20 minutes after their last restart
+    (2026-11-30 00:09Z): 885 of 2,691 trees attached were placed from the plain list
+    (`tierstore_l2_sidecar_fallback_total` against `tierstore_fs_tree_attach_seconds_count`).
+  - So 67% of the lists had a sidecar. Before komira-ai/kbf#2473 was released the share was 0, as
+    that change measured.
+- **The provider segment did not move.** `admitted` to `provided` by hour, the same nodes and
+  lines as above:
+
+  | Hours (UTC) | Starts | p50 | p90 |
+  |---|---|---|---|
+  | 2026-11-29 00:00 to 19:00, before the release | 145,499 | 129 to 313 | 455 to 1,345 |
+  | 2026-11-29 20:00 to 2026-11-30 00:28, after | 26,852 | 155 to 187 | 690 to 814 |
+
+  So reading the sidecar instead of the list is not what holds the `Mount`.
+- **What does hold it, read in the tier store's provider** (its `provider/prepare.rs` and
+  `sources.rs`).
+  - `Mount` waits until `Prepare`'s preparation has placed the tree.
+  - The preparation:
+    1. waits for a turn (`trees.prepare_concurrency`, 8);
+    2. reads the sidecar or the list whole through the node's cache, one upstream request when
+       the cache does not hold it;
+    3. hashes and walks it;
+    4. writes the tree's image;
+    5. creates the tree under the tree store's one lock.
+  - None of this is timed apart on the node: no histogram covers `Prepare` to placed.
+  - The agent's own share between the provider's answer and `resolved` is one worker step and the
+    lookup (`provided` to `resolved`, 10 ms p50). This part bounds that step.
+- **Under 20 ms is the tier store's change.** Asked in komira-ai/tierstore#662:
+  1. a histogram of `Prepare` to placed and of its stages;
+  2. answering `Mount` for a tree the tree store already holds without reading its list again;
+  3. the list's read and check kept off the path of a tree whose list the node's cache holds.
+
+### Decisions
+
+- **The read off the worker, the judging on it.** The baseline, the settle wait's processes and
+  the notes stay with the one `Integrity` on the worker, so no check's state is shared between
+  threads. No public trait gains a `Send` bound. The view of the host is made on the reading
+  thread by the machine, which is `Send + Sync` already. The judging is a comparison in memory,
+  with no system call.
+- **Judged against everything the polls named while the reading was out.**
+  - The worker goes on while the thread reads. A start can make a container whose processes the
+    read sees, and a job can end and its container be removed after the read saw its processes.
+    Judged against the books of the poll that judges alone, either would be a leftover of the run
+    checked.
+  - The lifecycle names a container from the step that begins its create to the step that takes
+    its removal's answer. A removal answers once the container's processes are gone. The checks
+    of the run are polled at every step while it waits in them.
+  - So every container whose processes the read can see is named by one of the polls from the ask
+    to the verdict. One removed before the ask has nothing left to read, and one begun after the
+    ask is named by the poll of the step that begins it.
+  - Taking all those books can only excuse a process of a container that was on the host during
+    the read. It never excuses the checked run's own slot, which stays booked until its checks
+    pass.
+- **One thread.** The lifecycle checks one job at a time (part 7), so one reading is out at a time.
+  A reading for a run whose checks are asked no more (a poll for another run) is forgotten.
+- **No thread, no change.** If `js-checks` cannot be made, the checks read on the worker as before,
+  as the scratch pool falls back (part 4).
+- **A lost reading is a check that could not run**, with the code of an unreadable process table
+  (`processes-unreadable`), and it taints the host as one does. It is never read as a clean host.
+- **At most `QUEUE` orders more before a step.** The drain is bounded by the queue, so a stream of
+  orders never holds the step back. Orders keep their order, and a settle is answered after the
+  step that follows it, as before.
+- **The other reads of the host stay where they are.** The re-check of a taint, a whole-node lease's
+  checks and the checks owed at start run only when no job is on the host, and their callers need
+  the verdict in the same call. `idle`, the baseline before a start into an idle host, is taken
+  only when no other job is on the host: `taken` to `admitted` was 1 ms at p99 above.
+- **The sidecar share is read from the tier store's counters.** Carrying it on the provider's
+  `Mount` answer would be a wire change for a number the tier store already counts.
+
+### Compatibility and failure modes
+
+- No wire, record or configuration format changes. The `Started` and `Cleaned` lines keep their
+  fields.
+- A `Cleaned` line's `worker_ms` no longer holds the checks' read; its `checks` step does.
+- `Integrity::reading_off` is an addition to the library's API. `Checked::Wait` of no time was
+  already a valid answer. A hook written for the trait before builds and behaves as before.
+- A thread that panics during a reading loses it. The check is unchecked and the host tainted, as
+  for an unreadable `/proc`, and the next reading is asked on the same thread.
+- A crash while a reading is out leaves the owed record, as a crash during the read on the worker
+  did. The next start runs the owed check.
+
+### What is left
+
+- **The farm measurement after this agent ships.** Read the same 24 hours of the same nodes with
+  `js-start-timeline`: `received->taken` p50 and p90, overall and over 100 a minute; the `Cleaned`
+  lines' `worker_ms`; and the table of `taken` against the minute's cleanup time.
+- **The tier store's `Mount`.** It is about two thirds of the segments' medians, and the largest
+  segment of the p90 but the worker's.
+  Asked in komira-ai/tierstore#662.
+- **The create's sidecar sync.** `begin` to `recorded` is 13 ms p50, 402 ms p90 and 9.3 s p99,
+  on the node's disk and off the worker (part 2). It is the create's p90. The ledger syncs a start's
+  record four times (`crun/ledger.rs`); one sync for the records of the starts made at once would
+  keep what a restart reads, and is a change of its own.
+- **The dispatch poller's hold.** While the worker's queue is full, the poller holds the answer it
+  has and posts no poll until the worker takes an order (`dispatch/poller.rs`), so placements
+  meanwhile reach the host together in a later answer: the tail of placement to the reply's
+  arrival (p90 155 ms, p99 4.4 s above). This part shortens the time the queue stays full; a
+  poller that polls on while it holds messages would remove the hold.
+- **Checks of several finished jobs in one read.** At about 780 ms a read, one thread checks about
+  1.3 jobs a second. This is inferred from the measured read, not measured. A host that finishes
+  more holds their slots booked in their checks, as the worker held them before. One reading
+  judged for every job waiting in its checks would not.
+
 ## Tests
 
 The tests drive the lifecycle with counted, ordered fakes and an injected clock; none asserts a
@@ -558,4 +913,21 @@ beat that lists no start, a drain), `held_beat_tests.rs`
 heartbeat being answered at the wake. The sixth part adds `crun/fs/lookups_tests.rs` (a start naming the
 most host paths has all its lookups running at once, a lookup past the pool's threads waits for one
 to end and its bound, lookups that hang hold no thread of the assemblies and checks), which takes
-over `fs_tests.rs`'s case of four held lookups and a fifth.
+over `fs_tests.rs`'s case of four held lookups and a fifth. The seventh part adds
+`tests/agent/integrity/poll.rs` (the first look answers the wait, the second judges, a call for
+another run looks first, a second look that cannot read the processes, what changes between the
+calls), `tests/agent/integrity/settle_steps.rs` (a job waits in its cleanup while a start takes its
+slot, the leftover that stays taints, a second job is checked after the one that waits) and
+`crun/budget_tests.rs` cases for a start before the listing (no turn and its use kept, an image the
+store lacks, a listing that ends during the fetch) and the count at the start. The eighth part adds
+`tests/agent/provider_client/chain.rs` (a `Mount` sent with no ask after the `Prepare` answered,
+one ring for the two, a failed one sent again, a release that forgets its source) and
+`provider/flight_tests.rs`'s cases of the call that follows (marked out with the success, none
+after a refusal, a failure or a replaced call, never over a call of its own, none after a forget).
+The ninth part adds `tests/agent/integrity/off_worker.rs` (a poll answers at once while the reading
+is out and judges once it is in, a container named while the reading was out is not a leftover, a
+leftover at the first reading is read again after the wait, a poll for another run forgets the
+reading out, a reading the thread lost is a check that could not run),
+`tests/agent/jobs/worker_queue.rs` (a start taken while a check reads the host, the orders queued
+behind an order taken before one step) and `pool.rs`'s case of a task that rings once its answer or
+its loss is there.

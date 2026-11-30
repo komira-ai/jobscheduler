@@ -15,9 +15,8 @@ const TREE_B: &str = "/Volumes/store/fs/mount-provider/aa/r1/1";
 const OUT: &str = "/Volumes/work/out";
 const JOB: &str = "/private/var/js-mac-job/jobs/j1";
 
-/// The last nine lines of every profile, written out here on its own.
+/// The last eight lines of every profile, written out here on its own.
 const FLOOR_TEXT: &str = "(deny mach-register)
-(deny file-mount)
 (deny ipc-posix-shm-write-create)
 (deny job-creation)
 (deny lsopen)
@@ -293,13 +292,18 @@ fn trees_are_refused_under_the_allow_read_model() {
 /// Every shape of a job's policy ends with the floor, in order: each network level, with
 /// and without trees (none, empty, two) and a read-write mount.
 ///
-/// Catches a trees, mount or network rule emitted after the floor, where it would beat it.
+/// Each profile also has the one mount deny right before the process-info lines, below every
+/// network rule.
+///
+/// Catches a trees, mount or network rule emitted after the floor, where it would beat it,
+/// and a mount deny that the floor no longer carries and no other line replaces.
 #[test]
 fn the_floor_is_last_in_every_job_shape() {
     let nets = [
         Net::Off,
         Net::Ports(ports(&[1])),
         Net::Loopback,
+        Net::LoopbackUnix,
         Net::Remote(ports(&[443])),
         Net::Remote(ports(&[80, 443, 8980])),
         Net::On,
@@ -311,6 +315,10 @@ fn the_floor_is_last_in_every_job_shape() {
                 let profile = profile(job(set.map(trees), mounts), net.clone());
                 let text = profile.text();
                 assert!(text.ends_with(FLOOR_TEXT), "{net:?} {set:?}:\n{text}");
+                assert!(
+                    text.contains("(deny file-mount)\n(deny process-info* (target others))\n"),
+                    "{net:?} {set:?}:\n{text}"
+                );
                 assert_eq!(text.matches("(deny mach-register)").count(), 1);
             }
         }
@@ -326,7 +334,13 @@ fn the_floor_is_last_in_every_job_shape() {
 #[test]
 fn a_job_writes_no_device_but_dev_null_and_its_own_descriptors() {
     let grant = "(allow file-write* (subpath (param \"RUN\")) (literal \"/dev/null\") (subpath \"/dev/fd\"))\n";
-    for net in [Net::Off, Net::Loopback, Net::Remote(ports(&[443])), Net::On] {
+    for net in [
+        Net::Off,
+        Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ] {
         for mounts in [vec![], vec![rw_mount()]] {
             let profile = profile(job(Some(trees(&[TREE_A])), mounts), net.clone());
             let text = profile.text();
@@ -347,7 +361,13 @@ fn a_job_writes_no_device_but_dev_null_and_its_own_descriptors() {
 fn a_job_is_denied_other_processes_information_before_its_own_is_allowed() {
     let deny = "(deny process-info* (target others))\n";
     let allow = "(allow process-info* (target self) (target same-sandbox))\n";
-    for net in [Net::Off, Net::Loopback, Net::Remote(ports(&[443])), Net::On] {
+    for net in [
+        Net::Off,
+        Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ] {
         for set in [None, Some(trees(&[TREE_A, TREE_B]))] {
             let profile = profile(job(set, vec![rw_mount()]), net.clone());
             let text = profile.text();
@@ -417,6 +437,79 @@ fn read_denies_follow_every_allow_but_a_mount_grants_in_every_job_shape() {
     }
 }
 
+/// Read denies also deny hard links and clones of the place: in every job shape each read
+/// deny has exactly one `file-link file-clone` deny line, after its file-read deny and before
+/// the first mount grant, and no later line allows either operation again but each mount's
+/// one grant of both, for its own path.
+///
+/// Catches a denied file that a run hard-links or clones into its run directory and reads
+/// there under a path no deny names, a link deny placed after a grant that reopens it, an
+/// allow of link or clone after the denies that is not a mount's, and a mount that loses
+/// links and clones below its denied root.
+#[test]
+fn every_read_deny_also_denies_links_and_clones_in_every_job_shape() {
+    let nets = [Net::Off, Net::Loopback, Net::Remote(ports(&[443])), Net::On];
+    for net in nets {
+        for set in [None, Some(trees(&[TREE_A, TREE_B]))] {
+            for mounts in [vec![], vec![rw_mount()]] {
+                let layout = SlotLayout {
+                    read_denies: FENCE.iter().map(|place| path(place)).collect(),
+                    ..job(set.clone(), mounts)
+                };
+                let profile = profile(layout, net.clone());
+                let text = profile.text();
+                let lines: Vec<&str> = text.lines().collect();
+                let first_grant = lines.iter().position(|line| {
+                    line.starts_with("(allow file-read*") && line.contains("(param \"GR_")
+                });
+                let mut last_link_deny = 0;
+                for i in 0..FENCE.len() {
+                    let read = format!("(deny file-read* (subpath (param \"RD_{i}\")))");
+                    let link = format!("(deny file-link file-clone (subpath (param \"RD_{i}\")))");
+                    let found: Vec<usize> =
+                        (0..lines.len()).filter(|at| lines[*at] == link).collect();
+                    assert_eq!(found.len(), 1, "{net:?} {link}:\n{text}");
+                    let read_at = lines.iter().position(|line| *line == read);
+                    assert!(
+                        read_at.is_some_and(|at| at < found[0]),
+                        "{net:?} {link}:\n{text}"
+                    );
+                    if let Some(grant) = first_grant {
+                        assert!(found[0] < grant, "{net:?} {link}:\n{text}");
+                    }
+                    last_link_deny = last_link_deny.max(found[0]);
+                }
+                // Only a mount grant gives links and clones back after the denies, and only
+                // for what it grants (a mount at or above a denied place is refused, see
+                // the next test).
+                for line in &lines[last_link_deny..] {
+                    if line.starts_with("(allow file-link") || line.starts_with("(allow file-clone")
+                    {
+                        assert!(
+                            line.starts_with("(allow file-link file-clone (subpath (param \"GR_"),
+                            "{net:?}:\n{text}"
+                        );
+                    }
+                }
+                let mount_links = lines
+                    .iter()
+                    .filter(|line| {
+                        line.starts_with("(allow file-link file-clone (subpath (param \"GR_")
+                    })
+                    .count();
+                assert_eq!(
+                    mount_links,
+                    profile
+                        .params()
+                        .iter()
+                        .filter(|(name, _)| name.starts_with("GR_"))
+                        .count()
+                );
+            }
+        }
+    }
+}
+
 /// A mount grant at or above a read-denied place is refused, at the start and when a
 /// narrowing adds the deny: its grant comes after the denies and would reopen the place.
 /// A grant below a denied place, or beside it, is not.
@@ -469,8 +562,8 @@ fn a_mount_grant_at_or_above_a_read_deny_is_refused() {
     );
 }
 
-/// `Remote` is above `Loopback` and below `On`; two port lists meet in the ports they
-/// share, and none shared is `Loopback`.
+/// `Remote` is above `LoopbackUnix` and `Loopback` and below `On`; two port lists meet in the
+/// ports they share, and none shared is `Loopback`.
 ///
 /// Catches a narrowing that raises a level or keeps a port only one side named.
 #[test]
@@ -486,8 +579,10 @@ fn a_remote_level_narrows_by_rank_and_by_shared_ports() {
             Net::Ports(ports(&[8080])),
         ),
         (remote(&[443]), Net::Off, Net::Off),
+        (remote(&[443]), Net::LoopbackUnix, Net::LoopbackUnix),
+        (Net::LoopbackUnix, remote(&[443]), Net::LoopbackUnix),
         (remote(&[80, 443]), remote(&[443, 8980]), remote(&[443])),
-        (remote(&[80]), remote(&[443]), Net::Loopback),
+        (remote(&[80]), remote(&[443]), Net::LoopbackUnix),
     ];
     for (a, b, expected) in cases {
         assert_eq!(a.clone().narrow(b.clone()), expected, "{a:?} {b:?}");

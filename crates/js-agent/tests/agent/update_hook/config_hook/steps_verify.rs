@@ -98,12 +98,12 @@ fn a_server_that_cannot_be_asked_is_the_environments_failure_only_at_the_last_lo
     );
 
     let rig = restarted("config-verify-refused");
-    rig.lease.say(&[Say::Refused("host-credential-required")]);
+    rig.lease.say(&[Say::Refused("host-certificate-required")]);
     let done = rig.run(verify);
     assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
     assert_eq!(
         done.report.detail.as_deref(),
-        Some("refused: host-credential-required")
+        Some("refused: host-certificate-required")
     );
 
     let rig = restarted("config-verify-answered-last");
@@ -175,7 +175,9 @@ fn verify_needs_a_cutover_that_restarted_the_unit_and_a_flags_file_the_agent_can
         assert_eq!(done.report.reason, Some(Reason::StateInvalid), "{record:?}");
         assert_eq!(
             done.report.detail.as_deref(),
-            Some("the record does not say that cutover restarted the unit")
+            Some(
+                "the record does not say that cutover restarted the unit or found the files unchanged"
+            )
         );
         assert!(rig.units.log.borrow().is_empty());
     }

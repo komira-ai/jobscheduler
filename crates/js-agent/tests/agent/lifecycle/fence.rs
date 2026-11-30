@@ -1,16 +1,19 @@
 //! The fence of a job start, the job id with the allocation id: a start whose fence is
-//! retired runs nothing and books nothing, the same job under a new allocation runs, a run
-//! start is judged by its run id as before, and the fences retired by a stop or a silence
-//! are in the state root before the stop is reported and survive a restart.
+//! retired runs nothing and books nothing, the same job under a new allocation runs, and
+//! the fences retired by a stop, or by a silence that ends a waiting start, are in the state
+//! root before the end is reported and survive a restart. A stop that a stale listing of an
+//! ended attempt brought retires no fence of the job's later attempt.
 
 use std::fs;
 use std::path::PathBuf;
 
-use js_agent::lifecycle::{Clock, detail};
-use js_agent_wire::{Command, Outcome};
+use js_agent::lifecycle::Clock;
+use js_agent_wire::{Command, Outcome, StopReason, refusal};
 use serde_json::{Value, json};
 
-use super::silence::{BOUND_MS, fenced, job_start, long_run, result_of};
+use super::silence::{
+    BOUND_MS, fenced, hold_pull, job_start, not_started, result_of, waiting_job_start,
+};
 use super::{Harness, names, reply_json};
 
 /// The retired list's file.
@@ -87,39 +90,20 @@ fn the_same_job_with_a_new_allocation_is_accepted() {
     assert_eq!(created(&h).len(), 2);
 }
 
-/// Asserts that a run start, which carries no fence beyond its run id, is judged as before
-/// the fence: a run that ended is not run again under another lease id (`Retired`), nor is
-/// one stopped before its start, and a run whose id was never retired runs. It catches a
-/// fence check that reaches run starts and lets a finished run in under a new lease.
-#[test]
-fn a_start_without_a_fence_behaves_as_before() {
-    let mut h = Harness::new("fence-runs");
-    h.start(long_run("r1"));
-    h.fake.exit("r1", 0);
-    h.life.step();
-    h.ack("r1", "ACCEPTED");
-    let mut again = long_run("r1");
-    again.lease_id = "another-lease".to_owned();
-    assert_eq!(names(&h.start(again)), ["skipped r1 Retired"]);
-    assert!(h.stop("r2").is_empty());
-    assert_eq!(names(&h.start(long_run("r2"))), ["skipped r2 Retired"]);
-    assert_eq!(names(&h.start(long_run("r3"))), ["started r3"]);
-    assert_eq!(created(&h), ["r1", "r3"]);
-}
-
 /// Asserts that a stop retires the fence so that a late start never runs: a stop of a job
 /// the agent does not hold, then its start, runs nothing (`FenceRetired`); a stop of a job
 /// it holds puts the job with its allocation in the retired list on disk in the same call,
-/// before the step that reports the stop; and a job stopped for a silence, once contact
-/// is back and its result acknowledged, is not run again by its start. It catches a stop
-/// that is forgotten when its start comes later, a fence written only once the job leaves
-/// the listing (a restart before that would run it again), and a silence stop that does
-/// not retire.
+/// before the step that reports the stop; and a waiting job a silence ended, once contact
+/// is back and its result acknowledged, is not run by its start sent again. It catches a
+/// stop that is forgotten when its start comes later, a fence written only once the job
+/// leaves the listing (a restart before that would run it again), and a silence's end of a
+/// start that does not retire.
 #[test]
 fn a_stopped_job_retires_its_fence_so_a_late_start_never_runs() {
     let (mut h, contact) = fenced("fence-stopped");
     h.apply(vec![Command::JobStop {
         job_id: "j1".to_owned(),
+        reason: None,
     }]);
     assert_eq!(
         names(&h.apply(vec![job_start("j1", "a1")])),
@@ -131,6 +115,7 @@ fn a_stopped_job_retires_its_fence_so_a_late_start_never_runs() {
     h.apply(vec![job_start("j2", "a2")]);
     h.apply(vec![Command::JobStop {
         job_id: "j2".to_owned(),
+        reason: None,
     }]);
     assert_eq!(
         retired_list(&h),
@@ -141,11 +126,11 @@ fn a_stopped_job_retires_its_fence_so_a_late_start_never_runs() {
     assert_eq!(result_of(&h, "j2"), (Outcome::Killed, None));
 
     contact.heard(h.clock.now_ms());
-    h.apply(vec![job_start("j3", "a3")]);
+    hold_pull(&h);
+    h.apply(vec![waiting_job_start("j3", "a3")]);
     h.clock.advance(BOUND_MS);
     h.life.step();
-    let silenced = (Outcome::Killed, Some(detail::SILENCE_STOP.to_owned()));
-    assert_eq!(result_of(&h, "j3"), silenced);
+    assert_eq!(result_of(&h, "j3"), not_started());
     contact.heard(h.clock.now_ms());
     ack_job(&mut h, "j2");
     ack_job(&mut h, "j3");
@@ -154,12 +139,12 @@ fn a_stopped_job_retires_its_fence_so_a_late_start_never_runs() {
         events,
         ["skipped j2 FenceRetired", "skipped j3 FenceRetired"]
     );
-    assert_eq!(created(&h), ["j2", "j3"]);
+    assert_eq!(created(&h), ["j2"]);
 }
 
 /// Asserts that the fences survive a restart: a second lifecycle over the same state root
 /// refuses the fence of a job that ended, of one the server stopped while it ran, and of
-/// one stopped for a silence (its fence on disk in the step that made its result, before
+/// a waiting one a silence ended (its fence on disk in the step that made its result, before
 /// any heartbeat could carry it), once each result is acknowledged; and takes the last
 /// job under a new allocation. It catches a fence kept in memory only, and one written
 /// after its stop was reported.
@@ -170,9 +155,11 @@ fn retired_fences_survive_an_agent_restart() {
     h.fake.exit("j1", 0);
     h.life.step();
     ack_job(&mut h, "j1");
-    h.apply(vec![job_start("j2", "a2"), job_start("j3", "a3")]);
+    hold_pull(&h);
+    h.apply(vec![job_start("j2", "a2"), waiting_job_start("j3", "a3")]);
     h.apply(vec![Command::JobStop {
         job_id: "j2".to_owned(),
+        reason: None,
     }]);
     h.clock.advance(BOUND_MS);
     h.life.step();
@@ -205,19 +192,20 @@ fn retired_fences_survive_an_agent_restart() {
             "skipped j3 FenceRetired",
         ]
     );
-    assert_eq!(created(&h), ["j1", "j2", "j3"]);
+    assert_eq!(created(&h), ["j1", "j2"]);
     assert_eq!(names(&h.apply(vec![job_start("j3", "a4")])), ["started j3"]);
 }
 
-/// Asserts the end of a job the server gave up while the host could not hear it: job A
-/// runs and can make its one write (the fake lets a write through only while the
-/// container runs); the server is silent past the bound (it cancelled A and gave the host
-/// to B meanwhile), so A's container is stopped and its write now fails; when contact is
-/// back the server takes A's result, B's start runs and can write, and A's old start, sent
-/// again, runs nothing. It catches a job that can still write when the host's next job
-/// starts, and a fence of A that blocks B.
+/// Asserts what a job cancelled while the host could not hear the server does: job A runs
+/// and can make its one write (the fake lets a write through only while the container
+/// runs); the server is silent past the bound (it cancelled A meanwhile, which it records
+/// and does not act on until the host reports), and A still runs and can write; when
+/// contact is back the server's stop of A ends it and retires its fence, A's old start, sent
+/// again once its result is acknowledged, runs nothing, and B's start runs and can write.
+/// It catches a silence that kills a running job the server never gave away, a stop after
+/// the silence that does not retire the fence, and a fence of A that blocks B.
 #[test]
-fn a_cancelled_job_cannot_write_after_the_host_is_reassigned() {
+fn a_job_cancelled_during_a_silence_ends_when_the_server_is_heard() {
     let (mut h, contact) = fenced("fence-reassigned");
     contact.heard(h.clock.now_ms());
     h.apply(vec![job_start("ja", "alloc-a")]);
@@ -225,13 +213,202 @@ fn a_cancelled_job_cannot_write_after_the_host_is_reassigned() {
 
     h.clock.advance(BOUND_MS);
     h.life.step();
-    assert!(!h.fake.running("ja"), "A's write fails once it is stopped");
+    assert!(h.fake.running("ja"), "A runs on through the silence");
 
     contact.heard(h.clock.now_ms());
+    h.apply(vec![Command::JobStop {
+        job_id: "ja".to_owned(),
+        reason: None,
+    }]);
+    h.life.step();
+    assert!(!h.fake.running("ja"), "A's write fails once it is stopped");
+    assert_eq!(result_of(&h, "ja"), (Outcome::Killed, None));
     ack_job(&mut h, "ja");
     let events = names(&h.apply(vec![job_start("ja", "alloc-a"), job_start("jb", "alloc-b")]));
     assert_eq!(events, ["skipped ja FenceRetired", "started jb"]);
     assert!(h.fake.running("jb"), "B runs and can write");
     assert!(!h.fake.running("ja"), "A cannot write while B runs");
     assert_eq!(created(&h), ["ja", "jb"]);
+}
+
+/// Applies a reply that acknowledges the result of `job_id` with `ack` and carries `commands`.
+fn reply_with(h: &mut Harness, job_id: &str, ack: &str, commands: &[Command]) -> Vec<String> {
+    let reply = reply_json(&json!({
+        "commands": commands,
+        "job_acks": [{ "job_id": job_id, "ack": ack }],
+    }));
+    names(&h.life.apply(&reply))
+}
+
+/// A stop of `job_id` that says the server holds its attempt here as replaced.
+fn replaced(job_id: &str) -> Command {
+    Command::JobStop {
+        job_id: job_id.to_owned(),
+        reason: Some(StopReason::Replaced),
+    }
+}
+
+/// How the replies of the bundle-pending race reach the agent.
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    /// The reply that requeued the job (its result `ACCEPTED`), then the one the server built
+    /// from the stale listing (a `replaced` stop, the result `STALE`): the job is dropped
+    /// before its stop comes.
+    AckFirst,
+    /// The stale listing's reply first: the stop finds the refused job still held.
+    StopFirst,
+    /// As `AckFirst`, with the agent restarted between the two replies: the fence of the
+    /// refused attempt is read back from the state root.
+    AckRestartStop,
+}
+
+/// The race of komira-ai/jobscheduler#1295 on a Mac, in each order its replies can come in:
+/// `j1` is placed under `a1` and its start refused `bundle-pending` (the bundle is fetched);
+/// the server requeues it and acknowledges the refusal, and answers a second heartbeat, read
+/// from the listing before the agent applied that acknowledgement, with a `replaced` stop of
+/// the job and a stale verdict. The late start of `a1` stays fenced and makes nothing; the
+/// agent lists `j1` in `retired_jobs` until the server acknowledges it, so the server's stop
+/// is answered; and once the bundle is held, `j1` placed again under `a2` starts, runs and
+/// ends, after which neither allocation starts again. It catches a stop of a job the agent
+/// no longer holds that retires every fence of the job when only its ended attempt was
+/// meant, which leaves the job placed forever (`Skipped FenceRetired` at every delivery).
+#[test]
+fn a_job_placed_again_after_a_bundle_pending_refusal_starts_despite_a_stale_stop() {
+    for order in [Order::AckFirst, Order::StopFirst, Order::AckRestartStop] {
+        let mut h = Harness::new(&format!("fence-bundle-pending-{order:?}"));
+        let fetching = (refusal::BUNDLE_PENDING, "the bundle is being fetched");
+        h.fake.refuse_images(Some(fetching));
+        assert_eq!(
+            names(&h.apply(vec![job_start("j1", "a1")])),
+            ["refused j1 bundle-pending"],
+            "{order:?}"
+        );
+        assert_eq!(
+            result_of(&h, "j1"),
+            (
+                Outcome::FailedToStart,
+                Some(refusal::BUNDLE_PENDING.to_owned())
+            ),
+            "{order:?}"
+        );
+        let stale_stop = [replaced("j1")];
+        let told = match order {
+            Order::AckFirst => {
+                reply_with(&mut h, "j1", "ACCEPTED", &[]);
+                reply_with(&mut h, "j1", "STALE", &stale_stop)
+            }
+            Order::StopFirst => {
+                let told = reply_with(&mut h, "j1", "STALE", &stale_stop);
+                reply_with(&mut h, "j1", "ACCEPTED", &[]);
+                told
+            }
+            Order::AckRestartStop => {
+                reply_with(&mut h, "j1", "ACCEPTED", &[]);
+                h.restart().unwrap();
+                reply_with(&mut h, "j1", "STALE", &stale_stop)
+            }
+        };
+        // A stop that finds the refused job held has nothing to stop and is not reported; one
+        // that comes after the job was dropped is answered in `retired_jobs`.
+        let (reported, answered): (&[&str], &[&str]) = match order {
+            Order::StopFirst => (&[], &[]),
+            Order::AckFirst | Order::AckRestartStop => (&["stopped j1 Replaced"], &["j1"]),
+        };
+        assert_eq!(told, reported, "{order:?}");
+        assert!(h.life.held_jobs().is_empty(), "{order:?}");
+        assert_eq!(h.life.retired_jobs(), answered, "{order:?}");
+        let retired_acks = reply_json(&json!({ "retired_acks": ["j1"] }));
+        h.life.apply(&retired_acks);
+        assert!(h.life.retired_jobs().is_empty(), "{order:?}");
+
+        assert_eq!(
+            names(&h.apply(vec![job_start("j1", "a1")])),
+            ["skipped j1 FenceRetired"],
+            "{order:?}: the late start of the refused attempt"
+        );
+        assert!(created(&h).is_empty(), "{order:?}");
+
+        h.fake.refuse_images(None);
+        assert_eq!(
+            names(&h.apply(vec![job_start("j1", "a2")])),
+            ["started j1"],
+            "{order:?}: the job placed again"
+        );
+        h.fake.exit("j1", 0);
+        h.life.step();
+        assert_eq!(result_of(&h, "j1"), (Outcome::Succeeded, None), "{order:?}");
+        ack_job(&mut h, "j1");
+        for allocation in ["a1", "a2"] {
+            let events = names(&h.apply(vec![job_start("j1", allocation)]));
+            assert_eq!(
+                events,
+                ["skipped j1 FenceRetired"],
+                "{order:?} {allocation}"
+            );
+        }
+        assert_eq!(created(&h), ["j1"], "{order:?}");
+    }
+}
+
+/// A stop of a job the agent does not hold retires every fence of it unless it is a
+/// `replaced` stop of a job with a fence retired under an allocation it names. With the
+/// ended attempt `(j1, a1)` fenced: a cancel, an end, a stop with no reason and one of a reason
+/// this version does not know each fence `j1` under `a2` (a cancel that overtook the start of
+/// the job placed here again runs nothing); a `replaced` stop of `j` and of `j2`, which the
+/// agent never held, fences them under every allocation; and the retired list on disk holds
+/// what each stop retired. It catches a stop judged by its job's ended attempt alone, which
+/// would let a cancelled job's next attempt run, one judged by any retired fence rather than
+/// one of the stopped job, and a job id matched by prefix (`j` against `j1`).
+#[test]
+fn a_stop_fences_every_allocation_unless_it_replaces_an_ended_attempt() {
+    let reasons = [
+        Some(StopReason::Cancelled),
+        Some(StopReason::Ended),
+        Some(StopReason::Unknown),
+        None,
+    ];
+    for (n, reason) in reasons.into_iter().enumerate() {
+        let mut h = ended_job(&format!("fence-stop-{n}"));
+        let stop = Command::JobStop {
+            job_id: "j1".to_owned(),
+            reason,
+        };
+        h.apply(vec![stop]);
+        assert_eq!(h.life.retired_jobs(), ["j1"], "{reason:?}");
+        assert_eq!(
+            names(&h.apply(vec![job_start("j1", "a2")])),
+            ["skipped j1 FenceRetired"],
+            "{reason:?}"
+        );
+        assert_eq!(created(&h), ["j1"], "{reason:?}");
+    }
+
+    let mut h = ended_job("fence-never-held");
+    assert_eq!(
+        names(&h.apply(vec![replaced("j"), replaced("j2")])),
+        ["stopped j Replaced", "stopped j2 Replaced"]
+    );
+    assert_eq!(h.life.retired_jobs(), ["j", "j2"]);
+    for (job, allocation) in [("j", "a1"), ("j2", "a1"), ("j2", "b7")] {
+        let events = names(&h.apply(vec![job_start(job, allocation)]));
+        assert_eq!(
+            events,
+            [format!("skipped {job} FenceRetired")],
+            "{job} {allocation}"
+        );
+    }
+    assert_eq!(
+        names(&h.apply(vec![replaced("j1")])),
+        ["stopped j1 Replaced"]
+    );
+    assert_eq!(names(&h.apply(vec![job_start("j1", "a2")])), ["started j1"]);
+    assert_eq!(created(&h), ["j1", "j1"]);
+    assert_eq!(
+        retired_list(&h),
+        json!({ "retired": [
+            { "job_id": "j1", "allocation_id": "a1" },
+            { "job_id": "j" },
+            { "job_id": "j2" },
+        ] })
+    );
 }

@@ -26,8 +26,10 @@ use crate::error::StartupError;
 use crate::file::Launch;
 use crate::hosts::listing;
 use crate::job_api;
+use crate::job_sizes;
 use crate::listener::{Slots, serve, serve_both};
-use crate::metrics::{self, Meter, Recorder};
+use crate::listening::{self, Listening};
+use crate::metrics::{self, Meter, Process, Recorder};
 use crate::pool::{Pool, Setup};
 use crate::ready::{self, Gate, Phase};
 use crate::scaler::{Parts, Scaler, build};
@@ -39,6 +41,10 @@ use crate::tls;
 use crate::usage::ProfileCurves;
 use crate::usage_hub::UsageCounters;
 use crate::util::{blocking, or_pending};
+
+#[path = "server_tasks.rs"]
+mod tasks;
+use tasks::{Checking, Polling, Ticking};
 
 /// A running server. Dropping it stops serving and ticking; [`Running::shutdown`] stops
 /// it the orderly way (requests in flight finish, one last tick).
@@ -59,6 +65,8 @@ pub struct Running {
     /// The placement poller ([`crate::poller`]), which each submit and heartbeat pokes.
     polling: Polling,
     _checking: Checking,
+    /// What other servers of a shared store tell this one ([`crate::listening`]).
+    _listening: Option<Listening>,
     scaler: Option<Scaler>,
     tls: Option<tls::Tls>,
     /// How long [`Running::hold`] keeps serving (`--drain-hold`).
@@ -255,7 +263,6 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
         false => Duration::ZERO,
     };
     let (prepared, listeners) = prepare(config, store, &clock)?;
-    let callbacks = listeners.callbacks();
     let tls = listeners
         .tls
         .as_ref()
@@ -285,8 +292,9 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
         cached,
     } = open(prepared, &clock)?;
     // The ended jobs are read and taught while the server serves; nothing waits for them.
-    let sizes = teach_sizes(&shared, hold);
+    let sizes = job_sizes::spawn(&shared, &gate, hold);
     shared.agents().set_duty_period(duty_period);
+    let heard = listening::start(shared.server_store(), shared.agents());
     // The name this server claims dispatch messages by: where it serves agents, and its pid.
     let agents_at = agent_listener.as_ref().map_or(addr, |(_, agents)| *agents);
     let claimer = format!("{agents_at}/{}", std::process::id());
@@ -333,7 +341,6 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
         .zip(job_api::from_server(
             &shared,
             listeners.max_job_wall,
-            callbacks,
             log_reads,
         ))
         .map(|((listener, addr), api)| {
@@ -356,7 +363,7 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
             .map(|((listener, addr), (_, recorder))| {
                 let (stop, stopped) = oneshot::channel::<()>();
                 let slots = Arc::new(Slots::new(limits.max_connections));
-                let app = metrics::router(shared.clone(), recorder);
+                let app = metrics::router(shared.clone(), recorder, Process::of_this_process());
                 let serving = serve(listener, None, app, limits, slots, stopped);
                 info!(%addr, "serving the metrics");
                 Port {
@@ -392,24 +399,12 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
         ticking,
         polling,
         _checking: checking,
+        _listening: heard,
         scaler,
         tls,
         drain_hold: limits.drain_hold,
         sizes: Some(sizes),
         delivering,
-    })
-}
-
-/// Teaches the job sizes the ended jobs the start began to teach ([`crate::job_sizes`]), off
-/// the runtime's threads, once `hold` is sent or dropped (`None`: at once); the task answers
-/// how many taught a class a memory sample.
-fn teach_sizes(shared: &Arc<Shared>, hold: Option<oneshot::Receiver<()>>) -> JoinHandle<usize> {
-    let shared = shared.clone();
-    tokio::spawn(async move {
-        if let Some(hold) = hold {
-            let _ = hold.await;
-        }
-        blocking(move || shared.agents().sizes.teach()).await
     })
 }
 
@@ -429,14 +424,6 @@ pub(crate) struct Listeners {
     tls: Option<TlsFiles>,
     agent_client_ca: Option<PathBuf>,
     limits: Limits,
-}
-
-impl Listeners {
-    /// Whether the job service takes a job's completion callback: never while
-    /// [`JobListen::callback_refused`] holds, which it does until the release that accepts one.
-    pub(crate) fn callbacks(&self) -> bool {
-        self.job_listen.is_some_and(|job| !job.callback_refused)
-    }
 }
 
 /// What a start has built when its listeners are about to be bound: the agent side, the
@@ -671,34 +658,6 @@ pub(crate) fn open(prepared: Prepared, clock: &SharedClock) -> Result<Opened, St
     })
 }
 
-/// The tick task or the placement poller, ended when it is dropped: a server that is dropped
-/// must not go on ticking or placing.
-struct Ticking(JoinHandle<()>);
-
-/// The placement poller's task, with the signal that stops it between two passes: an orderly
-/// stop ([`Running::shutdown`]) waits for a pass under way to end, so nothing the pass holds
-/// outlives the stop. Dropped, it is aborted.
-struct Polling {
-    /// Sent to stop the poller once its pass under way, if any, has ended.
-    stop: oneshot::Sender<()>,
-    task: Ticking,
-}
-
-impl Drop for Ticking {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-/// The check loop of the elastic pool, ended when it is dropped.
-struct Checking(Option<JoinHandle<()>>);
-
-impl Drop for Checking {
-    fn drop(&mut self) {
-        self.0.iter().for_each(JoinHandle::abort);
-    }
-}
-
 /// Marks the tick loop as stopped when it is dropped, however it ends: the caller
 /// aborting it, or the ticker or the table panicking. `/healthz` reads the mark.
 struct Alive(Arc<Shared>);
@@ -883,10 +842,8 @@ impl Running {
         self.shared.server_store().map(ServerStore::store)
     }
 
-    /// How many times the agent side could not read or write one of its files since the
-    /// server started: the join token file that could not be read again at a tick, the
-    /// file of bindings (or, with a store setting, the store) that could not be written, and
-    /// the credential times a tick could not commit to the store.
+    /// How many times the agent side could not write its file of bindings (or, with a store
+    /// setting, the store) since the server started.
     pub fn agent_errors(&self) -> u64 {
         self.shared.agent_errors()
     }
@@ -993,3 +950,11 @@ mod shutdown_tests;
 #[cfg(test)]
 #[path = "server_sizes_tests.rs"]
 mod sizes_tests;
+
+#[cfg(test)]
+#[path = "server_listen_tests.rs"]
+mod listen_tests;
+
+#[cfg(test)]
+#[path = "server_storm_tests.rs"]
+mod storm_tests;

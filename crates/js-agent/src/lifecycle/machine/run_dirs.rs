@@ -143,8 +143,10 @@ mod tests {
         assert!(matches!(dirs.begin("r1", lost), DirsRemoval::Pending));
         let after: Task = Box::new(|| Ok(()));
         assert!(matches!(dirs.begin("r2", after), DirsRemoval::Pending));
-        // One thread: the second removal ran after the first panicked, and only it rang.
-        rung.recv().expect("rung");
+        // One thread, and each removal rings once it ended, the one that panicked too: after
+        // the second ring the first has lost its answer and the second has answered.
+        rung.recv().expect("the first removal rang");
+        rung.recv().expect("the second removal rang");
         assert_eq!(
             said(dirs.follow("r1")),
             r#"Some(Done(Err(Custom { kind: Other, error: "the removal of the run's directories ended without an answer" })))"#

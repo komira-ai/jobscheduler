@@ -14,10 +14,37 @@ pub const GROUP: &str =
 pub const CANCEL: &str = "${{ github.event_name == 'pull_request' }}";
 /// The aggregate runs whatever the jobs it needs did.
 pub const ALWAYS: &str = "${{ always() }}";
-/// The one job condition that keeps no job off a merge group.
-pub const NOT_CANCELLED: &str = "${{ !cancelled() }}";
-/// The condition of the aggregate's step: every result but success.
-pub const FAIL_IF: &str = "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}";
+/// The job that answers whether a push takes the merge queue's result for its tree.
+pub const QUEUE_RUN: &str = "queue-run";
+/// Its condition: a push alone, so a pull request and a merge group skip it and its answer
+/// (`reused`) is empty there.
+pub const QUEUE_RUN_IF: &str = "${{ github.event_name == 'push' }}";
+/// The one condition of every other job but the aggregate: it runs unless the run is cancelled
+/// or `queue-run` answered `reused=true`. On a pull request and a merge group `queue-run` is
+/// skipped and its answer is empty, so `!= 'true'` holds and no job is kept off either.
+pub const NOT_REUSED: &str = "${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}";
+
+/// The files the jobs' caches are keyed on (`hashFiles` of the Cargo caches, and this workflow,
+/// which pins the tools): a push that changes one runs every job, so the new entries are saved.
+pub const KEY_INPUTS: &[&str] = &[
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".github/workflows/ci.yml",
+];
+
+/// The condition of the aggregate's step, whose jobs other than `queue-run` are `checked` in
+/// order: any job that failed or was cancelled, and any of those that was skipped unless
+/// `queue-run` answered `reused=true` (`queue-run` itself is skipped off a push).
+pub fn fail_if(checked: &[&str]) -> String {
+    let skipped: Vec<String> = checked
+        .iter()
+        .map(|id| format!("needs.{id}.result == 'skipped'"))
+        .collect();
+    format!(
+        "${{{{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || (needs.{QUEUE_RUN}.outputs.reused != 'true' && ({})) }}}}",
+        skipped.join(" || ")
+    )
+}
 /// The group base the site step passes.
 pub const GROUP_BASE: &str = "${{ github.event.merge_group.base_sha }}";
 /// The base the coverage comparison reads: the group's base commit, or the base branch.
@@ -107,6 +134,7 @@ pub fn problems(ci: &str, doc: &str) -> Vec<String> {
         .collect();
     aggregate(&jobs, &mut p);
     conditions(&jobs, &mut p);
+    lookup(&jobs, &mut p);
     reads(&jobs, &mut p);
     bases(&jobs, &mut p);
     timeouts(&jobs, doc, &mut p);
@@ -184,20 +212,26 @@ fn aggregate(jobs: &[(String, &Node)], p: &mut Vec<String>) {
             "{AGGREGATE}: its if is `{cond}`, not `{ALWAYS}`: skipped after a failed job, and a skipped required check counts as passed"
         ));
     }
+    let checked: Vec<&str> = jobs
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| ![AGGREGATE, QUEUE_RUN].contains(id))
+        .collect();
+    let fail_if = fail_if(&checked);
     let steps = get(job, "steps").map(items).unwrap_or_default();
     let fails = match steps {
         [step] => {
             entries(step)
                 .iter()
                 .all(|(k, _)| matches!(k.as_str(), Some("name" | "if" | "run")))
-                && text(step, "if") == FAIL_IF
+                && text(step, "if") == fail_if
                 && text(step, "run") == "exit 1"
         }
         _ => false,
     };
     if !fails {
         p.push(format!(
-            "{AGGREGATE}: its steps are not the one step `if: {FAIL_IF}` `run: exit 1`, so it may pass when a job it needs did not"
+            "{AGGREGATE}: its steps are not the one step `if: {fail_if}` `run: exit 1`, so it may pass when a job it needs did not"
         ));
     }
 }
@@ -214,14 +248,26 @@ fn step_label(step: &Node, index: usize) -> String {
 }
 
 /// The conditions of jobs and steps: none keeps a job, or a step that decides, off a merge
-/// group.
+/// group; `queue-run` runs on a push alone, and every other job needs it and runs unless it
+/// answered `reused=true`.
 fn conditions(jobs: &[(String, &Node)], p: &mut Vec<String>) {
     for (id, job) in jobs.iter().filter(|(id, _)| id != AGGREGATE) {
-        if let Some(cond) = get(job, "if") {
-            let cond = cond.as_str().unwrap_or("missing");
-            if cond != NOT_CANCELLED {
+        let cond = get(job, "if").and_then(Node::as_str).unwrap_or("missing");
+        if id == QUEUE_RUN {
+            if cond != QUEUE_RUN_IF {
                 p.push(format!(
-                    "{id}: its if is `{cond}`; only `{NOT_CANCELLED}` keeps no job off a merge group"
+                    "{id}: its if is `{cond}`, not `{QUEUE_RUN_IF}`: only a push may take a merge group's result"
+                ));
+            }
+        } else {
+            if cond != NOT_REUSED {
+                p.push(format!(
+                    "{id}: its if is `{cond}`; only `{NOT_REUSED}` keeps no job off a merge group"
+                ));
+            }
+            if !strs(get(job, "needs")).iter().any(|n| n == QUEUE_RUN) {
+                p.push(format!(
+                    "{id}: does not need {QUEUE_RUN}, so it cannot read its answer"
                 ));
             }
         }
@@ -253,6 +299,46 @@ fn conditions(jobs: &[(String, &Node)], p: &mut Vec<String>) {
                 ));
             }
         }
+    }
+}
+
+/// The lookup of `queue-run` (its step `lookup`): it asks the merge group's run for every job a
+/// push runs, in the order of this file (all but `queue-run`, the aggregate included), so no job
+/// is skipped that the merge group did not pass, and keys the reuse on [`KEY_INPUTS`].
+fn lookup(jobs: &[(String, &Node)], p: &mut Vec<String>) {
+    let Some((_, job)) = jobs.iter().find(|(id, _)| id == QUEUE_RUN) else {
+        p.push(format!(
+            "jobs: no job {QUEUE_RUN}, so a push runs every job its merge group passed"
+        ));
+        return;
+    };
+    let run = step(job, "id", "lookup")
+        .map(|s| text(s, "run"))
+        .unwrap_or_default();
+    let words: Vec<&str> = run.split_whitespace().collect();
+    let flag = |name: &str| -> Vec<&str> {
+        words
+            .windows(2)
+            .filter(|w| w[0] == name)
+            .map(|w| w[1])
+            .collect()
+    };
+    let want: Vec<&str> = jobs
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| *id != QUEUE_RUN)
+        .collect();
+    let asked = flag("--job");
+    if asked != want {
+        p.push(format!(
+            "{QUEUE_RUN}: its lookup asks the merge group's run for {asked:?}, not {want:?}, every job a push runs"
+        ));
+    }
+    let keys = flag("--key-input");
+    if keys != KEY_INPUTS {
+        p.push(format!(
+            "{QUEUE_RUN}: its lookup keys the reuse on {keys:?}, not {KEY_INPUTS:?}, the files the caches are keyed on"
+        ));
     }
 }
 

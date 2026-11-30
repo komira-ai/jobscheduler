@@ -36,6 +36,16 @@ pub const BOOT_GRACE: Duration = Duration::from_secs(120);
 /// in one transaction.
 pub const SWEEP_BATCH: NonZeroUsize = NonZeroUsize::MIN.saturating_add(499);
 
+/// Why a job ended lost, when the server recorded a cause ([`JobRecord::lost_cause`]). A job
+/// lost another way (its host read absent, or not listing the job after a hello) records none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostCause {
+    /// Its host was silent for longer than the server's `silence_limit`
+    /// ([`JobEnd::HostSilent`]): the job was not seen to end, and the container may still run
+    /// on the host until the host is heard again and told to stop it.
+    HostSilent,
+}
+
 /// Why a job that has a result ended (design section 3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultReason {
@@ -50,6 +60,13 @@ pub enum ResultReason {
     /// A host path or host port it named failed while it ran, and it did not succeed: the
     /// failure is the host's ([`JobResult::input_failure`] names it).
     InputFailed,
+    /// The kernel ended it because its host ran short of memory, not for its own limit
+    /// ([`JobEnd::HostMemory`]): the fault is the host's (`docs/design/memory-over-time.md`,
+    /// build step 1). It is the reason of an attempt the job service ran again on another
+    /// host; of a job only when a cancel was asked for before the kill, since a cancel wins over
+    /// the retry ([`crate::host_memory_retry()`]).
+    /// Job sizing takes what it held until then as a lower bound of what its class needs.
+    HostMemory,
 }
 
 /// When a job was recorded, placed, started and ended, by the store's clock.
@@ -102,6 +119,11 @@ pub struct ResourceUsage {
     /// The most CPU its group used over a window of its run. `None` when the agent did not
     /// report it.
     pub cpu_peak: Option<CpuPeak>,
+    /// The most swap its group held at once, in bytes (`memory.swap.peak`), which
+    /// `peak_memory_bytes`, counting memory alone, leaves out of a run that a host short of
+    /// memory pushed into swap. `None` when the agent did not report it (an agent from before
+    /// the field, or a kernel that does not count a group's swap).
+    pub peak_swap_bytes: Option<u64>,
 }
 
 /// The length of each output stream of a job and the bytes of each that the host's capture
@@ -174,6 +196,31 @@ pub struct Output {
     pub memory_series: Option<MemorySeries>,
 }
 
+impl Output {
+    /// The most memory the job held, in bytes, by either measure its host reported
+    /// ([`most_memory`]); `None` when the host reported neither.
+    #[must_use]
+    pub fn most_memory_bytes(&self) -> Option<u64> {
+        most_memory(self.usage, self.memory_series.as_ref())
+    }
+}
+
+impl JobResult {
+    /// The most memory the job held, in bytes, by either measure its host reported
+    /// ([`most_memory`]); `None` when the host reported neither.
+    #[must_use]
+    pub fn most_memory_bytes(&self) -> Option<u64> {
+        most_memory(self.usage, self.memory_series.as_ref())
+    }
+}
+
+/// The larger of the group's `memory.peak` in `usage` (page cache included, as a memory limit
+/// counts it) and the peak of the non-file memory `series`, each when reported.
+fn most_memory(usage: Option<ResourceUsage>, series: Option<&MemorySeries>) -> Option<u64> {
+    let group = usage.map(|usage| usage.peak_memory_bytes);
+    group.max(series.and_then(MemorySeries::peak_bytes))
+}
+
 /// How a job ended: what [`crate::JobStore::end_job`] records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobEnd {
@@ -207,19 +254,36 @@ pub enum JobEnd {
     },
     /// Its container is gone and no result exists.
     Lost,
+    /// Its host was silent for longer than the server's `silence_limit`: lost, with the cause
+    /// [`LostCause::HostSilent`] kept on the record and no result. Its allocation is released,
+    /// not freed, and the host is told to stop the job when it is heard again.
+    HostSilent,
     /// It did not get to run.
     FailedToStart(StartFailure),
     /// Its host's agent refused the start, or failed it while preparing, with its own code:
     /// it did not get to run. `failure` is [`StartFailure::InputUnavailable`] for
     /// `input-unavailable` and [`StartFailure::AgentRefused`] for any other code; `detail`,
-    /// the code, is kept as the job's [`JobRecord::start_failure_detail`]. The server ends a
-    /// job this way too, as [`StartFailure::AgentRefused`] with the wire's refusal code, when
-    /// the job's start breaks a rule of the wire and so could never be sent to a host.
+    /// the code (or the code, `: ` and text after it, as a provider's refusal carries the
+    /// provider's reason), is kept whole as the job's [`JobRecord::start_failure_detail`].
+    /// The server ends a job this way too, as [`StartFailure::AgentRefused`] with the wire's
+    /// refusal code, when the job's start breaks a rule of the wire and so could never be
+    /// sent to a host.
     Refused {
         /// Why, as a client reads it.
         failure: StartFailure,
         /// The agent's code, or the wire's when the server refused the start.
         detail: String,
+    },
+    /// The kernel's OOM killer ended it because its host ran short of memory, not for a limit
+    /// of its own, as its host's agent reported: failed, its exit status kept. The job service
+    /// ends the attempt so and runs the job again on another host, whatever its retry policy
+    /// and however often, with more memory when it sizes the job ([`crate::host_memory_retry()`],
+    /// `docs/design/memory-over-time.md`, build step 1a).
+    HostMemory {
+        /// The exit code, when the killed process gave one.
+        exit_code: Option<i32>,
+        /// What the host reported.
+        output: Output,
     },
     /// It ran, did not succeed, and an input its host provides failed while it ran: failed,
     /// whatever its process did (`docs/design/job-rootfs.md`, section 8).
@@ -242,12 +306,30 @@ impl JobEnd {
             JobEnd::Exited { .. }
             | JobEnd::WallLimit { .. }
             | JobEnd::Memory { .. }
+            | JobEnd::HostMemory { .. }
             | JobEnd::InputFailed { .. } => JobState::Failed,
             JobEnd::Cancelled { .. } => JobState::Cancelled,
-            JobEnd::Lost => JobState::Lost,
+            JobEnd::Lost | JobEnd::HostSilent => JobState::Lost,
             JobEnd::FailedToStart(failure) | JobEnd::Refused { failure, .. } => {
                 JobState::FailedToStart(*failure)
             }
+        }
+    }
+
+    /// What the host reported of the stopped job, for an end that has a result; `None` for
+    /// every other end.
+    pub(crate) fn output(&self) -> Option<&Output> {
+        match self {
+            JobEnd::Exited { output, .. }
+            | JobEnd::WallLimit { output, .. }
+            | JobEnd::Memory { output, .. }
+            | JobEnd::HostMemory { output, .. }
+            | JobEnd::Cancelled { output, .. }
+            | JobEnd::InputFailed { output, .. } => Some(output),
+            JobEnd::Lost
+            | JobEnd::HostSilent
+            | JobEnd::FailedToStart(_)
+            | JobEnd::Refused { .. } => None,
         }
     }
 
@@ -255,6 +337,14 @@ impl JobEnd {
     fn detail(&self) -> Option<String> {
         match self {
             JobEnd::Refused { detail, .. } => Some(detail.clone()),
+            _ => None,
+        }
+    }
+
+    /// Why the job was lost, for an end that records a cause; `None` for every other end.
+    fn lost_cause(&self) -> Option<LostCause> {
+        match self {
+            JobEnd::HostSilent => Some(LostCause::HostSilent),
             _ => None,
         }
     }
@@ -272,6 +362,9 @@ impl JobEnd {
             JobEnd::Memory { exit_code, output } => {
                 Some((ResultReason::Memory, exit_code, output, None))
             }
+            JobEnd::HostMemory { exit_code, output } => {
+                Some((ResultReason::HostMemory, exit_code, output, None))
+            }
             JobEnd::Cancelled { exit_code, output } => {
                 Some((ResultReason::Cancelled, exit_code, output, None))
             }
@@ -285,7 +378,10 @@ impl JobEnd {
                 output,
                 Some(input_failure),
             )),
-            JobEnd::Lost | JobEnd::FailedToStart(_) | JobEnd::Refused { .. } => None,
+            JobEnd::Lost
+            | JobEnd::HostSilent
+            | JobEnd::FailedToStart(_)
+            | JobEnd::Refused { .. } => None,
         }
     }
 }
@@ -357,7 +453,7 @@ fn tail_of(mut text: String) -> (String, bool) {
 
 /// `job` ended as `end` says at `now`: its state, its end time, its result (none for a job
 /// that was lost or failed to start, with the tails cut to the cap), the agent's code of a
-/// refused start, its retention end,
+/// refused start, why it was lost when its end says, its retention end,
 /// `now` plus `retention`, its files' contents replaced by their digests
 /// ([`crate::JobFiles`]), and its current attempt, when it holds a host, appended to its
 /// attempts as the last ([`AttemptTrail::closed`]). This is the one place a job record is made
@@ -377,7 +473,13 @@ pub(crate) fn ended(
         ended_at: now,
     };
     let start_failure_detail = end.detail();
-    let attempt = AttemptTrail::closed(&job, AttemptRecord::of_end(&end), now, false);
+    let lost_cause = end.lost_cause();
+    // The attempt that ends the job leaves what it used to the job's result.
+    let record = AttemptRecord {
+        usage: None,
+        ..AttemptRecord::of_end(&end)
+    };
+    let attempt = AttemptTrail::closed(&job, record, now, false);
     let result = end
         .report()
         .map(|(reason, exit_code, output, input_failure)| {
@@ -403,6 +505,7 @@ pub(crate) fn ended(
         ended_at: Some(now),
         result,
         start_failure_detail,
+        lost_cause,
         retention_ends: Some(now.saturating_add(retention.window())),
         attempt,
         ..job
@@ -507,9 +610,12 @@ mod tests {
             prepare_bars: std::collections::BTreeMap::new(),
             held_refusals: Vec::new(),
             capacity_refusals: Vec::new(),
+            input_refusals: Vec::new(),
             queue: crate::QueueTrail::default(),
             carried: crate::codec::Carried::default(),
             start_failure_detail: None,
+            lost_cause: None,
+            retry_memory_bytes: None,
             attempt: crate::AttemptTrail::default(),
         }
     }
@@ -525,6 +631,7 @@ mod tests {
                 cpu_throttle: None,
                 cpu_pressure_some: None,
                 cpu_peak: None,
+                peak_swap_bytes: None,
             }),
             logs: Some(LENGTHS),
             cpu_series: Some(series()),
@@ -541,9 +648,10 @@ mod tests {
     }
 
     // Catches an end mapped to the wrong state or reason (a clean exit read as failed, a wall
-    // limit read as an exit, a cancel without its reason), an exit code dropped or invented,
-    // the stream lengths or the CPU or memory series the host reported dropped from the result, and a
-    // result made for a job that was lost or failed to start.
+    // limit read as an exit, a cancel without its reason, a host-memory kill read as the job's
+    // own memory stop or a plain exit), an exit code dropped or invented, the reported stream
+    // lengths or CPU or memory series dropped, a result made for a job lost or failed to start,
+    // and a lost cause kept on an end other than a silent host's, or not kept on that one.
     #[test]
     fn every_end_has_its_state_and_its_result() {
         let cases = [
@@ -580,6 +688,14 @@ mod tests {
                 Some((ResultReason::Memory, None)),
             ),
             (
+                JobEnd::HostMemory {
+                    exit_code: Some(137),
+                    output: output("ok"),
+                },
+                JobState::Failed,
+                Some((ResultReason::HostMemory, Some(137))),
+            ),
+            (
                 JobEnd::Cancelled {
                     exit_code: Some(143),
                     output: output("ok"),
@@ -588,6 +704,7 @@ mod tests {
                 Some((ResultReason::Cancelled, Some(143))),
             ),
             (JobEnd::Lost, JobState::Lost, None),
+            (JobEnd::HostSilent, JobState::Lost, None),
             (
                 JobEnd::FailedToStart(StartFailure::StartTimeout),
                 JobState::FailedToStart(StartFailure::StartTimeout),
@@ -606,6 +723,8 @@ mod tests {
             assert_eq!(record.state, state, "{end:?}");
             assert_eq!(record.ended_at, Some(at(9)), "{end:?}");
             assert_eq!(record.retention_ends, Some(at(69)), "{end:?}");
+            let cause = matches!(end, JobEnd::HostSilent).then_some(LostCause::HostSilent);
+            assert_eq!(record.lost_cause, cause, "{end:?}");
             let got = record
                 .result
                 .as_ref()
@@ -632,6 +751,7 @@ mod tests {
                             cpu_throttle: None,
                             cpu_pressure_some: None,
                             cpu_peak: None,
+                            peak_swap_bytes: None,
                         }),
                         logs: Some(LENGTHS),
                         cpu_series: Some(series()),
@@ -831,6 +951,55 @@ mod tests {
                 None,
                 "{state:?}"
             );
+        }
+    }
+    // Catches the most a job held read from one measure alone (the group's peak, which counts the
+    // page cache a memory limit counts too, or the non-file series, which a poll may miss), and a
+    // result with neither read as holding something.
+    #[test]
+    fn the_most_memory_held_is_the_larger_of_the_groups_peak_and_the_series_peak() {
+        let usage = |peak_memory_bytes| ResourceUsage {
+            cpu_time: Duration::ZERO,
+            peak_memory_bytes,
+            cpu_throttle: None,
+            cpu_pressure_some: None,
+            cpu_peak: None,
+            peak_swap_bytes: None,
+        };
+        let series = |mib| MemorySeries::new(1, vec![1, mib, 2], 3_000_000, false);
+        let cases = [
+            (None, None, None),
+            (Some(usage(5 << 20)), None, Some(5 << 20)),
+            (None, series(7), Some(7 << 20)),
+            (Some(usage(5 << 20)), series(7), Some(7 << 20)),
+            (Some(usage(9 << 20)), series(7), Some(9 << 20)),
+        ];
+        for (usage, memory_series, most) in cases {
+            let output = Output {
+                usage,
+                memory_series,
+                ..Output::default()
+            };
+            assert_eq!(output.most_memory_bytes(), most, "{output:?}");
+            let result = JobResult {
+                exit_code: Some(137),
+                reason: ResultReason::Memory,
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
+                truncated: false,
+                timing: JobTiming {
+                    queued_at: at(1),
+                    placed_at: None,
+                    started_at: None,
+                    ended_at: at(2),
+                },
+                usage: output.usage,
+                logs: None,
+                cpu_series: None,
+                memory_series: output.memory_series.clone(),
+                input_failure: None,
+            };
+            assert_eq!(result.most_memory_bytes(), most, "{result:?}");
         }
     }
 }

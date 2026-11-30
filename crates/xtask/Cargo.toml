@@ -34,12 +34,16 @@ js-agent = { path = "../js-agent" }
 # `gen-job-surface` renders the route table of docs/http-gateway.md from the gateway's routes,
 # and its served paragraph from the calls the lease server serves.
 js-api-gateway = { path = "../js-api-gateway" }
+# `agent-handover-check` runs the check of this crate (docs/runbooks/agent-handover-check.md).
+js-handover-check = { path = "../js-handover-check" }
 # `release smoke-bundle`: the smoke bundle packed and pushed with `js-bundle`'s own commands,
 # pulled back with the agent's registry client and extracted with the agent's extractor.
 js-bundle = { path = "../js-bundle" }
 js-bundle-cli = { path = "../js-bundle-cli" }
 js-oci = { path = "../js-oci" }
 js-lease-server = { path = "../js-lease-server" }
+# `pkg stage-macos` renders the package's two plists from the daemons this crate describes.
+js-mac-provision = { path = "../js-mac-provision" }
 # `gen-job-surface` reads the job service's descriptor set: the one js-proto builds, decoded
 # with prost into prost-types' descriptor messages.
 js-proto = { path = "../js-proto" }
@@ -64,7 +68,7 @@ ruzstd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# The spawn-site check (src/spawn_sites.rs) parses the agent's and the helper's source;
+# The spawn-site check (src/spawn_sites.rs) parses the source of the agent and of js-mac-session (the spawner);
 # proc-macro2's `span-locations` gives it the line of each place it reports.
 proc-macro2.workspace = true
 # `clone-impls`: tests/job_surface.rs copies the expressions of a rendered table.
@@ -99,9 +103,6 @@ js-cli = { path = "../js-cli" }
 js-elastic = { path = "../js-elastic" }
 # The hook's step bounds, which the lease server's declaration must keep (tests/js_lease_server_declaration.rs).
 js-update-hook = { path = "../js-update-hook" }
-# The plists the package carries must be flags the programs accept (tests/macos_pkg.rs).
-js-mac-provision = { path = "../js-mac-provision" }
-js-mac-session = { path = "../js-mac-session" }
 # The test definition of tests/job_surface.rs, compiled as js-proto's build script compiles
 # the job service.
 protox.workspace = true

@@ -86,8 +86,10 @@
 //! must be pinned by a sha256 digest. [`Runtime::create_and_start`] asks the store again
 //! (one `stat` for an image that is there, a pull otherwise: single flight with the
 //! prefetcher's), and reads the image's config from the file the image source kept
-//! ([`RegistryImages::keeping_configs`](crate::image::RegistryImages::keeping_configs),
-//! [`config_dir`]). With an image budget ([`CrunSettings::image_budget`]) both pulls count
+//! ([`JobFetch::keeping_configs`](crate::image::JobFetch::keeping_configs),
+//! [`config_dir`]). The agent's image source ([`JobFetch`](crate::image::JobFetch), made by
+//! `open`) fetches each image in a process of its own that runs as the job user, so the
+//! root agent asks no registry anything (the module `image::fetch`). With an image budget ([`CrunSettings::image_budget`]) both pulls count
 //! the image against it and evict the images used least recently to fit; a run's lease
 //! holds its image against eviction until the run is removed (the module `budget`).
 //!
@@ -264,7 +266,8 @@ use crate::cli_runtime::container_name;
 use crate::host_ports::Forwarder;
 use crate::lifecycle::{
     Created, Exit, FilesRoot, Found, FsPrepared, JobFs, LookupStamps, Prefetcher, Prepared,
-    Removal, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket, Wake, Whereabouts,
+    Removal, RunHandle, RunSpec, Runtime, RuntimeError, Status, Ticket, UnreadLease, Wake,
+    Whereabouts,
 };
 use crate::logs::{LiveLogs, RunLogs};
 use ledger::{Entry, Ledger};
@@ -279,13 +282,10 @@ pub const PULL_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// single worker. The stop goes on to the lease cgroup's kill.
 pub const CALL_LIMIT: Duration = Duration::from_secs(120);
 
-/// How long a run is waited for after its cgroup was killed. A process in an
-/// uninterruptible sleep outlasts it; the stop then fails and is tried again.
+/// How long a run is waited for after its cgroup was killed, and how long a removal waits for a
+/// supervisor it then ended by force ([`Hooks::force_wait`]). A process in an uninterruptible
+/// sleep outlasts it; the stop or the removal then fails and is tried again.
 pub const KILL_WAIT: Duration = Duration::from_secs(60);
-
-/// The least a removal waits for a supervisor it ended by force: a process that was sent
-/// SIGKILL is a zombie a moment later, so a wait of none would fail a removal that works.
-const FORCE_FLOOR: Duration = Duration::from_millis(500);
 
 /// The directory of the image configs that the image source keeps and the runtime reads,
 /// for a runtime whose store is `scratch`.
@@ -301,8 +301,9 @@ enum State {
     /// The supervisor of `crun run` runs (or has ended and its end has not been read); the
     /// container started at `since_ms`, wall clock.
     Running { run: Supervised, since_ms: u64 },
-    /// Ended, as read once: the exit, and the tail of what the run wrote.
-    Ended(Exit, LogTail),
+    /// Ended, as read once: the exit, the tail of what the run wrote, and whether the kernel's
+    /// OOM killer ended it for its host's memory ([`spec::end_of`]).
+    Ended(Exit, LogTail, bool),
 }
 
 /// One container.
@@ -477,6 +478,9 @@ impl CrunRuntime {
         let pulls = Prefetcher::new(settings.pull_threads, move |image| pulling.pull(image))?;
         let forgetter = pulls.forgetter();
         images.on_evict(Box::new(move |digest| forgetter.forget_digest(digest)));
+        // The images the store holds are counted against the budget now, off every thread a
+        // start or a pull runs on, which no longer waits for that walk of the store.
+        drop(images.count_held(&rt));
         let mut runtime = Self {
             oci,
             images,
@@ -609,7 +613,7 @@ impl CrunRuntime {
         };
         let (ended, captured) = match &run.state {
             State::Created => return Status::Running,
-            State::Ended(exit, _) => return Status::Exited(*exit),
+            State::Ended(exit, ..) => return Status::Exited(*exit),
             State::Running { run: running, .. } => match running.try_end() {
                 None => {
                     // One reading of the clock for every sample of the poll.
@@ -640,9 +644,9 @@ impl CrunRuntime {
                 }
             },
         };
-        let (exit, tail) = concluded(ended, &captured, (&run.cgroup, run.backstop));
+        let (exit, tail, host_memory) = concluded(ended, &captured, (&run.cgroup, run.backstop));
         run.logs.end((captured.stdout.total, captured.stderr.total));
-        run.state = State::Ended(exit, tail);
+        run.state = State::Ended(exit, tail, host_memory);
         run.net.release(name);
         Status::Exited(exit)
     }
@@ -659,6 +663,11 @@ fn cpu_usec_of(cgroup: &LeaseCgroup) -> Option<u64> {
 impl Runtime for CrunRuntime {
     fn prepare(&mut self, image: &str, waited: Option<Ticket>) -> Prepared {
         self.pulls.prepare(image, waited)
+    }
+
+    /// The leases of this agent whose sidecars the start-up pass could not read.
+    fn unread_leases(&self) -> Vec<UnreadLease> {
+        adopt::unread_leases(&self.swept.left, &self.host_id)
     }
 
     fn set_wake(&mut self, wake: Wake) {
@@ -723,9 +732,10 @@ impl Runtime for CrunRuntime {
         if run.try_end().is_some() {
             return Ok(());
         }
-        // A SIGTERM that fails (the container is not made yet, or already over) is not
-        // the stop's failure: the wait below ends at once for a container that is over,
-        // and the kill does the rest for one that is not.
+        // A SIGTERM finds nothing to signal (and succeeds) for a container that is not
+        // made yet or already over: the wait below ends at once for one that is over, and
+        // the kill does the rest for one that is not. One that fails (after a short wait for
+        // a state being removed) is not the stop's failure either.
         // Nor is a `crun kill` that does not answer within the call limit (it is dropped,
         // which kills it): the cgroup kill below does the rest.
         let _ = rt
@@ -832,6 +842,11 @@ impl Runtime for CrunRuntime {
         self.held(&id.0)
     }
 
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        let run = self.runs.get(&id.0);
+        run.is_some_and(|run| matches!(run.state, State::Ended(_, _, true)))
+    }
+
     fn lease_dir(&self, run_id: &str) -> Option<PathBuf> {
         if !self.leases_beside {
             return None;
@@ -853,7 +868,7 @@ impl Runtime for CrunRuntime {
             State::Created => LogTail::default(),
             // Read before the end was read: the exit record's tail, empty until there is one.
             State::Running { run, .. } => log_tail_of(&run.tail(), None),
-            State::Ended(_, tail) => tail.clone(),
+            State::Ended(_, tail, _) => tail.clone(),
         }))
     }
 

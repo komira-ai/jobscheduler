@@ -4,7 +4,8 @@
 //! that lists `egress-handover` too) and records it;
 //! `prepare` then places no cordon and waits for nothing; `cutover` and `rollback` write the
 //! handover file before they stop the unit, remove it once the unit is down, and never wait for
-//! the host to be idle. Every other host drains as before, and the outcome names the cause.
+//! the host to be idle. Every other host drains as before, and the outcome names the cause. A
+//! Mac's hand-over (launchd, the native runtime) has its cases in `steps_handover_native`.
 
 use std::path::PathBuf;
 
@@ -13,6 +14,7 @@ use js_agent::update_hook::{Class, Lease, Outcome, Reason, Units};
 use serde_json::json;
 
 use super::step_rig::{DRAIN_WAIT_SECS, Rig, Spy, UNIT, end_state, killable, line, marks};
+use super::steps_prepare_cordon::lease_deferred;
 
 /// What an agent that takes the handover prints to `--version`.
 const TAKES: &str = "js-agent 1.4.0\nruntimes: docker crun\nstops: drain handover\n";
@@ -112,6 +114,9 @@ const NO_HANDOVER: &str = "the previous release's agent does not hand its jobs o
 const NO_KEEP: &str = "the host has an egress ceiling (or its flags file cannot be read) and the \
      previous release's agent does not keep the jobs' egress wiring \
      (no `egress-handover` on its `stops:` line)";
+/// Why a Mac whose previous agent does not leave its native runs drains.
+pub(super) const NO_NATIVE_LEAVE: &str = "the previous release's agent does not leave its native \
+     jobs to the next agent (no `native-handover` on its `stops:` line, or it could not be run)";
 const NO_ADOPT: &str = "the host has an egress ceiling (or its flags file cannot be read) and the \
      staged release's agent does not adopt the jobs' egress wiring \
      (no `egress-handover` on its `stops:` line)";
@@ -124,7 +129,8 @@ const KEEPS_EGRESS: &str =
 /// handover, and the cordon is placed) and that the detail of the success names the one
 /// condition that made it drain, in full: a previous agent from before the handover (its
 /// `--version` has no `stops:` line, or one without the handover, or cannot be run), a staged
-/// unit that differs, the container engine's runtime, and a Mac; and that a host that can hand
+/// unit that differs, the container engine's runtime, and a Mac whose agents list Linux's
+/// `handover` but not `native-handover`; and that a host that can hand
 /// over says nothing of a drain. Catches a handover asked of an agent that would drain on it,
 /// and a drain whose journal line leaves the operator guessing why.
 #[test]
@@ -174,9 +180,7 @@ fn every_host_that_cannot_hand_over_drains_and_says_why() {
             "mac",
             Rig::mac,
             |_, _| {},
-            Some(format!(
-                "{DRAINS}the host does not run the agent under systemd"
-            )),
+            Some(format!("{DRAINS}{NO_NATIVE_LEAVE}")),
         ),
         ("handover", Rig::new, |_, _| {}, Some(HANDOVER.to_owned())),
         (
@@ -524,6 +528,31 @@ fn a_request_that_cannot_be_written_fails_the_cutover_before_the_stop() {
     assert_eq!(rerun.cutover(&rig).outcome, Outcome::Success);
     assert_eq!(rerun.act_names(), [REQUEST, &stop(), WITHDRAW, &start()]);
     assert!(!file(&rig).exists());
+}
+
+/// Asserts that a lease server that is down (it may be restarting) when the cutover of a handover
+/// reads the host's session defers the step before the request is written or anything stopped,
+/// and that a rerun once it answers hands over. Catches a handover cutover that fails, and needs
+/// a person to retry it, whenever the job service restarts in the same release as the agent.
+#[test]
+fn a_lease_server_that_is_down_defers_the_handover_cutover_before_the_request() {
+    let rig = handing("hook-handover-down");
+    let spy = Spy::new(&rig);
+    spy.fail("host");
+    let done = spy.cutover(&rig);
+    lease_deferred(&done, &rig, "host");
+    assert_eq!(spy.act_names(), Vec::<String>::new());
+    assert_eq!(marks(&rig), [false, false, false]);
+    assert!(!file(&rig).exists());
+    assert_eq!(
+        rig.world.show(UNIT).unwrap().active,
+        "active",
+        "not stopped"
+    );
+
+    let rerun = Spy::new(&rig);
+    assert_eq!(rerun.cutover(&rig).outcome, Outcome::Success);
+    assert_eq!(rerun.act_names(), [REQUEST, &stop(), WITHDRAW, &start()]);
 }
 
 /// Asserts that checks owed while the agents run (a job's post-job check under way, its record

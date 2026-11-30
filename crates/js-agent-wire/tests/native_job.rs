@@ -4,7 +4,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::{broken, expect, job, long};
+use common::{broken, expect, job, job_start, long};
 use js_agent_wire::limits::*;
 use js_agent_wire::refusal;
 use js_agent_wire::{
@@ -50,6 +50,7 @@ fn spec() -> JobSpec {
             },
         ],
         network: NetworkLevel::Loopback,
+        local_mounts: false,
         ports: Vec::new(),
     });
     spec
@@ -73,14 +74,13 @@ fn path(value: &str) -> NativeSpec {
     native
 }
 
-/// The exact JSON of a native start with every field set. It catches a renamed field
+/// The exact JSON of a native job spec with every field set. It catches a renamed field
 /// (`args` in particular, which is not `argv`), a lost `snake_case` or a changed input tag,
-/// and an `image` that is dropped when empty (an old agent must read it as empty, not as
+/// and an `image` that is dropped when empty (a reader must read it as empty, not as
 /// missing).
 #[test]
-fn native_start_wire_form() {
+fn native_spec_wire_form() {
     let expected = json!({
-        "type": "start",
         "run_id": "run-1",
         "lease_id": "1-1",
         "image": "",
@@ -105,17 +105,111 @@ fn native_start_wire_form() {
         "mounts": [],
         "isolation": "contained",
         "labels": {"team": "infra"},
-        "heartbeat_seq": 7,
-        "valid_for_ms": 10000
+        "heartbeat_seq": 7
     });
-    let command = Command::Start(Box::new(spec()));
-    assert_eq!(serde_json::to_value(&command).unwrap(), expected);
-    let decoded: Command = serde_json::from_value(expected).unwrap();
-    assert_eq!(decoded, command);
-    assert_eq!(command.validate(), Ok(()));
+    let spec = spec();
+    assert_eq!(serde_json::to_value(&spec).unwrap(), expected);
+    let decoded: JobSpec = serde_json::from_value(expected).unwrap();
+    assert_eq!(decoded, spec);
+    assert_eq!(spec.validate(), Ok(()));
 }
 
-/// A container start encodes without a `native` key, so the existing wire form is
+/// A native body that asks for the level `loopback_unix` and for `local_mounts`.
+fn unix_and_mounts() -> NativeSpec {
+    let mut native = spec().native.unwrap();
+    native.network = NetworkLevel::LoopbackUnix;
+    native.local_mounts = true;
+    native
+}
+
+/// Asserts the wire form of a native body that asks for `loopback_unix` and `local_mounts`:
+/// the level is the word `loopback_unix`, the option is the member `local_mounts: true`, the
+/// body reads back as itself and passes the body's checks. Catches a level spelled in
+/// another case, an option that is not written when set, and one that is lost on the way
+/// back.
+#[test]
+fn a_body_asking_for_unix_sockets_and_local_mounts_has_its_own_words() {
+    let body = unix_and_mounts();
+    assert_eq!(body.validate(), Ok(()));
+    let wire = serde_json::to_value(&body).unwrap();
+    assert_eq!(wire["network"], json!("loopback_unix"));
+    assert_eq!(wire["local_mounts"], json!(true));
+    let back: NativeSpec = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, body);
+    let mut job = spec();
+    job.native = Some(body);
+    assert_eq!(job.validate(), Ok(()));
+    let wire = serde_json::to_value(&job).unwrap();
+    assert_eq!(wire["native"]["local_mounts"], json!(true));
+    assert_eq!(serde_json::from_value::<JobSpec>(wire).unwrap(), job);
+}
+
+/// Asserts that a body without `local_mounts` reads it as false, and that a body that does
+/// not ask is written without the member, for the native body and the run body alike, so a
+/// start that asks for neither is the text it was before the field. Catches a default of
+/// true and a member written as `false`, which would change the text of every existing start.
+#[test]
+fn local_mounts_is_false_when_absent_and_left_out_when_false() {
+    let minimal: NativeSpec = serde_json::from_value(json!({"program": "/bin/true"})).unwrap();
+    assert!(!minimal.local_mounts);
+    let run: RunSpec = serde_json::from_value(json!({"program": "/bin/true"})).unwrap();
+    assert!(!run.local_mounts);
+    assert_eq!(
+        serde_json::to_string(&minimal).unwrap(),
+        concat!(
+            r#"{"program":"/bin/true","args":[],"env":{},"cwd":"","inputs":[],"#,
+            r#""outputs":[],"network":"off"}"#
+        )
+    );
+    assert_eq!(
+        serde_json::to_string(&run).unwrap(),
+        serde_json::to_string(&minimal).unwrap()
+    );
+    let mut body = unix_and_mounts();
+    body.local_mounts = false;
+    let wire = serde_json::to_value(&body).unwrap();
+    assert!(wire.get("local_mounts").is_none(), "{wire}");
+    assert_eq!(wire["network"], json!("loopback_unix"));
+}
+
+/// Asserts that the two conversions between the legacy native body and the run body keep
+/// `local_mounts` and the new level, in both directions, and that the run body writes the
+/// member as the native body does. Catches a conversion that resets the option to false,
+/// which would run a job that asked to mount with every mount denied.
+#[test]
+fn both_conversions_keep_the_option_and_the_level() {
+    let body = unix_and_mounts();
+    let run = RunSpec::from(body.clone());
+    assert!(run.local_mounts);
+    assert_eq!(run.network, NetworkLevel::LoopbackUnix);
+    assert_eq!(run.validate(), Ok(()));
+    let wire = serde_json::to_value(&run).unwrap();
+    assert_eq!(wire["local_mounts"], json!(true));
+    assert_eq!(wire["network"], json!("loopback_unix"));
+    assert_eq!(NativeSpec::from(run), body);
+}
+
+/// Asserts that a job start whose `run` asks for both reads back whole, from the text a
+/// reply carries it in. Catches a `run` that drops either member when it is a command of a
+/// heartbeat reply.
+#[test]
+fn a_job_start_carries_both_in_its_run() {
+    let mut start = job_start();
+    start.command = Vec::new();
+    start.run = Some(RunSpec::from(unix_and_mounts()));
+    let wire = serde_json::to_value(Command::JobStart(Box::new(start))).unwrap();
+    assert_eq!(wire["run"]["network"], json!("loopback_unix"));
+    assert_eq!(wire["run"]["local_mounts"], json!(true));
+    let reply: HeartbeatReply = serde_json::from_value(json!({"commands": [wire]})).unwrap();
+    let [Command::JobStart(read)] = reply.commands.as_slice() else {
+        panic!("a start reads as itself: {:?}", reply.commands);
+    };
+    let run = read.run.as_ref().unwrap();
+    assert!(run.local_mounts);
+    assert_eq!(run.network, NetworkLevel::LoopbackUnix);
+}
+
+/// A container spec encodes without a `native` key, so the existing wire form is
 /// unchanged. It catches a `native: null` that a strict older reader would reject.
 #[test]
 fn container_start_has_no_native_key() {
@@ -163,38 +257,41 @@ fn input_and_output_defaults_are_the_narrow_ones() {
 }
 
 /// Fields a newer sender adds, at every level of the body, are ignored and a round trip
-/// drops them. It catches a `deny_unknown_fields`, which would make a newer server's start
-/// unreadable by this agent within major 1.
+/// drops them. It catches a `deny_unknown_fields`, which would make a newer sender's spec
+/// unreadable within major 1.
 #[test]
-fn unknown_fields_in_a_native_start_are_ignored() {
-    let mut wire = serde_json::to_value(Command::Start(Box::new(spec()))).unwrap();
+fn unknown_fields_in_a_native_spec_are_ignored() {
+    let mut wire = serde_json::to_value(spec()).unwrap();
     wire["extra"] = json!(1);
     wire["native"]["extra"] = json!({"a": 1});
     wire["native"]["inputs"][0]["extra"] = json!(true);
     wire["native"]["inputs"][1]["extra"] = json!(true);
     wire["native"]["outputs"][0]["extra"] = json!([]);
-    let decoded: Command = serde_json::from_value(wire).unwrap();
-    assert_eq!(decoded, Command::Start(Box::new(spec())));
+    let decoded: JobSpec = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded, spec());
     let again = serde_json::to_value(&decoded).unwrap();
     assert!(again["native"].get("extra").is_none());
     assert!(again.get("extra").is_none());
 }
 
 /// A network level, input type, placement, output kind or tree `unavailable` value this
-/// version does not know makes that one start unreadable, and the commands beside it still
+/// version does not know makes that one job start unreadable, and the commands beside it still
 /// arrive. It catches an unknown value being read as a default (which would widen what the
 /// job may do, or start it without a tree it did not agree to stage itself).
 #[test]
 fn an_unknown_confinement_value_reads_as_an_unknown_command() {
-    let stop = json!({"type": "stop", "run_id": "r"});
-    let start = serde_json::to_value(Command::Start(Box::new(spec()))).unwrap();
+    let stop = json!({"type": "job_stop", "job_id": "r"});
+    let mut run = job_start();
+    run.command = Vec::new();
+    run.run = Some(RunSpec::from(spec().native.unwrap()));
+    let start = serde_json::to_value(Command::JobStart(Box::new(run))).unwrap();
     let edits: [fn(&mut Value); 5] = [
-        |v| v["native"]["network"] = json!("bridge"),
-        |v| v["native"]["inputs"][0]["type"] = json!("volume"),
-        |v| v["native"]["inputs"][0]["placement"] = json!("shared"),
-        |v| v["native"]["outputs"][0]["kind"] = json!("socket"),
+        |v| v["run"]["network"] = json!("bridge"),
+        |v| v["run"]["inputs"][0]["type"] = json!("volume"),
+        |v| v["run"]["inputs"][0]["placement"] = json!("shared"),
+        |v| v["run"]["outputs"][0]["kind"] = json!("socket"),
         |v| {
-            v["native"]["inputs"][0] =
+            v["run"]["inputs"][0] =
                 json!({"type": "tree", "digest": STAGE, "dest": "src", "unavailable": "retry"})
         },
     ];
@@ -205,17 +302,23 @@ fn an_unknown_confinement_value_reads_as_an_unknown_command() {
             serde_json::from_value(json!({"commands": [one, stop.clone()]})).unwrap();
         assert_eq!(
             reply.commands,
-            vec![Command::Unknown, Command::Stop { run_id: "r".into() }]
+            vec![
+                Command::Unknown,
+                Command::JobStop {
+                    job_id: "r".into(),
+                    reason: None
+                }
+            ]
         );
     }
     let mut known = start.clone();
-    known["native"]["inputs"][0] =
+    known["run"]["inputs"][0] =
         json!({"type": "tree", "digest": STAGE, "dest": "src", "unavailable": "job_stages"});
     let reply: HeartbeatReply = serde_json::from_value(json!({"commands": [known]})).unwrap();
-    let [Command::Start(read)] = reply.commands.as_slice() else {
+    let [Command::JobStart(read)] = reply.commands.as_slice() else {
         panic!("a known value must decode: {:?}", reply.commands);
     };
-    let inputs = &read.native.as_ref().unwrap().inputs;
+    let inputs = &read.run.as_ref().unwrap().inputs;
     assert!(matches!(
         &inputs[0],
         InputRef::Tree {
@@ -699,24 +802,24 @@ fn outputs_do_not_overlap_each_other_or_the_inputs() {
     assert_eq!(siblings.validate(), Ok(()));
 }
 
-/// A start whose `image` key is missing decodes (the field defaults to empty) and is refused
-/// as `invalid-image` instead of reading as an unknown command. It catches a start that
-/// vanishes without a report.
+/// A job start whose `image` key is missing decodes (the field defaults to empty) and is
+/// refused as `invalid-job` naming `image` instead of reading as an unknown command. It
+/// catches a start that vanishes without a report.
 #[test]
 fn a_start_with_no_image_key_is_refused_not_skipped() {
     let body = json!({
-        "type": "start", "run_id": "r", "lease_id": "1-1",
-        "limits": {"cpu_millis": 1, "memory_bytes": 1, "wall_ms": 1}
+        "type": "job_start", "job_id": "r", "allocation_id": "1-1",
+        "booked": {"cpu_millis": 1, "memory_bytes": 1}, "wall_ms": 1
     });
     let reply: HeartbeatReply = serde_json::from_value(json!({"commands": [body]})).unwrap();
-    let [Command::Start(spec)] = reply.commands.as_slice() else {
-        panic!("not a start: {:?}", reply.commands);
+    let [Command::JobStart(spec)] = reply.commands.as_slice() else {
+        panic!("not a job start: {:?}", reply.commands);
     };
     expect(
         spec.validate().unwrap_err(),
         "image",
         Rule::Empty,
-        refusal::INVALID_IMAGE,
+        refusal::INVALID_JOB,
     );
 }
 
@@ -740,6 +843,7 @@ fn run_with(inputs: Vec<InputRef>) -> RunSpec {
         inputs,
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 

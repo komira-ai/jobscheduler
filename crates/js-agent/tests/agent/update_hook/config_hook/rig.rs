@@ -1,15 +1,21 @@
 //! What the tests of the config hook's steps share: a tree with a state directory, params, a
-//! unit manager that follows a script, a lease server that answers from a script and a clock
-//! that waits for nothing, with a log of the calls made to each.
+//! unit manager that follows a script, a lease server that answers from a script, a clock that
+//! waits for nothing, and an agent that is looked at and signalled as the test says, with a log
+//! of the calls made to each.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use js_agent::update_hook::config::{Done, Env, Params, Record, prepare};
-use js_agent::update_hook::{Clock, HostReading, Lease, LeaseError, PortError, UnitState, Units};
+use js_agent::CommandRunner;
+use js_agent::lifecycle::handover::{self, HANDOVER_FILE};
+use js_agent::update_hook::config::{Done, Env, Params, Record, RunningAgent, prepare};
+use js_agent::update_hook::{
+    Clock, HostReading, Lease, LeaseError, PortError, SYSTEMCTL, StatFn, UnitState, Units,
+};
 use js_agent::update_hook::{Cordoned, Uncordoned};
 
 use crate::support::Scratch;
@@ -18,6 +24,16 @@ use super::super::step_rig::as_root;
 
 pub const UNIT: &str = "js-agent.service";
 
+/// What the hook says when the host's flags file names no host certificate and key, so that the
+/// lease cannot be made ([`Rig::without_a_host_certificate`]).
+pub const NO_CERTIFICATE: &str = "flags_file: the flags file names no --host-cert and --host-key: a host is identified by its certificate";
+
+/// Why the rig's agent cannot be looked at, unless the test says otherwise.
+pub const NO_AGENT: &str = "the rig shows no agent";
+
+/// What the detail of a `cutover` that stopped and started the unit of the rig's agent says.
+pub const RESTARTED: &str =
+    "the unit was stopped and started (not in place: the rig shows no agent)";
 /// What the lease server says at a look.
 #[derive(Clone, Copy, Debug)]
 pub enum Say {
@@ -200,6 +216,79 @@ impl Clock for Ticks {
     }
 }
 
+/// What the agent does when the unit's main process is signalled.
+#[derive(Clone, Copy, Debug)]
+pub enum OnKill {
+    /// Takes the request (removes the handover file) and runs on, the unit active.
+    Takes,
+    /// Takes the request, and the unit goes through the script at its next looks.
+    Leaves(&'static [(&'static str, &'static str)]),
+    /// Does nothing: the request stays.
+    Ignores,
+    /// The unit manager refuses the signal, and the unit goes through the script at its next
+    /// looks.
+    Refused(&'static [(&'static str, &'static str)]),
+    /// The agent's state root is replaced by a file, so the request can no longer be looked at.
+    Breaks,
+}
+
+/// The words on the `stops:` line of an agent that hands over in place.
+pub const IN_PLACE_WORDS: [&str; 4] = ["drain", "handover", "egress-handover", "in-place"];
+
+/// The programs of the rig: `systemctl kill`, which the agent answers as [`Rig::on_kill`] says,
+/// logged as `kill` among the unit manager's calls. Nothing else runs.
+pub struct Programs<'a>(&'a Rig);
+
+impl CommandRunner for Programs<'_> {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+        let rig = self.0;
+        let kill = ["kill", "--kill-whom=main", "--signal=SIGHUP", "--", UNIT];
+        assert_eq!(
+            (program, args),
+            (SYSTEMCTL, &kill[..]),
+            "only the signal runs"
+        );
+        rig.units.log.borrow_mut().push("kill".to_owned());
+        let take = || handover::remove(&rig.params.state_root).unwrap();
+        match rig.on_kill.get() {
+            OnKill::Takes => {
+                take();
+            }
+            OnKill::Leaves(script) => {
+                take();
+                rig.units.follow(script);
+            }
+            OnKill::Ignores => {}
+            OnKill::Refused(script) => {
+                rig.units.follow(script);
+                return Err("kill is down".to_owned());
+            }
+            OnKill::Breaks => {
+                fs::remove_dir_all(&rig.params.state_root).unwrap();
+                fs::write(&rig.params.state_root, "not a directory").unwrap();
+            }
+        }
+        Ok(String::new())
+    }
+
+    fn run_in(&self, program: &str, _: &[&str], _: &[(&str, &str)]) -> Result<String, String> {
+        panic!("the config hook runs {program} with no environment of its own");
+    }
+}
+
+/// A runner of no program: every run fails.
+pub struct NoPrograms;
+
+impl CommandRunner for NoPrograms {
+    fn run(&self, program: &str, _: &[&str]) -> Result<String, String> {
+        Err(format!("{program}: no program runs in this test"))
+    }
+
+    fn run_in(&self, program: &str, _: &[&str], _: &[(&str, &str)]) -> Result<String, String> {
+        Err(format!("{program}: no program runs in this test"))
+    }
+}
+
 /// The tree of one test.
 pub struct Rig {
     _files: Scratch,
@@ -213,6 +302,13 @@ pub struct Rig {
     pub clock: Ticks,
     /// Why the flags file cannot be used, when it cannot.
     pub flags: RefCell<Option<String>>,
+    /// What the agent the unit runs is found to be: by default it cannot be looked at, and the
+    /// steps stop and start the unit.
+    pub agent: RefCell<Result<RunningAgent, String>>,
+    /// How many times the agent was looked at.
+    pub agent_looks: Cell<u32>,
+    /// What the agent does when it is signalled.
+    pub on_kill: Cell<OnKill>,
 }
 
 impl Rig {
@@ -255,12 +351,44 @@ impl Rig {
             lease: LeaseScript::default(),
             clock: Ticks::default(),
             flags: RefCell::default(),
+            agent: RefCell::new(Err(NO_AGENT.to_owned())),
+            agent_looks: Cell::new(0),
+            on_kill: Cell::new(OnKill::Takes),
         }
     }
 
-    /// The join token file is in place.
-    pub fn with_token(&self) {
-        fs::write(&self.params.token_file, "tok-0123456789\n").unwrap();
+    /// The flags file names no host certificate and key: the lease cannot be made.
+    pub fn without_a_host_certificate(&self) {
+        *self.flags.borrow_mut() = Some(NO_CERTIFICATE.to_owned());
+    }
+
+    /// The agent the unit runs hands over in place: it runs its jobs on crun on the params'
+    /// state root, which is made (a private directory), with no egress ceiling, and both its
+    /// programs list `in-place`.
+    pub fn in_place(&self) {
+        fs::create_dir_all(&self.params.state_root).unwrap();
+        fs::set_permissions(&self.params.state_root, fs::Permissions::from_mode(0o700)).unwrap();
+        *self.agent.borrow_mut() = Ok(self.agent_in_place());
+    }
+
+    /// An agent that hands over in place (see [`Rig::in_place`]).
+    pub fn agent_in_place(&self) -> RunningAgent {
+        let words: Vec<String> = IN_PLACE_WORDS
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect();
+        RunningAgent {
+            running: words.clone(),
+            next: words,
+            crun: true,
+            egress: false,
+            state_root: Some(self.params.state_root.clone()),
+        }
+    }
+
+    /// The handover file in the agent's state root.
+    pub fn handover_file(&self) -> PathBuf {
+        self.params.state_root.join(HANDOVER_FILE)
     }
 
     pub fn record_path(&self) -> std::path::PathBuf {
@@ -297,23 +425,41 @@ impl Rig {
 
     /// Runs `step` on the fakes.
     pub fn run(&self, step: impl FnOnce(&Env<'_>, &Params) -> Done) -> Done {
+        self.run_with(&as_root, step)
+    }
+
+    /// Runs `step` on the fakes, every directory of the state directory's path looked at
+    /// through `stat`.
+    pub fn run_with(&self, stat: &StatFn, step: impl FnOnce(&Env<'_>, &Params) -> Done) -> Done {
         let lease = |_: &Params| match self.flags.borrow().clone() {
             Some(why) => Err(why),
             None => Ok(Box::new(&self.lease) as Box<dyn Lease + '_>),
         };
+        let agent = |_: &Params| {
+            self.agent_looks.set(self.agent_looks.get() + 1);
+            self.agent.borrow().clone()
+        };
+        let programs = Programs(self);
         let env = Env {
             units: &self.units,
             clock: &self.clock,
-            stat: &as_root,
+            stat,
             lease: &lease,
             root: &self.root,
+            runner: &programs,
+            agent: &agent,
         };
         step(&env, &self.params)
     }
 
     /// Runs `prepare` of the release staged in [`Rig::staged`] on the fakes.
     pub fn prepare(&self) -> Done {
-        self.run(|env, params| prepare(env, params, &self.staged))
+        self.prepare_with(&as_root)
+    }
+
+    /// [`Rig::prepare`], the state directory's path looked at through `stat`.
+    pub fn prepare_with(&self, stat: &StatFn) -> Done {
+        self.run_with(stat, |env, params| prepare(env, params, &self.staged))
     }
 }
 
@@ -321,7 +467,7 @@ impl Rig {
 pub fn text(root: &str, cutover: u64, verify: u64, rollback: u64) -> String {
     format!(
         concat!(
-            "unit = \"{unit}\"\nflags_file = \"{root}/flags\"\ntoken_file = \"{root}/token\"\n",
+            "unit = \"{unit}\"\nflags_file = \"{root}/flags\"\n",
             "state_root = \"{root}/state-root\"\nstate_dir = \"{root}/state\"\n",
             "cutover_timeout_secs = {cutover}\nverify_timeout_secs = {verify}\n",
             "rollback_timeout_secs = {rollback}\n"

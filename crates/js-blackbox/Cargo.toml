@@ -1,0 +1,61 @@
+[package]
+name = "js-blackbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The black-box test of the released js-agent: the Buck2 target `released_blackbox` (BUCK), a
+# buildrules `blackbox_test` that unpacks the released js-agent .deb onto the build farm's base
+# image and runs the driver, tests/bin/driver.rs, which starts the agent with the farm's flags against
+# this repository's js-lease-server and drives both from outside. The library is what the driver
+# judges by: the pass conditions as numbers, the wait that measures them on an injected clock, the
+# reader of the job service's host list, and the farm's flag and command-line shapes (farm/) with
+# what fills them in. Its own tests (tests/judge.rs) run everywhere. A second blackbox_test,
+# `install_smoke` (driver tests/bin/install_smoke.rs), is a clean install of the same package as the
+# install page has a user make one; its shapes are in install/.
+
+# The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
+[[bin]]
+name = "js-blackbox-driver"
+path = "tests/bin/driver.rs"
+
+# The driver of the install smoke (tests/bin/install_smoke.rs), which the blackbox_test
+# `install_smoke` runs. Not shipped.
+[[bin]]
+name = "js-blackbox-install-smoke"
+path = "tests/bin/install_smoke.rs"
+
+[dependencies]
+# The monotonic clock the wait reads.
+js-types = { path = "../js-types" }
+serde_json.workspace = true
+
+# Everything the driver uses besides the library is for Linux alone; none of it is built for macOS,
+# where the driver does nothing but fail.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The system's monotonic clock, given to the wait by the driver.
+js-system-clock = { path = "../js-system-clock" }
+# The job service's client (the HTTP gateway's host list), over the server's TLS.
+js-client = { path = "../js-client" }
+# The agent's neighbour: this repository's lease server, run in the driver's process.
+js-lease-server = { path = "../js-lease-server" }
+# The scratch directory, and the switch in front of the server that makes it unreachable.
+js-testkit = { path = "../js-testkit" }
+hex.workspace = true
+# The test CA, the server's certificate and the host's certificate.
+rcgen.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[package.metadata.buildrules]
+# The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
+# does not run its tests as build actions: the driver is run by the blackbox_test target, and
+# ci.yml runs tests/judge.rs with the workspace, its coverage job measuring the library.
+
+[package.metadata.buildrules.actions]
+ci = ["fmt", "lint"]

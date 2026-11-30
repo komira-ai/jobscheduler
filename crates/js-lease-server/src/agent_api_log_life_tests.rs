@@ -449,6 +449,7 @@ async fn the_log_lengths_are_stored_with_the_result_and_swept_with_it() {
         ceiling: &NetworkCeiling::default(),
         host_jobs: false,
         shape: None,
+        os: None,
         logs: Some(&*logs.grants),
         polls_dispatch: false,
         metrics: &NoMetrics,
@@ -457,7 +458,14 @@ async fn the_log_lengths_are_stored_with_the_result_and_swept_with_it() {
         xcodes: &[],
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
-    let served = per_job::serve(&jobs, &context, &listing, &[], 16, None).unwrap();
+    let served = per_job::serve(
+        &jobs,
+        &context,
+        (&listing, &[]),
+        16,
+        per_job::RowState::default(),
+    )
+    .unwrap();
     assert_eq!(served.job_acks.len(), 3);
     drop(jobs);
     let jobs = sqlite(&path, &clock);
@@ -493,6 +501,7 @@ async fn a_sink_the_agent_would_refuse_is_left_out_of_the_start() {
         ceiling: &NetworkCeiling::default(),
         host_jobs: false,
         shape: None,
+        os: None,
         logs: Some(&*grants),
         polls_dispatch: false,
         metrics: &NoMetrics,

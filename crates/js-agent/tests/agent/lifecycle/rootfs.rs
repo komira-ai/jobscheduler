@@ -329,7 +329,8 @@ fn a_start_waits_for_its_lookups_its_images_and_its_assembly() {
 
 /// Asserts that a preparation that fails ends the start `failed_to_start`, with the code the
 /// runtime refused it with, or `runtime-failed` for a failed call: a lookup refused
-/// `input-unavailable`, an assembly refused `invalid-mount`, a lookup and an assembly that
+/// `input-unavailable`, with the runtime's reason after the code and the host path in it
+/// replaced, an assembly refused `invalid-mount`, its code alone, a lookup and an assembly that
 /// failed, an image of a layer that could not be had (at the start and while waiting); and
 /// that directories that cannot be made are `scratch-failed`. Catches a job started over
 /// half a file system, and a refusal reported as the host's fault.
@@ -338,7 +339,7 @@ fn a_preparation_that_fails_ends_the_start_with_its_code() {
     let unavailable = || {
         FsPrepared::Refused(NativeRefusal {
             code: refusal::INPUT_UNAVAILABLE,
-            why: "missing".to_owned(),
+            why: "/srv/inputs/k1: No such file or directory (os error 2)".to_owned(),
         })
     };
     let invalid = || {
@@ -385,7 +386,7 @@ fn a_preparation_that_fails_ends_the_start_with_its_code() {
     };
     assert_eq!(
         detail("lookup").as_deref(),
-        Some(refusal::INPUT_UNAVAILABLE)
+        Some("input-unavailable: <path>: No such file or directory (os error 2)")
     );
     assert_eq!(detail("assembly").as_deref(), Some(refusal::INVALID_MOUNT));
     for job_id in [
@@ -427,9 +428,11 @@ fn a_stop_while_preparing_waits_for_the_assembly_and_the_cleanup_discards_it() {
     h.apply(vec![
         js_agent_wire::Command::JobStop {
             job_id: "looking".to_owned(),
+            reason: None,
         },
         js_agent_wire::Command::JobStop {
             job_id: "assembling".to_owned(),
+            reason: None,
         },
     ]);
     h.life.step();

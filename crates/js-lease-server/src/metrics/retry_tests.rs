@@ -31,7 +31,8 @@ const GRACE: Duration = Duration::from_millis(js_agent_wire::DEFAULT_GRACE_MS);
 /// The agent's code of a start it refused for a cause of the host.
 const HOST_REFUSAL: &str = "vm-unavailable";
 
-/// What a recorder counted: retries by outcome (`start-failed`, `host-lost`), exhausted attempts,
+/// What a recorder counted: the retries of the outcomes these tests make (`start-failed`,
+/// `host-lost`), exhausted attempts,
 /// start failures by code (`no-capacity`, `start-timeout`, `exclusive-not-ready`,
 /// `agent-refused`, `input-unavailable`), and lost jobs.
 type Counted = ([u64; 2], u64, [u64; 5], u64);
@@ -46,10 +47,13 @@ fn metered(rig: &Rig) -> Arc<Recorder> {
 
 /// What `recorder` counted.
 fn counted(recorder: &Recorder) -> Counted {
-    let retries = recorder.retries.each_ref();
+    let retried = |outcome| recorder.retries[retry_slot(outcome)].load(Ordering::Relaxed);
     let failures = recorder.start_failures.each_ref();
     (
-        retries.map(|count| count.load(Ordering::Relaxed)),
+        [
+            retried(RetryOutcome::StartFailed),
+            retried(RetryOutcome::HostLost),
+        ],
         recorder.attempts_exhausted.load(Ordering::Relaxed),
         failures.map(|count| count.load(Ordering::Relaxed)),
         recorder.lost.load(Ordering::Relaxed),
@@ -124,6 +128,9 @@ fn remove(rig: &Rig, host: &str) {
     registry.drain(&host).unwrap();
     registry.release_host(&host).unwrap();
     registry.remove(&host).unwrap();
+    // The scaler's removal deletes the host's row too: what the job pass reads absent.
+    let row = rig.jobs.read_node(&host).unwrap().unwrap();
+    assert_eq!(rig.jobs.forget_node(&host, row.version), Ok(true));
 }
 
 /// The host `host` says hello again, past the grace, and its first listing, from a fresh agent,

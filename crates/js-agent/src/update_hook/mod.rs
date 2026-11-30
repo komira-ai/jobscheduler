@@ -17,8 +17,9 @@
 //! `rollback` write the handover file in the agent's state root before they stop the unit, so the
 //! stopping agent leaves its runs to the one started next (see `prepare` for when, and
 //! [`crate::lifecycle::handover`]); on a host with an egress ceiling, only when both agents keep
-//! the runs' egress wiring. Every other host is cordoned and drained first, and the detail of a
-//! successful `prepare` says why.
+//! the runs' egress wiring. An update of a Mac (launchd, the native runtime) hands over the same
+//! way when both agents list `native-handover` and the host's flags turn no VM backend on. Every
+//! other host is cordoned and drained first, and the detail of a successful `prepare` says why.
 //!
 //! `drain` and `resume` are the steps of a maintenance run (hostkeeper's maintenance-updates
 //! design, 5.2): the package manifest names them (`hook.drain`, `hook.resume`), and hostkeeper
@@ -91,12 +92,12 @@ pub use machine::{
 };
 pub use params::{
     ARTIFACT_DIGEST_KEY, CLEANUP_TIMEOUT_KEY, CORDON_LEASE_KEY, CORDON_MAX_KEY,
-    CUTOVER_TIMEOUT_KEY, ConnectParams, DEFER_RETRY_KEY, DRAIN_WAIT_KEY, FLAGS_FILE_KEY,
-    HELPER_UNIT_KEY, KEYS, MIN_CORDON_LEASE_SECS, PF_UNIT_KEY, POLL_SECS, PREPARE_TIMEOUT_KEY,
-    PREVIOUS_RELEASE_KEY, PREVIOUS_VERSION_KEY, PROMOTION_CEILING_KEY, Params, ParamsError,
-    RELEASE_LINK_KEY, ROLLBACK_TIMEOUT_KEY, RUNTIME_KEY, SCRATCH_ROOT_KEY, SOCKET_GROUP_KEY,
-    STAGED_RELEASE_KEY, STATE_DIR_KEY, STATE_ROOT_KEY, TARGET_VERSION_KEY, TOKEN_FILE_KEY,
-    UNIT_KEY, VERIFY_DEADLINE_KEY, VERIFY_TIMEOUT_KEY,
+    CUTOVER_TIMEOUT_KEY, ConnectParams, DEFER_RETRY_KEY, DRAIN_WAIT_KEY, FLAGS_FILE_KEY, KEYS,
+    MIN_CORDON_LEASE_SECS, PF_UNIT_KEY, POLL_SECS, PREPARE_TIMEOUT_KEY, PREVIOUS_RELEASE_KEY,
+    PREVIOUS_VERSION_KEY, PROMOTION_CEILING_KEY, Params, ParamsError, RELEASE_LINK_KEY,
+    ROLLBACK_TIMEOUT_KEY, RUNTIME_KEY, SCRATCH_ROOT_KEY, STAGED_RELEASE_KEY, STATE_DIR_KEY,
+    STATE_ROOT_KEY, TARGET_VERSION_KEY, TOKEN_FILE_KEY, UNIT_KEY, VERIFY_DEADLINE_KEY,
+    VERIFY_TIMEOUT_KEY,
 };
 pub use ports::{
     Clock, CordonView, Cordoned, Facts, Gate, HoldState, Holds, HostReading, Lease, LeaseError,

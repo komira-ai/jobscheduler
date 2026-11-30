@@ -26,7 +26,7 @@ use js_sim::Faults;
 use js_sim_cell::elastic::offer;
 use js_sim_cell::{
     AcquireAnswer, Cell, CloudEvent, ElasticPool, Killed, Scenario, ScenarioFailure, ServerSpec,
-    Setup, Shape, Work,
+    Setup, Shape, Work, run_seed_range_on_threads,
 };
 use js_testkit::dir::TestDir;
 use js_types::HostId;
@@ -38,8 +38,9 @@ const SEEDS: u64 = 2;
 
 /// The two scenarios are the family's largest by far (about a quarter hour each under the
 /// coverage job's unoptimised, instrumented build): each runs its seeds on this many
-/// threads, a quarter each, so that neither outlasts the rest of the job's tests.
-const THREADS: u64 = 4;
+/// threads ([`run_seed_range_on_threads`]), so that neither outlasts the rest of the job's
+/// tests. `.config/nextest.toml` reserves this many slots for each.
+const THREADS: usize = 4;
 
 /// How long a cell driven by hand runs: past the first launch (the second tick, at 10 s),
 /// the machine's boot ([`Knobs::boot`], 120 s, later) and its hello.
@@ -67,7 +68,7 @@ const LONG_RUN: Duration = Duration::from_secs(600);
 /// never settles), and a cell whose cloud clock drifts from the server's.
 #[test]
 fn an_ec2_like_pool_scales_up_to_demand_and_back_to_zero() {
-    on_threads(elastic::an_ec2_like_pool);
+    run_seed_range_on_threads(elastic::an_ec2_like_pool, 0..SEEDS, THREADS);
 }
 
 /// Proves the same shape over a cloud billed as Lambda bills (each started minute whole,
@@ -77,32 +78,7 @@ fn an_ec2_like_pool_scales_up_to_demand_and_back_to_zero() {
 /// scenario is, and for a recomputation that bills a part of a minute.
 #[test]
 fn a_lambda_like_pool_bills_whole_minutes_and_releases_idle_machines() {
-    on_threads(elastic::a_lambda_like_pool);
-}
-
-/// Runs seeds `0..SEEDS` of the scenario `make` builds, [`THREADS`] contiguous ranges at
-/// once, each on a thread of its own with a scenario built there (a scenario is built
-/// and run on one thread), and fails with the first failure of any range. The scenarios
-/// have no witness, so judging each range alone judges what one run of every seed would;
-/// a witness added to either would be judged per range, and these tests would then run
-/// the seeds as one range.
-fn on_threads(make: fn() -> Scenario) {
-    let parts: Vec<_> = (0..THREADS)
-        .map(|part| {
-            let seeds = part * SEEDS / THREADS..(part + 1) * SEEDS / THREADS;
-            std::thread::spawn(move || {
-                let ran = make().try_run_seed_range(seeds);
-                ran.map(|_| ()).map_err(|failure| failure.to_string())
-            })
-        })
-        .collect();
-    for part in parts {
-        match part.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(failure)) => panic!("{failure}"),
-            Err(panicked) => std::panic::resume_unwind(panicked),
-        }
-    }
+    run_seed_range_on_threads(elastic::a_lambda_like_pool, 0..SEEDS, THREADS);
 }
 
 /// A cell of seed `seed` with an elastic pool of at most two machines of `pool`'s kind,
@@ -134,21 +110,6 @@ fn cloud_lines(cell: &mut Cell) -> Vec<String> {
     cloud.cloned().collect()
 }
 
-/// The join token a boot script writes, read as the server's own tests read it: the line
-/// that writes the token file, unquoted.
-fn token_in(script: &str) -> String {
-    let head = "printf '%s' '";
-    let line = script
-        .lines()
-        .find(|line| line.starts_with(head) && line.ends_with("/etc/jobscheduler/token"));
-    let line = line.expect("the script writes the token");
-    let rest = &line[head.len()..];
-    rest.split("' > ")
-        .next()
-        .expect("a quoted token")
-        .to_owned()
-}
-
 /// The host id a boot script starts the agent with.
 fn host_id_in(script: &str) -> String {
     let head = "--host-id \"";
@@ -160,29 +121,25 @@ fn host_id_in(script: &str) -> String {
         .to_owned()
 }
 
-/// Asserts that the machine the scaler launched boots into an agent whose bearer is the
-/// one-time join token of its launch payload (`ElasticFake::user_data`, read as the
-/// server's tests read it), whose host id is the name the payload starts the agent with,
-/// and whose hello names the instance `<pool>:<name>` the token is bound to; that the
+/// Asserts that the machine the scaler launched boots into an agent whose host id is the
+/// name its launch payload (`ElasticFake::user_data`, read as the server's tests read it)
+/// starts the agent with, which presents the host certificate of that name and whose hello
+/// names the instance `<pool>:<name>`; that the
 /// server then lists the host (the hello was welcomed); and that when the cloud drops the
 /// machine its agent is killed in that same step, with no cloud trace line holding the
-/// token or the name. Catches a boot that reads the token from anywhere but the payload,
-/// an agent that says hello without the instance (refused: the token is bound to it),
-/// and a dropped machine whose agent goes on beating.
+/// name. Catches a boot that reads the host from anywhere but the payload, an agent that
+/// presents no certificate (refused 401) or another host's (refused 403), and a dropped machine whose agent goes on beating.
 #[test]
-fn a_booted_machine_joins_with_the_token_in_its_launch_payload() {
+fn a_booted_machine_joins_with_the_certificate_of_the_host_its_payload_names() {
     let mut cell = cell_of("a_booted_machine_joins", 1, small_pool());
     cell.run_until(LOOK_AT).expect("no invariant fails");
     let cloud = cell.cloud().expect("an elastic pool").clone();
     assert_eq!(cloud.fake().launched(), 1);
     let script = cloud.fake().user_data(0);
-    let (token, name) = (token_in(&script), host_id_in(&script));
+    let name = host_id_in(&script);
     let machine = cell.machine(0).expect("the machine booted");
     let spec = machine.spec();
-    assert!(
-        spec.join_token == token,
-        "the bearer is the payload's token"
-    );
+    assert_eq!(spec.certificate, HostId::new(&name).ok());
     assert_eq!(spec.host.as_str(), name);
     let instance = InstanceIdentity {
         provider: elastic::POOL.to_owned(),
@@ -217,10 +174,8 @@ fn a_booted_machine_joins_with_the_token_in_its_launch_payload() {
             .iter()
             .any(|line| line.ends_with(" cell cloud boot m000"))
     );
-    let leaked = lines
-        .iter()
-        .any(|line| line.contains(&token) || line.contains(&name));
-    assert!(!leaked, "no cloud line holds the token or the name");
+    let leaked = lines.iter().any(|line| line.contains(&name));
+    assert!(!leaked, "no cloud line holds the name");
 }
 
 /// Asserts that the recording wrapper records the one acquire of a cell with the virtual

@@ -108,6 +108,23 @@ Every refusal is found before the first write: a dry run shows the same refusals
 A rerun on a host that is set up changes nothing and exits 3, so it is safe to run again after an
 interruption or to check a host.
 
+## Memory kept for the agent
+
+The unit's cgroup holds two children: `supervisor/` (the agent and each container's supervisor)
+and `actions/` (every lease). `--supervisor-memory-min <bytes>` makes the agent write that many
+bytes to `supervisor/memory.min` when it sets its cgroups up, so the kernel does not reclaim the
+agent when the jobs or another process take nearly all of the host's memory. A `MemoryMin=` on
+the unit alone does not do this: under `memory_recursiveprot` the unit's protection is shared out
+among its children by their usage, so it mostly protects the jobs.
+
+The kernel protects `supervisor/` no further than the `memory.min` of the unit and of its slice,
+so set `MemoryMin=` on both to at least the same amount. At start the agent logs
+`js-agent: --supervisor-memory-min: <bytes> bytes kept for the agent (<unit>/supervisor/memory.min)`,
+and when a cgroup above the leaf holds less it warns, naming that cgroup and what it holds. A value
+above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with status 2 before it
+registers. The default, 0, keeps nothing. The jobs' memory does not change: leases still have no
+`memory.max`.
+
 ## When the agent stops or crashes
 
 Each job's container runs under a supervisor process of its own (the agent's binary in a helper
@@ -121,6 +138,11 @@ process, on a stop and after a crash, so the supervisors and the containers outl
 - **An update** hands the jobs over instead (see "Agent updates while jobs run" below): the agent
   hands over in place, or exits within seconds, leaving every job running, and the new agent takes
   them over as after a crash.
+- **A refusal for good** (401, a renamed pool, a token past its time: only the answers an
+  operator must resolve) hands the jobs over too: the agent takes no new job, waits up to
+  `--drain-wait` for a start, stop or check under way, and exits 2 leaving every job running;
+  `Restart=always` starts it again and the new process takes them over as after a crash. Any
+  other answer of the server (a 404, a 400, a 5xx) is retried, and the jobs run on.
 - **A crash** leaves the jobs running. When `Restart=always` starts the agent again, it reads its
   ledger and takes over (adopts) each container its record holds, then lists those jobs in its
   first heartbeat. A job that ended while no agent ran is reported with the code and output tail
@@ -178,9 +200,17 @@ update hook's steps; on a crun node they go like this:
 3. The new agent takes over (adopts) every job, as after a crash, and lists them in its first
    heartbeat. A job that ended in the gap is reported from its `exit.json`, once. A job's result
    that the old agent had not had acknowledged is kept in the state root and sent by the new
-   agent, once. Its first hello waits until the server stops counting the old session as live
-   (the pool's grace, 15 s by default), so the node takes no new job for that long; the jobs
-   that run are not touched by it.
+   agent, once. The new agent says hello as the agent process that handed the jobs over (the old
+   agent leaves its process id in the state root, the file `handover-process`, and the new one
+   takes it at its start; beside it the old agent leaves its version in `handover-version`, which
+   the new agent names in its start line, `js-agent: starting <version> pid <pid> (handed over
+   from <previous version>)`), so the server takes that hello at once: the node stays live in
+   `js host list` through the update and is placed work again from the new agent's first
+   heartbeat. Only when no id could be left or taken (an old agent from before the file, a file
+   the new agent refuses, which it names in a warning, or one left longer ago than the old
+   session's grace) does its first hello wait until the
+   server stops counting the old session as live (the pool's grace, 15 s by default), so that
+   the node takes no new job for that long; the jobs that run are not touched by it either way.
 4. `verify` waits for the new agent's hello, and `cleanup` ends the update. A `rollback` hands
    the jobs back to the previous agent the same way: no drain, the request file, and a signal
    (or a stop and a start). If the previous agent's unit then does not start, the report says
@@ -258,8 +288,9 @@ its steps treat the record so:
   returns the host to the previous release this update names, the release link is on that
   release, the unit is active, the record does not say the agent that runs is the one the
   failed update started, and the lease server shows the previous agent's live session (a
-  session it shows with no version, as a server that did not take the hello does, counts by the
-  session; one that names a version must name the previous one). It moves
+  session it shows with no version, as it does for a hello a release that does not keep the
+  version in the host's row took, counts by the session; one that names a version must name
+  the previous one). It moves
   the record aside as `record.rolled-back-<target>-<ms>.json` in the same directory, says so in
   its detail, and goes on. Otherwise it fails `state_invalid` with the record kept, and the
   detail names the first thing left (`... its rollback is not complete: <what>; the rollback step

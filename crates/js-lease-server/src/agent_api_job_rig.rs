@@ -42,7 +42,7 @@ use crate::logs::{Scope, SinkTemplate, StoreClock as LogClock};
 
 #[path = "agent_api_job_rig_replies.rs"]
 mod replies;
-pub(crate) use replies::{starts, stops};
+pub(crate) use replies::{starts, stop_reasons, stops};
 
 #[path = "agent_api_job_rig_logs.rs"]
 mod logging;
@@ -101,6 +101,14 @@ pub(crate) fn tables_on(
     (store, jobs.with_retention(retention))
 }
 
+/// The agent process every hello of `host` through a rig names: a host of a rig has one agent
+/// process, so a hello of a host whose row is live (a server rebuilt on the store, a host the
+/// registry removed and that says hello again) takes the host over at once, as the same agent
+/// saying hello again does.
+fn agent_process(host: &str) -> String {
+    format!("proc-{host}")
+}
+
 /// When a rig's clock starts: the registry's reading, in milliseconds.
 pub(crate) const START_MS: u64 = 5_000_000;
 
@@ -149,7 +157,6 @@ pub(crate) struct Rig {
     pub(crate) jobs: Arc<ServerJobs>,
     /// The store under the job tables, which fails the commit it is told to.
     pub(crate) store: Arc<Interfere<Fake>>,
-    pub(crate) who: Credential,
     /// The epoch and session each host was given.
     pub(crate) sessions: BTreeMap<String, (u64, String)>,
     /// The sequence of the rig's last heartbeat: each one the rig sends carries the next, unless
@@ -176,6 +183,8 @@ pub(crate) struct Extra {
     pub(crate) whole: Option<WholePool>,
     /// The placer's `--placement-curves` mode; `off` by default.
     pub(crate) curves: js_sched_placer::sizes::Curves,
+    /// The placer's curve hosts; every host by default.
+    pub(crate) curve_settings: js_sched_placer::curves::CurveSettings,
 }
 
 /// What makes a rig's pool a whole-node pool of hosts without GPUs ([`whole_rig`]): its
@@ -264,12 +273,22 @@ pub(crate) fn clocked_rig(name: &str, placing: bool, limits: JobLimits) -> Rig {
 
 /// [`clocked_rig`] placing, its placer at `--placement-curves on`.
 pub(crate) fn clocked_curve_rig(name: &str) -> Rig {
+    let on = crate::config::CurveSetting {
+        mode: js_sched_placer::sizes::Curves::On,
+        ..crate::config::CurveSetting::default()
+    };
+    curve_rig(name, on)
+}
+
+/// [`clocked_rig`] placing, its placer in the curve mode `curves` with its hosts.
+pub(crate) fn curve_rig(name: &str, curves: crate::config::CurveSetting) -> Rig {
     let clock = Arc::new(StoreClock::default());
     clock.advance(std::time::Duration::from_millis(START_MS));
     let shared = SharedClock::new(OneClock(Arc::clone(&clock)));
     let kept = (JobLimits::default(), Retention::DEFAULT);
     let extra = Extra {
-        curves: js_sched_placer::sizes::Curves::On,
+        curves: curves.mode,
+        curve_settings: curves.settings,
         ..Extra::default()
     };
     rig_on(name, (true, true), kept, (clock, shared), extra)
@@ -345,10 +364,8 @@ pub(crate) fn rig_on(
             curves: extra.curves,
             ..crate::sched::engine::Settings::default()
         };
-        Arc::new(crate::sched::place::SchedPlacer::new(
-            settings,
-            shared.clone(),
-        ))
+        let placer = crate::sched::place::SchedPlacer::new(settings, shared.clone());
+        Arc::new(placer.with_curve_settings(extra.curve_settings))
     };
     let registry = Registry::with_sessions(
         pool,
@@ -376,19 +393,27 @@ pub(crate) fn rig_on(
         Some(logs) => agents.with_logs(logs),
         None => agents,
     };
-    let who = agents.tokens.identify(&"j".repeat(40)).unwrap();
     Rig {
         agents: Arc::new(agents),
         clock,
         shared,
         jobs,
         store,
-        who,
         sessions: BTreeMap::new(),
         seq: Some(std::sync::atomic::AtomicU64::new(0)),
         gpus,
         _dir: dir,
     }
+}
+
+/// The host `host`, which a test names by a valid host id.
+fn host_of(host: &str) -> HostId {
+    HostId::new(host).expect("a test names a valid host id")
+}
+
+/// The credential the registry knows the host `host` by: the one its certificate gives.
+pub(crate) fn who_of(host: &str) -> Credential {
+    Credential::of_host_certificate(&host_of(host))
 }
 
 impl Rig {
@@ -399,7 +424,7 @@ impl Rig {
         self
     }
 
-    /// This rig's server keeping its join tokens and host bindings in `store`, as a server with
+    /// This rig's server keeping its host bindings in `store`, as a server with
     /// a store setting does.
     pub(crate) fn with_kept(mut self, store: Arc<dyn Store>) -> Rig {
         let agents = Arc::try_unwrap(self.agents).ok().unwrap();
@@ -463,12 +488,13 @@ impl Rig {
             "host_id": host,
             "pool": "burst",
             "agent_version": "0.1.0",
+            "agent_process": agent_process(host),
             "shape": self.shape(),
             "capabilities": capabilities,
             "phase": "serving",
         });
         let body = Bytes::from(serde_json::to_vec(&hello).unwrap());
-        let welcome = serve_hello(&self.agents, self.who.clone(), None, Ok(body), &|| ()).await;
+        let welcome = serve_hello(&self.agents, host, Ok(body), &|| ()).await;
         let Json(welcome) = welcome.unwrap();
         self.sessions
             .insert(host.to_owned(), (welcome.epoch, welcome.session));
@@ -548,12 +574,13 @@ impl Rig {
             "host_id": host,
             "pool": "burst",
             "agent_version": "0.1.0",
+            "agent_process": agent_process(host),
             "shape": self.shape(),
             "capabilities": capabilities,
             "phase": "serving",
         }))
         .unwrap();
-        let mut welcome = self.agents.registry.hello(&hello, &self.who).unwrap();
+        let mut welcome = self.agents.registry.hello(&hello, &who_of(host)).unwrap();
         let host_id = HostId::new(host).unwrap();
         super::rows::record_hello(&self.agents, &host_id, &hello, &mut welcome).unwrap();
         self.sessions
@@ -610,8 +637,14 @@ impl Rig {
         peer: crate::api::Peer,
     ) -> Result<HeartbeatReply, Refused> {
         let agents = State(Arc::clone(&self.agents));
-        let who = Extension(self.who.clone());
-        let answer = super::heartbeat(agents, who, (None, None), peer, Ok(body));
+        // The certificate presented is the one of the host the body names (a body that names
+        // none is sent as `host-a`, and is refused before the certificate is looked at).
+        let named: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
+        let named = named.as_ref().and_then(|beat| beat["host_id"].as_str());
+        let host = named.unwrap_or("host-a");
+        let who = Extension(who_of(host));
+        let certified = Extension(CertifiedHost(host_of(host)));
+        let answer = super::heartbeat(agents, who, certified, peer, Ok(body));
         answer.await.map(|Json(reply)| reply)
     }
 
@@ -905,6 +938,14 @@ impl FakeAgent {
         ended.input_failure = input_failure.map(str::to_owned);
     }
 
+    /// The held job `id` ends with `outcome` and `exit_code`, its result saying the kernel
+    /// ended it for its host's memory (`host_memory`).
+    pub(crate) fn end_for_host_memory(&mut self, id: &str, outcome: Outcome, code: Option<i32>) {
+        self.end(id, outcome, code);
+        let held = self.held.get_mut(id).unwrap();
+        held.result.as_mut().unwrap().host_memory = true;
+    }
+
     /// The result the held job `id` ended with reports `usage`.
     pub(crate) fn report(&mut self, id: &str, usage: js_agent_wire::JobUsage) {
         let held = self.held.get_mut(id).unwrap();
@@ -950,5 +991,6 @@ pub(crate) fn result(
         usage: None,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }

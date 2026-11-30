@@ -11,13 +11,13 @@
 //!
 //! | flag | meaning |
 //! |---|---|
-//! | `--native-accounts <dir>` | the state directory of the agent's pool of slot accounts (its ledger; a directory root owns that no one else may write in, made mode 0700 when missing): with it the macOS build runs native jobs, each as a fresh account of the pool lent for the run, started by the agent's supervisor (`js-agent __supervise-native`) under a Seatbelt profile, and reports `runtime` and `exec` as `sandbox-exec`, the wire's name of a Seatbelt-confined program (no `sandbox-exec` program runs; see [`native`]); required unless `--no-jobs`; needs `--native-account-range`, `--scratch-root` and `--state-root`; the agent must run as root; its path is a read deny of every run. The pool is opened only when the agent holds Full Disk Access (which a privacy profile grants it, `packaging/js-agent-macos/mdm/`): at start the agent lists the privacy database's directory to learn whether it does, reports the answer as the capability `full-disk-access` (`granted`, `not-granted` or `undetermined`), and refuses every native job, `no-full-disk-access`, unless it is `granted`. With the grant, the agent runs `/usr/bin/true` once through a lent account and its retirement before it says hello, and does not start when that fails. Native runs are stopped when the agent stops, and an agent's start ends every account a run of an earlier process held (the run is reported ended) |
+//! | `--native-accounts <dir>` | the state directory of the agent's pool of slot accounts (its ledger; a directory root owns that no one else may write in, made mode 0700 when missing): with it the macOS build runs native jobs, each as a fresh account of the pool lent for the run, started by the agent's supervisor (`js-agent __supervise-native`) under a Seatbelt profile, and reports `runtime` and `exec` as `sandbox-exec`, the wire's name of a Seatbelt-confined program (no `sandbox-exec` program runs; see [`native`]); required unless `--no-jobs`; needs `--native-account-range`, `--scratch-root` and `--state-root`; the agent must run as root; its path is a read deny of every run. The pool is opened only when the agent holds Full Disk Access (which a privacy profile grants it, `packaging/js-agent-macos/mdm/`): at start the agent lists the privacy database's directory to learn whether it does, reports the answer as the capability `full-disk-access` (`granted`, `not-granted` or `undetermined`), and refuses every native job, `no-full-disk-access`, unless it is `granted`. With the grant, the agent runs `/usr/bin/true` once through a lent account and its retirement before it says hello, and does not start when that fails. A stop of the agent drains its native runs, unless it finds the handover file in the state root (`--state-root`), which the update hook writes for an update between two agents that list `native-handover`: then it leaves each run under its supervisor. An agent's start takes back the runs whose supervisors outlived the agent that started them and ends every other account a run of an earlier process held (the run is reported ended) |
 //! | `--native-account-range <first>-<last>` | the uids of the pool's slots, both included (`700-799` is 100 slots); no default; from 501 to 60000; nothing else on the Mac may use them; needs `--native-accounts` |
 //! | `--native-account-ready <n>` | how many accounts the pool keeps made and ready to lend; by default 1; at most the number of slots; needs `--native-accounts` |
 //! | `--native-homes <path>` | (macOS build only) the directory the accounts' homes are in; the pool makes them in `/Users`, so the only value is `/Users`, the default; needs `--native-accounts` |
-//! | `--native-network <level>` | (macOS build only) the most network a native job may ask for: `off` (the default), `loopback`, `on` or `open`; a job that asks for more is refused at start (`network-above-ceiling`), never run with less; a job's level maps onto these values (`none` is `off`, `allow-list` is `on`, `open` is `open`), and a job of the level `none`, like a native body that asks for `loopback`, gets loopback under every value but `off`, which gives it no network at all; loopback is shared by every run of the Mac and by the host's own services on it; `on` needs the pf anchor of `js-mac-provision` (the `--native-pf-*` flags below): the agent does not start with `on` unless the anchor is enforced, and before every `allow-list` job it checks again and refuses the job (`egress-unchecked`) if it is not; `open` allows the network with no filter and needs no anchor: the scheduler, the cloud metadata address and the rest of the network are reachable from the job, and a `--native-pf-*` flag beside it stops the agent at start; a start that declares ports is refused (`ports-not-supported`); the hello reports the value as `egress` (`none` for `off` and `loopback`); needs `--native-accounts` |
+//! | `--native-network <level>` | (macOS build only) the most network a native job may ask for: `off` (the default), `loopback`, `on` or `open`; a job that asks for more is refused at start (`network-above-ceiling`), never run with less; a job's level maps onto these values (`none` is `off`, `allow-list` is `on`, `open` is `open`), and a job of the level `none`, like a native body that asks for `loopback`, gets loopback under every value but `off`, which gives it no network at all; loopback is shared by every run of the Mac and by the host's own services on it; `on` needs the pf anchor the pf job `js-agent __pf-anchor` loads from this flags file (the `--native-pf-*` flags below): the agent does not start with `on` unless the anchor is enforced, and before every `allow-list` job it checks again and refuses the job (`egress-unchecked`) if it is not; `open` allows the network with no filter and needs no anchor: the scheduler, the cloud metadata address and the rest of the network are reachable from the job, and a `--native-pf-*` flag beside it stops the agent at start; a start that declares ports is refused (`ports-not-supported`); the hello reports the value as `egress` (`none` for `off` and `loopback`); needs `--native-accounts` |
 //! | `--native-pf-uid-start <uid>`, `--native-pf-uid-count <n>` | (macOS build only) the uids whose egress the anchor limits; both required with `--native-network on`, refused otherwise (with `open` the agent does not start) |
-//! | `--native-pf-endpoint <ip:port>` | (macOS build only) an endpoint the pool may reach, as given to `js-mac-provision install --endpoint`; repeatable; needs `--native-network on` |
+//! | `--native-pf-endpoint <ip:port>` | (macOS build only) an endpoint the pool may reach, which the pf job (`js-agent __pf-anchor`) reads from this flags file and loads; repeatable; needs `--native-network on` |
 //! | `--native-pf-anchor <name>`, `--native-pf-state-dir <path>`, `--native-pfctl <path>` | (macOS build only) the anchor (default `com.apple/com.komira.js.pool`), the provisioner's state directory (default `/var/db/com.komira.js-pf`) and the `pfctl` (default `/sbin/pfctl`); absolute paths; need `--native-network on` |
 //! | `--native-trees-root <path>` | (macOS build only) the mount point under which the `--mount-provider` serves every job's trees (tierstore's one NFS mount of the Mac); must be a `--mount-root-ro` that no `--mount-root` names, with no other mount root above or below it, and needs `--mount-provider`; it is the one mount root that is not a read deny of every run: a run's profile denies reads below it and grants back the run's own trees; a job's mount below it must be read-only and `no_exec` (`input-not-allowed`) |
 //! | `--native-put-root <path>` | (macOS build only) the put ingest's directory (tierstore's put root): a read-write mount of `<this>/cas/b/<build>/<nonce>` at `/work/<rest>` is a run's put target, never linked into its folder nor granted in its profile; after the run the agent commits the run's `<rest>/pack` there as it is (`pack.part`, `pack.sha256-<hex>.part`, `pack`) and notes the key, digest and size as the finding `outputs-committed`; any other mount beneath it is refused (`input-not-allowed`); it is no `--mount-root` and every run's profile denies reads below it; needs `--native-put-user` and `--native-accounts` |
@@ -40,15 +40,13 @@ use crate::bundle::Settings as BundleSettings;
 use crate::cli::Cli;
 use crate::cli_runtime::Settings;
 use crate::contract;
-use crate::lifecycle::CheckHook;
-use crate::lifecycle::NoChecks;
+use crate::lifecycle::{CheckHook, NoChecks};
 use crate::lifecycle::{
     Local, MountProviders, NATIVE_JOURNAL, Runtime, StateRoot, UserNames, scratch_volume,
 };
 use crate::mac_supervisor::{Launcher, SystemLauncher};
 use crate::mac_usage::Series;
-use crate::native::Ceiling;
-use crate::native::{self, NativeFlags, NativeRuntime, NativeSettings, PfFlags, PutFlags};
+use crate::native::{self, Ceiling, NativeFlags, NativeRuntime, NativeSettings, PfFlags, PutFlags};
 use crate::registry_credentials::RegistryCredentials;
 use crate::system::{Machine, RuntimeBuild, System};
 use crate::usage::{HostSampler, NodeSampler, macos::MacHost};
@@ -58,9 +56,11 @@ use js_caps::{EXEC, FLAG_SET, RUNTIME};
 use js_mac_session::full_disk_access::FullDiskAccess;
 use js_types::ExecMode;
 
-/// What `--version` prints after the version: the runtime this build runs jobs with, on a
-/// line a script can read (`js-agent --version | grep -x 'runtimes: native'`).
-pub const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "\nruntimes: native");
+/// The lines `--version` prints after the version: the runtime, and the ways a stop can go.
+pub const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    "\nruntimes: native\nstops: drain native-handover"
+);
 
 /// The refusal of a flag that only a Linux build has (`name` is a flag of
 /// [`super::LINUX_ONLY`], without its `--`): it is refused by name, before clap would call it
@@ -109,7 +109,7 @@ pub struct Flags {
     /// never run with less. A job's level maps onto these values: `none` is `off`,
     /// `allow-list` is `on`, `open` is `open`; a job of the level `none` gets loopback under
     /// every value but `off`, which gives it no network at all. Loopback is shared by every
-    /// run of the Mac and by the host's own services on it. `on` is limited by the pf anchor of `js-mac-provision` (see
+    /// run of the Mac and by the host's own services on it. `on` is limited by the pf anchor the pf job loads (see
     /// `--native-pf-uid-start`): the agent does not start with `on` unless the anchor is in
     /// force, and refuses each `allow-list` job (`egress-unchecked`) while it is not. `open`
     /// allows the network with no filter and needs no anchor: it leaves the scheduler, the
@@ -140,7 +140,7 @@ pub struct Flags {
     pub native_tool_roots: Vec<PathBuf>,
     /// The first uid whose egress the pf anchor limits. With `--native-network on` the agent refuses to start, and
     /// refuses every job that asks for the network (`egress-unchecked`), unless the anchor
-    /// `js-mac-provision` installed is in force (pf enabled, the main ruleset reaches the
+    /// the pf job installed is in force (pf enabled, the main ruleset reaches the
     /// anchor, the loaded rules are the ones these flags render); required then, and
     /// refused otherwise (with `--native-network open` the agent does not start). Needs
     /// `--native-network on`.
@@ -150,17 +150,17 @@ pub struct Flags {
     /// `--native-network on`; see `--native-pf-uid-start`.
     #[arg(long, value_name = "N")]
     pub native_pf_uid_count: Option<u32>,
-    /// An endpoint the pool may reach over TCP, as `192.0.2.10:443`; repeatable. These must
-    /// be the `--endpoint` flags `js-mac-provision install` was given, or the anchor reads
-    /// back as different and every job is refused. Needs `--native-network on`.
+    /// An endpoint the pool may reach over TCP, as `192.0.2.10:443`; repeatable. The pf job reads
+    /// these from the same flags file, so the anchor it loads holds them; an anchor loaded with
+    /// others reads back as different and every job is refused. Needs `--native-network on`.
     #[arg(long = "native-pf-endpoint", value_name = "IPV4:PORT")]
     pub native_pf_endpoints: Vec<String>,
-    /// The pf anchor the rules are loaded under (the `--anchor` of `js-mac-provision`); by
+    /// The pf anchor the rules are loaded under (the pf job reads it from the flags file); by
     /// default `com.apple/com.komira.js.pool`. Needs `--native-network on`.
     #[arg(long, value_name = "NAME")]
     pub native_pf_anchor: Option<String>,
-    /// The state directory of `js-mac-provision` (its `--state-dir`); by default
-    /// `/var/db/com.komira.js-pf`. Needs `--native-network on`.
+    /// The pf anchor's state directory (its rules file and pf enable token, read by the pf job
+    /// from the flags file); by default `/var/db/com.komira.js-pf`. Needs `--native-network on`.
     #[arg(long, value_name = "PATH")]
     pub native_pf_state_dir: Option<PathBuf>,
     /// The `pfctl` program to ask (by default `/sbin/pfctl`). Needs `--native-network on`.
@@ -347,12 +347,10 @@ pub(crate) fn open(
 ) -> Result<Start, Failure> {
     let os = &cli.os;
     let usage = |text: String| Failure::Usage(text);
-    let given = os
-        .given()
-        .into_iter()
-        .chain(cli.providers.given())
-        .chain(cli.samples.given())
-        .find_map(|(flag, given)| given.then_some(flag));
+    let given = os.given().into_iter().chain(cli.providers.given());
+    let given = given.chain(cli.host_ports.given());
+    let mut given = given.chain(cli.samples.given());
+    let given = given.find_map(|(flag, given)| given.then_some(flag));
     if cli.no_jobs {
         return match given {
             Some(flag) => Err(usage(format!(
@@ -488,9 +486,8 @@ pub(crate) fn jobs(
 
 /// The uid and the primary group of the user `name` in the directory service, as
 /// [`uid_of_name`] looks it up: the put ingest's node (`--native-put-user`).
-fn node_of_name(name: &str) -> std::io::Result<Option<crate::mac_put::Node>> {
-    use js_mac_session::helper::Host as _;
-    let account = js_mac_session::macos::MacHost.account(name)?;
+pub(super) fn node_of_name(name: &str) -> std::io::Result<Option<crate::mac_put::Node>> {
+    let account = crate::mac_accounts::macos::account(name)?;
     Ok(account.map(|account| crate::mac_put::Node {
         uid: account.uid,
         gid: account.gid,
@@ -501,8 +498,7 @@ fn node_of_name(name: &str) -> std::io::Result<Option<crate::mac_put::Node>> {
 /// accounts, such as a provider's, are not in `/etc/passwd`, and their uids differ from Mac to
 /// Mac.
 fn uid_of_name(name: &str) -> std::io::Result<Option<u32>> {
-    use js_mac_session::helper::Host as _;
-    let account = js_mac_session::macos::MacHost.account(name)?;
+    let account = crate::mac_accounts::macos::account(name)?;
     Ok(account.map(|account| account.uid))
 }
 
@@ -527,9 +523,11 @@ impl Jobs {
         euid: u32,
     ) -> Result<(), String> {
         let journal = state.map_or_else(PathBuf::new, |state| state.path().join(NATIVE_JOURNAL));
+        let host_ports = cli.host_ports.allowed().map_err(|why| why.to_string())?;
         let native = NativeSettings::from_flags(&cli.os.native(), denied, &journal)?
             .map(|native| native.with_mount_roots(self.mounts.clone()))
-            .transpose()?;
+            .transpose()?
+            .map(|native| native.with_host_ports(host_ports));
         let put = &PutFlags {
             native_put_root: cli.os.native_put_root.clone(),
             native_put_user: cli.os.native_put_user.clone(),
@@ -621,7 +619,7 @@ pub(crate) fn complete(
     local.backend = match backend {
         Some(Backend::Native(native)) => {
             let native = match &start.bundles {
-                Some(store) => native.with_bundles(Arc::clone(store))?,
+                Some(store) => native.with_store(Arc::clone(store), cli.read_model.as_deref())?,
                 None => native,
             };
             // The agent asks itself once, here: the state its listing of the privacy
@@ -738,7 +736,7 @@ pub(crate) fn runtime(
         .with_live_logs(native.logs().live())
         .with_put(native.put().cloned())
         .with_series(native.series());
-    self_tested(runtime)
+    self_tested(runtime.with_host_read_allow(native.xcodes())?)
 }
 
 /// `runtime` after its self-test, which runs before the agent says hello: a failed self-test
@@ -763,8 +761,8 @@ pub(crate) type Checks = (
 );
 
 /// The checks after a native job: none. The account's retirement proves everything of the
-/// run's uid gone ([`crate::mac_accounts`]); a leak scan of the rest of the Mac needs a
-/// baseline nothing records yet. And the sampler of the Mac's load ([`HostSampler`] over
+/// run's uid gone ([`crate::mac_accounts`]); a leak scan of the rest of the Mac
+/// ([`crate::leak_scan`]) has no scan wired in. And the sampler of the Mac's load ([`HostSampler`] over
 /// [`MacHost`]: its CPU load and memory statistics, carried as a Linux host's `/proc`).
 ///
 /// # Errors
@@ -772,9 +770,9 @@ pub(crate) type Checks = (
 /// None; the signature is the Linux build's.
 pub(crate) fn checks(
     _backend: &Backend,
-    _machine: &dyn Machine,
+    _machine: &std::sync::Arc<dyn Machine>,
     _watch: Vec<PathBuf>,
-    _settle: Duration,
+    _settle: (Duration, Option<crate::lifecycle::Wake>),
 ) -> Result<Checks, String> {
     let sampler: Box<dyn NodeSampler> = Box::new(HostSampler::new(MacHost::new()));
     Ok((Box::new(NoChecks), Ok(sampler)))
@@ -787,10 +785,10 @@ pub(crate) fn checks(
 /// `open`), with no `egress-ports`, since a Mac forwards no port, `full-disk-access` (the state
 /// the agent found at start: [`native::grant::report`]), and `log-upload`, since the
 /// native runtime uploads live logs (`native/logs.rs`), and the job half (`per-job`,
-/// `start-fence`, `held-beat`, `dispatch-poll`, `layered-rootfs`: [`contract::report_native_jobs`]),
-/// and `mount-provider.<name>` for each of `providers`. The hello is sent only after
-/// the job half has started, which ran the runtime's self-test, so no hello names a mode the
-/// agent cannot serve. Returns the warnings the operator should read: none.
+/// `start-fence`, `held-beat`, `dispatch-poll`, `layered-rootfs`, `local-mounts`, and `unix-sockets`
+/// from a ceiling of `loopback` up: [`contract::report_native_jobs`]), and `mount-provider.<name>`
+/// for each of `providers`. The hello is sent only after the job half has started, which ran the
+/// runtime's self-test, so no hello names a mode the agent cannot serve. Returns no warnings.
 fn report_native(
     hello: &mut Hello,
     run_files: bool,
@@ -809,7 +807,7 @@ fn report_native(
     hello
         .capabilities
         .insert(LOG_UPLOAD_CAPABILITY.to_owned(), FLAG_SET.to_owned());
-    contract::report_native_jobs(hello);
+    contract::report_native_jobs(hello, ceiling >= Ceiling::Loopback);
     native::grant::report(&mut hello.capabilities, full_disk_access);
     contract::report_mount_providers(hello, providers, true);
     ceiling.advertised().insert_into(&mut hello.capabilities);
@@ -835,6 +833,8 @@ mod tests {
             host_id: "mac-1".into(),
             pool: "macs".into(),
             agent_version: "0.1.0".into(),
+            swap_bytes: None,
+            agent_start_secs: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 1000,
@@ -850,7 +850,6 @@ mod tests {
             labels: BTreeMap::new(),
             phase: Phase::Serving,
             held: Vec::<HeldRun>::new(),
-            accepts_host_credential: false,
             identity: None,
         }
     }

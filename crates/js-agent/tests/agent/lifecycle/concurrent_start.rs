@@ -54,7 +54,7 @@ fn missing() -> FsPrepared {
     })
 }
 
-/// The detail code of the failed result of `job_id`.
+/// The detail of the failed result of `job_id`.
 fn failed_with(h: &Harness, job_id: &str) -> Option<String> {
     let result = listing(h, job_id).result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart, "{job_id}");
@@ -177,7 +177,7 @@ fn a_lookup_refused_while_a_provider_is_pending_fails_the_start_at_once() {
     h.life.step();
     assert_eq!(
         failed_with(&h, "j1").as_deref(),
-        Some(refusal::INPUT_UNAVAILABLE)
+        Some("input-unavailable: missing")
     );
     for _ in 0..3 {
         h.life.step();
@@ -200,7 +200,7 @@ fn a_lookup_refused_at_the_admission_fails_the_start_before_its_directories() {
     h.apply(vec![job_start(spec)]);
     assert_eq!(
         failed_with(&h, "j1").as_deref(),
-        Some(refusal::INPUT_UNAVAILABLE)
+        Some("input-unavailable: missing")
     );
     assert!(!h.scratch_of("j1").exists());
     for _ in 0..3 {
@@ -210,8 +210,8 @@ fn a_lookup_refused_at_the_admission_fails_the_start_before_its_directories() {
 }
 
 /// Asserts that a provider that refuses its source after the directories were made fails the
-/// start `provider-refused`, and that the cleanup removes the directories and releases the
-/// source. Catches directories left behind by a start that failed while it waited.
+/// start `provider-refused` with the provider's reason, and that the cleanup removes the
+/// directories and releases the source. Catches directories left behind by a start that failed while it waited.
 #[test]
 fn a_provider_refusal_after_the_directories_were_made_removes_them() {
     let (mut h, providers) = admitted("conc-provider-refused");
@@ -224,7 +224,7 @@ fn a_provider_refusal_after_the_directories_were_made_removes_them() {
     h.life.step();
     assert_eq!(
         failed_with(&h, "j1").as_deref(),
-        Some(refusal::PROVIDER_REFUSED)
+        Some("provider-refused: no such tree")
     );
     for _ in 0..3 {
         h.life.step();
@@ -242,6 +242,7 @@ fn a_stop_while_the_providers_are_pending_removes_the_directories() {
     let (mut h, providers) = admitted("conc-stop");
     h.apply(vec![Command::JobStop {
         job_id: "j1".to_owned(),
+        reason: None,
     }]);
     for _ in 0..4 {
         h.life.step();

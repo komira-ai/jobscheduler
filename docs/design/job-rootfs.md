@@ -1,8 +1,8 @@
 # A job's file system: layers, mounts and host ports
 
-Status: **design for the owner's review; of its build items (section 11), item 2, the agent wire, item 3, the
-public API and the server, item 4, the mounts in `js-contain`, item 5, the `crun` agent's file system, and item 6, host
-ports on `crun`, are built.** It replaces `docs/design/tree-inputs.md` and its build
+Status: **design for the owner's review; of its build items (section 11), items 1 to 6 and 8 are built, and item 7 (macOS) is built for read-only and
+read-write mounts and for host ports at their own number (the links, the profile items and the refusals) and not for
+copy-on-write mounts, host sockets or the native runtime's `prepare`.** It replaces `docs/design/tree-inputs.md` and its build
 items: jobscheduler does not know that a node-local cache exists, let alone which one. What tree-inputs.md asked of
 jobscheduler is met here by things any container runtime offers (layers, mounts, and access to a host port or socket),
 and the pieces of its wire that already merged (komira-ai/jobscheduler#842) are retired additively (section 6).
@@ -551,8 +551,8 @@ New agent refusal codes, added to `refusal.rs` (add-only, `refusal_codes_snapsho
 
 | Code | When |
 |---|---|
-| `input-not-allowed` | a host path lies under no `--mount-root`/`--mount-root-ro` (after links are followed), a read-write mount lies under a read-only root, a `sub_path` leads out of its source by a link, or a host port is not in `--host-port` |
-| `input-unavailable` | a host path, or its `sub_path`, is missing, not a directory, cannot be read, or its lookup passed its bound (4.7); a mount's source the job cannot reach (4.2) |
+| `input-not-allowed` | a host path lies under no `--mount-root`/`--mount-root-ro` (after links are followed), a read-write mount lies under a read-only root, a `sub_path` leads out of its source by a link, or a host port is not in `--host-port`; on macOS also a provider's tree mounted other than read-only (at admission, 5.1) and a mount that breaks the trees root's rules (5.4): the root itself, out of it once resolved, not a tree the provider answered for the run, read-write or without `no_exec`, or a mount that holds the root. That case can follow the provider's answer, and a provider answering at a path the agent does not take is refused so on every Mac |
+| `input-unavailable` | a host path, or its `sub_path`, is missing, not a directory, cannot be read, or its lookup passed its bound (4.7); a mount's source the job cannot reach (4.2); the record of a start's provider sources cannot be written. As `input-unavailable: provider-wait: <reason>`: a node-local provider did not mount a source within `--mount-provider-wait`, which the server requeues on another host (at most 3 times) before it ends the job |
 | `rootfs-unsupported-here` | `layers` on an agent whose runtime has no root to replace (macOS) |
 | `mount-target-unsupported-here` | on macOS, a mount target outside `/work`, or a read-only or read-write mount at `/work` itself (5.1) |
 | `host-port-remap-unsupported-here` | on macOS, a host port whose job port differs from its host port (5.1); placement never sends one there (2.6) |
@@ -789,7 +789,7 @@ kept off the lifecycle worker, and what the bound means.
 
 ## 5. The agent on macOS
 
-Built for `READ_ONLY` and `READ_WRITE` mounts (`crates/js-agent/src/native/mounts.rs`, the `MountGrant` of `crates/js-mac-pool/src/seatbelt`): the links of 5.2, the profile items of 5.4, the refusals of 5.1, and the hello's `per-job`, `start-fence`, `held-beat` and `layered-rootfs`. Not built: copy-on-write mounts, host sockets and the native runtime's `prepare` (the lookups here are metadata calls answered at once). How a Mac gives a job a writable tree over a lazy one is **not chosen here**; a `COPY_ON_WRITE` mount is refused `rootfs-unsupported-here` until it is.
+Built for `READ_ONLY` and `READ_WRITE` mounts (`crates/js-agent/src/native/mounts.rs`, the `MountGrant` of `crates/js-mac-pool/src/seatbelt`): the links of 5.2, the profile items of 5.4, the refusals of 5.1, and the hello's `per-job`, `start-fence`, `held-beat` and `layered-rootfs`. Built for host ports at their own number: `--host-port` on the macOS build (`crates/js-agent/src/host_ports/mod.rs`, `HostPortFlags`), the native runtime's `host_ports` (`crates/js-agent/src/native/mod.rs`) and the profile item of 5.4 (`Policy::with_host_ports`, `crates/js-mac-pool/src/seatbelt/policy.rs`). Not built: copy-on-write mounts, host sockets and the native runtime's `prepare` (the lookups here are metadata calls answered at once). How a Mac gives a job a writable tree over a lazy one is **not chosen here**; a `COPY_ON_WRITE` mount is refused `rootfs-unsupported-here` until it is.
 That choice waits for measurements of a lazy provider's real macOS mount (13, Q1). This section fixes everything that does not
 depend on it: what the Mac agent does with each field of the same `JobStartSpec`, the Seatbelt view, and the
 three candidate mechanisms with the tests that will decide between them. The wire and the server of sections 2 and 3 do
@@ -808,7 +808,7 @@ not change whichever wins, because all three realise the same thing: a `COPY_ON_
 | `mounts[i].sub_path` | resolved beneath the host path as on Linux; the link of 5.2 points at the result |
 | `mounts[i].no_exec` | a Seatbelt deny of `process-exec*` and `file-map-executable` for the mount's path (5.4) |
 | `mounts[i].propagation` | private is what a link gives: nothing mounted on the host later appears through it unless it is mounted below the linked path itself, which the provider controls |
-| `host_ports`, job port equal to the host port | allowed in the Seatbelt profile (5.4); not built: the native runtime offers no host port, so the lifecycle's host-port admission refuses it `input-not-allowed` |
+| `host_ports`, job port equal to the host port | allowed in the Seatbelt profile (5.4); built: the native runtime offers the ports `--host-port` lists, and a start that names another is refused `input-not-allowed` by the lifecycle's host-port admission, as on Linux |
 | `host_ports`, job port different from the host port | refused `host-port-remap-unsupported-here`: a native job shares the host's loopback, so it reaches a host port only at its own number; placement never sends one (2.6) |
 | `host_sockets` (designed) | a link at the target in `exec/`, which must be below `/work` as a mount's is, and a Seatbelt grant to connect to the socket (5.4) |
 
@@ -881,7 +881,7 @@ The profile of a run with mounts (reads stay open, `ReadModel::Open`), whichever
   that no `--mount-root` names, no other mount root lies above or below it, and a `--mount-provider` is given (`crates/js-agent/src/native_fs.rs`, `trees_root`). A
   mount whose directory is below it, as named or once resolved, is a tree of the run; the set is refused at the lookup
   (`input-not-allowed`, naming the path) when a tree is the root itself, resolves outside it (`..`, a link), is
-  `READ_WRITE` or lacks `no_exec`, is not a tree the provider answered for this run (`<root>/mount-provider/<provider>/<run>/<index>`, the run the hex of `js.<run id>`: a job cannot name another run's tree as a host path), or a mount's directory holds the root (`tree_rules`). With a trees root every run's profile carries the root's rules, with no tree when the run mounts none. A tree gets no `GR_i`: the
+  `READ_WRITE` or lacks `no_exec`, is not a tree the provider answered for this run (`<root>/mount-provider/<provider>/<run>/<index>`, or `<root>/mount-provider/<provider>/<run>/a<attempt>/<index>` for a source whose calls named attempt 1 or more, as the agent's do; the run the hex of `js.<run id>`: a job cannot name another run's tree as a host path, and a path below a tree is no tree), or a mount's directory holds the root (`tree_rules`). With a trees root every run's profile carries the root's rules, with no tree when the run mounts none. A tree gets no `GR_i`: the
   profile denies reads below the root (`MOUNT`), then grants each tree's reads (`MT_i`) and the metadata of its
   ancestors (js-mac-pool `MountTrees`), so a run reads its own trees and cannot read or list another run's or the root.
   The builder renders these rules before the read denies, so the trees root is the one mount root left out of
@@ -899,10 +899,11 @@ The profile of a run with mounts (reads stay open, `ReadModel::Open`), whichever
 - **Host sockets (designed).** `(allow network-outbound (remote unix-socket (path-literal (param "HS_i"))))` per socket,
   after the narrowing as host ports are, and a read grant of the socket's path; the operator's `--host-socket` bounds
   them.
-- **Host ports.** The profile's network rules come from the run's level narrowed to the agent's ceiling
+- Built. **Host ports.** The profile's network rules come from the run's level narrowed to the agent's ceiling
   (`Net::narrow`), and narrowing never widens: at a ceiling of `off` it cannot yield `Net::Ports`. So host ports are not
   a level. A separate policy item, applied after the narrowing, adds `(allow network* (remote ip "localhost:<port>"))`
-  per port when the narrowed level is `Off` (which `Net::Ports` renders today as the `off` rules plus those lines);
+  per port when the narrowed level is `Off` (which `Net::Ports` renders today as the `off` rules plus those lines;
+  `Policy::with_host_ports`, and at `Ports` the host ports join the level's own, each port listed once);
   at `Loopback`, `On` and `Open` loopback is not filtered (pf passes loopback, `crates/js-mac-provision/src/render.rs`),
   so the port is reachable already. The operator's `--host-port`, not the ceiling, bounds the ports. Loopback is shared
   by every user of a Mac, as `seatbelt/net.rs` already says.
@@ -1054,6 +1055,7 @@ and the host's input is to blame), or the job's own result stands.
 | A source, enum value, option or repeated field a server does not know (a later addition of 2.4, sent to an earlier server) | submit | `INVALID_ARGUMENT` naming the field, for a source or a value; an unknown option or repeated field (`host_sockets`) is dropped, which the client sees in `Job.spec` (9) |
 | A host path or its `sub_path` missing, not a directory, unreadable, or leading out of its root (or, for a `sub_path`, its host path) by a link | preparing | start fails `input-unavailable`, or `input-not-allowed` for the link; public `START_FAILURE_CODE_INPUT_UNAVAILABLE` / `AGENT_REFUSED`. The agent's `start-failed` finding names the host path as the start gave it, its root's name and, after the part below the root, the kernel's answer (`the host path /r/t/x (root t): x: No such file or directory (os error 2)`) |
 | A host path's lookup passes 60 s | preparing | start fails `input-unavailable` |
+| A mount provider refuses a source's ref (`INVALID_ARGUMENT` to `Prepare` or `Mount`), or cannot serve the source in its present state (`FAILED_PRECONDITION`; a source's first `Mount` so answered is asked from the start once first, `Prepare` and then `Mount`, as a provider that restarted holds no source) | preparing | start fails `provider-refused` (the job's fault, not retried) or `provider-failed` (the host's, retried on another host); public `AGENT_REFUSED`, detail the code, `: ` and the provider's reason (`provider-failed: tree list not supported: missing_sidecar`), or the code alone when the provider gave none. The reason is put on one line, each path on the host in it is replaced with `<path>`, and it is cut to at most 256 bytes at a space, ending in `…`. A reader of the code takes the part before the first `:`. The agent's `start-failed` finding keeps the reason as the provider gave it |
 | An image layer's pull fails | preparing | as an image's pull fails today |
 | An overlay or clone mount fails (the kernel refuses a lower, the upper's volume is not local) | preparing | start fails with the existing runtime failure code; it is the host's configuration |
 | A read of a lazy lower fails while the job runs (`EIO`) | the job | the job's own result: the agent cannot tell one file's failed read from the job's |
@@ -1079,7 +1081,10 @@ and is not reported as the user's build error.
 
 **The detail reaches the client.** `JobState::FailedToStart` gains the agent's code, stored in a new tag of the job's
 row and shown in `Job.start_failure_detail`; `end_of` maps `input-unavailable` to `StartFailure::InputUnavailable` and
-every other refusal to `AgentRefused`, with the code. A result with `input_failure` maps to `FAILED` with reason
+every other refusal to `AgentRefused`, with the code. The code is the part of the detail before its first `:`: an
+`input-unavailable` refusal carries the agent's reason after it (`input-unavailable: <path>: No such file or directory
+(os error 2)`), one line, each host path replaced with `<path>`, at most 256 bytes, so a burst of them can be explained
+from the job records. A result with `input_failure` maps to `FAILED` with reason
 `INPUT_FAILED` and the code, whatever its outcome; a result without it maps as today.
 
 ## 9. Compatibility (B8)
@@ -1285,7 +1290,9 @@ One subject per pull request, in this order; each names its tests from section 1
    adoption. The listener binds the job port and the forwarder connects to the host port, which differ only in the
    number each uses.
 7. **macOS** (`js-agent`, `js-mac-pool`): the links, the profile items of 5.4 and the refusals are built for `READ_ONLY`
-   and `READ_WRITE` mounts; the native runtime's `prepare` and the chosen candidate of 5.3 wait until it is chosen.
+   and `READ_WRITE` mounts and for host ports at their own number (`--host-port` on the macOS build, the native
+   runtime's `host_ports`, `Policy::with_host_ports`); the native runtime's `prepare` and the chosen candidate of 5.3
+   wait until it is chosen.
 8. **An end-to-end run on one Linux node** with a FUSE file system as a layer's and a mount's source, a registry on
    `127.0.0.1`, and a service on a host port: the job reads lazily, writes copy up, the upload reaches the service, the
    run directory is removed, the integrity check passes, and a restart of the FUSE file system's service while no job
@@ -1392,5 +1399,7 @@ Each is decided here; the owner may overturn any.
   8 measures it short of what the uploads it is built for need, the next step is `splice(2)` between the two sockets,
   then host sockets (2.4, build item 12) for providers that offer one: the job then connects to the provider's socket,
   and the agent copies nothing. Neither changes a shipped field.
-- **Q3. Retrying a start that failed `input-unavailable`** on another host is the client's today (a start failure ends
-  the job). Whether the server should place it again belongs with `retries-and-runs.md`, not here.
+- **Q3. Retrying a start that failed `input-unavailable`** on another host is the client's (or its retry policy's) for a
+  host path that is not there. A start whose node-local provider did not mount a source within the agent's wait fails
+  `input-unavailable: provider-wait`, and the server places the job again on another host, at most three times, before
+  it ends (`js-lease-server` `job_held.rs`).

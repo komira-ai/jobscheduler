@@ -19,7 +19,9 @@ pub enum Reason {
     /// The flags file now in place cannot be used by the agent: it does not parse as the agent's
     /// flags, or names no usable host id.
     BadConfig,
-    /// The unit could not be stopped, or did not stop in time.
+    /// The unit could not be stopped, or did not stop in time; or a hand-over in place could not
+    /// be asked for (the request could not be written, looked at or removed, or the signal was
+    /// refused) or was not taken in time.
     StopFailed,
     /// The unit could not be started, did not become active in time, or ran and died.
     StartFailed,
@@ -27,6 +29,12 @@ pub enum Reason {
     NoHello,
     /// The lease server could not be asked, or refused to answer.
     LeaseUnreachable,
+    /// `verify` of an update whose files did not change, so that `cutover` restarted nothing:
+    /// the agent's unit is not running.
+    AgentDown,
+    /// `verify` of an update whose files did not change: the agent's unit runs, and the lease
+    /// server did not show the host `live` within the bound.
+    AgentNotLive,
     /// `cleanup` before a `verify` succeeded.
     NotVerified,
     /// The copy of the files the package replaces could not be made, or a copy could not be
@@ -38,7 +46,7 @@ pub enum Reason {
 
 impl Reason {
     /// Every reason.
-    pub const ALL: [Reason; 12] = [
+    pub const ALL: [Reason; 14] = [
         Reason::BadArgs,
         Reason::BadParams,
         Reason::Locked,
@@ -48,6 +56,8 @@ impl Reason {
         Reason::StartFailed,
         Reason::NoHello,
         Reason::LeaseUnreachable,
+        Reason::AgentDown,
+        Reason::AgentNotLive,
         Reason::NotVerified,
         Reason::KeepFailed,
         Reason::RestoreFailed,
@@ -66,6 +76,8 @@ impl Reason {
             Reason::StartFailed => "start_failed",
             Reason::NoHello => "no_hello",
             Reason::LeaseUnreachable => "lease_unreachable",
+            Reason::AgentDown => "agent_down",
+            Reason::AgentNotLive => "agent_not_live",
             Reason::NotVerified => "not_verified",
             Reason::KeepFailed => "keep_failed",
             Reason::RestoreFailed => "restore_failed",

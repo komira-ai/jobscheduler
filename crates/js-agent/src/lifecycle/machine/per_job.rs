@@ -2,24 +2,21 @@
 //! in a reply, `jobs` and `retired_jobs` in a heartbeat, `job_acks` and `retired_acks` in
 //! the reply that answers it (see `js_agent_wire::per_job`).
 //!
-//! A job start is made into the start a run start makes (the run id is the job id, the lease
-//! id the allocation id, `valid_for_ms` is 0 so no lease bounds it, and the limits are the
-//! booked resources with the job's wall limit) and goes through the one `start`: admission,
-//! mounts, slots, refusals and the wall clock are the run's. Only the keying differs: the job
-//! is listed in `jobs` with its result inside, acknowledged by `job_acks`, and never listed in
-//! `held` or `results` nor touched by a `Stop`, `Cancel` or `result_acks` entry, so a lease
-//! server that knows no job ids never sees one.
+//! A job start is made into a [`JobSpec`] (the run id is the job id, the lease id the
+//! allocation id, and the limits are the booked resources with the job's wall limit) and goes
+//! through the one start: admission, mounts, slots, refusals and the wall clock. The job is
+//! listed in `jobs` with its result inside and acknowledged by `job_acks`.
 
 use std::collections::BTreeMap;
 
 use js_agent_wire::{
-    CpuSeries, HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, JobUsage, Limits,
-    LogReport, MemorySeries, RunResult, StartKind, StartSizing, limits,
+    HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, Limits, RunResult, StartKind,
+    StartSizing, StopReason, limits,
 };
 
 use super::Lifecycle;
 use super::RETIRED_CAP;
-use super::job::{Given, Keyed};
+use super::job::{Cause, Given, Job};
 use crate::lifecycle::{Event, JobFs, code};
 use crate::logs::Sink;
 
@@ -35,9 +32,8 @@ const _: () = assert!(
 const _: () = assert!(RETIRED_LISTED < RETIRED_CAP);
 const _: () = assert!(RETIRED_LISTED <= limits::MAX_HELD);
 
-/// The start a job start stands for: one job, confined as the start says (`isolation`, so a
-/// host start meets the same admission as a run start), with no mounts and no labels of its
-/// own, bounded by what its allocation booked and by its own wall limit, with the network
+/// The start a job start stands for: one job, confined as the start says (`isolation`), with
+/// no mounts and no labels of its own, bounded by what its allocation booked and by its own wall limit, with the network
 /// and ports it asked for, which the shared admission holds to the runtime's ceiling.
 fn run_of(spec: &JobStartSpec) -> JobSpec {
     JobSpec {
@@ -62,24 +58,18 @@ fn run_of(spec: &JobStartSpec) -> JobSpec {
         isolation: spec.isolation,
         labels: BTreeMap::new(),
         heartbeat_seq: 0,
-        valid_for_ms: 0,
         bundle: None,
         network: spec.network,
         ports: spec.ports.clone(),
     }
 }
 
-/// The result of a job keyed by job id, as its listing carries it, with what the capture saw
-/// of its streams (`logs`) when the runtime uploaded them, and the code of the host's input
-/// that failed (`input_failure`), when one did, what its control group used (`usage`), and its
-/// CPU and non-file memory second by second (`series`).
-pub(super) fn job_result(
-    result: &RunResult,
-    logs: Option<LogReport>,
-    input_failure: Option<String>,
-    usage: Option<JobUsage>,
-    (cpu_series, memory_series): (Option<CpuSeries>, Option<MemorySeries>),
-) -> JobResult {
+/// The result `result` of the job `job`, keyed by job id, as its listing carries it, with what
+/// the capture saw of its streams (`logs`) when the runtime uploaded them, the code of the
+/// host's input that failed (`input_failure`), when one did, what its control group used
+/// (`usage`), its CPU and non-file memory second by second (`cpu_series`, `memory_series`),
+/// and whether its host's memory killed it (`host_memory`).
+pub(super) fn job_result(job: &Job, result: &RunResult) -> JobResult {
     JobResult {
         job_id: result.run_id.clone(),
         allocation_id: result.lease_id.clone(),
@@ -87,17 +77,17 @@ pub(super) fn job_result(
         exit_code: result.exit_code,
         detail: result.detail.clone(),
         log_tail: result.log_tail.clone(),
-        logs,
-        input_failure,
-        usage,
-        cpu_series,
-        memory_series,
+        logs: job.logs,
+        input_failure: job.input_failure.clone(),
+        usage: job.usage,
+        cpu_series: job.cpu_series.clone(),
+        memory_series: job.memory_series.clone(),
+        host_memory: job.host_memory,
     }
 }
 
 impl Lifecycle {
-    /// Acts on a job start: the same start as a run's, keyed by job id. It is idempotent on
-    /// the job id: a start for a job the agent holds changes nothing, and one whose fence
+    /// Acts on a job start. It is idempotent on the job id: a start for a job the agent holds changes nothing, and one whose fence
     /// (the job id with the allocation id) is retired is skipped (`Skip::FenceRetired`); the
     /// same job under a new allocation is new work. The job's environment goes to the
     /// runtime by name in order ([`RunSpec::env`](crate::lifecycle::RunSpec::env)); whether
@@ -111,7 +101,7 @@ impl Lifecycle {
         events: &mut Vec<Event>,
     ) {
         let run = run_of(spec);
-        if self.may_start((&run, Keyed::Job), received, events) {
+        if self.may_start(&run, events) {
             let sink = Sink::of_start(spec);
             let given = Given {
                 env: spec.env.clone().into_iter().collect(),
@@ -127,7 +117,7 @@ impl Lifecycle {
                 xcode: spec.xcode.clone(),
                 sizing: spec.sizing.clone().map(StartSizing::checked),
             };
-            self.admit_and_start((&run, Keyed::Job), &given, received, events);
+            self.admit_and_start(&run, &given, received, events);
             // The start always leaves its job last, running or refused.
             if let Err(why) = sink {
                 let job = self.jobs.last_mut().into_iter();
@@ -136,43 +126,85 @@ impl Lifecycle {
         }
     }
 
-    /// Acts on a job stop. A held job is asked to stop as a `Stop` asks a run (the stop
-    /// grace, then a kill) and ends `killed`; a second stop changes nothing. Its fence is
-    /// retired at once, so the list in the state root names it before the stop is reported.
-    /// A job the agent does not hold has every fence of its id retired (the stop names no
-    /// allocation), so a later start of it runs nothing, and is listed in `retired_jobs`
-    /// until the server acknowledges it.
-    pub(super) fn stop_job(&mut self, job_id: &str) {
-        let held = self
-            .jobs
-            .iter_mut()
-            .find(|job| job.keyed == Keyed::Job && job.run_id == job_id);
-        match held {
+    /// Acts on a job stop. A held job is asked to stop (the stop grace, then a kill) and ends
+    /// `killed`; a second stop changes nothing. Its fence is retired
+    /// at once, so the list in the state root names it before the stop is reported.
+    /// A job the agent does not hold is listed in `retired_jobs` until the server
+    /// acknowledges it ([`Lifecycle::answer_stop`]), and its fences are retired as that says.
+    /// The stop's `reason`, when it names one, is reported
+    /// once ([`Event::StopReasoned`]); it changes nothing of what is stopped, and only which
+    /// fences a stop of a job the agent does not hold retires.
+    pub(super) fn stop_job(
+        &mut self,
+        job_id: &str,
+        reason: Option<StopReason>,
+        events: &mut Vec<Event>,
+    ) {
+        let held = self.jobs.iter_mut().find(|job| job.run_id == job_id);
+        let first = match held {
             Some(job) => {
-                job.request_stop(false);
+                let unasked = job.cause.is_none();
+                let live = job.request_stop_for(Cause::Stopped);
                 self.retired.insert_with(&job.run_id, Some(&job.lease_id));
+                unasked & live
             }
-            None => self.answer_stop(job_id),
+            None => self.answer_stop(job_id, reason),
+        };
+        if let Some(reason) = reason.filter(|_| first) {
+            events.push(Event::StopReasoned {
+                run_id: job_id.to_owned(),
+                reason,
+            });
         }
     }
 
-    /// Retires `job_id` and lists it in `retired_jobs`, once. The list keeps the newest
-    /// [`RETIRED_LISTED`] ids; an older one stays retired (the retired set is larger) and is
-    /// listed again when the server resends its stop.
-    fn answer_stop(&mut self, job_id: &str) {
-        self.retired.insert(job_id);
+    /// Answers a stop of `job_id`, a job the agent does not hold, and lists it in
+    /// `retired_jobs`, once; whether this stop is the one that listed it. The list keeps the
+    /// newest [`RETIRED_LISTED`] ids; an older one is listed again when the server resends
+    /// its stop.
+    ///
+    /// The stop names no allocation, and every fence of the job is retired, so a start of it
+    /// that arrives after the stop (a cancel that overtook its start) runs nothing; but for
+    /// one stop. A stop that says the job's attempt here was replaced
+    /// ([`StopReason::Replaced`]), of a job with a fence retired under an allocation it names
+    /// (`Retired::attempt_retired`: an attempt the agent held ended here), is for that ended
+    /// attempt: the server built it from a listing of the job sent before the agent dropped it
+    /// (a reply the worker had not yet applied when the next heartbeat was read), and it
+    /// retires nothing more. A late start of that attempt stays fenced by its own allocation,
+    /// and the job placed here again under a new allocation runs
+    /// (komira-ai/jobscheduler#1295). A cancel, an end, or a stop with no reason or one this
+    /// version does not know retires every fence, whatever the agent held.
+    fn answer_stop(&mut self, job_id: &str, reason: Option<StopReason>) -> bool {
+        let replaced = reason == Some(StopReason::Replaced);
+        if !(replaced && self.retired.attempt_retired(job_id)) {
+            self.retired.insert(job_id);
+        }
         if self.answered.iter().any(|id| id == job_id) {
-            return;
+            return false;
         }
         self.answered.push(job_id.to_owned());
         if self.answered.len() > RETIRED_LISTED {
             self.answered.remove(0);
         }
+        true
+    }
+
+    /// Reports the jobs a heartbeat reply names unknown to the server (`unknown`) when they
+    /// differ from the last reply's ([`Event::UnknownToServer`]). They are not stopped: the
+    /// server holds no record of them, which is no reason to end them.
+    pub(super) fn note_unknown(&mut self, unknown: &[String], events: &mut Vec<Event>) {
+        if self.unknown_here == unknown {
+            return;
+        }
+        self.unknown_here = unknown.to_vec();
+        events.push(Event::UnknownToServer {
+            run_ids: self.unknown_here.clone(),
+        });
     }
 
     /// Drops the result of the job a `job_acks` entry names, on a verdict the agent knows.
     pub(super) fn acknowledge_job(&mut self, ack: &JobResultAck) {
-        self.drop_result((Keyed::Job, &ack.job_id), ack.ack);
+        self.drop_result(&ack.job_id, ack.ack);
     }
 
     /// Stops listing the retired job ids the server recorded.
@@ -180,26 +212,34 @@ impl Lifecycle {
         self.answered.retain(|id| !acked.contains(id));
     }
 
-    /// The jobs a job start began, for the `jobs` of the next heartbeat, in the order of
-    /// [`Lifecycle::held`], each with its result once it has ended. A job is listed until
-    /// its container and scratch are gone and its result is acknowledged.
+    /// The jobs the agent holds, for the `jobs` of the next heartbeat: adopted ones first,
+    /// then in the order they started, each with its result once it has ended and the
+    /// heartbeat has room for it (`listing`: oldest first; a result that waits is carried by a
+    /// later heartbeat, its job listed without it meanwhile). A job is listed until its
+    /// container and scratch are gone and its result is acknowledged.
     pub fn held_jobs(&self) -> Vec<HeldJob> {
-        self.keyed(Keyed::Job)
-            .map(|job| HeldJob {
+        let fit = self.fit();
+        self.jobs
+            .iter()
+            .zip(fit.carried)
+            .map(|(job, carried)| HeldJob {
                 job_id: job.run_id.clone(),
                 state: job.held_state(),
-                result: job.result.as_ref().map(|result| {
-                    let failure = job.input_failure.clone();
-                    let series = (job.cpu_series.clone(), job.memory_series.clone());
-                    job_result(result, job.logs, failure, job.usage, series)
-                }),
+                result: job
+                    .result
+                    .as_ref()
+                    .filter(|_| carried)
+                    .map(|result| job_result(job, result)),
             })
             .collect()
     }
 
     /// The job ids retired on a stop for a job the agent did not hold, for the
-    /// `retired_jobs` of the next heartbeat, oldest first, until acknowledged.
+    /// `retired_jobs` of the next heartbeat, oldest first, until acknowledged: as many as
+    /// the heartbeat has room for beside its jobs, ahead of the results (`listing`); the
+    /// others are listed by a later heartbeat.
     pub fn retired_jobs(&self) -> Vec<String> {
-        self.answered.clone()
+        let fit = self.fit();
+        self.answered.iter().take(fit.retired).cloned().collect()
     }
 }

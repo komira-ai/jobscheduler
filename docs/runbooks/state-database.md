@@ -8,16 +8,16 @@ so.
 
 | Store | What it holds | Opened when |
 |---|---|---|
-| The Postgres store (`--store <file>` or `server.store`; schema `kbf_state`) | No lock and no generation: any number of servers write it at once. (The table `writer_generation` from schema version 2 stays in the schema and is not read or written.) With agent registration, the host bindings (`hosts/binding/<host id>`, with each host's taint and cordon) and the digests of the join tokens and host credentials (`hosts/join/<digest>`); with an elastic pool, the scaler's records (`acquires/scaler/records`) and the hosts to remove (`acquires/scaler/unremoved`); and the marker of the first start's import (`meta/server-state-imported`); with the job service on, every job, allocation, mark, taint and the change feed (`job/`, `alloc/`, `mark/`, `taint/`, `idx/` and the feed rows; schema marker `meta/jobs/schema`), and the delivery of each job's completion callback (`callback/`, which holds the callback's signing key until its delivery ends); with usage on, the usage rows (`usage/`); all in the `kv` table. | The setting is given. The server opens it before it reads anything else and before it binds a listener. |
-| The job store, `<state file>.jobs` (SQLite, owner-only), only without a store setting | Every job and every allocation. With a store setting the file is not made, opened or read; one an earlier start left stays where it was, as a backup. | The job service is on (`--job-listen`, `server.job_listen`) and there is no store setting. |
-| The binding file (`<state file>.agents`) | Which credential and instance each registered host was admitted with. There is no lease file: the server never opens one, and a lease file left by an earlier release stays as it was. | Always (the binding file, and `<state file>.joins`, with agent registration and no store setting). |
+| The Postgres store (`--store <file>` or `server.store`; schema `kbf_state`) | No lock and no generation: any number of servers write it at once. (The table `writer_generation` from schema version 2 stays in the schema and is not read or written.) With agent registration, the host bindings (`hosts/binding/<host id>`, with each host's taint and cordon) (the old rows `hosts/join/<digest>` of join tokens and host credentials are no longer read or written, and stay where they are); with an elastic pool, the scaler's records (`acquires/scaler/records`) and the hosts to remove (`acquires/scaler/unremoved`); and the marker of the first start's import (`meta/server-state-imported`); with the job service on, every job, allocation, mark, taint and the change feed (`job/`, `alloc/`, `mark/`, `taint/`, `idx/` and the feed rows; schema marker `meta/jobs/schema`), and the delivery of each job's completion callback (`callback/`, which holds the callback's signing key until its delivery ends); with usage on, the usage rows (`usage/`); all in the `kv` table. | The setting is given. The server opens it before it reads anything else and before it binds a listener. |
+| The job store, `<state file>.jobs` (SQLite, owner-only), only without a store setting | Every job and every allocation. With a store setting the server does not make, open or read the file; one an earlier start left stays where it was, as a backup. `js-lease-server job-store copy` copies it into the store, and `job-store export` makes one from the store (section 6). | The job service is on (`--job-listen`, `server.job_listen`) and there is no store setting. |
+| The binding file (`<state file>.agents`) | Which credential and instance each registered host was admitted with. There is no lease file: the server never opens one, and a lease file left by an earlier release stays as it was. | Always (the binding file, with agent registration and no store setting). `<state file>.joins` is no longer read or written; one an earlier release left stays where it was. |
 
 Two limits of the code as built shape everything below:
 
 - **The store holds the server's host state.** With agent registration or an elastic pool, the server keeps its host
-  bindings, join tokens, scaler records and hosts to remove in the store. Its first start over an empty store imports
-  `<state file>.agents`, `.joins`, `.scaler` and `.scaler.unremoved` once (`docs/design/configuration.md`, "The first start"), and
-  leaves them in place; they are stale from then on. The job store and the usage rows are in the store too, from their first start over it, with no jobs: nothing in `<state file>.jobs` or `usage.db` is copied (cutover: drain the farm, deploy, start; the files stay as a backup).
+  bindings, scaler records and hosts to remove in the store. Its first start over an empty store imports
+  `<state file>.agents`, `.scaler` and `.scaler.unremoved` once (`docs/design/configuration.md`, "The first start"), and
+  leaves them in place; they are stale from then on. The job store and the usage rows are in the store too, from their first start over it: the server's start copies nothing from `<state file>.jobs` or `usage.db`, and the files stay as a backup. Section 6 copies a job store's file into the store before that first start, and exports the store's job and usage rows back to files for a rollback.
 - **The server creates no schema.** The schema is created and migrated by the installer, which is not in this repository. A database
   without the schema is refused at start: `--store: the store could not be opened: ...`, with the reason.
 
@@ -94,7 +94,7 @@ meanwhile:
 pg_dump --format=custom --schema=kbf_state --file=<backup dir>/state-<n>.dump '<owner URL>'
 ```
 
-**The job store, with a store setting,** is in the Postgres dump above; there is no file to copy.
+**The job store, with a store setting,** is in the Postgres dump above; there is no file to copy. To have it as the SQLite files a server without the setting runs on, export it (section 6).
 
 **The job store, without a store setting.** Stop the server cleanly (`SIGTERM`), then copy `<state file>.jobs` while no process holds it. A clean stop leaves
 no `<state file>.jobs-wal` beside it; if one is there (the server was killed), start and stop the server once before copying. No command in this repository copies it
@@ -102,7 +102,7 @@ while the server runs: the library has an online backup (`js_state::sqlite::back
 A file taken while the server runs, by any tool other than SQLite's own backup, is not a backup.
 
 **The binding file**, with the server stopped, together with the job store: the two are one state and are
-restored together. With a store setting there is no binding file (nor join token, scaler records or unremoved file): their state is
+restored together. With a store setting there is no binding file (nor scaler records or unremoved file): their state is
 in the Postgres store, and its backup goes with the job store. The files the first start imported are left beside
 the job store, stale; restoring them does not restore the store.
 
@@ -137,10 +137,19 @@ What the server does by itself, and what to check:
 - **`/healthz`** answers 200 while the tick loop runs and the store answers. Two servers on one store both answer 200; which one placed
   a job is in the job's own record.
 - **Agents come back.** Their first heartbeat is answered 409 `unknown-host`; they say hello again and list the jobs they hold.
-- **Jobs the restored store does not know are stopped.** A host that lists a job the restored job store has no live allocation for on
-  that host (one accepted after the backup) is told to stop it, on every heartbeat while it lists the job; the job's result is
-  acknowledged `STALE`, no row is made for it, and it is never revived. Such a host takes no new start until a listing of it is clean.
-  A job the restored store holds, on the host its allocation names, keeps its state and its allocation.
+- **Jobs the restored store does not know are kept running, not stopped.** A host that lists a job the restored job store holds no
+  record of (one accepted after the backup) is told to stop nothing for it: each heartbeat reply names it in `unknown_jobs`, the host's row
+  keeps it as an orphan with the time it was first listed, and the job runs on until it ends on the host (its result is acknowledged
+  `STALE`, no row is made for it, and it is never revived), until it has been listed for longer than `--max-job-wall`, or until an
+  operator ends it (`docs/runbooks/orphan-jobs.md`). Such a host takes no new start until a listing of it is clean, and the host listing
+  shows its `orphans`. A host whose listing is mostly such jobs is told by its heartbeat replies to stop nothing at all, a cancel the
+  restored store holds included (a stop already in the host's dispatch queue is still handed out), no orphan of it is ended at
+  `--max-job-wall`, and the server logs an error and counts it (`js_unknown_listing_guarded_total`): look at the restore before
+  anything else. A job the restored store holds, on the host its allocation names, keeps its state and its allocation.
+- **The agents' own limit while the server is down.** The jobs survive the outage of the restore only as long as each agent's
+  `--silence-stop` (300 s by default): an agent that has not heard the server for that long stops every job it holds, before any of
+  the above applies. Keep the server's outage shorter than that, or raise `--silence-stop` on the agents first, until the agent keeps
+  its running jobs through a silence (komira-ai/jobscheduler#1278).
 - **Nothing is booked twice.** Placement rebuilds every host's bookings from the restored allocation table before it places, so a
   host whose restored allocation is live is not placed on beyond it, and a host still running a forgotten job is not counted until it
   stops listing it.
@@ -148,10 +157,60 @@ What the server does by itself, and what to check:
   so a restore cannot wind them back; a job id drawn that names a job the restored store holds is drawn again. A client-chosen job id that the
   restore forgot can be submitted again: that is how a client resubmits a job accepted after the backup. Jobs a client accepted after
   the backup read 404 until resubmitted.
-- **Runs.** A run an older agent's host lists is answered `Cancel`: the server holds none.
+- **Runs.** A run an older agent's host lists is read and not answered: the server holds none and gives that agent no command for it.
 
-The test that restores an older job store under live agents and asserts the stop, the bookings and the ids is
-`restart::a_restored_older_job_store_stops_unknown_jobs_and_reissues_no_id` in `crates/js-lease-server/tests/server/restart.rs`.
+The test that restores an older job store under live agents and asserts that nothing is stopped, the bookings and the ids is
+`restart::a_restored_older_job_store_keeps_unknown_jobs_running_and_reissues_no_id` in `crates/js-lease-server/tests/server/restart.rs`.
+
+## 6. Moving the job store between its file and the store
+
+`js-lease-server job-store` moves the job store's rows across, with no server running on either side: the cutover is a short pause.
+Its `--store` is a file holding the store's one line, as the server's `--store` (owner-only). It binds no listener, and it opens a SQLite
+file under the file's lock, so a file a running server holds is refused. Exit status 0 when it did what it says, 1 when it refused or
+failed (the line on standard error says why), 2 for a usage error.
+
+**Into the store (before the first start over it).**
+
+1. Stop the server that runs on the file (`SIGTERM`).
+2. Run the dry run, and keep what it prints:
+
+   ```sh
+   js-lease-server job-store copy --from <state file>.jobs --store <store file>
+   ```
+
+   It prints, for the file, one line per key prefix with its row count and a SHA-256 of its rows (keys and values in key order; a
+   row's time to live is not in it), then how many rows the store does not hold, holds with the same value and holds with another, and
+   writes nothing.
+3. If it names rows the store holds with another value (`different: <key>`), the store already holds a job store (a server started
+   over it). The copy refuses them, with or without `--write`, and writes nothing: decide which job store to keep before going on.
+4. Write: the same command with `--write`. It writes the rows the store does not hold, a page of 512 per transaction, each only if
+   its key is still absent; a cordon is written with what is left of its time. A copy stopped part way is run again: it leaves the rows
+   it wrote.
+5. Run the dry run again. It must report `0 rows to write` and every row `already there with the same value`, with the same per
+   prefix lines as step 2.
+6. Start the server with the store setting. The usage file (`usage.db`) is not copied: node minutes and learned profiles start
+   empty in the store.
+
+**Back to files (a rollback to a server without the setting).**
+
+1. Stop every server on the store.
+2. Export to two new files (neither may exist; both are made owner-only):
+
+   ```sh
+   js-lease-server job-store export --store <store file> --jobs-to <dir>/jobs.new --usage-to <dir>/usage.new
+   ```
+
+   The jobs file gets the job store's rows (jobs, allocations, marks, taints, cordons, their indexes, the dispatch
+   messages, the callbacks, the presence rows and the `usage/ended` history the job store writes beside each free); the usage file
+   gets the node minutes, profiles and tails. It prints each file's per prefix lines and how many rows it wrote. The host bindings, join
+   tokens and scaler records are not exported: a server without the setting reads them from the files the store's first start
+   imported, as they were then.
+3. Move the old `<state file>.jobs` (with any `-wal` and `-shm` beside it) and the old usage file aside, move the two new files into
+   their places (`<state file>.jobs`, and `usage.db` or what `--usage-db` names), and start the server without the store setting.
+
+The tests: `a_job_store_copied_into_the_store_and_exported_back_serves_its_jobs` (a job store the server wrote, copied and exported
+back, gives the same rows and a file a server without the setting serves the job from) and
+`a_round_trip_through_postgres_keeps_every_row` in `crates/js-lease-server/src/cutover_tests.rs`.
 
 ## Not built yet
 

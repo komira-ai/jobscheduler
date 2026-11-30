@@ -21,7 +21,7 @@ use js_types::HostId;
 use postgres::{Client, NoTls};
 use serde_json::{Value, json};
 
-use crate::agents_support::{JOIN, Session, job_hello, job_host_args};
+use crate::agents_support::{Session, job_hello, job_host_args};
 use crate::jobs_support::{JobBody, commands, exited, running};
 use crate::store_support::store_file;
 use crate::support::{Harness, Reply, Scratch, TOKEN, guard, request};
@@ -46,14 +46,19 @@ pub const HOSTS: usize = 4;
 /// How many jobs a host runs at once: 3 of its 8 cores each.
 pub const PER_HOST: usize = 2;
 
-/// A server named `name` over the Postgres store at `url`, minting its ids from `ids`.
+/// A server named `name` over the Postgres store at `url`, minting its ids from `ids`. It does
+/// not listen to the other servers' notices ([`Harness::deaf_with_ids`]): each step of a roll
+/// names the one server that pulls (the placement its own submit pokes, the claim its own poll
+/// makes) and shows the other placing or claiming nothing until its own tick, round or poll,
+/// which a notice from the first would race. The notices across servers are
+/// `src/server_listen_tests.rs`'s.
 pub async fn server_minting(url: &str, name: &str, ids: Arc<dyn IdSource>) -> Harness {
     let scratch = Scratch::new(name);
     let mut args: Vec<OsString> = job_host_args(&scratch);
     scratch.write("agent-pool.toml", POOL, 0o644);
     args.push("--store".into());
     args.push(store_file(&scratch, url).into_os_string());
-    Harness::with_ids(scratch, args, ids).await
+    Harness::deaf_with_ids(scratch, args, ids).await
 }
 
 /// A server named `name` over the Postgres store at `url`, with a readiness route on a port
@@ -336,10 +341,10 @@ pub async fn due(job: SocketAddr, jobs: &[String], agent: &Agent) -> bool {
     false
 }
 
-/// POSTs `body` to `path` on the agent listener at `server` with the join token.
+/// POSTs `body` to `path` on the agent listener at `server`, presenting the certificate of the host the body names.
 pub async fn post_at(server: SocketAddr, path: &str, body: &Value) -> Reply {
     let bytes = body.to_string().into_bytes();
-    request(server, "POST", path, Some(JOIN), Some(&bytes)).await
+    request(server, "POST", path, None, Some(&bytes)).await
 }
 
 /// An id source that mints as [`RandomIds`] and, once armed, parks one mint until released.

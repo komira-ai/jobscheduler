@@ -5,10 +5,11 @@
 //! image resolves to; a Linux host is meant to run it in the image's container, but no
 //! container agent of this release does. A container agent refuses a start with a `run`
 //! (`run-unsupported`), and a Mac agent refuses a start named by its image that has no
-//! `run`, or has no bundle store (`image-unsupported-here`); a server sends a `run` only to a host that reported `one-job`
-//! and writes the legacy form for any other ([`crate::JobSpec::downgrade_for`]). The body holds the fields of the legacy
-//! [`NativeSpec`] with the same bounds, and both are checked by the one implementation
-//! here; only the field names a refusal reports differ (`run.*` and `native.*`).
+//! `run`, or has no bundle store (`image-unsupported-here`); a server sends a `run` only to a
+//! host that reported `one-job`, in a job start ([`crate::JobStartSpec`]), which has no legacy
+//! form. The body holds the fields of the legacy [`NativeSpec`] with the same bounds, and both
+//! are checked by the one implementation here; only the field names a refusal reports differ
+//! (`run.*` and `native.*`).
 //!
 //! Every enum here decodes only the values this version knows: an unknown one is a decode
 //! error, which inside a reply reads as [`crate::Command::Unknown`], so an agent never runs a
@@ -63,6 +64,12 @@ pub struct RunSpec {
     /// The most network the job may use. Absent means none.
     #[serde(default)]
     pub network: NetworkLevel,
+    /// Whether the job may mount a file system at a directory strictly below its own run
+    /// directory, as [`NativeSpec::local_mounts`]: absent and left out when false, and an
+    /// agent from before the field ignores it, so a server sends it only to a host that
+    /// reports `js_caps::LOCAL_MOUNTS`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_mounts: bool,
 }
 
 /// The field names the checks of a body report under.
@@ -159,6 +166,7 @@ impl From<NativeSpec> for RunSpec {
             inputs: native.inputs,
             outputs: native.outputs,
             network: native.network,
+            local_mounts: native.local_mounts,
         }
     }
 }
@@ -173,6 +181,7 @@ impl From<RunSpec> for NativeSpec {
             inputs: run.inputs,
             outputs: run.outputs,
             network: run.network,
+            local_mounts: run.local_mounts,
             // A run declares no ports: the one job definition has no field for them yet.
             ports: Vec::new(),
         }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use js_agent::bundle::{Admission, Placer, Registry, Settings};
 use js_agent::lifecycle::{Config, Event, Lifecycle, NoChecks};
 use js_agent::mac_accounts::{Pool, Settings as PoolSettings};
+use js_agent::mac_supervisor::{Ended, ExitRecord};
 use js_agent::native::{Ceiling, Enforcer, HandOver, Journal};
 use js_agent_wire::{
     BookedResources, Command, InputRef, JobSpec, JobStartSpec, NetworkLevel, Outcome, RunSpec,
@@ -50,6 +51,8 @@ pub(super) struct Native {
     pub(super) settings: PoolSettings,
     pub(super) clock: ManualClock,
     pub(super) dir: Scratch,
+    /// The lifecycle's configuration, for the lifecycle of a restart.
+    config: Config,
 }
 
 /// The most steps a test takes for a program to end.
@@ -155,6 +158,7 @@ impl Native {
             runtime = runtime.with_bundles(store);
         }
         let clock = ManualClock::default();
+        let kept = config.clone();
         let (life, _) = Lifecycle::adopt(
             config,
             Box::new(runtime),
@@ -170,7 +174,40 @@ impl Native {
             settings,
             clock,
             dir,
+            config: kept,
         }
+    }
+
+    /// Replaces the lifecycle with the one an agent's next process starts over the same state
+    /// (a pool that keeps the accounts of the runs it takes back, the same journal, the same
+    /// state root and clock), the earlier one dropped as a process that ends drops it; the
+    /// events of the start.
+    pub(super) fn restarted(&mut self) -> Vec<Event> {
+        let pool = super::reopen_pool(&self.dir, &self.settings, &self.accounts);
+        let mut runtime_config = self::config(&self.dir, &self.settings);
+        runtime_config.read_denies = vec![
+            canonical(&self.dir, "state"),
+            canonical(&self.dir, "scratch"),
+        ];
+        let runtime = NativeRuntime::over(
+            Some(pool.clone()),
+            self.launcher.clone(),
+            runtime_config,
+            TERM + 1,
+        )
+        .unwrap()
+        .with_process_table(super::end::GroupTable::new(self.launcher.clone()))
+        .with_hand_over(keep_owner());
+        let (life, events) = Lifecycle::adopt(
+            self.config.clone(),
+            Box::new(runtime),
+            Box::new(NoChecks),
+            Box::new(self.clock.clone()),
+        )
+        .unwrap();
+        drop(std::mem::replace(&mut self.life, life));
+        self.pool = pool;
+        events
     }
 
     /// The `n`th launch the runtime asked of the supervisor (the runs, in the order they
@@ -201,8 +238,19 @@ impl Native {
         names(&self.life.apply(&reply(commands)))
     }
 
+    /// Starts `spec` through [`Lifecycle::start_spec`] after the check the wire applied to a
+    /// start of a [`JobSpec`] while one was carried ([`JobSpec::validate`], then
+    /// [`JobSpec::require_pinned`]), which `start_spec` does not run: a spec the check refuses
+    /// is reported `invalid #0 <code>`, as a reply's command that fails its check is, and is
+    /// not started.
     pub(super) fn start(&mut self, spec: JobSpec) -> Vec<String> {
-        self.apply(vec![Command::Start(Box::new(spec))])
+        if let Err(error) = spec.validate().and_then(|()| spec.require_pinned()) {
+            return names(&[Event::Invalid {
+                index: 0,
+                code: error.code(),
+            }]);
+        }
+        names(&self.life.start_spec(&spec))
     }
 
     /// Steps the lifecycle until `done`, and returns the events of the steps.
@@ -216,6 +264,19 @@ impl Native {
             std::thread::yield_now();
         }
         panic!("the lifecycle never got there: the program never ended");
+    }
+
+    /// Waits until the job of `run_id` has printed `want` on its standard output (the file
+    /// in its scratch directory the job writes itself); panics when it never does.
+    pub(super) fn printed(&self, run_id: &str, want: &str) {
+        let stdout = self.scratch_of(run_id).join("stdout");
+        for _ in 0..STEPS {
+            if fs::read(&stdout).is_ok_and(|text| text == want.as_bytes()) {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("{run_id} never printed {want:?} to {}", stdout.display());
     }
 
     pub(super) fn scratch_of(&self, run_id: &str) -> std::path::PathBuf {
@@ -259,7 +320,7 @@ fn a_native_job_runs_to_its_result_and_its_user_is_removed() {
         h.start(job_with("r1", "/bin/echo", &["hello"])),
         ["started r1"]
     );
-    assert_eq!(h.life.held().len(), 1);
+    assert_eq!(crate::lifecycle::held(&h.life).len(), 1);
     assert!(h.scratch_of("r1").is_dir());
     let (account, home) = (h.account_of(0), h.home_of(0));
     assert!(h.accounts.records().contains(&account));
@@ -267,7 +328,7 @@ fn a_native_job_runs_to_its_result_and_its_user_is_removed() {
     let mut want = vec!["result r1".to_owned()];
     want.extend(cleanup("r1"));
     assert_eq!(names(&events), want);
-    let result = &h.life.results()[0];
+    let result = &crate::lifecycle::results(&h.life)[0];
     assert_eq!(
         (result.outcome, result.exit_code),
         (Outcome::Succeeded, Some(0))
@@ -277,9 +338,68 @@ fn a_native_job_runs_to_its_result_and_its_user_is_removed() {
     assert!(!h.scratch_of("r1").exists());
     assert!(!home.exists());
     assert!(!h.accounts.records().contains(&account));
-    let ack = reply_json(&json!({ "result_acks": [{ "run_id": "r1", "ack": "ACCEPTED" }] }));
+    let ack = reply_json(&json!({ "job_acks": [{ "job_id": "r1", "ack": "ACCEPTED" }] }));
     h.life.apply(&ack);
-    assert!(h.life.held().is_empty());
+    assert!(crate::lifecycle::held(&h.life).is_empty());
+}
+
+/// Asserts a native job through a restart of the agent: the job runs on while the lifecycle
+/// and the runtime are dropped and the next ones start over the same state; the next lifecycle
+/// adopts the run at its start (the event `adopted`), lists it among its held jobs,
+/// keeps its account, and once the supervisor records the job's exit (written here where the
+/// supervisor writes it: the fake supervisor writes none) reports the result once, with the
+/// code and what the job printed, and removes the run, its account and its scratch directory.
+/// It catches a restart that ends or forgets a running native job, and a result reported twice.
+#[test]
+fn a_native_job_outlives_a_restart_and_its_result_is_reported_once() {
+    let mut h = Native::new("restart");
+    let script = "echo before the restart; exec /bin/sleep 600";
+    h.start(job_with("r1", "/bin/sh", &["-c", script]));
+    let (account, home) = (h.account_of(0), h.home_of(0));
+    // The exit written below stands for one after the job printed: wait for the line, so
+    // the record never comes before the shell has run its `echo`.
+    h.printed("r1", "before the restart\n");
+    let events = h.restarted();
+    let adopted: Vec<String> = names(&events)
+        .into_iter()
+        .filter(|name| name.starts_with("adopted"))
+        .collect();
+    assert_eq!(adopted, ["adopted r1"], "{events:?}");
+    let held: Vec<String> = crate::lifecycle::held(&h.life)
+        .into_iter()
+        .map(|run| run.run_id)
+        .collect();
+    assert_eq!(held, ["r1"]);
+    assert!(h.accounts.records().contains(&account), "the user is kept");
+    assert!(crate::lifecycle::results(&h.life).is_empty());
+    let record = ExitRecord {
+        ended: Ended::Exited(5),
+        job_pid: None,
+        asid: None,
+        usage: None,
+    };
+    let exit = h.launch(0).record_dir.join("exit.json");
+    fs::write(exit, serde_json::to_vec(&record).unwrap()).unwrap();
+    let events = h.until(|life| life.busy_slots().is_empty());
+    let results: Vec<String> = names(&events)
+        .into_iter()
+        .filter(|name| name.starts_with("result"))
+        .collect();
+    assert_eq!(results, ["result r1"], "{events:?}");
+    let result = &crate::lifecycle::results(&h.life)[0];
+    assert_eq!(
+        (result.outcome, result.exit_code),
+        (Outcome::Failed, Some(5))
+    );
+    assert_eq!(
+        result.log_tail.as_ref().unwrap().stdout,
+        "before the restart\n"
+    );
+    assert_eq!(crate::lifecycle::results(&h.life).len(), 1);
+    assert!(!home.exists());
+    assert!(!h.accounts.records().contains(&account));
+    assert!(!h.scratch_of("r1").exists());
+    assert_eq!(h.launcher.launched().len(), 1, "started once");
 }
 
 /// Asserts that a stop ends the run (the job's group is sent `SIGTERM`) and the run ends as
@@ -292,13 +412,14 @@ fn a_stop_kills_the_user_and_the_run_ends_as_killed() {
     h.start(sleeper("r1"));
     let (account, home) = (h.account_of(0), h.home_of(0));
     assert!(
-        h.apply(vec![Command::Stop {
-            run_id: "r1".to_owned()
+        h.apply(vec![Command::JobStop {
+            job_id: "r1".to_owned(),
+            reason: None
         }])
         .is_empty()
     );
-    h.until(|life| !life.results().is_empty());
-    let result = &h.life.results()[0];
+    h.until(|life| !crate::lifecycle::results(life).is_empty());
+    let result = &crate::lifecycle::results(&h.life)[0];
     assert_eq!((result.outcome, result.exit_code), (Outcome::Killed, None));
     h.until(|life| life.busy_slots().is_empty());
     assert!(!home.exists());
@@ -313,8 +434,8 @@ fn a_run_past_its_wall_limit_is_killed_and_timed_out() {
     h.start(sleeper("r1"));
     let home = h.home_of(0);
     h.clock.advance(60_000);
-    h.until(|life| !life.results().is_empty());
-    let result = &h.life.results()[0];
+    h.until(|life| !crate::lifecycle::results(life).is_empty());
+    let result = &crate::lifecycle::results(&h.life)[0];
     assert_eq!(result.outcome, Outcome::TimedOut);
     h.until(|life| life.busy_slots().is_empty());
     assert!(!home.exists());
@@ -341,14 +462,14 @@ fn an_image_start_on_the_native_path_is_refused_with_a_typed_code() {
         h.made_no_run();
         assert!(!h.scratch_of("r1").exists());
         assert_eq!(h.life.free().cpu_millis, 4000);
-        let result = &h.life.results()[0];
+        let result = &crate::lifecycle::results(&h.life)[0];
         assert_eq!(result.outcome, Outcome::FailedToStart);
         assert_eq!(result.detail.as_deref(), Some("image-unsupported-here"));
     }
 }
 
 /// A job start of `job_id`, named by its image, with the environment `env`.
-fn job_start(job_id: &str, env: &[(&str, &str)]) -> Command {
+pub(super) fn job_start(job_id: &str, env: &[(&str, &str)]) -> Command {
     Command::JobStart(Box::new(job_start_spec(job_id, env)))
 }
 
@@ -460,7 +581,7 @@ fn a_start_the_runtime_cannot_serve_is_refused_and_makes_nothing() {
         h.made_no_run();
         assert!(!h.scratch_of("r1").exists());
         assert_eq!(h.life.free().cpu_millis, 4000);
-        let result = &h.life.results()[0];
+        let result = &crate::lifecycle::results(&h.life)[0];
         assert_eq!(result.outcome, Outcome::FailedToStart);
         assert_eq!(result.detail.as_deref(), Some(code));
     }
@@ -523,7 +644,7 @@ impl Imaged {
 
     /// The result of the run `run_id`.
     fn result_of(&self, run_id: &str) -> (Outcome, Option<String>) {
-        let results = self.h.life.results();
+        let results = crate::lifecycle::results(&self.h.life);
         let found = results.iter().find(|result| result.run_id == run_id);
         let result = found.expect("a result for the run");
         (result.outcome, result.detail.clone())

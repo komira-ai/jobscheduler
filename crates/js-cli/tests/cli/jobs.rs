@@ -21,7 +21,9 @@ use crate::fake_jobs::{Answer, Fake, refusing};
 use crate::support::{Outcome, Scratch, TOKEN, run, services};
 
 mod callback;
+mod native;
 mod rootfs;
+mod usage;
 
 /// A loopback origin over plain http; the in-memory dialer never dials it.
 const PLAIN: &str = "http://localhost:7070";
@@ -645,7 +647,7 @@ fn answers_print_as_lines_or_proto3_json() {
 }
 
 /// Asserts that the global flags may follow a job command, and that without `--server` or
-/// `--token-file` a job command is exit 2 naming the flag, as for `join-token`.
+/// `--token-file` a job command is exit 2 naming the flag.
 #[test]
 fn the_global_flags_may_follow_a_job_command() {
     let scratch = Scratch::new("jobs_globals");

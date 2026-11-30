@@ -14,7 +14,6 @@ use js_types::Monotonic;
 use js_registry::{OsSessions, SessionSource};
 use js_sched_placer::sizes::{Curves, DEFAULT_COLD_CPU_MILLIS, DEFAULT_COLD_MEMORY_BYTES};
 
-use crate::agent_tokens::PoolTokens;
 use crate::alerts::{DEFAULT_ALERT_REPEAT, alert_sink};
 use crate::clock::SharedClock;
 use crate::error::StartupError;
@@ -29,6 +28,7 @@ use crate::usage::UsageSink;
 use crate::usage_setup::{UsageSetup, usage_setup};
 
 mod agent_setup;
+pub(crate) mod backfill;
 mod cpu_slack;
 mod dispatch;
 mod estimate_feed;
@@ -37,12 +37,14 @@ mod job_wall;
 mod listen;
 mod pack_limit;
 mod placement;
-mod placement_curves;
+pub(crate) mod placement_curves;
 mod private;
 mod resolve;
 mod retention;
+pub(crate) mod retired;
 mod store;
 mod tokens;
+mod tunings;
 pub(crate) use agent_setup::AgentSetup;
 use agent_setup::{MorePool, agents, check_more, parse_cold_cpu_on, parse_cold_on};
 pub(crate) use agent_setup::{cold_cpu_entry, cold_entry};
@@ -62,6 +64,7 @@ pub use pack_limit::{PackLimit, PackLimitError};
 pub use placement::Placement;
 use placement::check_pool;
 pub(crate) use placement::{ColdOn, LoadSetting, checked, placer, split};
+pub use placement_curves::CurveFlags;
 pub(crate) use placement_curves::{CurveSetting, parse as parse_curves};
 pub(crate) use private::{read_private, read_private_reason};
 pub(crate) use retention::{
@@ -71,6 +74,8 @@ pub(crate) use retention::{
 pub(crate) use store::{StoreClock, StoreNames, StoreSetting, hook_store_target};
 pub use tokens::Token;
 pub(crate) use tokens::{Clients, Entry, LiveClients, Role, Taken, parse_token, token_at};
+pub use tunings::Tunings;
+pub(crate) use tunings::{BALANCE, KEY_SHARE_PERCENT, SLACK_TOLERANCE_PPM};
 
 /// The command line. Configuration is flags, or one file (`--config`); secrets come from
 /// files.
@@ -114,7 +119,7 @@ pub struct Cli {
     /// address that is not a loopback one is refused.
     #[arg(long)]
     pub ready_listen: Option<SocketAddr>,
-    /// The base path of the server's state files (`.agents`, `.joins`, `.scaler`, `.jobs`,
+    /// The base path of the server's state files (`.agents`, `.scaler`, `.jobs`,
     /// and `usage.db` beside it). A lease file of an earlier release at this path is left
     /// as it is.
     #[arg(long, required_unless_present = "config")]
@@ -140,21 +145,17 @@ pub struct Cli {
     /// checked as `--token-file` is. Repeatable. Needs `--job-listen`.
     #[arg(long, value_name = "NAME=PATH")]
     pub client_token: Vec<String>,
-    /// The pool's shared join tokens: a file holding the tokens agents present, one per
-    /// line (several while one is being replaced), each at least 32 bytes and the file
-    /// owner-only like `--token-file`. Read again at every tick. Needs
-    /// `--agent-pool-config`. Without it the pool admits only hosts whose one-time join
-    /// token verifies (`POST /v1/agent/join-tokens`).
-    #[arg(long)]
+    /// Accepted and ignored, with a warning at start: agents are admitted by host
+    /// certificate only. The file is not read.
+    #[arg(long, hide = true)]
     pub agent_token_file: Option<PathBuf>,
     /// Turns agent registration on: the TOML file describing the pool that registering
     /// hosts join (its name, class, machine limit, shape, capabilities and timing).
     /// Repeatable: each further file is one more pool, such as the Macs beside the Linux
-    /// nodes, which a hello joins by naming it. `--agent-token-file` is the first pool's
-    /// shared tokens; a later pool's are its file's `join_token_file`, or none.
+    /// nodes, which a hello joins by naming it.
     #[arg(long)]
     pub agent_pool_config: Vec<PathBuf>,
-    /// The hellos one join token may say in a burst before it is held to one per
+    /// The hellos one host may say in a burst before it is held to one per
     /// `--agent-hello-interval`. Needs `--agent-pool-config`. The scaler's wait to hear from
     /// the hosts after a restart assumes the default burst and interval; a smaller burst or
     /// a longer interval is bounded by its ten minute quiet period only.
@@ -164,7 +165,7 @@ pub struct Cli {
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub agent_hello_burst: u32,
-    /// How often a join token that spent its burst is allowed one more hello. Needs
+    /// How often a host that spent its burst is allowed one more hello. Needs
     /// `--agent-pool-config`. See `--agent-hello-burst` for what the scaler assumes of it.
     #[arg(
         long,
@@ -172,12 +173,9 @@ pub struct Cli {
         value_parser = parse_duration
     )]
     pub agent_hello_interval: Duration,
-    /// Refuses the first hello of a one-time join token that does not say the agent keeps
-    /// a host credential, so every launched host's token is dead after its first hello.
-    /// Turn it on once every agent is new: an agent that predates the host credential
-    /// cannot say so and is refused with `join-token-credential-required`. Off by default;
-    /// pool join tokens are not affected. Needs `--agent-pool-config`.
-    #[arg(long)]
+    /// Accepted and ignored, with a warning at start: agents are admitted by host
+    /// certificate only. Needs `--agent-pool-config`.
+    #[arg(long, hide = true)]
     pub require_host_credential: bool,
     /// Deprecated, and does nothing: `js-sched` places every lease on a host that
     /// registered itself, choosing among the hosts with room. `js-sched` is accepted with a
@@ -195,16 +193,23 @@ pub struct Cli {
     /// such as `0.5`. Without the flag the engine's own default is used, which is 0.5.
     #[arg(long, value_parser = PackLimit::parse)]
     pub pack_limit: Option<PackLimit>,
+    /// `--score-balance`, `--score-slack-tolerance-ppm` and `--key-share-percent`: the
+    /// placement engine's scoring settings.
+    #[command(flatten)]
+    pub tunings: Tunings,
+    /// The placement engine's backfill (`--backfill-bounds-enforced`, `--backfill-margin`).
+    #[command(flatten)]
+    pub backfill: backfill::BackfillFlags,
     /// Whether the placement engine learns a CPU and a memory profile for each job class from
-    /// the series its runs recorded: `off` (the default) learns nothing; `shadow` learns and
-    /// logs one line per run it checks, placing as `off` does; `on` learns as `shadow` does
-    /// and books a class passing its checks by its CPU curve. Needs `--agent-pool-config`.
-    #[arg(
-        long,
-        default_value = "off",
-        value_parser = placement_curves::parse
-    )]
+    /// its runs' series: `off` (the default) learns nothing; `shadow` learns and logs a line per
+    /// run it checks and a line per job the curve rule of `on` would place elsewhere, placing as
+    /// `off` does; `on` also books a class passing its checks by its CPU curve, on every host
+    /// unless `--curve-hosts` names some. Needs `--agent-pool-config`.
+    #[arg(long, default_value = "off", value_parser = placement_curves::parse)]
     pub placement_curves: Curves,
+    /// `--curve-hosts` (booking only under `on`) and the removed `--curve-max-wait-seconds`.
+    #[command(flatten)]
+    pub curve: CurveFlags,
     /// The CPU, in millicores from 250, a queued job that names no CPU books while neither its
     /// class, its fallback class nor its client has a run with a CPU sample, by default 22000 (22
     /// cores); above a quarter of the most cores a registered host has, that quarter. Needs `--agent-pool-config`.
@@ -255,8 +260,8 @@ pub struct Cli {
     #[arg(long)]
     pub tls_key: Option<PathBuf>,
     /// The PEM file of the CA certificates (hostkeeper's) that sign the host certificates
-    /// of the hosts' agents, which an agent may present on the agent routes instead of a
-    /// join token: it names the host, and the host's agent is admitted with no token.
+    /// of the hosts' agents, which an agent presents on the agent routes: it names the host,
+    /// and a request without one is refused 401 `host-certificate-required`.
     /// Needs `--tls-cert` and `--tls-key`. SIGHUP reads it again with the pair.
     #[arg(long)]
     pub agent_client_ca: Option<PathBuf>,
@@ -531,7 +536,7 @@ pub struct Config {
     /// `server.agent_client_ca`); only with `tls`.
     pub(crate) agent_client_ca: Option<PathBuf>,
     pub(crate) limits: Limits,
-    /// The registering side: the pool the hosts that run `js-agent` join, and its tokens.
+    /// The registering side: the pool the hosts that run `js-agent` join.
     pub(crate) agents: Box<AgentSetup>,
     pub(crate) usage: UsageSetup,
     pub(crate) monotonic: Arc<dyn Monotonic>,
@@ -562,14 +567,15 @@ pub struct Config {
 }
 
 impl Config {
-    /// Checks `cli`: `--pool-config` is not given (it is refused with the migration), a
-    /// listen address that is not loopback has TLS flags, the token files are owner-only
-    /// and hold tokens, the pool files are valid, and agents register hosts
-    /// (`--agent-pool-config`, or a registering `[[pool]]` of `--config`).
+    /// Checks `cli`: `--pool-config` is not given (it is refused with the migration), nor the
+    /// removed `--curve-max-wait-seconds`; a listen address that is not loopback has TLS flags,
+    /// the token files are owner-only and hold tokens, the pool files are valid, and agents
+    /// register hosts (`--agent-pool-config`, or a registering `[[pool]]` of `--config`).
     pub fn from_cli(cli: Cli) -> Result<Self, StartupError> {
         if cli.pool_config.is_some() {
             return Err(StartupError::new("--pool-config", flags::AGENTLESS_REMOVED));
         }
+        placement_curves::refuse_wait_bound(&cli)?;
         let given = flags::recorded(&cli)?;
         if let Some(path) = &cli.config {
             if let Some(flag) = given.first() {
@@ -582,6 +588,12 @@ impl Config {
         // The deprecated `--placement` first: a removed `registry` is refused before the
         // pool is read, naming the flag to drop.
         let mut warnings = Vec::from_iter(Placement::given(cli.placement, "--placement")?);
+        if cli.agent_token_file.is_some() {
+            warnings.push(retired::ignored("--agent-token-file"));
+        }
+        if cli.require_host_credential {
+            warnings.push(retired::ignored("--require-host-credential"));
+        }
         warnings.extend(estimate_feed::deprecated(
             cli.estimate_feed,
             "--estimate-feed",
@@ -592,7 +604,7 @@ impl Config {
         let token = read_token(token_file)?;
         let clients = LiveClients::new(tokens::from_flags(&token, &cli)?);
         let limits = Limits::from(&cli);
-        let agents = agents(&cli, &clients)?;
+        let agents = agents(&cli, &clients, &mut warnings)?;
         let state_file = required(cli.state_file.clone(), "--state-file")?;
         let keys = UsageKeys {
             db: cli.usage_db.clone(),
@@ -678,34 +690,25 @@ impl Config {
         let Registering {
             plan,
             pool,
-            tokens,
-            mut mint_provider,
             job_limits,
         } = *registering;
         let mut more = Vec::new();
         for (head, registering) in later {
             check_more(&pool, &more, (&registering.pool, &head))?;
-            mint_provider.extend(registering.mint_provider);
-            let name = registering.pool.name().to_string();
-            let tokens = PoolTokens {
-                pool: name,
-                tokens: registering.tokens,
-            };
             more.push(MorePool {
                 pool: registering.pool,
-                tokens,
             });
         }
         let placed = Placement::given(server.agents.placement(), "server.placement")?;
         warnings.extend(placed);
+        if server.agents.names_require_host_credential() {
+            warnings.push(retired::ignored("server.require_host_credential"));
+        }
         warnings.extend(estimate_feed::deprecated(
             server.agents.estimate_feed(),
             "server.estimate_feed",
         ));
-        let load = LoadSetting {
-            cpu_slack: server.agents.cpu_slack().unwrap_or_default(),
-            pack_limit: server.agents.pack_limit().unwrap_or_default(),
-        };
+        let load = LoadSetting::of_file(&server.agents);
         let curves = server.agents.curves();
         // The order the pool's Default platform lists its machine providers in; a pool with
         // no platform (a joined one) keeps the order of no configuration.
@@ -713,12 +716,10 @@ impl Config {
             .as_ref()
             .and_then(|plan| rank::order_of(&resolved, &plan.id));
         let agents = Box::new(AgentSetup {
-            tokens,
+            clients: clients.clone(),
             pool,
             more,
-            mint_provider,
             hello_limit: server.agents.hello_limit(),
-            require_host_credential: server.agents.require_host_credential(),
             load,
             cold: server.agents.cold(),
             cold_on: ColdOn {
@@ -726,8 +727,8 @@ impl Config {
                 cpu: server.agents.cold_cpu_on(),
             },
             curves,
-            max_lease_wall: server.max_lease_wall,
-            job_limits,
+            backfill: server.backfill(),
+            job_limits: job_limits.with_silence_limit(server.silence_limit),
             jobs: server.agents.job_store(server.job_store_windows()),
             job_sources: JobSources::default(),
             providers,
@@ -905,7 +906,7 @@ impl Config {
     /// answer the same bytes in the same order name the same machines. The source is shared:
     /// a server started again with the same `Arc` goes on with the next bytes rather than
     /// repeating the first ones. Only the scaler reads it; the registry's session secrets
-    /// and the join tokens still come from the operating system.
+    /// still come from the operating system.
     pub fn with_entropy(mut self, entropy: Arc<dyn SessionSource>) -> Self {
         self.entropy = entropy;
         self
@@ -920,18 +921,6 @@ impl Config {
     /// when `--usage-off` turned usage off.
     pub fn usage_db(&self) -> Option<&Path> {
         self.usage.db.as_deref()
-    }
-
-    /// The CPU slack of the placement engine (`--cpu-slack`, or `server.cpu_slack`): the
-    /// value given, or the engine's default, 1.1x.
-    pub fn cpu_slack(&self) -> CpuSlack {
-        self.agents.load.cpu_slack
-    }
-
-    /// The pack limit of the placement engine (`--pack-limit`, or `server.pack_limit`): the
-    /// value given, or the engine's default, 0.5.
-    pub fn pack_limit(&self) -> PackLimit {
-        self.agents.load.pack_limit
     }
 
     /// Whether the placement engine learns profiles, and books by them

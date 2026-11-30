@@ -87,6 +87,7 @@ pub(super) fn output(peak: u64, cpu: Duration) -> Output {
                 millicores: u64::try_from(cpu.as_millis() / 10).unwrap(),
                 window_usec: 5_000_000,
             }),
+            peak_swap_bytes: None,
         }),
         ..Output::default()
     }
@@ -661,7 +662,7 @@ fn days_and_durations_convert_whole_and_saturating() {
 }
 
 /// What a pass told: nothing the tests read.
-struct Quiet;
+pub(super) struct Quiet;
 
 impl PassMetrics for Quiet {
     fn job_placed(&self, _: Duration) {}
@@ -933,6 +934,9 @@ mod cold;
 #[path = "sizes_fallback_tests.rs"]
 mod fallback;
 
+#[path = "sizes_kill_tests.rs"]
+mod kill;
+
 #[path = "sizes_named_tests.rs"]
 mod named;
 
@@ -953,3 +957,9 @@ mod burst;
 
 #[path = "sizes_at_booking_tests.rs"]
 mod at_booking;
+
+#[path = "sizes_signal_tests.rs"]
+mod signal;
+
+#[path = "sizes_swap_tests.rs"]
+mod swap;

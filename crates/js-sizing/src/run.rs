@@ -9,7 +9,8 @@ pub enum Outcome {
     Success,
     /// Killed at its own cgroup memory limit.
     OwnLimitKill,
-    /// Killed because the node was short of memory (the peak reflects a busy node).
+    /// Killed because the node was short of memory, not at a limit of its own: its peak (and
+    /// swap peak) up to the kill is a lower bound of what it needs, a held sample.
     NodePressureKill,
     /// Any other failure (an early compile error peaks low).
     Failed,
@@ -39,7 +40,9 @@ pub struct Run {
     /// or not measured. A success that reached it needed at least its booking, and its key
     /// books a step above the booking.
     pub limit_hits: u64,
-    /// Swap the run peaked at, in bytes; 0 when none or not measured.
+    /// Swap the run peaked at, in bytes; 0 when none or not measured. A success that swapped,
+    /// and a node-pressure kill, is a held sample of its peak plus this: the most it can have
+    /// held at once.
     pub swap_peak_bytes: u64,
     /// CPU time used (user plus system) in microseconds.
     pub cpu_usage_us: u64,
@@ -106,9 +109,10 @@ pub struct Hint {
 /// Why a run did not become a memory sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Discard {
-    /// A failed (not memory-killed), lost or cancelled run, or a node-pressure kill.
+    /// A failed (not memory-killed), lost or cancelled run.
     NotASample,
-    /// No measurement, or a wall time under one second.
+    /// No measurement, or a wall time under one second (a node-pressure kill counts whatever
+    /// its wall time, and only needs a peak above 0).
     Untrusted,
     /// A success whose peak reaches the host's memory.
     OverCap,

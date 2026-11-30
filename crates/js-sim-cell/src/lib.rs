@@ -9,14 +9,15 @@
 //!
 //! - [`observe`]: the facts. What the client driver heard about each unit of work and
 //!   what it asked for ([`ClientEvent`], [`Ask`]), the ground truth of each agent
-//!   process ([`AgentTruth`]), the cell's own ledger of launches ([`Launch`]),
-//!   completions ([`Completion`]) and verdicts ([`Acked`]), which outlives any agent
-//!   process, the processes it killed ([`Killed`]), and the server's list of hosts
-//!   ([`ServerView`]), gathered at one virtual time into [`Observations`]. The ledger also keeps what the
-//!   agents sent and were sent for the whole-host handshake ([`ReadyReport`],
-//!   [`StartSeen`], [`StopSeen`]).
+//!   process ([`AgentTruth`]), the cell's own ledger of launches ([`Launch`]), which
+//!   outlives any agent process, the processes it killed ([`Killed`]), and the server's
+//!   list of hosts ([`ServerView`]), gathered at one virtual time into [`Observations`].
+//!   The ledger also keeps what the agents sent for the whole-host handshake
+//!   ([`ReadyReport`]). Completions ([`Completion`]), verdicts ([`Acked`]), starts
+//!   ([`StartSeen`]) and stops ([`StopSeen`]) of runs are entries a test writes into the
+//!   observations by hand: no agent holds a run.
 //! - [`invariant`]: the oracle ([`Invariant`]), the [`Checker`] that tests it after each
-//!   step and once at the end, and the one-line [`Violation`] it reports. Twenty-eight
+//!   step and once at the end, and the one-line [`Violation`] it reports. Thirty-one
 //!   properties: no host booked past what it holds, no lease on two hosts and no host
 //!   listed twice ([`Invariant::NoDoubleBooking`]); each run launched at most once
 //!   ([`Invariant::AtMostOneLaunch`]); one terminal answer per item
@@ -57,7 +58,13 @@
 //!   second provider after it went unanswered ([`Invariant::NoSecondLaunchForOneAcquire`]),
 //!   no acquire of an instance type in a region inside the backoff of its quota refusal
 //!   ([`Invariant::QuotaPassOverHonoured`]), and no acquire while a registered host was
-//!   open and held no job ([`Invariant::FreeHostBeatsAcquire`]).
+//!   open and held no job ([`Invariant::FreeHostBeatsAcquire`]); and the three of a job's
+//!   attempts and callback: no job launched under more allocations than its retry policy
+//!   allows, and no attempt number read past it ([`Invariant::AttemptsBounded`]), no start
+//!   of a job read while an agent still holds it under another allocation
+//!   ([`Invariant::OneAttemptAtATime`]), and every call the callback receiver got made after
+//!   the job's row ended and under one webhook id
+//!   ([`Invariant::CallbackAfterTheFinalEnd`]).
 //! - [`bus`]: what an agent and the server send each other, one HTTP call as a request
 //!   and its answer ([`Msg`]), and how a trace writes it.
 //! - [`agent`]: the agent node ([`AgentNode`]), behind the real wire, which writes what it
@@ -79,8 +86,8 @@
 //! - [`elastic`]: an elastic pool ([`ElasticPool`]): its cloud ([`Cloud`]), the elastic
 //!   fake on the cell's clock behind a recording wrapper the server's scaler is handed,
 //!   which writes down each acquire, release and list with its arguments, its answer and
-//!   its virtual time ([`CloudCall`]); the launch payload a machine's agent reads its join
-//!   token and host id from ([`Payload`]); the seed's entropy the scaler names machines
+//!   its virtual time ([`CloudCall`]); the launch payload a machine's agent reads its
+//!   host id from ([`Payload`]); the seed's entropy the scaler names machines
 //!   with ([`SeededEntropy`]); and what the invariants read of the cloud ([`CloudFacts`]).
 //!   A machine the scaler launches boots into a fake agent the pool's boot time later,
 //!   and one the cloud stops running has its agent killed in the same step. A server of
@@ -188,8 +195,8 @@ pub use elastic::{
 pub use front::{Answer, CallKind, ClientPort, Front, FrontFactory};
 pub use invariant::{Checked, Checker, Invariant, NotSettled, Touched, Violation};
 pub use jobs::{
-    AllocationRead, AllocationRow, JOB_PREFIX, JobBeat, JobFront, JobRead, JobReply, JobStartSeen,
-    LostAnswer, ResultMade,
+    AllocationRead, AllocationRow, AttemptRead, CallbackCall, JOB_PREFIX, JobBeat, JobFront,
+    JobRead, JobReply, JobStartSeen, LostAnswer, ResultMade,
 };
 pub use ledger::{Acked, Completion, Ledger};
 pub use load::Load;
@@ -200,7 +207,10 @@ pub use observe::{
     StopCommand, StopSeen, Verdict,
 };
 pub use replay::{Failure, FailureReport, drive, run};
-pub use scenario::{Call, Expect, HostIs, Passed, Scenario, ScenarioFailure, SeedRun};
+pub use scenario::{
+    Call, Expect, HostIs, Passed, Scenario, ScenarioFailure, SeedRun, run_seed_range_on_threads,
+    try_run_seed_range_on_threads,
+};
 pub use server::{EPOCH_MS, JOBS_PATH, ServerNode, ServerSpec, Shape, Store, WHOLE_CLASS};
 pub use usage::{UsageReadFault, UsageRow};
-pub use work::Work;
+pub use work::{Callback, Retry, Work};

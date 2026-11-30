@@ -28,7 +28,7 @@ use js_types::sched::LeaseId;
 use js_types::sched::usage::LeaseCost;
 
 use crate::admission::{
-    Admission, Blocked, Left, Profile, Ratio, binding, clamped, new_charge, pick, start_time,
+    Admission, Blocked, Left, Profile, Ratio, binding, clamped, new_charge, start_time,
 };
 use crate::cordon::Cordons;
 use crate::input::Request;
@@ -36,6 +36,7 @@ use crate::load::{Charge, HostFacts, LeaseFacts, Load, SLOTS, SlotHost, SlotLoad
 use crate::probe::{ProbeHost, ProbeRefusal, admit_probe};
 use crate::provider_rank::of_first_provider;
 use crate::refusal::RefusalKind;
+use crate::scheduler::Placement;
 use crate::scheduler::Worker;
 use crate::unservable::Unservable;
 
@@ -79,6 +80,8 @@ pub(crate) struct Placed {
     pub(crate) device: Option<String>,
     /// What the lease is charged.
     pub(crate) cost: LeaseCost,
+    /// What placement expected of the lease, for its release record.
+    pub(crate) placement: Placement,
 }
 
 /// A worker a blocked head could hold ([`Servable::head_candidates`]).
@@ -222,7 +225,7 @@ impl Servable {
     /// ([`Servable::new`]) are out before the load predicate is read and before any
     /// ranking, so a worker that is being emptied for someone is never the least loaded
     /// one for small work. The one exception is backfill: a worker in `reserved` stays in
-    /// when the request ends, with a minute to spare, by that worker's start time in
+    /// when the request ends, with the margin to spare, by that worker's start time in
     /// `starts` ([`crate::backfill`]); the request is then judged and ranked there as on
     /// any other worker.
     ///
@@ -318,11 +321,9 @@ impl Servable {
         worker.booked = worker.booked.saturating_add(booked);
         worker.leases += 1;
         match request.kind {
-            LeaseKind::Action => worker
-                .load_state
-                .insert(attempt.lease, cost, false, profile),
+            LeaseKind::Action => worker.load_state.admit(attempt.lease, cost, profile, now),
             LeaseKind::Vm => worker.load_state.insert(attempt.lease, cost, true, None),
-            LeaseKind::WholeMachine => {}
+            LeaseKind::WholeMachine => worker.load_state.note_lease(),
         }
         let device = worker.free_device(&request.needs).map(str::to_owned);
         worker.devices.extend(device.clone());
@@ -332,6 +333,7 @@ impl Servable {
                 booked,
                 device,
                 cost,
+                placement: Placement::default(),
             }),
             blocked: None,
         }
@@ -416,7 +418,11 @@ impl Servable {
                 Self::profile_on(w, attempt).map(|p| &**p),
                 &left,
                 &w.capacity,
-                (now, attempt.judged_on(name).is_some()),
+                (
+                    now,
+                    attempt.judged_on(name).is_some(),
+                    attempt.memory_judged_on(name),
+                ),
                 &adm.cfg,
             ) {
                 Ok(()) => admitted.push(Passed {
@@ -579,24 +585,6 @@ impl Servable {
         (cost, left)
     }
 
-    /// The worker a blocked head of the queue holds when no whole-node settings are on, as
-    /// it always was: of the workers `request` could run on but for the load, not in
-    /// `reserved` or skipped for `avoid` and not owned whole by the request, the one with
-    /// the smallest binding ratio, keeping `kept` while its ratio is within a tenth of the
-    /// best ([`pick`]). `None` when no worker could take it at all.
-    pub(crate) fn hold_for_head(
-        &mut self,
-        workers: &BTreeMap<WorkerId, Worker>,
-        adm: &Admission,
-        attempt: &Attempt<'_>,
-        kept: Option<&WorkerId>,
-    ) -> Option<WorkerId> {
-        let candidates = self.head_candidates(workers, adm, attempt);
-        let ratios: Vec<(&WorkerId, Ratio)> =
-            candidates.iter().map(|c| (c.name, c.ratio)).collect();
-        pick(&ratios, kept).cloned()
-    }
-
     /// The workers a blocked head could hold, in name order: those `attempt`'s request could
     /// run on but for the load, not in `reserved` or skipped for `avoid` and not owned whole
     /// by the request, each with its left side, the charge of the new lease at the present
@@ -652,7 +640,7 @@ impl Servable {
             .collect()
     }
 
-    /// The worker a blocked head of the queue holds when whole-node settings are on: of the
+    /// The worker a blocked head of the queue holds, with or without whole-node settings: of the
     /// workers `request` could run on but for the load, not in `reserved` or skipped for
     /// `avoid` and not owned whole by the request, the one it can start on first
     /// ([`start_time`], with the lease ends in `ends`), a worker with no start time after
@@ -661,7 +649,7 @@ impl Servable {
     /// ranked it (`None`: not known). `None` when no worker could take it at all.
     ///
     /// Two choices are deliberate. Ties among workers whose start time is unknown or equal
-    /// use the binding ratio, which keeps the order the hold had before start times. And
+    /// use the binding ratio, the order the hold had before start times. And
     /// the start time is projected against the flat predicate (CPU and memory caps), not
     /// the horizon curves, the flat-memory guard or the cold cap: those can only make the
     /// real start later, so the projection is a lower bound in the cap dimension only. The
@@ -718,41 +706,17 @@ impl Servable {
         })
     }
 
-    /// The worker to hold for a request that fits nowhere now when no whole-node settings
-    /// are on, as it always was: `kept` if it still could run it, else the one that could
-    /// which holds the fewest leases, then has the least booked, then comes first by name.
-    /// Never one in `reserved`, nor one in `avoid` while [`Servable::fit`] skips it.
-    pub(crate) fn reserve_by_leases(
-        &mut self,
-        workers: &BTreeMap<WorkerId, Worker>,
-        request: &Request,
-        reserved: &BTreeSet<WorkerId>,
-        avoid: &BTreeSet<WorkerId>,
-        kept: Option<&WorkerId>,
-    ) -> Option<WorkerId> {
-        let candidates = self.holdable(workers, request, reserved, avoid);
-        if let Some(kept) = kept.filter(|kept| candidates.contains(kept)) {
-            return Some(kept.clone());
-        }
-        candidates
-            .into_iter()
-            .min_by_key(|name| {
-                let w = &workers[*name];
-                (w.leases, w.booked)
-            })
-            .cloned()
-    }
-
-    /// The worker to hold for a request that fits nowhere now, with whole-node settings on:
-    /// `kept` (the worker a whole-machine mark is on) while it still could run it, else the
-    /// first of `drain` (the workers by drain cost, the least tail first) that could. A
-    /// kept worker is never traded for one that has become cheaper to drain: a mark stays
-    /// on its worker until its request is placed, cancelled or gives it up. Never one in
+    /// The worker to hold for a request that fits nowhere now: `kept` while it still could
+    /// run it, else the first of `drain` (the workers by drain cost, the least tail first)
+    /// that could. A whole-machine mark passes `kept` only when the caps refuse it a move,
+    /// so that it stays on its worker; otherwise it is picked again by the least tail every
+    /// round ([`crate::Scheduler`]'s `hold_whole`). Never one in
     /// `reserved`, nor one in `avoid` while [`Servable::fit`] skips it. Only a
     /// whole-machine lease or an action that owns its worker ([`Request::owns_worker`])
-    /// holds a worker (the caller asks only for one; an action keeps nothing, and passes
-    /// no `kept`); an action at a worker's whole memory waits until some worker has no
-    /// lease, and nothing reserves one for it.
+    /// holds a worker (the caller asks only for one; an action, and a whole-machine
+    /// request without whole-node settings, keeps nothing and passes no `kept`); an
+    /// action at a worker's whole memory waits until some worker has no lease, and nothing
+    /// reserves one for it.
     pub(crate) fn reserve(
         &mut self,
         workers: &BTreeMap<WorkerId, Worker>,

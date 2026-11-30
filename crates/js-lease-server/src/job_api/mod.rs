@@ -3,6 +3,9 @@
 //! two services a listener mounts, [`grpc`] (the generated tonic server) and [`gateway`]
 //! (the HTTP/JSON routes of `js-api-gateway`). Both call the same [`JobApi`].
 //!
+//! Each call is counted by its name (`GetJob`, whichever transport carried it) with how long
+//! it took and what it spent ([`crate::cost`]), by the meter [`from_server`] gives the service.
+//!
 //! Every call answers `UNIMPLEMENTED` (over the gateway, 501 `unimplemented`) until the
 //! file of its group serves it; the read group (`read.rs`) and the cancel group
 //! (`cancel.rs`) are served, and the submit and fleet groups' calls answer it until their
@@ -94,6 +97,7 @@
 //! the gateway answers a larger body 413 `request-too-large`, and the gRPC service decodes
 //! no larger message (`OUT_OF_RANGE`).
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -118,6 +122,7 @@ use tokio::sync::Semaphore;
 use crate::clock::SharedClock;
 use crate::config::LiveClients;
 use crate::job_store::ServerJobs;
+use crate::metrics::Meter;
 use roles::{Caller, admitted, caller_of};
 
 mod auth;
@@ -161,6 +166,8 @@ mod read_attempts_tests;
 #[cfg(test)]
 mod read_list_tests;
 #[cfg(test)]
+mod read_native_tests;
+#[cfg(test)]
 mod read_queue_tests;
 #[cfg(test)]
 mod read_tests;
@@ -170,6 +177,8 @@ mod read_view_tests;
 mod reload_tests;
 #[cfg(test)]
 mod scan_tests;
+#[cfg(test)]
+mod statements_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -210,6 +219,8 @@ impl Gate {
 pub struct JobApi {
     jobs: Arc<ServerJobs>,
     gate: Gate,
+    /// Where each call is counted, by its name, with what it cost ([`crate::cost`]).
+    meter: Meter,
     clock: SharedClock,
     read: read::Ctx,
     submit: submit::Ctx,
@@ -227,6 +238,7 @@ impl JobApi {
         JobApi {
             jobs,
             gate: Gate::new(STORE_CALLS, STORE_CALL_WAIT),
+            meter: Meter::off().clone(),
             clock,
             read: read::Ctx::default(),
             submit: submit::Ctx::default(),
@@ -238,6 +250,18 @@ impl JobApi {
 }
 
 impl JobApi {
+    /// The service with each call counted by `meter`, by its name, with how long it took and
+    /// what it spent ([`crate::cost`]); every other part is kept.
+    pub(crate) fn with_meter(self, meter: Meter) -> JobApi {
+        JobApi { meter, ..self }
+    }
+
+    /// Awaits `work`, the call `call`, as one request of that name, counted by the service's
+    /// meter.
+    async fn call<T>(&self, call: &'static str, work: impl Future<Output = T>) -> T {
+        crate::cost::served(&self.meter, call, work).await
+    }
+
     /// The service with at most `size` calls on the job tables at once, each waiting `wait`
     /// at most for a place; every other part is kept.
     #[cfg(test)]
@@ -376,210 +400,252 @@ impl JobService for JobApi {
         &self,
         request: Request<SubmitJobRequest>,
     ) -> Result<Response<SubmitJobResponse>, Status> {
-        let caller = caller_of(&request);
-        let asked = request
-            .get_ref()
-            .spec
-            .as_ref()
-            .map(|spec| spec.job_id.clone());
-        let answer = match admitted(caller.as_ref()) {
-            Ok(caller) => submit::submit_job(self, caller, request).await,
-            Err(status) => Err(status),
-        };
-        let answered = answer
-            .as_ref()
-            .ok()
-            .and_then(|response| response.get_ref().job.as_ref());
-        let job = answered.map_or(asked.unwrap_or_default(), |job| job.id.clone());
-        logged("SubmitJob", caller.as_ref(), Target::Job(&job), &answer);
-        answer
+        self.call("SubmitJob", async move {
+            let caller = caller_of(&request);
+            let asked = request
+                .get_ref()
+                .spec
+                .as_ref()
+                .map(|spec| spec.job_id.clone());
+            let answer = match admitted(caller.as_ref()) {
+                Ok(caller) => submit::submit_job(self, caller, request).await,
+                Err(status) => Err(status),
+            };
+            let answered = answer
+                .as_ref()
+                .ok()
+                .and_then(|response| response.get_ref().job.as_ref());
+            let job = answered.map_or(asked.unwrap_or_default(), |job| job.id.clone());
+            logged("SubmitJob", caller.as_ref(), Target::Job(&job), &answer);
+            answer
+        })
+        .await
     }
 
     async fn get_job(
         &self,
         request: Request<GetJobRequest>,
     ) -> Result<Response<GetJobResponse>, Status> {
-        let caller = caller_of(&request);
-        let job = request.get_ref().job_id.clone();
-        let answer = match admitted(caller.as_ref()) {
-            Ok(caller) => read::get_job(self, caller, request).await,
-            Err(status) => Err(status),
-        };
-        logged("GetJob", caller.as_ref(), Target::Job(&job), &answer);
-        answer
+        self.call("GetJob", async move {
+            let caller = caller_of(&request);
+            let job = request.get_ref().job_id.clone();
+            let answer = match admitted(caller.as_ref()) {
+                Ok(caller) => read::get_job(self, caller, request).await,
+                Err(status) => Err(status),
+            };
+            logged("GetJob", caller.as_ref(), Target::Job(&job), &answer);
+            answer
+        })
+        .await
     }
 
     async fn list_jobs(
         &self,
         request: Request<ListJobsRequest>,
     ) -> Result<Response<ListJobsResponse>, Status> {
-        let caller = caller_of(&request);
-        let answer = match admitted(caller.as_ref()) {
-            Ok(caller) => read::list_jobs(self, caller, request).await,
-            Err(status) => Err(status),
-        };
-        logged("ListJobs", caller.as_ref(), Target::None, &answer);
-        answer
+        self.call("ListJobs", async move {
+            let caller = caller_of(&request);
+            let answer = match admitted(caller.as_ref()) {
+                Ok(caller) => read::list_jobs(self, caller, request).await,
+                Err(status) => Err(status),
+            };
+            logged("ListJobs", caller.as_ref(), Target::None, &answer);
+            answer
+        })
+        .await
     }
 
     async fn cancel_job(
         &self,
         request: Request<CancelJobRequest>,
     ) -> Result<Response<CancelJobResponse>, Status> {
-        let caller = caller_of(&request);
-        let job = request.get_ref().job_id.clone();
-        let answer = match admitted(caller.as_ref()) {
-            Ok(caller) => cancel::cancel_job(self, caller, request).await,
-            Err(status) => Err(status),
-        };
-        logged("CancelJob", caller.as_ref(), Target::Job(&job), &answer);
-        answer
+        self.call("CancelJob", async move {
+            let caller = caller_of(&request);
+            let job = request.get_ref().job_id.clone();
+            let answer = match admitted(caller.as_ref()) {
+                Ok(caller) => cancel::cancel_job(self, caller, request).await,
+                Err(status) => Err(status),
+            };
+            logged("CancelJob", caller.as_ref(), Target::Job(&job), &answer);
+            answer
+        })
+        .await
     }
 
     async fn get_result(
         &self,
         request: Request<GetResultRequest>,
     ) -> Result<Response<GetResultResponse>, Status> {
-        let caller = caller_of(&request);
-        let job = request.get_ref().job_id.clone();
-        let answer = match admitted(caller.as_ref()) {
-            Ok(caller) => read::get_result(self, caller, request).await,
-            Err(status) => Err(status),
-        };
-        logged("GetResult", caller.as_ref(), Target::Job(&job), &answer);
-        answer
+        self.call("GetResult", async move {
+            let caller = caller_of(&request);
+            let job = request.get_ref().job_id.clone();
+            let answer = match admitted(caller.as_ref()) {
+                Ok(caller) => read::get_result(self, caller, request).await,
+                Err(status) => Err(status),
+            };
+            logged("GetResult", caller.as_ref(), Target::Job(&job), &answer);
+            answer
+        })
+        .await
     }
 
     async fn get_logs(
         &self,
         request: Request<GetLogsRequest>,
     ) -> Result<Response<GetLogsResponse>, Status> {
-        let caller = caller_of(&request);
-        let job = request.get_ref().job_id.clone();
-        let answer = match admitted(caller.as_ref()) {
-            Ok(caller) => read::get_logs(self, caller, request).await,
-            Err(status) => Err(status),
-        };
-        logged("GetLogs", caller.as_ref(), Target::Job(&job), &answer);
-        answer
+        self.call("GetLogs", async move {
+            let caller = caller_of(&request);
+            let job = request.get_ref().job_id.clone();
+            let answer = match admitted(caller.as_ref()) {
+                Ok(caller) => read::get_logs(self, caller, request).await,
+                Err(status) => Err(status),
+            };
+            logged("GetLogs", caller.as_ref(), Target::Job(&job), &answer);
+            answer
+        })
+        .await
     }
 
     async fn list_hosts(
         &self,
         request: Request<ListHostsRequest>,
     ) -> Result<Response<ListHostsResponse>, Status> {
-        let caller = caller_of(&request);
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::list_hosts(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged("ListHosts", caller.as_ref(), Target::None, &answer);
-        answer
+        self.call("ListHosts", async move {
+            let caller = caller_of(&request);
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::list_hosts(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged("ListHosts", caller.as_ref(), Target::None, &answer);
+            answer
+        })
+        .await
     }
 
     async fn cordon_host(
         &self,
         request: Request<CordonHostRequest>,
     ) -> Result<Response<CordonHostResponse>, Status> {
-        let caller = caller_of(&request);
-        let host = request.get_ref().host_id.clone();
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::cordon_host(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged("CordonHost", caller.as_ref(), Target::Host(&host), &answer);
-        answer
+        self.call("CordonHost", async move {
+            let caller = caller_of(&request);
+            let host = request.get_ref().host_id.clone();
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::cordon_host(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged("CordonHost", caller.as_ref(), Target::Host(&host), &answer);
+            answer
+        })
+        .await
     }
 
     async fn uncordon_host(
         &self,
         request: Request<UncordonHostRequest>,
     ) -> Result<Response<UncordonHostResponse>, Status> {
-        let caller = caller_of(&request);
-        let host = request.get_ref().host_id.clone();
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::uncordon_host(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged(
-            "UncordonHost",
-            caller.as_ref(),
-            Target::Host(&host),
-            &answer,
-        );
-        answer
+        self.call("UncordonHost", async move {
+            let caller = caller_of(&request);
+            let host = request.get_ref().host_id.clone();
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::uncordon_host(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged(
+                "UncordonHost",
+                caller.as_ref(),
+                Target::Host(&host),
+                &answer,
+            );
+            answer
+        })
+        .await
     }
 
     async fn clear_host_taint(
         &self,
         request: Request<ClearHostTaintRequest>,
     ) -> Result<Response<ClearHostTaintResponse>, Status> {
-        let caller = caller_of(&request);
-        let host = request.get_ref().host_id.clone();
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::clear_host_taint(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged(
-            "ClearHostTaint",
-            caller.as_ref(),
-            Target::Host(&host),
-            &answer,
-        );
-        answer
+        self.call("ClearHostTaint", async move {
+            let caller = caller_of(&request);
+            let host = request.get_ref().host_id.clone();
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::clear_host_taint(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged(
+                "ClearHostTaint",
+                caller.as_ref(),
+                Target::Host(&host),
+                &answer,
+            );
+            answer
+        })
+        .await
     }
 
     async fn retire_host(
         &self,
         request: Request<RetireHostRequest>,
     ) -> Result<Response<RetireHostResponse>, Status> {
-        let caller = caller_of(&request);
-        let host = request.get_ref().host_id.clone();
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::retire_host(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged("RetireHost", caller.as_ref(), Target::Host(&host), &answer);
-        answer
+        self.call("RetireHost", async move {
+            let caller = caller_of(&request);
+            let host = request.get_ref().host_id.clone();
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::retire_host(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged("RetireHost", caller.as_ref(), Target::Host(&host), &answer);
+            answer
+        })
+        .await
     }
 
     async fn list_pools(
         &self,
         request: Request<ListPoolsRequest>,
     ) -> Result<Response<ListPoolsResponse>, Status> {
-        let caller = caller_of(&request);
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::list_pools(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged("ListPools", caller.as_ref(), Target::None, &answer);
-        answer
+        self.call("ListPools", async move {
+            let caller = caller_of(&request);
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::list_pools(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged("ListPools", caller.as_ref(), Target::None, &answer);
+            answer
+        })
+        .await
     }
 
     async fn list_providers(
         &self,
         request: Request<ListProvidersRequest>,
     ) -> Result<Response<ListProvidersResponse>, Status> {
-        let caller = caller_of(&request);
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::list_providers(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged("ListProviders", caller.as_ref(), Target::None, &answer);
-        answer
+        self.call("ListProviders", async move {
+            let caller = caller_of(&request);
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::list_providers(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged("ListProviders", caller.as_ref(), Target::None, &answer);
+            answer
+        })
+        .await
     }
 
     async fn get_usage(
         &self,
         request: Request<GetUsageRequest>,
     ) -> Result<Response<GetUsageResponse>, Status> {
-        let caller = caller_of(&request);
-        let answer = match operator(caller.as_ref()) {
-            Ok(()) => fleet::get_usage(self, request).await,
-            Err(status) => Err(status),
-        };
-        logged("GetUsage", caller.as_ref(), Target::None, &answer);
-        answer
+        self.call("GetUsage", async move {
+            let caller = caller_of(&request);
+            let answer = match operator(caller.as_ref()) {
+                Ok(()) => fleet::get_usage(self, request).await,
+                Err(status) => Err(status),
+            };
+            logged("GetUsage", caller.as_ref(), Target::None, &answer);
+            answer
+        })
+        .await
     }
 }
 

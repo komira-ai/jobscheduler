@@ -76,6 +76,8 @@ fn table_on(hosts: &[&str], clock: ManualClock) -> Registry {
             host_id: (*host).into(),
             pool: "rack".into(),
             agent_version: "0.1.0".into(),
+            swap_bytes: None,
+            agent_start_secs: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 8000,
@@ -91,7 +93,6 @@ fn table_on(hosts: &[&str], clock: ManualClock) -> Registry {
             labels: BTreeMap::new(),
             phase: Phase::Serving,
             held: Vec::new(),
-            accepts_host_credential: false,
             identity: None,
         };
         registry.hello(&hello, &Credential::of_token("t")).unwrap();

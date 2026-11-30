@@ -459,6 +459,7 @@ fn what_is_refused_before_a_vm_is_made() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     });
     assert_eq!(

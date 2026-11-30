@@ -61,6 +61,7 @@ pub fn spec(contents: &str) -> JobSpec {
         priority: 7,
         labels: map(&[("team", "build"), ("kind", "test")]),
         host_ports: Vec::new(),
+        native: None,
         layers: Vec::new(),
         mounts: Vec::new(),
         history_key: Default::default(),
@@ -100,5 +101,6 @@ pub fn job() -> Job {
         retry_not_before_ms: None,
         callback_status: None,
         dropped_attempts: 0,
+        lost_cause: 0,
     }
 }

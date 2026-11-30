@@ -32,7 +32,9 @@ pub enum Reason {
     VersionMismatch,
     /// The drain bound passed with a lease still running (exit 75).
     DrainBound,
-    /// The lease server could not be reached, or refused the request.
+    /// The lease server could not be reached, or refused the request: exit 1, or exit 75 from
+    /// `prepare`, and from `cutover` before its stop, when the server was not reached or ended
+    /// the connection before its answer.
     LeaseUnreachable,
     /// `cleanup` before a `verify` succeeded.
     NotVerified,
@@ -54,8 +56,9 @@ pub enum Reason {
     /// `rollback` of a first install stops the agent and succeeds. It stays in the vocabulary
     /// that earlier releases reported, which only grows.
     NoPreviousRelease,
-    /// A first install, and the join token file is not there as the agent needs it and the
-    /// state root holds no host credential (exit 75).
+    /// A first install, and the flags file names no host certificate and key, or the files it
+    /// names are not there as the agent needs them (exit 75). The name is kept as a shipped
+    /// wire value from the time the host's way in was a join token.
     JoinTokenMissing,
     /// The unit changes, and its cgroup still holds a process after the stop.
     UnitNotEmpty,
@@ -63,8 +66,10 @@ pub enum Reason {
     DrainDeadline,
     /// The hold file of the agent's state root could not be read, written or ended.
     HoldFailed,
-    /// A Mac's host setup is not complete and `prepare` could not complete it: the helper's
-    /// socket group, the agent's state root or the scratch root's own volume (exit 75).
+    /// A Mac's host setup is not complete and `prepare` could not complete it: the agent's state
+    /// root or the scratch root's own volume; or, on any host, a path or user of the host's
+    /// neighbours that its flags name and the agent's start would refuse (a mount root, a mount
+    /// provider's directory or user, a Mac's trees root or put root) is not there (exit 75).
     HostSetupMissing,
     /// The system refused a call of a Mac's host setup (`EPERM`), which no retry changes: the
     /// path and the error are named (exit 1).

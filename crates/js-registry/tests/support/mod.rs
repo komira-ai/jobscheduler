@@ -181,6 +181,8 @@ pub fn hello(host: &str) -> Hello {
         host_id: host.into(),
         pool: "builders".into(),
         agent_version: "0.1.0".into(),
+        swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 8000,
@@ -196,7 +198,6 @@ pub fn hello(host: &str) -> Hello {
         labels: map(&[("rack", "r1")]),
         phase: Phase::Serving,
         held: Vec::new(),
-        accepts_host_credential: false,
         identity: None,
     }
 }

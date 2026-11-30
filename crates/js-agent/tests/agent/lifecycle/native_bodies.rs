@@ -126,8 +126,8 @@ fn an_image_run_is_created_as_a_native_body_of_its_run() {
 
 /// Asserts that a native start with network `on` (the filtered network) or `open`, on a
 /// runtime that keeps the trait's default network check for a native body, is refused
-/// `egress-unchecked` with the default's text and creates nothing, and that one with `off`
-/// or `loopback` is admitted. It catches a default that passes a network the runtime never
+/// `egress-unchecked` with the default's text and creates nothing, and that one with `off`,
+/// `loopback` or `loopback_unix` is admitted. It catches a default that passes a network the runtime never
 /// said it limits, and one that refuses a job that asks for none.
 #[test]
 fn the_default_check_refuses_a_native_network_the_runtime_does_not_limit() {
@@ -142,10 +142,12 @@ fn the_default_check_refuses_a_native_network_the_runtime_does_not_limit() {
         assert_eq!(events, refused("r1", "egress-unchecked", why), "{level:?}");
         assert!(h.fake.created().is_empty(), "{level:?} was created");
     }
-    for (n, level) in [NetworkLevel::Off, NetworkLevel::Loopback]
-        .into_iter()
-        .enumerate()
-    {
+    let admitted = [
+        NetworkLevel::Off,
+        NetworkLevel::Loopback,
+        NetworkLevel::LoopbackUnix,
+    ];
+    for (n, level) in admitted.into_iter().enumerate() {
         let mut h = Harness::new(&format!("nb-egress-ok-{n}"));
         h.fake.run_native();
         let events = h.start(native_job("r1", level));
@@ -178,7 +180,8 @@ fn a_native_body_the_runtime_refuses_is_refused_with_its_answer() {
 fn an_image_start_the_runtime_does_not_run_is_refused_with_its_answer() {
     let mut h = Harness::new("nb-image-refused");
     let why = "this agent has no bundle store";
-    h.fake.refuse_images(refusal::IMAGE_UNSUPPORTED_HERE, why);
+    h.fake
+        .refuse_images(Some((refusal::IMAGE_UNSUPPORTED_HERE, why)));
     let events = h.start(job("r1"));
     assert_eq!(events, refused("r1", refusal::IMAGE_UNSUPPORTED_HERE, why));
     assert!(h.fake.created().is_empty(), "the image start was created");

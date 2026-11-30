@@ -18,6 +18,9 @@
 //! [`RefusalCode`]; what a host holds is a list of [`Held`] leases, a host a start could
 //! take is a [`Candidate`], and a listed host with its leases is a [`HostCapacity`].
 //!
+//! What placement predicted for one attempt of a job, its own CPU and memory and its host's,
+//! is a [`Prediction`].
+//!
 //! A job is named by its [`JobId`]. Whether an attempt of a job is followed by another is
 //! [`decide`]d from the job's [`RetryPolicy`] and how the attempt ended ([`AttemptEnd`]); a
 //! job's completion callback is signed with its [`SigningKey`], and each try of it comes to a
@@ -56,6 +59,7 @@ mod memory;
 mod memory_series;
 mod network;
 pub mod path;
+mod prediction;
 mod queue;
 mod request;
 mod resources;
@@ -99,6 +103,10 @@ pub use labels::{LabelError, Labels, RESERVED_PREFIX, ReservedKey};
 pub use memory::{MEMORY_PERCENT_KEY, MemoryHeadroom, MemoryPercent, MemoryPercentError};
 pub use memory_series::{MEMORY_SERIES_BYTES_PER_POINT, MEMORY_SERIES_MAX_POINTS, MemorySeries};
 pub use network::{JobNetwork, PortMap, UnknownJobNetwork};
+pub use prediction::{
+    CpuBasis, CpuPrediction, CurveChecks, CurveMode, HostProjection, MemoryBasis, MemoryPrediction,
+    PREDICTION_SLOTS, Prediction, Slots,
+};
 pub use queue::{JobEventKind, QueueCode, QueueNote};
 pub use request::{Request, RequestError};
 pub use resources::{Dim, Dims, Resources, TypeError};

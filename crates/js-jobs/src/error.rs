@@ -71,6 +71,17 @@ pub enum JobStoreError {
         /// The host.
         host: HostId,
     },
+    /// The host holds a live allocation that the placement was not decided on
+    /// ([`crate::Placement::seen`]): a placement made since the caller read the host (by
+    /// another server, during an update's overlap) books it, so the caller's judgement of the
+    /// host's room no longer holds, and nothing is written.
+    #[error("host {host} holds an allocation the placement of job {id} was not decided on")]
+    HostMoved {
+        /// The job.
+        id: JobId,
+        /// The host.
+        host: HostId,
+    },
     /// The host is cordoned: a live `cordon/<host>` row is there, so no job is placed on it.
     #[error("host {host} is cordoned, so job {id} is not placed on it")]
     HostCordoned {
@@ -80,7 +91,8 @@ pub enum JobStoreError {
         host: HostId,
     },
     /// The host is tainted: its `taint/<host>` row is there (a host job was placed on it), or its
-    /// binding holds a taint, so no job is placed on it.
+    /// binding holds a taint, so no job is placed on it (and a placed whole-host job is not
+    /// started there, [`crate::JobStore::start_untainted`]).
     #[error("host {host} is tainted, so job {id} is not placed on it")]
     HostTainted {
         /// The job.
@@ -115,6 +127,14 @@ pub enum JobStoreError {
         host: HostId,
         /// The pool.
         pool: String,
+    },
+    /// The host's row was heard within the grace and names another agent process than the
+    /// hello's (or the hello names none), so the hello of a second agent process on a live
+    /// host is refused ([`crate::JobStore::hello_node_in_pool`]).
+    #[error("host {host} is live, so another agent process is not admitted on it")]
+    HostLive {
+        /// The host.
+        host: HostId,
     },
     /// The host's cordon row changed between the read and the commit of a cordon, a lift or a
     /// restore; the caller reads it again and retries.
@@ -264,6 +284,13 @@ mod tests {
                 "job a changed while the operation ran",
             ),
             (
+                JobStoreError::HostMoved {
+                    id: id.clone(),
+                    host: host.clone(),
+                },
+                "host h holds an allocation the placement of job a was not decided on",
+            ),
+            (
                 JobStoreError::HostCordoned {
                     id: id.clone(),
                     host: host.clone(),
@@ -298,6 +325,10 @@ mod tests {
                     pool: "burst".to_owned(),
                 },
                 "pool burst is full, so host h is not admitted",
+            ),
+            (
+                JobStoreError::HostLive { host: host.clone() },
+                "host h is live, so another agent process is not admitted on it",
             ),
             (
                 JobStoreError::CordonConflict { host: host.clone() },

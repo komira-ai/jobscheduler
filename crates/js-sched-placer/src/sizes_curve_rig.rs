@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use js_jobs::{Booked, JobEnd, JobId, JobRecord, JobSpec, NewJob};
-use js_types::{CpuSeries, Labels, SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
+use js_types::{CpuSeries, Labels, MemorySeries, SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
 
 use super::JobSizes;
-use super::tests::{GIB, booked, exited, needs, of_class, output, ran_for};
+use super::tests::{GIB, MIB, booked, exited, needs, of_class, output, ran_for};
 use crate::engine::rig::Tables;
 
 pub(crate) use super::profile::tests::capture_targets;
@@ -43,6 +43,18 @@ pub(crate) fn spec_of_class(class: &str, cpu_millis: u64, memory_bytes: u64) -> 
     of_class(class, needs(cpu_millis, memory_bytes))
 }
 
+/// The spec of a job of `class` that books nothing and names `fallback` as its fallback class
+/// (its kind).
+pub(crate) fn spec_falling_back(class: &str, fallback: &str) -> JobSpec {
+    let mut spec = of_class(class, needs(0, 0));
+    let labels = BTreeMap::from([
+        (SIZE_CLASS_LABEL.to_owned(), class.to_owned()),
+        (SIZE_FALLBACK_LABEL.to_owned(), fallback.to_owned()),
+    ]);
+    spec.labels = Labels::from_caller(&labels).unwrap();
+    spec
+}
+
 /// The queued job `id` of `class` that books nothing and names `fallback` as its fallback class,
 /// recorded in `tables`.
 pub(crate) fn queued_falling_back(
@@ -50,12 +62,7 @@ pub(crate) fn queued_falling_back(
     id: &str,
     (class, fallback): (&str, &str),
 ) -> JobRecord {
-    let mut spec = of_class(class, needs(0, 0));
-    let labels = BTreeMap::from([
-        (SIZE_CLASS_LABEL.to_owned(), class.to_owned()),
-        (SIZE_FALLBACK_LABEL.to_owned(), fallback.to_owned()),
-    ]);
-    spec.labels = Labels::from_caller(&labels).unwrap();
+    let spec = spec_falling_back(class, fallback);
     let new = NewJob {
         id: Some(JobId::parse(id).unwrap()),
         spec,
@@ -93,6 +100,16 @@ pub(crate) fn series_run(
     (id, class): (&str, &str),
     (points, granularity): (&[u16], u32),
 ) -> JobRecord {
+    let spec = of_class(class, needs(0, 0));
+    series_run_of(tables, (id, spec), (points, granularity))
+}
+
+/// A successful run of the spec `spec`, as [`series_run`] makes one of a class.
+pub(crate) fn series_run_of(
+    tables: &Tables,
+    (id, spec): (&str, JobSpec),
+    (points, granularity): (&[u16], u32),
+) -> JobRecord {
     let sixteenths: u64 = points.iter().map(|point| u64::from(*point)).sum();
     let secs = u64::try_from(points.len()).unwrap() * u64::from(granularity);
     let cpu = Duration::from_micros(sixteenths * u64::from(granularity) * 62_500);
@@ -104,15 +121,14 @@ pub(crate) fn series_run(
         exit_code: 0,
         output,
     };
-    let spec = of_class(class, needs(0, 0));
     let booked = booked(2000, 4 * GIB);
     let wall = Duration::from_secs(secs);
     ran_for(tables, (id, None), spec, booked, end, wall)
 }
 
 /// Teaches `sizes` `runs` runs of `class` whose CPU series is `points` at [`GRANULARITY`]
-/// seconds a point; 24 runs score 16 (a profile scores none of its first eight), which is what a
-/// class needs to book its curve.
+/// seconds a point. One run gives the class its curve; 24 runs score 16 (a profile scores none
+/// of its first eight), which fills the window of its checks.
 pub(crate) fn teach(
     sizes: &mut JobSizes,
     tables: &Tables,
@@ -129,8 +145,12 @@ pub(crate) fn teach(
 
 /// A run of `class` that succeeded and recorded no CPU series.
 pub(crate) fn without_series(tables: &Tables, id: &str, class: &str) -> JobRecord {
+    without_series_of(tables, id, of_class(class, needs(0, 0)))
+}
+
+/// A run of the spec `spec` that succeeded and recorded no CPU series.
+pub(crate) fn without_series_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     let end = exited(0, GIB, Duration::from_secs(10));
-    let spec = of_class(class, needs(0, 0));
     ran_for(
         tables,
         (id, None),
@@ -143,8 +163,12 @@ pub(crate) fn without_series(tables: &Tables, id: &str, class: &str) -> JobRecor
 
 /// A run of `class` that exited with code 1, with no series.
 pub(crate) fn failed(tables: &Tables, id: &str, class: &str) -> JobRecord {
+    failed_of(tables, id, of_class(class, needs(0, 0)))
+}
+
+/// A run of the spec `spec` that exited with code 1, with no series.
+pub(crate) fn failed_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     let end = exited(1, GIB, Duration::from_secs(10));
-    let spec = of_class(class, needs(0, 0));
     ran_for(
         tables,
         (id, None),
@@ -153,4 +177,37 @@ pub(crate) fn failed(tables: &Tables, id: &str, class: &str) -> JobRecord {
         end,
         Duration::from_secs(10),
     )
+}
+
+/// A successful run of `class` recorded as `id` and freed in `tables`, whose memory series is
+/// `points` MiB (one second a point) and whose wall time and peak are the series': it records
+/// no CPU series.
+pub(crate) fn memory_run(tables: &Tables, (id, class): (&str, &str), points: &[u32]) -> JobRecord {
+    let secs = u64::try_from(points.len()).unwrap();
+    let peak = u64::from(points.iter().copied().max().unwrap()) * MIB;
+    let mut output = output(peak, Duration::from_secs(secs));
+    let series = MemorySeries::new(1, points.to_vec(), secs * 1_000_000, false);
+    output.memory_series = Some(series.unwrap());
+    let end = JobEnd::Exited {
+        exit_code: 0,
+        output,
+    };
+    let spec = of_class(class, needs(0, 0));
+    let wall = Duration::from_secs(secs);
+    ran_for(tables, (id, None), spec, booked(2000, 4 * GIB), end, wall)
+}
+
+/// Teaches `sizes` `runs` runs of `class` whose memory series is `points` MiB, one second a
+/// point; 24 runs score 16, which is what a class needs to have a memory curve.
+pub(crate) fn teach_memory(
+    sizes: &mut JobSizes,
+    tables: &Tables,
+    (class, runs): (&str, usize),
+    points: &[u32],
+) {
+    for at in 0..runs {
+        let id = format!("{class}-{at:02}");
+        let job = memory_run(tables, (&id, class), points);
+        assert!(sizes.observe(&job, booked(2000, 4 * GIB)), "{}", job.id);
+    }
 }

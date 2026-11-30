@@ -31,6 +31,7 @@ mod lease_stub;
 mod machine;
 mod machine_flags;
 mod machine_host_certificate;
+mod machine_neighbours;
 mod machine_root;
 #[allow(dead_code)]
 mod maintain_rig;
@@ -51,6 +52,7 @@ mod steps_cutover_cordon;
 mod steps_cutover_launchd;
 mod steps_drain;
 mod steps_handover;
+mod steps_handover_native;
 mod steps_helper;
 mod steps_host_files;
 mod steps_host_setup;

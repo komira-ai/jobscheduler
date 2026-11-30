@@ -31,6 +31,12 @@ pub struct Sample {
     /// read (a kernel without pressure accounting) and on a Mac, which has none; the rest of
     /// the sample stands.
     pub host_cpu_pressure_some_usec: Option<u64>,
+    /// How many times the kernel's OOM killer ran for the actions cgroup's own limit since the
+    /// group was made: the `oom` count of its `memory.events.local`, which does not count a kill
+    /// at a lease's own limit. A counter that only grows. `None` when that file cannot be read
+    /// or has no `oom` line, and on a Mac, which has no control groups; the rest of the sample
+    /// stands.
+    pub actions_oom_events: Option<u64>,
     /// The actions cgroup's `memory.current` less its `inactive_file`; on a host with no
     /// control groups (a Mac) its whole non-file memory, as `host_nonfile_bytes`.
     pub working_set_bytes: u64,
@@ -39,6 +45,15 @@ pub struct Sample {
     /// wired pages and the compressor's). `None` when that file cannot be read or lacks a line; the
     /// rest of the sample stands.
     pub host_nonfile_bytes: Option<u64>,
+    /// The whole host's swap in use, in bytes: `SwapTotal - SwapFree` of `/proc/meminfo`, read
+    /// with `host_nonfile_bytes` from the same text. `None` when that file cannot be read or
+    /// lacks a swap line, and on a Mac, whose agent does not read it; the rest of the sample
+    /// stands.
+    pub host_swap_used_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`. `None`
+    /// when that file cannot be read or lacks the line, and on a Mac, whose agent does not read
+    /// it; the rest of the sample stands.
+    pub agent_rss_bytes: Option<u64>,
     /// The actions cgroup's `active_file`.
     pub active_file_bytes: u64,
     /// Whether the actions cgroup has a CPU limit, from its `cpu.max`. A reader that cannot

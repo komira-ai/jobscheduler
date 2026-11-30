@@ -15,7 +15,7 @@ reads with their defaults.
 | Field | Number | Type | Meaning |
 | --- | --- | --- | --- |
 | `queue_status` | 33 | `QueueStatus` | Why the job is where it is now. Absent when nothing has been recorded. |
-| `attempts` | 34 | `uint32` | How many placement attempts the job has had (section 3). |
+| `attempts` | 34 | `uint32` | How many placement attempts the job has had, over all of the job's retry attempts (section 3). |
 | `events` | 35 | `repeated JobEvent` | The job's newest transitions, oldest first, at most 32 (section 4). |
 | `dropped_events` | 36 | `uint32` | How many older events were dropped to keep the bound. |
 
@@ -54,7 +54,7 @@ value it does not know reads it as `UNSPECIFIED`, and so does the store (section
 | `QUOTA_BACKOFF` | 3 | A machine for the job was refused for quota (every refusal). |
 | `FAILING_OVER` | 4 | A machine for the job was refused for capacity (every refusal). |
 | `PLACED` | 5 | The job was placed; `host_id` names the host. |
-| `REQUEUED` | 6 | A failed whole-host prepare, or a start refused by a host held for maintenance, with no room for it or still fetching its bundle, sent the job back; `host_id` names the host. |
+| `REQUEUED` | 6 | A failed whole-host prepare, or a start refused by a host held for maintenance, with no room for it, still fetching its bundle or whose input provider did not mount the job's input in time, sent the job back; `host_id` names the host. |
 | `WAITING_FOR_MACHINE` | 7 | The job began to wait for a machine launched for it. |
 | `RETRY_SCHEDULED` | 8 | An attempt of the job ended in a way that retries and its next attempt was queued; `host_id` names the attempt's host, and the detail says how it ended and the wait. |
 
@@ -74,9 +74,10 @@ The fields are written by one writer: the placement pass of the engine (`SchedPl
 `job_whole.rs`, when its prepare runs out of time (the time pass of the tick, `job_pass.rs`) or its host refuses the prepare (a
 heartbeat). The transaction that requeues it writes the status the engine decided for it in `failed_prepare`
 (`FailedPrepare::queue`). After a start that a host held for maintenance refused (the agent's code `host-held`), that a
-host refused for capacity (`no-capacity`), or that a host refused while it fetches the job's bundle (`bundle-pending`), the job
-goes back to queued in `job_held.rs`, from the heartbeat that lists the refusal; the transaction writes the note of
-`Outcome::HeldRequeued`, `Outcome::CapacityRequeued` or `Outcome::BundlePendingRequeued` (`HeldRequeue::queue`).
+host refused for capacity (`no-capacity`), that a host refused while it fetches the job's bundle (`bundle-pending`), or whose
+host's input provider did not mount a source in time (`input-unavailable: provider-wait`), the job goes back to queued in
+`job_held.rs`, from the heartbeat that lists the refusal; the transaction writes the note of `Outcome::HeldRequeued`,
+`Outcome::CapacityRequeued`, `Outcome::BundlePendingRequeued` or `Outcome::InputRequeued` (`HeldRequeue::queue`).
 
 What to write is decided by a pure function, `js_sched::queue_status::note`. It takes the outcome a pass reached for a job and
 the job's current code, and returns a `QueueNote`: the code, the detail, the event to append (if any), the host, and whether this
@@ -97,6 +98,7 @@ The outcomes (`js_sched::queue_status::Outcome`):
 | `HeldRequeued { host, whole_host }` | a host held for maintenance refused the job's start and sent it back | `WAITING_FOR_WHOLE_HOST` for a whole-host job, else `WAITING_FOR_CAPACITY` | `REQUEUED`, with the host | no |
 | `CapacityRequeued { host }` | a host refused the job's start for capacity (`no-capacity`) and sent it back | `WAITING_FOR_CAPACITY` | `REQUEUED`, with the host | no |
 | `BundlePendingRequeued { host, whole_host }` | a host still fetching the job's bundle refused the job's start (`bundle-pending`) and sent it back | `WAITING_FOR_WHOLE_HOST` for a whole-host job, else `WAITING_FOR_CAPACITY` | `REQUEUED`, with the host | no |
+| `InputRequeued { host, whole_host }` | the input provider of a host did not mount a source of the job within the agent's wait (`input-unavailable: provider-wait`) and the job was sent back | `WAITING_FOR_WHOLE_HOST` for a whole-host job, else `WAITING_FOR_CAPACITY` | `REQUEUED`, with the host | no |
 | a retry (not an outcome of a pass) | the job store's retry of an attempt (`JobStore::retry_txn`), in its own commit | `WAITING_FOR_RETRY` | `RETRY_SCHEDULED`, with the attempt's host | no |
 
 Two rules join pass 1 and pass 2:
@@ -123,6 +125,10 @@ pass 1, so pass 1 records nothing for them. They keep `UNSPECIFIED` unless pass 
 An attempt is a placement commit or an acquire refused for the job. A whole-host job requeued after a failed prepare and placed
 again has two attempts. A launch that was accepted is not counted: the placement onto its machine is. `attempts` saturates at
 `u32::MAX`.
+
+`attempts` is not `Job.attempt`. A retry of the job (`WAITING_FOR_RETRY`) does not reset `attempts`: the count runs over all of the job's
+attempts. `Job.attempt` numbers the retry attempts, from 1 ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md),
+section 3.2).
 
 ## 4. Events: the bound and eviction
 

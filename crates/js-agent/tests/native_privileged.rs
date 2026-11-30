@@ -53,16 +53,16 @@ use serde_json::json;
 /// The variable naming the directory the tests work in.
 const ROOT: &str = "JS_NATIVE_PRIV_ROOT";
 
-// For real: a job on loopback, a run's output committed to the put ingest, and the VM
-// runtime.
+// For real: a job on loopback, a job's mounts, a run's output put, and the VM runtime.
 #[path = "native_privileged/loopback.rs"]
 mod loopback;
+#[path = "native_privileged/mount.rs"]
+mod mount;
 #[path = "native_privileged/put.rs"]
 mod put;
 #[path = "native_privileged/vm.rs"]
 mod vm;
-/// The uids of the pool's slots: free on the machine, and outside the farm's range (600
-/// to 799).
+/// The uids of the pool's slots: free on the machine, outside the farm's range (600 to 799).
 const POOL_UIDS: std::ops::RangeInclusive<u32> = 4300..=4309;
 /// The prefix of the accounts' names.
 const ACCOUNT_PREFIX: &str = "kbf-acct-";
@@ -70,8 +70,7 @@ const NEEDS_ROOT: &str =
     "needs root: run the test binary as root (see the header of tests/native_privileged.rs)";
 /// The most polls a test makes for a run to end.
 const POLLS: u32 = 50_000_000;
-/// The most times a test lists the machine's processes while it waits for some to start
-/// (each listing runs a program).
+/// The most process listings (each runs a program) a test makes while it waits for some to start.
 const WATCHES: u32 = 20_000;
 
 /// Where the fixture keeps things: the pool's state and the accounts' homes.
@@ -166,6 +165,7 @@ fn runtime_with(fixture: &Fixture, adjust: impl FnOnce(&mut NativeConfig)) -> Na
             denied(&fixture.root.join("secret")),
         ],
         mount_roots: Vec::new(),
+        host_ports: Vec::new(),
         read_model: ReadModel::Open,
         journal: fixture.root.join("native-leases"),
         max_file_bytes: 1 << 30,
@@ -194,6 +194,7 @@ fn opened(state: &Path, journal: PathBuf, read_denies: Vec<AbsPath>) -> NativeCo
         tool_roots: vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")],
         read_denies,
         mount_roots: Vec::new(),
+        host_ports: Vec::new(),
         read_model: ReadModel::Open,
         journal,
         max_file_bytes: 1 << 30,
@@ -217,6 +218,7 @@ fn spec(fixture: &Fixture, run_id: &str, program: &str, args: &[&str]) -> RunSpe
             inputs: Vec::new(),
             outputs: Vec::new(),
             network: NetworkLevel::Off,
+            local_mounts: false,
             ports: Vec::new(),
         }),
         env: Vec::new(),

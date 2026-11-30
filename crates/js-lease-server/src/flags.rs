@@ -11,7 +11,7 @@ use crate::config::Cli;
 use crate::error::StartupError;
 
 /// The flags that mean something only beside `--agent-pool-config`.
-const NEED_AGENT_POOL: [&str; 13] = [
+const NEED_AGENT_POOL: &[&str] = &[
     "--agent-hello-burst",
     "--agent-hello-interval",
     "--require-host-credential",
@@ -19,7 +19,15 @@ const NEED_AGENT_POOL: [&str; 13] = [
     "--estimate-feed",
     "--cpu-slack",
     "--pack-limit",
+    "--backfill-bounds-enforced",
+    "--backfill-margin",
+    "--score-balance",
+    "--score-slack-tolerance-ppm",
+    "--key-share-percent",
     "--placement-curves",
+    "--placement-kind-curves",
+    "--curve-hosts",
+    "--memory-curve-hosts",
     "--cold-cpu-millis",
     "--cold-memory-bytes",
     "--cold-memory-bytes-on",
@@ -80,7 +88,9 @@ pub(crate) fn beside_config(flag: &str) -> StartupError {
     let instead = match flag {
         "--token-file" => "set server.client_token_file".to_owned(),
         "--agent-pool-config" => "add a [[pool]] with an elastic provider".to_owned(),
-        "--agent-token-file" => "set join_token_file of the [[pool]]".to_owned(),
+        "--agent-token-file" | "--require-host-credential" => {
+            "drop it, as it does nothing: agents are admitted by host certificate only".to_owned()
+        }
         "--client-token" => "add a [[client]] table".to_owned(),
         other => format!(
             "set server.{}",

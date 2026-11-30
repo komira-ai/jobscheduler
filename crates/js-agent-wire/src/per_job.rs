@@ -2,7 +2,7 @@
 //! go down in a reply, the [`HeldJob`]s and their [`JobResult`]s that go up in a heartbeat,
 //! and the [`JobResultAck`] that answers one.
 //!
-//! They ride in protocol major 1 beside the lease and run messages and are announced by the
+//! They are the work messages of protocol major 1 and are announced by the
 //! hello capability [`PER_JOB_CAPABILITY`] (see [`crate::protocol`]): a server sends a
 //! `job_start` or `job_stop` only to an agent that reported it. A job start names no lease
 //! and carries no time left in one: the wall limit is the job's own, counted by the agent
@@ -11,8 +11,9 @@
 //! job; the allocation id is new at every placement.
 //!
 //! A job the agent started from a `job_start` is listed in `jobs` alone and its result in
-//! `jobs[].result` alone, never in the `held` runs or the `results` of the same heartbeat, so
-//! a lease server that knows no job ids never sees one.
+//! `jobs[].result` alone. The `held` and `results` lists of a heartbeat stay on the wire
+//! because every previous release sends and reads them; an agent of this release sends them
+//! empty.
 
 use std::collections::BTreeMap;
 
@@ -46,11 +47,15 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// remembers the fences of the jobs it stopped, was told to stop or saw end (the newest of
 /// them, a bounded number), keeps them in its state root across a restart, and runs
 /// nothing for a start whose fence is among them (a stop that names no allocation retires
-/// every fence of the job). The same job id under a new allocation is a new fence and
-/// runs. Such an agent also stops every job it holds after a bounded silence of the
-/// server, and retires their fences. An agent without it promises neither: it may judge a
-/// start by its job id alone, and it runs its jobs through any silence until their wall
-/// limits. A server tells the two apart by this capability; nothing else on the wire
+/// every fence of the job, but for a [`StopReason::Replaced`] one of a job whose ended
+/// attempt the agent holds the fence of, which is for that attempt and retires nothing
+/// more). The
+/// same job id under a new allocation is a new fence and
+/// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
+/// it holds that wait to start are not started and their fences are retired, and the starts
+/// that reach it while the silence lasts are refused; its running jobs run on to their wall
+/// limits. An agent without it promises none of this: it may judge a start by its job id
+/// alone. A server tells the two apart by this capability; nothing else on the wire
 /// changes.
 pub const START_FENCE_CAPABILITY: &str = "start-fence";
 
@@ -161,8 +166,9 @@ pub struct JobStartSpec {
     pub command: Vec<String>,
     /// What runs from the image ([`RunSpec`]), as [`crate::JobSpec::run`]: checked by
     /// [`RunSpec::validate`], and `command` is then empty (refused `invalid-job` naming
-    /// `command` otherwise). An agent of this version runs no `run` yet and answers it
-    /// `run-unsupported`, as for a run start. Absent when there is none.
+    /// `command` otherwise). A Mac agent with a bundle store runs it from the bundle the
+    /// image resolves to; any other agent answers it `run-unsupported`, as for a run start.
+    /// Absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunSpec>,
     /// The operating system of the image manifest the digest pins, as
@@ -480,6 +486,30 @@ pub struct JobResult {
         deserialize_with = "log_sink::lenient"
     )]
     pub memory_series: Option<MemorySeries>,
+    /// Whether the kernel's OOM killer ended the job because its host ran short of memory,
+    /// not for a memory limit inside its lease: set beside a `failed` outcome, whose exit
+    /// status (137, a kill) it keeps, by an agent that tells the two kills apart (on the
+    /// `crun` runtime, from the lease cgroup's `memory.events`). The server then ends the
+    /// attempt for its host's memory and runs the job again on another host
+    /// (`docs/design/memory-over-time.md`, build step 1a). Left out of the text when false.
+    /// Never part of the result's acceptance: a value that is not a boolean reads as false.
+    /// A server from before the field ignores it, and a result from an agent from before it
+    /// reads as false, so its kill stays a plain failure.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_flag"
+    )]
+    pub host_memory: bool,
+}
+
+/// Decodes an optional flag leniently ([`log_sink::lenient`]): a value that is not a boolean
+/// reads as false, so it never fails the result around it.
+fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    log_sink::lenient(deserializer).map(|flag: Option<bool>| flag.unwrap_or(false))
 }
 
 /// What one job used while it ran, as its host read it from the job's control group once it
@@ -820,6 +850,39 @@ pub struct JobResultAck {
     pub job_id: String,
     /// The verdict.
     pub ack: Ack,
+}
+
+/// Why the server sends a [`crate::Command::JobStop`]: each is a record the server holds of
+/// the job (or, for the last two, of its own hold of a job it holds no record of), never the
+/// absence of one. A job the server holds no record of is not stopped for that; it is named in
+/// [`crate::HeartbeatReply::unknown_jobs`] instead and keeps running.
+///
+/// The agent stops the job whatever the reason, and an agent from before the field ignores
+/// it: the reason is what the agent tells its operator, never a second rule of what to stop.
+/// It only says which fences a stop of a job the agent does not hold retires: every fence of
+/// the job, but for a [`StopReason::Replaced`] stop of a job whose ended attempt the agent
+/// fenced, which is for that attempt alone.
+/// A reason this version does not know reads as [`StopReason::Unknown`], so a stop from a
+/// newer server is still a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// The job's client cancelled it.
+    Cancelled,
+    /// The server holds the job's end, or the end of the attempt this host ran (a retry
+    /// ended it, a start timeout, a loss).
+    Ended,
+    /// The server holds that the attempt of the job on this host ended and the job was sent
+    /// back to the queue, or placed again elsewhere: the copy this host runs is an old one.
+    Replaced,
+    /// The server holds no record of the job, and the host has listed it for longer than the
+    /// most any job may run (the server's `max_job_wall`).
+    OrphanExpired,
+    /// The server holds no record of the job, and an operator ended it on this host.
+    Operator,
+    /// A reason this version does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The `job_acks` of a reply: at most [`limits::MAX_RESULTS`], each a good job id, none

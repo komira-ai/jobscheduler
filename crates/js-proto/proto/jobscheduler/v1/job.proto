@@ -170,6 +170,13 @@ message JobSpec {
   // layers or mounts runs only on a host that reports it can give them, and never with host
   // isolation.
   repeated HostPort host_ports = 32;
+  // What the job may do beyond its network level when it runs natively on a Mac (sandbox-exec):
+  // Unix sockets below its run directory, and mounts below it. Absent: neither. A job that does
+  // not run natively on a Mac and sets either is refused naming spec.native. It is part of the
+  // job a same-id resubmit is compared on. A server released before this field skips it and
+  // runs the job with neither; its answer's spec then has no native, which a client that needs
+  // either checks for.
+  NativeOptions native = 33;
   // The files the host writes for the job before it starts.
   repeated JobFile files = 40;
   // The job's priority among queued jobs. 0 when not given. A resubmit that differs from
@@ -195,20 +202,25 @@ message JobSpec {
   repeated Layer layers = 60;
   // Trees at paths in the job's file system: at most 64. Empty: none.
   repeated Mount mounts = 61;
-  // Another attempt after a start failure or a lost host. Absent: one attempt, as before. It
-  // is part of the job a same-id resubmit is compared on. This server refuses a job that sets
-  // it (INVALID_ARGUMENT, retry-not-enabled) until a later release acts on it.
+  // Another attempt after a start failure or a lost host. Absent: one attempt, as before, except
+  // that an attempt the kernel ends for its host's memory runs again
+  // (RESULT_REASON_HOST_MEMORY). It is part of the job a same-id resubmit is compared on. A server released before this field
+  // skips it and runs the job once; its answer's spec then has no retry.
   RetryPolicy retry = 70;
   // The call the server makes once the job reaches its final state. Absent: none. It is part
-  // of the job a same-id resubmit is compared on, its key by digest. This server refuses a job
-  // that sets it (INVALID_ARGUMENT, callback-not-enabled) until a later release acts on it.
+  // of the job a same-id resubmit is compared on, its key by digest. A server released before
+  // this field skips it and calls nothing back; its answer's spec then has no callback.
   Callback callback = 71;
 }
 
 // Another attempt after a start failure or a lost host
 // (docs/design/job-retry-and-completion-callback.md). Each attempt runs the work again. Only a
-// job that sets this can go from a run back to queued. In one case two attempts can overlap: a
-// static host an operator removed while it still ran the job.
+// job that sets this can go from a run back to queued, except an attempt killed at its own
+// memory limit, which the service runs again with more memory whatever this says and without
+// counting it in max_attempts (RESULT_REASON_MEMORY), and an attempt the kernel ended for its
+// host's memory, which goes back to queued whatever this says, however often, and is not
+// counted against max_attempts either (RESULT_REASON_HOST_MEMORY). In one case two attempts can
+// overlap: a static host an operator removed while it still ran the job.
 message RetryPolicy {
   // The most attempts, the first included. 0 or 1: no retry.
   uint32 max_attempts = 1;
@@ -255,8 +267,9 @@ enum JobState {
   JOB_STATE_FAILED = 6;
   // Ended because the client cancelled it.
   JOB_STATE_CANCELLED = 7;
-  // The job's container is gone and no result exists: the provider says the host is
-  // absent, or the host came back and does not list the job.
+  // The job ended without a result and is never placed again: the provider says the host is
+  // absent, the host came back and does not list the job, or the host was not heard for the
+  // server's silence limit (the job's lost cause says so).
   JOB_STATE_LOST = 8;
   // The job did not get to run; the job's start failure says why.
   JOB_STATE_FAILED_TO_START = 9;
@@ -320,7 +333,8 @@ enum QueueStatusCode {
   // A machine was launched for the job, and the job waits for it to join.
   QUEUE_STATUS_CODE_WAITING_FOR_MACHINE = 6;
   // An attempt of the job ended and its retry policy asks for another: the job waits out its
-  // backoff, until Job.retry_not_before_ms.
+  // backoff, until Job.retry_not_before_ms. Also an attempt killed at its own memory limit that
+  // the service runs again with more memory, which may be placed at once.
   QUEUE_STATUS_CODE_WAITING_FOR_RETRY = 7;
 }
 
@@ -382,7 +396,16 @@ message Job {
   JobState state = 3;
   // Why the job failed to start, when its state is failed to start; unspecified otherwise.
   StartFailureCode start_failure = 4;
-  // The agent's own code or text for a start failure, when it gave one. Empty otherwise.
+  // The agent's own code or text for a start failure, when it gave one. Empty otherwise. It
+  // begins with the code; text after the code follows a colon, and a reader of the code
+  // takes the part before the first one. A start whose mount provider refused or could not
+  // serve its tree reads `provider-refused: ` or `provider-failed: ` and the provider's
+  // reason, and a start whose input was unavailable on its host reads `input-unavailable: `
+  // and why (`provider-wait: ` and the provider's last reason for a provider that did not
+  // mount the source in time; the agent's text for a host path that could not be looked up
+  // or reached), each on one line, each path on the host in
+  // it replaced with `<path>`, at most 256 bytes of it. An agent from before the reason was
+  // carried sends the code alone.
   string start_failure_detail = 5;
   // The host the job is placed on, once it is placed. Empty before.
   string host_id = 10;
@@ -425,6 +448,22 @@ message Job {
   // How many older attempts were dropped from attempt_history to keep its bound, so this plus
   // the attempts kept is the number that ended.
   uint32 dropped_attempts = 41;
+  // Why the job ended lost, when the server recorded a cause; unspecified otherwise.
+  LostCause lost_cause = 42;
+}
+
+// Why a job ended lost (design section 6.3). A later release may append a value; a reader that
+// meets one it does not know reads it as unspecified.
+enum LostCause {
+  // No cause recorded: the job did not end lost, or it was lost because the provider read its
+  // host absent or the host came back and does not list it, or it ended before causes were
+  // recorded.
+  LOST_CAUSE_UNSPECIFIED = 0;
+  // The job's host was not heard for the server's `silence_limit` (10 minutes by default).
+  // The job's container may have run on: the host is told to stop it once it is heard again,
+  // and the service never places the job again. A client that wants the work done submits a
+  // new job.
+  LOST_CAUSE_HOST_SILENT = 1;
 }
 
 // How one attempt of a job ended. A later release may append a value; a reader that meets one
@@ -436,8 +475,8 @@ enum AttemptOutcome {
   ATTEMPT_OUTCOME_SUCCEEDED = 1;
   // The job ran and failed: the reason says how.
   ATTEMPT_OUTCOME_FAILED = 2;
-  // The attempt's host was lost: the provider read it absent, or it did not list the job
-  // after a hello.
+  // The attempt's host was lost: the provider read it absent, it did not list the job after a
+  // hello, or it was not heard for the server's silence limit.
   ATTEMPT_OUTCOME_HOST_LOST = 3;
   // The attempt did not get to run: the start failure says why.
   ATTEMPT_OUTCOME_START_FAILED = 4;
@@ -512,7 +551,11 @@ enum ResultReason {
   RESULT_REASON_EXIT = 1;
   // The job was stopped at its wall limit.
   RESULT_REASON_WALL_LIMIT = 2;
-  // The job was stopped because it passed its memory.
+  // The job was stopped because it passed its memory. When the service sized the job's memory
+  // (the job names none), it runs such an attempt again at once with twice the memory, outside
+  // the retry policy, while the booking can grow; the job ends with this reason when no host can
+  // book more, when the job names its memory, or when the kill came below its booking. Each
+  // attempt run again so is in attempt_history with this reason.
   RESULT_REASON_MEMORY = 3;
   // The job was stopped because the client cancelled it.
   RESULT_REASON_CANCELLED = 4;
@@ -520,6 +563,14 @@ enum ResultReason {
   // succeed: the failure is the host's, not the job's. The state is failed; the exit code is
   // kept, and input_failure names the failure.
   RESULT_REASON_INPUT_FAILED = 5;
+  // The kernel ended the job because its host ran short of memory, not for the job's own
+  // limit: the fault is the host's. The state is failed. On an attempt, the service queued the
+  // job again at once on another host, whatever its retry policy and without counting the
+  // attempt against max_attempts, however often. On a job, it is the end of one whose cancel
+  // was asked for before the kill: a cancel wins over the retry. An attempt that held all its
+  // booking when the booking could not grow ends the job failed with RESULT_REASON_MEMORY. A
+  // reader of an earlier release reads it as unspecified.
+  RESULT_REASON_HOST_MEMORY = 6;
 }
 
 // The resources a job used, as the host's agent reported them.
@@ -716,4 +767,21 @@ message HostPort {
   optional uint32 container_port = 2;
   // Unspecified: TCP.
   PortProtocol protocol = 3;
+}
+
+// What a job that runs natively on a Mac (sandbox-exec) may do beyond its network level, each
+// off by default. A job that does not run natively on a Mac and sets either is refused naming
+// spec.native.
+message NativeOptions {
+  // Bind and connect Unix sockets below the job's own run directory, and no other path, beside
+  // the loopback interface a native job already reaches. A job at a higher network level keeps
+  // that level. A job that sets it is placed only on a host whose agent reports it can give it.
+  // False: none.
+  bool unix_sockets = 1;
+  // Mount a file system (an NFS export served from the host's loopback, a disk image attached
+  // with hdiutil) at a directory strictly below the job's own run directory, as the job's own
+  // user. Everything mounted below the run directory is unmounted when the run ends, before its
+  // outputs are collected. A job that sets it is placed only on a host whose agent reports it
+  // can give it. False: no mount.
+  bool local_mounts = 2;
 }

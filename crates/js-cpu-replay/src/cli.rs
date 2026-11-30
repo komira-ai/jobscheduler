@@ -11,6 +11,9 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
 use crate::convert::{ConvertError, convert, results};
+use crate::gate::{MIN_LEARN_DAYS, gate};
+use crate::predicted::{self, PredictedError};
+use crate::pressure::{self, PressureError};
 use crate::report::report;
 use crate::rows::{self, RowsError};
 use crate::shadow::{self, ShadowError};
@@ -56,6 +59,11 @@ pub enum Command {
     Run {
         /// The trace; a name ending in `.gz` is read compressed.
         trace: PathBuf,
+        /// Adds the gate before the curves place jobs: the curve mode against the flat step on
+        /// the jobs that arrived after the trace's first this many days (of 24 h), its classes
+        /// learning from the jobs before. At least 2.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(i64::from(MIN_LEARN_DAYS)..))]
+        learn_days: Option<u32>,
     },
     /// Prints, per class, how close the job service's shadow profiles came to its runs, from
     /// the server's log (`--placement-curves shadow`).
@@ -68,6 +76,34 @@ pub enum Command {
         /// Names the classes `class 1`, `class 2` and so on instead of as logged.
         #[arg(long)]
         hide_classes: bool,
+    },
+    /// Lays what the job service predicted at each placement against the CPU and memory its
+    /// agents recorded, from the records `js usage --json` prints.
+    Predicted {
+        /// The records, one `GetUsage` page or one usage record per line; a name ending in
+        /// `.gz` is read compressed.
+        records: PathBuf,
+        /// How many rows each table of the largest misses keeps.
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        /// Names the classes `class 1`, `class 2` and so on instead of as recorded.
+        #[arg(long)]
+        hide_classes: bool,
+    },
+    /// Judges each host's CPU pressure against the host-load bound from a recorded series and,
+    /// with `--records`, names the classes of work that ran on a host over it. Fails when a
+    /// host does not pass or no host has a row.
+    Pressure {
+        /// The series: tab-separated, a header line naming the columns, one row per host per
+        /// sample; a name ending in `.gz` is read compressed.
+        samples: PathBuf,
+        /// The records `js usage --json` printed for the same window, one `GetUsage` page or
+        /// one usage record per line; a name ending in `.gz` is read compressed.
+        #[arg(long)]
+        records: Option<PathBuf>,
+        /// How many classes the table of each host over the bound keeps.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
     },
 }
 
@@ -102,6 +138,23 @@ pub enum Error {
     /// A check line of the server's log does not read.
     #[error("the log: {0}")]
     Shadow(#[from] ShadowError),
+    /// A line of the usage records does not read.
+    #[error("the records: {0}")]
+    Predicted(#[from] PredictedError),
+    /// A line of the pressure series or of its records does not read.
+    #[error(transparent)]
+    Pressure(#[from] PressureError),
+    /// The host-load bound is not met: some hosts did not pass.
+    #[error("the host-load bound is not met on {failed} of {hosts} hosts")]
+    Unmet {
+        /// The hosts that did not pass.
+        failed: usize,
+        /// The hosts judged.
+        hosts: usize,
+    },
+    /// The host-load bound cannot be judged: the series has no row.
+    #[error("the host-load bound is judged on no host: the series has no row")]
+    Unjudged,
     /// The output cannot be written.
     #[error("cannot write the output: {0}")]
     Output(#[from] io::Error),
@@ -176,21 +229,28 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
             write(to, &trace::write(&converted.jobs))?;
             writeln!(
                 out,
-                "{} records: {} jobs in the trace ({} with a store row, {} with a result line); {} \
-                 did not run, {} ran on a host of under a hundredth of them, {} started before \
-                 the cut",
+                "{} records: {} jobs in the trace ({} with a store row, {} with a result line, {} \
+                 with a CPU series); {} did not run, {} ran on a host of under a hundredth of \
+                 them, {} started before the cut",
                 converted.read,
                 converted.jobs.len(),
                 converted.with_row,
                 converted.with_result,
+                converted.with_series,
                 converted.not_run,
                 converted.other_host,
                 converted.before_cut,
             )?;
         }
-        Command::Run { trace: path } => {
+        Command::Run {
+            trace: path,
+            learn_days,
+        } => {
             let jobs = trace::parse(&read(path)?)?;
             out.write_all(report(&jobs, Farm::OURS).as_bytes())?;
+            if let Some(days) = learn_days {
+                out.write_all(gate(&jobs, Farm::OURS, *days).as_bytes())?;
+            }
         }
         Command::Shadow {
             log,
@@ -199,6 +259,28 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
         } => {
             let checks = shadow::parse(&read(log)?)?;
             out.write_all(shadow::table(&checks, *min_runs, *hide_classes).as_bytes())?;
+        }
+        Command::Predicted {
+            records,
+            top,
+            hide_classes,
+        } => {
+            let input = predicted::parse(&read(records)?)?;
+            out.write_all(predicted::report(&input, *top, *hide_classes).as_bytes())?;
+        }
+        Command::Pressure {
+            samples,
+            records,
+            top,
+        } => {
+            let records = records.as_deref().map(read).transpose()?;
+            let checked = pressure::check(&read(samples)?, records.as_deref(), *top)?;
+            out.write_all(checked.report.as_bytes())?;
+            match (checked.hosts, checked.failed) {
+                (0, _) => return Err(Error::Unjudged),
+                (_, 0) => {}
+                (hosts, failed) => return Err(Error::Unmet { failed, hosts }),
+            }
         }
     }
     Ok(())

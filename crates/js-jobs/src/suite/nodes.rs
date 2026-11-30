@@ -19,7 +19,7 @@ use crate::codec::{DecodeError, LATER_FORMAT, field_of, set_field};
 use crate::interfere::INJECTED;
 use crate::{
     AppliedBeat, Beat, IdSource, JobStore, JobStoreError, LoadReading, NodeHello, NodeRecord,
-    NodeRow, NodeState, SessionDigest, keys,
+    NodeRow, NodeState, Orphan, SessionDigest, keys,
 };
 
 /// What a host's hello announces in these checks: a session digest, a pool, a claimed shape and
@@ -38,11 +38,14 @@ fn hello() -> NodeHello {
         labels: BTreeMap::from([("rack".to_owned(), "r1".to_owned())]),
         phase: Phase::Serving,
         agent_process: Some("proc-a".to_owned()),
+        agent_version: Some("1.2.3".to_owned()),
+        swap_bytes: None,
+        agent_start_secs: None,
     }
 }
 
 /// What a row holds of its hello: the host, the epoch, the session digest, the pool, the
-/// claimed and booked shapes and the labels.
+/// claimed and booked shapes, the labels and the agent version.
 type Announced = (
     HostId,
     u64,
@@ -51,6 +54,7 @@ type Announced = (
     Option<Shape>,
     Option<Shape>,
     BTreeMap<String, String>,
+    Option<String>,
 );
 
 /// What `row` holds of its hello.
@@ -64,6 +68,7 @@ fn announced(row: &NodeRow) -> Announced {
         record.claim.clone(),
         record.shape.clone(),
         record.labels.clone(),
+        record.agent_version.clone(),
     )
 }
 
@@ -473,8 +478,9 @@ pub fn a_beat_of_an_old_epoch_after_a_newer_hello_is_stale<B: Backend>(backend: 
 
 /// A host's row written through one server is what another reads: a hello and a beat applied
 /// through one are read by the other's `read_node` and `live_nodes` with the version the write
-/// answered, and the other's beat is then judged on it. Catches a server that answers a host's
-/// session from what it wrote itself rather than from the row.
+/// answered, and the other's beat is then judged on it; the hello's agent version is in the row
+/// and the beat keeps it. Catches a server that answers a host's session from what it wrote
+/// itself rather than from the row, and a beat that drops the agent version.
 pub fn a_beat_through_one_server_is_read_by_another<B: Backend>(backend: &B) {
     let name = "a_beat_through_one_server_is_read_by_another";
     let rig = rig(backend);
@@ -493,7 +499,8 @@ pub fn a_beat_through_one_server_is_read_by_another<B: Backend>(backend: &B) {
                 said.pool,
                 said.claim,
                 said.shape,
-                said.labels
+                said.labels,
+                said.agent_version
             ),
             said.phase
         ),
@@ -531,6 +538,113 @@ pub fn a_beat_through_one_server_is_read_by_another<B: Backend>(backend: &B) {
         rig.jobs.beat_node(&node, 1, Some(1), counted),
         Ok(Beat::Superseded(beat_row)),
         "{name}: the other server judged a beat on something other than the row"
+    );
+}
+
+/// A host's orphans (the jobs it lists that the store holds no record of) are written by a
+/// settle and read back as written on every server, kept by a beat, and kept by a later hello
+/// of the host, with their first-seen times and an operator's ask to end one: an orphan's age
+/// is the store's lack of a record, which neither a beat nor a hello changes. Catches orphans
+/// a backend drops, an age that starts again at each hello (an orphan would never reach its
+/// bound), and an operator's end a hello forgets.
+pub fn a_hosts_orphans_are_kept_by_its_beats_and_hellos<B: Backend>(backend: &B) {
+    let name = "a_hosts_orphans_are_kept_by_its_beats_and_hellos";
+    let rig = rig(backend);
+    let other = rig.other();
+    let node = host("host-a");
+    let hello_row = rig.jobs.hello_node(&node, &hello()).expect("a hello");
+    assert!(
+        hello_row.record.state.orphans.is_empty(),
+        "{name}: a first hello holds orphans"
+    );
+    let orphans = BTreeMap::from([
+        (
+            "ghost-1".to_owned(),
+            Orphan {
+                first_seen: StoreTime::from_duration(Duration::new(40, 5)),
+                end_asked: false,
+            },
+        ),
+        (
+            "ghost-2".to_owned(),
+            Orphan {
+                first_seen: StoreTime::from_duration(Duration::new(41, 0)),
+                end_asked: true,
+            },
+        ),
+    ]);
+    let state = NodeState {
+        orphans: orphans.clone(),
+        ..hello_row.record.state.clone()
+    };
+    let settled = rig
+        .jobs
+        .settle_node(&hello_row, state)
+        .expect("settles")
+        .expect("at the version");
+    assert_eq!(
+        stored(&other, &node).record.state.orphans,
+        orphans,
+        "{name}: the other server reads other orphans than were written"
+    );
+    let beat_row = applied_row(
+        other
+            .beat_node(&node, settled.record.epoch, Some(1), |record| {
+                record.state.clone()
+            })
+            .expect("answers"),
+    );
+    assert_eq!(
+        beat_row.record.state.orphans, orphans,
+        "{name}: a beat dropped the orphans"
+    );
+    let again = other.hello_node(&node, &hello()).expect("a hello");
+    assert_eq!(
+        (again.record.epoch, again.record.state.orphans),
+        (settled.record.epoch + 1, orphans),
+        "{name}: a hello dropped the orphans or their age"
+    );
+}
+
+/// Each hello writes the agent version it gives, never the one before it: a settle keeps the
+/// version, a later hello giving another version replaces it, and a later hello giving none
+/// leaves the row with none. Catches a version carried across a hello into the next session
+/// (the listing would name an agent that no longer runs) and a settle that drops it.
+pub fn each_hello_writes_its_own_agent_version<B: Backend>(backend: &B) {
+    let name = "each_hello_writes_its_own_agent_version";
+    let rig = rig(backend);
+    let node = host("host-a");
+    let version = |row: &NodeRow| row.record.agent_version.clone();
+    let first = rig.jobs.hello_node(&node, &hello()).expect("a hello");
+    let settled = rig
+        .jobs
+        .settle_node(&first, first.record.state.clone())
+        .expect("settles")
+        .expect("at the version read");
+    assert_eq!(
+        version(&settled),
+        Some("1.2.3".to_owned()),
+        "{name}: a settle dropped the version"
+    );
+    let upgraded = NodeHello {
+        agent_version: Some("1.3.0".to_owned()),
+        ..hello()
+    };
+    let second = rig.jobs.hello_node(&node, &upgraded).expect("a hello");
+    assert_eq!(
+        (second.record.epoch, version(&second)),
+        (2, Some("1.3.0".to_owned())),
+        "{name}: a later hello's version"
+    );
+    let unversioned = NodeHello {
+        agent_version: None,
+        ..hello()
+    };
+    rig.jobs.hello_node(&node, &unversioned).expect("a hello");
+    assert_eq!(
+        version(&stored(&rig.jobs, &node)),
+        None,
+        "{name}: a hello giving no version kept the one before"
     );
 }
 

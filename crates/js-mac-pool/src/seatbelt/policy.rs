@@ -6,7 +6,7 @@ use js_bundle::ReadGrantKind;
 
 use super::allow::MacosMajor;
 use super::grant::{PinnedTree, ReadGrant};
-use super::net::Net;
+use super::net::{Net, Ports};
 use super::path::AbsPath;
 use super::selftest::Assurance;
 use super::trees::MountTrees;
@@ -118,6 +118,8 @@ pub struct Policy {
     mounts: BTreeSet<MountGrant>,
     trees: Option<MountTrees>,
     net: Net,
+    host_ports: Option<Ports>,
+    local_mounts: bool,
     read_model: ReadModel,
     allow: Option<AllowGrants>,
 }
@@ -196,6 +198,8 @@ impl Policy {
             mounts: layout.mounts.into_iter().collect(),
             trees: layout.trees,
             net: caps.net,
+            host_ports: None,
+            local_mounts: false,
             read_model: caps.read_model,
             allow: None,
         };
@@ -269,6 +273,36 @@ impl Policy {
         self.homes.extend(narrowing.deny_homes);
         self.check()?;
         Ok(self)
+    }
+
+    /// This policy with `ports` of the host's loopback reachable by the run whatever its
+    /// network level: a job's host ports, which the agent's `--host-port` bounds, not its
+    /// network ceiling. The level stays as it is (narrowing never widens, so no level could
+    /// carry them at a ceiling of [`Net::Off`]); the profile adds
+    /// `(allow network* (remote ip "localhost:PORT"))` for each port under [`Net::Off`] and
+    /// [`Net::Ports`], and nothing at [`Net::Loopback`] and above, where loopback is not
+    /// filtered. A [`Narrowing`] applied after lowers the level and leaves these ports. Given
+    /// again, the ports are the ones given last.
+    #[must_use]
+    pub fn with_host_ports(mut self, ports: Ports) -> Self {
+        self.host_ports = Some(ports);
+        self
+    }
+
+    /// This policy with file-mount allowed at a directory strictly below the run directory
+    /// (a grant outside the level, as [`Policy::with_host_ports`] is: a [`Narrowing`] never
+    /// removes it). Every profile denies `file-mount`; with this the profile then allows it
+    /// below `RUN`, and denies it again at `RUN` itself, below each read-denied path and
+    /// below each input, so a mount reopens none of them. The profile limits where, not
+    /// which file system kind: an NFS export served from localhost and a disk image attached
+    /// with `hdiutil attach -mountpoint` both fit. macOS lets a user that is not root mount
+    /// only on a directory it owns, so the run's user needs to own the mount point. The
+    /// profile cannot unmount anything: the agent unmounts every file system below the run
+    /// directory when the run ends, before its outputs are collected.
+    #[must_use]
+    pub fn with_local_mounts(mut self) -> Self {
+        self.local_mounts = true;
+        self
     }
 
     /// The network level.
@@ -361,6 +395,17 @@ impl Policy {
     pub(super) fn trees(&self) -> Option<&MountTrees> {
         self.trees.as_ref()
     }
+
+    /// Whether the run may mount below its run directory ([`Policy::with_local_mounts`]).
+    pub(super) fn local_mounts(&self) -> bool {
+        self.local_mounts
+    }
+
+    /// The ports of the host's loopback the run reaches whatever its level
+    /// ([`Policy::with_host_ports`]), if any.
+    pub(super) fn host_ports(&self) -> Option<&Ports> {
+        self.host_ports.as_ref()
+    }
 }
 
 fn bounded(len: usize, what: &'static str) -> Result<(), PolicyError> {
@@ -374,7 +419,9 @@ fn bounded(len: usize, what: &'static str) -> Result<(), PolicyError> {
 /// deny: a level is met with the policy's level (the lower wins), the user-folder grant
 /// can be dropped, and paths can be added to the denies. There is no field
 /// that adds a grant or raises a level (the own home's read grant that follows the homes'
-/// denies gives back only what they took).
+/// denies gives back only what they took); a job's host ports are a network grant
+/// outside the level, given by [`Policy::with_host_ports`], and the permission to mount below
+/// the run directory is a grant of its own, given by [`Policy::with_local_mounts`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Narrowing {
     /// A level to meet with the policy's.

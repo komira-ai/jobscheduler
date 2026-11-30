@@ -38,6 +38,7 @@ pub(super) fn full_result() -> JobResult {
             cpu_throttle: None,
             cpu_pressure_some: None,
             cpu_peak: None,
+            peak_swap_bytes: None,
         }),
         logs: Some(LogLengths {
             stdout_bytes: 2_621_440,
@@ -67,6 +68,8 @@ pub(super) fn full_job() -> JobRecord {
         cancel_requested_at: Some(at(5)),
         result: Some(full_result()),
         start_failure_detail: Some("input-not-allowed".to_owned()),
+        lost_cause: None,
+        retry_memory_bytes: None,
         retention_ends: Some(at(6)),
         deadline_floor: Some(at(7)),
         client: Some(ClientName::parse("ci-1").expect("a client name")),
@@ -85,6 +88,10 @@ pub(super) fn full_job() -> JobRecord {
         ],
         capacity_refusals: vec![
             HostId::new("host-e").expect("a host"),
+            HostId::new("host-a").expect("a host"),
+        ],
+        input_refusals: vec![
+            HostId::new("host-f").expect("a host"),
             HostId::new("host-a").expect("a host"),
         ],
         queue: crate::QueueTrail::default(),
@@ -121,6 +128,8 @@ pub(super) fn bare_job() -> JobRecord {
         cancel_requested_at: None,
         result: None,
         start_failure_detail: None,
+        lost_cause: None,
+        retry_memory_bytes: None,
         retention_ends: None,
         deadline_floor: None,
         client: None,
@@ -128,6 +137,7 @@ pub(super) fn bare_job() -> JobRecord {
         prepare_bars: BTreeMap::new(),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         queue: crate::QueueTrail::default(),
         carried: Carried::default(),
         attempt: crate::AttemptTrail::default(),
@@ -148,6 +158,7 @@ pub(super) fn allocation(booked: Booked) -> AllocationRecord {
         prepare_deadline: None,
         wall_limit_secs: None,
         sized_from: None,
+        prediction: None,
         carried: Carried::default(),
     }
 }
@@ -328,6 +339,7 @@ fn every_enum_value_has_its_own_fixed_code() {
         (ResultReason::Memory, 2),
         (ResultReason::Cancelled, 3),
         (ResultReason::InputFailed, 4),
+        (ResultReason::HostMemory, 5),
     ] {
         let mut record = full_job();
         if let Some(result) = record.result.as_mut() {
@@ -351,7 +363,7 @@ fn an_enum_value_this_build_does_not_know_is_newer() {
         (job_tag::STATE, 13),
         (job_tag::EXEC, 2),
         (job_tag::NETWORK, 3),
-        (job_tag::RESULT_REASON, 5),
+        (job_tag::RESULT_REASON, 6),
         (job_host_tag::ISOLATION, 2),
     ] {
         assert_eq!(
@@ -496,6 +508,7 @@ fn a_field_the_row_lacks_reads_as_its_default() {
         job_whole_tag::PREPARE_BARS,
         job_whole_tag::HELD_REFUSALS,
         job_whole_tag::CAPACITY_REFUSALS,
+        job_whole_tag::INPUT_REFUSALS,
     ] {
         row = without(&row, tag);
     }
@@ -513,6 +526,11 @@ fn a_field_the_row_lacks_reads_as_its_default() {
         job.capacity_refusals,
         Vec::new(),
         "and before capacity refusals were kept"
+    );
+    assert_eq!(
+        job.input_refusals,
+        Vec::new(),
+        "and before input refusals were kept"
     );
     assert_eq!(
         job.result,
@@ -855,6 +873,20 @@ fn a_value_that_is_not_valid_for_its_field_is_refused_by_tag() {
             vec![0; 17],
             BadLength {
                 tag: job_result_tag::RESULT_CPU_PEAK,
+            },
+        ),
+        (
+            job_result_tag::RESULT_SWAP_PEAK,
+            vec![0; 7],
+            BadLength {
+                tag: job_result_tag::RESULT_SWAP_PEAK,
+            },
+        ),
+        (
+            job_result_tag::RESULT_SWAP_PEAK,
+            vec![0; 9],
+            BadLength {
+                tag: job_result_tag::RESULT_SWAP_PEAK,
             },
         ),
         (

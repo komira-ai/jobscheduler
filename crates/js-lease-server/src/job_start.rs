@@ -18,7 +18,7 @@ use js_agent_wire::{
     BUNDLE_PROGRAM_PREFIX, BookedFrom, BookedResources, Isolation, JobStartSpec, NetworkLevel,
     RunFile, RunSpec, StartSizing,
 };
-use js_caps::{XCODE, is_mount_provider_key};
+use js_caps::{LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, is_mount_provider_key};
 use js_jobs::{AllocationRecord, Booked, JobRecord, JobSpec, Needs, NetworkPolicy, SizedFrom};
 use js_sched_placer::sizes::class_name;
 use js_types::{Arch, ExecMode, Os, PortMap, Resources};
@@ -129,10 +129,12 @@ pub(crate) use js_sched_placer::engine::jobs::job_network;
 /// `sandbox-exec` (as an older client does). Its start has `command` empty (the wire requires
 /// it beside a `run`) and a `run` with no files, no environment of its own (the job's
 /// environment stays in `env`, which the agent lays over the bundle's), no inputs and no
-/// outputs, the network level mapped from the job's ([`run_network`]) and the program of
-/// [`bundle_program`]. Every other job (one that names `container`, one of another or no
-/// operating system that names no mode, or one with no image) is built as a container job,
-/// with the command then its arguments in `command` and no `run`.
+/// outputs, the network level mapped from the job's ([`run_network`], or `loopback_unix` for a
+/// job with no network that holds the capability `unix-sockets`), `local_mounts` when the job
+/// holds the capability `local-mounts`, and the program of [`bundle_program`]. Every other job
+/// (one that names `container`, one of another or no operating system that names no mode, or
+/// one with no image) is built as a container job, with the command then its arguments in
+/// `command` and no `run`.
 ///
 /// Every start, native or container, carries the job's operating system and architecture
 /// (`os`, `arch`) when its constraints name a known system and architecture, so that an agent
@@ -313,7 +315,7 @@ fn sizing_of(job: &JobRecord, allocation: &AllocationRecord) -> Option<StartSizi
 /// it), `container` never, and a job that names no mode when its system is macOS. The mode a
 /// job names is honoured over its system, so a macOS job that names `container` (or that the
 /// submit gave `container` for its layers or a remapped host port) stays a container job.
-fn runs_natively(exec: Option<ExecMode>, os: Option<Os>) -> bool {
+pub(crate) fn runs_natively(exec: Option<ExecMode>, os: Option<Os>) -> bool {
     match exec {
         Some(ExecMode::SandboxExec) => true,
         Some(ExecMode::Container) => false,
@@ -333,8 +335,19 @@ fn run_network(policy: NetworkPolicy) -> NetworkLevel {
 
 /// The run of a native job of the image named `image_name`: the program of [`bundle_program`], then the rest of the job's
 /// command, then its arguments; nothing else (the job's environment stays in the start's `env`).
+///
+/// Its network is the job's ([`run_network`]), except that a job whose network is none and
+/// that holds the capability `unix-sockets` ([`UNIX_SOCKETS`]) runs at `loopback_unix`, the
+/// loopback interface and Unix sockets below its run directory; a job at another level keeps
+/// its level, which already allows them. Its `local_mounts` is whether the job holds the
+/// capability `local-mounts` ([`LOCAL_MOUNTS`]).
 fn run_of(spec: &JobSpec, image_name: &str) -> RunSpec {
     let (program, rest) = bundle_program(spec, image_name);
+    let unix_sockets = spec.constraints.capabilities.contains_key(UNIX_SOCKETS);
+    let network = match spec.network {
+        NetworkPolicy::None if unix_sockets => NetworkLevel::LoopbackUnix,
+        policy => run_network(policy),
+    };
     RunSpec {
         program,
         args: rest.iter().chain(&spec.args).cloned().collect(),
@@ -342,7 +355,8 @@ fn run_of(spec: &JobSpec, image_name: &str) -> RunSpec {
         cwd: String::new(),
         inputs: Vec::new(),
         outputs: Vec::new(),
-        network: run_network(spec.network),
+        network,
+        local_mounts: spec.constraints.capabilities.contains_key(LOCAL_MOUNTS),
     }
 }
 

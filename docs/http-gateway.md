@@ -18,7 +18,9 @@ and its build fails if an option's path names `agent` as its resource after `/v1
 The lease server has routes of its own under the same resources, with other bodies and
 other authentication: `GET /v1/hosts`, `GET` and `POST /v1/hosts/{target}` (which serves
 `POST /v1/hosts/{id}:cordon` and `:uncordon`), `GET /v1/pools`,
-`POST /v1/pools/{pool}/brake/reset`, `GET /v1/usage/nodes/{id}` and `GET /v1/usage/keys/{key}`.
+`POST /v1/pools/{pool}/brake/reset`, `GET /v1/hosts/{host}/orphans`,
+`POST /v1/hosts/{host}/orphans/{job_id}/end` (`docs/runbooks/orphan-jobs.md`), `GET /v1/usage/nodes/{id}`
+and `GET /v1/usage/keys/{key}`.
 The gateway's router holds `/v1/hosts`, `/v1/pools` and `/v1/usage` and every path below each
 (`/v1/hosts/{*rest}` and so on), so the two routers cannot be merged as they are: axum refuses
 the overlapping routes. The server that mounts the gateway beside those routes has to
@@ -225,16 +227,14 @@ operator's console or admin tooling, for example) must be given `role = "operato
 deployment's configuration. Clients that only submit and follow their own jobs (CI, a build
 farm) keep the default. The client `default`, whose token is the one in `--token-file`
 (`server.client_token_file`), is always an `operator`. That token already opens the host
-routes, the join-token routes and the brake reset, so a narrower role on the job service would
+routes and the brake reset, so a narrower role on the job service would
 restrict nothing its holder cannot already do.
 
-**Reload.** At every tick the server reads each named client's token file again (the same
-tick that reads the agent join tokens again). The bearer layer reads the set in force on every
+**Reload.** At every tick the server reads each named client's token file again. The bearer layer reads the set in force on every
 request. So when a token file is rewritten with a new token, the old token is refused (401,
 `UNAUTHENTICATED`) from the first request after the next tick, and the new one is accepted.
 This is how a leaked token is revoked without a restart. A reload is all or nothing. If any
-file cannot be read, holds no valid token, holds another client's token, or holds a join token
-of the agent side, the whole set in force is kept and one warning line names the entry (never
+file cannot be read, holds no valid token, or holds another client's token, the whole set in force is kept and one warning line names the entry (never
 the token). A good set is never replaced by an empty or partial one. A reload that changes a
 token logs one info line. Names, roles and paths come from the configuration and are read once
 at start, like every other key: adding or removing a client, or changing its role, takes a
@@ -301,7 +301,15 @@ and start failure, its host once placed, whether a cancel was asked for, its tim
 (queued, placed, started, ended), and why it waits: its queue status (`queueStatus`, a code, a
 detail and `sinceMs`), its placement attempts (`attempts`), its newest events (`events`, at most
 32) and how many older ones were dropped (`droppedEvents`), as
-[design/queue-status.md](design/queue-status.md) describes. `ListJobs` shows each job the same
+[design/queue-status.md](design/queue-status.md) describes. For a job with a retry policy it also gives `attempt` (the current
+attempt, or the last that ran, from 1), `attemptHistory` (the attempts that ended, oldest first, the newest 256, with
+`droppedAttempts` counting the older ones) and `retryNotBeforeMs` while the job waits out a backoff: it reads `queued` with the queue
+status `WAITING_FOR_RETRY` ([design/job-retry-and-completion-callback.md](design/job-retry-and-completion-callback.md), section 3).
+For a job with a callback it gives `callbackStatus` (`state`, `tries`, `lastTryAtMs`, `lastFailure`, `deliveredAtMs` and
+`deadlineAtMs`; absent for a job with none), as section 5.5 of that page describes. A job that
+ended `LOST` because its host was not heard for the server's `silence_limit` gives `lostCause`
+`LOST_CAUSE_HOST_SILENT`; every other job leaves it out. `spec.callback.signingKey` is empty in every
+answer, `SubmitJob`'s included. `ListJobs` shows each job the same
 way. The host silence is not set yet.
 
 **The `expired` window.** An ended job keeps its record and result until its retention end
@@ -406,7 +414,12 @@ when its page is full, at the end of the table, or after 10,000 rows; so a page 
 at the end of the table, where it carries no `nextPageToken`, or at that bound, where it
 carries one even if it holds few jobs or none. The page token resumes after the last job or
 row the page read; a job submitted between pages appears on a later page if its id sorts
-after the token, and no job is listed twice.
+after the token, and no job is listed twice. A listing whose `states` are all states of a job
+that has not ended (`QUEUED`, `PLACED`, `STARTING`, `RUNNING`) reads the index of the jobs that
+have not ended in place of the table, so its cost grows with those jobs and not with the ended
+jobs kept for their retention window. It lists the same jobs in the same order with tokens of
+the same form (its 10,000-row bound counts index entries, so it cuts a page later than the
+scan), and a job that ends between two pages is on no later page.
 
 ### Serving the submit and cancel calls
 
@@ -449,7 +462,16 @@ answer from what the commit returned; neither holds anything of its own outside 
    refused naming `spec.env`, with the wire's code: `spec.env: invalid-env`); the files are
    checked as a start's files are; the labels as a caller's labels are (`Labels::from_caller`);
    the history key (`historyKey`) is empty or 1 to 512 bytes of printable ASCII, kept as sent,
-   else refused naming `spec.historyKey: bad-length` or `spec.historyKey: not-printable-ascii`. The layers,
+   else refused naming `spec.historyKey: bad-length` or `spec.historyKey: not-printable-ascii`. The retry policy
+   (`spec.retry`, `docs/design/job-retry-and-completion-callback.md`, section 3.1) is any `maxAttempts` (0 or 1 is one
+   attempt; there is no ceiling); a `maxBackoffSeconds` below the effective initial wait (`initialBackoffSeconds`, 10 when absent,
+   cut to 3600) is refused naming `spec.retry.maxBackoffSeconds`. The completion callback (`spec.callback`, section 5.2 of that
+   page) has an `url` that is an https URL of printable ASCII with no space, a host, no userinfo, no fragment, a port of 1 to 65535
+   and at most 2048 bytes, else refused as `spec.callback.url: <code>` with the code `not-https`, `userinfo`, `fragment`, `no-host`,
+   `bad-port`, `not-printable-ascii` or `too-long`; a host that is an address literal must pass the server's address rule, else
+   `spec.callback.url: refused-address` (a host that is a name is resolved and judged when the callback is sent); and a `signingKey`
+   of 32 to 64 bytes (base64 in JSON), else `spec.callback.signingKey: bad-length`. The `deadlineSeconds` is not checked: absent
+   is 86400, and any value is cut to the job's retention end. These refusals repeat neither the URL nor the key. The layers,
    mounts and host ports (`docs/design/job-rootfs.md`, section 2.5) are at most 16, 64 and
    16; each layer and mount has one source this server knows (else refused naming
    `spec.layers[<i>]` or `spec.mounts[<i>]`, "no source this server knows"); a host path is
@@ -468,12 +490,18 @@ answer from what the commit returned; neither holds anything of its own outside 
    `container` when it gave none, and is refused with `sandbox-exec` (naming
    `spec.constraints.exec`). Each default is recorded in its explicit form (read-only,
    private, TCP, the job port of a host port), so a resubmit that spells a default either way
-   is the same job. The job id is empty (the service mints one) or 1
+   is the same job. The native options (`spec.native`: `unixSockets`, `localMounts`) are for a
+   job that runs natively on a Mac (an image, and `sandbox-exec`, or no mode and `os` of `macos`,
+   once layers and host ports have decided the mode); any other job that sets either is refused
+   naming `spec.native`. Each option set is recorded as the capability `unix-sockets=true` or
+   `local-mounts=true`, which admission leaves unasked and placement asks a host for, so a
+   resubmit that leaves one out is `job-id-conflict`. The job id is empty (the service mints one) or 1
    to 63 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId`. A
    refusal never repeats a value of the request. Every check runs before the id is looked
    up, so a retry of a job the ceiling now refuses is refused, not answered.
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the
-   priority, compared on the job as recorded), is answered with that job as it is now, in
+   priority, compared on the job as recorded; the retry policy and the callback are part of the job, the callback's key
+   compared by its SHA-256 digest, so a resubmit with another policy, URL or key is `job-id-conflict`), is answered with that job as it is now, in
    whatever state, with its own priority, and the same answer as a new job's (OK, 201): a
    retry cannot tell. A different job is `job-id-conflict`. An id is held for as long as its
    job's row is: until the sweep on the server's tick deletes it once its retention window has
@@ -553,13 +581,16 @@ generated paragraph above.
   refuses the new id `pool-full`. The call deletes the row at the version it read, then
   forgets the server's record and deletes the stored binding (in file mode, saves the bindings
   file without it), under the lock a hello takes. It is refused, with nothing written, while
-  the host is live (heard within the grace): `FAILED_PRECONDITION` `host-live`; while a job's
-  allocation on it is live (placed, starting, running, or ending without the host's
-  confirmation): `host-holds-jobs`; and while it is tainted, cordoned or marked for scale-down:
+  the host is live (heard within the grace): `FAILED_PRECONDITION` `host-live`; while it holds
+  a job's work (a job placed, starting or running there, or one asked to cancel whose stop the
+  host has not confirmed): `host-holds-jobs`; and while it is tainted, cordoned or marked for scale-down:
   `host-tainted`, `host-cordoned`, `host-marked`. A hello or beat that lands between the read
   and the delete keeps the row, and the host is then live. `retired` says something of the host
   was deleted; an id with nothing left answers `retired` false and writes nothing, so a repeat
-  is harmless. When a store cannot be read or written the answer is `UNAVAILABLE`
+  is harmless. A job that has ended there without the host confirming its stop (one lost to the
+  host's silence, or whose start timed out) does not keep the host: the call frees its
+  allocation once the row is gone, as the host's absence would. When a store cannot be read or
+  written the answer is `UNAVAILABLE`
   `retire-unsaved`, and the same call again finishes what the first left. Each server keeps its
   own record of a host: with several servers over one store, the call made on each forgets that
   server's record (or it leaves when that server forgets the host as lost). A rename is: drain
@@ -584,7 +615,22 @@ generated paragraph above.
   second by second with its result: `granularity_secs` (the seconds each point covers: 1, 2, 4,
   and so on), `points` (the mean CPU of each span in sixteenths of a core, at most 128), `run_usec`
   (the run as the agent measured it) and `partial` (the series misses the start of the run), kept
-  as reported; it is absent for a job whose agent reported none, and for a lease's record. A page holds
+  as reported; it is absent for a job whose agent reported none, and for a lease's record. It
+  carries `memory_series` (`memorySeries`) the same way when the agent reported the job's
+  non-file memory second by second (an agent started with `--memory-series`): the same four
+  fields and the same bounds, each point the most the job held over its span in MiB rounded up.
+  Non-file memory is what the job's control group held that the kernel cannot drop: its
+  anonymous and kernel memory, its shared memory and tmpfs pages, and none of the page cache of
+  the files it read (on a Mac, the physical footprint of its processes). On Linux
+  `used.peak_memory_bytes` is the group's `memory.peak`, which counts that page cache too, so
+  it can be the larger. A job's record also carries `prediction` (what the placer predicted
+  when it placed the job under `--placement-curves shadow` or `on`: the job's CPU and memory
+  with the basis of each, the job's kind's CPU curve (`kindCurveMillis` in the CPU part) when
+  the class has no curve and the kind has one, and the host's CPU and memory over
+  the next 128 seconds),
+  `started_at_ms` (`startedAtMs`, when the attempt started) and `class_name` (`className`),
+  each absent when the job store did not keep it. A client from
+  before the fields skips them. A page holds
   `page_size` records (100 when 0, at most 1000); the filters apply before the page is cut.
   `next_page_token` names the page's last record, its key and which store it came from: the
   next page starts right after it, so no record is read twice or skipped while records are

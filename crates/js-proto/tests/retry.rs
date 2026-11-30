@@ -255,8 +255,10 @@ fn pairs(given: &[(&str, i32)]) -> Vec<(String, i32)> {
 
 /// Asserts that the retry and attempt fields are additions in the schema: the field golden
 /// holds each row once; `JobSpec` numbers `retry` 70, after the shipped fields; `Job` numbers
-/// its attempt fields 37 to 41 with no number used twice; `JobResult`, `UsageRecord` and
-/// `GetLogsRequest` number theirs 13, 24 and 6; the two enums of outcomes and states count from
+/// its attempt fields 37 to 41 (with `lost_cause` the one field after them, at 42) with no
+/// number used twice; `JobResult`, `UsageRecord` and
+/// `GetLogsRequest` number theirs 13, 24 and 6 (with `UsageRecord.memory_series` the one field
+/// after its attempt, at 25); the two enums of outcomes and states count from
 /// an unspecified zero, and `QueueStatusCode` and `JobEventKind` gained their values at their
 /// ends. Catches a renumbered or reused field number, a value inserted before a shipped one,
 /// and a field the golden does not ship.
@@ -281,6 +283,7 @@ fn the_retry_fields_are_numbered_after_the_shipped_ones() {
             ("retry_not_before_ms", 39),
             ("callback_status", 40),
             ("dropped_attempts", 41),
+            ("lost_cause", 42),
         ])
     );
     assert_eq!(
@@ -288,7 +291,18 @@ fn the_retry_fields_are_numbered_after_the_shipped_ones() {
         pairs(&[("retry", 70), ("callback", 71)])
     );
     assert_eq!(added(&set, "JobResult", 13), pairs(&[("attempt", 13)]));
-    assert_eq!(added(&set, "UsageRecord", 24), pairs(&[("attempt", 24)]));
+    // The memory series came after the attempt, at the next number, and the placement's
+    // prediction, the attempt's start and the class name after it.
+    assert_eq!(
+        added(&set, "UsageRecord", 24),
+        pairs(&[
+            ("attempt", 24),
+            ("memory_series", 25),
+            ("prediction", 26),
+            ("started_at_ms", 27),
+            ("class_name", 28),
+        ])
+    );
     assert_eq!(added(&set, "GetLogsRequest", 6), pairs(&[("attempt", 6)]));
     for name in [
         "AttemptOutcome",
@@ -508,4 +522,111 @@ fn a_later_outcome_reads_as_unspecified_and_the_new_values_read_as_themselves() 
     assert_eq!(status.code(), QueueStatusCode::WaitingForRetry);
     assert_eq!(read.events[0].kind, 8);
     assert_eq!(read.events[0].kind(), JobEventKind::RetryScheduled);
+}
+
+/// The previous release's `JobResult`, as far as its state, exit code and reason, the reason as
+/// the raw number a deployed reader keeps of a value its enum, which ends at
+/// `RESULT_REASON_INPUT_FAILED` (5), does not know.
+#[derive(Clone, PartialEq, Message)]
+struct PreviousReasons {
+    #[prost(enumeration = "JobState", tag = "1")]
+    state: i32,
+    #[prost(int32, optional, tag = "2")]
+    exit_code: Option<i32>,
+    #[prost(int32, tag = "3")]
+    reason: i32,
+}
+
+/// The previous release's `Attempt`, as far as its number, exit code and reason, the reason
+/// as a raw number.
+#[derive(Clone, PartialEq, Message)]
+struct PreviousAttempt {
+    #[prost(uint32, tag = "1")]
+    number: u32,
+    #[prost(int32, optional, tag = "5")]
+    exit_code: Option<i32>,
+    #[prost(int32, tag = "6")]
+    reason: i32,
+}
+
+/// Asserts that `RESULT_REASON_HOST_MEMORY` is appended to `ResultReason` as 6, after the
+/// shipped `RESULT_REASON_INPUT_FAILED` (5), in the schema and in the field golden; that a
+/// reader of the previous release decodes a failed result and an attempt with that reason
+/// with every other field as sent, its reason the raw 6, a value its enum does not know and
+/// so reads as unspecified; and that this reader reads 6 as `HostMemory`, and the previous release's
+/// bytes (reason 1, a plain exit) as they were. Catches a renumbered or re-meant value, and a
+/// new reason a deployed client cannot decode.
+#[test]
+fn the_host_memory_reason_is_appended_and_a_previous_reader_meets_it_as_unspecified() {
+    let set = FileDescriptorSet::decode(FILE_DESCRIPTOR_SET).expect("the descriptor set");
+    assert_eq!(
+        added(&set, "ResultReason", 5),
+        pairs(&[
+            ("RESULT_REASON_INPUT_FAILED", 5),
+            ("RESULT_REASON_HOST_MEMORY", 6)
+        ])
+    );
+    let golden = include_str!("golden/fields.txt");
+    for row in [
+        "ResultReason.RESULT_REASON_INPUT_FAILED = 5",
+        "ResultReason.RESULT_REASON_HOST_MEMORY = 6",
+    ] {
+        assert_eq!(
+            golden.lines().filter(|line| *line == row).count(),
+            1,
+            "{row}"
+        );
+    }
+
+    let result = JobResult {
+        state: JobState::Failed.into(),
+        exit_code: Some(137),
+        reason: ResultReason::HostMemory.into(),
+        ..JobResult::default()
+    };
+    let bytes = result.encode_to_vec();
+    let old = PreviousReasons::decode(bytes.as_slice()).expect("the previous reader decodes");
+    assert_eq!(
+        old,
+        PreviousReasons {
+            state: JobState::Failed.into(),
+            exit_code: Some(137),
+            reason: 6,
+        }
+    );
+    let back = JobResult::decode(bytes.as_slice()).expect("this reader decodes");
+    assert_eq!(back.reason(), ResultReason::HostMemory);
+    assert_eq!(back, result);
+
+    let attempt = Attempt {
+        number: 2,
+        outcome: AttemptOutcome::Failed.into(),
+        exit_code: Some(137),
+        reason: ResultReason::HostMemory.into(),
+        retried: true,
+        ..Attempt::default()
+    };
+    let bytes = attempt.encode_to_vec();
+    let old = PreviousAttempt::decode(bytes.as_slice()).expect("the previous reader decodes");
+    assert_eq!(
+        old,
+        PreviousAttempt {
+            number: 2,
+            exit_code: Some(137),
+            reason: 6,
+        }
+    );
+    assert_eq!(
+        Attempt::decode(bytes.as_slice()).expect("decodes").reason(),
+        ResultReason::HostMemory
+    );
+
+    let plain = PreviousReasons {
+        state: JobState::Failed.into(),
+        exit_code: Some(137),
+        reason: 1,
+    };
+    let read = JobResult::decode(plain.encode_to_vec().as_slice()).expect("decodes");
+    assert_eq!(read.reason(), ResultReason::Exit);
+    assert_eq!(read.exit_code, Some(137));
 }

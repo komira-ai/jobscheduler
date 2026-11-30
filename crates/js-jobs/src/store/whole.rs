@@ -2,8 +2,9 @@
 //! and 6.2): a placement that writes its prepare deadline and its own wall limit and drops the
 //! job's mark in the same commit ([`JobStore::place_with`]), the failed prepare as the placement
 //! engine decided it ([`JobStore::fail_prepare_with`]), and the restart of a prepare after a
-//! hello ([`JobStore::restart_prepare`]). Each is one transaction whose preconditions are the
-//! versions of the rows it read, so a row that changed in between makes it
+//! hello ([`JobStore::restart_prepare`]), and the start of a prepared job on a host no row
+//! holds tainted ([`JobStore::start_untainted`]). Each is one transaction whose preconditions
+//! are the versions of the rows it read, so a row that changed in between makes it
 //! [`JobStoreError::Stale`].
 //!
 //! The reads and refusals that a placement, a requeue and a restart share are here too, so the
@@ -19,10 +20,13 @@ use js_state::{Claim, Cond, Store, StoreTime, Txn, TxnRead, Version};
 use js_types::{HostId, QueueNote};
 
 use super::index::{put_allocation, put_job};
-use super::{Beside, JobStore, allocation_at, booked_in, ensure, host_rows, job_at, with_rows};
+use super::{
+    Beside, JobStore, allocation_at, booking_of, ensure, host_rows, job_at, live_in, live_rows_in,
+    with_rows,
+};
 use crate::codec::Carried;
 use crate::error::JobStoreError;
-use crate::ids::{IdSource, JobId};
+use crate::ids::{AllocationId, IdSource, JobId};
 use crate::keys;
 use crate::record::{
     AllocationRecord, AllocationStep, Booked, Capacity, EndReason, Exclusion, JobRecord, JobState,
@@ -43,6 +47,9 @@ pub struct Placement {
     /// Which history sized the job's booking ([`AllocationRecord::sized_from`]); `None` for a
     /// job that named both its CPU and its memory, and for a whole-host placement.
     pub sized_from: Option<SizedFrom>,
+    /// What placement predicted of the job and its host ([`AllocationRecord::prediction`]);
+    /// `None` when the placer predicted nothing.
+    pub prediction: Option<js_types::Prediction>,
     /// The queue notes the engine decided for the job, applied in order to its queue status
     /// in the same transaction (`docs/design/queue-status.md`): what pass 2 told it since the
     /// last pass, then its placement.
@@ -53,6 +60,16 @@ pub struct Placement {
     /// body. A whole-host placement queues no start (its job starts once its host is ready), so
     /// this is not kept for one.
     pub start: Option<JobStartSpec>,
+    /// The live allocations of the host that the placement was decided on: what the caller's
+    /// picture of the host held when it judged the host's room, its own placements since
+    /// included. With `Some`, [`JobStore::place_claimed`] refuses the placement as
+    /// [`JobStoreError::HostMoved`] when its transaction finds a live allocation of the host
+    /// that this does not name, so two servers that each judge a host's room from their own
+    /// picture (an update's overlap) never both book the same room, on any axis the caller
+    /// judged, those the store holds to no capacity (a host's CPU booked by curve) among them.
+    /// An allocation freed since the picture was read only leaves more room. `None`: no such
+    /// check. Only [`JobStore::place_claimed`] reads it.
+    pub seen: Option<BTreeSet<AllocationId>>,
 }
 
 /// How a failed whole-host prepare ends, as the placement engine decided it
@@ -122,6 +139,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///   [`JobStoreError::HostMarked`];
     /// - none of the job's host ports may be held by a live allocation on the host, else
     ///   [`JobStoreError::PortTaken`];
+    /// - with [`Placement::seen`], every live allocation of the host must be one it names, else
+    ///   [`JobStoreError::HostMoved`] and nothing is written: the caller judged the host's room
+    ///   on a picture that a placement made since (by another server) has left behind;
     /// - the host's reservation row (`hostbook/<host>`) is written at the version the
     ///   transaction read, so a reader that works from a picture of the host sees it moved.
     ///
@@ -129,7 +149,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///
     /// # Errors
     /// As [`JobStore::place_with`]; [`JobStoreError::Stale`] also when the job's row is held by
-    /// another transaction or its commit's preconditions failed; [`JobStoreError::HostFull`];
+    /// another transaction or its commit's preconditions failed; [`JobStoreError::HostMoved`];
+    /// [`JobStoreError::HostFull`];
     /// [`JobStoreError::HostCordoned`]; [`JobStoreError::HostTainted`];
     /// [`JobStoreError::HostMarked`]; [`JobStoreError::PortTaken`]. On a guarded view
     /// ([`JobStore::guarded`]) the commit also checks the node row, and a row that moved is
@@ -144,6 +165,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ) -> Result<(JobRecord, AllocationRecord), JobStoreError> {
         let mut failed = None;
         let mut placed = None;
+        let mut wakes = BTreeSet::new();
         let claim = [keys::job(id)];
         // The store's time is read before the transaction opens: a call on the store from
         // inside the decision would need a second connection while the decision holds one.
@@ -153,6 +175,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             match decided {
                 Ok((txn, job, allocation)) => {
                     let txn = self.guard_txn(txn);
+                    wakes = crate::wake::wakes_of(&txn);
                     placed = Some((job, allocation));
                     Some(txn)
                 }
@@ -163,6 +186,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             }
         });
         self.writes.fetch_add(1, Ordering::SeqCst);
+        self.tell(matches!(outcome, Ok(Claim::Committed(_))), &wakes);
         match (outcome?, placed, failed) {
             (Claim::Committed(_), Some(placed), _) => Ok(placed),
             (_, _, Some(error)) => Err(error),
@@ -201,8 +225,14 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let cond = read
             .get(&book_key)?
             .map_or(Cond::Absent, |row| Cond::Version(row.version));
+        // The host's live allocations are read once, for the capacity and the picture both,
+        // and only when one of them is to be checked.
+        let live = match (capacity, &placement.seen) {
+            (None, None) => Vec::new(),
+            _ => live_in(host, live_rows_in(read, host)?)?,
+        };
         if let Some(capacity) = capacity {
-            let booking = booked_in(read, host)?;
+            let booking = booking_of(host, &live)?;
             ensure(
                 capacity.has_room(&booking, &booked),
                 JobStoreError::HostFull {
@@ -220,6 +250,17 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         )?;
         let ports = job.spec.ports.iter().map(|port| port.host).collect();
         let (binding_key, binding_cond) = host_rows::refuse_host(read, (id, host), &ports)?;
+        // Judged last, so a host that a named row closes answers that row's refusal.
+        if let Some(seen) = &placement.seen {
+            let pictured = live.iter().all(|held| seen.contains(&held.allocation_id));
+            ensure(
+                pictured,
+                JobStoreError::HostMoved {
+                    id: id.clone(),
+                    host: host.clone(),
+                },
+            )?;
+        }
         let (txn, placed, allocation) = self.build_placement(
             id,
             (job, row.version),
@@ -302,6 +343,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 .map(|timeout| now.saturating_add(timeout)),
             wall_limit_secs: placement.wall_limit_secs,
             sized_from: placement.sized_from,
+            prediction: placement.prediction,
             carried: Carried::default(),
         };
         let mut placed = JobRecord {
@@ -434,6 +476,32 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let txn = txn.check(keys::job(id), Cond::Version(job_version));
         self.commit(id, txn)?;
         Ok(restarted)
+    }
+
+    /// Moves the placed whole-host job `id` on `host` to starting, as [`JobStore::transition`]
+    /// moves it (its start is queued for the host in the same transaction), when no row holds
+    /// the host tainted: the host's `taint/<host>` row and the taint its binding
+    /// `hosts/binding/<host>` holds are read, and the commit checks the first absent and the
+    /// binding at the version read, so a taint any server stores in between makes the start
+    /// [`JobStoreError::Stale`] rather than letting the job start on a tainted host (design
+    /// `multi-instance.md`, section 3.3). Returns the job as it is after the move.
+    ///
+    /// # Errors
+    /// [`JobStoreError::HostTainted`] when a row holds the host tainted, and nothing is written;
+    /// [`JobStoreError::Corrupt`] when the binding cannot be read for its taint; otherwise as
+    /// [`JobStore::transition`] from placed to starting.
+    pub fn start_untainted(&self, id: &JobId, host: &HostId) -> Result<JobRecord, JobStoreError> {
+        let taint_key = keys::taint(host);
+        let taint = self.store.get(&taint_key)?;
+        let binding = self.store.get(&keys::binding(host))?;
+        let (binding_key, binding_cond) =
+            host_rows::untainted((id, host), taint.as_ref(), binding)?;
+        let (txn, moved) = self.transition_txn(id, JobState::Placed, JobState::Starting)?;
+        let txn = txn
+            .check(taint_key, Cond::Absent)
+            .check(binding_key, binding_cond);
+        self.commit(id, txn)?;
+        Ok(moved)
     }
 
     /// The job `id` and its allocation, each at the version read, for the failed prepare of a

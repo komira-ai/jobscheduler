@@ -15,9 +15,12 @@ pub fn to_wire(reading: &Reading) -> NodeLoad {
         cpu_usage_usec: sample.cpu_usage_usec,
         host_cpu_usec: Some(sample.host_cpu_usec),
         host_cpu_pressure_some_usec: sample.host_cpu_pressure_some_usec,
+        actions_oom_events: sample.actions_oom_events,
         working_set_bytes: sample.working_set_bytes,
         active_file_bytes: sample.active_file_bytes,
         host_nonfile_bytes: sample.host_nonfile_bytes,
+        host_swap_used_bytes: sample.host_swap_used_bytes,
+        agent_rss_bytes: sample.agent_rss_bytes,
         actions_cpu_limited: sample.cpu_limited,
         covered: reading.covered.clone(),
         clocks: reading

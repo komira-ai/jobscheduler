@@ -67,6 +67,7 @@ fn native(env: BTreeMap<String, String>) -> JobSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     });
     spec

@@ -8,14 +8,14 @@ use std::time::Duration;
 use js_agent_wire::RefusalReason;
 use js_jobs::{Exclusion, JobId, JobRecord, MarkRecord};
 use js_registry::WholeNodeConfig;
-use js_sched::{Bar, Event, OpState, WholeState};
+use js_sched::{Bar, Event, OpState, WholeReason, WholeState};
 use js_state::StoreTime;
 use js_types::sched::{LeaseKind, WorkKey};
 
 use super::{PrepareCause, WholeJobStep, WholeJobs, failed_prepare};
 use crate::engine::Engine;
 use crate::engine::rig::{
-    Tables, at, beat, engine, host, hosts, mark, run, run_with, settings, store,
+    Tables, at, beat, engine, host, hosts, mark, run, run_with, settings, store, waiting,
 };
 use crate::engine::whole::WHOLE_TERM;
 use crate::map;
@@ -36,7 +36,7 @@ fn pass(
         open: &both,
         tainted: &BTreeSet::new(),
         settings,
-        claim_by: at(15_000),
+        store_now: Some(store(now_ms)),
     };
     e.whole_jobs(&input, at(now_ms))
 }
@@ -116,10 +116,13 @@ fn a_stored_mark_of_a_job_that_is_not_a_queued_whole_host_job_is_deleted() {
 }
 
 /// Catches: a queued whole-host job queued as another kind of request, with another name,
-/// from the time the pass found it instead of the time it was submitted (it would wait out
-/// `drain_after` afresh at every restart), without its wall limit, or queued again at each
-/// pass. `j`, submitted at 3 s, is a whole-machine request named for the job, may first hold
-/// a host at 13 s, may run ten minutes, and has one operation however many passes see it.
+/// from the time the pass found it instead of the time it was submitted (its age in the
+/// queue would start again at every restart), without its wall limit, queued again at each
+/// pass, or kept from a host until some time after its submit. `j`, submitted at 3 s, is a
+/// whole-machine request named for the job; the pass at 5 s, the first to see it, marks `a`
+/// at once, and the view shows it holding `a` from 5 s, never early; it may run ten minutes;
+/// a pass that is given the mark writes nothing and has one operation however many passes
+/// see it; and at 6 s its age in the queue is three seconds, the time since its submit.
 #[test]
 fn a_queued_whole_host_job_is_queued_once_from_its_submit_time() {
     let tables = Tables::new();
@@ -127,20 +130,72 @@ fn a_queued_whole_host_job_is_queued_once_from_its_submit_time() {
     let j = tables.whole("j");
     let mut e = engine(&[("a", &[1]), ("b", &[2])]);
     let queue = [j.clone()];
-    assert!(run(&mut e, (&queue, &[]), 5_000).is_empty());
+    let steps = run(&mut e, (&queue, &[]), 5_000);
+    assert_eq!(steps.len(), 1);
+    let first = written(&steps[0]).clone();
+    assert_eq!(first.host, host("a"));
+    assert_eq!(first.made, store(5_000));
     let operation = e.whole_jobs[&j.id];
     let request = e.sched.request(operation).unwrap();
     assert_eq!(request.kind, LeaseKind::WholeMachine);
     assert_eq!(request.key, WorkKey::new("job", "j"));
-    let early = WholeState::Early {
-        may_hold_at: at(13_000),
+    let state = e.sched.whole_state(operation);
+    let Some(WholeState::Holding {
+        worker,
+        made,
+        deadline,
+        draining,
+        ..
+    }) = state
+    else {
+        panic!("not holding: {state:?}");
     };
-    assert_eq!(e.sched.whole_state(operation), Some(early));
+    assert_eq!(worker, map::worker(&host("a")));
+    assert_eq!((made, deadline, draining), (at(5_000), at(65_000), true));
     let wall = Duration::from_secs(600);
     assert_eq!(e.sched.max_wall(operation), Some(wall));
-    assert!(run(&mut e, (&queue, &[]), 6_000).is_empty());
+    let stored = [first];
+    assert!(run(&mut e, (&queue, &stored), 6_000).is_empty());
     assert_eq!(e.whole_jobs[&j.id], operation);
     assert_eq!(e.sched.queued_len(), 1);
+    let age = e.sched.queue_snapshot().oldest_age;
+    assert_eq!(age, Some(Duration::from_secs(3)));
+}
+
+/// Asserts that a whole-host job that fits nowhere marks a busy host in the first pass that
+/// sees it, whatever the deprecated `drain_after` is set to (none, 30 s, an hour): `j`,
+/// submitted at 10 s and passed at 10 s itself, has a mark written on `a` made at 10 s with
+/// its deadline a minute on, is shown holding `a` from then, and the summary counts it as
+/// holding with nothing waiting early. Catches: a request kept from a host until its
+/// `drain_after` has passed since its submit.
+#[test]
+fn a_whole_host_job_marks_a_busy_host_in_the_first_pass_whatever_drain_after_is() {
+    for after in [0, 30_000, 3_600_000] {
+        let tables = Tables::new();
+        tables.set_ms(10_000);
+        let j = tables.whole("j");
+        let mut e = engine(&[("a", &[1]), ("b", &[2])]);
+        let cfg = WholeNodeConfig {
+            drain_after_ms: after,
+            ..settings()
+        };
+        let queue = [j.clone()];
+        let steps = pass(&mut e, (&queue, &[]), Some(&cfg), 10_000);
+        assert_eq!(steps.len(), 1, "{after}");
+        let marked = written(&steps[0]);
+        assert_eq!(marked.host, host("a"), "{after}");
+        assert_eq!(marked.made, store(10_000), "{after}");
+        assert_eq!(marked.deadline, store(70_000), "{after}");
+        let state = e.sched.whole_state(e.whole_jobs[&j.id]);
+        let Some(WholeState::Holding { made, deadline, .. }) = state else {
+            panic!("{after}: not holding: {state:?}");
+        };
+        assert_eq!((made, deadline), (at(10_000), at(70_000)), "{after}");
+        let summary = e.sched.whole_summary().unwrap();
+        assert_eq!(summary.marks, 1, "{after}");
+        let waiting = BTreeMap::from([(WholeReason::Holding, 1)]);
+        assert_eq!(summary.waiting, waiting, "{after}");
+    }
 }
 
 /// Catches: a mark made and never written, a written mark that is written again at every
@@ -189,14 +244,15 @@ fn a_stored_mark_whose_host_said_hello_is_restored_as_it_is_stored() {
     assert_eq!(kept.tail_end, Some(at(90_000)));
 }
 
-/// Catches: a stored mark dropped before `claim_by` while its host may still say hello (a
-/// restart would lose every mark of an agent that is a few seconds late), a mark kept past
-/// it (a host that never comes back would hold the job's place for ever), and a job whose
-/// mark is dropped that is not marked again. With no hello, nothing is decided for `j` at
-/// 14 s and its stored mark stands; at 15 s the mark is deleted and the job, queued
-/// without it, is marked afresh.
+/// Catches: a stored mark given no wait (a restart or another server would begin it again), one
+/// given a wait by another clock or grace than the store's time plus `regain_grace`, a mark
+/// dropped before its stored wait ends while its host may still say hello, one kept past it (a
+/// host that never comes back would hold the job's place for ever), and a job whose mark is
+/// dropped that is not marked again. With no hello, `j`'s stored mark with no wait is given one
+/// at 4 s, until 19 s, and the job is not queued; with that wait stored, nothing is decided at
+/// 18.999 s; at 19 s the mark is deleted and the job, queued without it, is marked afresh.
 #[test]
-fn a_stored_mark_whose_host_never_says_hello_is_dropped_at_claim_by() {
+fn a_stored_mark_whose_host_never_says_hello_waits_until_its_stored_time() {
     let tables = Tables::new();
     let j = tables.whole("j");
     let mut e = engine(&[("a", &[1]), ("b", &[2])]);
@@ -204,23 +260,85 @@ fn a_stored_mark_whose_host_never_says_hello_is_dropped_at_claim_by() {
     let stored = [mark(&j, "a", (5_000, 65_000), None)];
     let none = hosts(&[]);
     let open = hosts(&["a", "b"]);
-    let early = run_with(&mut e, (&queue, &stored), (&none, &open), 14_000);
+    let first = run_with(&mut e, (&queue, &stored), (&none, &open), 4_000);
+    let wait = WholeJobStep::WaitForHello {
+        job: j.id.clone(),
+        host: host("a"),
+        by: store(19_000),
+    };
+    assert_eq!(first, [wait]);
+    assert!(e.whole_jobs.is_empty());
+    let stored = [waiting(stored[0].clone(), 19_000)];
+    let early = run_with(&mut e, (&queue, &stored), (&none, &open), 18_999);
     assert!(early.is_empty());
     assert!(e.whole_jobs.is_empty());
-    let steps = run_with(&mut e, (&queue, &stored), (&none, &open), 15_000);
+    let steps = run_with(&mut e, (&queue, &stored), (&none, &open), 19_000);
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[0], unmark(&j));
     let again = written(&steps[1]);
     assert_eq!(again.host, host("a"));
-    assert_eq!(again.made, store(15_000));
+    assert_eq!(again.made, store(19_000));
+    assert_eq!(again.hello_by, None);
     assert_eq!(e.whole_jobs.len(), 1);
+}
+
+/// Catches: a mark that waits for its host's hello given a wait or dropped by a pass that could
+/// not read the store's clock (it would judge the wait by no clock at all). With no reading, a
+/// stored mark with no wait and one whose wait ended long ago both stand, nothing is written,
+/// and neither job is queued.
+#[test]
+fn a_waiting_mark_stands_when_the_store_clock_cannot_be_read() {
+    let tables = Tables::new();
+    let (j, k) = (tables.whole("j"), tables.whole("k"));
+    let mut e = engine(&[("a", &[1]), ("b", &[2])]);
+    let queue = [j.clone(), k.clone()];
+    let stored = [
+        mark(&j, "a", (5_000, 65_000), None),
+        waiting(mark(&k, "b", (5_000, 65_000), None), 6_000),
+    ];
+    let (none, open) = (hosts(&[]), hosts(&["a", "b"]));
+    let whole = settings();
+    let input = WholeJobs {
+        queued: &queue,
+        marks: &stored,
+        hello: &none,
+        open: &open,
+        tainted: &BTreeSet::new(),
+        settings: Some(&whole),
+        store_now: None,
+    };
+    beat(&mut e, &["a", "b"], 100_000);
+    assert!(e.whole_jobs(&input, at(100_000)).is_empty());
+    assert!(e.whole_jobs.is_empty());
+}
+
+/// Catches: a stored mark taken back after its host said hello that keeps the wait it was given
+/// while the host was silent (a later silence would then drop the mark at once, with no grace),
+/// and one whose other fields move on the way back. `j`'s mark on `a`, waiting until 19 s, is
+/// taken back at 12 s once `a` said hello: the job is queued with it, and the mark is written
+/// again as stored but for the wait.
+#[test]
+fn a_mark_taken_back_after_its_hello_is_written_without_its_wait() {
+    let tables = Tables::new();
+    let j = tables.whole("j");
+    let mut e = engine(&[("a", &[1]), ("b", &[2])]);
+    let queue = [j.clone()];
+    let held = mark(&j, "a", (5_000, 65_000), Some(90_000));
+    let stored = [waiting(held.clone(), 19_000)];
+    let steps = run(&mut e, (&queue, &stored), 12_000);
+    assert_eq!(steps.len(), 1);
+    assert_eq!(*written(&steps[0]), held);
+    let kept = e.sched.whole_mark(e.whole_jobs[&j.id]).unwrap();
+    assert_eq!((kept.made, kept.deadline), (at(5_000), at(65_000)));
+    assert!(run(&mut e, (&queue, &[held]), 13_000).is_empty());
 }
 
 /// Catches: a stored mark on a host the engine cannot hold left standing under a job that
 /// holds no mark (the table would show a host held for it that holds nothing), or a job
 /// that is left unmarked for good. With the mark on `z`, which said hello and is no worker:
 /// a job that may already hold a host is marked on one the engine knows, and the stored mark
-/// is replaced; a job that must still wait has the stored mark deleted.
+/// is replaced; a job barred from every host it could hold, which marks none, has the stored
+/// mark deleted.
 #[test]
 fn a_stored_mark_the_scheduler_cannot_hold_is_replaced_or_deleted() {
     let tables = Tables::new();
@@ -233,9 +351,10 @@ fn a_stored_mark_the_scheduler_cannot_hold_is_replaced_or_deleted() {
     let steps = run_with(&mut e, (&queue, &stored), (&known, &open), 20_000);
     assert_eq!(steps.len(), 1);
     assert_eq!(written(&steps[0]).host, host("a"));
-    let later = Tables::new();
-    later.set_ms(15_000);
-    let waiting = later.whole("w");
+    let mut waiting = tables.whole("w");
+    for name in ["a", "b"] {
+        waiting.prepare_bars.insert(host(name), Exclusion::ForLife);
+    }
     let queue = [waiting.clone()];
     let stored = [mark(&waiting, "z", (5_000, 65_000), None)];
     let mut e = engine(&[("a", &[1]), ("b", &[2])]);

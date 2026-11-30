@@ -1,0 +1,25 @@
+# The shape of the farm's Linux hosts' flags file, its job runtime part (the connection and
+# identity part is js-agent.flags): the same flags in the same order, with the same kinds of value,
+# the farm's own egress endpoint a placeholder.
+#
+# The black-box driver does not pass these yet. Its job on the build farm runs as an ordinary
+# user with no capabilities, so the agent runs no job (--no-jobs: the crun runtime needs root), and
+# an agent that runs no job refuses each of these flags at start. They are kept here so the shape
+# of the farm's file stays whole, for the day the test runs jobs.
+#
+# When the farm's file gains, loses or changes a flag, change this file or js-agent.flags in the
+# same way.
+--image-allow=ghcr.io/komira-ai/
+--image-allow=docker.io/library/
+--egress=allow-list
+--egress-allow={egress_endpoint}
+# tierstore's file system roots, and its mount provider.
+--mount-root-ro=trees=/run/tierstore/fs/trees
+--mount-root=put=/run/tierstore/fs/put
+--mount-provider=tierstore=/var/lib/tierstore/provider.sock
+--mount-provider-user=tierstore=tierstore
+--mount-root-ro=tierstore-fs=/run/tierstore/fs
+# The per-second CPU and memory series of each job, and the host's per-second CPU.
+--cpu-series
+--host-second-samples
+--memory-series

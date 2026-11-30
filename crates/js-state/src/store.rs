@@ -1,13 +1,14 @@
 //! The state store trait.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::ops::Bound;
 
 use crate::clock::StoreTime;
 use crate::types::{
-    Changes, Commit, CommitStats, Cond, Conflict, ResumeToken, Revision, ScanPage, ScanRange,
-    StoreError, Txn, Versioned,
+    Changes, Commit, CommitStats, Cond, Conflict, Notice, ResumeToken, Revision, ScanPage,
+    ScanRange, StoreError, Txn, Versioned,
 };
 
 /// A durable, ordered key-value store with transactions, counters, time-to-live keys and
@@ -42,6 +43,24 @@ pub trait Store: Send + Sync {
     /// # Errors
     /// [`StoreError`] when the backend fails.
     fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError>;
+
+    /// The live rows of `keys`, each once, in key order: what [`Store::get`] answers for each,
+    /// with the keys that have no live row left out. An empty `keys` reads nothing. The
+    /// provided implementation calls [`Store::get`] for each key; the Postgres backend reads
+    /// them in one statement, so its rows are one snapshot of committed state.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the backend fails.
+    fn get_many(&self, keys: &[String]) -> Result<Vec<(String, Versioned)>, StoreError> {
+        let wanted: BTreeSet<&String> = keys.iter().collect();
+        let mut rows = Vec::with_capacity(wanted.len());
+        for key in wanted {
+            if let Some(row) = self.get(key)? {
+                rows.push((key.clone(), row));
+            }
+        }
+        Ok(rows)
+    }
 
     /// Every live key that starts with `prefix`, in key order.
     ///
@@ -129,6 +148,27 @@ pub trait Store: Send + Sync {
         Ok(self.apply_batch(vec![txn])?.swap_remove(0))
     }
 
+    /// Applies one transaction that `build` makes from the store's clock as read for this
+    /// transaction: a caller that stamps the time into the rows it writes (when a record was
+    /// made) takes the store's own reading this way, with no [`Store::now`] of its own before
+    /// the transaction. `build` returns `None` to decline: nothing is written then, and the
+    /// answer is `None`. It may be called again, with the reading of the new run, when the
+    /// backend runs the transaction again after a deadlock.
+    ///
+    /// The provided implementation reads [`Store::now`] and applies the transaction with
+    /// [`Store::txn`]. The Postgres backend reads its clock in the transaction's first round
+    /// trip instead.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the backend fails, its clock included: nothing is written then.
+    fn txn_stamped(
+        &self,
+        build: &mut dyn FnMut(StoreTime) -> Option<Txn>,
+    ) -> Result<Option<Result<Commit, Conflict>>, StoreError> {
+        let now = self.now()?;
+        build(now).map(|txn| self.txn(txn)).transpose()
+    }
+
     /// The committed head revision: every revision at or below it has committed. `None` for a
     /// store that cannot say, which is one only this process writes (its own writes are what a
     /// caller counts then). A caller that cached what it read compares two readings: equal
@@ -183,6 +223,19 @@ pub trait Store: Send + Sync {
             Ok(commit) => Claim::Committed(commit),
             Err(conflict) => Claim::Conflict(conflict),
         })
+    }
+
+    /// Tells the processes that listen to this store of `notices`, best effort: a caller sends
+    /// them after the commit of the writes they tell of, and a notice that is lost costs a
+    /// listener the wait for its next poll, since the rows, not the notices, decide. Nothing
+    /// is returned and nothing fails: a notice that cannot be sent is logged by the backend.
+    ///
+    /// The provided implementation tells no one: a store one process writes (SQLite, the
+    /// fake) has no other process to tell, and that process wakes its own waiters. The
+    /// Postgres backend sends each notice with `pg_notify` after the call's own commit, to the
+    /// listeners of [`crate::postgres::Listener`].
+    fn notify(&self, notices: &[Notice]) {
+        let _ = notices;
     }
 }
 
@@ -241,6 +294,10 @@ impl Store for std::sync::Arc<dyn Store> {
         (**self).get(key)
     }
 
+    fn get_many(&self, keys: &[String]) -> Result<Vec<(String, Versioned)>, StoreError> {
+        (**self).get_many(keys)
+    }
+
     fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
         (**self).scan_prefix(prefix)
     }
@@ -273,6 +330,13 @@ impl Store for std::sync::Arc<dyn Store> {
         (**self).txn(txn)
     }
 
+    fn txn_stamped(
+        &self,
+        build: &mut dyn FnMut(StoreTime) -> Option<Txn>,
+    ) -> Result<Option<Result<Commit, Conflict>>, StoreError> {
+        (**self).txn_stamped(build)
+    }
+
     fn head(&self) -> Result<Option<Revision>, StoreError> {
         (**self).head()
     }
@@ -283,6 +347,10 @@ impl Store for std::sync::Arc<dyn Store> {
         decide: &mut dyn FnMut(&mut dyn TxnRead) -> Option<Txn>,
     ) -> Result<Claim, StoreError> {
         (**self).claim_decide(claim, decide)
+    }
+
+    fn notify(&self, notices: &[Notice]) {
+        (**self).notify(notices);
     }
 }
 
@@ -392,7 +460,8 @@ mod tests {
     use super::{Span, Store, successor};
     use crate::clock::{Clock, ManualClock};
     use crate::fake::{Fake, Flaw};
-    use crate::types::{Cond, Revision, ScanRange, Txn};
+    use crate::recording::RecordingStore;
+    use crate::types::{Cond, Notice, Revision, ScanRange, Txn};
 
     /// A shared handle answers every call as the store it holds: a write through the handle
     /// is read back through the store and through the handle alike, the scans, the feed,
@@ -416,6 +485,10 @@ mod tests {
 
         let got = <Arc<dyn Store> as Store>::get(&handle, "k/a").expect("store");
         assert_eq!(got, inner.get("k/a").expect("store"));
+        let wanted = ["k/b".to_owned(), "k/a".to_owned(), "k/none".to_owned()];
+        let many = <Arc<dyn Store> as Store>::get_many(&handle, &wanted).expect("store");
+        assert_eq!(many, inner.get_many(&wanted).expect("store"));
+        assert_eq!(many.len(), 2);
         assert_eq!(got.map(|row| row.value), Some(b"1".to_vec()));
         let keys = |rows: Vec<(String, crate::types::Versioned)>| {
             rows.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
@@ -440,14 +513,44 @@ mod tests {
         assert_eq!(<Arc<dyn Store> as Store>::reap_expired(&handle), Ok(1));
         assert_eq!(inner.get("k/c").expect("store"), None);
 
-        // The feed holds four rows now (three puts and the expiry); a trim through the
+        // A stamped transaction through the handle is built from the store's clock and
+        // committed to the store underneath.
+        let stamped = <Arc<dyn Store> as Store>::txn_stamped(&handle, &mut |now| {
+            assert_eq!(now, clock.now());
+            Some(Txn::new().put("s/a", b"4".to_vec(), Cond::Absent))
+        });
+        assert!(matches!(stamped, Ok(Some(Ok(_)))), "{stamped:?}");
+        assert_eq!(
+            inner.get("s/a").expect("store").map(|row| row.value),
+            Some(b"4".to_vec())
+        );
+
+        // The feed holds five rows now (four puts and the expiry); a trim through the
         // handle removes the first two from the store underneath.
         assert_eq!(
             <Arc<dyn Store> as Store>::trim_feed(&handle, Revision(2)),
             Ok(2)
         );
         let left = inner.changes(Revision(2), 10).expect("store");
-        assert_eq!(left.rows.len(), 2);
+        assert_eq!(left.rows.len(), 3);
+    }
+
+    /// A shared handle sends its notices through the store it holds, and a store that has no
+    /// one to tell (the fake) takes them and changes nothing. It catches a handle that drops
+    /// the notices (the provided implementation) instead of passing them on.
+    #[test]
+    fn a_shared_handle_sends_its_notices_through_the_store_it_holds() {
+        let clock = Arc::new(ManualClock::default());
+        let fake: Arc<dyn Store> = Arc::new(Fake::with_flaw(clock, Flaw::None));
+        let recording = Arc::new(RecordingStore::new(Arc::clone(&fake)));
+        let handle: Arc<dyn Store> = recording.clone();
+        let sent = [Notice {
+            channel: "queue".to_owned(),
+            payload: String::new(),
+        }];
+        <Arc<dyn Store> as Store>::notify(&handle, &sent);
+        assert_eq!(recording.notices(), sent);
+        assert_eq!(fake.changes(Revision(0), 10).expect("store").rows, []);
     }
 
     // Catches a successor that steps into the surrogate gap (no char there, so the

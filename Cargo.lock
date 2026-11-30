@@ -1137,7 +1137,6 @@ dependencies = [
  "js-agent-wire",
  "js-bundle",
  "js-caps",
- "js-cli",
  "js-client",
  "js-contain",
  "js-jobs",
@@ -1167,6 +1166,7 @@ dependencies = [
  "prost",
  "rcgen",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -1243,6 +1243,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-blackbox"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "js-client",
+ "js-lease-server",
+ "js-system-clock",
+ "js-testkit",
+ "js-types",
+ "rcgen",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "js-bundle"
 version = "0.1.0"
 dependencies = [
@@ -1306,13 +1321,10 @@ dependencies = [
  "hyper",
  "js-client",
  "js-conformance",
- "js-lease-server",
  "js-proto",
  "js-testkit",
- "js-types",
  "prost",
  "prost-reflect",
- "rcgen",
  "rustix",
  "serde_json",
  "thiserror",
@@ -1341,6 +1353,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tonic",
+ "tracing",
+ "tracing-subscriber",
  "ureq",
  "webpki-roots",
 ]
@@ -1431,6 +1445,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-fake-mount-provider"
+version = "0.1.0"
+dependencies = [
+ "hyper-util",
+ "js-proto",
+ "js-testkit",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
 name = "js-guest"
 version = "0.1.0"
 dependencies = [
@@ -1451,6 +1476,17 @@ name = "js-guest-wire"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "js-handover-check"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "js-testkit",
  "serde",
  "serde_json",
  "thiserror",
@@ -1615,6 +1651,7 @@ name = "js-mac-pool"
 version = "0.1.0"
 dependencies = [
  "js-bundle",
+ "js-treestore",
  "thiserror",
 ]
 
@@ -1625,6 +1662,7 @@ dependencies = [
  "clap",
  "js-testkit",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -1633,10 +1671,8 @@ dependencies = [
 name = "js-mac-provision"
 version = "0.1.0"
 dependencies = [
- "clap",
  "js-mac-session",
  "js-testkit",
- "rustix",
  "thiserror",
 ]
 
@@ -1644,24 +1680,9 @@ dependencies = [
 name = "js-mac-session"
 version = "0.1.0"
 dependencies = [
- "clap",
- "core-foundation",
- "hex",
  "js-testkit",
- "js-types",
  "libc",
- "objc2",
- "objc2-foundation",
- "objc2-open-directory",
  "rustix",
- "security-framework",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "time",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -4217,9 +4238,9 @@ dependencies = [
  "js-cli",
  "js-client",
  "js-elastic",
+ "js-handover-check",
  "js-lease-server",
  "js-mac-provision",
- "js-mac-session",
  "js-oci",
  "js-proto",
  "js-testkit",

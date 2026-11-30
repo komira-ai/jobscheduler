@@ -132,8 +132,8 @@ async fn a_placement_counts_its_wait_and_one_that_does_not_commit_a_failed_write
 
 /// Asserts that each pass over the queued jobs tells the meter where it took the job tables
 /// from: read from the store at first; kept with a submit's job added when the submit's commit
-/// is the only write since; read again after the placement that pass wrote; and kept with no
-/// write since. It catches a sink that drops the count or counts it under another label.
+/// is the only write since; brought up to date from the store's feed after the placement that
+/// pass wrote; and kept with no write since. It catches a sink that drops the count or counts it under another label.
 #[test]
 fn a_pass_counts_where_it_took_the_job_tables_from() {
     let mut rig = clocked_rig("metrics_tables", true, JobLimits::default());
@@ -144,7 +144,7 @@ fn a_pass_counts_where_it_took_the_job_tables_from() {
         counts.map(|count| count.load(Ordering::Relaxed))
     };
     rig.agents.place_jobs();
-    assert_eq!(from(&recorder), [1, 0, 0]);
+    assert_eq!(from(&recorder), [1, 0, 0, 0]);
     let id = JobId::parse("submitted").unwrap();
     let new = NewJob {
         id: Some(id.clone()),
@@ -156,10 +156,10 @@ fn a_pass_counts_where_it_took_the_job_tables_from() {
     assert!(rig.agents.note_inserted(&inserted));
     rig.agents.place_jobs();
     assert_eq!(rig.job(&id).state, JobState::Placed);
-    assert_eq!(from(&recorder), [1, 0, 1]);
+    assert_eq!(from(&recorder), [1, 0, 1, 0]);
     rig.agents.place_jobs();
     rig.agents.place_jobs();
-    assert_eq!(from(&recorder), [2, 1, 1]);
+    assert_eq!(from(&recorder), [1, 1, 1, 1]);
 }
 
 /// Takes `host` out of the registry as the scaler does when its provider reads it gone.
@@ -169,6 +169,9 @@ fn remove(rig: &Rig, host: &str) {
     registry.drain(&host).unwrap();
     registry.release_host(&host).unwrap();
     registry.remove(&host).unwrap();
+    // The scaler's removal deletes the host's row too: what the job pass reads absent.
+    let row = rig.jobs.read_node(&host).unwrap().unwrap();
+    assert_eq!(rig.jobs.forget_node(&host, row.version), Ok(true));
 }
 
 /// A running job of `host`'s, as its agent `agent` lists it.
@@ -270,5 +273,134 @@ fn the_first_meter_of_the_agent_side_stays() {
             second.lost.load(Ordering::Relaxed)
         ),
         (1, 0)
+    );
+}
+
+/// Asserts that the server's recorder counts each queue status a pass writes, and none for a
+/// pass that writes none, and that a scrape serves that count: a job no host can run (64
+/// cores) gets its first status from the first pass (1), the next pass changes nothing (still
+/// 1), and a second such job's first pass writes its status alone (2). It catches a server
+/// that drops the placer's count, forwards it to nothing, or counts a pass that wrote nothing.
+#[test]
+fn a_pass_counts_each_queue_status_it_writes_and_none_when_it_writes_none() {
+    let mut rig = clocked_rig("metrics_status_writes", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    let written = |recorder: &Recorder| recorder.queue_status_writes.load(Ordering::Relaxed);
+    let huge = |id: &str| {
+        let mut spec = spec();
+        spec.needs =
+            js_jobs::Needs::Shape(js_types::Resources::new(64_000, 1 << 30, 0, None).unwrap());
+        NewJob {
+            id: Some(JobId::parse(id).unwrap()),
+            spec,
+            priority: 0,
+            client: None,
+        }
+    };
+    rig.jobs.insert_queued(huge("huge-1")).unwrap();
+    rig.agents.place_jobs();
+    assert_eq!(written(&recorder), 1);
+    rig.agents.place_jobs();
+    assert_eq!(written(&recorder), 1);
+    rig.jobs.insert_queued(huge("huge-2")).unwrap();
+    rig.agents.place_jobs();
+    assert_eq!(written(&recorder), 2);
+    let shared = super::tests::shared_over(&rig);
+    let mut text = String::new();
+    super::work::write(&mut text, &super::work::Work::now(&shared, &recorder));
+    assert!(
+        text.contains("\njs_queue_status_writes_total 2\n"),
+        "{text}"
+    );
+}
+
+/// Asserts that each placement pass is timed under its kind, from its read of the hosts to its
+/// end: the tick's pass under `always`, a heartbeat's under `if-changed` whether it then ran or
+/// was skipped, each 7 ms by the meter's clock. It catches a pass left untimed, one timed under
+/// the other kind, and a skipped pass that is not counted.
+#[test]
+fn each_placement_pass_is_timed_under_its_kind() {
+    let mut rig = clocked_rig("metrics_placement_passes", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    rig.agents.place_jobs();
+    rig.agents.place_jobs_after_beat();
+    rig.agents.place_jobs_after_beat();
+    let text = rendered(&recorder);
+    let name = "js_placement_pass_duration_seconds";
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            line.starts_with(&format!("{name}_sum")) || line.starts_with(&format!("{name}_count"))
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "js_placement_pass_duration_seconds_sum{pass=\"always\"} 0.007",
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_sum{pass=\"if-changed\"} 0.014",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 2",
+        ]
+    );
+}
+
+/// Asserts that a placement pass over a queue of three jobs, one that fits `host-a` and two
+/// that no host can run (64 cores), is timed once and counts the three it examined and the one
+/// it placed under `always`; and that the heartbeat's pass after it, which runs because the
+/// placement wrote, counts the two left examined and none placed under `if-changed`. It
+/// catches a pass whose examined jobs are not counted, counted as the jobs placed, or counted
+/// under the other kind, and a count told more than once for one pass.
+#[test]
+fn a_placement_pass_counts_the_queued_jobs_it_examined_and_placed() {
+    let mut rig = clocked_rig("metrics_pass_jobs", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    let fits = queue(&rig, "fits");
+    for id in ["huge-1", "huge-2"] {
+        let mut spec = spec();
+        spec.needs =
+            js_jobs::Needs::Shape(js_types::Resources::new(64_000, 1 << 30, 0, None).unwrap());
+        let new = NewJob {
+            id: Some(JobId::parse(id).unwrap()),
+            spec,
+            priority: 0,
+            client: None,
+        };
+        rig.jobs.insert_queued(new).unwrap();
+    }
+    let counts = |recorder: &Recorder| {
+        let text = rendered(recorder);
+        let kept = text.lines().filter(|line| {
+            line.starts_with("js_placement_pass_duration_seconds_count")
+                || line.starts_with("js_placement_pass_jobs_")
+        });
+        kept.map(str::to_owned).collect::<Vec<String>>()
+    };
+    rig.agents.place_jobs();
+    assert_eq!(rig.job(&fits).state, JobState::Placed);
+    assert_eq!(
+        counts(&recorder),
+        [
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 0",
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 3",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 0",
+            "js_placement_pass_jobs_placed_total{pass=\"always\"} 1",
+            "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
+        ]
+    );
+    rig.agents.place_jobs_after_beat();
+    assert_eq!(
+        counts(&recorder),
+        [
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 1",
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 3",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 2",
+            "js_placement_pass_jobs_placed_total{pass=\"always\"} 1",
+            "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
+        ]
     );
 }

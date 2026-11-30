@@ -279,6 +279,7 @@ fn an_image_may_be_empty_only_beside_layers() {
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 network: Default::default(),
+                local_mounts: false,
             });
         },
         "run",
@@ -582,7 +583,8 @@ fn an_unknown_layer_kind_or_mount_mode_reads_as_an_unknown_command() {
             vec![
                 Command::Unknown,
                 Command::JobStop {
-                    job_id: "job-0".into()
+                    job_id: "job-0".into(),
+                    reason: None,
                 },
                 Command::JobStart(Box::new(start())),
             ]

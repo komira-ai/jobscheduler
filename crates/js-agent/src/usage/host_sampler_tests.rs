@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{CpuTicks, HostSampler, HostStatistics, VmPages};
-use crate::lifecycle::RunningLease;
 use crate::usage::{
-    Collector, HostCpu, LeaseCgroup, NodeSampler, Outbox, Sample, SampleError, UsageClock,
+    Collector, HostCpu, LeaseCgroup, NodeSampler, Outbox, RunningLease, Sample, SampleError,
+    UsageClock,
 };
 
 /// Counters that give each CPU reading of `ticks` in turn (none once they are used up), and
@@ -91,8 +91,11 @@ fn a_sample_is_the_host_s_busy_time_and_memory_as_the_node_s() {
             cpu_usage_usec: 1_600_000,
             host_cpu_usec: 1_600_000,
             host_cpu_pressure_some_usec: None,
+            actions_oom_events: None,
             working_set_bytes: 3 << 30,
             host_nonfile_bytes: Some(3 << 30),
+            host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             active_file_bytes: 0,
             cpu_limited: false,
             leases: Vec::new(),
@@ -295,8 +298,11 @@ impl NodeSampler for NoLeases {
             cpu_usage_usec: 0,
             host_cpu_usec: 0,
             host_cpu_pressure_some_usec: None,
+            actions_oom_events: None,
             working_set_bytes: 0,
             host_nonfile_bytes: None,
+            host_swap_used_bytes: None,
+            agent_rss_bytes: None,
             active_file_bytes: 0,
             cpu_limited: false,
             leases: Vec::new(),

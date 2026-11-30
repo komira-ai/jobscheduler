@@ -4,17 +4,17 @@
 //! the engine places on, and the placer the registry is given.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use clap::ValueEnum;
 use js_registry::PoolConfig;
-use js_sched::{Backfill, MemoryPercent};
+use js_sched::MemoryPercent;
 use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize, Curves};
 
-use super::{CpuSlack, CurveSetting, PackLimit};
+use super::backfill::BackfillSetting;
+use super::{Config, CpuSlack, CurveSetting, PackLimit, Tunings};
 use crate::clock::SharedClock;
 use crate::error::StartupError;
-use crate::file::Registering;
+use crate::file::{AgentKeys, Registering};
 use crate::sched::engine::Settings;
 use crate::sched::map;
 use crate::sched::place::SchedPlacer;
@@ -86,20 +86,56 @@ pub(crate) fn split(pool: PoolConfig) -> (PoolConfig, MemoryPercent) {
     (pool.booking_whole_memory(), percent)
 }
 
-/// The operator's two load settings of the placement engine: how far above a host's cores it
-/// may be charged, and how full a host is packed before the least full one is chosen.
+/// The operator's load settings of the placement engine: how far above a host's cores it
+/// may be charged, how full a host is packed before the least full one is chosen, and the
+/// scoring settings of [`Tunings`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LoadSetting {
     /// `--cpu-slack`.
     pub(crate) cpu_slack: CpuSlack,
     /// `--pack-limit`.
     pub(crate) pack_limit: PackLimit,
+    /// `--score-balance`, `--score-slack-tolerance-ppm` and `--key-share-percent`, each as
+    /// given or `None`.
+    pub(crate) tunings: Tunings,
 }
 
 impl LoadSetting {
-    /// js-sched's load settings with both values and every other setting at its default.
+    /// The settings the `[server]` table gives, each absent one the engine's default.
+    pub(crate) fn of_file(keys: &AgentKeys) -> Self {
+        Self {
+            cpu_slack: keys.cpu_slack().unwrap_or_default(),
+            pack_limit: keys.pack_limit().unwrap_or_default(),
+            tunings: keys.tunings(),
+        }
+    }
+
+    /// js-sched's load settings with the values given and every other setting at its
+    /// default.
     fn load_config(self) -> js_sched::LoadConfig {
-        self.pack_limit.apply(self.cpu_slack.load_config())
+        let load = self.pack_limit.apply(self.cpu_slack.load_config());
+        self.tunings.apply(load)
+    }
+}
+
+impl Config {
+    /// The CPU slack of the placement engine (`--cpu-slack`, or `server.cpu_slack`): the
+    /// value given, or the engine's default, 1.1x.
+    pub fn cpu_slack(&self) -> CpuSlack {
+        self.agents.load.cpu_slack
+    }
+
+    /// The pack limit of the placement engine (`--pack-limit`, or `server.pack_limit`): the
+    /// value given, or the engine's default, 0.5.
+    pub fn pack_limit(&self) -> PackLimit {
+        self.agents.load.pack_limit
+    }
+
+    /// The scoring settings of the placement engine (`--score-balance`,
+    /// `--score-slack-tolerance-ppm` and `--key-share-percent`, or their keys of `[server]`):
+    /// each value given, `None` for each left to the engine's default.
+    pub fn tunings(&self) -> Tunings {
+        self.agents.load.tunings
     }
 }
 
@@ -107,17 +143,18 @@ impl LoadSetting {
 /// the pack limit), the share
 /// `memory` of each host's memory, the `cold` size of a job class with no estimate (and
 /// `cold_on`, the cold memory and the cold CPU of the jobs of each operating system the server
-/// names), the `curves` mode (`--placement-curves`) and its hosts and wait bound, and backfill: work may backfill a host a
-/// whole-node request has set aside, up to `max_lease_wall` (`server.max_lease_wall`; none: any
-/// wall time). `clock` is the registry's.
+/// names), the `curves` mode (`--placement-curves`) and its hosts, and
+/// `backfill`: whether work may backfill a host a whole-node request has set aside, up to
+/// which wall time and with which margin ([`BackfillSetting::engine`]). `clock` is the
+/// registry's.
 pub(crate) fn placer(
-    max_lease_wall: Option<Duration>,
+    backfill: BackfillSetting,
     load: LoadSetting,
     (memory, cold, curves): (MemoryPercent, ColdSize, CurveSetting),
     cold_on: ColdOn,
     clock: &SharedClock,
 ) -> Arc<SchedPlacer> {
-    let settings = settings_of(max_lease_wall, load, (memory, cold, curves.mode));
+    let settings = settings_of(backfill, load, (memory, cold, curves.mode));
     let placer = SchedPlacer::new(settings, clock.clone());
     Arc::new(
         placer
@@ -139,13 +176,12 @@ pub(crate) struct ColdOn {
 
 /// The engine's settings from the server's configuration, as [`placer`] takes them.
 fn settings_of(
-    max_lease_wall: Option<Duration>,
+    backfill: BackfillSetting,
     load: LoadSetting,
     (memory, cold, curves): (MemoryPercent, ColdSize, Curves),
 ) -> Settings {
-    let ceiling = max_lease_wall.unwrap_or(Duration::MAX);
     Settings {
-        backfill: Backfill::enforced(ceiling),
+        backfill: backfill.engine(),
         load: load.load_config(),
         memory,
         cold,
@@ -162,6 +198,7 @@ pub(crate) fn checked(head: String, pool: &Registering) -> Result<String, Startu
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     use js_types::{ProviderId, ResourceClass, Resources, Shape};
 
@@ -208,14 +245,80 @@ mod tests {
         let load = LoadSetting {
             cpu_slack: CpuSlack::parse("1.5").unwrap(),
             pack_limit: PackLimit::parse("0.65").unwrap(),
+            tunings: Tunings::default(),
         };
-        let made = settings_of(None, load, (memory, cold, Curves::Off));
+        let made = settings_of(
+            BackfillSetting::default(),
+            load,
+            (memory, cold, Curves::Off),
+        );
         assert_eq!(made.load.pack_limit_permille, 650);
         assert_eq!(made.load.s_cpu_permille, 500);
         let default = js_sched::LoadConfig::default();
         assert_eq!(made.load.s_mem_permille, default.s_mem_permille);
-        let plain = settings_of(None, LoadSetting::default(), (memory, cold, Curves::Off));
+        let plain = settings_of(
+            BackfillSetting::default(),
+            LoadSetting::default(),
+            (memory, cold, Curves::Off),
+        );
         assert_eq!(plain.load, default);
+    }
+
+    /// Asserts that the settings the engine is built with carry the backfill setting given:
+    /// the switch, the margin and the ceiling. Catches the setting replaced by a fixed one on
+    /// the way to the engine.
+    #[test]
+    fn the_backfill_setting_reaches_the_engine_settings() {
+        let (memory, cold) = (MemoryPercent::clamped(100), ColdSize::default());
+        let load = LoadSetting::default();
+        let hour = Duration::from_secs(3_600);
+        let margin = Duration::from_secs(90);
+        let on = BackfillSetting::of((None, Some(margin)), hour);
+        let made = settings_of(on, load, (memory, cold, Curves::Off));
+        let enforced = js_sched::Backfill::enforced(hour).with_margin(margin);
+        assert_eq!(made.backfill, enforced);
+        let off = BackfillSetting::of((Some(false), None), hour);
+        let made = settings_of(off, load, (memory, cold, Curves::Off));
+        assert_eq!(made.backfill, js_sched::Backfill::default());
+        let plain = settings_of(
+            BackfillSetting::default(),
+            load,
+            (memory, cold, Curves::Off),
+        );
+        let default = crate::job_api::submit::DEFAULT_MAX_JOB_WALL;
+        assert_eq!(plain.backfill, js_sched::Backfill::enforced(default));
+    }
+
+    /// Behaviour: the settings the engine is built with carry the score balance, the slack
+    /// tolerance and the key share given, beside the CPU slack and the pack
+    /// limit given, and js-sched's defaults for the rest. Catches a tuning read and then
+    /// dropped before the engine, and one that resets the slack or the pack limit.
+    #[test]
+    fn the_tunings_reach_the_engine_settings() {
+        let (memory, cold) = (MemoryPercent::clamped(100), ColdSize::default());
+        let load = LoadSetting {
+            cpu_slack: CpuSlack::parse("1.2").unwrap(),
+            pack_limit: PackLimit::parse("0.8").unwrap(),
+            tunings: Tunings {
+                score_balance: Some(2),
+                score_slack_tolerance_ppm: Some(5_000),
+                key_share_percent: Some(50),
+            },
+        };
+        let made = settings_of(
+            BackfillSetting::default(),
+            load,
+            (memory, cold, Curves::Off),
+        );
+        let want = js_sched::LoadConfig {
+            s_cpu_permille: 200,
+            pack_limit_permille: 800,
+            score_balance: 2,
+            score_slack_tol_ppm: 5_000,
+            key_share_percent: 50,
+            ..js_sched::LoadConfig::default()
+        };
+        assert_eq!(made.load, want);
     }
 
     /// Asserts that the settings the engine is built with carry the `curves` mode given,
@@ -227,7 +330,7 @@ mod tests {
         let memory = MemoryPercent::clamped(100);
         let cold = ColdSize::default();
         for curves in [Curves::Shadow, Curves::Off] {
-            let made = settings_of(None, slack, (memory, cold, curves));
+            let made = settings_of(BackfillSetting::default(), slack, (memory, cold, curves));
             assert_eq!(made.curves, curves);
             assert_eq!(made.cold, cold);
             assert_eq!(made.memory, memory);
@@ -235,11 +338,11 @@ mod tests {
     }
 
     /// Asserts that the placer the server builds reports a curve view (as `/metrics` reads
-    /// it) exactly when its mode is `on`, with the hosts and the wait bound given, and none
-    /// under `off` and `shadow`, whatever hosts and wait bound are given. Catches a mode that
+    /// it) exactly when its mode is `shadow` or `on`, with the hosts given, and none under
+    /// `off`, whatever hosts are given. Catches a mode that
     /// does not reach the placer and curve settings that turn the mode on by themselves.
     #[test]
-    fn the_placer_reports_a_curve_view_only_at_on() {
+    fn the_placer_reports_a_curve_view_only_at_shadow_and_on() {
         let clock = SharedClock::new(js_types::ManualClock::new(
             js_types::Timestamp::from_millis(0),
         ));
@@ -248,11 +351,12 @@ mod tests {
             hosts: js_sched_placer::curves::CurveHosts::new(
                 [js_types::HostId::new("h-1").unwrap()].into(),
             ),
-            max_wait: Duration::from_secs(0),
+            kinds: Default::default(),
+            memory_hosts: js_sched_placer::curves::MemoryCurveHosts::default(),
         };
         for (mode, viewed) in [
             (Curves::Off, false),
-            (Curves::Shadow, false),
+            (Curves::Shadow, true),
             (Curves::On, true),
         ] {
             let curves = CurveSetting {
@@ -261,7 +365,7 @@ mod tests {
             };
             let load = LoadSetting::default();
             let made = placer(
-                None,
+                BackfillSetting::default(),
                 load,
                 (memory, cold, curves),
                 ColdOn::default(),

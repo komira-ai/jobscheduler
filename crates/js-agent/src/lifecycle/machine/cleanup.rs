@@ -2,9 +2,16 @@
 //! cleanup in order. The container's removal and the removal of the run's directories run off
 //! the worker when the runtime ([`Runtime::removing`]) and the lifecycle
 //! ([`Lifecycle::with_cleanup_threads`]) can: the job waits in its stage until they answer,
-//! and every other job, a start among them, goes on meanwhile.
+//! and every other job, a start among them, goes on meanwhile. So does the wait of the
+//! post-job checks for the host to settle ([`CheckHook::poll`]): the job waits in
+//! [`Stage::Checks`] until it has passed on the lifecycle's clock, and the next step after
+//! that takes the second look.
+//!
+//! [`CheckHook::poll`]: crate::lifecycle::CheckHook::poll
 
 use std::path::{Path, PathBuf};
+
+use js_agent_wire::Outcome;
 
 use super::Lifecycle;
 use super::job::{
@@ -13,7 +20,9 @@ use super::job::{
 };
 use super::run_dirs::{DirsRemoval, RunDirs};
 use crate::lifecycle::runtime::{Removal, RunHandle, Runtime, Status, Whereabouts};
-use crate::lifecycle::{CheckFinding, Event, FilesRoot, Finding, Finished, ScratchRoot, code};
+use crate::lifecycle::{
+    CheckFinding, Checked, Event, FilesRoot, Finding, Finished, ScratchRoot, code,
+};
 
 /// How often a finished run's usage that stays nonzero is reported again while the agent
 /// waits for it (one hour).
@@ -117,14 +126,14 @@ impl Lifecycle {
                 };
                 // What ended the job is what happened, not what the agent meant to do: an
                 // exit that came before any stop was sent is the job's own, whether the
-                // stop was merely asked for (a `Stop` applied since the last step) or
+                // stop was merely asked for (a `JobStop` applied since the last step) or
                 // failed (the runtime refused it). A container that is gone has nothing to
                 // tell, so the cause stands.
                 let cause = job.cause.filter(|_| exit.is_none() || job.stop_sent);
                 let (how, status) = outcome(cause, exit);
                 // A result read back from the state root is the one to send: the exit of a
                 // container taken over after the agent had reported it makes no second.
-                if !job.silent && job.result.is_none() {
+                if job.result.is_none() {
                     let mut result = job.report(how, status, cause_detail(cause));
                     // The container is still there: it is removed in the next stage. A log
                     // that cannot be read costs the result its tail and nothing else. What the
@@ -142,6 +151,9 @@ impl Lifecycle {
                     }
                     job.result = Some(result);
                     job.input_failure = input_failure(job.cause, how, runtime.input_failure(&id));
+                    // A kill its host's memory made is told only of a job that failed by
+                    // itself: a stop the agent made, or a limit's, is what ended the others.
+                    job.host_memory = how == Outcome::Failed && runtime.host_memory_kill(&id);
                     events.push(Event::ResultReady {
                         run_id: job.run_id.clone(),
                         booked: job.booked(),
@@ -156,10 +168,13 @@ impl Lifecycle {
 
     /// Takes one finished job through the cleanup, in order, as far as it goes
     /// ([`Lifecycle::clean_pass`]), and keeps when each step was done and how long the worker
-    /// spent on it; once the slot is free, [`Event::Cleaned`] carries that.
+    /// spent on it; once the slot is free, [`Event::Cleaned`] carries that. A job that is not
+    /// in its cleanup has none to take further: a run that waits to start is cleaned once it
+    /// ends (its stage holds the start), and a running, blocked or freed job has nothing to
+    /// clean. Every step asks this of every job, and the pass builds the books of the other
+    /// jobs, so it is made only for a job in its cleanup.
     pub(super) fn clean(&mut self, index: usize, events: &mut Vec<Event>) {
         if !self.jobs[index].stage.cleaning() {
-            self.clean_pass(index, events);
             return;
         }
         let began = self.clock.now_ms();
@@ -193,10 +208,6 @@ impl Lifecycle {
     /// ends the pass with the slot still booked, and so does a removal still under way off
     /// the worker, whose answer a later step takes.
     fn clean_pass(&mut self, index: usize, events: &mut Vec<Event>) {
-        // A run that waits to start is cleaned once it ends (its stage holds the start).
-        if matches!(self.jobs[index].stage, Stage::Preparing(_)) {
-            return;
-        }
         // The containers of the other jobs still on the host: those the lifecycle holds, and
         // those whose create is under way off the worker, which may have made the run's
         // group and started its processes before the lifecycle takes the answer (a busy
@@ -233,6 +244,14 @@ impl Lifecycle {
             .filter(|(other, job)| *other != index && job.stage != Stage::Freed)
             .filter_map(|(_, job)| self.runtime.mounts_of(&job.run_id))
             .collect();
+        // The checks of another job wait for their second look: this job's look after it,
+        // so that the checks judge one job at a time against the baseline, as they did
+        // when the wait held the worker.
+        let other_waits = self
+            .jobs
+            .iter()
+            .enumerate()
+            .any(|(other, job)| other != index && job.checks_due.is_some());
         let Self {
             jobs,
             runtime,
@@ -394,14 +413,30 @@ impl Lifecycle {
                         return;
                     }
                 },
+                // The checks are asked as a step that does not wait: a first look that
+                // would wait for the host to settle answers how long, and the job waits here
+                // with its slot booked until then, while the worker goes on with the rest.
                 Stage::Checks => {
-                    let verdict = checks.run(&Finished {
+                    let now = clock.now_ms();
+                    if other_waits || job.checks_due.is_some_and(|due| now < due) {
+                        return;
+                    }
+                    let polled = checks.poll(&Finished {
                         run_id: &run_id,
                         live: &live,
                         slot: job.slot,
                         live_slots: &live_slots,
                         held_mounts: &held_mounts,
                     });
+                    let verdict = match polled {
+                        Checked::Wait(wait) => {
+                            let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+                            job.checks_due = Some(now.saturating_add(wait));
+                            return;
+                        }
+                        Checked::Done(verdict) => verdict,
+                    };
+                    job.checks_due = None;
                     // What the check saw change that does not taint the host is logged first,
                     // whatever it returned: it never taints, holds the job or quarantines a slot.
                     for note in checks.notes() {

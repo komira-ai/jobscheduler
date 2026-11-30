@@ -7,6 +7,8 @@
 #[path = "load_rig/mod.rs"]
 mod load_rig;
 
+use std::collections::BTreeSet;
+
 use js_sched::{LoadConfig, LoadView};
 use js_types::sched::usage::{LeaseCost, key_hash};
 use js_types::sched::{Failure, LeaseId, Outcome, Resources, StartLease};
@@ -829,4 +831,41 @@ fn covered_leases_are_charged_all_of_their_predicted_cores_by_default() {
         r.action(1_000, GIB, Some(warm(last, 0)));
         assert_eq!(leases(&r.tick()).len(), usize::from(admitted), "{last} m");
     }
+}
+
+/// The leases of `held` as a set.
+fn set(held: &[LeaseId]) -> BTreeSet<LeaseId> {
+    held.iter().copied().collect()
+}
+
+/// Asserts that the leases a worker reports as covered are those the newest accepted reading
+/// lists as running for its whole window, and not one placed inside it: none for a worker that
+/// is not registered, for one with no lease, and for leases no reading has listed (the baseline
+/// lists none); two leases the next window lists are covered; two placed after that reading are
+/// not, and still are not when the next window is of the first two alone; a window that lists
+/// all four covers all four, and one that lists none covers none. Catches covered leases taken
+/// from the leases the scheduler holds, not from the reading, and a lease placed inside the
+/// newest window counted as one the measurement holds.
+#[test]
+fn covered_leases_are_those_the_newest_reading_lists_and_not_those_placed_inside_its_window() {
+    let mut r = Rig::on();
+    assert_eq!(r.s.covered_leases(&w("a")), BTreeSet::new(), "unknown");
+    r.up("a", node());
+    assert_eq!(r.s.covered_leases(&w("a")), BTreeSet::new(), "no lease");
+    r.baseline("a");
+    let first = fill(&mut r, 2, warm(500, 0));
+    assert_eq!(first.len(), 2);
+    assert_eq!(r.s.covered_leases(&w("a")), BTreeSet::new(), "not listed");
+    r.window("a", 1_000, 0, &first);
+    assert_eq!(r.s.covered_leases(&w("a")), set(&first), "listed");
+    let second = fill(&mut r, 2, warm(500, 0));
+    assert_eq!(second.len(), 2);
+    assert_eq!(r.s.covered_leases(&w("a")), set(&first), "placed after it");
+    r.window("a", 1_000, 0, &first);
+    assert_eq!(r.s.covered_leases(&w("a")), set(&first), "not listed again");
+    let all = [first.clone(), second].concat();
+    r.window("a", 1_000, 0, &all);
+    assert_eq!(r.s.covered_leases(&w("a")), set(&all), "all four listed");
+    r.window("a", 1_000, 0, &[]);
+    assert_eq!(r.s.covered_leases(&w("a")), BTreeSet::new(), "none listed");
 }

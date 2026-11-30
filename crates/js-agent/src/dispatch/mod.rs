@@ -12,12 +12,13 @@
 //!   this host) leaves the agent as it was: no poll is ever sent, and every start and stop
 //!   arrives in a heartbeat's reply.
 //! - A welcome with it makes the [`Session`] publish a [`Route`] (the host, the epoch, the
-//!   session secret, the host credential in use) in the [`Cell`] it was given
+//!   session secret) in the [`Cell`] it was given
 //!   ([`Session::with_dispatch`]). A later welcome replaces the route, and one without the
 //!   flag withdraws it.
 //! - The poller ([`serve`]) runs on a thread of its own beside the heartbeat loop, and
-//!   makes a transport for each poll through the same connector, server, login and CA the
-//!   session's was made with, with the host credential the session adopted ([`Dial`]). The
+//!   makes its transport through the same connector, server, login and CA the session's was
+//!   made with ([`Dial`]). It keeps that transport for every poll, as the session keeps its
+//!   own for every heartbeat, and makes a new one only when none could be made. The
 //!   poll carries the session secret as a heartbeat does; the [`Route`] has no `Debug` text
 //!   for it.
 //!
@@ -70,7 +71,10 @@
 //! (`lifecycle/mod.rs`), and a stop of a job the agent does not hold changes nothing, so a
 //! message handed out twice (an acknowledgement lost, a server that died after answering)
 //! starts one job. A poll's answer is not contact for the silence bound
-//! (`--silence-stop`): only the welcome and the heartbeat's replies are.
+//! (`--silence-stop`): only the answers to the hello and the heartbeat are, whatever their
+//! status, since the heartbeat is what carries the results. A start a poll hands over while
+//! the server is silent past the bound is refused `silence-stop`, and the refusal reaches
+//! the server on the first heartbeat it answers.
 
 mod cell;
 mod poller;

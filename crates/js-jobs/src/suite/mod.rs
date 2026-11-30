@@ -46,13 +46,16 @@ mod duties;
 mod failures;
 mod guarded;
 mod held;
+mod host_live;
 mod host_rows;
 mod hosts;
 mod idempotency;
 mod indexes;
 mod lifecycle;
+mod live_list;
 mod logs;
 mod marks;
+mod memory_retry;
 mod nodes;
 mod paging;
 mod placement;
@@ -87,13 +90,16 @@ pub use duties::*;
 pub use failures::*;
 pub use guarded::*;
 pub use held::*;
+pub use host_live::*;
 pub use host_rows::*;
 pub use hosts::*;
 pub use idempotency::*;
 pub use indexes::*;
 pub use lifecycle::*;
+pub use live_list::*;
 pub use logs::*;
 pub use marks::*;
+pub use memory_retry::*;
 pub use nodes::*;
 pub use paging::*;
 pub use placement::*;
@@ -122,6 +128,7 @@ where
     a_retry_by_another_client_keeps_the_first(backend);
     the_same_job_is_found_by_value_not_by_bytes(backend);
     a_concurrent_insert_answers_from_the_job_it_made(backend);
+    a_read_handed_to_the_insert_is_not_made_again(backend);
     minted_ids_do_not_repeat_across_instances(backend);
     a_minted_id_collision_is_retried(backend);
     minting_stops_at_its_budget(backend);
@@ -139,6 +146,7 @@ where
     two_servers_beating_one_host_at_once_apply_each_beat_once(backend);
     a_beat_or_hello_that_loses_its_version_reads_the_row_again(backend);
     a_guarded_write_commits_at_the_node_version_and_fails_after_it_moved(backend);
+    a_view_guarded_on_absence_writes_only_while_the_host_has_no_row(backend);
     a_conflict_on_another_row_is_not_the_node_moving(backend);
     a_conflict_on_a_job_row_when_the_node_moved_too_is_the_node_moving(backend);
     a_guarded_view_shares_the_write_count_of_its_store(backend);
@@ -147,10 +155,13 @@ where
     the_unclean_hosts_follow_the_rows_between_calls(backend);
     a_beat_of_an_old_epoch_after_a_newer_hello_is_stale(backend);
     a_beat_through_one_server_is_read_by_another(backend);
+    a_hosts_orphans_are_kept_by_its_beats_and_hellos(backend);
+    each_hello_writes_its_own_agent_version(backend);
     heard_at_is_the_store_clock_and_judges_live_nodes(backend);
     a_node_row_without_the_optional_fields_reads_and_keeps_a_later_builds_field(backend);
     forget_node_deletes_only_the_row_it_read_and_a_failed_write_changes_nothing(backend);
     a_claimed_placement_books_only_what_the_host_has_room_for(backend);
+    a_claimed_placement_refuses_a_host_placed_on_since_its_picture(backend);
     a_whole_host_and_a_share_exclude_each_other_in_the_placement(backend);
     a_job_another_writer_placed_is_not_placed_again(backend);
     a_claimed_placement_moves_the_hosts_reservation_row(backend);
@@ -192,6 +203,9 @@ where
     list_jobs_walks_past_pages_with_nothing_to_show(backend);
     list_jobs_is_capped_at_max_page(backend);
     list_jobs_follows_rows_that_change_between_pages(backend);
+    list_live_jobs_judges_the_row_not_the_entry(backend);
+    list_live_jobs_pages_as_the_table_filtered_to_live_jobs(backend);
+    list_live_jobs_reads_no_ended_row(backend);
     a_result_is_readable_until_the_retention_end_and_not_after(backend);
     restart_keeps_results(backend);
     a_result_survives_the_end_of_its_allocation(backend);
@@ -238,6 +252,7 @@ where
     marks_are_raised_at_boot(backend);
     end_and_unmark_deletes_both_or_neither(backend);
     delete_mark_removes_the_mark_it_read(backend);
+    a_marks_hello_wait_is_written_once(backend);
     a_mark_that_loses_to_an_end_or_another_mark_is_stale(backend);
     a_host_isolation_placement_taints_its_host_in_the_same_commit(backend);
     a_contained_placement_writes_no_taint(backend);
@@ -273,6 +288,7 @@ where
     a_failed_prepare_drops_its_mark_or_writes_nothing(backend);
     a_restarted_prepare_moves_only_the_deadline(backend);
     a_restarted_prepare_loses_to_a_change_of_either_row(backend);
+    a_whole_host_start_refuses_a_host_a_row_holds_tainted(backend);
     a_claimed_placement_refuses_a_tainted_host(backend);
     a_plain_placement_of_a_contained_job_on_a_tainted_host_is_stale(backend);
     a_hostmark_refuses_every_placement(backend);
@@ -284,12 +300,15 @@ where
     an_admission_that_loses_the_pool_row_counts_again(backend);
     pool_admits_judges_as_the_admission_does_and_writes_nothing(backend);
     two_servers_admitting_hosts_one_slot_from_the_cap_admit_exactly_one(backend);
+    a_hello_of_a_live_host_is_refused_unless_it_names_the_rows_process(backend);
+    a_hello_that_loses_the_row_to_another_process_is_refused(backend);
     live_nodes_reusing_takes_only_rows_at_the_stored_version(backend);
     nodes_lists_every_readable_row_heard_or_not(backend);
     forget_silent_nodes_deletes_only_the_rows_that_hold_nothing(backend);
     forget_silent_nodes_keeps_a_row_that_moved_and_refuses_an_unreadable_binding(backend);
     retire_node_deletes_a_lost_row_so_a_full_pool_admits_a_new_id(backend);
     retire_node_keeps_the_row_of_a_host_that_holds_or_is_owed_work(backend);
+    retire_node_gives_up_the_unconfirmed_stops_of_ended_jobs(backend);
     retire_node_judges_again_a_row_that_moved_or_went_and_deletes_nothing_on_a_failure(backend);
     two_servers_claiming_one_host_at_once_hand_out_each_message_once(backend);
     a_message_whose_claim_lapses_is_handed_out_again_by_the_store_clock(backend);
@@ -302,17 +321,20 @@ where
     a_dispatch_row_of_another_build_is_read_or_left(backend);
     a_failed_claim_or_ack_changes_nothing_and_says_so(backend);
     a_retry_is_refused_as_an_illegal_move_and_writes_nothing(backend);
+    a_host_memory_retry_needs_no_policy_and_has_no_bound(backend);
     no_job_has_an_attempt_row_or_a_callback_yet(backend);
     an_answer_to_a_claim_no_row_holds_is_stale(backend);
     job_without_a_policy_ends_after_one_attempt(backend);
     a_resubmit_with_another_policy_conflicts(backend);
     a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred(backend);
     a_retry_keeps_files_and_sets_no_retention_end(backend);
+    a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result(backend);
     a_retry_stops_its_start_only_where_the_server_decided_its_end(backend);
     a_placement_after_a_retry_counts_the_next_attempt_and_a_requeue_does_not(backend);
     cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt(backend);
     a_cancel_and_a_retry_on_one_version_make_one_change(backend);
     two_retry_decisions_on_one_version_make_one_attempt(backend);
+    memory_retry::run_memory_retry_checks(backend);
     attempt_hosts_outlives_the_history_bound(backend);
     attempt_history_keeps_its_bound_and_counts_the_dropped(backend);
     each_attempt_writes_its_row_in_its_commit(backend);
@@ -345,6 +367,7 @@ macro_rules! job_store_tests {
             a_retry_by_another_client_keeps_the_first,
             the_same_job_is_found_by_value_not_by_bytes,
             a_concurrent_insert_answers_from_the_job_it_made,
+            a_read_handed_to_the_insert_is_not_made_again,
             minted_ids_do_not_repeat_across_instances,
             a_minted_id_collision_is_retried,
             minting_stops_at_its_budget,
@@ -362,6 +385,7 @@ macro_rules! job_store_tests {
             two_servers_beating_one_host_at_once_apply_each_beat_once,
             a_beat_or_hello_that_loses_its_version_reads_the_row_again,
             a_guarded_write_commits_at_the_node_version_and_fails_after_it_moved,
+            a_view_guarded_on_absence_writes_only_while_the_host_has_no_row,
             a_conflict_on_another_row_is_not_the_node_moving,
             a_conflict_on_a_job_row_when_the_node_moved_too_is_the_node_moving,
             a_guarded_view_shares_the_write_count_of_its_store,
@@ -370,10 +394,13 @@ macro_rules! job_store_tests {
             the_unclean_hosts_follow_the_rows_between_calls,
             a_beat_of_an_old_epoch_after_a_newer_hello_is_stale,
             a_beat_through_one_server_is_read_by_another,
+            a_hosts_orphans_are_kept_by_its_beats_and_hellos,
+            each_hello_writes_its_own_agent_version,
             heard_at_is_the_store_clock_and_judges_live_nodes,
             a_node_row_without_the_optional_fields_reads_and_keeps_a_later_builds_field,
             forget_node_deletes_only_the_row_it_read_and_a_failed_write_changes_nothing,
             a_claimed_placement_books_only_what_the_host_has_room_for,
+            a_claimed_placement_refuses_a_host_placed_on_since_its_picture,
             a_whole_host_and_a_share_exclude_each_other_in_the_placement,
             a_job_another_writer_placed_is_not_placed_again,
             a_claimed_placement_moves_the_hosts_reservation_row,
@@ -415,6 +442,9 @@ macro_rules! job_store_tests {
             list_jobs_walks_past_pages_with_nothing_to_show,
             list_jobs_is_capped_at_max_page,
             list_jobs_follows_rows_that_change_between_pages,
+            list_live_jobs_judges_the_row_not_the_entry,
+            list_live_jobs_pages_as_the_table_filtered_to_live_jobs,
+            list_live_jobs_reads_no_ended_row,
             a_result_is_readable_until_the_retention_end_and_not_after,
             restart_keeps_results,
             a_result_survives_the_end_of_its_allocation,
@@ -461,6 +491,7 @@ macro_rules! job_store_tests {
             marks_are_raised_at_boot,
             end_and_unmark_deletes_both_or_neither,
             delete_mark_removes_the_mark_it_read,
+            a_marks_hello_wait_is_written_once,
             a_mark_that_loses_to_an_end_or_another_mark_is_stale,
             a_host_isolation_placement_taints_its_host_in_the_same_commit,
             a_contained_placement_writes_no_taint,
@@ -496,6 +527,7 @@ macro_rules! job_store_tests {
             a_failed_prepare_drops_its_mark_or_writes_nothing,
             a_restarted_prepare_moves_only_the_deadline,
             a_restarted_prepare_loses_to_a_change_of_either_row,
+            a_whole_host_start_refuses_a_host_a_row_holds_tainted,
             a_claimed_placement_refuses_a_tainted_host,
             a_plain_placement_of_a_contained_job_on_a_tainted_host_is_stale,
             a_hostmark_refuses_every_placement,
@@ -507,12 +539,15 @@ macro_rules! job_store_tests {
             an_admission_that_loses_the_pool_row_counts_again,
             pool_admits_judges_as_the_admission_does_and_writes_nothing,
             two_servers_admitting_hosts_one_slot_from_the_cap_admit_exactly_one,
+            a_hello_of_a_live_host_is_refused_unless_it_names_the_rows_process,
+            a_hello_that_loses_the_row_to_another_process_is_refused,
             live_nodes_reusing_takes_only_rows_at_the_stored_version,
             nodes_lists_every_readable_row_heard_or_not,
             forget_silent_nodes_deletes_only_the_rows_that_hold_nothing,
             forget_silent_nodes_keeps_a_row_that_moved_and_refuses_an_unreadable_binding,
             retire_node_deletes_a_lost_row_so_a_full_pool_admits_a_new_id,
             retire_node_keeps_the_row_of_a_host_that_holds_or_is_owed_work,
+            retire_node_gives_up_the_unconfirmed_stops_of_ended_jobs,
             retire_node_judges_again_a_row_that_moved_or_went_and_deletes_nothing_on_a_failure,
             two_servers_claiming_one_host_at_once_hand_out_each_message_once,
             a_message_whose_claim_lapses_is_handed_out_again_by_the_store_clock,
@@ -525,17 +560,23 @@ macro_rules! job_store_tests {
             a_dispatch_row_of_another_build_is_read_or_left,
             a_failed_claim_or_ack_changes_nothing_and_says_so,
             a_retry_is_refused_as_an_illegal_move_and_writes_nothing,
+            a_host_memory_retry_needs_no_policy_and_has_no_bound,
             no_job_has_an_attempt_row_or_a_callback_yet,
             an_answer_to_a_claim_no_row_holds_is_stale,
             job_without_a_policy_ends_after_one_attempt,
             a_resubmit_with_another_policy_conflicts,
             a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred,
             a_retry_keeps_files_and_sets_no_retention_end,
+            a_retried_attempt_keeps_what_it_used_and_the_last_leaves_it_to_the_result,
             a_retry_stops_its_start_only_where_the_server_decided_its_end,
             a_placement_after_a_retry_counts_the_next_attempt_and_a_requeue_does_not,
             cancel_in_backoff_ends_the_job_at_once_without_a_new_attempt,
             a_cancel_and_a_retry_on_one_version_make_one_change,
             two_retry_decisions_on_one_version_make_one_attempt,
+            a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least,
+            a_retry_for_memory_is_refused_unless_its_booking_grows,
+            a_retry_for_memory_leaves_the_policy_its_whole_budget,
+            a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking,
             attempt_hosts_outlives_the_history_bound,
             attempt_history_keeps_its_bound_and_counts_the_dropped,
             each_attempt_writes_its_row_in_its_commit,
@@ -821,6 +862,7 @@ pub(crate) fn attempt_end(
         reason,
         start_failure,
         start_failure_detail: None,
+        usage: None,
     }
 }
 
@@ -914,6 +956,7 @@ pub(crate) fn output() -> Output {
             cpu_throttle: None,
             cpu_pressure_some: None,
             cpu_peak: None,
+            peak_swap_bytes: None,
         }),
         logs: None,
         cpu_series: Some(series()),

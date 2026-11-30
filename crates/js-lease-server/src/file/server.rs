@@ -1,27 +1,32 @@
 //! The `[server]` table of the configuration file: its keys and the client token file.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use js_elastic::SchedulerId;
 use js_jobs::Retention;
-use js_sched_placer::curves::{
-    CurveHosts, CurveSettings, DEFAULT_CURVE_MAX_WAIT, MAX_CURVE_MAX_WAIT_SECS,
-};
+use js_sched_placer::curves::CurveSettings;
 use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize};
-use js_types::HostId;
 
 use super::{Load, Section};
+use crate::config::backfill::BackfillSetting;
+use crate::config::placement_curves::{
+    WAIT_BOUND_REMOVED, hosts as curve_hosts, kinds_of, memory_hosts as memory_curve_hosts,
+};
 use crate::config::{
-    BootMode, CpuSlack, CurveSetting, DEFAULT_LEASE_SECS, DEFAULT_RECHECK_MS, DispatchTimes,
-    FeedRetention, JOB_FEED_RETENTION_MUST, JOB_RETENTION_MUST, JobListen, Limits,
-    MAX_JOB_WALL_MUST, MOST_LEASE_SECS, MOST_RECHECK_MS, MetricsListen, PackLimit, Placement,
-    ReadyListen, TlsFiles, Token, cold_cpu_entry, cold_entry, not_loopback, not_private,
-    parse_curves, parse_job_feed_retention, parse_job_retention, parse_max_job_wall, parse_token,
+    BALANCE, BootMode, CpuSlack, CurveSetting, DEFAULT_LEASE_SECS, DEFAULT_RECHECK_MS,
+    DispatchTimes, FeedRetention, JOB_FEED_RETENTION_MUST, JOB_RETENTION_MUST, JobListen,
+    KEY_SHARE_PERCENT, Limits, MAX_JOB_WALL_MUST, MOST_LEASE_SECS, MOST_RECHECK_MS, MetricsListen,
+    PackLimit, Placement, ReadyListen, SLACK_TOLERANCE_PPM, TlsFiles, Token, Tunings,
+    cold_cpu_entry, cold_entry, not_loopback, not_private, parse_curves, parse_job_feed_retention,
+    parse_job_retention, parse_max_job_wall, parse_token,
 };
 use crate::error::StartupError;
+use crate::job_api::submit::DEFAULT_MAX_JOB_WALL;
+use crate::job_expiry::DEFAULT_SILENCE_LIMIT;
 use crate::job_store::JobStoreSetup;
 use crate::rate::HelloLimit;
 use crate::store_health::UNREACHABLE_AFTER;
@@ -55,13 +60,19 @@ const SERVER_KEYS: &[&str] = &[
     "estimate_feed",
     "cpu_slack",
     "pack_limit",
+    "backfill_bounds_enforced",
+    "backfill_margin",
+    "score_balance",
+    "score_slack_tolerance_ppm",
+    "key_share_percent",
     "cold_cpu_millis",
     "cold_memory_bytes",
     "cold_memory_bytes_on",
     "cold_cpu_millis_on",
     "placement_curves",
+    "placement_kind_curves",
     "curve_hosts",
-    "curve_max_wait_seconds",
+    "memory_curve_hosts",
     "usage_db",
     "usage_off",
     "profile_store_bytes",
@@ -80,6 +91,7 @@ const SERVER_KEYS: &[&str] = &[
     "store",
     "allow_sqlite_store",
     "store_unreachable_after",
+    "silence_limit",
     "dispatch_lease_secs",
     "dispatch_recheck_ms",
     "metrics_listen",
@@ -128,6 +140,9 @@ pub(crate) struct Server {
     /// `store_unreachable_after`: how long the tick's store paths may fail before the store
     /// is unreachable; 60 s unless the file sets it.
     pub(crate) store_unreachable_after: Duration,
+    /// `silence_limit`: how long a host may go unheard before the job pass ends its jobs as
+    /// lost ([`crate::job_loss::lose_silent`]); 10 minutes unless the file sets it.
+    pub(crate) silence_limit: Duration,
     /// `dispatch_lease_secs` and `dispatch_recheck_ms`: what the dispatch poll is timed by;
     /// 10 s and 500 ms unless the file sets them.
     pub(crate) dispatch: DispatchTimes,
@@ -158,11 +173,15 @@ pub(crate) struct UsageKeys {
 pub(crate) struct AgentKeys {
     burst: Option<u32>,
     interval: Option<Duration>,
+    /// Accepted and not read: a host is admitted by its certificate only.
     require_host_credential: Option<bool>,
     placement: Option<Placement>,
     estimate_feed: Option<bool>,
     cpu_slack: Option<CpuSlack>,
     pack_limit: Option<PackLimit>,
+    /// `backfill_bounds_enforced` and `backfill_margin`, each when the file gives it.
+    backfill: (Option<bool>, Option<Duration>),
+    tunings: Tunings,
     cold: ColdSize,
     cold_on: ColdMemoryOn,
     cold_cpu_on: ColdCpuOn,
@@ -180,10 +199,10 @@ impl AgentKeys {
         }
     }
 
-    /// Whether a one-time join token's first hello must say the agent keeps a host
-    /// credential; off unless the file says so.
-    pub(crate) fn require_host_credential(&self) -> bool {
-        self.require_host_credential.unwrap_or(false)
+    /// Whether the file names the retired `require_host_credential`, whatever its value: it
+    /// is not read, and the start says so.
+    pub(crate) fn names_require_host_credential(&self) -> bool {
+        self.require_host_credential.is_some()
     }
 
     /// The deprecated `placement` key, as the file gave it.
@@ -204,6 +223,11 @@ impl AgentKeys {
     /// The pack limit the file gives, if it gives one; absent, the engine's default.
     pub(crate) fn pack_limit(&self) -> Option<PackLimit> {
         self.pack_limit
+    }
+
+    /// The scoring settings the file gives, each absent one `None`.
+    pub(crate) fn tunings(&self) -> Tunings {
+        self.tunings
     }
 
     /// What a job that books nothing books while neither its class, its fallback class nor its
@@ -227,8 +251,7 @@ impl AgentKeys {
     }
 
     /// The placement engine's curves mode the file gives (`placement_curves`; `off` when
-    /// the key is absent) with its hosts and wait bound (`curve_hosts` and
-    /// `curve_max_wait_seconds`).
+    /// the key is absent) with its hosts and kind curves.
     pub(crate) fn curves(&self) -> CurveSetting {
         self.curves.clone()
     }
@@ -236,11 +259,7 @@ impl AgentKeys {
     /// Where the job service is served, when the file turns it on.
     pub(crate) fn job_listen(&self) -> Option<JobListen> {
         let flag = "server.job_listen";
-        self.job_listen.map(|addr| JobListen {
-            addr,
-            flag,
-            callback_refused: true,
-        })
+        self.job_listen.map(|addr| JobListen { addr, flag })
     }
 
     /// The job store's setup when the file turns the job service on: named by its key, and
@@ -257,8 +276,23 @@ impl AgentKeys {
     }
 }
 
+impl Server {
+    /// The placement engine's backfill setting the file gives: `backfill_bounds_enforced`
+    /// and `backfill_margin` (each its default when absent), with `max_job_wall` (the job
+    /// service's default when absent) as the ceiling.
+    pub(crate) fn backfill(&self) -> BackfillSetting {
+        let most = self.max_job_wall.unwrap_or(DEFAULT_MAX_JOB_WALL);
+        BackfillSetting::of(self.agents.backfill, most)
+    }
+}
+
 pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let mut s = Section::open(table, "server.".to_owned());
+    // The removed wait bound before the known keys, so that an old file is told it is gone
+    // rather than that it is unknown.
+    if s.map.contains_key("curve_max_wait_seconds") {
+        return Err(s.fail("curve_max_wait_seconds", WAIT_BOUND_REMOVED));
+    }
     s.only(SERVER_KEYS)?;
     let listen = s.address("listen")?;
     let listen = listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 7300)));
@@ -315,6 +349,11 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
         estimate_feed: s.boolean("estimate_feed")?,
         cpu_slack: read_cpu_slack(&mut s)?,
         pack_limit: read_pack_limit(&mut s)?,
+        backfill: (
+            s.boolean("backfill_bounds_enforced")?,
+            s.duration("backfill_margin")?,
+        ),
+        tunings: read_tunings(&mut s)?,
         cold: read_cold(&mut s)?,
         cold_on: ColdMemoryOn::new(read_per_os(&mut s, &COLD_MEMORY_ON)?),
         cold_cpu_on: ColdCpuOn::new(read_per_os(&mut s, &COLD_CPU_ON)?),
@@ -334,6 +373,7 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let max_job_wall = read_max_job_wall(&mut s)?;
     let (store, allow_sqlite_store) = read_store(&mut s)?;
     let store_unreachable_after = s.duration_or("store_unreachable_after", UNREACHABLE_AFTER)?;
+    let silence_limit = s.duration_or("silence_limit", DEFAULT_SILENCE_LIMIT)?;
     let dispatch = read_dispatch(&mut s)?;
     let max_lease_wall = s.duration("max_lease_wall")?;
     if let Some(wall) = max_lease_wall {
@@ -365,6 +405,7 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
         store,
         allow_sqlite_store,
         store_unreachable_after,
+        silence_limit,
         dispatch,
     })
 }
@@ -561,29 +602,70 @@ fn read_pack_limit(s: &mut Section) -> Result<Option<PackLimit>, StartupError> {
     Ok(Some(limit))
 }
 
+/// `score_balance`, `score_slack_tolerance_ppm` and `key_share_percent`, the keys of the three
+/// flags of [`Tunings`]: whole numbers in the flags' ranges, each refused outside its range
+/// rather than clamped.
+fn read_tunings(s: &mut Section) -> Result<Tunings, StartupError> {
+    let mut whole = |key: &str, range: RangeInclusive<u32>| {
+        let (low, high) = (u64::from(*range.start()), u64::from(*range.end()));
+        let given = s.bounded_given(key, low, high)?;
+        Ok::<_, StartupError>(given.map(|n| u32::try_from(n).unwrap_or(u32::MAX)))
+    };
+    Ok(Tunings {
+        score_balance: whole("score_balance", BALANCE)?,
+        score_slack_tolerance_ppm: whole("score_slack_tolerance_ppm", SLACK_TOLERANCE_PPM)?,
+        key_share_percent: whole("key_share_percent", KEY_SHARE_PERCENT)?,
+    })
+}
+
 /// `placement_curves`, the key of `--placement-curves`: `"off"`, `"shadow"` or `"on"`, read as
 /// the flag reads its text; absent, `off`. With it `curve_hosts`, an array of host ids (absent:
-/// every host), and `curve_max_wait_seconds`, a whole number from 0 to 300 (absent: 30), which
-/// have no flags, are read in every mode and act only under `on`.
+/// every host), the key of `--curve-hosts`, read and refused by the code the flag takes
+/// ([`curve_hosts`]) in every mode, booking only under `on` (`shadow` judges the hosts
+/// `curve_hosts` names by curve, for its log line alone). `placement_kind_curves` is read as
+/// `--placement-kind-curves` reads its text; absent, `shadow`. Then `memory_curve_hosts`, an
+/// array of host ids (absent: none), the key of `--memory-curve-hosts`, read by the code of
+/// `curve_hosts` and refused when it names a host a given `curve_hosts` does not.
 fn read_curves(s: &mut Section) -> Result<CurveSetting, StartupError> {
     let text = s.string("placement_curves")?;
     let read = text.as_deref().map(parse_curves).transpose();
     let mode = read.map_err(|said| s.fail("placement_curves", &said))?;
-    let mut named = BTreeSet::new();
-    for name in s.names("curve_hosts")?.unwrap_or_default() {
-        let id = HostId::new(&name).map_err(|err| s.fail("curve_hosts", &err.to_string()))?;
-        named.insert(id);
-    }
-    let most = MAX_CURVE_MAX_WAIT_SECS;
-    let default = DEFAULT_CURVE_MAX_WAIT.as_secs();
-    let wait = s.bounded("curve_max_wait_seconds", 0, most, default)?;
+    let kinds = kinds_of(s.string("placement_kind_curves")?.as_deref());
+    let kinds = kinds.map_err(|said| s.fail("placement_kind_curves", &said))?;
+    let names = read_strings(s, "curve_hosts")?;
+    let hosts = curve_hosts(names.as_deref()).map_err(|said| s.fail("curve_hosts", &said))?;
+    let names = read_strings(s, "memory_curve_hosts")?;
+    let memory_hosts = memory_curve_hosts(names.as_deref(), &hosts, "server.curve_hosts")
+        .map_err(|said| s.fail("memory_curve_hosts", &said))?;
     Ok(CurveSetting {
         mode: mode.unwrap_or_default(),
         settings: CurveSettings {
-            hosts: CurveHosts::new(named),
-            max_wait: Duration::from_secs(wait),
+            hosts,
+            kinds,
+            memory_hosts,
         },
     })
+}
+
+/// The array of strings `key` gives, unchecked but for its type; `None` when absent.
+fn read_strings(s: &mut Section, key: &str) -> Result<Option<Vec<String>>, StartupError> {
+    let Some(value) = s.map.remove(key) else {
+        return Ok(None);
+    };
+    let strings = match value {
+        toml::Value::Array(items) => items
+            .into_iter()
+            .map(|item| match item {
+                toml::Value::String(text) => Some(text),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    };
+    match strings {
+        Some(strings) => Ok(Some(strings)),
+        None => Err(s.fail(key, "must be an array of strings")),
+    }
 }
 
 /// The least `cold_cpu_millis`: a quarter core, the least CPU the estimator books.
@@ -709,222 +791,5 @@ pub(super) fn read_client_token(server: &Server, ld: &Load<'_>) -> Result<Token,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Asserts that a ceiling of 30 days is accepted and one a second longer is refused,
-    /// naming the key. It catches a ceiling above the longest wall time that passes as valid.
-    #[test]
-    fn a_ceiling_above_thirty_days_is_refused_naming_the_key() {
-        let s = Section::open(toml::Table::new(), "server.".to_owned());
-        let longest = super::super::lifetime::LONGEST;
-        assert!(check_ceiling(&s, longest).is_ok());
-        let said = check_ceiling(&s, longest + Duration::from_secs(1))
-            .unwrap_err()
-            .to_string();
-        assert_eq!(
-            said,
-            "server.max_lease_wall: must not be longer than 30 days"
-        );
-    }
-
-    /// The text of the refusal of the `[server]` table `text`.
-    fn refusal(text: &str) -> String {
-        let table: toml::Table = text.parse().unwrap();
-        read_server(table).err().unwrap().to_string()
-    }
-
-    /// The cold size the `[server]` table with its required keys and `extra` gives.
-    fn cold_of(extra: &str) -> Result<ColdSize, String> {
-        let required = "state_file = \"js\"\nboot = \"initialise\"\nclient_token_file = \"t\"";
-        let table: toml::Table = format!("{required}\n{extra}").parse().unwrap();
-        let server = read_server(table).map_err(|err| err.to_string())?;
-        Ok(server.agents.cold())
-    }
-
-    /// Asserts that `cold_cpu_millis` and `cold_memory_bytes` are read as given, each on its
-    /// own, from their least (250 and 1 GiB) up to the most CPU (4294967295); that left out
-    /// each is its default (22000 and 4 GiB, not anything of a host); and that a value under the
-    /// least, negative or not an integer is refused at start naming the key and what it must be.
-    /// Catches a key that is not read, a key read into the other dimension, and a cold size of
-    /// no CPU or under the estimator's least memory.
-    #[test]
-    fn the_cold_size_keys_are_read_each_on_its_own_and_refused_out_of_range() {
-        let none = ColdSize {
-            cpu_millis: 22_000,
-            memory_bytes: 4 << 30,
-        };
-        assert_eq!(cold_of(""), Ok(none));
-        assert_eq!(ColdSize::default(), none);
-        let farm = "cold_cpu_millis = 2000\ncold_memory_bytes = 8589934592";
-        let read = cold_of(farm).unwrap();
-        assert_eq!((read.cpu_millis, read.memory_bytes), (2000, 8 << 30));
-        let least = cold_of("cold_cpu_millis = 250\ncold_memory_bytes = 1073741824").unwrap();
-        assert_eq!((least.cpu_millis, least.memory_bytes), (250, 1 << 30));
-        let most = cold_of("cold_cpu_millis = 4294967295").unwrap();
-        assert_eq!(most.cpu_millis, u64::from(u32::MAX));
-        let cpu = cold_of("cold_cpu_millis = 2000").unwrap();
-        assert_eq!((cpu.cpu_millis, cpu.memory_bytes), (2000, 4 << 30));
-        let memory = cold_of("cold_memory_bytes = 8589934592").unwrap();
-        assert_eq!((memory.cpu_millis, memory.memory_bytes), (22_000, 8 << 30));
-        let cpu_range = "server.cold_cpu_millis: must be from 250 to 4294967295";
-        let memory_range =
-            "server.cold_memory_bytes: must be from 1073741824 to 18446744073709551615";
-        for (extra, said) in [
-            ("cold_cpu_millis = 249", cpu_range),
-            ("cold_cpu_millis = 0", cpu_range),
-            ("cold_cpu_millis = 4294967296", cpu_range),
-            (
-                "cold_cpu_millis = -1",
-                "server.cold_cpu_millis: must not be negative",
-            ),
-            (
-                "cold_cpu_millis = \"2000\"",
-                "server.cold_cpu_millis: must be an integer",
-            ),
-            (
-                "cold_cpu_millis = 2.5",
-                "server.cold_cpu_millis: must be an integer",
-            ),
-            ("cold_memory_bytes = 1073741823", memory_range),
-            ("cold_memory_bytes = 0", memory_range),
-            (
-                "cold_memory_bytes = \"8GiB\"",
-                "server.cold_memory_bytes: must be an integer",
-            ),
-        ] {
-            assert_eq!(cold_of(extra), Err(said.to_owned()), "{extra}");
-        }
-    }
-
-    /// The cold memory of each operating system the `[server]` table with its required keys
-    /// and `extra` gives.
-    fn cold_on_of(extra: &str) -> Result<ColdMemoryOn, String> {
-        let required = "state_file = \"js\"\nboot = \"initialise\"\nclient_token_file = \"t\"";
-        let table: toml::Table = format!("{required}\n{extra}").parse().unwrap();
-        let server = read_server(table).map_err(|err| err.to_string())?;
-        Ok(server.agents.cold_memory_on())
-    }
-
-    /// Asserts that `cold_memory_bytes_on` is read as a table of each operating system's
-    /// bytes, from the least (1 GiB), and that left out it names none; and that a value that is
-    /// not a whole number of bytes, one under the least, an empty name or a key that is not a
-    /// table is refused at start naming the key and what is wrong. Catches a table that is not
-    /// read, an entry under the estimator's least memory, and a name no job could give.
-    #[test]
-    fn the_cold_memory_of_each_os_is_read_and_refused_out_of_range() {
-        assert_eq!(cold_on_of(""), Ok(ColdMemoryOn::default()));
-        let both = "cold_memory_bytes_on = { macos = 4294967296, linux = 1073741824 }";
-        let entries = [("macos".to_owned(), 4 << 30), ("linux".to_owned(), 1 << 30)];
-        assert_eq!(
-            cold_on_of(both),
-            Ok(ColdMemoryOn::new(entries.into_iter().collect()))
-        );
-        let key = "server.cold_memory_bytes_on";
-        for (extra, said) in [
-            (
-                "cold_memory_bytes_on = { macos = \"4GiB\" }",
-                format!("{key}: macos: must be a whole number of bytes"),
-            ),
-            (
-                "cold_memory_bytes_on = { macos = -1 }",
-                format!("{key}: macos: must be a whole number of bytes"),
-            ),
-            (
-                "cold_memory_bytes_on = { macos = 1073741823 }",
-                format!("{key}: macos: 1073741823 is below the least, 1073741824 (1 GiB)"),
-            ),
-            (
-                "cold_memory_bytes_on = { \"\" = 4294967296 }",
-                format!("{key}: the operating system is empty"),
-            ),
-            (
-                "cold_memory_bytes_on = 4294967296",
-                format!("{key}: must be a table"),
-            ),
-        ] {
-            assert_eq!(cold_on_of(extra), Err(said), "{extra}");
-        }
-    }
-
-    /// The cold CPU of each operating system the `[server]` table with its required keys and
-    /// `extra` gives.
-    fn cold_cpu_on_of(extra: &str) -> Result<ColdCpuOn, String> {
-        let required = "state_file = \"js\"\nboot = \"initialise\"\nclient_token_file = \"t\"";
-        let table: toml::Table = format!("{required}\n{extra}").parse().unwrap();
-        let server = read_server(table).map_err(|err| err.to_string())?;
-        Ok(server.agents.cold_cpu_on())
-    }
-
-    /// Asserts that `cold_cpu_millis_on` is read as a table of each operating system's
-    /// millicores, from the least (250) to the most (4294967295), beside the cold memory of
-    /// `cold_memory_bytes_on` and apart from it, and that left out it names none; and that a
-    /// value that is not a whole number of millicores, one under the least or over the most, an
-    /// empty name or a key that is not a table is refused at start naming the key and what is
-    /// wrong. Catches a table that is not read, one read into the cold memory's place, an entry
-    /// under the estimator's least CPU, and a name no job could give.
-    #[test]
-    fn the_cold_cpu_of_each_os_is_read_and_refused_out_of_range() {
-        assert_eq!(cold_cpu_on_of(""), Ok(ColdCpuOn::default()));
-        let both = "cold_cpu_millis_on = { macos = 250, linux = 4294967295 }\n\
-                    cold_memory_bytes_on = { macos = 4294967296 }";
-        let entries = [
-            ("macos".to_owned(), 250),
-            ("linux".to_owned(), 4_294_967_295),
-        ];
-        assert_eq!(
-            cold_cpu_on_of(both),
-            Ok(ColdCpuOn::new(entries.into_iter().collect()))
-        );
-        let memory = [("macos".to_owned(), 4 << 30)];
-        assert_eq!(
-            cold_on_of(both),
-            Ok(ColdMemoryOn::new(memory.into_iter().collect()))
-        );
-        let key = "server.cold_cpu_millis_on";
-        let range = "is not from 250 (a quarter core) to 4294967295";
-        for (extra, said) in [
-            (
-                "cold_cpu_millis_on = { macos = \"1000m\" }",
-                format!("{key}: macos: must be a whole number of millicores"),
-            ),
-            (
-                "cold_cpu_millis_on = { macos = -1 }",
-                format!("{key}: macos: must be a whole number of millicores"),
-            ),
-            (
-                "cold_cpu_millis_on = { macos = 249 }",
-                format!("{key}: macos: 249 {range}"),
-            ),
-            (
-                "cold_cpu_millis_on = { macos = 4294967296 }",
-                format!("{key}: macos: 4294967296 {range}"),
-            ),
-            (
-                "cold_cpu_millis_on = { \"\" = 1000 }",
-                format!("{key}: the operating system is empty"),
-            ),
-            (
-                "cold_cpu_millis_on = 1000",
-                format!("{key}: must be a table"),
-            ),
-        ] {
-            assert_eq!(cold_cpu_on_of(extra), Err(said), "{extra}");
-        }
-    }
-
-    /// Asserts that `server.default_ttl` and `server.max_ttl` are told as unknown keys, as
-    /// any key the section does not read is, and that the list of known keys names neither.
-    #[test]
-    fn a_ttl_key_is_an_unknown_key() {
-        let head = "known: ";
-        for key in ["default_ttl", "max_ttl"] {
-            let said = refusal(&format!("{key} = \"60s\""));
-            assert!(
-                said.starts_with(&format!("server.{key}: unknown field; {head}")),
-                "{said}"
-            );
-            assert!(!said[said.find(head).unwrap()..].contains("ttl"), "{said}");
-        }
-    }
-}
+#[path = "server_tests.rs"]
+mod tests;

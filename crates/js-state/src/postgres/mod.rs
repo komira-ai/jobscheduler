@@ -17,12 +17,14 @@
 //!   (`tx`): it locks the head, moves it past its writes, writes the rows and feed rows at
 //!   those revisions, and commits, so revisions commit in the order they were taken. Bodies
 //!   run at once; tails queue on a table lock (`SHARE UPDATE EXCLUSIVE`, the one every
-//!   release takes) and hold it for a few statements and the commit's flush.
+//!   release takes) and hold it for a few statements and the commit's flush. A body whose
+//!   keys all hold no row (the statement that reserves them says so) loads none.
 //!   [`Store::changes`] reads the committed head, then the rows up to it, and returns the
 //!   head as its cursor: nothing at or below it can still commit. A bare sequence would not
 //!   do (a later number can commit first and a poller steps over the earlier one);
 //!   [`Flaw::SequenceRevisions`] is that mistake, kept so the suite can show it fails.
-//!   Polling is the baseline; this module sends no `NOTIFY`.
+//!   Polling is the baseline: a write's notices ([`Store::notify`]) go out with `pg_notify`
+//!   after its commit, best effort, to [`Listener`]s, and only end a poller's wait early.
 //! - **C6.** `synchronous_commit` must be on: a connection where it is not is refused,
 //!   so an acknowledged write has been flushed.
 //! - **C7.** A batch is one transaction and one commit, however many transactions it
@@ -43,7 +45,9 @@
 //!
 //! A call waits at most [`Timeouts::checkout`] for a connection of the pool, and fails with
 //! [`StoreError::Unavailable`] past it; a statement the server ends at its
-//! `statement_timeout` or `lock_timeout` is [`StoreError::Unavailable`] too.
+//! `statement_timeout` or `lock_timeout` is [`StoreError::Unavailable`] too. A caller that
+//! wants to know how long its calls spent getting connections runs them under
+//! [`checkout_waits`].
 //!
 //! **Connections.** Every connection is made with the configuration's TLS mode
 //! ([`TlsMode`]: `sslmode`, with the root certificate `sslrootcert` names) and its limits
@@ -73,7 +77,9 @@ mod conn;
 #[cfg(feature = "test-database")]
 mod database;
 mod extension;
+mod listen;
 mod not_up;
+mod pending;
 mod reach;
 pub mod schema;
 pub mod serving;
@@ -82,6 +88,7 @@ mod timeouts;
 mod tls;
 mod tx;
 mod url;
+mod waits;
 
 use std::fmt;
 use std::ops::Bound;
@@ -95,17 +102,20 @@ use postgres::types::ToSql;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::PostgresBackend;
-pub use conn::Conn;
+pub use conn::{Conn, sent_on_this_thread};
 #[cfg(feature = "test-database")]
 pub use database::{TestDatabase, test_database, test_database_with};
 pub use extension::{ExtensionPool, Loan, store_error};
+pub use listen::{Heard, Listener};
 pub use not_up::OpenError;
+pub use pending::Pending;
 pub use reach::{Unreached, reach};
 use session::{Edge, Pool, Pooled, RangeShape, Session};
 pub use timeouts::Timeouts;
 use tls::Tls;
 pub use tls::{TlsError, TlsMode};
 use tx::{Row, Tx, keys_of, micros};
+pub use waits::checkout_waits;
 
 use conn::{Dial, DialError, connection_lost};
 
@@ -287,6 +297,8 @@ impl PostgresConfig {
             pg: self.timeouts.network(self.pg.clone()),
             tls: self.tls.clone(),
             session: String::new(),
+            sent: Arc::default(),
+            moved: Arc::default(),
         }
     }
 
@@ -509,7 +521,7 @@ fn describe(err: &postgres::Error) -> String {
 }
 
 /// How many of `results` applied (the rest met a conflict).
-fn applied(results: &[Result<Commit, Conflict>]) -> usize {
+pub(super) fn applied(results: &[Result<Commit, Conflict>]) -> usize {
     results.iter().filter(|result| result.is_ok()).count()
 }
 
@@ -543,29 +555,6 @@ pub struct PostgresStore {
     txns: AtomicU64,
     syncs: AtomicU64,
     retries: AtomicU64,
-}
-
-/// A batch run in a database transaction that is not committed yet. Test support: it is
-/// how a test holds one commit back while another goes through.
-#[doc(hidden)]
-pub struct Pending<'s> {
-    store: &'s PostgresStore,
-    tx: Tx<'s>,
-    results: Vec<Result<Commit, Conflict>>,
-}
-
-impl Pending<'_> {
-    /// Commits, and returns the result of each transaction.
-    ///
-    /// # Errors
-    /// [`StoreError`] when the commit fails.
-    pub fn commit(self) -> Result<Vec<Result<Commit, Conflict>>, StoreError> {
-        let Pending { store, tx, results } = self;
-        store
-            .commit(tx, applied(&results))
-            .map_err(Fail::into_store)?;
-        Ok(results)
-    }
 }
 
 impl PostgresStore {
@@ -637,6 +626,24 @@ impl PostgresStore {
     #[must_use]
     pub fn retries(&self) -> u64 {
         self.retries.load(Ordering::Relaxed)
+    }
+
+    /// How many messages carrying statements this store's connections have sent to the server,
+    /// each a round trip: a read is one, and a transaction one for each of its statements, its
+    /// `BEGIN` and its `COMMIT` included (several statements sent as one text count once). A
+    /// new connection's own setup counts too; a statement's prepare does not.
+    #[must_use]
+    pub fn statements(&self) -> u64 {
+        self.pool.sent()
+    }
+
+    /// How many threads this store's connections have started to make a call, a connect or a
+    /// drop of the client away from a tokio runtime: the client blocks on a runtime of its own,
+    /// which tokio refuses to start on a thread a runtime runs on. A call made outside any
+    /// runtime starts none.
+    #[must_use]
+    pub fn threads_started(&self) -> u64 {
+        self.pool.moved()
     }
 
     /// The configuration this store was opened with.
@@ -748,22 +755,6 @@ impl PostgresStore {
         self.syncs.fetch_add(u64::from(wrote), Ordering::Relaxed);
         Ok(())
     }
-
-    /// Runs `txn` to the point of commit and holds it there: when it writes, it holds the
-    /// commit head. Test support.
-    ///
-    /// # Errors
-    /// [`StoreError`] when the database fails.
-    #[doc(hidden)]
-    pub fn begin(&self, txn: Txn) -> Result<Pending<'_>, StoreError> {
-        let batch = [txn];
-        let (tx, results) = self.retrying(|| self.run_batch(&batch))?;
-        Ok(Pending {
-            store: self,
-            tx,
-            results,
-        })
-    }
 }
 
 impl Store for PostgresStore {
@@ -794,11 +785,44 @@ impl Store for PostgresStore {
         })
     }
 
+    /// `build` makes the transaction from the clock reading its `BEGIN` takes, which every
+    /// transaction makes ([`Tx::begin`]), so no clock is read apart from it; the transaction then
+    /// runs as [`Store::txn`] runs one.
+    fn txn_stamped(
+        &self,
+        build: &mut dyn FnMut(StoreTime) -> Option<Txn>,
+    ) -> Result<Option<Result<Commit, Conflict>>, StoreError> {
+        self.retrying(|| {
+            let mut tx = self.start()?;
+            let Some(txn) = build(to_time(tx.now())) else {
+                return Ok(None);
+            };
+            let result = tx.apply_alone(&txn)?;
+            self.commit(tx, usize::from(result.is_ok()))?;
+            Ok(Some(result))
+        })
+    }
+
     fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
         let over = self.over();
         self.read(|s| {
             let row = s.client.query_opt(&s.st.get, &[&key, &over])?;
             Ok(row.map(|row| versioned(&Row::from_row(&row, 0))))
+        })
+    }
+
+    /// One statement for all of `keys`, so the rows are one snapshot of committed state.
+    fn get_many(&self, keys: &[String]) -> Result<Vec<(String, Versioned)>, StoreError> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let over = self.over();
+        self.read(|s| {
+            let rows = s.client.query(&s.st.get_many, &[&keys, &over])?;
+            Ok(rows
+                .iter()
+                .map(|row| (row.get(0), versioned(&Row::from_row(row, 1))))
+                .collect())
         })
     }
 
@@ -942,6 +966,10 @@ impl Store for PostgresStore {
             let us: i64 = s.client.query_one(&s.st.now, &[&None::<i64>])?.get(0);
             Ok(to_time(us))
         })
+    }
+
+    fn notify(&self, notices: &[crate::Notice]) {
+        self.send(notices);
     }
 }
 

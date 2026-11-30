@@ -24,7 +24,12 @@
 //!    the cordon stays as recorded, as in `prepare`, for the next prepare, cleanup or rollback
 //!    to lift. A cordon that is not ours (an operator's) is neither renewed nor
 //!    lifted. A cordon in force under a mark that was never confirmed may be ours or not, and
-//!    nothing would renew it through the stop: that defers too, the mark left as it is;
+//!    nothing would renew it through the stop: that defers too, the mark left as it is. A lease
+//!    server that is not reached, or ends the connection before its answer, at any call of this
+//!    step (a server restarting) defers it as well (75, `lease_unreachable`, class environment),
+//!    with nothing stopped, as `prepare` does; a refusal still fails it (1). After the stop is
+//!    begun nothing defers: a renewal of the cordon that the server does not answer fails the
+//!    step as before;
 //! 3. the unit is read, so that a read that fails leaves nothing begun; then the record gets
 //!    `stop_begun` together with `pre_stop_session_ms`, the session the lease server showed for
 //!    the host in the reading of step 2 (one save, so that the stop is never marked without it
@@ -41,12 +46,11 @@
 //!    behind); a cgroup still busy at the same bound ends `unit_not_empty`, class environment.
 //!    launchd's `bootout` already empties the job;
 //! 5. the record gets `link_moved` (kept under its name: the link was moved by the updater and
-//!    this is the mark that the start is next, and for a first install the commit); then, with a
-//!    `helper_unit` in the params (a Mac package's root helper, see `helper`) and the start not
-//!    issued yet, the helper is booted out and bootstrapped from the staged release's tree and
-//!    started, and then, with a `pf_unit` (the job that keeps the pool's pf anchor loaded, see
-//!    `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
-//!    release's `js-mac-provision`, and the job is bootstrapped from the staged release's tree;
+//!    this is the mark that the start is next, and for a first install the commit); then, with
+//!    the start not issued yet, on a launchd host the retired root helper job is booted out and
+//!    its plist removed (see `helper`), and then, with a `pf_unit` (the job that keeps the pool's
+//!    pf anchor loaded, see `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
+//!    release's `js-agent __pf-anchor`, and the job is bootstrapped from the staged release's tree;
 //!    then the record gets `start_issued`, and the unit is started and waited for. A start that fails is the
 //!    release's fault only if the unit ran and died (`failed`, or `auto-restart` after a crash,
 //!    at any look); a unit still waiting in `start` is not.
@@ -95,7 +99,7 @@ use crate::update_hook::{
 };
 
 use super::prepare::{ask_secs, busy_detail, idle, owed, place, refuse_host, refuse_taint, renew};
-use super::{Env, failure, lease_failure, open_state, save, success};
+use super::{Env, OnLease, failure, open_state, save, success};
 use super::{helper, in_place, pf};
 
 /// Runs `cutover`.
@@ -161,7 +165,7 @@ fn go(env: &Env<'_>, params: &Params, held: &Held, record: &mut Record) -> Resul
             refuse_taint(env)?;
         }
         session = match record.handover {
-            true => look(env)?,
+            true => look(env, params)?,
             false => hold(env, held, record, params)?,
         };
     }
@@ -194,12 +198,12 @@ fn go(env: &Env<'_>, params: &Params, held: &Held, record: &mut Record) -> Resul
         }
     }
     mark_link_moved(env, held, record)?;
-    // The helper starts before the agent, which dials it, and the pf anchor is loaded before the
-    // agent, which checks it at its start; a rerun that finds the start issued has done this
+    // The retired helper job is gone before the agent starts, and the pf anchor is loaded before
+    // the agent, which checks it at its start; a rerun that finds the start issued has done this
     // already.
     if !record.start_issued {
         let staged = record.update.staged.clone();
-        helper::replace(env, held, record, params, &staged)?;
+        helper::retire(env)?;
         pf::replace(env, params, &staged)?;
     }
     start(env, held, record, params)?;
@@ -233,8 +237,12 @@ fn hand_over_in_place(
 
 /// The session the lease server shows for the host, for an update that hands the runs over:
 /// the last reading before the stop, with no cordon placed and no idle host waited for.
-fn look(env: &Env<'_>) -> Result<Option<u64>, Done> {
-    let host = env.ports.lease.host().map_err(lease_failure)?;
+fn look(env: &Env<'_>, params: &Params) -> Result<Option<u64>, Done> {
+    let host = env
+        .ports
+        .lease
+        .host()
+        .map_err(|why| OnLease::defer(params).end(why))?;
     Ok(host.session_started_ms)
 }
 
@@ -315,7 +323,10 @@ fn hold(
     if record.update.previous.is_none() {
         return Ok(None);
     }
-    let looked = env.ports.lease.host().map_err(lease_failure)?;
+    let on = OnLease::defer(params);
+    // Both readings end the step the same way on a server that does not answer.
+    let read = || env.ports.lease.host().map_err(|why| on.end(why));
+    let looked = read()?;
     let now = env.ports.clock.now_ms();
     let host = if looked.cordon.is_some() {
         if record.cordon.placed && record.cordon.provisional {
@@ -328,12 +339,12 @@ fn hold(
             ));
         }
         if ours(record, now) {
-            renew(env, held, record, params)?;
+            renew(env, held, record, params, on)?;
         }
         looked
     } else {
         replace(env, held, record, params, now)?;
-        env.ports.lease.host().map_err(lease_failure)?
+        read()?
     };
     // The records after the host, and the taint after the records: a check that failed before
     // its record went has its taint on disk already.
@@ -364,7 +375,7 @@ fn replace(
             "the cordon is gone and its cap leaves no time to put it back",
         ));
     }
-    place(env, held, record, params, false)
+    place(env, held, record, params, false, OnLease::defer(params))
 }
 
 /// The host holds a lease under the cordon (or in its absence), or a job's checks are owed:
@@ -458,7 +469,7 @@ pub(super) fn pause(
 ) -> Result<(), Done> {
     env.ports.clock.pause(Duration::from_secs(POLL_SECS));
     if ours(record, env.ports.clock.now_ms()) {
-        renew(env, held, record, params)?;
+        renew(env, held, record, params, OnLease::Fail)?;
     }
     Ok(())
 }
@@ -659,7 +670,7 @@ pub(super) fn bring_up(
     bring_up_unit(env, held, record, params, &unit, suffix)
 }
 
-/// [`bring_up`] for the unit `unit`, which is the agent's or its helper's.
+/// [`bring_up`] for the unit `unit`, which is the agent's or, on a rollback, the helper's.
 pub(super) fn bring_up_unit(
     env: &Env<'_>,
     held: &Held,
