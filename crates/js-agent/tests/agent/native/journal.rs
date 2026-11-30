@@ -1,7 +1,8 @@
 //! The lease journal and what rests on it: the file's own rules, the lines of a start written
-//! with no sync, the run record a started run leaves (and the records of earlier releases, which still read), a lease written
-//! before the pool lends its account, the lease of a start that could not be undone dropped
-//! by the next process's reclaim, and a journal that cannot be read or rewritten told.
+//! with no sync, the run record a started run leaves (and the records of earlier releases,
+//! which still read), a lease written before the pool lends its account, the lease of a start
+//! that could not be undone dropped by the next process's reclaim, and a journal that cannot
+//! be read or rewritten told.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -85,10 +86,13 @@ fn a_start_s_lines_are_written_with_no_sync_and_its_end_is_synced() {
     added.unwrap();
     started.unwrap();
     assert_eq!(runs.unwrap(), BTreeMap::from([("3.0".to_owned(), record)]));
-    assert_eq!(
-        done.unwrap_err().kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
+    // Root opens a directory whatever its mode, so only another user's sync is refused.
+    if !rustix::process::geteuid().is_root() {
+        assert_eq!(
+            done.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
 }
 
 /// Asserts that a lease added between the read of the journal and its retirement survives:

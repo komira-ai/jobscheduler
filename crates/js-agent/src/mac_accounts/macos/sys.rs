@@ -21,18 +21,23 @@ const PRIVACY_DIR: &str = "/Library/Application Support/com.apple.TCC";
 
 /// Syncs `file` with `F_BARRIERFSYNC`: its data is written, and every later write of the
 /// disk is ordered after it; a disk that cannot order flushes its cache instead
-/// (`F_FULLFSYNC`).
+/// (`F_FULLFSYNC`). A file system that refuses the call (`ENOTSUP`, `ENOTTY`) gets the full
+/// sync of [`std::fs::File::sync_all`].
 ///
 /// # Errors
-/// The call failed (its `errno`).
+/// The call failed (its `errno`), or the full sync it fell back to did.
 pub(crate) fn barrier_sync(file: &std::fs::File) -> io::Result<()> {
     // SAFETY: `fcntl` with `F_BARRIERFSYNC` takes no argument beyond the command and only reads
     // the descriptor, which `file` keeps open for the whole call.
     let code = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) };
-    if code == -1 {
-        return Err(io::Error::last_os_error());
+    if code != -1 {
+        return Ok(());
     }
-    Ok(())
+    let why = io::Error::last_os_error();
+    match why.raw_os_error() {
+        Some(libc::ENOTSUP | libc::ENOTTY) => file.sync_all(),
+        _ => Err(why),
+    }
 }
 
 /// Lists [`PRIVACY_DIR`] (opens the directory and reads one entry name: no file in it is

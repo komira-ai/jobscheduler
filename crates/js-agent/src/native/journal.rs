@@ -23,7 +23,9 @@
 //! is taken back, and the pool's open retires every lent account whatever the journal says. A
 //! `-` line and a retirement's rewrite stay synced, the file and its directory: they come at a
 //! run's end, off the start, and a `-` lost with the host would leave a lease the next process
-//! must work out again.
+//! must work out again. A stop of the host may also leave a last line cut short, which the
+//! next line written joins into one that is none of the three, and is ignored: the lease it
+//! named is one the open retires anyway.
 //!
 //! An append and a [`retire`](Journal::retire) hold an exclusive `flock` on `<journal>.lock`
 //! while they work, so a worker that is still alive (wedged, not dead) cannot add a lease

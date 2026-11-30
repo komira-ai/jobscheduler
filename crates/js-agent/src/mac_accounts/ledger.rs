@@ -322,8 +322,7 @@ impl Ledger {
     }
 
     /// Writes `record` and its newline in one `write`, syncs it (the module's sync), then
-    /// applies it. A write or
-    /// sync that fails is rolled back: the file is cut to its committed length (a fragment a
+    /// applies it. A write or sync that fails is rolled back: the file is cut to its committed length (a fragment a
     /// later append would join into a garbage line goes, and so does a complete record the
     /// memory does not know) and synced. When that fails too the ledger is poisoned.
     ///

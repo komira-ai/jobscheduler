@@ -14,11 +14,11 @@
 //! 5. `inputs-linked`: the run's files are given to the account, its mount inputs staged
 //!    and its job mounts linked into `exec/` (`native/files.rs`, `native/mounts.rs`), its
 //!    working directory made, and its bundle's writable trees cloned into `exec/.trees`.
-//! 6. `profile-built`: the account's own per-user temporary and cache folders are found (asked
-//!    of the system as the account the first time a start has an account of its slot, then
-//!    kept for the slot and checked again at each start), and the Seatbelt profile of the run is built
-//!    (`native/profile.rs`), granting writes to the run directory and to those two folders,
-//!    and a connect to each host port the start names.
+//! 6. `profile-built`: the account's own per-user temporary and cache folders are found
+//!    (asked of the system as the account the first time a start has an account of its
+//!    slot, then kept for the slot and checked again at each start), and the Seatbelt
+//!    profile of the run is built (`native/profile.rs`), granting writes to the run
+//!    directory and to those two folders, and a connect to each host port the start names.
 //! 7. `supervisor-started`: `js-agent __supervise-native` is started through the
 //!    [`Launcher`], with the run's environment (and nothing else), its working directory,
 //!    and its three log files in the scratch directory as standard input, output and error.
