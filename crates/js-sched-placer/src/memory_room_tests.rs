@@ -191,6 +191,7 @@ fn running(
         flat_millis: 1_000,
         memory_bytes: flat,
         key: None,
+        kind: None,
         memory_key: class.map(JobSizes::key_of),
         started_ms: age_ms.map(|age| NOW_MS - age),
     };

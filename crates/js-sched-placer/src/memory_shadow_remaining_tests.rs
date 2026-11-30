@@ -100,6 +100,7 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         flat_millis: 1_000,
         memory_bytes: RUNNING_FLAT,
         key: None,
+        kind: None,
         memory_key: Some(JobSizes::key_of(class)),
         started_ms: Some(NOW_MS - age_ms),
     };

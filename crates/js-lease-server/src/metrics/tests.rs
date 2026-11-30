@@ -13,7 +13,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
 use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
-use js_sched_placer::curves::CurveView;
+use js_sched_placer::curves::{CurveView, MemoryShadowView};
 use js_testkit::dir::TestDir;
 use js_types::HostId;
 use tower::ServiceExt;
