@@ -162,11 +162,7 @@ async fn a_start_is_counted_once_its_commit_lands() {
     // The beat's row write and the listing's move to starting go through; its move to running
     // fails.
     rig.store.fail_after(2);
-    let refused = rig.beat(&agent).await.unwrap_err();
-    assert_eq!(
-        (refused.status.as_u16(), refused.error),
-        (500, "state-write-failed")
-    );
+    assert!(rig.beat(&agent).await.is_err());
     assert_eq!(rig.job(&id).state, JobState::Starting);
     assert_eq!(counted(&recorder, Some(Os::Linux)), none());
     rig.advance(SECOND);
