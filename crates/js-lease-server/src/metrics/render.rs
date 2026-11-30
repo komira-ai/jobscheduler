@@ -230,7 +230,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help = "Jobs lost with their host or container.";
     counter(&mut out, "js_jobs_lost_total", help, lost);
     let name = "js_job_retries_total";
-    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy).";
+    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy and however often).";
     family(&mut out, name, "counter", help);
     for (outcome, count) in RETRY_OUTCOMES.iter().zip(&recorder.retries) {
         let count = count.load(Ordering::Relaxed);
