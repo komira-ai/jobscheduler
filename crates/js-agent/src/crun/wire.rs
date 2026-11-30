@@ -77,10 +77,15 @@ impl CgroupSource {
         }
     }
 
-    fn settings(&self) -> Result<CgroupSettings, CgroupError> {
+    /// The cgroups, with `supervisor_memory_min` written to the agent's leaf where they are
+    /// set up here, and the lines the operator should read of it.
+    fn settings(
+        &self,
+        supervisor_memory_min: u64,
+    ) -> Result<(CgroupSettings, Vec<String>), CgroupError> {
         match self {
-            Self::Delegate { mount, own } => delegate_unit(mount, own),
-            Self::Fixed(settings) => Ok(settings.clone()),
+            Self::Delegate { mount, own } => delegate_unit(mount, own, supervisor_memory_min),
+            Self::Fixed(settings) => Ok((settings.clone(), Vec::new())),
         }
     }
 }
@@ -106,17 +111,42 @@ pub enum CgroupError {
 /// `<unit>/supervisor` (`DelegateSubgroup=supervisor` in the unit) has the unit as its root;
 /// an agent in the unit's own cgroup is moved into that leaf. Cpu, memory and pids are
 /// enabled in the root and in `<root>/actions`, where the leases go.
-fn delegate_unit(mount: &Path, own_file: &Path) -> Result<CgroupSettings, CgroupError> {
+///
+/// `supervisor_memory_min` (`--supervisor-memory-min`) is written to the leaf's `memory.min`.
+/// Above 0 the lines say so, and warn when a cgroup above the leaf holds a smaller
+/// `memory.min`, which bounds what the kernel keeps for the agent.
+fn delegate_unit(
+    mount: &Path,
+    own_file: &Path,
+    supervisor_memory_min: u64,
+) -> Result<(CgroupSettings, Vec<String>), CgroupError> {
     let own = fs::read_to_string(own_file).map_err(|why| CgroupError::Read {
         path: own_file.to_owned(),
         why,
     })?;
-    let done = delegate::delegate(mount, &own, 0, None)?;
-    Ok(CgroupSettings {
+    let done = delegate::delegate(mount, &own, supervisor_memory_min, None)?;
+    let leaf = format!("{}/{}", done.root, delegate::SUPERVISOR);
+    let mut lines = Vec::new();
+    if supervisor_memory_min > 0 {
+        lines.push(format!(
+            "--supervisor-memory-min: {supervisor_memory_min} bytes kept for the agent \
+             ({leaf}/memory.min)"
+        ));
+    }
+    if let Some((cgroup, held)) = done.memory_min_capped {
+        lines.push(format!(
+            "warning: --supervisor-memory-min: {cgroup} holds a memory.min of {held} bytes, \
+             below the {supervisor_memory_min} of {leaf}, and the kernel keeps no more than \
+             that for the agent: set MemoryMin= to at least {supervisor_memory_min} on the \
+             agent's unit and on its slice"
+        ));
+    }
+    let settings = CgroupSettings {
         mount: mount.to_owned(),
         root: done.root,
         actions: done.actions,
-    })
+    };
+    Ok((settings, lines))
 }
 
 /// The files the backend reads its ids and id tools from.
@@ -230,7 +260,7 @@ pub fn open(
     host_id: &str,
     seams: &Seams,
 ) -> Result<(CrunRuntime, Mapping, Vec<String>), WireError> {
-    let cgroups = seams.cgroups.settings()?;
+    let (cgroups, cgroup_lines) = seams.cgroups.settings(plan.supervisor_memory_min)?;
     // The usage is read from the actions cgroup's directory, the form `--actions-cgroup`
     // takes, not from its name below the mount.
     let actions_dir = cgroup_dir(&cgroups.mount, &cgroups.actions);
@@ -299,6 +329,7 @@ pub fn open(
             .to_owned();
         usize::from(plan.image_allow.is_empty())
     ];
+    lines.extend(cgroup_lines);
     lines.extend(report_lines(runtime.swept()));
     Ok((runtime, Mapping::new(uid, gid), lines))
 }

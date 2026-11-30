@@ -157,6 +157,18 @@ pub struct Flags {
     /// gid above 0. The agent stays root. Required with the crun runtime, and needs it.
     #[arg(long, value_name = "USER")]
     pub job_user: Option<String>,
+    /// Bytes of memory the kernel keeps for the agent itself, so that it is not reclaimed
+    /// and stalled when the jobs or another process take nearly all of the host's memory:
+    /// written to the `memory.min` of the agent's leaf cgroup, `<unit>/supervisor` (the
+    /// agent and each container's crun supervisor, never a job), when the crun runtime sets
+    /// its cgroups up. The kernel protects the leaf no further than the `memory.min` of the
+    /// unit and of its slice, so set `MemoryMin=` on both to at least this much; the agent
+    /// logs the value at start and warns, naming the cgroup, when one above the leaf holds
+    /// less. At most the host's memory (`MemTotal` of `/proc/meminfo`); by default 0, which
+    /// keeps nothing. No job is limited by it: the leases get no `memory.max`. Needs the crun
+    /// runtime.
+    #[arg(long, value_name = "BYTES")]
+    pub supervisor_memory_min: Option<u64>,
     /// A character device a job of the crun runtime that booked a GPU is given, by its
     /// absolute path below `/dev`; repeatable. A path with `{index}` (`/dev/nvidia{index}`)
     /// is the node of one GPU, given for each GPU index the job booked and for no other; a
@@ -347,12 +359,16 @@ impl Flags {
     /// both builds take, [`crate::host_ports::HostPortFlags`]); `--allow-host-jobs` and
     /// `--egress` above none are refused where the jobs are made ([`HOST_JOBS_NEED_CRUN`]).
     #[must_use]
-    pub fn crun_flags(&self) -> [(&'static str, bool); 7] {
+    pub fn crun_flags(&self) -> Vec<(&'static str, bool)> {
         let [device, mount, env] = self.gpu_flags();
-        [
+        vec![
             ("--crun-bin", self.crun_bin.is_some()),
             ("--image-budget-gib", self.image_budget_gib.is_some()),
             ("--job-user", self.job_user.is_some()),
+            (
+                "--supervisor-memory-min",
+                self.supervisor_memory_min.is_some(),
+            ),
             device,
             mount,
             env,
@@ -581,6 +597,12 @@ pub(crate) fn check(
     let passthrough = crun::GpuPassthrough::from_cli(os, gpus, crun::read_node);
     let passthrough = passthrough.map_err(|why| usage(why.to_string()))?;
     let budget = disk::image_budget_bytes(os.image_budget_gib).map_err(Failure::Usage)?;
+    let memory = || {
+        let text = crate::FileReader::read(services.files, "/proc/meminfo");
+        text.and_then(|text| crate::facts::meminfo_total(&text))
+    };
+    let reserve = supervisor_memory_min(os.supervisor_memory_min, &memory);
+    let reserve = reserve.map_err(Failure::Usage)?;
     let host = services.machine.crun_host();
     let ready = crun_host::start(cli, &host, services.commands);
     let ready = ready.map_err(|why| usage(format!("{why}\n{NOT_READY}")))?;
@@ -590,11 +612,40 @@ pub(crate) fn check(
     let settings = ready
         .settings(image_allow)
         .with_log_file_cap(cli.log_file_cap);
-    let settings = settings.with_image_budget(budget);
+    let settings = settings
+        .with_image_budget(budget)
+        .with_supervisor_memory_min(reserve);
     Ok(Start {
         crun: Some(settings.with_gpus(passthrough)),
         toolkit: None,
     })
+}
+
+/// `--supervisor-memory-min` checked against the host's memory in bytes, which `memory` reads
+/// (`MemTotal` of `/proc/meminfo` on a machine): the bytes to keep for the agent, 0 when the
+/// flag is not given. The memory is read only for a value above 0.
+///
+/// # Errors
+///
+/// The value is above the host's memory, or the host's memory cannot be read; the text names
+/// the flag.
+fn supervisor_memory_min(
+    given: Option<u64>,
+    memory: &dyn Fn() -> Result<u64, String>,
+) -> Result<u64, String> {
+    let Some(bytes) = given.filter(|bytes| *bytes > 0) else {
+        return Ok(0);
+    };
+    let total = memory().map_err(|why| {
+        format!("--supervisor-memory-min: the host's memory cannot be read: {why}")
+    })?;
+    match bytes <= total {
+        true => Ok(bytes),
+        false => Err(format!(
+            "--supervisor-memory-min: {bytes} is above the host's {total} bytes of memory \
+             (MemTotal of /proc/meminfo)"
+        )),
+    }
 }
 
 /// The jobs of a Linux agent, made from the flags of [`Flags`] by [`jobs`].
@@ -917,3 +968,7 @@ pub(crate) fn checks(
 /// Why the heartbeat carries no load.
 const NO_ACTIONS_CGROUP: &str =
     "usage: --actions-cgroup is not given: the heartbeat carries no load";
+
+#[cfg(test)]
+#[path = "linux_tests.rs"]
+mod tests;
