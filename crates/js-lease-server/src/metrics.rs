@@ -85,6 +85,7 @@
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
+mod class;
 mod placement;
 mod process;
 mod render;
@@ -700,10 +701,8 @@ fn fails_over(answer: &Acquired) -> bool {
 pub(crate) struct Recorder {
     placed: AtomicU64,
     queue_wait: Histogram,
-    /// The queue waits of the placed jobs of the class `release`, a part of `queue_wait`.
-    queue_wait_release: Histogram,
-    /// The queue waits of the placed jobs of the class `pr-check`, a part of `queue_wait`.
-    queue_wait_pr_check: Histogram,
+    /// The queue waits of the placed jobs of each class, parts of `queue_wait`.
+    class_waits: class::ClassWaits,
     /// How long each job took from its placement to running, by its host's `os`
     /// ([`start::START_OS`]).
     job_start: [Histogram; start::START_OS.len()],
@@ -737,8 +736,7 @@ impl Default for Recorder {
         Self {
             placed: AtomicU64::new(0),
             queue_wait: Histogram::new(QUEUE_WAIT),
-            queue_wait_release: Histogram::new(QUEUE_WAIT),
-            queue_wait_pr_check: Histogram::new(QUEUE_WAIT),
+            class_waits: class::ClassWaits::default(),
             job_start: start::histograms(),
             start_failures: Default::default(),
             lost: AtomicU64::new(0),
@@ -770,11 +768,7 @@ impl MetricsSink for Recorder {
 
     fn job_placed_as(&self, waited: Duration, class: JobClass) {
         self.job_placed(waited);
-        match class {
-            JobClass::Release => self.queue_wait_release.observe(waited),
-            JobClass::PrCheck => self.queue_wait_pr_check.observe(waited),
-            JobClass::Default => {}
-        }
+        self.class_waits.observe(waited, class);
     }
 
     fn job_started(&self, os: Option<Os>, took: Duration) {

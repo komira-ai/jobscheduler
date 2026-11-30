@@ -21,8 +21,8 @@ fn the_pass_sink_passes_each_placement_on_with_its_class() {
     sink.job_placed_as(Duration::from_secs(3), JobClass::Release);
     let counts = (
         recorder.queue_wait.read().1,
-        recorder.queue_wait_release.read().1,
-        recorder.queue_wait_pr_check.read().1,
+        recorder.class_waits.release.read().1,
+        recorder.class_waits.pr_check.read().1,
     );
     assert_eq!(counts, (2, 1, 0));
 }
@@ -37,8 +37,8 @@ fn a_placed_jobs_wait_counts_in_the_family_of_its_class_only() {
     let counts = |recorder: &Recorder| {
         (
             recorder.queue_wait.read().1,
-            recorder.queue_wait_release.read().1,
-            recorder.queue_wait_pr_check.read().1,
+            recorder.class_waits.release.read().1,
+            recorder.class_waits.pr_check.read().1,
         )
     };
     recorder.job_placed_as(Duration::from_secs(2), JobClass::Default);
