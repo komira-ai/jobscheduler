@@ -137,7 +137,7 @@ fn two_collectors_of_one_process_give_the_same_start_time() {
 
 /// Asserts that with no procfs at all (a host such as macOS) nothing is read, and that each
 /// figure that cannot be read is `None` and leaves the others as read: a `self/stat` with no
-/// `)`, cut short after field 15, with a CPU field that is not a number, or whose CPU ticks
+/// `)`, cut short after field 15, with a user or a system CPU field that is not a number, or whose CPU ticks
 /// overflow; no `self/status`, or one with no `VmRSS` line, a `VmRSS` in another unit or not a
 /// number, or one that overflows as bytes; a host `stat` without its `btime` line or with one
 /// that is not a number, or whose boot time and start overflow; and no `self/fd`. It catches a
@@ -165,6 +165,7 @@ fn a_figure_that_cannot_be_read_is_none_and_leaves_the_others() {
         .collect::<Vec<_>>()
         .join(" ");
     let no_cpu = stat_line("js", ["2x5", "125", "12345"]);
+    let no_stime = stat_line("js", ["250", "1x5", "12345"]);
     let cpu_overflow = stat_line("js", [max, "125", "12345"]);
     let start_overflow = stat_line("js", ["250", "125", max]);
     let rss_in_mb = status("10 mB");
@@ -208,6 +209,14 @@ fn a_figure_that_cannot_be_read_is_none_and_leaves_the_others() {
             "cpu-not-a-number",
             Files {
                 stat: Some(&no_cpu),
+                ..all
+            },
+            Reading { cpu: None, ..known },
+        ),
+        (
+            "stime-not-a-number",
+            Files {
+                stat: Some(&no_stime),
                 ..all
             },
             Reading { cpu: None, ..known },
