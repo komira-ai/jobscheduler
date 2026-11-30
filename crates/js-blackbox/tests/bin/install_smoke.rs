@@ -132,14 +132,16 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     host::put(&client_token, host::random_hex(), 0o600);
     host::put(&pool, INSTALL_POOL, 0o644);
     // The server's certificate and key, and the CA the hosts' certificates chain to, which the
-    // page names beside its command line for an agent to be admitted.
+    // page names beside its command line for an agent to be admitted. The server's certificate
+    // is also the file the agent and the job service's client trust it by.
     let ca = pki::ca();
-    let (server_pem, server_key_pem) = pki::server_identity();
-    let (tls_cert, tls_key) = (etc.join("tls.pem"), etc.join("tls.key"));
+    let (pem, key_pem) = pki::server_identity();
+    let server_pem = etc.join("server.pem");
+    put_public(&server_pem, &pem, "the server's certificate");
+    let tls_key = etc.join("tls.key");
+    host::put(&tls_key, key_pem, 0o600);
     let agent_ca = etc.join("agent-client-ca.pem");
-    host::put(&tls_cert, &server_pem, 0o644);
-    host::put(&tls_key, server_key_pem, 0o600);
-    host::put(&agent_ca, ca.pem(), 0o644);
+    put_public(&agent_ca, &ca.pem(), "the hosts' CA");
     let text = |p: &std::path::Path| p.display().to_string();
     let args = render(
         INSTALL_SERVER_ARGS,
@@ -154,7 +156,7 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     let mut argv = vec!["js-lease-server".to_owned()];
     argv.extend(arguments(&args));
     for (flag, path) in [
-        ("--tls-cert", &tls_cert),
+        ("--tls-cert", &server_pem),
         ("--tls-key", &tls_key),
         ("--agent-client-ca", &agent_ca),
     ] {
@@ -164,26 +166,23 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
         argv,
         (agent_port, job_port),
         client_token.clone(),
-        tls_cert.clone(),
+        server_pem.clone(),
     );
     let _server = server::Server::start(&files);
     let client = js_client::Client::connect(
         &format!("https://127.0.0.1:{job_port}"),
         &client_token,
-        Some(tls_cert.as_path()),
+        Some(server_pem.as_path()),
         Duration::from_secs(10),
     )
     .map_err(|e| format!("the job service's client: {e}"))?;
 
-    // The host's certificate and key, owner-only key, as hostkeeper keeps them, and the CA file
-    // the agent trusts the server's certificate by.
+    // The host's certificate and key, owner-only key, as hostkeeper keeps them.
     let (host_cert, host_key) = pki::host_identity(&ca);
     let crt = scratch.join("js-agent/host.crt");
     let key = scratch.join("js-agent/host.key");
-    let trusted = scratch.join("js-agent/ca.pem");
     host::put(&crt, host_cert, 0o644);
     host::put(&key, host_key, 0o600);
-    host::put(&trusted, server_pem, 0o644);
     let mut agent = agent::spawn(
         &program,
         version.clone(),
@@ -191,7 +190,7 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
         &[
             format!("--server=https://{}:{agent_port}", agent::SERVER_NAME),
             format!("--pool={INSTALL_POOL_NAME}"),
-            format!("--ca-cert={}", trusted.display()),
+            format!("--ca-cert={}", server_pem.display()),
             format!("--host-cert={}", crt.display()),
             format!("--host-key={}", key.display()),
             format!("--host-id={}", agent::HOST_ID),
@@ -222,4 +221,14 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
         after.as_millis()
     );
     Ok(())
+}
+
+/// Writes the public PEM `pem` to `path`, readable by all, in a directory that is there. A
+/// failure names the file by `what` alone.
+#[cfg(target_os = "linux")]
+fn put_public(path: &std::path::Path, pem: &str, what: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(path, pem).unwrap_or_else(|e| panic!("write {what}: {e}"));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+        .unwrap_or_else(|e| panic!("chmod {what}: {e}"));
 }

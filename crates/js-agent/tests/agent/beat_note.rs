@@ -77,10 +77,6 @@ impl Transport for NotedTransport {
         }
         answer
     }
-
-    fn adopt_credential(&mut self, secret: &str) -> Result<(), String> {
-        self.inner.adopt_credential(secret)
-    }
 }
 
 /// Lets the agent's wait pass and checks the next one: `interval`, or nothing after a reply
