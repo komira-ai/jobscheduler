@@ -395,7 +395,8 @@ accepts. What corrects is the next placement:
   for a host without pressure files `cpu_measured_millicores` and `cpu_capacity_millicores`, the job service's
   gauges); a host that did not answer is a row of empty cells. A host with an `avg60` reading passes when the 95th
   percentile (nearest rank) of its readings is under 50% and none is over 80%; a host without one (a Mac) passes when
-  the 95th percentile of its measured CPU over its capacity is at most 1.00; a host with neither fails. `load1` per
+  the 95th percentile of its measured CPU over its capacity is at most 1.00; a host with neither fails. A row without
+  the host's reading (a sample it did not answer) is left out of its percentile and counted in `rows without it`. `load1` per
   core and `avg10` are printed and not judged: a build runs many threads per job and FUSE reads put tasks in
   uninterruptible sleep, both counted by `load1`. The command fails when a host does not pass or the series has no
   row, and says when the series covers less than 7 days. With `--records` (what `js usage --json` printed for the

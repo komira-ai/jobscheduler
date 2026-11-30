@@ -25,6 +25,9 @@
 //!   1.00;
 //! - a host with neither fails: no reading shows the bound met.
 //!
+//! A row without the reading its host is judged by (a sample the host did not answer) is left
+//! out of the host's percentile and maximum, and counted in the report's `rows without it`.
+//!
 //! The 95th percentile of `n` readings is the nearest rank, the `ceil(0.95 n)`-th smallest.
 //! `avg10` and `load1` over the cores are printed and not judged: a build runs many threads per
 //! job and reads from a FUSE mount put tasks in uninterruptible sleep, both of which `load1`

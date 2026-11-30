@@ -81,6 +81,7 @@ fn a_time_not_of_the_form_does_not_read() {
         "2026-11-30T03:57-20Z",
         "2026-1a-30T03:57:20Z",
         "2026-11-30T03:57:2éZ",
+        "2026-11-30T03:57:éZ",
         "2026-11-30T03:57:20.Z",
         "2026-11-30T03:57:20.5aZ",
         "2026-11-30T03:57:205Z",
@@ -543,13 +544,20 @@ fn records_without_a_time_or_a_minute_over_are_left_out() {
         json!({"jobId": "g", "hostId": "elsewhere", "className": "y", "startedAtMs": (T - 1_000).to_string(), "runMs": "1000"}),
     ];
     let page = format!("{}\n\n", json!({"records": records[..3].to_vec()}));
-    let text = format!("{page}{}", lines(&records[3..]));
+    // Two records with no job id are two runs, not a run and its repeat.
+    let anonymous = json!({"hostId": "hot", "className": "w", "startedAtMs": (T - 1_000).to_string(), "runMs": "1000"});
+    let text = format!(
+        "{page}{}{}",
+        lines(&records[3..]),
+        lines(&[anonymous.clone(), anonymous])
+    );
     let blamed = blame(&judge(&parse(&hot_series()).unwrap()), &text).unwrap();
     assert_eq!(
         (blamed.records, blamed.duplicates, blamed.untimed),
-        (9, 1, 3)
+        (11, 1, 3)
     );
-    assert_eq!(blamed.hosts["hot"].keys().collect::<Vec<_>>(), ["x"]);
+    assert_eq!(blamed.hosts["hot"].keys().collect::<Vec<_>>(), ["w", "x"]);
+    assert_eq!(tally(&blamed, "hot", "w").runs, 2);
     assert_eq!(tally(&blamed, "hot", "x").used, 0);
 }
 
@@ -614,5 +622,24 @@ fn the_report_names_the_classes_of_each_host_over_the_bound() {
             .ends_with("second by second.\n\nNo host failed with a sample over the percentile.\n"),
         "{}",
         none.report
+    );
+}
+
+/// A host that answered one sample of many is judged by that sample alone: the rows it did not
+/// answer are left out and counted, not failed.
+#[test]
+fn rows_a_host_did_not_answer_are_left_out_of_its_verdict() {
+    let mut text = format!("{HEAD}{}", line(&at(0), "h", "\t5\t\t\t\t"));
+    for minute in 1..=30 {
+        text.push_str(&line(&at(minute), "h", "\t\t\t\t\t"));
+    }
+    let checked = check(&text, None, 10).unwrap();
+    assert_eq!((checked.hosts, checked.failed), (1, 0));
+    assert!(
+        checked
+            .report
+            .contains("| h | cpu some avg60 | 31 | 30 | 5.00% | 5.00% | 0 |"),
+        "{}",
+        checked.report
     );
 }

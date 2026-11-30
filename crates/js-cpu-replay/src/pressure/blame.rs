@@ -16,7 +16,7 @@ pub(super) const WINDOW_MS: u64 = 60_000;
 /// What one class did on one host in the minutes over the bound.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Tally {
-    /// The minutes (by their sample's index among the host's) it ran in.
+    /// The minutes it ran in, by their position among the host's minutes over, in time order.
     pub(super) samples: BTreeSet<usize>,
     /// Its runs that ran in them.
     pub(super) runs: u64,
@@ -33,7 +33,8 @@ pub(super) struct Tally {
 pub(super) struct Blamed {
     /// The records read, repeated ones included.
     pub(super) records: usize,
-    /// The records that repeated the job and attempt of an earlier one.
+    /// The records that repeated the job and attempt of an earlier one (a record with no job
+    /// id repeats none).
     pub(super) duplicates: usize,
     /// The records with no start and no end with a run time.
     pub(super) untimed: usize,
@@ -156,7 +157,7 @@ fn add(classes: &mut BTreeMap<String, Tally>, windows: &[(u64, u64)], run: &Run<
 /// The classes of the records `records` that ran on each failed host of `hosts` in the minute
 /// before each of its readings over the bound's percentile. The records are one JSON object
 /// per line, a `GetUsage` page or one usage record; a job and attempt seen twice counts once,
-/// the first.
+/// the first, and a record with no job id counts every time.
 ///
 /// # Errors
 /// A line that is not a JSON object, with its number.
@@ -195,8 +196,8 @@ pub(super) fn blame(hosts: &Hosts<'_>, records: &str) -> Result<Blamed, Pressure
         for record in page {
             blamed.records += 1;
             let attempt = number(record, "attempt").unwrap_or(1);
-            let key = (text(record, "jobId").to_owned(), attempt);
-            if !seen.insert(key) {
+            let job = text(record, "jobId");
+            if !job.is_empty() && !seen.insert((job.to_owned(), attempt)) {
                 blamed.duplicates += 1;
                 continue;
             }

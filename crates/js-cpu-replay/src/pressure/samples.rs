@@ -48,7 +48,7 @@ pub(super) struct Sample {
 /// # Errors
 /// A header without a `time_utc` or a `host` column, or the first cell that does not read: a
 /// time that is not `YYYY-MM-DDTHH:MM:SS[.fraction]Z` from 1970 on, an empty host, or a number
-/// that is not finite and at least 0.
+/// that is not finite or is below 0.
 pub(super) fn parse(text: &str) -> Result<Vec<Sample>, PressureError> {
     let mut lines = text
         .lines()
@@ -148,7 +148,7 @@ pub(super) fn epoch_ms(text: &str) -> Option<u64> {
 
 /// The days of `month` of `year`.
 fn days_in(year: u64, month: u64) -> u64 {
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     match month {
         2 => 28 + u64::from(leap),
         4 | 6 | 9 | 11 => 30,
