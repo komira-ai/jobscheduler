@@ -50,6 +50,10 @@ pub struct Sample {
     /// lacks a swap line, and on a Mac, whose agent does not read it; the rest of the sample
     /// stands.
     pub host_swap_used_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`. `None`
+    /// when that file cannot be read or lacks the line, and on a Mac, whose agent does not read
+    /// it; the rest of the sample stands.
+    pub agent_rss_bytes: Option<u64>,
     /// The actions cgroup's `active_file`.
     pub active_file_bytes: u64,
     /// Whether the actions cgroup has a CPU limit, from its `cpu.max`. A reader that cannot

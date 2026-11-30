@@ -99,12 +99,22 @@ pub fn start(
     .unwrap_or_else(|e| panic!("the agent's flags: {e}"));
     let flags_file = dir.join("js-agent/flags");
     put(&flags_file, flags, 0o644);
-    let health = SocketAddr::from(([127, 0, 0, 1], crate::free_port()));
+    spawn(
+        program,
+        version,
+        dir,
+        &["--flags-file".to_owned(), flags_file.display().to_string()],
+    )
+}
+
+/// Starts `program` with `args`, `--no-jobs` and a health route on a free loopback port, its
+/// standard error in `dir`'s `js-agent.log`.
+pub fn spawn(program: &Path, version: String, dir: &Path, args: &[String]) -> Agent {
+    let health = SocketAddr::from(([127, 0, 0, 1], crate::host::free_port()));
     let log = dir.join("js-agent.log");
     let stderr = File::create(&log).unwrap_or_else(|e| panic!("create {}: {e}", log.display()));
     let child = Command::new(program)
-        .arg("--flags-file")
-        .arg(&flags_file)
+        .args(args)
         .arg("--no-jobs")
         .arg("--health-listen")
         .arg(health.to_string())

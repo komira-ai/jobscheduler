@@ -663,7 +663,10 @@ one worker step between the two calls, with the provider idle meanwhile.
   `Mount` the lifecycle sent would. (Later, komira-ai/jobscheduler#1274: after a `Mount` answered
   unavailable, the source's next ask, once its wait is over, sends its `Prepare` again and the
   `Mount` only once that is taken, so a provider that restarted and lost the source is asked from
-  the start; `lifecycle/machine/providing.rs`.)
+  the start; `lifecycle/machine/providing.rs`. The first `Mount` of a source answered
+  `FAILED_PRECONDITION` is asked from the start the same way before the start fails
+  `provider-failed`, since the provider contract names a source not held as prepared among that
+  code's causes.)
 
 ### What is left
 

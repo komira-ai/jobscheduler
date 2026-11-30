@@ -62,6 +62,7 @@ use js_state::Revision;
 use js_types::{HostId, Timestamp};
 
 use super::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
+use super::jobs_oldest::OldestQueued;
 use crate::place::SchedPlacer;
 
 /// What one pass over the queued jobs depended on besides the clock and pass 2, as it stood
@@ -153,6 +154,10 @@ impl PassMetrics for Watched<'_> {
 
     fn queue_status_written(&self) {
         self.metrics.queue_status_written();
+    }
+
+    fn oldest_queued(&self, oldest: OldestQueued) {
+        self.metrics.oldest_queued(oldest);
     }
 }
 

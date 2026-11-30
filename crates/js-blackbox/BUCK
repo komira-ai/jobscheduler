@@ -4,11 +4,12 @@ load(":driver.bzl", "bin_unit", "program")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared: src/lib.rs
-# includes the farm's shapes, farm/.
+# includes the farm's shapes, farm/, and the install page's, install/.
 cargo_package(
     path = ".",
     extra_srcs = [
         "farm",
+        "install",
     ],
 )
 
@@ -38,5 +39,33 @@ blackbox_test(
         },
     ],
     driver = ":released_driver",
+    visibility = ["PUBLIC"],
+)
+
+# The driver of the install smoke: the binary `js-blackbox-install-smoke` (tests/bin/install_smoke.rs).
+program(
+    name = "install_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-install-smoke"),
+)
+
+# The install smoke (tests/bin/install_smoke.rs; docs/release.md, "The install smoke"): the
+# released js-agent .deb, unpacked onto the build farm's bare Ubuntu image, held to its
+# tmpfiles.d walk and to the install page's server and agent. `buck2 test` runs it on the build
+# farm. The package is pinned to a release, as `released_blackbox`'s is, and a run of another
+# release passes its package: `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=...
+# -c blackbox.js_agent_size=...`.
+blackbox_test(
+    name = "install_smoke",
+    # Ubuntu 24.04 (`noble-20260917`), the linux-amd64 manifest: the build farm's one base image.
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.500/js-agent_0.1.500_amd64.deb",
+            "sha256": "c95bb792052044ced8cbe762cdc95caa500bbc3370949c53eb3ee11960ec41f4",
+            "size": 7082446,
+            "candidate": "js_agent",
+        },
+    ],
+    driver = ":install_driver",
     visibility = ["PUBLIC"],
 )

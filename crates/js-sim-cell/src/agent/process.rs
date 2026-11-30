@@ -249,6 +249,7 @@ impl Process {
             pool: spec.pool.clone(),
             agent_version: AGENT_VERSION.to_owned(),
             swap_bytes: None,
+            agent_start_secs: None,
             instance: spec.instance.clone(),
             shape: WireShape::from_resources(&spec.capacity),
             capabilities: spec.capabilities.clone(),

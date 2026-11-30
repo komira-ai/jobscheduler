@@ -105,6 +105,7 @@ fn beat_under(
         ceiling: &ceiling,
         host_jobs: false,
         shape: None,
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics,

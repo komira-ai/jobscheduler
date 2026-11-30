@@ -2,7 +2,9 @@
 //! queued at once with no policy, the least memory it books, its host not barred, no stop for an
 //! end the host reported), what it is refused for (a job not live, a cancel asked for, an end
 //! that is no kill for memory, a booking that does not grow), and that the policy's attempts are
-//! counted without it.
+//! counted without it. And a retry for its host's memory with more memory
+//! ([`crate::JobStore::retry_for_host_memory`]): what it writes (its host barred, the larger least
+//! kept) and what it is refused for.
 
 use std::time::Duration;
 
@@ -12,13 +14,30 @@ use js_types::QueueCode;
 
 use super::{Rig, full_spec, host, policy, rig, share};
 use crate::{
-    AllocationStep, AttemptOutcome, AttemptRecord, EndReason, JobEnd, JobId, JobRecord, JobSpec,
-    JobState, JobStoreError, Output, ResultReason, StartFailure,
+    AllocationStep, AttemptOutcome, AttemptRecord, EndReason, Exclusion, JobEnd, JobId, JobRecord,
+    JobSpec, JobState, JobStoreError, Output, RETRY_HOST_BAR, ResultReason, StartFailure,
 };
 
 /// The end of an attempt the kernel killed at its own memory limit, as the job service ends it.
 fn killed() -> AttemptRecord {
     AttemptRecord::of_end(&JobEnd::Memory {
+        exit_code: Some(137),
+        output: Output::default(),
+    })
+}
+
+/// Runs every check of this module against `backend`, one after another, as
+/// [`super::run_job_store_suite`] runs the suite's.
+pub(crate) fn run_memory_retry_checks<B: Backend>(backend: &B) {
+    a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least(backend);
+    a_retry_for_memory_is_refused_unless_its_booking_grows(backend);
+    a_retry_for_memory_leaves_the_policy_its_whole_budget(backend);
+    a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking(backend);
+}
+
+/// The end of an attempt the kernel ended for its host's memory, as the job service ends it.
+fn host_killed() -> AttemptRecord {
+    AttemptRecord::of_end(&JobEnd::HostMemory {
         exit_code: Some(137),
         output: Output::default(),
     })
@@ -223,4 +242,122 @@ pub fn a_retry_for_memory_leaves_the_policy_its_whole_budget<B: Backend>(backend
         }),
         "{name}: the policy's attempts are spent"
     );
+}
+
+/// A retry for its host's memory with more memory of a running job with no retry policy queues its
+/// next attempt at once: the attempt in its history as a failed, retried kill for host memory, the
+/// least memory its later attempts book kept on the job, its host barred for the retry's bar, its
+/// queue status waiting for the retry with a detail naming both bookings in MiB, and the policy's
+/// count of the attempt that follows still 1. A second such retry asking for less than the first
+/// keeps the first's least. Catches a host-memory retry that needs a policy, keeps its host, loses
+/// or lowers the memory its next attempt books, or charges the policy for it.
+pub fn a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least<B: Backend>(
+    backend: &B,
+) {
+    let name = "a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least";
+    let rig = rig(backend);
+    let id = running(&rig, "hmr-taken", spec_with(None));
+    let now = rig.store.now().expect("the store's clock");
+    let queued = rig
+        .jobs
+        .retry_for_host_memory(&id, host_killed(), 1 << 30, 3 << 30)
+        .expect("a kill for host memory is run again with no policy");
+    assert_eq!(
+        job_of(&rig, &id),
+        queued,
+        "{name}: what it answered is stored"
+    );
+    assert_eq!(queued.state, JobState::Queued, "{name}");
+    assert_eq!(queued.retry_memory_bytes, Some(3 << 30), "{name}");
+    assert_eq!(
+        queued.prepare_bars.get(&host("host-a")),
+        Some(&Exclusion::Until(now.saturating_add(RETRY_HOST_BAR))),
+        "{name}: its host is barred"
+    );
+    assert_eq!(
+        queued.attempt.retry_not_before(),
+        Some(now),
+        "{name}: at once"
+    );
+    let attempt = queued
+        .attempt
+        .history()
+        .last()
+        .expect("the attempt is kept");
+    assert_eq!(
+        (attempt.number, attempt.retried, attempt.end.outcome),
+        (1, true, AttemptOutcome::Failed),
+        "{name}"
+    );
+    assert_eq!(attempt.end.reason, Some(ResultReason::HostMemory), "{name}");
+    assert_eq!(queued.queue.code(), QueueCode::WaitingForRetry, "{name}");
+    assert_eq!(
+        queued.queue.detail(),
+        "attempt 1 on host host-a ended: the kernel ended it for its host's memory, booked \
+         1024 MiB; attempt 2 books at least 3072 MiB and may be placed now",
+        "{name}"
+    );
+    rig.jobs
+        .free(&id, EndReason::Memory)
+        .expect("frees the attempt's allocation");
+    place_and_run(&rig, &id);
+    let placed = job_of(&rig, &id);
+    assert_eq!(
+        (placed.attempt.number(), placed.attempt.policy_number()),
+        (2, 1),
+        "{name}: the policy counted the retry for host memory"
+    );
+    let again = rig
+        .jobs
+        .retry_for_host_memory(&id, host_killed(), 3 << 30, 2 << 30)
+        .expect("a second kill for host memory");
+    assert_eq!(
+        again.retry_memory_bytes,
+        Some(3 << 30),
+        "{name}: the least is never lowered"
+    );
+    assert_eq!(
+        again.queue.detail(),
+        "attempt 2 on host host-a ended: the kernel ended it for its host's memory, booked \
+         3072 MiB; attempt 3 books at least 3072 MiB and may be placed now",
+        "{name}"
+    );
+    a_host_memory_retry_with_more_memory_is_refused_unless_its_end_is_one(&rig);
+}
+
+/// A retry for its host's memory with more memory is refused as the move from the job's state to
+/// queued, writing nothing, for a job that is queued, one with a cancel asked for, and an end that
+/// is not a kill for host memory (a kill at its own limit, a start that timed out). Catches a
+/// retry that ignores a cancel, one that takes another end outside the policy, and one that writes
+/// before it refuses. Run by
+/// [`a_host_memory_retry_with_more_memory_bars_its_host_and_keeps_the_larger_least`].
+fn a_host_memory_retry_with_more_memory_is_refused_unless_its_end_is_one<S: Store>(rig: &Rig<S>) {
+    let name = "a_host_memory_retry_with_more_memory_is_refused_unless_its_end_is_one";
+    let queued = rig.queue("hmr-queued");
+    let asked = running(rig, "hmr-asked", spec_with(None));
+    rig.jobs
+        .request_cancel(&asked)
+        .expect("a running job's cancel");
+    let other = running(rig, "hmr-other", spec_with(None));
+    rig.tick();
+    let cases = [
+        (&queued, host_killed(), JobState::Queued),
+        (&asked, host_killed(), JobState::Running),
+        (&other, killed(), JobState::Running),
+        (&other, timed_out(), JobState::Running),
+    ];
+    for (id, end, from) in cases {
+        let before = rig.snapshot();
+        assert_eq!(
+            rig.jobs
+                .retry_for_host_memory(id, end.clone(), 1 << 30, 2 << 30),
+            Err(JobStoreError::IllegalTransition {
+                id: id.clone(),
+                from,
+                to: JobState::Queued,
+            }),
+            "{name}: {id} {end:?}"
+        );
+        assert_eq!(rig.snapshot(), before, "{name}: {id} changed the store");
+    }
 }

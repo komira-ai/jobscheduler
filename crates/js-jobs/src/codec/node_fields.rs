@@ -12,10 +12,11 @@
 //! that sent none), no agent version, no orphan. The two listing flags are markers named so
 //! that their absence is that default (`FIRST_LISTING_PENDING`, `LISTING_UNCLEAN`).
 //!
-//! The agent version is written with the epoch of the hello that gave it, and read only while
-//! that is the row's epoch. A build that does not know the tag carries it, so a hello such a
+//! The agent version, the swap size and the agent's start time are each written with the epoch of
+//! the hello that gave it, and read only while that is the row's epoch. A build that does not know the tag carries it, so a hello such a
 //! build takes leaves the version of the hello before; the epoch that hello moved on makes
-//! that version read as none, never as the version of the agent now in session.
+//! that version read as none, never as the version of the agent now in session; the same holds
+//! for the other two.
 //!
 //! A shape is a marker tag and the six tags after it: the resources as a job row writes them
 //! and the capabilities as a map of text. A load is a marker and the six tags after it.
@@ -72,6 +73,10 @@ pub(crate) mod node_tag {
     /// The swap size of the hello that began the row's epoch: that epoch (u64), then the size
     /// in bytes (u64); absent for a hello that gave none.
     pub const SWAP_BYTES: u16 = 17;
+    /// The start time of the agent program of the hello that began the row's epoch: that epoch
+    /// (u64), then the time in whole seconds since the Unix epoch (u64); absent for a hello that
+    /// gave none.
+    pub const AGENT_START_SECS: u16 = 18;
     /// Present (empty) when the row holds the host's announced shape, in the six tags after.
     pub const CLAIM: u16 = 20;
     /// Present (empty) when the row holds the shape the pool books, in the six tags after.
@@ -296,16 +301,17 @@ fn version_of(tag: u16, value: Vec<u8>) -> Result<(u64, String), DecodeError> {
     Ok((u64::from_be_bytes(*epoch), text_of(tag, version.to_vec())?))
 }
 
-/// The value of [`node_tag::SWAP_BYTES`]: the epoch of the hello that gave `swap`, then `swap`.
-fn swap_value(epoch: u64, swap: u64) -> Vec<u8> {
-    [epoch.to_be_bytes(), swap.to_be_bytes()].concat()
+/// The value of [`node_tag::SWAP_BYTES`] or [`node_tag::AGENT_START_SECS`]: the epoch of the
+/// hello that gave `number`, then `number`.
+fn epoch_u64(epoch: u64, number: u64) -> Vec<u8> {
+    [epoch.to_be_bytes(), number.to_be_bytes()].concat()
 }
 
-/// The epoch and the swap size a value of [`node_tag::SWAP_BYTES`] holds: two u64, so exactly 16
-/// bytes.
-fn swap_of(tag: u16, mut value: Vec<u8>) -> Result<(u64, u64), DecodeError> {
-    let swap = value.split_off(value.len().min(8));
-    Ok((u64_of(tag, value)?, u64_of(tag, swap)?))
+/// The epoch and the number a value of [`node_tag::SWAP_BYTES`] or
+/// [`node_tag::AGENT_START_SECS`] holds: two u64, so exactly 16 bytes.
+fn epoch_u64_of(tag: u16, mut value: Vec<u8>) -> Result<(u64, u64), DecodeError> {
+    let number = value.split_off(value.len().min(8));
+    Ok((u64_of(tag, value)?, u64_of(tag, number)?))
 }
 
 /// The row of `node`.
@@ -349,7 +355,11 @@ pub(crate) fn encode_node(node: &NodeRecord) -> Result<Vec<u8>, JobStoreError> {
     );
     row.put_opt(
         t::SWAP_BYTES,
-        node.swap_bytes.map(|swap| swap_value(node.epoch, swap)),
+        node.swap_bytes.map(|swap| epoch_u64(node.epoch, swap)),
+    );
+    row.put_opt(
+        t::AGENT_START_SECS,
+        node.agent_start_secs.map(|at| epoch_u64(node.epoch, at)),
     );
     put_shape(&mut row, t::CLAIM, node.claim.as_ref());
     put_shape(&mut row, t::SHAPE, node.shape.as_ref());
@@ -397,8 +407,12 @@ pub(crate) fn decode_node(row: &[u8]) -> Result<NodeRecord, DecodeError> {
         .and_then(|(given_at, version)| (given_at == epoch).then_some(version));
     // So is a swap size: a build that does not write it carries the last one into a later epoch.
     let swap_bytes = fields
-        .opt(t::SWAP_BYTES, swap_of)?
+        .opt(t::SWAP_BYTES, epoch_u64_of)?
         .and_then(|(given_at, swap)| (given_at == epoch).then_some(swap));
+    // And so is the start time of the agent program.
+    let agent_start_secs = fields
+        .opt(t::AGENT_START_SECS, epoch_u64_of)?
+        .and_then(|(given_at, start)| (given_at == epoch).then_some(start));
     let claim = take_shape(&mut fields, t::CLAIM)?;
     let shape = take_shape(&mut fields, t::SHAPE)?;
     let load = take_load(&mut fields)?;
@@ -413,6 +427,7 @@ pub(crate) fn decode_node(row: &[u8]) -> Result<NodeRecord, DecodeError> {
         agent_process,
         agent_version,
         swap_bytes,
+        agent_start_secs,
         state: NodeState {
             phase,
             load,
