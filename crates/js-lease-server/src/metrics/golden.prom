@@ -510,3 +510,15 @@ js_curve_checks_total{resource="memory",status="not-a-success"} 4
 # TYPE js_curve_overruns_total counter
 js_curve_overruns_total{resource="cpu"} 2
 js_curve_overruns_total{resource="memory"} 1
+# HELP process_cpu_seconds_total The CPU time the server process spent, user and system, in seconds, from its /proc/self/stat.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 3.75
+# HELP process_open_fds The file descriptors the server process holds open, the entries of its /proc/self/fd.
+# TYPE process_open_fds gauge
+process_open_fds 3
+# HELP process_resident_memory_bytes The resident memory of the server process, in bytes, the VmRSS of its /proc/self/status.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 10485760
+# HELP process_start_time_seconds When the server process started, in seconds since the Unix epoch, from the host's boot time and its /proc/self/stat. A change between two scrapes is a restart.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1800000123.45
