@@ -324,12 +324,17 @@ The figures the charge needs, each kept run's slot maxima and its peak after 128
   for longer, because it also drops the peak still ahead.
 
 ### The shadow's counts bound it, at flat density only
-- **How the counts bound it.**
-  - A running job's charge here is at least its per-slot charge at every slot ahead that 4 or more kept runs reached.
+- **How the counts bound it, for a class whose runs are alike.**
+  - When every kept run that reached a job's slot also reaches the slots ahead with like values, the job's charge
+    here is at least its per-slot charge at every slot ahead that 4 or more kept runs reached.
   - A queued job's flat booking is at least its curve.
   - The residual is the shadow's (section 3).
-  - So this projection is at least the shadow's at those slots. There it is too low no more often than the shadow's,
-    and it places a job sooner no more often.
+  - So for such classes this projection is at least the shadow's at those slots. There it is too low no more often
+    than the shadow's, and it places a job sooner no more often.
+- **A mixed class is not bounded so.** In a class whose many runs are small and few are large and long, a young job
+  is charged the 90th percentile of its class's remaining peaks, the small runs' value, which is below the shadow's
+  per-slot booking at a later slot only the large runs reached. That is the intended trade (section 2): the residual
+  and the remaining maximum's own too-low counts measure it.
 - **Where the bound does not hold.** At a slot that only 1 to 3 kept runs reached, the shadow books flat and this
   page books those runs' own values, so here it can be lower. Step 3's own too-low counts, written under `shadow`
   beside the shadow's, measure that directly, and the go table reads both.
@@ -597,8 +602,8 @@ The minimum, in the repository's simulator and unit tests:
   the shadow's.
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses
   the next job once its memory rises.
-- **Bounded by the shadow:** at every slot that 4 or more kept runs reached, the host's `H` is at least the shadow's
-  `P(k)`.
+- **Bounded by the shadow:** for classes whose runs are alike, at every slot that 4 or more kept runs reached, the
+  host's `H` is at least the shadow's `P(k)`; a mixed class is not bounded so (section 2).
 - **Above its profile:** a running job above its charge raises `H` at the next heartbeat. The next job is refused, the
   class books flat at the next pass, and the running job runs to its end.
 - **Too little history:** 15 scored runs book flat, 16 may book the curve.

@@ -452,7 +452,8 @@ fn a_slow_job_is_charged_below_its_coming_peak_and_the_next_walk_refuses_once_it
     assert_eq!(refused, Some(("s-1".to_owned(), risen, flat, ROOM)));
 }
 
-/// Asserts the bound by the shadow: with a job of `compile` 30 s old, one of `link` 10 s old and
+/// Asserts the bound by the shadow for classes whose runs are alike (each taught one series, so a
+/// percentile of its runs is their value): with a job of `compile` 30 s old, one of `link` 10 s old and
 /// one of `spike` 45 s old on host `a`, the host's charge `H` is at least the memory shadow's
 /// projection `P(k)` (the jobs' per-slot charges and the residual) at every slot, as a reading of
 /// the jobs' own figures (3 GiB with the margin) and one 2 GiB above them are heard. `H` is then

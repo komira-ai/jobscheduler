@@ -47,14 +47,14 @@ fn margined(mib: u64) -> u64 {
     (mib + mib.div_ceil(5) + 128) * MIB
 }
 
-/// A small compile: 3 GiB for 30 s.
+/// A small compile: 3000 MiB for 30 s.
 fn small() -> Vec<u32> {
-    series(&[(30, 3_072)])
+    series(&[(30, 3_000)])
 }
 
-/// A large compile: 3 GiB for its first 30 s, then 40 GiB until its 200th second.
+/// A large compile: 3000 MiB for its first 30 s, then 40 GiB until its 200th second.
 fn large() -> Vec<u32> {
-    series(&[(30, 3_072), (170, 40_960)])
+    series(&[(30, 3_000), (170, 40_960)])
 }
 
 /// A class of 58 small compiles and 6 large ones, the large one run in ten after nine small ones
@@ -70,12 +70,12 @@ fn mixed() -> Profile {
     class(&runs)
 }
 
-/// Asserts what a mixed class of 58 small compiles (3 GiB for 30 s) and 6 large ones (40 GiB
+/// Asserts what a mixed class of 58 small compiles (3000 MiB for 30 s) and 6 large ones (40 GiB
 /// from 30 s to 200 s) charges, under a flat booking of 64 GiB: a new job and one 28 s old are
-/// charged the 3 GiB of the small runs with the margin (3815 MiB), since 58 of the 64 runs held
+/// charged the 3000 MiB of the small runs with the margin (3728 MiB), since 58 of the 64 runs held
 /// that from then on; a job 30 s old, which only the large runs reached, is charged their 40 GiB
 /// with the margin (49 280 MiB), as is one in the tail; and under a flat booking of 48 GiB that
-/// charge is held to 48 GiB while a new job is still charged 3815 MiB. Catches the remaining
+/// charge is held to 48 GiB while a new job is still charged 3728 MiB. Catches the remaining
 /// maximum taken as the largest of the kept runs (every job of the class would be charged
 /// 49 280 MiB from its first second) and a charge that does not rise once a job outlives the
 /// small runs.
@@ -84,13 +84,13 @@ fn a_mixed_class_charges_a_new_job_what_most_runs_held_and_rises_once_they_end()
     let p = mixed();
     assert_eq!(p.runs(), 64);
     let c = MemoryCurve::from_first_run(&p, 64 * GIB, E).unwrap();
-    assert_eq!(c.age0(), margined(3_072));
-    assert_eq!(c.remaining_max(28_000), margined(3_072));
+    assert_eq!(c.age0(), margined(3_000));
+    assert_eq!(c.remaining_max(28_000), margined(3_000));
     assert_eq!(c.remaining_max(30_000), margined(40_960));
     assert_eq!(c.remaining_max(130_000), margined(40_960));
     assert_eq!(c.remaining_max(600_000), margined(40_960));
     let capped = MemoryCurve::from_first_run(&p, 48 * GIB, E).unwrap();
-    assert_eq!(capped.age0(), margined(3_072));
+    assert_eq!(capped.age0(), margined(3_000));
     assert_eq!(capped.remaining_max(30_000), 48 * GIB);
 }
 
@@ -158,7 +158,7 @@ fn the_present_figure_is_never_above_the_remaining_maximum() {
 }
 
 /// Asserts check 3 against a mixed class's charge: a small compile does not miss, and a large
-/// one does, since at 30 s it holds 40 GiB, above the 3815 MiB it was charged as a new job; a run
+/// one does, since at 30 s it holds 40 GiB, above the 3728 MiB it was charged as a new job; a run
 /// that holds the small value a little longer (32 s) does not. Catches a miss test still read
 /// against the largest of the kept runs, which no large compile of the class would miss.
 #[test]
@@ -166,7 +166,7 @@ fn a_large_compile_of_a_mixed_class_misses_the_charge_it_had_as_a_new_job() {
     let c = MemoryCurve::from_first_run(&mixed(), 64 * GIB, E).unwrap();
     assert!(!c.misses(pts(&small())));
     assert!(c.misses(pts(&large())));
-    assert!(!c.misses(pts(&series(&[(32, 3_072)]))));
+    assert!(!c.misses(pts(&series(&[(32, 3_000)]))));
 }
 
 /// Asserts the profile's reading of what its runs still held: a run of 500 MiB for 2 s then 100

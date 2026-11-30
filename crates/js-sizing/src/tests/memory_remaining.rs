@@ -124,8 +124,8 @@ fn present_is_the_booking_the_runs_own_value_or_flat() {
 
 /// Asserts a late peak of more than one run in ten: 20 runs hold 1000 MiB for 20 s and four hold
 /// 1000 then 3000 MiB for 40 s. The four long runs are a sixth of the class, so a new job is
-/// charged the 3728 MiB they reached later; the charge never rises with age while some kept run
-/// reached it, and a job past 40 s, outliving every kept run, is charged flat. Catches a remaining
+/// charged the 3728 MiB they reached later; for this class the charge does not rise with age while
+/// some kept run reached it, and a job past 40 s, outliving every kept run, is charged flat. Catches a remaining
 /// maximum that reads only its own slot's values (a job at 0 would be charged 1328 MiB), and one
 /// that falls to 0 or to a smaller value after the last kept run.
 #[test]

@@ -525,15 +525,17 @@ const MIX_FLAT: u64 = 49_408 * MIB;
 /// What host `a` can book in the tests of `mix`: 243 GiB, a 270 GiB host's schedulable 90%.
 const MIX_LIMIT_MIB: u64 = 248_832;
 
-/// Teaches `placer` the class `mix`, one build target's compiles: nine small ones (3 GiB for 30
-/// s) then a large one (3 GiB for 30 s, then 40 GiB until its 200th second), six times, then
-/// four small ones: 58 small and 6 large, the last 32 holding three large.
+/// Teaches `placer` the class `mix`, one build target's compiles: nine small ones (3000 MiB for
+/// 30 s) then a large one (3000 MiB for 30 s, then 40 GiB until its 200th second), five times,
+/// then fourteen small ones: 59 small and 5 large, the last 32 holding two large. Each run ends
+/// when the one before it ended plus its own wall time, so the large runs, which end earlier
+/// than the last small ones, weigh a little less: about 8% of the weight.
 fn teach_mix(placer: &SchedPlacer, tables: &Tables) {
-    let small = vec![3_072; 30];
-    let mut large = vec![3_072; 200];
+    let small = vec![3_000; 30];
+    let mut large = vec![3_000; 200];
     large[30..].fill(40_960);
     for at in 0..64 {
-        let points = if at % 10 == 9 && at < 60 {
+        let points = if at % 10 == 9 && at < 50 {
             &large
         } else {
             &small
@@ -591,20 +593,21 @@ fn fill(
 }
 
 /// Asserts what a judged host of 243 GiB takes, pass after pass, from 60 queued jobs of a target
-/// whose 58 small compiles held 3 GiB and whose 6 large ones held 40 GiB. Each queued job books
+/// whose 59 small compiles held 3000 MiB and whose 5 large ones held 40 GiB. Each queued job books
 /// [`MIX_FLAT`] (the large compiles' peak with the margin) and a pass tests each placement at
 /// that booking; from the next pass on a placed job is charged its class's remaining maximum at
-/// age 0, the 3 GiB of the small compiles with the margin (3815 MiB), since 58 of the 64 runs held
-/// no more. So the host takes 53 jobs: the 53rd is placed at a charge of 52 x 3815 = 198 380 MiB
-/// plus its 49 408 MiB booking (247 788 MiB, within 248 832), and the 54th would need 251 603 MiB,
-/// so the last pass refuses the host as `memory-curve`. With a job of the class running 60 s
-/// (only the large compiles lasted so long, so it is charged their 49 280 MiB) the host takes 40.
+/// age 0, the small compiles' 3000 MiB with the margin (3728 MiB), since runs of more than 90% of
+/// the class's weight held no more. So the host takes 54 jobs: the 54th is placed at a charge of
+/// 53 x 3728 = 197 584 MiB plus its 49 408 MiB booking (246 992 MiB, within 248 832), and the
+/// 55th would need 250 720 MiB, so the last pass refuses the host as `memory-curve`. With a job of
+/// the class running 60 s (only the large compiles lasted so long, so it is charged their
+/// 49 280 MiB) the host takes 41: 49 280 + 40 x 3728 + 49 408 = 247 808 MiB.
 /// Catches the remaining maximum taken as the largest of the class's runs: every placed job
 /// would be charged 49 280 MiB from its start, and the host would take 5 jobs, or 4 beside the
 /// running one, as the farm's hosts took 6 of the build's compiles.
 #[test]
 fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
-    for (with_running, used_mib, taken) in [(false, 0, 53), (true, 40_960, 40)] {
+    for (with_running, used_mib, taken) in [(false, 0, 54), (true, 40_960, 41)] {
         let tables = Tables::new();
         let (placer, _) = placer_in(named(&["a"]));
         teach_mix(&placer, &tables);
@@ -620,7 +623,7 @@ fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
             .sizes()
             .memory_charge_of(&key, MIX_FLAT, at(NOW_MS))
             .unwrap();
-        assert_eq!(curve.age0(), 3_815 * MIB);
+        assert_eq!(curve.age0(), 3_728 * MIB);
         assert_eq!(curve.remaining_max(60_000), 49_280 * MIB);
         let (placed, refusals) = fill(&placer, &tables, used_mib);
         assert_eq!(placed, taken, "running: {with_running}");
