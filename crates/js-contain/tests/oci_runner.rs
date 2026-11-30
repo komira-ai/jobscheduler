@@ -283,8 +283,8 @@ async fn a_runtime_that_cannot_be_run_is_an_error_not_an_exit() {
 }
 
 /// Catches a stop that sends the wrong signal or to the wrong container, a removal that
-/// does not ask `crun` to delete by force, and a failure of either that is not reported
-/// with `crun`'s words.
+/// does not ask `crun` to delete by force, and a failed kill or delete of a container
+/// whose state is gone (it has ended) taken for a failure.
 #[tokio::test]
 async fn a_container_is_signalled_and_removed_by_name() {
     let node = Node::new("signal", "");
@@ -308,8 +308,16 @@ async fn a_container_is_signalled_and_removed_by_name() {
         "kill-fail no such container\ndelete-fail busy",
     );
     let oci = node.oci();
-    let why = oci.terminate("lease-1-2").await.expect_err("kill fails");
-    assert!(why.starts_with("crun kill: "), "{why}");
+    // The state directory is not there, so the container has ended: a failed kill found
+    // nothing left to signal (the unit tests of the driver hold the kill whose state stays).
+    oci.terminate("lease-1-2")
+        .await
+        .expect("nothing left to signal");
+    let calls = node.calls();
+    assert!(
+        calls.iter().any(|c| c.ends_with("kill lease-1-2 15")),
+        "{calls:?}"
+    );
     // The state directory is not there, so a failed delete is the race it is taken for.
     oci.remove("lease-1-2").expect("nothing left to delete");
 }
