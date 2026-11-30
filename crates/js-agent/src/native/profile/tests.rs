@@ -672,7 +672,9 @@ fn a_loopback_unix_run_may_use_unix_sockets_below_its_run_directory_only() {
         }
         let plain = build_at(NetworkLevel::Loopback);
         assert!(
-            !plain.text().contains("unix-socket (subpath (param \"RUN\"))"),
+            !plain
+                .text()
+                .contains("unix-socket (subpath (param \"RUN\"))"),
             "{ceiling}"
         );
     }
@@ -734,6 +736,9 @@ fn local_mounts_allow_a_mount_below_the_run_directory_and_no_deny_is_reopened() 
     );
     let params = with.params();
     assert!(params.contains(&("RUN".to_owned(), "/srv/homes/kbf-acct-4/exec".to_owned())));
-    assert!(params.contains(&("IN_0".to_owned(), "/srv/homes/kbf-acct-4/exec/in".to_owned())));
+    assert!(params.contains(&(
+        "IN_0".to_owned(),
+        "/srv/homes/kbf-acct-4/exec/in".to_owned()
+    )));
     assert_eq!(without.params(), params);
 }

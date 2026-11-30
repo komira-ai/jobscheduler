@@ -361,6 +361,7 @@ impl Pool {
     /// # Errors
     /// `dir` is a link, the mount table could not be read, or a mount point was not unmounted
     /// (each is named).
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn unmount_below(&self, dir: &Path) -> Result<(), String> {
         super::mounts::unmount_in(&*self.os, dir)
     }

@@ -228,11 +228,7 @@ fn mount_devfs(policy: Option<&Policy>, at: &Path) -> Output {
 
 /// Unmounts `at` as root; the result is ignored by a caller that only cleans up.
 fn unmount(at: &Path) -> Output {
-    let argv = [
-        OsString::from("-n"),
-        OsString::from("/sbin/umount"),
-        os(at),
-    ];
+    let argv = [OsString::from("-n"), OsString::from("/sbin/umount"), os(at)];
     control("/usr/bin/sudo", &argv)
 }
 

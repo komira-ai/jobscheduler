@@ -100,8 +100,6 @@ use js_agent_wire::{
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, RUN_FILES, mount_provider_key};
 
 use crate::lifecycle::MountProviders;
-#[cfg(any(target_os = "macos", test))]
-use crate::native::Ceiling;
 
 #[cfg(target_os = "linux")]
 mod container;
@@ -161,19 +159,19 @@ pub(crate) fn report_mount_providers(hello: &mut Hello, providers: &MountProvide
 
 /// The job half of a native agent's hello: `per-job`, `start-fence`, `held-beat`,
 /// `dispatch-poll` and `layered-rootfs`, and what it can give a job beyond a network level and
-/// mounts of host paths: `local-mounts`, and `unix-sockets` when `ceiling` is `loopback` or
-/// above (a ceiling of `off` leaves a job no network, loopback included, so the level
-/// `loopback_unix` is refused there).
+/// mounts of host paths: `local-mounts`, and `unix-sockets` when `unix_sockets` says the agent
+/// runs the level `loopback_unix` (its `--native-network` ceiling is `loopback` or above: a
+/// ceiling of `off` leaves a job no network, loopback included, so the level is refused there).
 /// The native runtime takes the job-keyed start (a bundle image with a `run`) and gives a
 /// job mounts of host paths below `/work`; layers are refused at admission.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn report_native_jobs(hello: &mut Hello, ceiling: Ceiling) {
+pub(crate) fn report_native_jobs(hello: &mut Hello, unix_sockets: bool) {
     report_per_job(hello);
     report_layered(hello, true);
     hello
         .capabilities
         .insert(js_caps::LOCAL_MOUNTS.to_owned(), FLAG_SET.to_owned());
-    if ceiling >= Ceiling::Loopback {
+    if unix_sockets {
         hello
             .capabilities
             .insert(js_caps::UNIX_SOCKETS.to_owned(), FLAG_SET.to_owned());

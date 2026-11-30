@@ -324,7 +324,11 @@ fn the_previous_release_reads_and_is_read_as_before() {
     let run = start.run.as_ref().unwrap();
     assert_eq!(
         (start.job_id.as_str(), run.program.as_str(), &run.network),
-        ("job-1", "/usr/bin/clang", &before_loopback_unix::NetworkLevel::Loopback)
+        (
+            "job-1",
+            "/usr/bin/clang",
+            &before_loopback_unix::NetworkLevel::Loopback
+        )
     );
 
     let stop = json!({"type": "job_stop", "job_id": "job-0"});

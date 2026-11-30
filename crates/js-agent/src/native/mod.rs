@@ -332,9 +332,7 @@ pub type Unmounter = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
 /// The unmounts of `pool`, which a runtime with no pool has none of ([`Pool::unmount_below`]).
 fn pool_unmounter(pool: Option<Arc<Pool>>) -> Unmounter {
-    Arc::new(move |dir: &Path| {
-        pool.as_ref().map_or(Ok(()), |p| p.unmount_below(dir))
-    })
+    Arc::new(move |dir: &Path| pool.as_ref().map_or(Ok(()), |p| p.unmount_below(dir)))
 }
 
 /// A wall clock: milliseconds since the Unix epoch.

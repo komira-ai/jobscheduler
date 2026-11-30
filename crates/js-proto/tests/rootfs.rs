@@ -541,7 +541,11 @@ fn the_native_options_are_written_under_their_own_numbers_and_round_trip() {
             }),
             ..JobSpec::default()
         };
-        assert_eq!(asked.encode_to_vec(), bytes, "{unix_sockets} {local_mounts}");
+        assert_eq!(
+            asked.encode_to_vec(),
+            bytes,
+            "{unix_sockets} {local_mounts}"
+        );
         assert_eq!(JobSpec::decode(bytes.as_slice()), Ok(asked));
     }
     assert_eq!(JobSpec::default().encode_to_vec(), Vec::<u8>::new());

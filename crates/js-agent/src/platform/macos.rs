@@ -807,7 +807,7 @@ fn report_native(
     hello
         .capabilities
         .insert(LOG_UPLOAD_CAPABILITY.to_owned(), FLAG_SET.to_owned());
-    contract::report_native_jobs(hello, ceiling);
+    contract::report_native_jobs(hello, ceiling >= Ceiling::Loopback);
     native::grant::report(&mut hello.capabilities, full_disk_access);
     contract::report_mount_providers(hello, providers, true);
     ceiling.advertised().insert_into(&mut hello.capabilities);

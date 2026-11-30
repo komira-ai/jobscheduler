@@ -164,7 +164,7 @@ pub(crate) fn job(
             Some(ExecMode::SandboxExec) => return Err(Fault::Field("spec.constraints.exec")),
         };
     }
-    let native = spec.native.clone().unwrap_or_default();
+    let native = spec.native.unwrap_or_default();
     if native.unix_sockets | native.local_mounts {
         let os = kept.os.as_deref().and_then(|os| os.parse::<Os>().ok());
         let natively = image.is_some() & runs_natively(kept.exec, os);
