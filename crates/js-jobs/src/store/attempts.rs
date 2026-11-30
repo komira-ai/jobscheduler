@@ -215,6 +215,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             prepare_bars: retry.prepare_bars,
             held_refusals: Vec::new(),
             capacity_refusals: Vec::new(),
+            input_refusals: Vec::new(),
             attempt,
             queue,
             retry_memory_bytes: retry.retry_memory_bytes,

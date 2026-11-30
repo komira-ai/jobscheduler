@@ -50,7 +50,9 @@ async fn beat_with(rig: &Rig, host: &str, load: NodeLoad) {
 /// The `js_host_swap_used_bytes` series of the answer of `rig`'s metrics router to a private
 /// peer's `GET /metrics`.
 async fn swap_series(rig: &Rig) -> Vec<String> {
-    let app = router(shared_over(rig), Arc::new(Recorder::default()));
+    let procfs = super::process_tests::procfs("swap");
+    let process = super::Process::start(&procfs);
+    let app = router(shared_over(rig), Arc::new(Recorder::default()), process);
     let mut request = HttpRequest::get("/metrics").body(Body::empty()).unwrap();
     let peer: SocketAddr = "10.0.0.9:4000".parse().unwrap();
     request.extensions_mut().insert(ConnectInfo(peer));

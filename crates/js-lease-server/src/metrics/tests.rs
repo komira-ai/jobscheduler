@@ -14,6 +14,7 @@ use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
 use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
 use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
+use js_testkit::dir::TestDir;
 use js_types::HostId;
 use tower::ServiceExt;
 
@@ -41,6 +42,8 @@ struct Fixture {
     recorder: Arc<Recorder>,
     /// Every job id.
     ids: Vec<String>,
+    /// The procfs of the server's process ([`super::process_tests::procfs`]).
+    procfs: TestDir,
 }
 
 fn job_id(text: &str) -> JobId {
@@ -213,6 +216,7 @@ async fn fixture(name: &str) -> Fixture {
         shared,
         recorder,
         ids,
+        procfs: super::process_tests::procfs(name),
     }
 }
 
@@ -223,14 +227,19 @@ async fn scraped(fixture: &Fixture) -> String {
     // text of the placement families is known whatever the rig's scheduler has heard.
     assert!(seen.telemetry.is_some());
     seen.telemetry = Some(super::telemetry_tests::known());
-    render(&seen, &fixture.recorder)
+    let mut text = render(&seen, &fixture.recorder);
+    super::process::write(&mut text, &Process::start(&fixture.procfs).read());
+    text
 }
 
-/// The text a scrape of `fixture` renders with every figure as read, the placer's included:
-/// what the route serves.
+/// The text a scrape of `fixture` renders with every figure as read, the placer's included,
+/// followed by the figures of the process of its procfs: what the route serves before the
+/// server's own work.
 async fn scraped_as_served(fixture: &Fixture) -> String {
     let seen = snapshot(&fixture.shared).await.unwrap();
-    render(&seen, &fixture.recorder)
+    let mut text = render(&seen, &fixture.recorder);
+    super::process::write(&mut text, &Process::start(&fixture.procfs).read());
+    text
 }
 
 /// Asserts the whole text of a scrape of a known state: the jobs that have not ended by state
@@ -243,7 +252,7 @@ async fn scraped_as_served(fixture: &Fixture) -> String {
 /// every event the recorder was told, histograms cumulative, and the placement families of a
 /// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series; the four
 /// hosts are silent past the grace by the scrape, so none is kept empty and none shows an agent
-/// version). It catches a family that is
+/// version), and the four process families of the fixture's procfs. It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.
 #[tokio::test]
@@ -714,6 +723,7 @@ async fn get_metrics_at_on_answers_the_curve_classes_and_each_curve_hosts_peak()
         rig,
         recorder: Arc::new(Recorder::default()),
         ids: Vec::new(),
+        procfs: super::process_tests::procfs("curves_route"),
     };
     let (status, _, body) = answer(&fixture, from(Some("10.0.0.9:4000"), "/metrics")).await;
     assert_eq!(status, StatusCode::OK);
@@ -843,7 +853,12 @@ const WRITES: &str = "# HELP js_queue_status_writes_total Queue statuses of jobs
 
 /// The status, the content type and the body of the metrics router's answer to `request`.
 async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, String, String) {
-    let app = router(Arc::clone(&fixture.shared), Arc::clone(&fixture.recorder));
+    let process = Process::start(&fixture.procfs);
+    let app = router(
+        Arc::clone(&fixture.shared),
+        Arc::clone(&fixture.recorder),
+        process,
+    );
     let reply = app.oneshot(request).await.unwrap();
     let kind = reply.headers().get("content-type");
     let kind = kind
@@ -855,11 +870,13 @@ async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, S
 }
 
 /// Asserts who the route answers: a private peer (v4 or v6) gets 200 with the text format's
-/// content type and the scrape, followed by the server's own work (the blocking tasks and the
+/// content type and the scrape, followed by the figures of the process the router was given
+/// (those of the fixture's procfs), then by the server's own work (the blocking tasks and the
 /// queue status writes, and no store families, as this server has no Postgres store); a
 /// public peer, a request whose peer is unknown and another path get the answer of an
 /// unknown route. It catches metrics served to the internet
-/// from a wildcard listener, and a route that leaves out the server's work.
+/// from a wildcard listener, and a route that leaves out the server's work or the process's
+/// figures.
 #[tokio::test]
 async fn only_a_private_peer_is_answered_and_only_on_metrics() {
     let fixture = fixture("route").await;
