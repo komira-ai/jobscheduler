@@ -239,9 +239,10 @@ impl Wanted {
     /// Asks the provider for what this source still lacks, at `now_ms`: `Prepare` until it
     /// is taken, then `Mount` until the directory is answered; a `Mount` answered unavailable,
     /// or the first one of the source answered `FAILED_PRECONDITION`, has the next ask send
-    /// the `Prepare` again first, as the provider may have restarted and lost the source. A provider that has not answered its sweep is not asked; nor is a source whose pace has it wait, nor (for a
-    /// `Prepare` not out yet) one whose provider's gate is shut. A call that failed and now
-    /// waits is given back, for the start's backoff line.
+    /// the `Prepare` again first, as the provider may have restarted and lost the source. A
+    /// provider that has not answered its sweep is not asked; nor is a source whose pace has
+    /// it wait, nor (for a `Prepare` not out yet) one whose provider's gate is shut. A call
+    /// that failed and now waits is given back, for the start's backoff line.
     fn ask(
         &mut self,
         (run_id, attempt): (&str, u64),
