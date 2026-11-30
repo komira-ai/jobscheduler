@@ -44,8 +44,9 @@
 //!   reason as `reason` gives it. A provider whose sweep at start is not answered yet is not
 //!   asked.
 //! - **From the admission to `--mount-provider-wait`** a start may wait; past it the start
-//!   fails `input-unavailable` naming the first source without a directory and the
-//!   provider's last reason, once.
+//!   fails `input-unavailable: provider-wait` and the provider's last reason as `reason`
+//!   gives it, once, with the first source without a directory and that reason in the
+//!   finding: the provider's fault on this host, which the server sends back to the queue.
 //! - **A stop** while providing ends the start at once, whatever a call in flight does: its
 //!   sources are released at its cleanup like any run's (`provided`).
 
@@ -342,6 +343,13 @@ impl Wanted {
     }
 }
 
+/// The code and the word of a start whose provider did not mount a source within the wait:
+/// `input-unavailable: provider-wait`, the provider's fault and not the job's, which the server
+/// sends back to the queue (`refusal::PROVIDER_WAIT`).
+fn waited() -> String {
+    format!("{}: {}", refusal::INPUT_UNAVAILABLE, refusal::PROVIDER_WAIT)
+}
+
 /// What a start waits for from its providers: each source, and the moment the wait ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Providing {
@@ -384,7 +392,7 @@ impl Providing {
         match self.sources.iter().find(|source| source.path.is_none()) {
             None => Ok(true),
             Some(late) if now_ms >= self.deadline_ms => Err((
-                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
+                Cow::Owned(reason::detail(&waited(), &late.why)),
                 code::START_FAILED,
                 format!(
                     "the provider {} did not mount source {} within {} s: {}",

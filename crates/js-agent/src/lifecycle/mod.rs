@@ -101,7 +101,8 @@
 //!   cannot be written fails and has what was asked released), and waits (as `starting`)
 //!   for each provider's `Mount` answer, the directory being held to the agent's mount
 //!   roots as a host path is, for at most
-//!   `--mount-provider-wait` from its admission (`input-unavailable`; a provider that refuses
+//!   `--mount-provider-wait` from its admission (`input-unavailable: provider-wait` and the
+//!   provider's last reason, which the server requeues on another host; a provider that refuses
 //!   the request as wrong in itself fails it `provider-refused`, one that cannot serve it in
 //!   its present state `provider-failed`, after asking the source from the start once when
 //!   that was its first answer to the source's `Mount`). Each source is then a host path, and the start goes

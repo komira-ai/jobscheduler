@@ -14,7 +14,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent::lifecycle::{Event, ProviderAnswer};
-use js_agent_wire::refusal;
 use js_agent_wire::{HeldState, JobMount, JobStartSpec, Layer, MountMode, MountSource, Outcome};
 
 use super::fake_providers::{
@@ -172,7 +171,7 @@ fn a_provider_still_down_after_its_restart_is_asked_to_prepare_until_it_takes_th
 }
 
 /// Asserts that a provider that restarted and never takes the source again fails the start
-/// `input-unavailable` once `--mount-provider-wait` has passed since its admission and not a
+/// `input-unavailable: provider-wait` once `--mount-provider-wait` has passed since its admission and not a
 /// moment before, naming the last reason it gave (its `Prepare`'s), and that the source is
 /// released. Catches a start held for ever by a provider that came back without the source,
 /// and a failure that names the old `Mount` answer and not why the source is not taken.
@@ -190,7 +189,10 @@ fn a_provider_that_never_takes_the_source_back_fails_the_start_at_the_wait() {
     tick_for(&mut h, TICK_MS);
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("input-unavailable: provider-wait: socket missing")
+    );
     assert_eq!(
         finding(&h, "j1", "start-failed"),
         "the provider tier did not mount source 0 within 30 s: socket missing"

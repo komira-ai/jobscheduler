@@ -7,7 +7,7 @@
 //! whose worker is woken by other work.
 
 use js_agent::lifecycle::{Event, ProviderAnswer};
-use js_agent_wire::{HeldState, JobStartSpec, MountMode, Outcome, refusal};
+use js_agent_wire::{HeldState, JobStartSpec, MountMode, Outcome};
 
 use super::Harness;
 use super::fake_providers::{
@@ -94,7 +94,8 @@ fn a_provider_unavailable_for_ten_seconds_is_asked_at_most_five_times_and_the_jo
 }
 
 /// Asserts that a provider that never serves a start's `Prepare` fails the start once,
-/// `input-unavailable` at the end of its wait (30 s), naming the provider's own reason, after
+/// `input-unavailable: provider-wait` at the end of its wait (30 s), naming the provider's
+/// own reason on the wire and in the finding, after
 /// at most seven `Prepare`s, and that its source is released once. Catches a start held for
 /// ever, a failure that loses the provider's reason (for the text of the agent's wait), and a
 /// start that asks at every step until its wait is over.
@@ -106,7 +107,10 @@ fn a_provider_that_never_recovers_fails_the_start_once_with_its_reason() {
     let events = tick_for(&mut h, WAIT_MS + 1_000);
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some(format!("input-unavailable: provider-wait: {FULL}").as_str())
+    );
     assert_eq!(
         finding(&h, "j1", "start-failed"),
         format!("the provider tier did not mount source 0 within 30 s: {FULL}")
