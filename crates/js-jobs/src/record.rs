@@ -444,17 +444,17 @@ pub struct JobRecord {
     pub failed_prepares: u32,
     /// The hosts the job is kept off, each with until when: those its failed prepares bar,
     /// written with the count by [`crate::JobStore::fail_prepare_with`], and those that refused
-    /// its start as held or for capacity, written by [`crate::JobStore::requeue_held`]. Kept while the job is
-    /// queued, so the bars survive the deletion of its mark. Empty on a row that never had any.
+    /// its start for a cause of the host, written by [`crate::JobStore::requeue_held`]. Kept while
+    /// the job is queued, so the bars survive the deletion of its mark. Empty on none.
     pub prepare_bars: BTreeMap<HostId, Exclusion>,
-    /// The host of each start of the job that a held host refused (the agent's code
-    /// `host-held`) and that sent the job back to the queue, in order: appended by
-    /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
+    /// The host of each start of the job that a held host refused (`host-held`) and that sent it
+    /// back to the queue, in order: appended by [`crate::JobStore::requeue_held`]. Empty on none.
     pub held_refusals: Vec<HostId>,
-    /// The host of each start of the job that a host refused for capacity (the agent's code
-    /// `no-capacity`) and that sent the job back to the queue, in order: appended by
-    /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
+    /// As [`JobRecord::held_refusals`], for a host that refused it for capacity (`no-capacity`).
     pub capacity_refusals: Vec<HostId>,
+    /// As [`JobRecord::held_refusals`], for a host whose input provider did not mount a source of
+    /// the job within its agent's wait (`input-unavailable: provider-wait`).
+    pub input_refusals: Vec<HostId>,
     /// Why it waits, its placement attempts and its newest events (`docs/design/queue-status.md`).
     pub queue: QueueTrail,
     /// Its current attempt, the attempts that ended and when the next may be placed.

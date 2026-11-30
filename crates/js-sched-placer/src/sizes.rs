@@ -345,8 +345,8 @@ pub struct JobSizes {
     /// otherwise, when a freed job is taught at once.
     held: Option<Held>,
     /// The CPU and memory profiles learned in shadow and on, a pair for each class; `None` with
-    /// [`Curves::Off`]. Nothing the sizes book reads them; [`JobSizes::curve_of`] reads them,
-    /// for the placer to book by under [`Curves::On`] and to judge by under [`Curves::Shadow`].
+    /// [`Curves::Off`]. The sizes book nothing by them; the placer books and judges by them
+    /// ([`JobSizes::curve_of`], [`JobSizes::memory_charge_of`]) under `on` and `shadow`.
     profiles: Option<profile::Profiles>,
     /// Whether a class with no curve falls back to its kind's ([`KindCurves`]).
     kind_curves: KindCurves,

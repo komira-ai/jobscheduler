@@ -245,7 +245,24 @@ pub const INPUT_NOT_ALLOWED: &str = "input-not-allowed";
 /// passed its bound; or a
 /// mount's source the job's user cannot reach. The host's state: another host or a later
 /// try may succeed.
+///
+/// The detail is the code, `: ` and the reason, changed as for [`PROVIDER_REFUSED`]. For a
+/// start whose node-local provider did not mount a source within the agent's wait, the reason
+/// is [`PROVIDER_WAIT`], then `: ` and the provider's last reason
+/// (`input-unavailable: provider-wait: connection refused`); for a host path that could not be
+/// looked up or reached, or a provider record that could not be written, it is the agent's
+/// own text (`input-unavailable: <path>: No such file or directory (os error 2)`), which never
+/// starts with [`PROVIDER_WAIT`]. A reader of the code takes the part before the first `:`, as
+/// for every code that carries a reason. An agent from before the reason was carried gives the
+/// code alone.
 pub const INPUT_UNAVAILABLE: &str = "input-unavailable";
+/// The word after [`INPUT_UNAVAILABLE`] in the detail of a start whose node-local provider
+/// did not mount a source before the agent's wait on it ended: the provider was not
+/// reachable, did not answer, or answered that it could not yet, until the wait was over.
+/// The fault is the provider's on that host and not the job's: the lease server sends the
+/// job back to the queue, kept off that host for a while, rather than ending it, a bounded
+/// number of times. An agent before it gave the code alone for this case too.
+pub const PROVIDER_WAIT: &str = "provider-wait";
 /// As the detail of a `failed_to_start` result: the node-local provider of a layer or a
 /// mount refused the request as wrong in itself (it answered `INVALID_ARGUMENT` to `Prepare`
 /// or `Mount`: a ref it cannot read), so the tree will never be made from it. The client's

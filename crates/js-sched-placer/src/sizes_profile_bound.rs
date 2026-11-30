@@ -19,7 +19,7 @@ pub const PROFILE_BYTES: usize = 256 << 20;
 
 /// The bytes the class `key` holds with its profiles `class`, which the bound counts: the class
 /// itself, its key twice (in the map and in the index) with the names it holds, the end of its
-/// last run in the index, and the buffers of its two profiles and its two windows. The
+/// last run in the index, and the buffers of its two profiles and its four windows. The
 /// allocator's rounding and the trees' spare slots are not counted.
 pub(super) fn class_bytes(key: &Key, class: &ClassProfile) -> usize {
     2 * (size_of::<Key>() + key.heap_bytes())
@@ -29,6 +29,8 @@ pub(super) fn class_bytes(key: &Key, class: &ClassProfile) -> usize {
         + class.memory.heap_bytes()
         + class.series.heap_bytes()
         + class.held_out.heap_bytes()
+        + class.memory_series.heap_bytes()
+        + class.scored.heap_bytes()
 }
 
 /// The classes' profiles, the index of their last runs, and the bytes they hold.

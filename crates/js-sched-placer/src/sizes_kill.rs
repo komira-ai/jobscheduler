@@ -9,7 +9,7 @@
 //!   ([`Outcome::NodePressureKill`]): its peak (its memory series' when the series is whole, else
 //!   its group's `memory.peak`) plus its swap peak, so its class's next booking is at least that
 //!   peak. The run is taught to the keys any other run of the job is.
-//! - **With profiles kept, it is scored in its class's check 3** ([`js_sizing::HeldOut`],
+//! - **With profiles kept, it is scored in its class's check 3** ([`js_sizing::HeldOutWindow`],
 //!   `JobSizes::memory_curve_of`): a miss when what it held up to the kill, by its memory series
 //!   or by its exact peak (`memory.peak`), whichever is larger, was above what it was charged,
 //!   which is its booking while memory is booked flat. A class with a miss among its last 16

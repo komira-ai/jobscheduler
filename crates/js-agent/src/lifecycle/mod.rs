@@ -101,7 +101,8 @@
 //!   cannot be written fails and has what was asked released), and waits (as `starting`)
 //!   for each provider's `Mount` answer, the directory being held to the agent's mount
 //!   roots as a host path is, for at most
-//!   `--mount-provider-wait` from its admission (`input-unavailable`; a provider that refuses
+//!   `--mount-provider-wait` from its admission (`input-unavailable: provider-wait` and the
+//!   provider's last reason, which the server requeues on another host; a provider that refuses
 //!   the request as wrong in itself fails it `provider-refused`, one that cannot serve it in
 //!   its present state `provider-failed`, after asking the source from the start once when
 //!   that was its first answer to the source's `Mount`). Each source is then a host path, and the start goes
@@ -109,8 +110,9 @@
 //!   released; a release that fails is asked again for a minute, after a wait that grows with
 //!   each failure (`machine::pace`, one `provider-backoff` line at each), and then left to the
 //!   provider with a `provider-release-failed` finding, never tainting the host or holding
-//!   the slot. A start's calls that fail are paced the same way, and a provider that fails a
-//!   `Prepare` is sent one at a time until one succeeds. An agent that restarts releases the sources its records name for the runs it
+//!   the slot. A start's calls that fail are paced the same way, and a provider that answers
+//!   a `Prepare` or a `Mount` unavailable is sent one `Prepare` at a time until it has served
+//!   a run of `Mount`s. An agent that restarts releases the sources its records name for the runs it
 //!   did not adopt and sweeps each provider ([`Lifecycle::attach_providers`]).
 //! - **A result says what happened.** It is sent as soon as the container has exited,
 //!   before any cleanup, and it stays in the heartbeat until the server acknowledges it. An

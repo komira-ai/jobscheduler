@@ -94,6 +94,7 @@ mod scaler_store;
 mod scaler_support;
 mod scaler_unremoved;
 mod several_pools;
+mod start_refusals;
 mod startup;
 mod store;
 mod store_postgres;

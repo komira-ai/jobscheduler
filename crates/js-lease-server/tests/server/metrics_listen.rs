@@ -125,7 +125,8 @@ async fn a_metrics_address_in_use_is_refused_naming_the_flag() {
 }
 
 /// Asserts a scrape over the listener of a running server: `GET /metrics` answers 200 with the
-/// text format's content type, a family of each kind, and a host that registered, free; no
+/// text format's content type, a family of each kind, the four process families, and a host
+/// that registered, free; no
 /// job family, since the job service is off; and not the client token. The lease port does
 /// not serve `/metrics`, even with the token, and the metrics port serves nothing else. Its
 /// listener stops with the server. It catches metrics served on the lease port, and a scrape
@@ -152,6 +153,10 @@ async fn a_scrape_answers_200_in_the_text_format_on_its_own_port_only() {
         "# TYPE js_queue_wait_seconds histogram\n",
         "js_host_cpu_booked_millicores{host=\"burst-1\"} 0\n",
         "# TYPE js_host_whole_mark gauge\n",
+        "# TYPE process_cpu_seconds_total counter\n",
+        "# TYPE process_open_fds gauge\n",
+        "# TYPE process_resident_memory_bytes gauge\n",
+        "# TYPE process_start_time_seconds gauge\n",
     ] {
         assert!(
             scraped.body.contains(line),
@@ -225,4 +230,47 @@ async fn agent_bodies_over_the_cap_are_counted_by_route() {
 async fn without_metrics_listen_no_metrics_listener_is_bound() {
     let h = Harness::new("metrics_listen_off").await;
     assert_eq!(h.running.metrics_addr(), None);
+}
+
+/// The value of the sample of the family `name`, which carries no label, in the scrape `body`.
+#[cfg(target_os = "linux")]
+fn sample(body: &str, name: &str) -> f64 {
+    let line = body
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{name} ")));
+    let line = line.unwrap_or_else(|| panic!("no {name} sample in:\n{body}"));
+    line.parse().unwrap()
+}
+
+/// Asserts that a running server on Linux serves the four figures of its own process, read
+/// from the host's procfs: a resident memory and open descriptors (its listeners among them)
+/// above 0, a CPU time (a number, which a process that has run less than a tick of CPU reads as
+/// 0), and a start time above 0 and not after the scrape, which is the same at a second
+/// scrape. It catches a procfs path or field the host does not have, which would
+/// leave the families without a sample, and a start time that moves between scrapes, which
+/// would read as a restart.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_scrape_on_linux_carries_the_process_figures() {
+    let scratch = Scratch::new("metrics_listen_process");
+    let args = metrics_args(&scratch, "127.0.0.1:0");
+    let h = Harness::with(scratch, args).await;
+    let addr = h.running.metrics_addr().unwrap();
+    let first = request(addr, "GET", "/metrics", None, None).await.body;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    assert!(
+        sample(&first, "process_cpu_seconds_total") >= 0.0,
+        "{first}"
+    );
+    for name in ["process_open_fds", "process_resident_memory_bytes"] {
+        assert!(sample(&first, name) > 0.0, "{name} in:\n{first}");
+    }
+    let started = sample(&first, "process_start_time_seconds");
+    assert!(started > 0.0 && started <= now, "{started} at {now}");
+    let second = request(addr, "GET", "/metrics", None, None).await.body;
+    assert_eq!(sample(&second, "process_start_time_seconds"), started);
+    h.running.shutdown().await.unwrap();
 }

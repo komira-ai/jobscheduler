@@ -29,7 +29,7 @@ use crate::job_api;
 use crate::job_sizes;
 use crate::listener::{Slots, serve, serve_both};
 use crate::listening::{self, Listening};
-use crate::metrics::{self, Meter, Recorder};
+use crate::metrics::{self, Meter, Process, Recorder};
 use crate::pool::{Pool, Setup};
 use crate::ready::{self, Gate, Phase};
 use crate::scaler::{Parts, Scaler, build};
@@ -363,7 +363,7 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
             .map(|((listener, addr), (_, recorder))| {
                 let (stop, stopped) = oneshot::channel::<()>();
                 let slots = Arc::new(Slots::new(limits.max_connections));
-                let app = metrics::router(shared.clone(), recorder);
+                let app = metrics::router(shared.clone(), recorder, Process::of_this_process());
                 let serving = serve(listener, None, app, limits, slots, stopped);
                 info!(%addr, "serving the metrics");
                 Port {

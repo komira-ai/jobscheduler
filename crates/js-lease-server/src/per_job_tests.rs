@@ -331,7 +331,7 @@ fn done() -> Output {
 }
 
 /// A result of the job `job-a` ending with `outcome` and `exit_code`.
-fn ended(outcome: Outcome, exit_code: Option<i32>) -> JobResult {
+pub(super) fn ended(outcome: Outcome, exit_code: Option<i32>) -> JobResult {
     result("job-a", "00", outcome, exit_code)
 }
 
@@ -567,7 +567,7 @@ fn an_input_failure_on_a_job_that_never_ran_is_ignored() {
 
 /// A sink that records the start failures it is told of, and counts nothing else.
 #[derive(Debug, Default)]
-struct Failures(Mutex<Vec<StartFailure>>);
+pub(super) struct Failures(pub(super) Mutex<Vec<StartFailure>>);
 
 impl MetricsSink for Failures {
     fn job_placed(&self, _: Duration) {}
@@ -583,7 +583,7 @@ impl MetricsSink for Failures {
 
 /// Serves one heartbeat of `host-a` listing `result` for a job, reporting to `metrics`, and
 /// returns the verdict on it.
-fn listed_end(
+pub(super) fn listed_end(
     jobs: &crate::job_store::ServerJobs,
     metrics: &Failures,
     result: JobResult,

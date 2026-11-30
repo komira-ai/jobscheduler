@@ -162,8 +162,15 @@
 //! [`Profile::tail_p90`] is the 90th percentile of the runs' peaks after 128 s, which a
 //! memory profile needs: its tail mean is no bound on what a run holds at once. A
 //! [`MemoryCurve`] reads a memory profile into what a job of the class would hold at each slot
-//! of its age, with the margin of the flat memory booking and never above it, once the profile
-//! has scored [`CHECK_RUNS`] runs; nothing books it, and the job service reads it in shadow.
+//! of its age, with the margin of the flat memory booking and never above it: once the profile
+//! has scored [`CHECK_RUNS`] runs for the per-slot shadow ([`MemoryCurve::of`]), and from its
+//! first kept run for the booking ([`MemoryCurve::from_first_run`]). Its remaining maximum
+//! ([`MemoryCurve::remaining_max`]) is the most a job of a given age is still projected to hold
+//! from then on: the job service books it on its curve hosts. The six [`MemoryChecks`] (the
+//! profile is scored and shaped, no held-out run missed it, no run's peak passed the maximum it
+//! was booked, at least [`MIN_WHOLE_MEMORY_SERIES`] whole series, and the 95th percentile of the
+//! peaks within [`MAX_SPREAD`] times their median) measure the fit and gate nothing, as the CPU
+//! curve's [`Checks`] do.
 //!
 //! A kept run is its slots (4 bytes each, at most 64), a few counters and its end time:
 //! about 330 bytes. A profile of 64 runs is about 21 KiB, and the self-check
@@ -175,6 +182,7 @@
 mod codec;
 mod curve;
 mod key;
+mod memory_checks;
 mod memory_curve;
 mod profile;
 mod run;
@@ -189,6 +197,9 @@ pub use curve::{
     age_slot,
 };
 pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
+pub use memory_checks::{
+    HeldOutWindow, MAX_SPREAD, MIN_WHOLE_MEMORY_SERIES, MemoryChecks, spread_within,
+};
 pub use memory_curve::{HeldOut, MemoryCurve};
 pub use profile::{
     BUCKETS, CHECK_RUNS, CPU_UNIT, Checked, Combine, FIT_PERMILLE, HALF_LIFE_MS, MAX_RUNS,
@@ -200,7 +211,7 @@ pub use store::{
     CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,
 };
-pub use stored::StoredClass;
+pub use stored::{StoredClass, StoredMemoryChecks};
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,

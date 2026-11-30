@@ -464,8 +464,9 @@ fn report(
 
 /// Commits the result the host of `context` lists for `job`, which it holds, and returns the
 /// verdict on it: the one place a listed result is recorded. A start the host refused as held
-/// (`host-held`), for capacity (`no-capacity`) or while it fetches the job's bundle
-/// (`bundle-pending`) sends the job back to the queue instead,
+/// (`host-held`), for capacity (`no-capacity`), while it fetches the job's bundle
+/// (`bundle-pending`) or because its input provider did not mount a source within the agent's
+/// wait (`input-unavailable: provider-wait`) sends the job back to the queue instead,
 /// freeing its allocation, and is answered [`Ack::Accepted`] ([`job_held::held_or_end`]).
 /// Otherwise the job ends as [`end_of`] reads the result (or, for the refusal of a job such
 /// refusals sent back too often, with a detail naming the hosts), in one transaction with its allocation's move to releasing, after the steps
@@ -595,7 +596,7 @@ fn advance(
 /// `memory_series` is kept the same way ([`MemorySeries::new`]).
 ///
 /// A start the agent refused keeps the agent's detail (its code, or its code, `: ` and text
-/// after it, such as a provider's reason) whole as the job's start failure detail: [`StartFailure::InputUnavailable`] for `input-unavailable`, and
+/// after it, such as a provider's reason) whole as the job's start failure detail: [`StartFailure::InputUnavailable`] for `input-unavailable` (read before the first `:`), and
 /// [`StartFailure::AgentRefused`] for any other code and for a refusal without one. A job that
 /// ran and whose result names an input that failed (`input_failure`) is failed for its input
 /// ([`JobEnd::InputFailed`]), whatever its outcome, with the exit status it reported: the
@@ -716,7 +717,8 @@ fn stopped_by_host(detail: Option<&str>) -> bool {
 }
 
 /// The end of a start the agent refused with `detail`, its code or its code, `: ` and text
-/// after it: `input-unavailable` is the host's input failing
+/// after it, the code read as the part before the first `:`: `input-unavailable` (alone, or
+/// followed by `: provider-wait` and the provider's reason) is the host's input failing
 /// ([`StartFailure::InputUnavailable`]), every other detail the agent's refusal
 /// ([`StartFailure::AgentRefused`]), each keeping the detail whole; a refusal without a code
 /// keeps none.
@@ -724,8 +726,8 @@ fn refused(detail: Option<&str>) -> JobEnd {
     let Some(detail) = detail else {
         return JobEnd::FailedToStart(StartFailure::AgentRefused);
     };
-    let failure = match detail {
-        refusal::INPUT_UNAVAILABLE => StartFailure::InputUnavailable,
+    let failure = match detail.split(':').next() {
+        Some(refusal::INPUT_UNAVAILABLE) => StartFailure::InputUnavailable,
         _ => StartFailure::AgentRefused,
     };
     JobEnd::Refused {
@@ -851,6 +853,10 @@ pub(crate) fn exclusive_of(live: &[(AllocationRecord, Option<JobRecord>)]) -> Op
 #[cfg(test)]
 #[path = "per_job_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "per_job_refused_tests.rs"]
+mod refused_tests;
 
 #[cfg(test)]
 #[path = "per_job_unknown_tests.rs"]

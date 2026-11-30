@@ -262,7 +262,8 @@ one whose own slot no run reached has outlived them and is charged its flat numb
     victim, which may be another job.
   - The agent reports that kill as an ordinary exit: "a node short of memory is not the booking's fault"
     (`crates/js-agent/src/crun/spec.rs:225-241`). So no class learns from it.
-- **So memory books today's figure in every mode.** That was the largest non-file peak over the last 257 to 288
+- **So memory books today's figure in every mode** (except on the memory curve hosts under `on`, every curve host unless `--memory-curve-hosts` narrows them,
+  [memory-over-time.md](memory-over-time.md)). That was the largest non-file peak over the last 257 to 288
   runs, times 1.2 plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, never below the class's kill floor
   (komira-ai/jobscheduler#1035); it is now the 95th percentile of the last 32 runs' peaks in its place (`sizing.md`, 7.7).
 - The memory profile, which keeps 64 runs with a 6 h half-life, stays in shadow.
@@ -900,7 +901,8 @@ against them, not built in this one.
   automatic checks.
 - **Memory curves (remaining maximum)** (question 4). In shadow the projection is per slot, not the remaining
   maximum: a job is projected to hold each slot's 90th percentile, and the margin and the residual carry the risk.
-  Booking by it is designed in [memory-over-time.md](memory-over-time.md).
+  Booking by it is designed and built in [memory-over-time.md](memory-over-time.md), on every curve host
+  unless `--memory-curve-hosts` narrows them.
 - **A wait bound after which a job is tested with its flat number** (question 7). It placed the jobs that waited
   where their bursts did not fit.
 - **Throttling or killing on a wrong estimate.** Ruled out by the owner (`cpu-over-time.md` section 7).

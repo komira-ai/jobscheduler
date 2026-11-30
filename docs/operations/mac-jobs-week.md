@@ -77,7 +77,9 @@ or mount) and the job failed to start. The median time from placement to that en
 `endedAtMs` less its `placedAtMs`) is 120.5 s. The job service does not send such a job back to the queue (its requeue covers
 `host-held`, `no-capacity` and `bundle-pending` only), although the code is documented as the
 host's state. A job with a retry policy would be retried; none of these jobs set one, and each
-had one attempt. The same holds for the two `host-tainted` refusals.
+had one attempt. The same holds for the two `host-tainted` refusals. (Since komira-ai/jobscheduler#1211's change, a start whose provider did not mount in time
+answers `input-unavailable: provider-wait`, and the job service sends it back to the queue on
+another host, at most three times.)
 
 **`bundle-pending` (59).** All in the hour from 2026-11-23 18Z, before komira-ai/jobscheduler#1052
 (merged 2026-11-23 21:06Z) made this refusal requeue the job. None after.

@@ -22,8 +22,9 @@
 //!   (that sends nothing), and is never sent twice. A
 //!   provider that is unavailable (or answers a `Mount` with no directory) is asked again
 //!   after a wait that grows with each failure in a row, per source, and a provider that
-//!   fails `Prepare`s is sent one `Prepare` at a time until one succeeds (`pace`); each step
-//!   in which a start's calls failed gives one `provider-backoff` line for it. A `Mount`
+//!   answers a `Prepare` or a `Mount` unavailable is sent one `Prepare` at a time until it
+//!   has served a run of `Mount`s (`pace`); each step in which a start's calls failed gives
+//!   one `provider-backoff` line for it. A `Mount`
 //!   answered unavailable is asked again from the start: after its wait the source's
 //!   `Prepare` is sent again, and the `Mount` follows it once it is taken, because a provider
 //!   that restarted has lost what it was asked before and answers a source it does not know
@@ -44,8 +45,9 @@
 //!   reason as `reason` gives it. A provider whose sweep at start is not answered yet is not
 //!   asked.
 //! - **From the admission to `--mount-provider-wait`** a start may wait; past it the start
-//!   fails `input-unavailable` naming the first source without a directory and the
-//!   provider's last reason, once.
+//!   fails `input-unavailable: provider-wait` and the provider's last reason as `reason`
+//!   gives it, once, with the first source without a directory and that reason in the
+//!   finding: the provider's fault on this host, which the server sends back to the queue.
 //! - **A stop** while providing ends the start at once, whatever a call in flight does: its
 //!   sources are released at its cleanup like any run's (`provided`).
 
@@ -241,14 +243,17 @@ impl Wanted {
     /// or the first one of the source answered `FAILED_PRECONDITION`, has the next ask send
     /// the `Prepare` again first, as the provider may have restarted and lost the source. A
     /// provider that has not answered its sweep is not asked; nor is a source whose pace has
-    /// it wait, nor (for a `Prepare` not out yet) one whose provider's gate is shut. A call
-    /// that failed and now waits is given back, for the start's backoff line.
+    /// it wait, nor (for a `Prepare` not out yet) one whose provider's gate was shut when the
+    /// start's sources began to be asked in this step (`held`, its reason): the gate holds
+    /// starts, and the sources of a start it let through go together, though one of them
+    /// shuts it. A call that failed and now waits is given back, for the start's backoff
+    /// line.
     fn ask(
         &mut self,
         (run_id, attempt): (&str, u64),
         attached: &mut Attached,
         roots: &MountRoots,
-        now_ms: u64,
+        (now_ms, held): (u64, Option<&str>),
     ) -> Result<Option<Backed>, Failure> {
         if !attached.swept(&self.provider) {
             self.why = format!(
@@ -263,7 +268,7 @@ impl Wanted {
         let seed = seed(&self.provider, run_id, self.index);
         if !self.prepared {
             if self.pace.idle()
-                && let Some(why) = attached.gate_shut(&self.provider, now_ms)
+                && let Some(why) = held
             {
                 why.clone_into(&mut self.why);
                 return Ok(None);
@@ -342,6 +347,13 @@ impl Wanted {
     }
 }
 
+/// The code and the word of a start whose provider did not mount a source within the wait:
+/// `input-unavailable: provider-wait`, the provider's fault and not the job's, which the server
+/// sends back to the queue (`refusal::PROVIDER_WAIT`).
+fn waited() -> String {
+    format!("{}: {}", refusal::INPUT_UNAVAILABLE, refusal::PROVIDER_WAIT)
+}
+
 /// What a start waits for from its providers: each source, and the moment the wait ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Providing {
@@ -367,12 +379,21 @@ impl Providing {
         events: &mut Vec<Event>,
     ) -> Result<bool, Failure> {
         let mut backed = Vec::new();
+        let shut: BTreeMap<String, String> = self
+            .sources
+            .iter()
+            .filter_map(|source| {
+                let why = attached.gate_shut(&source.provider, now_ms)?;
+                Some((source.provider.clone(), why.to_owned()))
+            })
+            .collect();
         for source in self
             .sources
             .iter_mut()
             .filter(|source| source.path.is_none())
         {
-            match source.ask((run_id, self.attempt), attached, roots, now_ms) {
+            let held = shut.get(&source.provider).map(String::as_str);
+            match source.ask((run_id, self.attempt), attached, roots, (now_ms, held)) {
                 Ok(waits) => backed.extend(waits),
                 Err(failure) => {
                     events.extend(attached.backoff(run_id, &backed));
@@ -384,7 +405,7 @@ impl Providing {
         match self.sources.iter().find(|source| source.path.is_none()) {
             None => Ok(true),
             Some(late) if now_ms >= self.deadline_ms => Err((
-                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
+                Cow::Owned(reason::detail(&waited(), &late.why)),
                 code::START_FAILED,
                 format!(
                     "the provider {} did not mount source {} within {} s: {}",
@@ -515,10 +536,11 @@ impl Lifecycle {
         let at = (&self.config.mounts, now_ms);
         providing.poll(run_id, &mut self.providers, at, events)?;
         provider_record::write(&self.config.state, (run_id, attempt), &sources).map_err(|why| {
+            let why = format!("the record of the run's provider sources cannot be written: {why}");
             (
-                Cow::Borrowed(refusal::INPUT_UNAVAILABLE),
+                Cow::Owned(reason::detail(refusal::INPUT_UNAVAILABLE, &why)),
                 code::PROVIDER_RECORD_FAILED,
-                format!("the record of the run's provider sources cannot be written: {why}"),
+                why,
                 false,
             )
         })?;

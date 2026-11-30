@@ -182,6 +182,7 @@ fn beside() -> Vec<(Vec<&'static str>, String)> {
         key("--placement-curves", "shadow"),
         key("--placement-kind-curves", "on"),
         key("--curve-hosts", "h-1,h-2"),
+        key("--memory-curve-hosts", "h-1"),
         key("--tick", "3s"),
         key("--tls-cert", "/cert"),
         key("--tls-key", "/key"),
