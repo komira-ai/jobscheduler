@@ -69,7 +69,9 @@ fn exited(code: i32) -> JobEnd {
 /// that hold an allocation (live or releasing) booking 1.5 cores and 1 GiB each on `host-a`, so it is booked
 /// past its shape; a placed job booking the whole of `host-c`; two queued jobs, the older
 /// submitted 90 s before the scrape and 64 ms more of the store's own clock (2 ms for each of
-/// the 32 commits after it), the younger 5 s before it; `host-d` draining; and the recorder told of two placements, a start failure of
+/// the 32 commits after it), the younger 5 s before it; `host-d` draining; and the recorder told of
+/// the ends of the five jobs that ended (one each succeeded, failed, lost, cancelled and failed to
+/// start for no capacity), two placements, a start failure of
 /// each code, two losses, a failed write, two job passes, a submit's validation of 50 us and
 /// its insert's transaction of 2 ms, three launches of the pool `gpu`,
 /// one of them refused for capacity, and callback tries answered once delivered, twice
@@ -101,17 +103,19 @@ async fn fixture(name: &str) -> Fixture {
             .unwrap();
         ran.push(id);
     }
-    jobs.end_job(&ran[1], exited(0)).unwrap();
-    jobs.end_job(&ran[2], exited(1)).unwrap();
-    jobs.end_job(&ran[3], JobEnd::Lost).unwrap();
+    let mut ended = vec![
+        jobs.end_job(&ran[1], exited(0)).unwrap(),
+        jobs.end_job(&ran[2], exited(1)).unwrap(),
+        jobs.end_job(&ran[3], JobEnd::Lost).unwrap(),
+    ];
     let cancelled = queue(&rig, "hotel-cancelled");
-    jobs.request_cancel(&cancelled).unwrap();
+    ended.push(jobs.request_cancel(&cancelled).unwrap());
     rig.advance(Duration::from_secs(85));
     let young = queue(&rig, "kilo-young");
     rig.advance(Duration::from_secs(5));
     let refused = queue(&rig, "india-refused");
     let failure = JobEnd::FailedToStart(StartFailure::NoCapacity);
-    jobs.end_job(&refused, failure).unwrap();
+    ended.push(jobs.end_job(&refused, failure).unwrap());
     let whole = placed(jobs, "juliet-whole", "host-c", spec(), Booked::WholeHost)
         .0
         .id;
@@ -120,6 +124,7 @@ async fn fixture(name: &str) -> Fixture {
         .drain(&HostId::new("host-d").unwrap())
         .unwrap();
     let recorder = Arc::new(Recorder::default());
+    ended.iter().for_each(|job| recorder.job_ended(job));
     recorder.job_placed(Duration::from_secs(1));
     recorder.job_placed(Duration::from_secs(45));
     for failure in [

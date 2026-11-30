@@ -77,6 +77,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         }
         let (txn, ended) = self.end_txn(job, version, end, self.store.now()?)?;
         self.commit(id, txn)?;
+        self.told_end(true, &ended);
         Ok(ended)
     }
 

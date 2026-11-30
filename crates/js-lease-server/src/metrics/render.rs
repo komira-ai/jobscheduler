@@ -16,7 +16,7 @@ use super::{
     AGENT_ROUTES, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
     SUBMIT_PHASES, TABLES_FROM,
 };
-use super::{placement, requests};
+use super::{ends, placement, requests};
 use crate::hosts::mark_text;
 
 /// The states of jobs that have not ended, in the order they are written. A scrape reads no
@@ -230,6 +230,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help =
         "Jobs that ended in a way that retries with no attempt left under their retry policy.";
     counter(&mut out, "js_job_attempts_exhausted_total", help, exhausted);
+    ends::write(&mut out, &recorder.ends);
     let failed = recorder.store_write_failures.load(Ordering::Relaxed);
     let help = "Passes over the job tables the server makes itself (the job pass, a placement, a heartbeat's job listing) that failed, so their write did not commit.";
     counter(&mut out, "js_store_write_failures_total", help, failed);

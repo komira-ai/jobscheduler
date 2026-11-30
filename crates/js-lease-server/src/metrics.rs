@@ -30,7 +30,10 @@
 //!   [`crate::orphans`]), and each request the server answered, by route, with how long it
 //!   took, the store statements it sent and the tasks it ran on the pool for blocking calls
 //!   (`js_requests_total` and its kin, [`crate::cost`]), and how long each placement pass took
-//!   (`js_placement_pass_duration_seconds`, by `pass`). A start failure or a loss is
+//!   (`js_placement_pass_duration_seconds`, by `pass`), and each job the job store's commits
+//!   ended, whichever path ended it, by its state and reason (`js_jobs_ended_total`) and, for
+//!   one an attempt of which the kernel killed for memory, by the kind of kill and how the job
+//!   came out (`js_job_memory_ends_total`, [`ends`]). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
@@ -62,13 +65,15 @@
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a pool's name, a host's mark, a callback's result, a phase of a
-//! submit, a decision key, a reading's result, a resource, a check's status, a memory-shadow
+//! submit, an ended job's state and reason, a kind of memory kill and how its job came out, a
+//! decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
 //! placement pass's kind and a bucket bound,
 //! and nothing else. The route takes no
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
+mod ends;
 mod placement;
 mod render;
 mod requests;
@@ -83,13 +88,14 @@ use std::time::Duration;
 
 use js_callback::{CallbackAnswer, FailureClass};
 use js_elastic::{Acquired, Refusal, RefusalCode};
-use js_jobs::StartFailure;
+use js_jobs::{JobRecord, StartFailure};
 use js_sched_placer::engine::TablesFrom;
 use js_state::{Clock, StoreTime};
 use js_types::{HostId, Monotonic};
 
 use crate::cost::Bill;
 
+pub(crate) use ends::counting_ends;
 pub(crate) use requests::PlacementPass;
 pub(crate) use scrape::router;
 
@@ -148,6 +154,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
     /// A placement pass of kind `pass` took `took`; by default, nothing is counted.
     fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration) {}
+    /// A commit of the job store ended `job`, as the record it wrote says
+    /// ([`js_jobs::JobStore::tell_ends`]); by default, nothing is counted.
+    fn job_ended(&self, _job: &JobRecord) {}
 }
 
 /// An agent route whose body is read whole and held to the cap: the label of
@@ -642,6 +651,8 @@ pub(crate) struct Recorder {
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
     retries: [AtomicU64; RETRY_OUTCOMES.len()],
     attempts_exhausted: AtomicU64,
+    /// The ends of jobs, by state and reason, and those after a kill for memory ([`ends`]).
+    ends: ends::Ends,
     callbacks: [AtomicU64; 4],
     submit_phases: [Histogram; 6],
     bodies_too_large: [AtomicU64; 2],
@@ -668,6 +679,7 @@ impl Default for Recorder {
             start_refusals: Mutex::default(),
             retries: Default::default(),
             attempts_exhausted: AtomicU64::new(0),
+            ends: ends::Ends::default(),
             callbacks: Default::default(),
             submit_phases: std::array::from_fn(|_| Histogram::new(SUBMIT_PHASE)),
             bodies_too_large: Default::default(),
@@ -779,6 +791,10 @@ impl MetricsSink for Recorder {
     fn placement_pass_took(&self, pass: PlacementPass, took: Duration) {
         self.requests.placement_pass(pass, took);
     }
+
+    fn job_ended(&self, job: &JobRecord) {
+        self.ends.count(job);
+    }
 }
 
 /// The text a scrape of no job tables and no hosts answers, with the events `recorder` counted.
@@ -859,6 +875,10 @@ mod swap_tests;
 #[cfg(test)]
 #[path = "metrics/telemetry_tests.rs"]
 mod telemetry_tests;
+
+#[cfg(test)]
+#[path = "metrics/ends_tests.rs"]
+mod ends_tests;
 
 #[cfg(test)]
 #[path = "metrics/orphan_tests.rs"]

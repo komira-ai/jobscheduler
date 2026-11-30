@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use js_state::{Cond, ResumeToken, ScanRange, Store, StoreTime, Txn, TxnRead, Version, Versioned};
 use js_types::HostId;
@@ -27,6 +27,7 @@ mod cordons;
 mod dispatch;
 mod duties;
 mod ending;
+mod ends;
 mod freed;
 mod guard;
 mod held;
@@ -46,6 +47,7 @@ mod whole;
 mod written;
 
 pub use cordons::{CordonWrite, UncordonWrite};
+pub use ends::EndTold;
 pub use freed::FreedPage;
 pub use held::{HeldRequeue, RequeuedFor};
 
@@ -152,6 +154,9 @@ pub struct JobStore<S, I = RandomIds> {
     /// Where the tick's search for attempt rows whose job's row is gone goes on from: shared
     /// with the guarded views.
     orphans: Arc<std::sync::Mutex<Option<ResumeToken>>>,
+    /// Whom each end a commit makes is told ([`JobStore::tell_ends`]): shared with the guarded
+    /// views.
+    ends: Arc<OnceLock<Arc<EndTold>>>,
 }
 
 /// The number the next job store this process makes gets ([`Written`]).
@@ -318,6 +323,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             retention: Retention::DEFAULT,
             allocation_retention: Retention::ALLOCATION_DEFAULT,
             orphans: Arc::default(),
+            ends: Arc::default(),
         };
         jobs.backfill_indexes()?;
         Ok(jobs)
@@ -649,7 +655,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             cancel_requested_at: Some(now),
             ..job.clone()
         };
-        let (txn, next) = if asked.state == JobState::Queued {
+        let queued = asked.state == JobState::Queued;
+        let (txn, next) = if queued {
             let cancelled = JobEnd::Cancelled {
                 exit_code: None,
                 output: Output::default(),
@@ -661,6 +668,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             (self.stop_on_cancel(txn, &job, now)?, asked)
         };
         self.commit(id, txn)?;
+        self.told_end(queued, &next);
         self.tell(true, &BTreeSet::from([Wake::Queue]));
         Ok(next)
     }
