@@ -23,10 +23,13 @@
 //!
 //! - **Learned.** A class with a fresh memory sample of its own books what its own runs ask
 //!   for ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of the peaks of
-//!   its last 32 runs (their largest under 20 runs, the second largest from 20 on) plus 128 MiB,
-//!   at least 1 GiB, never below a run that reached its booking nor a memory kill's floor of
-//!   its own), from its first run on, whatever their number or spread: neither its kind's
-//!   largest peak, one outlier of its own, nor the cold size holds it above what it uses.
+//!   its last 32 runs (their largest under 20 runs, the second largest from 20 on), or the
+//!   heavy mode that came back over its last 256 to 288 runs (what runs in two different chunks
+//!   of 32 reached) if higher, plus 128 MiB, at least 1 GiB, never below a run that reached its
+//!   booking nor a memory kill's floor of its own), from its first run on, whatever their
+//!   number or spread: neither its kind's largest peak, one outlier of its own, nor the cold
+//!   size holds it above what it uses, and a target's few large compile actions, which run
+//!   after its many small ones, book what they used on the builds before.
 //! - **Fallback.** A job may name a second class in its label [`SIZE_FALLBACK_LABEL`] (a build
 //!   farm names the kind of step, where its `size-class` names the target). A class with no
 //!   run of its own books what its fallback's typical run asks for
@@ -491,7 +494,8 @@ impl JobSizes {
     /// The memory: a class with a fresh memory sample of its own (a class idle over
     /// [`js_sizing::STALE_DAYS`] has none) books what its own runs ask for
     /// ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of their last 32
-    /// peaks plus 128 MiB, at least 1 GiB, and its kill floor), from its first run on, whatever
+    /// peaks, or the heavy mode that came back over their last 256 if higher, plus 128 MiB, at
+    /// least 1 GiB, and its kill floor), from its first run on, whatever
     /// their number or spread. Any other class books what its fallback's typical run asks for
     /// ([`js_sizing::Summaries::median_memory`], of the fallback class, else of the client's
     /// whole history; the cold memory when the client has none; the fallback's kill floor only
