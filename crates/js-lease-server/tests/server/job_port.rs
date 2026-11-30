@@ -448,6 +448,7 @@ fn ended_row() -> EndedRow {
         memory_series: MemorySeries::new(2, vec![1, 700, 4096], 5_500_000, true),
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 

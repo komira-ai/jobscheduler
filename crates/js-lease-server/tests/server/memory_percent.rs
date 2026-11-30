@@ -16,8 +16,8 @@ const GIB: u64 = 1 << 30;
 /// The memory the agent pool lists: 16 GiB, as `agents_support::POOL` has it.
 const POOLED: u64 = 16 * GIB;
 
-/// What 90 percent of the agent pool's memory books, rounded down.
-const POOLED_NINETY: u64 = POOLED * 90 / 100;
+/// What 80 percent of the agent pool's memory books, rounded down.
+const POOLED_EIGHTY: u64 = POOLED * 80 / 100;
 
 /// Asserts that a percent of 0, 101 or a word is refused when the configuration is
 /// checked, naming the pool and the field, for a joined pool and for an elastic one. It
@@ -45,11 +45,20 @@ fn a_percent_outside_one_to_a_hundred_is_refused() {
     }
 }
 
-/// The agent pool file with `memory_schedulable_percent = 90` before its `[shape]`.
-fn ninety_pool() -> String {
+/// The agent pool file with `memory_schedulable_percent = 80` before its `[shape]`.
+fn eighty_pool() -> String {
     POOL.replace(
         "max_machines = 2\n",
-        "max_machines = 2\nmemory_schedulable_percent = 90\n",
+        "max_machines = 2\nmemory_schedulable_percent = 80\n",
+    )
+}
+
+/// The agent pool file with `memory_schedulable_percent = 100` before its `[shape]`: all
+/// of a host's memory books.
+fn full_pool() -> String {
+    POOL.replace(
+        "max_machines = 2\n",
+        "max_machines = 2\nmemory_schedulable_percent = 100\n",
     )
 }
 
@@ -86,15 +95,15 @@ fn claiming(host: &str, memory_bytes: u64) -> Value {
     body
 }
 
-/// Asserts that an agent pool with 90 books 90 percent of the memory a host claims, not of
-/// its `[shape]` memory: a host that claims 100 GiB is booked floor(100 GiB x 90 / 100), so
+/// Asserts that an agent pool with 80 books 80 percent of the memory a host claims, not of
+/// its `[shape]` memory: a host that claims 100 GiB is booked floor(100 GiB x 80 / 100), so
 /// a job needing one byte more is refused `no-capable-host`, one needing exactly that cut
 /// is admitted, and a job needing the pool's whole 16 GiB listing fits too. It catches a
 /// booking capped at the pool's `[shape]` memory and a cut applied to the pool file's shape
 /// instead of the claim.
 #[tokio::test]
 async fn the_agent_pool_percent_cuts_the_claim_of_a_host_larger_than_the_pool() {
-    let h = registering("mempct_agents_90", &ninety_pool()).await;
+    let h = registering("mempct_agents_80", &eighty_pool()).await;
     let reply = post(
         &h,
         "/v1/agent/hello",
@@ -103,7 +112,7 @@ async fn the_agent_pool_percent_cuts_the_claim_of_a_host_larger_than_the_pool() 
     )
     .await;
     session(&reply, "big-1");
-    let cut = 100 * GIB * 90 / 100;
+    let cut = 100 * GIB * 80 / 100;
     assert_eq!(
         ask(&h, "over-by-one", cut + 1).await,
         (422, "no-capable-host".to_owned())
@@ -113,23 +122,23 @@ async fn the_agent_pool_percent_cuts_the_claim_of_a_host_larger_than_the_pool() 
 }
 
 /// Asserts that a hello is held to no memory and that a host is booked the cut of what it
-/// reports: a host claiming 14.4 GiB (the cut) in a pool that lists 16 GiB at 90 joins, a job
-/// needing one byte more than floor(14.4 GiB x 90 / 100) is refused `no-capable-host`, one
+/// reports: a host claiming 12.8 GiB (the cut) in a pool that lists 16 GiB at 80 joins, a job
+/// needing one byte more than floor(12.8 GiB x 80 / 100) is refused `no-capable-host`, one
 /// needing exactly that is admitted, and `GET /v1/hosts` shows that as the host's memory. It
 /// catches a floor that still refuses the smaller host, and a host admitted but booked the
 /// pool's cut, which would place work on memory it does not have.
 #[tokio::test]
 async fn a_host_claiming_less_than_the_listing_joins_and_is_booked_the_cut_of_its_claim() {
-    let h = registering("mempct_agents_floor", &ninety_pool()).await;
+    let h = registering("mempct_agents_floor", &eighty_pool()).await;
     let short = post(
         &h,
         "/v1/agent/hello",
         Some(JOIN),
-        &claiming("short-1", POOLED_NINETY),
+        &claiming("short-1", POOLED_EIGHTY),
     )
     .await;
     session(&short, "short-1");
-    let cut = POOLED_NINETY * 90 / 100;
+    let cut = POOLED_EIGHTY * 80 / 100;
     assert_eq!(
         ask(&h, "over-by-one", cut + 1).await,
         (422, "no-capable-host".to_owned())
@@ -141,20 +150,20 @@ async fn a_host_claiming_less_than_the_listing_joins_and_is_booked_the_cut_of_it
     assert_eq!(
         shown["memory"],
         json!({
-            "configured_bytes": POOLED_NINETY,
-            "schedulable_percent": 90,
+            "configured_bytes": POOLED_EIGHTY,
+            "schedulable_percent": 80,
             "bookable_bytes": cut,
         })
     );
 }
 
-/// Asserts that a host claiming 15 GiB in a pool whose `[shape]` lists 16 GiB (no percent)
-/// joins and is booked against 15 GiB: a job needing one byte more than 15 GiB is refused
+/// Asserts that a host claiming 15 GiB in a pool whose `[shape]` lists 16 GiB (at 100
+/// percent) joins and is booked against 15 GiB: a job needing one byte more than 15 GiB is refused
 /// `no-capable-host` and one needing 15 GiB is admitted. It catches the `below-floor`
 /// refusal that kept such a host out, and a booking at the pool's 16 GiB.
 #[tokio::test]
 async fn a_host_claiming_less_memory_than_the_pool_is_booked_at_its_claim() {
-    let h = registering("mempct_agents_less", POOL).await;
+    let h = registering("mempct_agents_less", &full_pool()).await;
     let claimed = POOLED - GIB;
     session(
         &post(&h, "/v1/agent/hello", Some(JOIN), &claiming("a-1", claimed)).await,
@@ -170,21 +179,24 @@ async fn a_host_claiming_less_memory_than_the_pool_is_booked_at_its_claim() {
     );
 }
 
-/// Asserts that an agent pool file without the key books all of its shape memory, and
-/// that 0 and 101 are refused at start naming the flag and the key.
+/// Asserts that an agent pool file without the key books 90 percent of the memory a host
+/// claims (the pool default): floor(16 GiB x 90 / 100) is admitted and one byte more is
+/// refused `no-capable-host`, and that 0 and 101 are refused at start naming the flag and
+/// the key.
 #[tokio::test]
-async fn the_agent_pool_default_is_unchanged_and_bad_values_are_refused() {
+async fn the_agent_pool_default_books_ninety_percent_and_bad_values_are_refused() {
     let h = registering("mempct_agents_default", POOL).await;
     session(
         &post(&h, "/v1/agent/hello", Some(JOIN), &claiming("a-1", POOLED)).await,
         "a-1",
     );
+    let cut = POOLED * 90 / 100;
     assert_eq!(
-        ask(&h, "over-by-one", POOLED + 1).await,
+        ask(&h, "over-by-one", cut + 1).await,
         (422, "no-capable-host".to_owned())
     );
     assert_eq!(
-        ask(&h, "at-the-listing", POOLED).await,
+        ask(&h, "at-the-default", cut).await,
         (201, "queued".to_owned())
     );
     for bad in ["0", "101"] {
@@ -209,13 +221,13 @@ async fn the_agent_pool_default_is_unchanged_and_bad_values_are_refused() {
 }
 
 /// Asserts that `GET /v1/hosts` shows, for a registered host claiming 100 GiB in a pool
-/// listing 16 GiB at 90 percent, the claimed memory as `configured_bytes`, the percent, and
-/// 90 percent of the claim as `bookable_bytes`, and that `shape.memory_bytes` is that
+/// listing 16 GiB at 80 percent, the claimed memory as `configured_bytes`, the percent, and
+/// 80 percent of the claim as `bookable_bytes`, and that `shape.memory_bytes` is that
 /// bookable memory. It catches a listing that shows the pool's `[shape]` memory instead of
 /// the claim, and one that shows the unreduced figure as what is booked.
 #[tokio::test]
 async fn hosts_show_the_claimed_memory_the_percent_and_the_bookable_memory() {
-    let h = registering("mempct_hosts_registered", &ninety_pool()).await;
+    let h = registering("mempct_hosts_registered", &eighty_pool()).await;
     session(
         &post(
             &h,
@@ -228,26 +240,26 @@ async fn hosts_show_the_claimed_memory_the_percent_and_the_bookable_memory() {
     );
     let listing = hosts(&h).await;
     let shown = entry(&listing, "big-1");
-    let cut = 100 * GIB * 90 / 100;
+    let cut = 100 * GIB * 80 / 100;
     assert_eq!(shown["shape"]["memory_bytes"], cut);
     assert_eq!(
         shown["memory"],
         json!({
             "configured_bytes": 100 * GIB,
-            "schedulable_percent": 90,
+            "schedulable_percent": 80,
             "bookable_bytes": cut,
         })
     );
 }
 
 /// Asserts that `GET /v1/pools` and `/status` show an elastic pool's floor memory (1 GiB),
-/// the percent and the bookable memory, and that a pool without the key shows 100 and the
-/// whole floor.
+/// the percent and the bookable memory, and that a pool without the key shows 90 and 90
+/// percent of the floor, rounded down.
 #[tokio::test]
 async fn the_pool_status_shows_the_floor_memory_the_percent_and_the_bookable_memory() {
     for (name, percent, bookable) in [
         ("mempct_pool_status_50", Some("50"), GIB / 2),
-        ("mempct_pool_status_default", None, GIB),
+        ("mempct_pool_status_default", None, GIB * 90 / 100),
     ] {
         let scratch = Scratch::new(name);
         let joins = scratch.write("joins", &format!("{JOIN}\n"), 0o600);
@@ -265,7 +277,7 @@ async fn the_pool_status_shows_the_floor_memory_the_percent_and_the_bookable_mem
         let shown = reply.json()["pools"][0]["memory"].clone();
         let expected = json!({
             "configured_bytes": GIB,
-            "schedulable_percent": percent.map_or(100, |p| p.parse::<u64>().unwrap()),
+            "schedulable_percent": percent.map_or(90, |p| p.parse::<u64>().unwrap()),
             "bookable_bytes": bookable,
         });
         assert_eq!(shown, expected);

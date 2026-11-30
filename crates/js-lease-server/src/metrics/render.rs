@@ -111,6 +111,15 @@ pub(crate) struct HostSeen {
     /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
     /// reported none.
     pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The version of the agent program whose hello began the host's session; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_version: Option<String>,
+    /// When that agent program started, in whole seconds since the Unix epoch; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_start_secs: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the host's newest reading;
+    /// `None` for a host that reported none and for a lost host.
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
@@ -193,6 +202,16 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             "How long the oldest queued job has waited since its submit; 0 with none queued.";
         family(&mut out, oldest, "gauge", help);
         let _ = writeln!(out, "{oldest} {}", seconds(jobs.oldest_queued));
+        let [longest, with_room] = recorder.take_oldest_queued();
+        let name = "js_queue_oldest_age_seconds_max";
+        let help = "The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let longest = longest.max(jobs.oldest_queued);
+        let _ = writeln!(out, "{name} {}", seconds(longest));
+        let name = "js_queue_oldest_age_seconds_while_free_cpu";
+        let help = "The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let _ = writeln!(out, "{name} {}", seconds(with_room));
         let pending = "js_callback_pending";
         let help = "Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.";
         family(&mut out, pending, "gauge", help);
@@ -227,7 +246,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help = "Jobs lost with their host or container.";
     counter(&mut out, "js_jobs_lost_total", help, lost);
     let name = "js_job_retries_total";
-    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy).";
+    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy and however often).";
     family(&mut out, name, "counter", help);
     for (outcome, count) in RETRY_OUTCOMES.iter().zip(&recorder.retries) {
         let count = count.load(Ordering::Relaxed);

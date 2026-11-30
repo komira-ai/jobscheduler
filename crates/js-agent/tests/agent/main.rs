@@ -11,6 +11,7 @@
 //! has a limit on its address space and its running time.
 
 mod backoff;
+mod beat_note;
 mod bell;
 mod binary;
 mod bounds;
@@ -65,6 +66,7 @@ mod quota;
 mod readiness;
 mod retired;
 mod run_again;
+mod running;
 mod runtime_conformance;
 #[path = "../runtime_suite/mod.rs"]
 mod runtime_suite;
@@ -72,6 +74,8 @@ mod server;
 mod session;
 mod session_seq;
 mod skew;
+#[cfg(target_os = "linux")]
+mod supervisor_memory_min;
 mod support;
 #[cfg(target_os = "linux")]
 mod update_hook;

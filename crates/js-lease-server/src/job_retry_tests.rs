@@ -2,8 +2,8 @@
 //! [`js_types::decide`] ([`attempt_end`]), what follows a job's end under its policy
 //! ([`next`]: no policy, requeued at once up to four attempts, a cancel asked for, a job not
 //! placed, starting or running, a retrying end with attempts left, the last attempt, an end that
-//! never retries, an attempt limit of 0 and of 1, a host-memory end outside the policy and its
-//! bound), the commit of a retry
+//! never retries, an attempt limit of 0 and of 1, a host-memory end outside the policy, however
+//! often), the commit of a retry
 //! ([`retry`]) and the two settlements of [`end_or_retry`] with what each counts, on the job
 //! tables alone.
 
@@ -16,6 +16,8 @@ use js_types::HostId;
 use super::*;
 use crate::agent_api::job_rig::{BOOKED, placed, spec, tables};
 
+#[path = "job_retry_host_memory_tests.rs"]
+mod host_memory;
 #[path = "job_retry_memory_tests.rs"]
 mod memory;
 
@@ -722,19 +724,24 @@ fn next_retries_a_host_memory_end_at_once_whatever_the_policy() {
     assert_eq!(next(&over, &host_memory()), ended);
 }
 
-/// Asserts that a job with no policy whose attempts the kernel ends for their host's memory is
-/// queued again at once [`MAX_HOST_MEMORY_RETRIES`] times, each attempt in its history with
-/// the host-memory reason and its exit status, its host barred, and each counted as a
-/// host-memory retry; and that the next such end ends the job failed with that reason and its
-/// exit status, counted neither as a retry nor as exhaustion. Catches a host-memory end that
-/// fails the job at once, one that loops without bound, one that runs again on the host that
-/// ran short, and one counted as a start failure.
+/// How many attempts of one job the kernel ends for their host's memory in
+/// [`end_or_retry_retries_a_host_memory_end_however_often_and_never_fails_the_job`]: more than a
+/// few, so a bound on them shows.
+const HOST_MEMORY_ENDS: u32 = 6;
+
+/// Asserts that a job with no policy that names its memory, whose attempts the kernel ends for
+/// their host's memory, is queued again at once each time, however often, each attempt in its
+/// history with the host-memory reason and its exit status, its host barred, its booking left as
+/// its client gave it, and each counted as a host-memory retry; and that the attempt after them
+/// runs to its end and the job succeeds. Catches a host-memory end that fails the job at once or
+/// after a count of them, one that runs again on the host that ran short, one that raises a
+/// booking its client gave, and one counted as a start failure.
 #[test]
-fn end_or_retry_retries_a_host_memory_end_until_its_bound_then_fails_the_job() {
+fn end_or_retry_retries_a_host_memory_end_however_often_and_never_fails_the_job() {
     let (_store, jobs) = tables();
     let metrics = Counts::default();
-    let mut job = running(&jobs, "hm-bound", None);
-    for round in 1..=MAX_HOST_MEMORY_RETRIES {
+    let mut job = running(&jobs, "hm-unbounded", None);
+    for round in 1..=HOST_MEMORY_ENDS {
         let now = jobs.now().unwrap();
         let held_by = job.host.clone().unwrap();
         let settled = end_or_retry(&jobs, &job, host_memory(), &metrics).unwrap();
@@ -747,6 +754,7 @@ fn end_or_retry_retries_a_host_memory_end_until_its_bound_then_fails_the_job() {
             "round {round}"
         );
         assert_eq!(queued.attempt.host_memory(), round, "round {round}");
+        assert_eq!(queued.retry_memory_bytes, None, "round {round}: raised");
         let ended = queued.attempt.history().last().unwrap();
         assert_eq!(ended.end.reason, Some(ResultReason::HostMemory));
         assert_eq!(ended.end.exit_code, Some(137));
@@ -758,17 +766,13 @@ fn end_or_retry_retries_a_host_memory_end_until_its_bound_then_fails_the_job() {
         );
         job = again(&jobs, &job.id, &format!("h{}", round + 1));
     }
-    let settled = end_or_retry(&jobs, &job, host_memory(), &metrics).unwrap();
+    let settled = end_or_retry(&jobs, &job, exited(0), &metrics).unwrap();
     let Settled::Ended(ended) = settled else {
         panic!("ended, not {settled:?}");
     };
-    assert_eq!(ended.state, JobState::Failed);
-    let result = ended.result.unwrap();
-    assert_eq!(
-        (result.reason, result.exit_code),
-        (ResultReason::HostMemory, Some(137))
-    );
-    let rounds = usize::try_from(MAX_HOST_MEMORY_RETRIES).unwrap();
+    assert_eq!(ended.state, JobState::Succeeded);
+    assert_eq!(ended.attempt.number(), HOST_MEMORY_ENDS + 1);
+    let rounds = usize::try_from(HOST_MEMORY_ENDS).unwrap();
     assert_eq!(metrics.retried(), vec![RetryOutcome::HostMemory; rounds]);
     assert_eq!(metrics.exhausted(), 0);
 }

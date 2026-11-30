@@ -44,6 +44,8 @@ use crate::pool::{NextLaunch, NoOffer};
 use crate::status::{Instances, LaunchView, OrphanView};
 use crate::usage_js::{NodeUsage, no_names};
 
+#[path = "fleet_end_tests.rs"]
+mod ends;
 #[path = "fleet_hosts_tests.rs"]
 mod hosts;
 #[path = "fleet_pools_tests.rs"]
@@ -616,6 +618,7 @@ fn ended(id: &str, end: u64) -> EndedRow {
         memory_series: None,
         started_ms: None,
         prediction: None,
+        end: None,
     }
 }
 

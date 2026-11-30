@@ -117,7 +117,7 @@ exec  = "container"                   # optional; absent or "none": no host cont
 shape = { cpu_millis = 16000, memory_bytes = 68719476736 }   # optional keys: gpus, gpu_class
 capabilities = { os = "linux", arch = "x86_64" }               # optional; as the agent pool file's [capabilities]
 max_machines    = 6                   # required; from 1 to 262144, as in the agent pool file
-memory_schedulable_percent = 90          # optional; from 1 to 100, default 100: the share of the shape's memory the pool books
+memory_schedulable_percent = 90          # optional; from 1 to 100, default 90: the share of the shape's memory the pool books
 join_token_file = "/run/credentials/js/join-token"           # optional shared pool token
 heartbeat_interval = "10s"            # optional; as are grace ("1m") and lost_retention ("24h")
 prepare_timeout = "20m"               # optional; class whole-node only (refused on any other); default 10m: how long a whole-node lease may take to become ready
@@ -127,7 +127,7 @@ A node joins with a one-time token (the mint refuses any other `provider` than t
 mints it, and the node's `--instance-file` holds `nodes:node-1`. The first hello swaps the token for a host credential. What the old
 `--agent-pool-config` file had and this kind lacks: the whole-node keys other than `prepare_timeout` (`max_whole_node`, `drain_after`, ...).
 
-**Memory headroom.** One key, `memory_schedulable_percent`, a whole number from 1 to 100 (default 100), sets how much of the memory an
+**Memory headroom.** One key, `memory_schedulable_percent`, a whole number from 1 to 100 (default 90, `MemoryPercent::POOL_DEFAULT`), sets how much of the memory an
 operator configured the server books; there is no other memory knob. It is written in two places, each in its own format and read the
 same way (0, 101, a negative number or a word is refused at the check that reads it, naming the key):
 
@@ -228,6 +228,8 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 |---|---|---|---|
 | `js_jobs` | gauge | `state` | the jobs in the job tables that have not ended, by state (`queued`, `placed`, `starting`, `running`), read through the store's index of such jobs, so a scrape reads no ended job and costs what the work in hand costs, not the history the store keeps; only with the job service on |
 | `js_queue_oldest_age_seconds` | gauge | | how long the oldest queued job has waited since its submit, 0 with none queued; only with the job service on |
+| `js_queue_oldest_age_seconds_max` | gauge | | the longest the oldest queued job (the one submitted first) had waited since its submit, by the store's clock, of what each pass over the queued jobs that ran since the last scrape found before it placed anything, and of the scrape's own reading (so it never reads below `js_queue_oldest_age_seconds`); each scrape sets it back, so a wait that ended between two scrapes shows once, in the scrape after it. A pass after a heartbeat that is skipped finds nothing; the tick's pass always runs. Only with the job service on |
+| `js_queue_oldest_age_seconds_while_free_cpu` | gauge | | as `js_queue_oldest_age_seconds_max`, of the passes alone, and only of those that found an open host with room on its booked CPU for that job: its bookings left the CPU the job asks for (for a job of the whole host, a host that books nothing), the other axes left out; 0 when none did. A wait here was not a wait for CPU capacity. Each scrape sets it back; only with the job service on |
 | `js_callback_pending` | gauge | | the completion callbacks of ended jobs not yet delivered, abandoned or expired, claimed or not, read from the store's due entries; one past its deadline counts until a try finds it expired; only with the job service on |
 | `js_job_placements_total` | counter | | the queued jobs placed on a host |
 | `js_queue_wait_seconds` | histogram | | each placed job's wait from its submit to its placement |
@@ -276,6 +278,9 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 | `js_host_cpu_pressure_some_seconds_total` | counter | `host` | the time some task of the host waited for a CPU (`/proc/pressure/cpu`, some), in seconds since it booted; 0 when the agent does not measure it; a series for a host that reported a load |
 | `js_host_actions_oom_events_total` | counter | `host` | how many times the OOM killer ran for the limit of the host's actions control group (not a kill at a lease's own limit); a series for a host whose agent reported it |
 | `js_host_swap_used_bytes` | gauge | `host` | the host's swap in use (`/proc/meminfo`, `SwapTotal - SwapFree`) as of its newest reading, in bytes; swap is never room; a series for a host whose agent reported it |
+| `js_host_agent_info` | gauge | `host`, `version` | 1 for each host whose agent reported its version in the hello of its session; a series for a host that reported one and is not lost |
+| `js_host_agent_start_seconds` | gauge | `host` | when the host's agent program started, in seconds since the Unix epoch, as its hello reported it; a series for a host that reported it and is not lost |
+| `js_host_agent_rss_bytes` | gauge | `host` | the agent process's own resident memory (`VmRSS` of `/proc/self/status`) as of the host's newest reading, in bytes; a series for a host whose agent reported it and is not lost |
 | `js_hosts_kept_empty` | gauge | | the live hosts with no mark that have nothing booked, no CPU and no memory, at the scrape (a lost host is not counted) |
 | `js_run_cpu_mean_over_booked`, `js_run_cpu_peak_over_mean`, `js_run_memory_peak_over_booked` | histogram | | for the successful runs freed while the server was serving, three unitless ratios: a run's mean CPU over its booked CPU, its CPU peak over its mean, its peak memory over its booked memory; buckets `le` 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3 and 5, and the sum exact to the thousandth. A run with no sample of a ratio is not counted in it (a run under a second has no CPU sample). The CPU ratio divides by what the run booked, cold bookings included; the peak is over the agent's five-second window, so a run shorter than it reads 1; the memory peak is the non-file series peak when the host recorded a whole series, else `memory.peak` |
 | `js_run_memory_kills_total` | counter | | the runs freed while serving that ended killed at their own memory limit |

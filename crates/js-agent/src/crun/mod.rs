@@ -732,9 +732,10 @@ impl Runtime for CrunRuntime {
         if run.try_end().is_some() {
             return Ok(());
         }
-        // A SIGTERM that fails (the container is not made yet, or already over) is not
-        // the stop's failure: the wait below ends at once for a container that is over,
-        // and the kill does the rest for one that is not.
+        // A SIGTERM finds nothing to signal (and succeeds) for a container that is not
+        // made yet or already over: the wait below ends at once for one that is over, and
+        // the kill does the rest for one that is not. One that fails (after a short wait for
+        // a state being removed) is not the stop's failure either.
         // Nor is a `crun kill` that does not answer within the call limit (it is dropped,
         // which kills it): the cgroup kill below does the rest.
         let _ = rt

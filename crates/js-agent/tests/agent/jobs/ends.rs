@@ -205,7 +205,11 @@ fn without_containers_a_refusal_is_as_before() {
     assert_eq!(ran.status(), code(2));
     assert_eq!(
         ran.err,
-        "js-agent: the server refused the hello with status 403 (host-bound); not retrying\n"
+        format!(
+            "{}\njs-agent: the server refused the hello with status 403 (host-bound); not \
+             retrying\n",
+            crate::running::fresh_start_line()
+        )
     );
     assert!(machine.world.log().is_empty());
 }

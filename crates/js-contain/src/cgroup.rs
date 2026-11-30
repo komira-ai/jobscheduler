@@ -461,7 +461,7 @@ pub enum OomOutcome {
     },
     /// The kernel's OOM killer ended the lease although it stayed within its own limit:
     /// the node ran short of memory (its cap on all leases, or the host). The string says
-    /// which counters showed it; the caller may run the lease again with the same booking.
+    /// which counters showed it; the caller may run the lease again on another host.
     BusyNode(String),
 }
 

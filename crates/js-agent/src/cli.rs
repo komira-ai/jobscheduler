@@ -256,8 +256,9 @@ pub struct Cli {
     /// A loopback socket address (`127.0.0.1:7311`; port 0 takes a free port, which the agent
     /// prints at start) on which the agent answers `GET /healthz`: `200` and `placeable` while
     /// the session holds a welcome and neither the agent nor the lease server holds a taint
-    /// on the host, `503` and `not placeable: <reason>` otherwise, `404` for any other request
-    /// (see [`crate::health`]). It is for the host's own supervisor, which reads it as a
+    /// on the host, `503` and `not placeable: <reason>` otherwise; and `GET /version`: `200`
+    /// and the lines `version <version>` and `started <Unix seconds>` (`started unknown` when
+    /// the clock gave none); `404` for any other request (see [`crate::health`]). It is for the host's own supervisor, which reads it as a
     /// package's `healthUrl`. An address that is not a loopback one, or that cannot be bound,
     /// ends the agent with status 2. Without it the agent binds nothing.
     #[arg(long, value_name = "ADDR")]
@@ -706,7 +707,7 @@ mod tests {
     fn the_other_platforms_flags_are_refused_by_name() {
         use clap::CommandFactory as _;
         let command = super::Cli::command();
-        for name in super::OTHER_PLATFORM {
+        for &name in super::OTHER_PLATFORM.iter() {
             let known = command
                 .get_arguments()
                 .any(|arg| arg.get_long() == Some(name));
@@ -740,7 +741,7 @@ mod tests {
         let own = crate::platform::LINUX_ONLY;
         #[cfg(target_os = "macos")]
         let own = crate::platform::MACOS_ONLY;
-        let listed: BTreeSet<&str> = own.into_iter().collect();
+        let listed: BTreeSet<&str> = own.iter().copied().collect();
         assert_eq!(listed.len(), own.len(), "a name is listed twice");
         assert_eq!(known, listed);
         let cli = super::Cli::try_parse_from(["js-agent", "--server", "s", "--pool", "p"]);

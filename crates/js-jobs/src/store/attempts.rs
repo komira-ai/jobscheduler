@@ -6,11 +6,12 @@
 //! operation of its own beside [`JobStore::end_job`] and outside the moves a job's state
 //! allows, as the requeues before a run are: nothing else moves a job that ran back to the
 //! queue, and only a job whose retry policy has attempts left ([`JobStore::retry_txn`]), or whose
-//! attempt the kernel ended for its host's memory (a bounded number of times,
-//! [`MAX_HOST_MEMORY_RETRIES`], whatever its policy), or whose attempt the kernel killed at its
-//! own memory limit ([`JobStore::retry_for_memory`]) can take it. The decision of whether an
-//! attempt retries is the caller's (`js_types::decide`, [`crate::memory_retry()`]); the store
-//! carries it out in one commit, so the job never reads as ended between two attempts.
+//! attempt the kernel ended for its host's memory (whatever its policy and however often, as
+//! booked, [`JobStore::retry_txn`], or with more memory, [`JobStore::retry_for_host_memory`]), or
+//! whose attempt the kernel killed at its own memory limit ([`JobStore::retry_for_memory`]) can
+//! take it. The decision of whether an attempt retries is the caller's (`js_types::decide`,
+//! [`crate::memory_retry()`], [`crate::host_memory_retry()`]); the store carries it out in one
+//! commit, so the job never reads as ended between two attempts.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +21,7 @@ use js_types::{HostId, QueueNote};
 use super::index::put_job;
 use super::{JobStore, ensure};
 use crate::attempt::{
-    AttemptRecord, AttemptRow, AttemptTrail, MAX_HOST_MEMORY_RETRIES, RETRY_HOST_BAR,
+    AttemptRecord, AttemptRow, AttemptTrail, RETRY_HOST_BAR, host_memory_retry_note,
     memory_retry_note, retry_barred, retry_note,
 };
 use crate::codec::decode_attempt_row;
@@ -59,14 +60,12 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::NotFound`] when there is no job `id`;
     /// [`JobStoreError::IllegalTransition`] from the job's state to queued when the job is not
     /// placed, starting or running, a cancel was asked for (a cancel wins: the job never starts
-    /// another attempt), or no attempt is left after the current one: for an attempt the
-    /// kernel ended for its host's memory ([`ResultReason::HostMemory`]), when
-    /// [`MAX_HOST_MEMORY_RETRIES`] such attempts were already run again, whatever the job's
-    /// retry policy; for any other, when its retry policy leaves none after the current one as
-    /// it counts them ([`AttemptTrail::policy_number`], the host-memory attempts left out; a
-    /// job without a policy has [`crate::JobSpec::requeue_policy`]: `1 +` [`crate::FARM_REQUEUES`]
-    /// attempts);
-    /// [`JobStoreError::Stale`] when the job or its
+    /// another attempt), or no attempt is left after the current one: an attempt the kernel
+    /// ended for its host's memory ([`ResultReason::HostMemory`]) always leaves one, whatever
+    /// the job's retry policy; any other, while its retry policy leaves one after the current one
+    /// as it counts them ([`AttemptTrail::policy_number`], the host-memory attempts left out; a
+    /// job without a policy has [`crate::JobSpec::requeue_policy`]: `1 +`
+    /// [`crate::FARM_REQUEUES`] attempts); [`JobStoreError::Stale`] when the job or its
     /// allocation changed before the commit; as for any read and write.
     pub fn retry_txn(
         &self,
@@ -80,8 +79,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             JobState::Placed | JobState::Starting | JobState::Running
         );
         let left = match end.reason {
-            // Run again outside the policy, a bounded number of times.
-            Some(ResultReason::HostMemory) => job.attempt.host_memory() < MAX_HOST_MEMORY_RETRIES,
+            // Run again outside the policy, however often: the kill was the host's.
+            Some(ResultReason::HostMemory) => true,
             _ => {
                 let counted = job.attempt.policy_number();
                 job.spec.requeue_policy().max_attempts > counted
@@ -141,6 +140,50 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             not_before: now,
             note,
             prepare_bars: job.prepare_bars.clone(),
+            retry_memory_bytes: Some(at_least),
+        };
+        self.requeue(job, version, retry, now)
+    }
+
+    /// Ends the current attempt of the job `id`, which the kernel ended for its host's memory
+    /// while it booked `booked` bytes, as `end` says, and queues its next attempt, placeable at
+    /// once and booking at least `at_least` bytes ([`JobRecord::retry_memory_bytes`], never
+    /// lowered by it): what [`crate::host_memory_retry()`] decided. The commit is
+    /// [`JobStore::retry_txn`]'s for such an attempt (no retry policy needed, the attempt left out
+    /// of the policy's count, the attempt's host barred for [`RETRY_HOST_BAR`]), except that the
+    /// job keeps the larger least and the queue note says what the attempt booked and what the
+    /// next books ([`host_memory_retry_note`]).
+    ///
+    /// # Errors
+    /// [`JobStoreError::NotFound`] when there is no job `id`;
+    /// [`JobStoreError::IllegalTransition`] from the job's state to queued when the job is not
+    /// placed, starting or running, a cancel was asked for, or `end` is not a kill for its host's
+    /// memory (its reason is not `HostMemory`); [`JobStoreError::Stale`] when the job or its
+    /// allocation changed before the commit; as for any read and write.
+    pub fn retry_for_host_memory(
+        &self,
+        id: &JobId,
+        end: AttemptRecord,
+        booked: u64,
+        at_least: u64,
+    ) -> Result<JobRecord, JobStoreError> {
+        let (job, version) = self.job_row(id)?;
+        let live = matches!(
+            job.state,
+            JobState::Placed | JobState::Starting | JobState::Running
+        );
+        let host_memory = end.reason == Some(ResultReason::HostMemory);
+        let host = retryable_host(&job, live & host_memory)?;
+        let now = self.store.now()?;
+        let until = now.saturating_add(RETRY_HOST_BAR);
+        let prepare_bars = retry_barred(job.prepare_bars.clone(), &host, until);
+        let at_least = job.retry_memory_bytes.unwrap_or(0).max(at_least);
+        let note = host_memory_retry_note(&host, job.attempt.number(), booked, at_least);
+        let retry = Requeue {
+            end,
+            not_before: now,
+            note,
+            prepare_bars,
             retry_memory_bytes: Some(at_least),
         };
         self.requeue(job, version, retry, now)

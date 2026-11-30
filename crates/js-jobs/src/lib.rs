@@ -272,7 +272,7 @@ pub use ids::ScriptedIds;
 
 pub use attempt::{
     Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage, FARM_REQUEUES,
-    MAX_ATTEMPT_HISTORY, MAX_HOST_MEMORY_RETRIES, RETRY_HOST_BAR,
+    MAX_ATTEMPT_HISTORY, RETRY_HOST_BAR,
 };
 pub use callback::{
     CallbackClaim, CallbackKey, CallbackState, CallbackStatus, JobCallback, KeyDigest,
@@ -284,7 +284,9 @@ pub use ids::{
     AllocationId, ClientName, ClientNameError, DEFAULT_CLIENT_NAME, IdSource, InstanceId, JobId,
     JobIdError, MAX_CLIENT_NAME_LEN, MAX_JOB_ID_LEN, MintError, RandomIds,
 };
-pub use memory_retry::{MemoryEnd, MemoryRetry, after_kill, memory_retry};
+pub use memory_retry::{
+    HostMemoryRetry, MemoryEnd, MemoryRetry, after_kill, host_memory_retry, memory_retry,
+};
 pub use node::{
     AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Orphan,
     Retire, SessionDigest,

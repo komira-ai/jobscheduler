@@ -703,6 +703,7 @@ impl SchedPlacer {
             ..*hosts
         };
         let (live, queued, marks) = (&tables.live, &tables.queued, &tables.marks);
+        let store_now = super::jobs_oldest::told(jobs, tables, hosts.open, metrics);
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
@@ -727,7 +728,7 @@ impl SchedPlacer {
             open: &open,
             tainted: hosts.tainted,
             settings: hosts.whole,
-            store_now: jobs.now().ok(),
+            store_now,
         };
         let steps = {
             let mut engine = self.engine();
@@ -763,7 +764,7 @@ impl SchedPlacer {
                 Ok(job) => placed.extend(job),
                 Err(error) => {
                     warn!(?step, %error, "a write for a whole-host job was not committed; the job stays queued");
-                    failed_write(metrics);
+                    metrics.store_write_failed();
                 }
             }
         }
@@ -788,7 +789,7 @@ impl SchedPlacer {
                     warn!(%job, %host, %error, "a queued job's placement was not committed; it stays queued");
                     // A store with a newer writer commits nothing more: the pass ends here
                     // and answers the error, for the caller to trip the fence on.
-                    failed_write(metrics);
+                    metrics.store_write_failed();
                 }
             }
         }
@@ -816,7 +817,7 @@ impl SchedPlacer {
                     self.restore_outcomes(
                         noted.outcomes.remove_entry(&job.id).into_iter().collect(),
                     );
-                    failed_write(metrics);
+                    metrics.store_write_failed();
                 }
             }
         }
@@ -918,11 +919,6 @@ fn told(record: &JobRecord, host: &HostId, (starts, metrics): (&dyn JobStarts, &
     if record.spec.constraints.isolation == Isolation::Host {
         starts.tainted(host, &record.id);
     }
-}
-
-/// Tells `metrics` that a write of the pass failed.
-fn failed_write(metrics: &dyn PassMetrics) {
-    metrics.store_write_failed();
 }
 
 /// Whether the host `view` may take a job at `now`: the registry hears it, it serves, it is

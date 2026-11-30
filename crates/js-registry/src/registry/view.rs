@@ -73,6 +73,11 @@ impl Registry {
                     _ => record.load.host_swap_used_bytes,
                 },
                 swap_bytes: record.swap_bytes,
+                agent_rss_bytes: match state {
+                    HostState::Lost => None,
+                    _ => record.load.agent_rss_bytes,
+                },
+                agent_start_secs: record.agent_start_secs,
                 phase: record.phase,
                 lease: None,
                 leases: Vec::new(),

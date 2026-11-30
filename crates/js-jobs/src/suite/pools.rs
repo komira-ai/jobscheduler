@@ -32,6 +32,7 @@ pub(super) fn hello_in(pool: &str) -> NodeHello {
         agent_process: Some("proc-1".to_owned()),
         agent_version: None,
         swap_bytes: None,
+        agent_start_secs: None,
     }
 }
 

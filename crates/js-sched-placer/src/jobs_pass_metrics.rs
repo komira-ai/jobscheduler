@@ -27,4 +27,6 @@ pub trait PassMetrics {
     /// the pass's notes changed it ([`js_jobs::JobStore::note_queue`]); by default, nothing is
     /// told.
     fn queue_status_written(&self) {}
+    /// The oldest job of the queue the pass read, before it placed any; by default, nothing.
+    fn oldest_queued(&self, _oldest: crate::engine::jobs_oldest::OldestQueued) {}
 }

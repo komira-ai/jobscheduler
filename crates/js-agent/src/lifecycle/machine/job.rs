@@ -592,6 +592,14 @@ impl Retired {
             .map(|(id, allocation)| (id.as_str(), allocation.as_deref()))
     }
 
+    /// Whether a fence of `job_id` under an allocation it names is retired: an attempt of the
+    /// job that this agent held has ended here (it ran, was refused or was stopped).
+    pub(super) fn attempt_retired(&self, job_id: &str) -> bool {
+        let first_named = (job_id.to_owned(), Some(String::new()));
+        let mut named = self.seen.range(first_named..);
+        named.next().is_some_and(|(id, _)| id == job_id)
+    }
+
     /// Whether the fence of `job_id` under `allocation` is retired, by itself or by a stop
     /// of the job that named no allocation: how a job start is judged.
     pub(super) fn fenced(&self, job_id: &str, allocation: &str) -> bool {
