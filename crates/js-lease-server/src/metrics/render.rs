@@ -193,6 +193,16 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             "How long the oldest queued job has waited since its submit; 0 with none queued.";
         family(&mut out, oldest, "gauge", help);
         let _ = writeln!(out, "{oldest} {}", seconds(jobs.oldest_queued));
+        let [longest, with_room] = recorder.take_oldest_queued();
+        let name = "js_queue_oldest_age_seconds_max";
+        let help = "The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let longest = longest.max(jobs.oldest_queued);
+        let _ = writeln!(out, "{name} {}", seconds(longest));
+        let name = "js_queue_oldest_age_seconds_while_free_cpu";
+        let help = "The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let _ = writeln!(out, "{name} {}", seconds(with_room));
         let pending = "js_callback_pending";
         let help = "Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.";
         family(&mut out, pending, "gauge", help);

@@ -56,6 +56,8 @@ use crate::telemetry::{HostLoad, Telemetry};
 mod curve_room;
 #[path = "jobs.rs"]
 pub mod jobs;
+#[path = "jobs_oldest.rs"]
+pub mod jobs_oldest;
 #[path = "jobs_retry.rs"]
 mod jobs_retry;
 #[path = "jobs_seen.rs"]
