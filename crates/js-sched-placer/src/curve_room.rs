@@ -884,6 +884,10 @@ mod predict_tests;
 mod tests;
 
 #[cfg(test)]
+#[path = "curve_kind_tests.rs"]
+mod kind_tests;
+
+#[cfg(test)]
 #[path = "curve_pass_tests.rs"]
 mod pass_tests;
 

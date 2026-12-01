@@ -17,9 +17,15 @@
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;
-//! - `R`, what the reading showed beyond the started jobs' charges now (their `S(0)`) and `L`,
-//!   never below 0, carried to every slot. A job placed and not started holds nothing the reading
-//!   saw, so it adds nothing to that sum.
+//! - `R`, what the reading showed beyond `L` and the charges now (their `S(0)`) of the jobs that
+//!   had started by the time it was taken, never below 0, carried to every slot. A job placed and
+//!   not started, or started since the reading, holds nothing the reading saw, so it adds nothing
+//!   to that sum and is charged in full beside it.
+//!
+//! A job's figures are per 2 s slot of its age, and the table's slots are 2 s from now: a job
+//! partway into a slot of its age passes into the next one within each slot of the table, so each
+//! slot charges it the larger of its figure there and at the next ([`held_ahead`]); a peak that
+//! begins inside the table's slot is then never met uncharged.
 //!
 //! So `H(0)` is never below the reading, and a job that holds more than it is charged shows in
 //! `R`. The reading the placer is given holds no swap in use (the agents report it, but the
@@ -64,7 +70,7 @@ pub(super) struct HostCharge {
     pub(super) jobs: Vec<u64>,
     /// `L`: its leases that are not jobs, at their flat memory.
     pub(super) leases: u64,
-    /// `R`: what its fresh reading showed beyond its started jobs' charges now and `L`.
+    /// `R`: what its fresh reading showed beyond `L` and the charges now of the jobs it saw.
     pub(super) residual: u64,
     /// The memory the host can book: its schedulable memory.
     pub(super) limit: u64,
@@ -132,11 +138,29 @@ pub(super) struct RemainingBook {
 }
 
 /// What a live job adds to its host's charge: its charge at each slot ahead to `S`, and, once
-/// started, its charge now to the sum `R` is measured beyond.
+/// started before the reading, its charge now to the sum `R` is measured beyond.
 struct Held {
     ahead: Vec<u64>,
     present: u64,
     flat: u64,
+}
+
+/// Milliseconds of one slot of a curve.
+const SLOT_MS: u64 = 2_000;
+
+/// `row`, the charge of a job `age_ms` old at each slot ahead, as the table holds it: when the job
+/// is partway into a slot of its age it passes into the next one within each slot of the table, so
+/// each slot is charged the larger of the row there and at the next (the last slot, the tail, as
+/// it is); a job on a slot's edge is charged its row as it is.
+fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
+    if age_ms.is_multiple_of(SLOT_MS) {
+        return row;
+    }
+    let next = row.iter().skip(1).chain(row.last());
+    row.iter()
+        .zip(next)
+        .map(|(here, next)| *here.max(next))
+        .collect()
 }
 
 impl Engine {
@@ -253,19 +277,25 @@ impl Engine {
     fn charge_of(&mut self, host: &HostId, (limit, used): (u64, u64), now: FarmTime) -> HostCharge {
         let here = self.book.live.values().filter(|held| held.host == *host);
         let jobs: Vec<(Option<Key>, u64, Option<u64>)> = here
-            .map(|held| {
-                let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
-                (held.memory_key.clone(), held.memory_bytes, age)
-            })
+            .map(|held| (held.memory_key.clone(), held.memory_bytes, held.started_ms))
             .collect();
+        let read_ms = self.memory_reading(host).map(|(at, _)| at.as_millis());
         let mut held = Vec::with_capacity(jobs.len());
-        for (key, flat, age) in jobs {
+        for (key, flat, started_ms) in jobs {
+            let age = started_ms.map_or(0, |at| now.as_millis().saturating_sub(at));
             let curve = key.and_then(|key| self.memory_charge(&key, flat, now));
-            let ahead = curve.as_ref().map_or_else(
-                || vec![flat; CURVE_SLOTS],
-                |curve| curve.ahead(age.unwrap_or(0)),
-            );
-            let present = age.map_or(0, |_| ahead.first().copied().unwrap_or(0));
+            let ahead = curve
+                .as_ref()
+                .map_or_else(|| vec![flat; CURVE_SLOTS], |curve| curve.ahead(age));
+            let ahead = held_ahead(ahead, age);
+            // Only a job the reading saw is netted from it: one started since holds memory the
+            // reading does not show yet.
+            let seen = started_ms.zip(read_ms).is_some_and(|(at, read)| at <= read);
+            let present = if seen {
+                ahead.first().copied().unwrap_or(0)
+            } else {
+                0
+            };
             held.push(Held {
                 ahead,
                 present,

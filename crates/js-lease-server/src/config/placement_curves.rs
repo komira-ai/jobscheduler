@@ -21,8 +21,8 @@ use crate::error::StartupError;
 
 /// The curve mode of the placement engine: its `mode` (`--placement-curves`, or
 /// `server.placement_curves`) and the `settings` that book under `on` and that `shadow` judges
-/// by (`--curve-hosts`, or `server.curve_hosts`), with the hosts that book memory by remaining
-/// maximum (`--memory-curve-hosts`, or `server.memory_curve_hosts`).
+/// by (`--curve-hosts`, or `server.curve_hosts`), with the hosts that book memory by their jobs'
+/// memory curves (`--memory-curve-hosts`, or `server.memory_curve_hosts`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CurveSetting {
     /// `off` unless given.
@@ -46,18 +46,18 @@ pub struct CurveFlags {
     pub curve_hosts: Option<Vec<String>>,
     /// What a job whose class has no CPU curve (no CPU run kept) does with its kind's curve (the
     /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
-    /// `shadow` (the default) also teaches each run to its kind and records with each placement
-    /// the kind curve the job would have booked, booking flat; `on` books that kind curve as a
+    /// `shadow` also teaches each run to its kind and records with each placement the kind curve
+    /// the job would have booked, booking flat; `on` (the default) books that kind curve as a
     /// class curve is booked. Nothing is read under `--placement-curves off`. Needs
     /// `--agent-pool-config`.
-    #[arg(long, default_value = "shadow", value_parser = kind_curves)]
+    #[arg(long, default_value = "on", value_parser = kind_curves)]
     pub placement_kind_curves: KindCurves,
     /// Removed: a job whose class books by its curve waits until its curve fits, however long.
     /// Given with any value, the server refuses to start ([`WAIT_BOUND_REMOVED`]).
     #[arg(long, hide = true, value_name = "SECONDS")]
     pub curve_max_wait_seconds: Option<String>,
     /// The hosts, among those `--curve-hosts` names (any, without it), that book memory by each
-    /// job's remaining maximum under `--placement-curves on` (`docs/design/memory-over-time.md`),
+    /// job's memory curve at its age, slot by slot, under `--placement-curves on` (`docs/design/memory-over-time.md`),
     /// as host ids separated by commas (or the flag given again). Without the flag every host that
     /// books by curve does; a list narrows it.
     /// Refused at start are the names `--curve-hosts` refuses, and a host that a given
@@ -94,8 +94,8 @@ fn kind_curves(text: &str) -> Result<KindCurves, String> {
         .ok_or_else(|| format!("placement_kind_curves must be off, shadow or on; got {text:?}"))
 }
 
-/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `shadow`
-/// when the key is absent (`None`).
+/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `on` when
+/// the key is absent (`None`).
 pub(crate) fn kinds_of(text: Option<&str>) -> Result<KindCurves, String> {
     text.map_or_else(|| Ok(KindCurves::default()), kind_curves)
 }
@@ -129,7 +129,7 @@ fn named_hosts(names: &[String]) -> Result<BTreeSet<HostId>, String> {
     }
 }
 
-/// The hosts that book memory by remaining maximum, the list of `--memory-curve-hosts` or
+/// The hosts that book memory by their jobs' memory curves, the list of `--memory-curve-hosts` or
 /// `server.memory_curve_hosts`: every curve host when the list is not given (`None`), as
 /// [`MemoryCurveHosts::default`] books every host. A list given is
 /// read and refused as [`hosts`] refuses it; then the first host it names that `curve` does not
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(kind_curves("off"), Ok(KindCurves::Off));
         assert_eq!(kind_curves("shadow"), Ok(KindCurves::Shadow));
         assert_eq!(kind_curves("on"), Ok(KindCurves::On));
-        assert_eq!(kinds_of(None), Ok(KindCurves::Shadow));
+        assert_eq!(kinds_of(None), Ok(KindCurves::On));
         assert_eq!(kinds_of(Some("off")), Ok(KindCurves::Off));
         for bad in ["On", " on", "Shadow", ""] {
             assert_eq!(
@@ -345,13 +345,13 @@ mod tests {
             mode: Curves::On,
             settings: CurveSettings::default(),
         };
-        assert_eq!(on.settings.kinds, KindCurves::Shadow);
+        assert_eq!(on.settings.kinds, KindCurves::On);
         assert_eq!(none, on);
         let given = of_line(&["--curve-hosts", "h-1"]).unwrap();
         let hosts = CurveHosts::new([HostId::new("h-1").unwrap()].into_iter().collect());
         let settings = CurveSettings {
             hosts,
-            kinds: KindCurves::Shadow,
+            kinds: KindCurves::On,
             memory_hosts: MemoryCurveHosts::default(),
         };
         assert_eq!(given.settings, settings);

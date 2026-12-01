@@ -9,7 +9,7 @@ a run's CPU learned as it would have run on a host with room for it (section 2, 
 the `shadow` table's three columns, a curve arm of the replay that learns from the series the trace carries, the replay
 on held-out days (`js-cpu-replay run --learn-days`), under `shadow` and `on` the record of what each placement predicted and its
 report (`js-cpu-replay predicted`, section 5, "Predicted against used"), the kind's curve of section 4 for a class with
-none (`--placement-kind-curves`, `shadow` by default), and under `shadow` and `on` the memory shadow of section 2
+none (`--placement-kind-curves`, `on` by default), and under `shadow` and `on` the memory shadow of section 2
 ("Memory over time, in shadow"). The decide-in-shadow line of section 4 for CPU is built under
 `--placement-curves shadow` (`crates/js-sched-placer/src/curve_shadow.rs`). Not yet run: the replay on the farm's
 recorded days.
@@ -606,18 +606,20 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   and counted in `js_curve_classes` like any other class.
 - **Read.** A job whose class has a curve books its class's curve in every kind mode. If its class has none and its
   kind has one, the job has a kind curve (`crates/js-sched-placer/src/sizes_kind.rs`):
-  - Under `shadow` (the default) it books flat, as before. Its placement's prediction records the kind curve
+  - Under `shadow` it books flat, as before. Its placement's prediction records the kind curve
     (`CpuPrediction.kind_curve`, tag 12 of the prediction's bytes; `kind_curve_millis` on the wire). A placement with a
     kind curve logs one line, "placement curves: a job whose class has no passing curve has its kind's curve" (its
     words predate curves from a class's first run, and are kept so a search finds both releases' lines).
-  - Under `on` the kind curve is the job's curve. It books, is judged on the curve hosts, and charges the host's table
+  - Under `on` (the default) the kind curve is the job's curve. It books, is judged on the curve hosts, and charges the host's table
     while the job runs, as a class's curve does. The prediction's basis is that curve, and `kind_curve` says it came from
     the kind.
   - Under `off`, no kind is taught and no kind curve is read.
-- **Measured before `on`.** `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
+- **Measured, and `on` by the owner's ruling.** The owner ruled that every job is booked by a curve from its first
+  run, so `on` is the default: a job of a new class books its kind's curve from the kind's first kept run, as a class
+  books its own. `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
   a kind curve booked or would have booked, and how often those runs overran it (a peak more than 25% above the curve's
-  peak, the margin of check 3). It sets these against class curves. The switch to `on` waits until kind curves overrun
-  no more often than class curves.
+  peak, the margin of check 3). It sets these against class curves. Before the ruling, the switch to `on` was to wait
+  until kind curves overran no more often than class curves; the report now measures that beside `on`.
 - Memory curves stay the class's own. The memory shadow reads no kind curve.
 
 ### Farm-wide, before `on`
