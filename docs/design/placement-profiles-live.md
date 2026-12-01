@@ -64,7 +64,8 @@ what it books until then, and how the mode is turned on and back off.
 ### The design, in ten lines
 1. **Every class books its curve from its first clean run.** For each 2 s slot of its first 128 s, the booking is
    the slot's decayed mean over the class's recent runs that reached it; more runs refine it. From 128 s on it is the class's tail level. Each slot is held
-   to a quarter of the host (section 2).
+   to the cores of the host it is judged on, never more (section 2, "Why held to the host's cores, not a quarter
+   of it").
 2. **A class with no kept run books one flat number**, its sustained level. This covers classes whose runs carry
    no usable series, evicted classes, and new classes. The margin is the host's 1.1x slack, not a margin per job
    (section 2, question 1).
@@ -122,7 +123,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
 2. On curve hosts, the slot-by-slot rule replaces the check of summed flat CPU numbers: yes.
 3. A curve slot books the 90th percentile of the class's runs at that age, held to a quarter of the host: yes.
    Since replaced: with a curve for every class from its first run, a slot books the decayed mean of the class's runs
-   that reached it (section 2).
+   that reached it (section 2), held to the host's cores rather than a quarter of them.
 4. Memory stays on today's rule: yes.
 5. The four per-class checks and their thresholds: yes, as starting values.
 6. Canary on named hosts: yes.
@@ -164,7 +165,7 @@ B_n(s) = clamp( slot_mean(s) )  for s in 0..63, once a kept run reached s       
        = clamp( flat_n )        for s in 0..63, while no kept run reached s
 B_n(H) = clamp( tail )          the slot "from 128 s on", once a kept run lasted past 128 s
        = clamp( flat_n )        otherwise
-clamp(x) = min( max(x, 250m), host_share )      host_share = a quarter of the host's cores (sizes.rs:185)
+clamp(x) = min( max(x, 250m), node_cores )      node_cores = the largest host's cores (sizes_profile.rs, curve_of)
 ```
 `slot_mean(s)` is the decayed mean of the slot over the kept runs that reached it, each weighted by the age of its end
 (`profile.rs`). A running job is charged by survival from the runs that reached its own slot, however few (section 3);
@@ -221,12 +222,17 @@ one whose own slot no run reached has outlived them and is charged its flat numb
   (`profile.rs:284`), and only about 7.5% of jobs run that long (MEASURED, `cpu-over-time.md` section 3). Placement
   acts at a job's start, where the shape is kept. Past 128 s a job is booked its class's level there, as the flat
   step books a whole run. A class with no kept run past 128 s books its flat number there.
-- **Why held to a quarter of the host.** It is the bound every CPU booking has today. Four bursts of shaped classes
-  can still meet on an 88-core host, and the slack absorbs that. A burst above a quarter of the host runs slower,
-  which CPU allows.
+- **Why held to the host's cores, not a quarter of it.** The curve was first held to a quarter of the largest host,
+  the bound of the flat number. Packing tests a job by its curve at every slot, so a curve held below what its runs
+  use lets the jobs it under-books meet: a compile that runs a thread on every core of an 88-core host booked 22
+  cores at its burst, four such compiles fit a host on paper, and their bursts asked for four times its cores. A slot now books what the class's runs used there, up to
+  the largest host's cores, and the placer holds it to the cores of the host it judges (section 5, "Each slot is held
+  to the host's cores"). Two compiles whose bursts meet do not both fit a host; one whose burst fills it still runs
+  there alone, and a small job still fits in the slack beside it. The flat number keeps the quarter: it is the
+  booking a job is stored with, its `cpu.weight`, and the CPU test of every host that does not book by curve.
 - **The compile class above.** If its burst comes at the same age in most runs, it is shaped. It then books about
-  4.3 cores in its quiet slots and 22 cores in its burst slots, so two such compiles share a host freely while
-  their bursts fall apart. If the burst moves from run to run, each slot's mean spreads the bursts thin, near its
+  4.3 cores in its quiet slots and its burst's mean in its burst slots, so two such compiles share
+  a host freely while their bursts fall apart, and wait for each other where they would meet. If the burst moves from run to run, each slot's mean spreads the bursts thin, near its
   flat 4.5 cores: it fails check 2, and books that curve, much as it booked flat.
 
 ### What a run demanded: a run its host squeezed
@@ -449,8 +455,8 @@ A job `n` fits host `h` when both hold:
 - **Rule 1 is the owner's packing.** Two shaped jobs whose bursts would meet in the same slot do not both fit. Two
   whose bursts fall apart do. A flat job fills every slot evenly.
 - **Each slot is held to the host's cores.** A job uses at most every core its host has, so on a host whose cores are
-  below a slot of the job's curve (the curve is held to a quarter of the largest host, which may be four times a
-  smaller one's cores), `B_n(k)` and `C_j(k)` there are `cores_h`, not more. Its own peak, held so, fits the host
+  below a slot of the job's curve (the curve is held to the largest host's cores, which may be many times a
+  smaller one's), `B_n(k)` and `C_j(k)` there are `cores_h`, not more. Its own peak, held so, fits the host
   once nothing else is booked or read there; without the hold, a curve above every host it can run on would fit
   none of them, ever. The cap is the existing slack, the same as the
   slot-0 predicate's, so nothing is booked past it at any slot (AGENTS.md B14).
@@ -817,7 +823,8 @@ against them, not built in this one.
   extends `the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow`; it does not replace it.
 - **Bursts apart.** Two jobs of a class bursting at 20 s do not fit together on a host where one of them and a job
   bursting at 60 s do.
-- **The clamp.** A slot's booking above a quarter of the host books a quarter.
+- **The clamp.** A slot's booking above the largest host's cores books those cores; a slot below them books what
+  the runs used, above a quarter of the host too.
 - **Survival.** For a running job of a class whose kept runs all end by 40 s, the slots past 40 s charge 0. A job
   whose own age no kept run reached charges its flat number at every slot; one whose own age any kept run reached is
   charged by survival from them, one run as four.
@@ -886,6 +893,8 @@ against them, not built in this one.
    every rare spike. The quarter is the bound every CPU booking has.
    **Since decided: the mean, once every class books a curve.** Ungated, the 90th percentile booked three
    times what the jobs used and halved the replayed farm's jobs an hour (section 2, "Every class from its first run").
+   **Since decided: held to the host's cores, not a quarter.** Held to a quarter, compiles that use every core fit
+   four to a host and asked for four times its cores (section 2, "Why held to the host's cores, not a quarter of it").
 4. **Does memory book from the profile, now or later?**
    **Recommend: not now.** Revisit only if all three hold:
    - `js_placement_refusals_total` shows `booked-memory` or `predicted-memory` refusing more often than `cpu` over a

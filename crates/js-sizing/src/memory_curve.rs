@@ -16,7 +16,9 @@ use std::collections::VecDeque;
 
 use crate::MIB;
 use crate::curve::{CURVE_SLOTS, TAIL_SLOT, age_slot};
-use crate::profile::{CHECK_RUNS, MEMORY_UNIT, MIN_SLOT_RUNS, Profile, RunSeries, slot_values};
+use crate::profile::{
+    CHECK_RUNS, MEMORY_UNIT, MIN_SLOT_RUNS, Profile, RunSeries, by_run_p90, slot_values,
+};
 use crate::stored::{Reader, Writer};
 use crate::summary::sized;
 
@@ -28,6 +30,9 @@ pub struct MemoryCurve {
     top: Vec<u64>,
     remaining: Vec<u64>,
     flat_bytes: u64,
+    /// Each kept run's decay weight, its value at each start slot it reached (MiB) and its peak
+    /// after 128 s when it lasted past it: what [`MemoryCurve::ahead`] reads.
+    runs: Vec<(u128, Vec<u32>, Option<u32>)>,
 }
 
 impl MemoryCurve {
@@ -89,6 +94,7 @@ impl MemoryCurve {
             top,
             remaining,
             flat_bytes,
+            runs: profile.held_by_run(at_ms),
         }
     }
 
@@ -172,6 +178,46 @@ impl MemoryCurve {
             return self.flat_bytes;
         }
         self.remaining[own]
+    }
+
+    /// What a running job `age_ms` old is charged as still to hold at each of the
+    /// [`CURVE_SLOTS`] slots ahead of it (the slot `k` ahead, then [`TAIL_SLOT`] for every slot
+    /// that reaches 128 s of age), in bytes. At each slot it is the 90th percentile, by run, of
+    /// what the kept runs that reached the job's own slot held there (the runs
+    /// [`MemoryCurve::remaining_max`] takes, each its decay weight; a run that had ended by then
+    /// holds nothing, and from 128 s on a run holds its peak after 128 s), with the margin of the
+    /// flat booking and never above it; 0 where that percentile is 0. A job in the tail is
+    /// charged its remaining maximum at every slot, and one whose own slot no kept run reached the
+    /// flat booking at every slot.
+    ///
+    /// It is never above the remaining maximum at any slot, since no run holds more at a slot
+    /// than its peak from the job's slot on; it is below it where the runs' peaks come at
+    /// different ages from the slot: a job that will hold its peak near its end is charged its
+    /// peak there, and what its runs held before it at the slots before.
+    #[must_use]
+    pub fn ahead(&self, age_ms: u64) -> Vec<u64> {
+        let own = age_slot(age_ms);
+        if own == TAIL_SLOT || self.reach[own] == 0 {
+            return vec![self.remaining_max(age_ms); CURVE_SLOTS];
+        }
+        let reached: Vec<&(u128, Vec<u32>, Option<u32>)> =
+            self.runs.iter().filter(|run| run.1.len() > own).collect();
+        let at = |slot: usize| {
+            let held = reached.iter().map(|(weight, slots, tail)| {
+                let value = if slot == TAIL_SLOT {
+                    tail.unwrap_or(0)
+                } else {
+                    slots.get(slot).copied().unwrap_or(0)
+                };
+                (value, *weight)
+            });
+            let p90 = by_run_p90(held.collect()).unwrap_or(0);
+            let bytes = sized(u64::from(p90) * MIB).min(self.flat_bytes);
+            if p90 == 0 { 0 } else { bytes }
+        };
+        (0..CURVE_SLOTS)
+            .map(|k| at(own.saturating_add(k).min(TAIL_SLOT)))
+            .collect()
     }
 
     /// The remaining maximum of a job just started.

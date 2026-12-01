@@ -474,6 +474,7 @@ impl Engine {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }
+        let free = self.within_memory(walker, free, now);
         let curved = self.by_curve(walker, free);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
         let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();

@@ -418,9 +418,9 @@ impl Engine {
     /// The capacity the store holds a placement on `host` to, which `capacity` is: the CPU
     /// lifted off a host that books by curve (rule 1 judged it, on a table of every live
     /// allocation the store holds there, which the placement's [`js_jobs::Placement::seen`]
-    /// holds the store to), the memory of a host whose memory the walk judges by remaining
-    /// maximum held to what the room holds it to ([`crate::room::Room::judge_memory`]), the rest
-    /// as it is.
+    /// holds the store to), the memory lifted off a host whose memory the walk judges slot by
+    /// slot ([`crate::room::Room::judge_memory`], `Engine::within_memory`, held to the store the
+    /// same way), the rest as it is.
     pub(super) fn commit_capacity(
         &self,
         host: &HostId,
@@ -906,6 +906,10 @@ mod backfill_tests;
 #[cfg(test)]
 #[path = "curve_burst_tests.rs"]
 mod burst_tests;
+
+#[cfg(test)]
+#[path = "curve_wave_tests.rs"]
+mod wave_tests;
 
 #[cfg(test)]
 #[path = "curve_both_tests.rs"]
