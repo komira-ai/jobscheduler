@@ -92,6 +92,8 @@ js-contain = { path = "../js-contain" }
 # OpenDirectory's local node, where the accounts of native Mac jobs are made and deleted
 # (src/mac_accounts/macos).
 [target.'cfg(target_os = "macos")'.dependencies]
+# The account ledger's barrier sync (`fcntl(F_BARRIERFSYNC)`), which rustix does not wrap.
+nix = { workspace = true, features = ["fs"] }
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSString"] }
 objc2-open-directory = { workspace = true, features = [

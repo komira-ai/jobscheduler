@@ -21,9 +21,10 @@
 //! from the page cache, where every `write` is whether the writer died or not. A lease outlives
 //! the agent, never the host: after the host stopped no supervisor and no job is left, so no run
 //! is taken back, and the pool's open retires every lent account whatever the journal says. A
-//! `-` line and a retirement's rewrite stay synced, the file and its directory: they come at a
-//! run's end, off the start, and a `-` lost with the host would leave a lease the next process
-//! must work out again. A stop of the host may also leave a last line cut short, which the
+//! `-` line stays synced, the file and its directory, and a retirement's rewrite syncs the new
+//! file before it is renamed over the old: both come at a run's end or at an open, off the
+//! start, and a `-` lost with the host would leave a lease the next process must work out
+//! again. A stop of the host may also leave a last line cut short, which the
 //! next line written joins into one that is none of the three, and is ignored: the lease it
 //! named is one the open retires anyway.
 //!

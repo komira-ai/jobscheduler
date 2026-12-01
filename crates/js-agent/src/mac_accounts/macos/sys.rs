@@ -27,16 +27,12 @@ const PRIVACY_DIR: &str = "/Library/Application Support/com.apple.TCC";
 /// # Errors
 /// The call failed (its `errno`), or the full sync it fell back to did.
 pub(crate) fn barrier_sync(file: &std::fs::File) -> io::Result<()> {
-    // SAFETY: `fcntl` with `F_BARRIERFSYNC` takes no argument beyond the command and only reads
-    // the descriptor, which `file` keeps open for the whole call.
-    let code = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) };
-    if code != -1 {
-        return Ok(());
-    }
-    let why = io::Error::last_os_error();
-    match why.raw_os_error() {
-        Some(libc::ENOTSUP | libc::ENOTTY) => file.sync_all(),
-        _ => Err(why),
+    use nix::errno::Errno as NixErrno;
+    use nix::fcntl::{FcntlArg, fcntl};
+    match fcntl(file, FcntlArg::F_BARRIERFSYNC) {
+        Ok(_) => Ok(()),
+        Err(NixErrno::ENOTSUP | NixErrno::ENOTTY) => file.sync_all(),
+        Err(errno) => Err(io::Error::from(errno)),
     }
 }
 
