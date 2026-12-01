@@ -260,6 +260,7 @@ mod tests {
         rings.recv_timeout(guard).expect("the second task rang");
         assert_eq!(unheard.poll(0), Poll::Answered(()));
         drop(capture);
+        assert!(io::Write::flush(&mut lines.clone()).is_ok());
         let logged = String::from_utf8(lines.0.lock().expect("lock").clone()).expect("utf-8");
         assert!(logged.contains("from the pool's thread"), "{logged}");
         assert!(!logged.contains("from a caller with none"), "{logged}");
