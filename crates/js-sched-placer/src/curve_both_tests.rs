@@ -80,8 +80,8 @@ fn host_a() -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
 /// a job as `cpu-curve` and as `memory-curve` there.
 struct Pass {
     placed: Vec<(JobId, Booked)>,
-    cpu_refused: usize,
-    memory_refused: usize,
+    cpu_refused: u64,
+    memory_refused: u64,
 }
 
 /// One pass of a burst of `count` queued jobs of `class` over host `a`.
