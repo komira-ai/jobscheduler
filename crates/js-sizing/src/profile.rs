@@ -195,6 +195,30 @@ struct Parsed {
     secs: u64,
 }
 
+/// One kept run as a memory curve reads it to charge a running job slot by slot
+/// ([`Profile::held_runs`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldRun {
+    /// The value of each start slot the run reached.
+    pub(crate) slots: Vec<u32>,
+    /// Its largest point after 128 s; `None` for a run that ended before.
+    pub(crate) tail: Option<u32>,
+    /// Its decay weight, in Q32.
+    pub(crate) weight: u128,
+}
+
+impl HeldRun {
+    /// What the run held at `slot` of its age: its value there, its peak after 128 s at
+    /// [`crate::TAIL_SLOT`] and past it, and 0 once it had ended.
+    pub(crate) fn at(&self, slot: usize) -> u32 {
+        if slot < START_SLOTS {
+            self.slots.get(slot).copied().unwrap_or(0)
+        } else {
+            self.tail.unwrap_or(0)
+        }
+    }
+}
+
 /// A class's profile in one unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -451,6 +475,20 @@ impl Profile {
         )
     }
 
+    /// What each kept run held, as a memory curve charges a running job slot by slot
+    /// ([`crate::MemoryCurve::ahead`]): the value of each start slot it reached, its peak after
+    /// 128 s when it lasted past it, and its decay weight at `at_ms`, the oldest kept run first.
+    pub(crate) fn held_runs(&self, at_ms: u64) -> Vec<HeldRun> {
+        let weights = self.weights(at_ms);
+        let runs = self.runs.iter().zip(weights);
+        runs.map(|(run, weight)| HeldRun {
+            slots: run.slots.clone(),
+            tail: (run.tail_secs > 0).then_some(run.tail_peak),
+            weight: u128::from(weight),
+        })
+        .collect()
+    }
+
     /// The decayed mean after 128 s at `at_ms`; `None` when no run lasted past
     /// 128 s, or every such run is too old to weigh.
     pub fn tail(&self, at_ms: u64) -> Option<u32> {
@@ -681,7 +719,7 @@ fn p90<T: Copy>(items: &[(T, u128)]) -> Option<T> {
 
 /// The 90th percentile of `samples`, each a value and its run's weight ([`p90`] over them
 /// sorted by value); their largest value when every weight is 0, and `None` with no sample.
-fn by_run_p90(mut samples: Vec<(u32, u128)>) -> Option<u32> {
+pub(crate) fn by_run_p90(mut samples: Vec<(u32, u128)>) -> Option<u32> {
     samples.sort_by_key(|sample| sample.0);
     p90(&samples).or_else(|| samples.last().map(|sample| sample.0))
 }

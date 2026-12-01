@@ -14,7 +14,17 @@ is charged its remaining maximum from its first kept memory run, with no count o
 for; the six checks of section 4 are measured and counted on `/metrics` and gate nothing; and under
 `on` every curve host books memory by remaining maximum unless `--memory-curve-hosts` names some.
 Where the sections below say a class books flat until a check holds, or that a host must be named,
-read them as the design this ruling replaced. A host-memory kill is still retried and taught (step
+read them as the design this ruling replaced.
+
+**Changed by the owner's ruling to book by the full curve:** under `on`, a judged host's memory is
+no longer one charge `H` against a queued job's flat booking. At every slot ahead, the running
+jobs' memory curves at their own ages, plus the queued job's own curve from age 0, plus `L` and
+`R`, must be within the host's schedulable memory, or the host is refused (section 2, "The full
+curve"). The store is handed no memory bound for a judged host, as for the CPU of a curve host
+(section 5). `H` is still computed and counted by the memory shadow beside it, and books nothing.
+Where the sections below say a queued job is tested at its flat booking, that a host's charge is
+one number, or that the store keeps its memory check on a judged host, read them as the design
+this ruling replaced. A host-memory kill is still retried and taught (step
 1), and the measured floor, the 10% that is never booked and the store's capacity rule of
 section 5 still hold. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
 `--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
@@ -288,6 +298,8 @@ the same hosts had held 7 to 29 jobs. The percentile charges a new job what nine
   reached (`memory_curve.rs`). That is the gap where its counts do not bound this charge (below).
 - **A queued job is charged its flat booking.** That is what lets the store keep its own memory check (section 5).
   A pass tests each placement at its flat booking; from the next pass on, a placed job counts at its age-0 charge.
+  (Replaced by the full curve: a queued job is tested by its own curve, and the store has no memory bound on a
+  judged host.)
 - **No survival weighting,** as in the shadow. A job still running is charged as if it runs on.
 
 What the profile gains for this. It is learning state, kept in the state store with the profile and loaded at
@@ -303,6 +315,38 @@ The figures the charge needs, each kept run's slot maxima and its peak after 128
   `MAX_PROFILES`, when this was written).
 - Per curve host and pass: one memory charge, beside the 65-slot CPU table it is computed with.
 - Per job: no count of host-memory attempts; each raise of a service-sized job's booking doubles it, up to the largest host.
+
+### The full curve: what is booked
+- **Each running job is charged its curve at its own age, slot by slot.** At the slot `k` ahead (2 s each, 65
+  slots, the last standing for every moment from 128 s ahead on), a job of age `a` is charged the 90th percentile
+  by run (each run its decay weight, nearest rank, as for the remaining maximum) of what the kept runs that reached
+  `a`'s slot held at the slot of its age `a + 2k s` falls in, with the flat margin and never above the flat
+  booking (`MemoryCurve::ahead`, `crates/js-sizing/src/memory_curve.rs`). A run that had ended by then holds
+  nothing there; a percentile that falls on such runs is 0.
+- **The runs are the remaining maximum's.** The same runs, weights and percentile; only the figure taken from each
+  run differs (its value at that slot, not its largest from `a` on). A run's value at a slot is at most its
+  remaining peak, so no slot's charge is above the job's remaining maximum: the full curve never charges more than
+  the one number did, and gives back the slots before a job's peak and after its runs end.
+- **The tail rule is kept.** At the last slot a younger job is charged its runs' peaks after 128 s, and a job in the
+  tail is charged its remaining maximum (their 90th percentile) at every slot. A job that outlived every kept run of
+  its class is charged flat at every slot, as before; a job with no curve (its class kept no memory run, or it named
+  its memory) is charged its flat booking at every slot.
+- **A queued job is charged its own curve from age 0,** the same figures as a job of its class just started, not its
+  flat booking. A job placed and not started is charged the same.
+- **A host's table:** `M(k) = sum_j A_j(k) + L + R`. `R` is what the reading shows beyond `sum_j A_j(0)` of the started
+  jobs and `L`, never below 0, carried to every slot, so `M(0)` is never below the reading.
+- **The test:** a queued job fits when, at every slot, `M(k)` plus its own figure there is within the host's
+  schedulable memory. A host it does not fit is refused as `memory-curve` with the first slot over. A placement adds
+  its curve to its host's table, so the next job of the pass is tested beside it.
+- **What it gives back:** a short job fits beside jobs early in their runs whose peaks come after it ends, and two
+  jobs whose peaks fall on different slots share a host. Two whose peaks fall on the same slots do not.
+- **The cost is bounded by the slots.** A row costs at most 65 sorts of the class's kept runs (at most 64) and is
+  read once a pass for each class, flat booking and age slot. A table costs 65 additions per live job, and each test
+  of a queued job on a host 65 comparisons.
+- **CPU is judged the same way** (`placement-profiles-live.md`, section 5): each running job is charged its CPU
+  curve at its own age over the same 65 slots, the queued job is tested by its curve from age 0, and a host where
+  the sum passes its cores times the CPU slack at any slot is refused as `cpu-curve`. The CPU curve keeps its mean
+  by slot weighted by survival, an expected figure: a CPU overlap costs a slowdown, a memory one a kill.
 
 ### What it covers, and what it does not
 - **It covers a peak still ahead on the clock.** Suppose a job whose class peaks at 20 s is now 10 s old. It is
@@ -371,7 +415,8 @@ From the first defence to the last.
        those runs' own largest where 1 to 3 did, and flat once outlived; never above the job's remaining maximum.
      - It is the shadow's residual with swap added, read by this page's rule. A job's present figure is never above
        its remaining maximum, so `H` is never below the measured use plus swap.
-   - A job fits when `H + its flat booking <= the host's schedulable memory`.
+   - A job fits when `H + its flat booking <= the host's schedulable memory`. (Replaced by the full curve: a job
+     fits when `M(k)` plus its own curve is within it at every slot, section 2.)
    - Swap is added because swapped pages have left the non-file figure.
    - A placed job that has not started yet is charged its age-0 charge, so it counts before it uses anything.
    - A miss stops new jobs within one heartbeat.
@@ -474,7 +519,10 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
   `begin_curve_walk`). It reads the live jobs' ages, the class profiles, the host's other leases and the latest
   heartbeat. Like the CPU table, it is rebuilt each pass, kept in memory and never stored.
 - **The store keeps its memory check.** On a named host the placer hands the store a flat memory capacity of
-  `(schedulable memory + F).saturating_sub(H)`. It is computed once per pass.
+  `(schedulable memory + F).saturating_sub(H)`. It is computed once per pass. (Replaced by the full curve: a flat
+  capacity cannot hold a test made slot by slot, so the store is handed no memory bound for a judged host, as for
+  the CPU of a curve host. What keeps two servers from both booking a slot's room is the live allocations each
+  placement carries, which the store refuses when the host holds another, `js_jobs::Placement::seen`.)
   - `F` is the flat bookings of every job allocation on the host, placed, starting or running. That is the sum the
     store reads (`booked_in`, `crates/js-jobs/src/store.rs:227`). The store's sum holds no lease, so `L` is counted
     in `H` alone.
@@ -616,7 +664,12 @@ The minimum, in the repository's simulator and unit tests:
   the flat guard on a curve-packed host.
 - **Stop level:** measured use at schedulable memory refuses every job, flat or curve.
 - **The store's capacity:** two placements in one pass, a job committed by another instance after the read, a job
-  ended after the read, and `H` above the sum (capacity 0).
+  ended after the read, and `H` above the sum (capacity 0). (Under the full curve: no memory bound handed for a
+  judged host; the second placement tested beside the first's curve; a reading that leaves no room at slot 0.)
+- **The full curve:** short jobs that end before the running jobs' peaks place beside them while a job that holds
+  into the peaks is refused; two jobs whose peaks line up are never placed together past memory, two whose peaks
+  fall apart are; a host with no reading keeps the flat test; and a running job's charge at each slot ahead is at
+  most its remaining maximum.
 - **Canary and off:**
   - an unnamed host books flat;
   - a named host outside `server.curve_hosts` is refused at start;

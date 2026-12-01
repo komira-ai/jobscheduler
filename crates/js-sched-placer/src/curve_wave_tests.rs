@@ -298,3 +298,25 @@ fn a_tenth_of_a_core_places_beside_a_compiles_burst_where_the_slack_leaves_room(
     let (placed, _) = walk(&mut engine, queued, (&["a", "b"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(small.id.clone(), host("b"))]));
 }
+
+/// Asserts the wave at a CPU slack of 1.0, where the limit is the host's cores: no host's
+/// compiles, by the series their classes learned, add up to more than its 88 000 m at any second
+/// of the next 128 s after any pass, and none uses more than that in any second, while every
+/// compile is still placed and has ended within the horizon. Each running compile is charged its
+/// class's curve at its own age and each queued one is tested by its curve from age 0 at every
+/// slot, the last standing for every second from 128 s on. Catches a curve held below what its
+/// class's runs use, and a test of fewer slots than the curve has (a burst that falls past them
+/// would meet another).
+#[test]
+fn at_a_slack_of_one_the_wave_never_puts_a_hosts_summed_curve_over_its_cores() {
+    let shown = wave(0);
+    assert!(shown.done_s.is_some(), "{shown:?}");
+    let placed: usize = shown.placed.values().sum();
+    assert_eq!(placed, WAVE);
+    for on in HOSTS.map(host) {
+        let predicted = shown.predicted[&on];
+        let simulated = shown.simulated[&on];
+        assert!(predicted <= CORES, "{on}: predicted {predicted}");
+        assert!(simulated <= CORES, "{on}: simulated {simulated}");
+    }
+}

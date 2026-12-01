@@ -403,9 +403,9 @@ impl Engine {
     /// The capacity the store holds a placement on `host` to, which `capacity` is: the CPU
     /// lifted off a host that books by curve (rule 1 judged it, on a table of every live
     /// allocation the store holds there, which the placement's [`js_jobs::Placement::seen`]
-    /// holds the store to), the memory of a host whose memory the walk judges by remaining
-    /// maximum held to what the room holds it to ([`crate::room::Room::judge_memory`]), the rest
-    /// as it is.
+    /// holds the store to), the memory lifted off a host whose memory the walk judges by its
+    /// jobs' curves ([`crate::room::Room::judge_memory`], on a table of the same allocations), the
+    /// rest as it is.
     pub(super) fn commit_capacity(
         &self,
         host: &HostId,

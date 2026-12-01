@@ -23,8 +23,8 @@
 //! engine also projects each host's memory by its jobs' memory curves and records where a
 //! booking that followed them would have placed a job differently (`memory_shadow`); that
 //! projection places nothing. Under `on`, on the hosts `--memory-curve-hosts` names, the engine
-//! tests a job's memory against the host's memory charge by its jobs' remaining maximum
-//! (`memory_room`) and the scheduler makes no memory test of that host.
+//! tests a job's memory curve against the host's jobs' memory curves at their own ages, slot by
+//! slot (`memory_room`), and the scheduler makes no memory test of that host.
 //!
 //! The leases a reading covers are the engine's own: the job allocations it held on the host at
 //! the previous reading the scheduler accepted and holds still, which ran through the whole
@@ -175,8 +175,9 @@ pub struct Engine {
     /// What the memory shadow keeps under `shadow` and `on`: each host's projected memory, the
     /// queued jobs its curve fitted sooner and its counts (`memory_shadow`).
     memory: memory_shadow::MemoryShadow,
-    /// What the remaining maximum keeps for the walk under way under `shadow` and `on`: each
-    /// host's memory charge and the hosts whose memory the walk judges by it (`memory_room`).
+    /// What the memory booking keeps for the walk under way under `shadow` and `on`: each host's
+    /// charge by remaining maximum, which the memory shadow counts, and under `on` the memory
+    /// table of each host whose memory the walk judges by its jobs' curves (`memory_room`).
     remaining: memory_room::RemainingBook,
     /// How many placement rounds the walks over the queued jobs ran, for the tests that
     /// count them ([`jobs`]).

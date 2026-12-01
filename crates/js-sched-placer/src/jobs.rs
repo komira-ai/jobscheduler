@@ -478,6 +478,7 @@ impl Engine {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }
+        let free = self.by_memory_curve(walker, free, now);
         let curved = self.by_curve(walker, free);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
         let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
@@ -516,6 +517,7 @@ impl Engine {
                 self.hold_job(&walker.job, &host, walker.host_ports.clone(), placed);
                 self.room.add(&host, walker.booked);
                 self.placed_by_curve(walker, &host, now);
+                self.placed_by_memory_curve(walker, &host, now);
                 self.sizes.placed(&walker.job, walker.booked);
                 Some(host)
             }
