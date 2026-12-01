@@ -118,6 +118,7 @@ fn a_run_its_host_squeezed_is_learned_as_it_would_have_run_with_room() {
     );
     let squeeze = Squeeze {
         start_ms: 10_000,
+        cores: CORES,
         windows: windows(&squeezes, "a"),
     };
     let got = read(steps((16, 320), (48, 20)), 1, 64_000_000);
@@ -152,6 +153,7 @@ fn a_host_at_or_under_its_cores_squeezes_no_run() {
     );
     let squeeze = Squeeze {
         start_ms: 0,
+        cores: CORES,
         windows: kept,
     };
     let got = read(steps((5, 320), (10, 20)), 1, 15_000_000);
@@ -186,6 +188,7 @@ fn seconds_no_window_covers_are_learned_as_recorded() {
     };
     let squeeze = Squeeze {
         start_ms: 0,
+        cores: CORES,
         windows: vec![first],
     };
     let got = read(steps((16, 320), (48, 20)), 1, 64_000_000);
@@ -200,6 +203,7 @@ fn seconds_no_window_covers_are_learned_as_recorded() {
     };
     let squeeze = Squeeze {
         start_ms: 0,
+        cores: CORES,
         windows: vec![half],
     };
     assert_eq!(squeeze.over(0, 2), 1_500);
@@ -215,6 +219,7 @@ fn seconds_no_window_covers_are_learned_as_recorded() {
 fn a_coarse_series_is_put_back_on_its_own_granularity() {
     let squeeze = Squeeze {
         start_ms: 0,
+        cores: CORES,
         windows: vec![Window {
             from_ms: 0,
             to_ms: 15_000,
@@ -291,4 +296,87 @@ fn a_host_keeps_its_windows_for_an_hour_and_no_more_than_the_most() {
     squeezes.forget(&host("a"));
     assert_eq!(windows(&squeezes, "a"), []);
     assert_eq!(windows(&squeezes, "b").len(), 1);
+}
+
+/// 88 cores, in sixteenths of a core: every core of a host of the tests.
+const ALL: u32 = 1_408;
+
+/// A window from 0 to `to_ms` at a squeeze of 2.
+fn doubled(to_ms: u64) -> Vec<Window> {
+    vec![Window {
+        from_ms: 0,
+        to_ms,
+        permille: MOST_PERMILLE,
+    }]
+}
+
+/// Asserts that no point is learned above its host's cores: a run recorded at all 88 cores for
+/// 40 s on a host twice over its cores got every core it could use, and is learned as recorded;
+/// a run at 60 cores for 30 s is read at the squeeze that brings it to the 88 cores, not at 120,
+/// over the seconds that hold its work (30 s x 60 cores over 88, 20.46 s, every point at the 88
+/// cores); and a run at 88 cores for 10 s then 2 cores for 30 s keeps its burst and has its tail
+/// read at 4 cores over 15 s.
+/// Catches a point times the squeeze with no ceiling (176 cores, twice any host), a ceiling that
+/// drops the CPU the run did, and a ceiling applied to the whole run where one point reached it.
+#[test]
+fn a_point_is_never_learned_above_its_hosts_cores() {
+    let squeeze = Squeeze {
+        start_ms: 0,
+        cores: CORES,
+        windows: doubled(64_000),
+    };
+    let full = read(vec![ALL; 40], 1, 40_000_000);
+    assert_eq!(squeeze.held(u64::from(ALL), MOST_PERMILLE), ONE);
+    assert_eq!(
+        squeeze.demand(&full),
+        None,
+        "all of the host is all it asked"
+    );
+
+    let sixty = read(vec![960; 30], 1, 30_000_000);
+    let asked = squeeze.demand(&sixty).expect("squeezed below its cores");
+    assert_eq!(squeeze.held(960, MOST_PERMILLE), 1_466);
+    assert!(asked.points.iter().all(|point| *point <= ALL), "{asked:?}");
+    assert_eq!(asked.points.len(), 21);
+    assert_eq!(asked.run_usec, 20_460_000);
+    assert_eq!(asked.points, [ALL; 21]);
+    let (before, after) = (work(&sixty), work(&asked));
+    assert!(before.abs_diff(after) * 1_000 <= before, "{before} {after}");
+
+    let burst = read(steps((10, ALL), (30, 32)), 1, 40_000_000);
+    let asked = squeeze.demand(&burst).expect("its tail was squeezed");
+    assert_eq!(asked, read(steps((10, ALL), (15, 64)), 1, 25_000_000));
+    assert_eq!(work(&asked), work(&burst));
+}
+
+/// Asserts the ceiling's boundaries: a point at half the cores under a squeeze of 2 reaches the
+/// cores exactly and is read at the whole squeeze; a point above the cores (a reading the host's
+/// cores do not explain) is learned as recorded, never lowered; a point of 0 keeps the squeeze;
+/// and on a host of unknown cores (0) no point is raised. Catches a ceiling one unit off, a
+/// squeeze below 1, and a division by a point of 0.
+#[test]
+fn the_ceiling_holds_at_the_cores_and_never_lowers_a_point() {
+    let squeeze = Squeeze {
+        start_ms: 0,
+        cores: CORES,
+        windows: doubled(64_000),
+    };
+    assert_eq!(
+        squeeze.held(u64::from(ALL / 2), MOST_PERMILLE),
+        MOST_PERMILLE
+    );
+    assert_eq!(squeeze.held(u64::from(ALL / 2) + 1, MOST_PERMILLE), 1_997);
+    assert_eq!(squeeze.held(u64::from(ALL) * 2, MOST_PERMILLE), ONE);
+    assert_eq!(squeeze.held(0, MOST_PERMILLE), MOST_PERMILLE);
+    let half = read(vec![ALL / 2; 8], 1, 8_000_000);
+    let asked = squeeze.demand(&half).expect("squeezed");
+    assert_eq!(asked, read(vec![ALL; 4], 1, 4_000_000));
+
+    let unknown = Squeeze {
+        start_ms: 0,
+        cores: 0,
+        windows: doubled(64_000),
+    };
+    assert_eq!(unknown.held(320, MOST_PERMILLE), ONE);
+    assert_eq!(unknown.demand(&half), None);
 }

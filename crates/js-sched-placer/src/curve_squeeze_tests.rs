@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use js_jobs::{JobId, JobRecord};
+use js_jobs::{JobId, JobRecord, NewJob};
 use js_sizing::Key;
 use js_state::Clock as _;
 use js_types::sched::usage::NodeLoad;
@@ -17,7 +17,7 @@ use crate::curves::CurveSettings;
 use crate::engine::Engine;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host};
-use crate::sizes::curve_rig::{busy_until, queued_of, run_booking, series_run};
+use crate::sizes::curve_rig::{busy_until, queued_of, run_booking, series_run, spec_of_class};
 use crate::sizes::{JobSizes, bounds_of};
 
 const GIB: u64 = 1 << 30;
@@ -198,6 +198,96 @@ fn a_class_whose_runs_ran_on_a_host_over_its_cores_books_what_they_asked() {
         assert_eq!(charged, memory, "{heard:?}");
     }
     assert_eq!(memory[0], memory[3], "1 GiB over the 48 s recorded");
+}
+
+/// All 88 cores of a host of the tests, in sixteenths of a core.
+const ALL: u16 = 1_408;
+
+/// How long a run of the class `full` ran, at all of its host's cores, in seconds.
+const FULL_S: usize = 40;
+
+/// Teaches the engine's history [`TAUGHT`] runs of the class `full` that ran on host `a` one after
+/// another, each at all 88 cores for [`FULL_S`] seconds, while the host's readings showed it twice
+/// over its cores (88 busy and some task waiting for a CPU all the time, 176 cores demanded);
+/// answers the key of the class and the agent of host `a`.
+fn teach_full(engine: &mut Engine, tables: &Tables) -> (Key, Agent) {
+    let mut agent = Agent::new();
+    let points = busy_until(FULL_S, ALL, FULL_S);
+    let mut from = now_ms(tables);
+    engine.heard(&host("a"), Some(&agent.load()), at(from));
+    let mut jobs = Vec::new();
+    for n in 0..TAUGHT {
+        let job = series_run(tables, (&format!("full-{n:02}"), "full"), (&points, 2));
+        let to = now_ms(tables);
+        engine.heard(&host("a"), Some(&agent.after(to - from, 2 * CORES)), at(to));
+        jobs.push(job);
+        from = to;
+    }
+    for job in &jobs {
+        assert!(engine.sizes().observe(job, run_booking()), "{}", job.id);
+    }
+    (JobSizes::key_of(&jobs[0]), agent)
+}
+
+/// Asserts what a class whose every run used all 88 cores of a host twice over its cores learns,
+/// and that its jobs leave room. The runs got every core they could use, so the class learns them
+/// as recorded: with a largest host of 704 cores (so that a slot may book up to 176 cores and the
+/// curve shows what was learned) its curve peaks at the 88 cores, over the 20 slots of its 40 s,
+/// none reaching slot 20; read at the squeeze with no ceiling it peaked at 176 cores, more than
+/// the host the runs ran on has, over 10 slots. Then, with the farm's hosts of 88 cores, host `a`
+/// holds a job of the class that has just started and host `b` nothing, both read idle: a queued
+/// job of the class and, behind it, a job of 0.1 core are both placed (each slot booked is held to
+/// a quarter of the largest host and to the host's cores, so this placement holds with or without
+/// the ceiling; it guards that a class learned at every core still places). Catches a run learned
+/// above its host's cores.
+#[test]
+fn a_run_at_all_of_its_hosts_cores_on_a_host_twice_over_is_learned_at_them_and_leaves_room() {
+    let tables = Tables::new();
+    let mut engine = engine_in(slack(100), CurveSettings::default(), &["a", "b"]);
+    let (key, mut agent_a) = teach_full(&mut engine, &tables);
+    let now = FarmTime::from_millis(NOW_MS);
+    let sizes = engine.sizes();
+    sizes.set_bounds(bounds_of([Capacity::new(8 * CORES, 256 * GIB)]));
+    let curve = sizes.curve_of(&key, 2_000, now).expect("a curve");
+    let shape = (
+        curve.peak(),
+        curve.booking(19),
+        curve.reach(19),
+        curve.reach(20),
+    );
+    assert_eq!(shape, (CORES, CORES, TAUGHT, 0));
+
+    let running = queued_of(&tables, "running-full", "full");
+    let start_ms = NOW_MS - 10_000;
+    started(
+        &mut engine,
+        (&running.id, &running),
+        &host("a"),
+        run_booking(),
+        start_ms,
+    );
+    let mut agent_b = Agent::new();
+    for (on, agent) in [("a", &mut agent_a), ("b", &mut agent_b)] {
+        engine.heard(&host(on), Some(&agent.after(5_000, 0)), at(NOW_MS - 5_000));
+        engine.heard(&host(on), Some(&agent.after(5_000, 0)), at(NOW_MS));
+    }
+    let next = queued_of(&tables, "next-full", "full");
+    let small = NewJob {
+        id: Some(JobId::parse("small").unwrap()),
+        spec: spec_of_class("small", 100, GIB),
+        priority: 0,
+        client: None,
+    };
+    let small = tables.jobs.insert_queued(small).unwrap().record;
+    let open: BTreeMap<HostId, OpenHost> = ["a", "b"]
+        .map(|on| (host(on), OpenHost::default()))
+        .into_iter()
+        .collect();
+    let (decided, waiting) = engine.walk_jobs(&[next, small], &open, at(NOW_MS));
+    let mut placed: Vec<JobId> = decided.into_iter().map(|(job, ..)| job).collect();
+    placed.sort();
+    let ids = ["next-full", "small"].map(|id| JobId::parse(id).unwrap());
+    assert_eq!(placed, ids, "{waiting:?}");
 }
 
 /// The hosts of the burst.
