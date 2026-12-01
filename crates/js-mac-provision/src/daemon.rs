@@ -22,9 +22,10 @@
 //!
 //! The agent runs at nice -10 (`Nice`), above the jobs it runs, so a Mac kept busy by its jobs
 //! still takes a start at once: the Mac's form of the `cpu.weight` the Linux agent gives its own
-//! cgroup. A child inherits its parent's nice, so the supervisor of a native job puts itself
-//! back at 0 before it starts the job (`js-agent`'s `mac_supervisor`, its `limits` step): a job
-//! runs at the nice it had before, and nothing caps its threads. `ProcessType` stays unset:
+//! cgroup. A child inherits its parent's nice, so each process the agent starts to run a job puts
+//! a nice below 0 back at 0 before the job runs: the supervisor of a native job (`js-agent`'s
+//! `mac_supervisor`, its `limits` step), and `js-vmm lease`, for itself and the VM helpers it
+//! starts. A job runs at the nice it had before, and nothing caps its threads. `ProcessType` stays unset:
 //! the jobs keep the scheduling they had, and the nice alone puts the agent above them.
 //!
 //! The pf daemon is of another kind: it runs at load and every [`PF_POOL_INTERVAL_SECS`]
