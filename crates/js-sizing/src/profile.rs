@@ -195,30 +195,6 @@ struct Parsed {
     secs: u64,
 }
 
-/// One kept run as a memory curve reads it to charge a running job slot by slot
-/// ([`Profile::held_runs`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HeldRun {
-    /// The value of each start slot the run reached.
-    pub(crate) slots: Vec<u32>,
-    /// Its largest point after 128 s; `None` for a run that ended before.
-    pub(crate) tail: Option<u32>,
-    /// Its decay weight, in Q32.
-    pub(crate) weight: u128,
-}
-
-impl HeldRun {
-    /// What the run held at `slot` of its age: its value there, its peak after 128 s at
-    /// [`crate::TAIL_SLOT`] and past it, and 0 once it had ended.
-    pub(crate) fn at(&self, slot: usize) -> u32 {
-        if slot < START_SLOTS {
-            self.slots.get(slot).copied().unwrap_or(0)
-        } else {
-            self.tail.unwrap_or(0)
-        }
-    }
-}
-
 /// A class's profile in one unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -475,16 +451,15 @@ impl Profile {
         )
     }
 
-    /// What each kept run held, as a memory curve charges a running job slot by slot
-    /// ([`crate::MemoryCurve::ahead`]): the value of each start slot it reached, its peak after
-    /// 128 s when it lasted past it, and its decay weight at `at_ms`, the oldest kept run first.
-    pub(crate) fn held_runs(&self, at_ms: u64) -> Vec<HeldRun> {
+    /// What each kept run held, with its decay weight at `at_ms`, the oldest kept run first: its
+    /// weight, its value at each start slot it reached, and its peak after 128 s when it lasted
+    /// past it.
+    pub(crate) fn held_by_run(&self, at_ms: u64) -> Vec<(u128, Vec<u32>, Option<u32>)> {
         let weights = self.weights(at_ms);
         let runs = self.runs.iter().zip(weights);
-        runs.map(|(run, weight)| HeldRun {
-            slots: run.slots.clone(),
-            tail: (run.tail_secs > 0).then_some(run.tail_peak),
-            weight: u128::from(weight),
+        runs.map(|(run, w)| {
+            let tail = (run.tail_secs > 0).then_some(run.tail_peak);
+            (u128::from(w), run.slots.clone(), tail)
         })
         .collect()
     }

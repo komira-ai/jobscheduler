@@ -580,7 +580,7 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     let name = "js_memory_curve_classes";
-    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their memory curve at their age on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
+    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their remaining maximum on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
     family(out, name, "gauge", help);
     let _ = writeln!(
         out,

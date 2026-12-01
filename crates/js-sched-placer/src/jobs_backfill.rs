@@ -17,9 +17,10 @@
 //!
 //! **When a job ends** ([`Engine::job_end`]). A job ends at the first slot from its start from
 //! which both its CPU charge (its class's curve, weighted by how many of the class's runs lasted
-//! to each slot, as a placement charges it to its host's table) and its memory charge (its class's
-//! remaining maximum's curve, from its first kept run) are 0 at every slot: every kept run of its
-//! class had ended by then. A job whose CPU or memory it named, whose class has kept no run of
+//! to each slot, as a placement charges it to its host's table) and its memory charge (what its
+//! class's kept runs held at each slot from age 0, as a placement charges it to its host's memory:
+//! [`js_sizing::MemoryCurve::ahead`]) are 0 at every slot: every kept run of its class had ended
+//! by then. A job whose CPU or memory it named, whose class has kept no run of
 //! either, or some of whose runs lasted past 128 s has no end the walk can tell, and is placed on
 //! a held host never.
 //!
@@ -31,7 +32,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_sched::{QueueBackfill, Request};
-use js_sizing::{CURVE_SLOTS, MemoryCurve};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
@@ -95,28 +95,29 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
         let usable = &self.usable[*at];
         let hosts = open.iter().filter(|host| usable.contains(host));
         let hosts = hosts.filter(|host| !self.tainted.contains(*host));
-        self.engine.reservation(&self.walkers[*at], hosts, behind)
+        let walker = &self.walkers[*at];
+        self.engine.reservation(walker, (hosts, behind), self.now)
     }
 }
 
 impl Engine {
     /// The hosts of `hosts` that `walker`, which waits, holds, each with the start it expects
     /// there in slots from now; `behind` when a host it could use is held for a job ahead of it
-    /// (the module's doc).
+    /// (the module's doc). Its memory is judged as a placement at `now` judges it: by the room,
+    /// or slot by slot on a host whose memory the walk judges ([`Engine::memory_fits`]).
     pub(super) fn reservation<'h>(
-        &self,
+        &mut self,
         walker: &Walker,
-        hosts: impl Iterator<Item = &'h HostId>,
-        behind: bool,
+        (hosts, behind): (impl Iterator<Item = &'h HostId>, bool),
+        now: FarmTime,
     ) -> BTreeMap<HostId, usize> {
-        let starts: Vec<(&HostId, Option<usize>, bool)> = hosts
-            .map(|host| {
-                let cpu = self.cpu_start(walker, host);
-                let room = self.room_fits(host, walker.booked);
-                let room = room & !self.port_held_on(host, &walker.host_ports);
-                (host, cpu.filter(|_| room), cpu.is_some())
-            })
-            .collect();
+        let mut starts: Vec<(&HostId, Option<usize>, bool)> = Vec::new();
+        for host in hosts {
+            let cpu = self.cpu_start(walker, host);
+            let room = self.room_fits(host, walker.booked) & self.memory_fits(walker, host, now);
+            let room = room & !self.port_held_on(host, &walker.host_ports);
+            starts.push((host, cpu.filter(|_| room), cpu.is_some()));
+        }
         let known = starts
             .iter()
             .filter_map(|(host, start, _)| start.zip(Some(*host)));
@@ -141,11 +142,8 @@ impl Engine {
             .flatten();
         let key = cpu.and(self.memory_key_of(&walker.job));
         let flat = walker.charge.memory_bytes;
-        let charges = |curve: Option<&MemoryCurve>| {
-            curve.map(|curve| (0..CURVE_SLOTS).map(|k| curve.charge(0, k)).collect())
-        };
-        let held = key.and_then(|key| self.with_memory_charge((&key, flat), now, charges));
-        let memory = held.and_then(|held: Vec<u64>| ends(&held));
+        let curve = key.and_then(|key| self.memory_charge(&key, flat, now));
+        let memory = curve.and_then(|curve| ends(&curve.ahead(0)));
         cpu.zip(memory).map(|(cpu, memory)| cpu.max(memory))
     }
 }

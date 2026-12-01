@@ -13,17 +13,17 @@
 //! ([`Room::fits_without_memory`]), the memory a host can book ([`Room::memory_capacity`]) and
 //! whether its flat bookings refuse a job ([`Room::booked_memory_refusal`]).
 //!
-//! A host whose memory the walk judges by its jobs' memory curves
+//! A host whose memory the walk judges by its jobs' memory charge at each slot ahead
 //! (`docs/design/memory-over-time.md`, section 5) is held to every axis but its memory
-//! ([`Room::judge_memory`]): the engine judges that one slot by slot (`memory_room` of
-//! [`crate::engine`]), and the store is handed no memory bound for it ([`Room::capacity`]), as for
-//! the CPU of a host booked by CPU curve.
+//! ([`Room::judge_memory`]), as a host booked by CPU curve is held to every axis but its CPU: the
+//! engine judges its memory slot by slot (`crate::engine`'s `memory_room`), and the store is
+//! handed its capacity with the memory lifted ([`Room::capacity`]).
 //!
 //! Each placement also carries the live allocations of its host the pass decided on
 //! (`Pictured`), and the store refuses it when the host holds another: another server placed
 //! there since the pass read the job tables (an update runs two servers at once), so a room
-//! judged by this server alone, the CPU of a host booked by curve and the memory of a host whose
-//! memory the walk judges by curve among it, is never booked twice.
+//! judged by this server alone, the CPU of a host booked by curve among it, is never booked
+//! twice.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,16 +99,15 @@ struct Line {
     quota_disk_bytes: Option<u64>,
     /// What its live allocations book, and what the pass's placements on it have added.
     booking: HostBooking,
-    /// Whether the walk judges the host's memory by its jobs' curves: the line then holds no
-    /// memory bound.
-    memory_judged: bool,
+    /// Whether the walk judges the host's memory itself, slot by slot.
+    judged: bool,
 }
 
 impl Line {
-    /// The capacity the line holds a placement to: its own, with no memory bound on a host whose
-    /// memory the walk judges.
+    /// The capacity the line holds a placement to: its own, with the memory of a judged host
+    /// lifted (the walk judges it).
     fn held_to(&self) -> Capacity {
-        let memory_bytes = if self.memory_judged {
+        let memory_bytes = if self.judged {
             u64::MAX
         } else {
             self.capacity.memory_bytes
@@ -138,7 +137,7 @@ impl Room {
                     capacity: offer.capacity?,
                     quota_disk_bytes: offer.quota_disk_bytes,
                     booking: HostBooking::default(),
-                    memory_judged: false,
+                    judged: false,
                 };
                 Some((host.clone(), line))
             })
@@ -177,18 +176,19 @@ impl Room {
         })
     }
 
-    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it by its jobs'
-    /// curves: from here its line holds no memory bound ([`Room::fits`], [`Room::capacity`]) and
-    /// refuses no job by memory ([`Room::memory_refusal`]). A host with no capacity is not judged.
+    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it slot by slot
+    /// by its jobs' memory charges: from here no memory test of this ledger is made on it
+    /// ([`Room::fits`], [`Room::capacity`], [`Room::memory_refusal`]). A host with no capacity
+    /// is not judged.
     pub(crate) fn judge_memory(&mut self, host: &HostId) {
         if let Some(line) = self.lines.get_mut(host) {
-            line.memory_judged = true;
+            line.judged = true;
         }
     }
 
     /// The capacity the store holds a placement on `host` to, as this ledger holds it: the
-    /// host's own, with no memory bound on a host whose memory the walk judges
-    /// ([`Room::judge_memory`]); `None` for a host with no capacity.
+    /// host's own, with the memory of a host the walk judges lifted ([`Room::judge_memory`]);
+    /// `None` for a host with no capacity.
     pub(crate) fn capacity(&self, host: &HostId) -> Option<Capacity> {
         self.lines.get(host).map(Line::held_to)
     }
@@ -226,12 +226,12 @@ impl Room {
     }
 
     /// Why `host` has no room for `booked` by memory, as this ledger holds it: the booked-memory
-    /// refusal of [`Room::booked_memory_refusal`]; `None` on a host whose memory the walk judges
-    /// ([`Room::judge_memory`]), which the walk refuses by curve itself, and when the host has no
-    /// capacity, `booked` is a whole host or its memory fits.
+    /// refusal of [`Room::booked_memory_refusal`]. `None` when the host has no capacity,
+    /// `booked` is a whole host, its memory fits, or the walk judges its memory
+    /// ([`Room::judge_memory`]), which refuses it itself.
     pub(crate) fn memory_refusal(&self, host: &HostId, booked: Booked) -> Option<Refusal> {
         let line = self.lines.get(host)?;
-        if line.memory_judged {
+        if line.judged {
             return None;
         }
         self.booked_memory_refusal(host, booked)

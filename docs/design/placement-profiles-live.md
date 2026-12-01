@@ -962,8 +962,7 @@ against them, not built in this one.
 - **Memory curves (remaining maximum)** (question 4). In shadow the projection is per slot, not the remaining
   maximum: a job is projected to hold each slot's 90th percentile, and the margin and the residual carry the risk.
   Booking by it is designed and built in [memory-over-time.md](memory-over-time.md), on every curve host
-  unless `--memory-curve-hosts` narrows them; it now books each job's full memory curve at its own age, slot by
-  slot, as the CPU curve is booked.
+  unless `--memory-curve-hosts` narrows them.
 - **A wait bound after which a job is tested with its flat number** (question 7). It placed the jobs that waited
   where their bursts did not fit.
 - **Throttling or killing on a wrong estimate.** Ruled out by the owner (`cpu-over-time.md` section 7).
