@@ -162,6 +162,14 @@ process, on a stop and after a crash, so the supervisors and the containers outl
   (`js-agent: warning: crun: removed the lease of job <id>: <reason>`), and the server finds that
   job lost because the agent no longer lists it. Each job taken over is logged too
   (`js-agent: warning: crun: adopted job <id>`).
+- **A restart onto a changed unit** whose cgroup moved (a new `Slice=`, from a package install
+  and a restart with no update hook, for example) leaves the jobs in the old unit's cgroup tree,
+  while systemd starts the new agent in the new one. The new agent takes over each job whose
+  record names a lease cgroup of that earlier tree (a directory under the cgroup mount, named for
+  the lease, in a cgroup named `actions`), and measures, stops and removes it there; a lease it
+  cannot take over is ended and removed in that cgroup too. This does not help on systemd 258
+  or newer when the unit's cgroup stays where it was: there the start is refused while jobs are
+  left, and `crun-start-refused` ends them (see the unit's `ExecStopPost=`).
 - **A job's wall limit** counts the time the job ran with no agent, but only a running agent stops
   a job: one whose limit passed while no agent ran is stopped at the new agent's first step, and
   its result says it timed out.
@@ -307,6 +315,16 @@ its steps treat the record so:
   its detail, and goes on. Otherwise it fails `state_invalid` with the record kept, and the
   detail names the first thing left (`... its rollback is not complete: <what>; the rollback step
   finishes it`).
+- `prepare` also sets a record aside when the host has left it for the release this update
+  starts from: something other than the record's own steps (a hostkeeper force, which runs no
+  hook, a manual install, another update) took the host to the update's previous release. That
+  holds for a first install whose unit is up, and for an update past its stop that returns the
+  host to another release than this update's previous one. It needs all of these: the update
+  names a previous version and release, the release link is on that release, the unit is
+  active, a record that hands the runs over in place has no request left, and the lease server
+  shows a live session of that version on the runtime the settings give. It moves the record
+  aside as `record.overtaken-<target>-<ms>.json`, says so in its detail, and goes on. A read
+  that fails keeps the record, with the detail above.
 - the updater's `rollback` that follows rolls back the update on record, with the record's own
   target, previous version, digest and releases, and its detail begins `the record is of the
   update to <target>, not <ordered>`. It is refused, record kept, when the record returns the

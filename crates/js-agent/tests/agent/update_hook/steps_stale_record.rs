@@ -662,3 +662,175 @@ fn a_session_with_no_version_from_before_the_rollback_is_no_proof() {
         ),
     );
 }
+
+/// The release a hookless force brought: 1.3.5, a third release that neither the record nor the
+/// order's staged release is.
+const THIRD: &str = "1.3.5";
+
+/// The order of [`NEXT`] on a host that something other than the record took to [`THIRD`]
+/// (hostkeeper's force without the hook): the third release is laid out, the release link is on
+/// it, its agent has said hello to the lease server, and the order names it as the previous
+/// release.
+fn from_third_release(rig: &Rig) -> Params {
+    let third = rig.tmp.path().join("releases").join(THIRD);
+    let old = rig.params.previous_release.clone().unwrap();
+    fs::create_dir_all(third.join("bin")).unwrap();
+    fs::create_dir_all(third.join("units")).unwrap();
+    fs::copy(old.join("units").join(UNIT), third.join("units").join(UNIT)).unwrap();
+    rig.world.set_link(&rig.link, &third);
+    rig.world.hello(THIRD).unwrap();
+    Params {
+        previous_version: Some(THIRD.to_owned()),
+        previous_release: Some(third),
+        ..next_order(rig)
+    }
+}
+
+/// What `prepare` says of a record of [`LEFT`] that it set aside as overtaken by `params`.
+fn overtaken(rig: &Rig, params: &Params, aside: &str) -> String {
+    format!(
+        "set aside the record of {LEFT}, which the host has left: {UNIT} runs {THIRD} on the previous release {} this order names: moved to {}",
+        params.previous_release.as_ref().unwrap().display(),
+        rig.state_dir().join(aside).display()
+    )
+}
+
+/// The record of an update to 1.4.0 that was rolled back in part (its stop begun, its start
+/// refused), and a hookless force then took the host to a third release: the next order names
+/// that release as the one that runs, the link is on it, the unit is active and the lease server
+/// shows that release's live session. The record's own rollback would take the host to 1.3.0,
+/// which is not where the order starts from; `prepare` moves the record aside as overtaken,
+/// keeps its bytes, writes the next target's record and goes on, with no act on the unit.
+///
+/// Catches the `state_invalid` the host showed for this record, which only an operator's
+/// deletion of the record cleared.
+#[test]
+fn prepare_sets_aside_a_record_the_host_has_left_by_a_hookless_force() {
+    let rig = left_by_a_refused_rollback("hook-stale-overtaken");
+    let params = from_third_release(&rig);
+    let before = rig.record_bytes().unwrap();
+    let spy = next_spy(&rig);
+    let aside = format!("record.overtaken-{LEFT}-{}.json", spy.now_ms());
+    let done = prepare(&spy, &rig, &params);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(
+        done.report.detail,
+        Some(format!(
+            "{}; {HANDOVER_NOTE}",
+            overtaken(&rig, &params, &aside)
+        ))
+    );
+    assert_eq!(fs::read(rig.state_dir().join(&aside)).unwrap(), before);
+    assert_eq!(state_files(&rig), ["record.json".to_owned(), aside]);
+    let record = rig.record().unwrap();
+    assert_eq!(record.update.target, NEXT);
+    assert_eq!(record.update.previous.as_deref(), Some(THIRD));
+    assert_eq!(spy.act_names(), Vec::<String>::new());
+    assert_eq!(rig.world.show(UNIT).unwrap().active, "active");
+}
+
+/// The overtaken record is also set aside when the lease server reports no version or no runtime
+/// for the session (as the rollback's hello accepts), and when the record handed the runs over in
+/// place and its request is gone.
+///
+/// Catches a check that takes a session with no version or runtime for another agent's, or that
+/// refuses an in-place record whose request was taken.
+#[test]
+fn prepare_sets_aside_an_overtaken_record_whose_session_names_no_version_or_runtime() {
+    type Make = fn(&Rig, &mut Record);
+    let cases: [(&str, Make); 3] = [
+        ("no-version", |rig, _| {
+            rig.world.alter_host(|host| host.agent_version = None)
+        }),
+        ("no-runtime", |rig, _| {
+            rig.world.alter_host(|host| host.runtime = None)
+        }),
+        ("in-place-taken", |_, record| record.in_place = true),
+    ];
+    for (name, make) in cases {
+        let rig = left_by_a_refused_rollback(&format!("hook-stale-overtaken-{name}"));
+        let params = from_third_release(&rig);
+        let mut record = rig.record().unwrap();
+        make(&rig, &mut record);
+        rig.put_record(&record);
+        let spy = next_spy(&rig);
+        let aside = format!("record.overtaken-{LEFT}-{}.json", spy.now_ms());
+        let done = prepare(&spy, &rig, &params);
+        assert_eq!(done.outcome, Outcome::Success, "{name}: {done:?}");
+        assert!(
+            done.report
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with(&overtaken(&rig, &params, &aside))),
+            "{name}: {done:?}"
+        );
+        assert_eq!(rig.record().unwrap().update.target, NEXT, "{name}");
+        assert_eq!(spy.act_names(), Vec::<String>::new(), "{name}");
+    }
+}
+
+/// Each thing the overtaken check reads, failing alone, keeps the record with the detail it had
+/// before: the order names no previous version or no previous release, the link is elsewhere,
+/// the unit is not up or cannot be read, an in-place request is pending or cannot be looked at,
+/// and the lease server cannot be read, shows no live session, or shows another version or
+/// runtime. No act, no file moved.
+///
+/// Catches an overtaken check that sets the record aside on less than all of it.
+#[test]
+fn prepare_keeps_a_record_when_any_one_proof_that_the_host_has_left_it_fails() {
+    type Make = fn(&Rig, &Spy<'_>, &mut Record, &mut Params);
+    let cases: [(&str, Make); 12] = [
+        ("no-version", |_, _, _, params| {
+            params.previous_version = None;
+        }),
+        ("no-release", |_, _, _, params| {
+            params.previous_release = None;
+        }),
+        ("first-install-order", |_, _, _, params| {
+            params.previous_version = None;
+            params.previous_release = None;
+        }),
+        ("link-elsewhere", |rig, _, _, _| {
+            rig.updater_links_previous()
+        }),
+        ("unit-down", |rig, _, _, _| {
+            rig.world.seed_unit(UNIT, "failed", "failed")
+        }),
+        ("unit-unread", |_, spy, _, _| spy.fail("show")),
+        ("in-place-pending", |_, spy, record, _| {
+            record.in_place = true;
+            StateView::request_handover(spy).unwrap();
+        }),
+        ("in-place-unread", |_, spy, record, _| {
+            record.in_place = true;
+            spy.fail("pending");
+        }),
+        ("lease-unread", |_, spy, _, _| spy.fail("host")),
+        ("not-live", |rig, _, _, _| {
+            rig.world.alter_host(|host| host.state = "lost".to_owned())
+        }),
+        ("other-version", |rig, _, _, _| {
+            rig.world.hello(LEFT).unwrap()
+        }),
+        ("other-runtime", |rig, _, _, _| {
+            rig.world
+                .alter_host(|host| host.runtime = Some("sandbox-exec".to_owned()))
+        }),
+    ];
+    for (name, make) in cases {
+        let rig = left_by_a_refused_rollback(&format!("hook-stale-overtaken-kept-{name}"));
+        let mut params = from_third_release(&rig);
+        let spy = next_spy(&rig);
+        let mut record = rig.record().unwrap();
+        make(&rig, &spy, &mut record, &mut params);
+        rig.put_record(&record);
+        spy.acts.borrow_mut().clear();
+        let before = rig.record_bytes().unwrap();
+        let done = prepare(&spy, &rig, &params);
+        let detail = kept(&format!(
+            "the update to {LEFT} returns the host to 1.3.0 at {}, not to the previous release the params table names: run its rollback with the params it was written under",
+            rig.params.previous_release.as_ref().unwrap().display()
+        ));
+        refused_as_is(&rig, &spy, &done, &before, &detail);
+    }
+}

@@ -56,19 +56,12 @@ use rustix::io::Errno;
 use crate::lifecycle::scratch_volume::{self, VolumeError};
 use crate::update_hook::{Class, Done, Manager, Params, Reason, SCRATCH_ROOT_KEY};
 
-pub use crate::lifecycle::scratch_volume::{DATA_VOLUME, DISKUTIL, SCRATCH_VOLUME};
+pub use crate::lifecycle::scratch_volume::{
+    DATA_VOLUME, DISKUTIL, MOUNT_POINT_MODE, QUOTA_TENTHS, SCRATCH_VOLUME,
+};
 
 use super::prepare::deferred;
 use super::{Env, PathFacts, failure};
-
-/// The mode of the scratch volume's mount point: search only for others, so that a lease user
-/// can walk down through it to the bundle store beside the scratch root and cannot list it.
-pub const MOUNT_POINT_MODE: u32 = 0o711;
-
-/// The scratch volume's quota, in tenths of its container's free space when it is made: a
-/// ceiling on what jobs write there, so that the rest of that space stays for the system and the
-/// state root unless they fill it themselves.
-pub const QUOTA_TENTHS: u64 = 9;
 
 /// The copy of the file system table that an earlier release's host setup wrote beside
 /// `/etc/fstab` and then could not rename over it: the setup removes it.
@@ -200,36 +193,9 @@ fn shared(env: &Env<'_>, params: &Params, dir: &Path) -> Result<bool, Done> {
 /// Gives the scratch root its volume: found in the Data volume's container or made there, and
 /// mounted on `mount`, the scratch root's parent.
 fn volume(env: &Env<'_>, params: &Params, mount: &Path) -> Result<(), Done> {
-    let found = scratch_volume::find(env.runner).map_err(volume_missing(params))?;
-    let volume = match found.volume {
-        Some(volume) => volume,
-        None => {
-            let quota = format!("{}G", found.free / 10 * QUOTA_TENTHS / 1_000_000_000);
-            let container = found.reference.as_str();
-            let add: [&str; 8] = [
-                "apfs",
-                "addVolume",
-                container,
-                "APFS",
-                SCRATCH_VOLUME,
-                "-quota",
-                &quota,
-                "-nomount",
-            ];
-            env.ports.point();
-            command(env, params, DISKUTIL, &add)?;
-            let listed = scratch_volume::listed(env.runner, container);
-            listed.map_err(volume_missing(params))?.volume.ok_or_else(|| {
-                missing(
-                    params,
-                    format!(
-                        "{DISKUTIL} does not list {SCRATCH_VOLUME} in {container} after it made it"
-                    ),
-                )
-            })?
-        }
-    };
-    scratch_volume::mount_on(env.runner, &|| env.ports.point(), &volume, mount)
+    let point = || env.ports.point();
+    scratch_volume::find_or_make(env.runner, &point)
+        .and_then(|volume| scratch_volume::mount_on(env.runner, &point, &volume, mount))
         .map_err(volume_missing(params))
 }
 

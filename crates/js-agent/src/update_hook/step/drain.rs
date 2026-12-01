@@ -3,20 +3,24 @@
 //! its own.
 //!
 //! In this order:
-//! 1. the hold file is written in the agent's state root (see [`crate::lifecycle::hold`]),
-//!    unless one is there: from then on the agent starts no work, cordons the host itself after
-//!    each hello and renews the cordon, so the host stays out of service when this step is
-//!    killed, the host reboots or the run halts. The file notes whether a cordon was in force
-//!    before (an operator's, which `resume` then leaves) and the host facts, which `resume`
-//!    compares. A hold that a `resume` began to end and did not finish is written again with
-//!    its note;
+//! 1. the hold file is written in the agent's state root (see [`crate::lifecycle::hold`]):
+//!    from then on the agent starts no work, cordons the host itself after each hello and
+//!    renews the cordon, so the host stays out of service when this step is killed, the host
+//!    reboots or the run halts. The file notes whether a cordon was in force before (an
+//!    operator's, which `resume` then leaves), the host facts, which `resume` compares, and the
+//!    time the hold lapses at, [`HOLD_SECS`] after the write: a run that never comes back to
+//!    `resume` gives the host back to the agent then. A hold that is there already (an earlier
+//!    drain's, lapsed or not, or one a `resume` began to end and did not finish) is written
+//!    again with its own note and a fresh expiry;
 //! 2. the host is cordoned through the lease server's own-host route, with the host's own
 //!    credential and no holder, which extends the cordon in force whoever placed it, and the
 //!    cordon is asked again once half of `cordon_lease_secs` has passed. While the server does
 //!    not know the host (its hello has not reached the server, `unknown-host`) the step waits,
 //!    and cordons as soon as the server knows it;
 //! 3. the host is read (`GET /v1/hosts/{id}`) until it is idle by the test `js-agent cordon`
-//!    uses: no lease, not releasing, no mark. Then the step succeeds.
+//!    uses: no lease, not releasing, no mark. Then the step succeeds. While it waits, the hold
+//!    is written again with a fresh expiry at least every [`HOLD_REFRESH_SECS`], so a long drain
+//!    never lapses.
 //!
 //! The wait has no bound unless the params name a deadline (`updater.drain_deadline_unix`).
 //! An idle host succeeds whatever the deadline. Once a deadline has passed with the host not
@@ -25,7 +29,8 @@
 //! that refuses or cannot be reached fails the step (`lease_unreachable`); the hold stays, and
 //! the agent keeps the host cordoned.
 //!
-//! Run twice, the second run finds the hold and the cordon in force and changes neither: a
+//! Run twice, the second run finds the hold and the cordon in force and changes nothing but their
+//! expiries: the hold is written again with its own note and the expiry of the second run, and a
 //! cordon asked again at the same time keeps its expiry.
 
 use std::time::Duration;
@@ -35,7 +40,7 @@ use crate::update_hook::{
     Class, Done, DrainParams, HoldState, LeaseError, Outcome, POLL_SECS, Reason, Report,
 };
 
-use super::held::Note;
+use super::held::{HOLD_REFRESH_SECS, HOLD_SECS, Note};
 use super::resume::put_back;
 use super::{MaintainEnv, hold_failure, lease_failure, success};
 
@@ -45,12 +50,17 @@ pub fn drain(env: &MaintainEnv<'_>, params: &DrainParams) -> Done {
 }
 
 fn run(env: &MaintainEnv<'_>, params: &DrainParams) -> Result<Done, Done> {
-    let note = hold(env)?;
+    let mut renewed_ms = env.clock.now_ms();
+    let note = hold(env, renewed_ms)?;
     let half_lease_ms = params.cordon_lease_secs.saturating_mul(500);
     // When the cordon was last asked for and placed; `None` until the server knows the host.
     let mut cordoned_ms: Option<u64> = None;
     loop {
         let now = env.clock.now_ms();
+        if now.saturating_sub(renewed_ms) >= HOLD_REFRESH_SECS * 1000 {
+            write(env, &note, now)?;
+            renewed_ms = now;
+        }
         if cordoned_ms.is_none_or(|at| now.saturating_sub(at) >= half_lease_ms) {
             cordoned_ms = cordon(env, params)?.then_some(now);
         }
@@ -70,20 +80,30 @@ fn run(env: &MaintainEnv<'_>, params: &DrainParams) -> Result<Done, Done> {
     }
 }
 
-/// Writes the hold file unless one is there, and returns its note.
-fn hold(env: &MaintainEnv<'_>) -> Result<Note, Done> {
-    let text = match env.holds.state().map_err(hold_failure)? {
-        HoldState::Held(text) => return Ok(Note::parse(&text)),
-        HoldState::Releasing(text) => text,
+/// Writes the hold file, with the note of the hold that is there (a hold a `resume` began to
+/// end included) or a new one, and returns the note.
+fn hold(env: &MaintainEnv<'_>, now_ms: u64) -> Result<Note, Done> {
+    let note = match env.holds.state().map_err(hold_failure)? {
+        HoldState::Held(text) | HoldState::Releasing(text) => Note::parse(&text),
         HoldState::Free => Note {
             cordoned_before: cordoned(env)?,
             facts: env.facts.read().ok(),
-        }
-        .text(),
+            expires_unix: None,
+        },
     };
+    write(env, &note, now_ms)?;
+    Ok(note)
+}
+
+/// Writes the hold file with `note` and the expiry [`HOLD_SECS`] after `now_ms`.
+fn write(env: &MaintainEnv<'_>, note: &Note, now_ms: u64) -> Result<(), Done> {
+    let text = Note {
+        expires_unix: Some((now_ms / 1000).saturating_add(HOLD_SECS)),
+        ..note.clone()
+    }
+    .text();
     env.gate.point();
-    env.holds.hold(&text).map_err(hold_failure)?;
-    Ok(Note::parse(&text))
+    env.holds.hold(&text).map_err(hold_failure)
 }
 
 /// Whether a cordon is in force on the host before the drain places one: an operator's, or

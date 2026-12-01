@@ -7,7 +7,7 @@
 //! releases: [`ordered`]); a record of the same target that disagrees in anything else, and a
 //! record that breaks a rule of its own, are refused (`state_invalid`) by every step.
 //!
-//! `prepare` moves such a record aside, never deletes it, and goes on, in two cases:
+//! `prepare` moves such a record aside, never deletes it, and goes on, in three cases:
 //!
 //! - *superseded* (`record.superseded-<target>-<ms>.json`): it never reached its commit (see
 //!   [`begun`]: an update's stop, a first install's move of the link), or it is a first
@@ -19,17 +19,28 @@
 //!   is on that release, the unit is active, the record does not say the agent that runs is the
 //!   one the update started, an in-place hand-back has no request left (`in_place`), and the
 //!   lease server shows the previous agent's live session (as `rollback` judges its hello). Its
-//!   `rollback` would only wait for that hello and delete the record.
+//!   `rollback` would only wait for that hello and delete the record;
+//! - *overtaken* (`record.overtaken-<target>-<ms>.json`): a first install whose unit is up, or an
+//!   update past its stop that returns the host to another release than this order's previous
+//!   one, when the host already is what this order starts from: the params name a previous
+//!   version and release, the release link is on that release, the record's unit is active, an
+//!   in-place record has no request left, and the lease server shows a live session of that
+//!   version and of the runtime the settings give. Something other than the record took the host
+//!   to that release (hostkeeper's force without the hook, a manual install, another update),
+//!   and the record's own `rollback` would take the host to another release than the one this
+//!   order starts from, or stop the agent that runs. Any of those reads that fails keeps the
+//!   record.
 //!
 //! The step's last line names the file. A cordon the record marked as its own is left to lapse
 //! within one lease: the new update finds it in force and, not knowing it as its own, neither
 //! renews nor lifts it.
 //!
-//! Every other record of another target still guards the host (`state_invalid`), and the detail
-//! says why it is kept: a first install whose agent's unit is up, starting or stopping, or
-//! cannot be read; an update past its stop whose rollback is not complete, naming the first
-//! thing left and saying that the `rollback` step finishes it; and an update that returns the
-//! host to another previous release than this order's, whose rollback only an operator can run.
+//! Every other record of another target (one the host has not left, see *overtaken*) still
+//! guards the host (`state_invalid`), and the detail says why it is kept: a first install whose
+//! agent's unit is up, starting or stopping, or cannot be read; an update past its stop whose
+//! rollback is not complete, naming the first thing left and saying that the `rollback` step
+//! finishes it; and an update that returns the host to another previous release than this
+//! order's, whose rollback only an operator can run.
 //!
 //! `rollback` rolls back the update on record (see [`for_rollback`]): given a record of another
 //! target that this hook wrote, of an update (not a first install) that returns the host to the
@@ -54,6 +65,8 @@ pub(super) enum Aside {
     Superseded,
     /// It took the host, and its rollback is complete in effect.
     RolledBack,
+    /// The host has left it: it runs the previous release this order names.
+    Overtaken,
 }
 
 /// Holds a loaded record to the rules: `Ok(None)` for a record of this update, `Ok(Some(_))` for
@@ -77,11 +90,15 @@ pub(super) fn judge(
     let Some(previous) = record.update.previous_target.as_deref() else {
         return match first_install_up(env, record) {
             None => Ok(Some(Aside::Superseded)),
+            Some(_) if overtaken(env, params, record) => Ok(Some(Aside::Overtaken)),
             Some(why) => Err(refuse(Some(why))),
         };
     };
     match left(env, params, record, previous) {
         None => Ok(Some(Aside::RolledBack)),
+        Some(_) if !returns_to_order(record, params) && overtaken(env, params, record) => {
+            Ok(Some(Aside::Overtaken))
+        }
         Some(why) => Err(refuse(Some(why))),
     }
 }
@@ -117,6 +134,41 @@ fn first_install_up(env: &Env<'_>, record: &Record) -> Option<String> {
             "the first install of {target} moved the link and the state of {unit} cannot be read: {why}"
         )),
     }
+}
+
+/// Whether the host already is what the order starts from, though `record` of another target
+/// holds it: the params name a previous version and release, the release link is on that
+/// release, the record's unit is active, a record that hands the runs over in place has no
+/// request left, and the lease server shows a live session of that version. Read in this order,
+/// stopping at the first that fails; a read that fails is not proof.
+fn overtaken(env: &Env<'_>, params: &Params, record: &Record) -> bool {
+    let (Some(version), Some(release)) = (
+        params.previous_version.as_deref(),
+        params.previous_release.as_deref(),
+    ) else {
+        return false;
+    };
+    matches!(linked(env, &params.release_link, release), Ok(true))
+        && matches!(env.ports.units.show(&record.update.unit), Ok(state) if matches!(life(&state), Life::Up))
+        && (!record.in_place || matches!(in_place::pending(env), Ok(false)))
+        && shows_session_of(env, params, version)
+}
+
+/// Whether the lease server shows the host live with a session of agent `version` on the runtime
+/// the settings give; a version or runtime the server does not report matches, as in [`hello`].
+fn shows_session_of(env: &Env<'_>, params: &Params, version: &str) -> bool {
+    let Ok(host) = env.ports.lease.host() else {
+        return false;
+    };
+    host.state == "live"
+        && host
+            .agent_version
+            .as_deref()
+            .is_none_or(|seen| seen == version)
+        && host
+            .runtime
+            .as_deref()
+            .is_none_or(|seen| seen == params.settings.hello_runtime())
 }
 
 /// What is left of the rollback of `record`, an update of another target past its stop that
@@ -255,6 +307,7 @@ pub(super) fn for_rollback(
 /// Moves `record` aside as `how` says, after a kill point, and says what was done.
 pub(super) fn set_aside(
     env: &Env<'_>,
+    params: &Params,
     held: &Held,
     record: &Record,
     how: Aside,
@@ -269,6 +322,19 @@ pub(super) fn set_aside(
             "rolled-back",
             format!(
                 "finished the record of {target}, whose rollback is complete in effect (the previous agent runs on the previous release)"
+            ),
+        ),
+        Aside::Overtaken => (
+            "overtaken",
+            format!(
+                "set aside the record of {target}, which the host has left: {} runs {} on the previous release {} this order names",
+                record.update.unit,
+                params.previous_version.as_deref().unwrap_or_default(),
+                params
+                    .previous_release
+                    .clone()
+                    .unwrap_or_default()
+                    .display()
             ),
         ),
     };
