@@ -125,6 +125,18 @@ above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with stat
 registers. The default, 0, keeps nothing. The jobs' memory does not change: leases still have no
 `memory.max`.
 
+## CPU share of the agent
+
+When it sets its cgroups up, the agent also writes `cpu.weight` 1000 to `supervisor/`, and leaves
+`actions/` at the kernel's 100. When the jobs keep every core busy, the kernel then gives the
+agent up to ten times the CPU share of all the jobs together, so a start, a stop or a heartbeat
+does not wait behind them. The weight is a share and reserves nothing: while the agent is idle,
+the jobs get every core. Each lease's own `cpu.weight`, from its booking, only divides the share
+of `actions/` among the jobs. A `CPUWeight=` on the unit would not do this, since the agent and
+the jobs are both inside the unit, and the unit sets none. To see it on a host:
+`cat /sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service/supervisor/cpu.weight` prints 1000.
+The weight is written again at every start of the agent, an in-place update included.
+
 ## When the agent stops or crashes
 
 Each job's container runs under a supervisor process of its own (the agent's binary in a helper

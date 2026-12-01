@@ -170,3 +170,28 @@ fn a_plist_without_resource_limits_reads_as_none() {
     let unterminated = "\t<key>SoftResourceLimits</key>\n\t<dict>\n\t\t<key>NumberOfFiles</key>\n\t\t<integer>65536";
     assert_eq!(number_of_files(unterminated, "SoftResourceLimits"), None);
 }
+
+/// The integer of the plist `text`'s top-level `Nice` key, or `None` when it sets none.
+fn nice(text: &str) -> Option<i32> {
+    let start = "\n\t<key>Nice</key>\n\t<integer>";
+    let rest = &text[text.find(start)? + start.len()..];
+    rest.split_once("</integer>\n")?.0.parse().ok()
+}
+
+/// The agent runs at nice -10, above the jobs it starts (which its supervisor puts back at 0),
+/// so a Mac its jobs keep busy still takes a start at once; the pf daemon, which runs for a
+/// moment every 30 s, keeps launchd's default. Catches a plist that drops the agent's `Nice`
+/// (the agent would wait behind its jobs again), sets it at or above 0, or sets a
+/// `ProcessType`, which would change how the jobs it starts are scheduled.
+#[test]
+fn the_agent_runs_above_its_jobs_at_nice_minus_ten_and_the_pf_daemon_at_the_default() {
+    let text = agent().render();
+    assert_eq!(nice(&text), Some(-10), "{text}");
+    assert!(!text.contains("ProcessType"), "{text}");
+    assert_eq!(nice(&pf_pool_plist()), None);
+    assert_eq!(
+        nice("\n\t<key>Nice</key>\n\t<integer>low</integer>\n"),
+        None
+    );
+    assert_eq!(nice("\n\t<key>Nice</key>\n\t<integer>-10"), None);
+}

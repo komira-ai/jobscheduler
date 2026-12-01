@@ -124,6 +124,13 @@ jobs:
       - name: Run the supervisor's root tests as root
         if: ${{ !cancelled() }}
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-agent --test mac_supervisor_root --locked -- --ignored --nocapture --test-threads=1
+      # js-vmm lease's root test (crates/js-vmm/tests/lease_nice.rs, `#[ignore]`, so the run above
+      # lists it as ignored): started at the agent's nice -10, which only root may give a process,
+      # `lease` serves at 0, so a VM job runs behind the agent. After the cache is saved, as it
+      # leaves root-owned files in target, and whatever the steps above ended with.
+      - name: Run js-vmm lease's root test as root
+        if: ${{ !cancelled() }}
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-vmm --test lease_nice --locked -- --ignored --nocapture --test-threads=1
       # The native runtime's root tests (crates/js-agent/tests/native_privileged.rs, each
       # `#[ignore]` by name in the run above): a real account pool over the Mac's directory and
       # processes, the real supervisor, the run directories given to the slot account, a stop

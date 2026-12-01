@@ -19,9 +19,6 @@
 //! mac-root-tests` deletes what is left). The pool's state (its ledger) and the accounts'
 //! homes are made below the directory; the accounts' per-user folders are the system's, in
 //! `/private/var/folders`. Never run it on a production host.
-//!
-//! The file builds on every platform, so clippy reads it on Linux; run anywhere but macOS,
-//! each test stops at its first line.
 
 #![cfg(target_os = "macos")]
 
@@ -53,11 +50,14 @@ use serde_json::json;
 /// The variable naming the directory the tests work in.
 const ROOT: &str = "JS_NATIVE_PRIV_ROOT";
 
-// For real: a job on loopback, a job's mounts, a run's output put, and the VM runtime.
+// For real: a job on loopback, a job's mounts, the nice a job runs at, a run's output put, and
+// the VM runtime.
 #[path = "native_privileged/loopback.rs"]
 mod loopback;
 #[path = "native_privileged/mount.rs"]
 mod mount;
+#[path = "native_privileged/nice.rs"]
+mod nice;
 #[path = "native_privileged/put.rs"]
 mod put;
 #[path = "native_privileged/vm.rs"]

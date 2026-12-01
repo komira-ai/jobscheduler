@@ -2108,6 +2108,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-virtualization",
  "plist",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

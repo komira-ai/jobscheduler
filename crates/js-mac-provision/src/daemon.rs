@@ -20,6 +20,14 @@
 //! jobs it starts inherit its limit. The kernel holds the limit to its own per-process
 //! cap (`kern.maxfilesperproc`) where that is lower.
 //!
+//! The agent runs at nice -10 (`Nice`), above the jobs it runs, so a Mac kept busy by its jobs
+//! still takes a start at once: the Mac's form of the `cpu.weight` the Linux agent gives its own
+//! cgroup. A child inherits its parent's nice, so each process the agent starts to run a job puts
+//! a nice below 0 back at 0 before the job runs: the supervisor of a native job (`js-agent`'s
+//! `mac_supervisor`, its `limits` step), and `js-vmm lease`, for itself and the VM helpers it
+//! starts. A job runs at the nice it had before, and nothing caps its threads. `ProcessType` stays unset:
+//! the jobs keep the scheduling they had, and the nice alone puts the agent above them.
+//!
 //! The pf daemon is of another kind: it runs at load and every [`PF_POOL_INTERVAL_SECS`]
 //! seconds, as root, and each run is `js-agent` [`PF_ANCHOR_VERB`] `--flags-file`
 //! [`FLAGS_FILE`], which loads the anchor the agent's own flags name unless it is in force
@@ -53,6 +61,8 @@ pub const GATE: &str = FLAGS_FILE;
 pub const AGENT_EXIT_TIMEOUT_SECS: u32 = 120;
 /// The open-files limit, soft and hard, of the agent.
 const OPEN_FILES: u32 = 65536;
+/// The agent's nice value (`Nice`): above the jobs, which run at 0.
+const AGENT_NICE: i32 = -10;
 /// Seconds launchd waits between two starts of a daemon.
 pub const THROTTLE_SECS: u32 = 30;
 /// The label of the daemon that keeps the pool's pf anchor loaded.
@@ -147,6 +157,7 @@ impl Daemon {
                 "\t<key>{key}</key>\n\t<dict>\n\t\t<key>NumberOfFiles</key>\n\t\t<integer>{OPEN_FILES}</integer>\n\t</dict>"
             );
         }
+        let _ = writeln!(text, "\t<key>Nice</key>\n\t<integer>{AGENT_NICE}</integer>");
         let _ = writeln!(
             text,
             "\t<key>StandardOutPath</key>\n\t<string>{LOG_DIR}/{}.log</string>",

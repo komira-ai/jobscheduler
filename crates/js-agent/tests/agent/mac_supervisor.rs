@@ -169,11 +169,22 @@ mod macos {
         folders: &Folders,
         spec: &SuperviseSpec,
     ) -> (Output, Option<Ready>, Option<ExitRecord>) {
+        supervised_through(folders, spec, &[])
+    }
+
+    /// [`supervised`], with the verb started through the command `through` (`nice -n 5`).
+    fn supervised_through(
+        folders: &Folders,
+        spec: &SuperviseSpec,
+        through: &[&str],
+    ) -> (Output, Option<Ready>, Option<ExitRecord>) {
         let path = folders.records.join("spec.json");
         fs::write(&path, serde_json::to_string(spec).unwrap()).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let output = Command::new("/bin/sh")
-            .args(["-c", CLEAN_START, "sh", AGENT, VERB, "--spec"])
+            .args(["-c", CLEAN_START, "sh"])
+            .args(through)
+            .args([AGENT, VERB, "--spec"])
             .arg(&path)
             .output()
             .unwrap();
@@ -213,6 +224,32 @@ mod macos {
                 usage: Some(usage),
             }
         );
+    }
+
+    /// A supervisor started at nice 5 (what an agent an operator ran behind other work would
+    /// pass on) starts its job at 5: only a nice below 0, the agent's -10, is put back at 0, and
+    /// one at or above 0 is left, as no user but root may lower it. The test's user cannot go
+    /// below 0; the root test `a_job_runs_at_nice_zero_behind_an_agent_at_minus_ten`
+    /// (`tests/native_privileged/nice.rs`) shows -10 put back at 0. Catches a supervisor that
+    /// sets 0 whatever it inherited, which fails the `limits` step of every job such an agent
+    /// starts.
+    #[test]
+    fn a_nice_at_or_above_zero_is_left_as_the_supervisor_inherited_it() {
+        let folders = Folders::new("supervisor-nice");
+        let job = spec(
+            &folders,
+            OPEN,
+            &[],
+            "/bin/sh",
+            &["-c", "/bin/ps -o nice= -p $$"],
+        );
+        let (output, _, exit) = supervised_through(&folders, &job, &["/usr/bin/nice", "-n", "5"]);
+        assert_eq!(
+            exit.map(|exit| exit.ended),
+            Some(Ended::Exited(0)),
+            "{output:?}"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "5");
     }
 
     /// A job that kills itself with signal 9: `Signalled(9)`, status 137. Catches a signal read

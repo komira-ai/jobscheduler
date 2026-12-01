@@ -94,6 +94,14 @@
 #   (no ExecStartPre=)    the agent makes its state root (mode 0700) and its scratch root (mode
 #                         0711) itself at start when they are missing, the leaf only; the
 #                         tmpfiles file is applied at boot and by the setup script
+#   (no CPUWeight=)       the agent outweighs its jobs inside the unit, not here: at start it
+#                         writes cpu.weight 1000 on <unit>/supervisor, its own leaf, while
+#                         <unit>/actions, which holds every lease cgroup, keeps the kernel's
+#                         100, so under contention the agent gets up to ten times the CPU share
+#                         of all jobs together and takes a start at once. CPUWeight= would weigh
+#                         the unit against the other units of jobscheduler.slice, and the agent
+#                         and the jobs are both inside it. No IOWeight= either: the agent's
+#                         state is on the root disk, the jobs write to the scratch disk
 #   ExecStopPost=/usr/bin/js-agent crun-start-refused --result ${SERVICE_RESULT}
 #                         systemd 258 or newer clones the first process of a start into the
 #                         unit's own cgroup and moves it to <unit>/supervisor only after, and the
