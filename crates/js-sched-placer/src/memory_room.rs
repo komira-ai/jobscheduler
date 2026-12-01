@@ -201,7 +201,7 @@ impl Engine {
 
     /// What `read` reads of the memory curve `key`'s class charges for a flat booking of `flat`
     /// at `now` (`None`: it books flat), the curve read once a walk.
-    fn with_memory_charge<T>(
+    pub(super) fn with_memory_charge<T>(
         &mut self,
         (key, flat): (&Key, u64),
         now: FarmTime,

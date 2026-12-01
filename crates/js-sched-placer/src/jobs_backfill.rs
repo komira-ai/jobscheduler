@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_sched::{QueueBackfill, Request};
-use js_sizing::CURVE_SLOTS;
+use js_sizing::{CURVE_SLOTS, MemoryCurve};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
@@ -141,8 +141,10 @@ impl Engine {
             .flatten();
         let key = cpu.and(self.memory_key_of(&walker.job));
         let flat = walker.charge.memory_bytes;
-        let curve = key.and_then(|key| self.memory_charge(&key, flat, now));
-        let held = curve.map(|curve| (0..CURVE_SLOTS).map(|k| curve.charge(0, k)).collect());
+        let charges = |curve: Option<&MemoryCurve>| {
+            curve.map(|curve| (0..CURVE_SLOTS).map(|k| curve.charge(0, k)).collect())
+        };
+        let held = key.and_then(|key| self.with_memory_charge((&key, flat), now, charges));
         let memory = held.and_then(|held: Vec<u64>| ends(&held));
         cpu.zip(memory).map(|(cpu, memory)| cpu.max(memory))
     }
