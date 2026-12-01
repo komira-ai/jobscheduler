@@ -34,9 +34,10 @@ const NOW_MS: u64 = 5_000_000;
 /// What host `a` reads in use before the walk beside its jobs: 1 GiB, which no job accounts for.
 const USED: u64 = GIB;
 
-/// `mib` with the margin of the flat memory booking, in bytes: `mib + ceil(mib / 5) + 128 MiB`.
+/// `mib` with the margin of the flat memory booking, in bytes: `bytes + ceil(bytes / 5) + 128 MiB`.
 fn margined(mib: u64) -> u64 {
-    (mib + mib.div_ceil(5) + 128) * MIB
+    let bytes = mib * MIB;
+    bytes + bytes.div_ceil(5) + 128 * MIB
 }
 
 /// What a job of `compile` is charged at its peak, and of `short` or `long` while it runs.
@@ -167,13 +168,13 @@ fn queued(tables: &Tables, names: &[(&str, &str)]) -> Vec<JobRecord> {
 
 /// Asserts that five compiles early in their run, whose peaks come late, leave room now for a
 /// short job that ends before their peaks, and not for a long one that would hold its memory
-/// through them. Host `a` is held to 96 GiB. Five compiles queued at once are each charged 1357
+/// through them. Host `a` is held to 96 GiB. Five compiles queued at once are each charged 1356.8
 /// MiB (1 GiB with the margin) for their first 40 s and 18 560 MiB (15 GiB with the margin) for
 /// the 20 s after, so the walk places all five: 92 800 MiB with the 1 GiB the host reads beside
-/// them fits at their peak. The short job behind them (9 959 MiB for 10 s) is placed beside
-/// them: their first slots hold 6 785 MiB. The long job behind it (9 959 MiB for 60 s) is refused
+/// them fits at their peak. The short job behind them (9 958.4 MiB for 10 s) is placed beside
+/// them: their first slots hold 6 784 MiB. The long job behind it (9 958.4 MiB for 60 s) is refused
 /// as `memory-curve` at slot 20, the compiles' peak, with 92 800 MiB and the 1 GiB beside them
-/// counted, its 9 959 MiB new and the 96 GiB limit. Charged one remaining peak from their first
+/// counted, its 9 958.4 MiB new and the 96 GiB limit. Charged one remaining peak from their first
 /// second, the five compiles were 92 800 MiB at every slot, and the short job did not fit beside
 /// them (the arithmetic is asserted too). Catches a running job charged its late peak from its
 /// first second, which holds hosts empty while their jobs hold little, and a short job charged
@@ -198,7 +199,7 @@ fn compiles_whose_peaks_come_late_leave_room_now_for_a_job_that_ends_before_them
     assert_eq!(walked.refused, Some(refused));
     assert_eq!(walked.refusals, 1);
     // Charged one remaining peak each, the five compiles held `at_peak` at every slot, and the
-    // short job's 9 959 MiB did not fit beside them.
+    // short job's 9 958.4 MiB did not fit beside them.
     assert!(at_peak + eight() > room);
     let charge = engine.remaining.charges[&host("a")].clone();
     assert_eq!(charge.held_at(0), 5 * margined(1024) + eight() + USED);

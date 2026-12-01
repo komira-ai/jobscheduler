@@ -176,8 +176,8 @@ fn verdicts(engine: &Engine) -> ((u64, u64, u64), u64) {
 /// counts nothing, but starts the job's time. Ten seconds on, the running job has ended and the
 /// placement is counted sooner by 10 000 ms and logged with the job, its class and its host, and
 /// the host's charge then includes the new job's charge from age 0 (its 10 GiB at every slot).
-/// `rise` is charged 743 MiB for its first 40 s, 2586 MiB for the next 20 s and nothing after at
-/// age 0; `short`, whose curve is flat, is charged 2 GiB with the margin at age 0 and its flat
+/// `rise` is charged 742.4 MiB (512 MiB with the margin) for its first 40 s, 2585.6 MiB for the
+/// next 20 s and nothing after at age 0; `short`, whose curve is flat, is charged 2 GiB with the margin at age 0 and its flat
 /// booking at every slot once a job has outlived its runs. Catches a running job charged at its
 /// flat booking to its end, a charge that does not follow the runs slot by slot, a placement that
 /// is not counted, and a time that is not kept from the first walk.
@@ -202,7 +202,7 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     assert_eq!(short_curve.ahead(50_000), vec![RUNNING_FLAT; CURVE_SLOTS]);
     let rise_curve = charged(&mut engine, &rise).unwrap();
     let young = [
-        vec![743 * MIB; 20],
+        vec![512 * MIB + (512 * MIB).div_ceil(5) + 128 * MIB; 20],
         vec![margined; 10],
         vec![0; CURVE_SLOTS - 30],
     ]
