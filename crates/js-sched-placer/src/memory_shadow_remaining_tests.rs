@@ -1,15 +1,17 @@
-//! What the memory shadow counts of the remaining maximum (`docs/design/memory-over-time.md`,
-//! section 2) beside the per-slot curve's counts: placements the remaining maximum would have made
-//! at the same walk, sooner, or not at all, and each host's charge `H` compared with its readings.
+//! What the memory shadow counts of the memory charge (`docs/design/memory-over-time.md`,
+//! section 2) beside the per-slot curve's counts: placements the charge would have made at the
+//! same walk, sooner, or not at all, and the fullest slot of each host's charge `H` compared with
+//! its readings.
 //! Walked at farm times the tests set over a host whose room holds it to 20 GiB of memory. A class
 //! `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is taught 24 runs; a class
-//! `short` holds 2 GiB throughout its 20 s, so its curve is flat. Both are charged their remaining
-//! maximum from their first kept run. A queued job here names its memory (10 GiB), so its flat booking and its age-0
-//! charge are the same figure.
+//! `short` holds 2 GiB throughout its 20 s, so its curve is flat. Both are charged at each slot
+//! ahead ([`js_sizing::MemoryCurve::ahead`]) from their first kept run. A queued job here names its
+//! memory (10 GiB), so its flat booking and its charge at every slot from age 0 are the same figure.
 
 use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, Needs};
+use js_sizing::CURVE_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
@@ -26,6 +28,8 @@ use crate::sizes::{Curves, JobSizes, class_name};
 const NOW_MS: u64 = 5_000_000;
 
 const GIB: u64 = 1 << 30;
+
+const MIB: u64 = 1 << 20;
 
 /// The memory the room holds host `a` to.
 const ROOM: u64 = 20 * GIB;
@@ -165,14 +169,18 @@ fn verdicts(engine: &Engine) -> ((u64, u64, u64), u64) {
 
 /// Asserts the sooner placement: a running job of `rise`, 50 s old, books 12 GiB flat on a host of
 /// 20 GiB, so a queued job naming 10 GiB waits by the flat booking; the class has kept runs, so
-/// the job is charged its remaining maximum (about 2.5 GiB), the host's charge `H` is
-/// the 3 GiB its fresh reading shows, and 3 + 10 GiB fits: the first walk places nothing and
+/// the job is charged by its runs at each slot ahead (2586 MiB, the 2 GiB its runs held with the
+/// margin, for the five slots until they ended at 60 s, and nothing after), the host's charge `H`
+/// is the 3 GiB its fresh reading shows at those slots (the 486 MiB beyond the job's charge now
+/// stays at every slot) and 3 + 10 GiB fits at every slot: the first walk places nothing and
 /// counts nothing, but starts the job's time. Ten seconds on, the running job has ended and the
 /// placement is counted sooner by 10 000 ms and logged with the job, its class and its host, and
-/// the host's charge then includes the new job's age-0 charge (its 10 GiB). `short`, whose curve is
-/// flat, is charged 2 GiB with the margin at age 0 and its flat booking once a job has outlived
-/// its runs. Catches a running job charged at its flat booking to its end, a
-/// placement that is not counted, and a time that is not kept from the first walk.
+/// the host's charge then includes the new job's charge from age 0 (its 10 GiB at every slot).
+/// `rise` is charged 743 MiB for its first 40 s, 2586 MiB for the next 20 s and nothing after at
+/// age 0; `short`, whose curve is flat, is charged 2 GiB with the margin at age 0 and its flat
+/// booking at every slot once a job has outlived its runs. Catches a running job charged at its
+/// flat booking to its end, a charge that does not follow the runs slot by slot, a placement that
+/// is not counted, and a time that is not kept from the first walk.
 #[test]
 fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_sooner() {
     let tables = Tables::new();
@@ -191,6 +199,17 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     let margined = 2 * GIB + (2 * GIB).div_ceil(5) + 128 * (1 << 20);
     assert_eq!(short_curve.age0(), margined);
     assert_eq!(short_curve.remaining_max(50_000), RUNNING_FLAT);
+    assert_eq!(short_curve.ahead(50_000), vec![RUNNING_FLAT; CURVE_SLOTS]);
+    let rise_curve = charged(&mut engine, &rise).unwrap();
+    let young = [
+        vec![743 * MIB; 20],
+        vec![margined; 10],
+        vec![0; CURVE_SLOTS - 30],
+    ]
+    .concat();
+    assert_eq!(rise_curve.ahead(0), young);
+    let older = [vec![margined; 5], vec![0; CURVE_SLOTS - 5]].concat();
+    assert_eq!(rise_curve.ahead(50_000), older);
     let waiting = named(&tables, "named-job");
     let (lines, _guard) = capture_targets();
     let booked = running(&mut engine, "rise-running", &rise, 50_000);
@@ -225,10 +244,11 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     assert_eq!(remaining_lines(lines.taken()), [line]);
 }
 
-/// Asserts the placement the remaining maximum would not have made: the host's fresh reading shows
+/// Asserts the placement the memory charge would not have made: the host's fresh reading shows
 /// 15 GiB in use while the room books nothing, so the flat booking places a job naming 10 GiB,
-/// while the host's charge `H` (15 GiB) and the job's 10 GiB are over the 20 GiB; it is counted
-/// and logged as later, and the host's charge then holds the 25 GiB. Catches a reading left out of
+/// while the host's charge `H` (15 GiB at every slot) and the job's 10 GiB are over the 20 GiB at
+/// the first slot; it is counted and logged as later, and the host's fullest slot then holds the
+/// 25 GiB. Catches a reading left out of
 /// the charge and a placement counted the same when the charge refuses it.
 #[test]
 fn a_placement_the_remaining_maximum_would_not_have_made_is_counted_later() {

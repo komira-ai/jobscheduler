@@ -451,6 +451,19 @@ impl Profile {
         )
     }
 
+    /// What each kept run held, with its decay weight at `at_ms`, the oldest kept run first: its
+    /// weight, its value at each start slot it reached, and its peak after 128 s when it lasted
+    /// past it.
+    pub(crate) fn held_by_run(&self, at_ms: u64) -> Vec<(u128, Vec<u32>, Option<u32>)> {
+        let weights = self.weights(at_ms);
+        let runs = self.runs.iter().zip(weights);
+        runs.map(|(run, w)| {
+            let tail = (run.tail_secs > 0).then_some(run.tail_peak);
+            (u128::from(w), run.slots.clone(), tail)
+        })
+        .collect()
+    }
+
     /// The decayed mean after 128 s at `at_ms`; `None` when no run lasted past
     /// 128 s, or every such run is too old to weigh.
     pub fn tail(&self, at_ms: u64) -> Option<u32> {
@@ -681,7 +694,7 @@ fn p90<T: Copy>(items: &[(T, u128)]) -> Option<T> {
 
 /// The 90th percentile of `samples`, each a value and its run's weight ([`p90`] over them
 /// sorted by value); their largest value when every weight is 0, and `None` with no sample.
-fn by_run_p90(mut samples: Vec<(u32, u128)>) -> Option<u32> {
+pub(crate) fn by_run_p90(mut samples: Vec<(u32, u128)>) -> Option<u32> {
     samples.sort_by_key(|sample| sample.0);
     p90(&samples).or_else(|| samples.last().map(|sample| sample.0))
 }
