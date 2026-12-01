@@ -860,6 +860,10 @@ mod pass_tests;
 mod canary_tests;
 
 #[cfg(test)]
+#[path = "curve_squeeze_tests.rs"]
+mod squeeze_tests;
+
+#[cfg(test)]
 #[path = "curve_two_servers_tests.rs"]
 mod two_servers_tests;
 

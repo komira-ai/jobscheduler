@@ -145,7 +145,7 @@ struct Burst {
 
 /// The settings of the curve mode with a CPU slack of `slack_permille` thousandths of the cores
 /// above them (0: 1.0x, 100: 1.1x).
-fn slack(slack_permille: u32) -> Settings {
+pub(super) fn slack(slack_permille: u32) -> Settings {
     let load = LoadConfig {
         s_cpu_permille: slack_permille,
         ..LoadConfig::default()
@@ -158,7 +158,7 @@ fn slack(slack_permille: u32) -> Settings {
 
 /// Holds `job` of `record`, placed on `on` with `booked` at `start_ms`, as the pass after its
 /// placement reads it from the job table: of its class, started at once.
-fn started(
+pub(super) fn started(
     engine: &mut Engine,
     (job, record): (&JobId, &JobRecord),
     on: &HostId,
