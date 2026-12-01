@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord};
+use js_jobs::{AllocationId, Booked, Capacity, JobRecord};
 use js_sched::RefusalKind;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
