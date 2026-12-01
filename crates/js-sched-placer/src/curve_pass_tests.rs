@@ -302,8 +302,9 @@ fn a_job_whose_curve_does_not_fit_is_never_placed_by_its_flat_number_and_is_plac
 /// Asserts that a job waiting for room by its curve is not starved by smaller jobs submitted
 /// after it: on the crowded host, `next` (of `early`, submitted first) waits, and the jobs
 /// `small-1` to `small-3`, each naming 1000 m (which fits the host's 6800 m left by its flat
-/// number), submitted after it, one before each pass, wait behind it at every pass,
-/// since a job that waits closes to the jobs behind it the hosts it could run on; once two of the
+/// number), submitted after it, one before each pass, wait behind it at every pass, since the
+/// job that waits holds the host it could run on and a job that names its CPU has no end the
+/// walk can tell (so it never uses a held host before the held start); once two of the
 /// running jobs are freed, one pass places `next` first and the small jobs after it, in their
 /// submit order. Catches a walk that lets later small jobs take the room a waiting curve job
 /// needs, which would keep the host from ever having room for its burst.

@@ -661,15 +661,15 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   30 s, after which the job was tested flat, was built first and removed: on a busy farm the jobs that waited were
   the ones placed flat, and curve placement became flat placement.)
   - **It cannot starve.** The walk takes the queue in its order: the higher priority first, then the earlier submit
-    less the job's class credit (`js_jobs::queue_order`, [queue-place.md](queue-place.md)). A job placed nowhere closes every host it could run on to every job behind it in the
-    walk (`js_sched::walk_in_order`), so a job submitted later, of any size, takes none of the room it waits
-    for. Each slot of its booking is held to each host's cores (section 3), so every host it can run on fits it once
-    the host's other bookings and readings leave room, an empty host first of all. A job of higher priority queued
-    after it is placed in front of it, as for any job; and nothing is marked or drained for it, so work
-    that does not walk behind it (a lease) can keep a host from ever having room.
-  - **What it costs.** While it waits, the hosts it could run on take no job behind it, so they drain toward room,
-    as for a flat job that does not fit. The wait is at most that of a flat job booking its fullest slot at every
-    slot, in the same place in the queue: wherever that job fits, the curve does.
+    less the job's class credit (`js_jobs::queue_order`, [queue-place.md](queue-place.md)). The first job placed nowhere holds the host
+    where its curve fits first, at that start (`js_sched::walk_in_order`, [queue-backfill.md](queue-backfill.md)), so a job
+    submitted later, of any size, takes none of the room it waits for there: a job behind it uses that host only if all it
+    uses ends by the start. Each slot of its booking is held to each host's cores (section 3), so the host it holds fits it
+    once the host's other bookings and readings leave room. A job of higher priority queued after it is placed in front of
+    it, as for any job; and nothing is marked or drained for it beyond the walk, so work that does not walk behind it (a
+    lease) can keep a host from ever having room.
+  - **What it costs.** While it waits, the host it holds takes no job behind it that would still run at its start, so it
+    drains toward room for it, and the other hosts keep taking the jobs behind it.
 
 ### When a memory figure is wrong
 The live mode books today's memory figure, so its fallback is today's:
@@ -836,7 +836,8 @@ against them, not built in this one.
 - **Each check.** Each of the four checks is measured at its exact boundary (15 and 16 scored runs, 80% and 80.1%,
   3 and 4 overruns, 11 and 12 usable lines) and turns no class flat.
 - **No wait bound.** A job whose curve fits no host is not placed at any wait on the injected farm clock (29.999 s,
-  30 s, an hour), and is placed by its curve as soon as room frees; jobs submitted after it wait behind it.
+  30 s, an hour), and is placed by its curve as soon as room frees; jobs submitted after it that name their CPU wait behind it on the
+  host it holds, since the walk cannot tell when they end ([queue-backfill.md](queue-backfill.md)).
 - **A curve above a host's cores.** On a host whose cores are below the job's burst, the burst books the host's
   cores: the job fits the empty host, and is refused once the host's other bookings and the held burst pass the cap.
 - **The pack share.** With curves, it equals the fullest booked slot. With every class flat, it equals today's.
