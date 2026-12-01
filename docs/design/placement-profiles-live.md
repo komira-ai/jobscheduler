@@ -254,7 +254,10 @@ learned less with every full host, the opposite of what the reading corrects.
   time-weighted, 1 where no window covers them: under a fair share every runnable thread gets the same share of a
   core, so the job asked its value times `q`, and did its work in its seconds over `q`. The series learned is that
   one, put back on points of its own granularity: the same CPU time, in less time, at more cores
-  (`crates/js-sched-placer/src/sizes_profile_demand.rs`). A run on a host that was never over its cores is learned as
+  (`crates/js-sched-placer/src/sizes_profile_demand.rs`). A point is never raised above the cores of the host the
+  run ran on: a run cannot ask more than every core there, so where its value times `q` would pass them it is read
+  at the `q` that brings it to them, at least 1. A run recorded at every core, a point recorded above them and a run
+  on a host of unknown cores are learned as recorded. A run on a host that was never over its cores is learned as
   recorded; so is a run the server did not hear the host over (a run read from the store at a start). A run whose own
   pressure says it waited is still learned only when it raises its class's level.
 - **Memory is learned as recorded.** Memory is not shared out as CPU is: a run's memory is what it held, whatever
