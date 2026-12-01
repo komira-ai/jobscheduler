@@ -654,11 +654,15 @@ fn farm(curves: Curves) -> (BTreeMap<JobId, HostId>, Vec<(JobId, bool)>) {
 /// `c`): `n0` (30 000 m) to `b` (40 000 m, against 80 000 m on `a`; `c` is full at 115 000 m),
 /// `n1` (40 000 m) to `b` again (80 000 m, against 90 000 m on `a`), `n2` and `n3` (1000 m each)
 /// to `a` (51 000 m, then 52 000 m, against 81 000 m on `b` and 86 000 m on `c`); `n4` (50 000
-/// m) fits no host (102 000 m on `a`, 130 000 m on `b`, 135 000 m on `c`), so it waits and closes
-/// every host to `n5` and `n6` behind it, which wait too. Catches a curve rule that moves a job
-/// of `shadow` or `off`, an `on` that leaves the choice among the curve hosts to the pack limit,
-/// a reading left out of the fullest slot, and a table that does not follow the walk's own
-/// placements.
+/// m) fits no host (102 000 m on `a`, 130 000 m on `b`, 135 000 m on `c`), so it waits and holds
+/// `a`, the host where it fits first (once the burst of `n2` has passed), from every job behind it
+/// whose end the walk cannot tell; `n5` (5000 m) behind it takes `b` (85 000 m), and `n6`
+/// (60 000 m) fits no host it is offered and waits. Under `shadow` and `off` no start can be told,
+/// so `n4` holds every host and the jobs behind it are placed as before backfill. Catches a curve
+/// rule that moves a job of `shadow` or `off`, an `on` that leaves the choice among the curve
+/// hosts to the pack limit, a reading left out of the fullest slot, a table that does not follow
+/// the walk's own placements, and a waiting job that holds every curve host from the jobs behind
+/// it.
 #[test]
 fn shadow_places_as_off_does_and_on_places_each_job_where_its_fullest_slot_is_lowest() {
     let off = farm(Curves::Off);
@@ -671,10 +675,16 @@ fn shadow_places_as_off_does_and_on_places_each_job_where_its_fullest_slot_is_lo
 
     let (placed, waiting) = farm(Curves::On);
     let job = |name: &str| JobId::parse(name).unwrap();
-    let expected = [("n0", "b"), ("n1", "b"), ("n2", "a"), ("n3", "a")];
+    let expected = [
+        ("n0", "b"),
+        ("n1", "b"),
+        ("n2", "a"),
+        ("n3", "a"),
+        ("n5", "b"),
+    ];
     let expected = expected.map(|(name, on)| (job(name), host(on)));
     assert_eq!(placed, BTreeMap::from(expected));
-    let waits = ["n4", "n5", "n6"].map(|name| (job(name), true));
+    let waits = ["n4", "n6"].map(|name| (job(name), true));
     assert_eq!(waiting, waits.to_vec());
 }
 
