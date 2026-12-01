@@ -168,7 +168,7 @@ B_n(H) = clamp( tail )          the slot "from 128 s on", once a kept run lasted
 clamp(x) = min( max(x, 250m), node_cores )      node_cores = the largest host's cores (sizes_profile.rs, curve_of)
 ```
 `slot_mean(s)` is the decayed mean of the slot over the kept runs that reached it, each weighted by the age of its end
-(`profile.rs`). A running job is charged by survival from the runs that reached its own slot, however few (section 3);
+(`profile.rs`). A running job is charged each slot's mean, of the runs still running there, however few (section 3);
 one whose own slot no run reached has outlived them and is charged its flat number.
 - **Why the mean of each slot, not its 90th percentile (REPLAY, below).** While the checks gated the curve, only a
   shaped class booked one, and its 90th percentile per slot was its burst where the burst came. Booked for every
@@ -391,17 +391,20 @@ Slots `k` are 0 to 63 (2 s each, the next 128 s) and `H` (from 128 s on). A job 
 that applies:
 ```
 flat job:                                   C_j(k) = flat_j                                  every k and H
-curve job, i_j < 64, slot_runs(i_j) >= 1    (its own age is inside the recorded runs), with w(x) = x / slot_runs(i_j):
-    k < 64, s < 64:                         C_j(k) = B_j(s)  * w(slot_runs(s))           0 where no run reached s
-    k < 64, s >= 64, or k = H:              C_j(k) = B_j(H)  * w(tail_runs)              past 128 s
+curve job, i_j < 64, slot_runs(i_j) >= 1    (its own age is inside the recorded runs):
+    k < 64, s < 64:                         C_j(k) = B_j(s)                              0 where no run reached s
+    k < 64, s >= 64, or k = H:              C_j(k) = B_j(H)                              0 where no run lasted past 128 s
 curve job otherwise                         (past 128 s already, or past its recorded runs):
                                             C_j(k) = B_j(H) if i_j >= 64, else flat_j     every k and H
 ```
-- `w` is never a division by 0: a job whose own age slot no kept run reached takes the last case.
-- `w(x)` is at most 1, since no more runs reach a later age than an earlier one.
+- `B_j(s)` is the mean of the runs still running at `s`, and a running job is charged it unweighted: a job charged at
+  slot `s` is one still running there, so the runs that had ended by `s` are not counted as using nothing. (It was
+  first weighted by the share of runs that lasted to `s`, `slot_runs(s) / slot_runs(i_j)`. A young job of a class
+  of mostly short runs was then charged a sliver of its long runs' use, and many such jobs fitted a host on paper and
+  ran together.)
 - A slot no kept run reached charges 0. The class's runs had all ended by then.
-A job that books flat is charged the same way, its flat number standing for `B_j` at every slot, with the survival of
-its class's profile (`Curve::level`): every class keeps a profile under `shadow` and `on`, whatever its checks, so
+A job that books flat is charged the same way, its flat number standing for `B_j` at every slot its class's runs
+reached and 0 after (`Curve::level`): every class keeps a profile under `shadow` and `on`, whatever its checks, so
 only a job that named its CPU, whose class has no profile yet, or whose start the placer has not read yet (its age is
 unknown) is charged its flat number at every slot.
 The host's booked CPU, with the reading faded into it, is then:
@@ -469,10 +472,10 @@ A job `n` fits host `h` when both hold:
     turn jobs away, never use the cores a past burst frees, which is the point (question 2).
   - On a host not named in `curve_hosts`, and in `off` and `shadow`, both checks stay as they are.
 - **The new job is charged its whole curve,** unweighted. It is the job being admitted, and its burst is what the
-  test is for. Once placed, it is a running job and is weighted by survival like the others.
+  test is for. Once placed, it is a running job and is charged like the others.
 - **With every class flat and no profile kept** (a job that named its CPU, a class not yet seen), every `C_j` and
   `B_n` is constant and the reading reads the same at every slot, so rule 1 reads `L_h(0) + flat_n <= cap` at every
-  slot. A flat job of a class with a profile is charged by its class's survival, and the reading fades, so `on`
+  slot. A flat job of a class with a profile is charged nothing past its class's last run, and the reading fades, so `on`
   then refuses less than `shadow` on a host whose jobs are near their class's end or read below their charges. That is today's slot-0 test with the flat numbers. `L_h(0)` is at least the sum of the bookings at the default
   `cpu_floor_permille` of 1000, since `F_covered`, `U_seen` and `U_unseen` count every job once, so the flat sum check adds nothing to it. Since best fit
   (below), `on` offers a job the curve host with the lowest resulting peak first, so it can place a job on another
@@ -483,8 +486,9 @@ A job `n` fits host `h` when both hold:
     So until it starts, `on` can refuse a host whose reading is above its started jobs where `shadow` places.
 
 ### Current use: readings plus predicted remaining use
-- **Survival.** `slot_runs(s) / slot_runs(i)` is the share of the class's kept runs that reached age `s`, out of
-  those that reached the job's current age. A job whose class mostly ends at 40 s books little at 60 s. A job that
+- **Survival.** A job is charged at age `s` what the class's runs still running at `s` used: a job whose class mostly
+  ends at 40 s and sometimes runs to 80 s is charged, at 60 s, what those long runs used, since a job still
+  running then is one of them; it books nothing past the last run. A job that
   has outlived its recorded runs (no kept run reached its age) books its flat number at every slot until
   it ends.
 - **The reading fades into the predictions, both ways.** `E_h` is what the host's readings show beside its started
@@ -827,7 +831,7 @@ against them, not built in this one.
   the runs used, above a quarter of the host too.
 - **Survival.** For a running job of a class whose kept runs all end by 40 s, the slots past 40 s charge 0. A job
   whose own age no kept run reached charges its flat number at every slot; one whose own age any kept run reached is
-  charged by survival from them, one run as four.
+  charged what the runs still running at each slot used, one run as four.
 - **The tail.** A class with no kept run past 128 s books its flat number from 128 s on; one with one books its tail.
 - **From the first run.** A class with one clean run books a curve, not flat; adding runs changes the slots; a slot
   one run reached books from it, and nothing falls back to flat for want of runs; a class failing a check keeps its

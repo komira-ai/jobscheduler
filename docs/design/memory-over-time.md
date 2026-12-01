@@ -323,9 +323,13 @@ each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host while 
 work queued on idle hosts. The charge is now a row, `MemoryCurve::ahead(age)`
 (`crates/js-sizing/src/memory_curve.rs`), over the 65 slots ahead of a running job of age `a`:
 - **At slot `k`** (the age slot of `a` plus `k`; the last is the tail slot, from 128 s): the 90th percentile by
-  run (decay weight, nearest rank, as above) of what the kept runs that reached the job's own slot held at slot
-  `k`. A run that had ended holds 0 there. At the tail slot a run holds its peak after 128 s if it lasted past
-  128 s, else 0. This is #1364's choice of runs and the tail rule, kept.
+  run (decay weight, nearest rank, as above) of what the kept runs that reached the job's own slot and were still
+  running at slot `k` held there. A run that had ended is left out, not counted as holding 0: a job charged at `k`
+  is still running, so the runs that ended say nothing of what it holds. At the tail slot, the runs that lasted past
+  128 s, at their peak after it. 0 where none of them reached `k`: every run had ended, and so will the job. This is
+  #1364's choice of runs and the tail rule, kept. (Counting ended runs as 0 charged a young job of a class of nine
+  short runs and one long 46 GiB run nothing after the short runs ended; one walk placed 15 such jobs on a 251 GiB
+  host, their long runs came together, and the host stopped answering.)
 - **Margined and capped:** the flat margin (x1.2 + 128 MiB) on that figure, held to at most the flat booking, and
   0 where the percentile is 0.
 - **A job in the tail,** or one whose own slot no kept run reached, is charged its remaining maximum at every

@@ -110,7 +110,7 @@ impl MemoryCurve {
     /// slot. A job whose own slot fewer than [`MIN_SLOT_RUNS`] kept runs reached has outlived the
     /// recorded runs and holds the flat booking at every slot. Otherwise it holds the booking of
     /// the slot it will be in, and nothing at a slot no kept run reached: every run of the class
-    /// had ended by then. Unlike a CPU charge, it is not weighted by the share of runs still
+    /// had ended by then. As a CPU charge, it is not weighted by the share of runs still
     /// running: memory a job may still hold is held in full.
     #[must_use]
     pub fn charge(&self, age_ms: u64, k: usize) -> u64 {
@@ -183,17 +183,20 @@ impl MemoryCurve {
     /// What a running job `age_ms` old is charged as still to hold at each of the
     /// [`CURVE_SLOTS`] slots ahead of it (the slot `k` ahead, then [`TAIL_SLOT`] for every slot
     /// that reaches 128 s of age), in bytes. At each slot it is the 90th percentile, by run, of
-    /// what the kept runs that reached the job's own slot held there (the runs
-    /// [`MemoryCurve::remaining_max`] takes, each its decay weight; a run that had ended by then
-    /// holds nothing, and from 128 s on a run holds its peak after 128 s), with the margin of the
-    /// flat booking and never above it; 0 where that percentile is 0. A job in the tail is
-    /// charged its remaining maximum at every slot, and one whose own slot no kept run reached the
-    /// flat booking at every slot.
+    /// what the kept runs that reached the job's own slot and were still running at that slot held
+    /// there (each its decay weight; from 128 s on, the runs that lasted past it, at their peak
+    /// after 128 s), with the margin of the flat booking and never above it; 0 at a slot none of
+    /// them reached (every such run had ended, and so will the job). A job in the tail is charged
+    /// its remaining maximum at every slot, and one whose own slot no kept run reached the flat
+    /// booking at every slot.
     ///
-    /// It is never above the remaining maximum at any slot, since no run holds more at a slot
-    /// than its peak from the job's slot on; it is below it where the runs' peaks come at
-    /// different ages from the slot: a job that will hold its peak near its end is charged its
-    /// peak there, and what its runs held before it at the slots before.
+    /// The figure at a slot is what a job still running there holds: a run that had ended is not
+    /// counted as holding nothing, since a job charged at that slot has not ended. A class whose
+    /// runs are mostly short and a few long and large charges a young job what the long runs
+    /// held at the slots only they reached: jobs of one class placed together are charged each
+    /// as a run that lasts, so many of them do not fit a host on paper and then peak together.
+    /// It can be above the remaining maximum (which takes the percentile over every run that
+    /// reached the job's slot) at a slot only the long runs reached.
     #[must_use]
     pub fn ahead(&self, age_ms: u64) -> Vec<u64> {
         let own = age_slot(age_ms);
@@ -203,13 +206,15 @@ impl MemoryCurve {
         let reached: Vec<&(u128, Vec<u32>, Option<u32>)> =
             self.runs.iter().filter(|run| run.1.len() > own).collect();
         let at = |slot: usize| {
-            let held = reached.iter().map(|(weight, slots, tail)| {
+            // Only the runs still running at `slot`: a job charged there is one still running,
+            // and a run that had ended says nothing of what such a job holds.
+            let held = reached.iter().filter_map(|(weight, slots, tail)| {
                 let value = if slot == TAIL_SLOT {
-                    tail.unwrap_or(0)
+                    *tail
                 } else {
-                    slots.get(slot).copied().unwrap_or(0)
+                    slots.get(slot).copied()
                 };
-                (value, *weight)
+                value.map(|value| (value, *weight))
             });
             let p90 = by_run_p90(held.collect()).unwrap_or(0);
             let bytes = sized(u64::from(p90) * MIB).min(self.flat_bytes);
