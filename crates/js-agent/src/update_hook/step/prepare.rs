@@ -17,8 +17,9 @@
 //!    the lease say why it is needed);
 //! 1. the lock, the record (if there is one) and the params agree; a record that breaks a rule
 //!    is `state_invalid` (1), except a record of another target that never took the host, which
-//!    is superseded, and one of an update whose rollback is complete in effect, which is
-//!    finished (see [`supersede`](super::supersede)): either is moved aside just before the new
+//!    is superseded, one of an update whose rollback is complete in effect, which is
+//!    finished, and one the host has left for the release this order starts from, which is
+//!    overtaken (see [`supersede`](super::supersede)): each is moved aside just before the new
 //!    record is first written (6), and named in the detail of the step's last line. The state
 //!    directory is made, mode 0700, when it is not there, and so is every directory above it
 //!    that is not there, mode 0755: hostkeeper makes none, so a first install finds none (on a
@@ -206,7 +207,7 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
     // The record of another target goes aside only now, when the new one is about to be
     // written: a refusal before this point leaves the host as it found it.
     if let Some((aside, how)) = &aside {
-        *superseded = Some(set_aside(env, &held, aside, *how)?);
+        *superseded = Some(set_aside(env, params, &held, aside, *how)?);
     }
     if params.previous_version.is_none() {
         if fresh {

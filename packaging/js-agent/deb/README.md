@@ -190,7 +190,9 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   update-hook drain|resume --params <file>` around a hostkeeper run that needs the host quiet.
   `drain` writes the hold file in the agent's state root, cordons the host and returns once it is
   idle; it has no bound unless the run gives a deadline, past which it puts the host back and
-  exits 75 (`drain_deadline`). `resume` restarts the agent when the host's facts changed, removes
+  exits 75 (`drain_deadline`). The hold lapses six hours after `drain` last wrote it (its
+  `expires_unix` line), so a run that never reaches `resume` gives the host back by itself.
+  `resume` restarts the agent when the host's facts changed, removes
   the hold file and lifts the cordon; without a `drain` before it, it changes nothing. A
   hostkeeper coordinator older than komira-ai/hostkeeper#468 refuses a manifest with these fields,
   so that hostkeeper release is deployed first.

@@ -21,6 +21,7 @@ mod adopt;
 mod blind;
 mod budget;
 mod creates;
+mod earlier_layout;
 mod egress;
 mod egress_port;
 mod env;

@@ -221,9 +221,10 @@ install and on every update (`crates/js-agent/src/update_hook/step/host_setup.rs
   grant, which root does not imply) write `/etc/fstab`, and answers any other process with `EPERM`; hostkeeper's
   daemon has no such grant and a Mac without device management has no way to give it one. So the agent mounts the
   volume itself, at each start, before it opens either root (`crates/js-agent/src/lifecycle/scratch_volume.rs`,
-  `mount_at_start`): while the scratch root's parent is on the state root's file system (as after every boot), it finds
-  `js-agent-scratch` in the Data volume's container and mounts it as above, and a start that cannot ends with the
-  reason and is started again by launchd. A boot thus needs nothing that macOS refuses, and `verify` sees the mount:
+  `mount_at_start`): it makes the state root and the mount point when they are missing, and while the scratch root's
+  parent is on the state root's file system (as after every boot, or on a Mac no hook has set up), it finds
+  `js-agent-scratch` in the Data volume's container, or makes it there with the quota above, mounts it as above and
+  makes the scratch root on it; a start that cannot ends with the reason and is started again by launchd. A boot thus needs nothing that macOS refuses, and `verify` sees the mount:
   an agent whose roots share a file system refuses to start, so it says no hello. An earlier release's copy of the
   table beside it (`/etc/fstab.js-agent`) is removed by the setup.
 

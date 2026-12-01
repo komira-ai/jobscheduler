@@ -14,7 +14,7 @@ use js_agent::Login;
 use js_agent::hold_cordon::{
     Connect, HOLD_LEASE_SECS, HOLD_RENEW, HOLD_RETRY, Keeper, Seams, connect_http,
 };
-use js_agent::lifecycle::hold::{self, HOLD_FILE};
+use js_agent::lifecycle::hold::{self, HOLD_EXPIRES, HOLD_FILE, HOLD_TEXT};
 use js_agent::lifecycle::{Clock, StateRoot};
 use js_agent::own_host::{
     CordonView, Cordoned, HostReading, HttpLease, Lease, LeaseError, RequestLimit, Uncordoned,
@@ -236,6 +236,15 @@ impl Rig {
 
     fn hold(&self) {
         hold::write(&self.root).unwrap();
+    }
+
+    /// The hold file, written with an expiry line of `expires_unix`.
+    fn hold_until(&self, expires_unix: u64) {
+        hold::write_text(
+            &self.root,
+            &format!("{HOLD_TEXT}{HOLD_EXPIRES}{expires_unix}\n"),
+        )
+        .unwrap();
     }
 
     fn unhold(&self) {
@@ -502,6 +511,56 @@ fn a_refused_hold_file_still_cordons_and_the_line_says_why() {
         vec![line.to_owned(), CORDONED.to_owned()]
     );
     assert_eq!(rig.server.times(), vec![0]);
+}
+
+/// A hold whose expiry is far ahead is cordoned like any other. When the file is written again
+/// with an expiry in the past, the keeper says once that the hold lapsed, naming the expiry (not
+/// that the file is gone), asks nothing more, and lifts nothing; written again with an expiry
+/// ahead it is held and cordoned again at once. It catches a keeper that goes on cordoning a
+/// lapsed hold, one that says the file is gone when it is there, and one that repeats the line.
+#[test]
+fn a_hold_that_lapses_is_said_once_and_no_longer_cordoned() {
+    let rig = Rig::new("hold-cordon-lapses");
+    rig.hold_until(u64::MAX);
+    let mut keeper = rig.keeper();
+    assert_eq!(
+        keeper.step(true),
+        vec![HELD.to_owned(), CORDONED.to_owned()]
+    );
+    rig.hold_until(1);
+    rig.clock.set(2_000_000);
+    assert_eq!(
+        keeper.step(false),
+        vec![
+            "hold: the hold file lapsed at 1 (expires_unix): the cordon of this host is no \
+             longer renewed"
+                .to_owned()
+        ]
+    );
+    assert_eq!(keeper.step(false), Vec::<String>::new());
+    assert_eq!(keeper.step(true), Vec::<String>::new());
+    assert_eq!(rig.server.times(), vec![0]);
+    assert_eq!(rig.server.uncordons(), 0);
+    rig.hold_until(u64::MAX);
+    rig.clock.set(2_001_000);
+    assert_eq!(
+        keeper.step(false),
+        vec![HELD.to_owned(), CORDONED.to_owned()]
+    );
+}
+
+/// A hold that has lapsed when the keeper first looks is an absent hold: nothing is said,
+/// nothing connected to and nothing asked, through a hello. It catches a keeper that cordons a
+/// host whose hold has lapsed.
+#[test]
+fn a_hold_already_lapsed_is_never_cordoned() {
+    let rig = Rig::new("hold-cordon-lapsed-at-first");
+    rig.hold_until(1);
+    let mut keeper = rig.keeper();
+    assert_eq!(keeper.step(true), Vec::<String>::new());
+    assert_eq!(keeper.step(false), Vec::<String>::new());
+    assert_eq!(rig.connected(), 0);
+    assert!(rig.server.asks().is_empty());
 }
 
 /// The server the connect tests name: a loopback address with port 0, which a connect never
