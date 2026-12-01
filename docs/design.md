@@ -617,8 +617,10 @@ it reads the live allocations and the queued jobs (higher priority first, then e
 stand: after a write of the job store it brings the tables it kept up to date from the store's change feed, taking only the rows that
 changed (`JobStore::table_changes`), and reads them in full only where the feed cannot tell, so no queued job has to be presented
 again. It walks the
-queue in that order and the order is binding (`js_sched::walk_in_order`): a job that fits no host now closes to every job behind it
-each host it could use, so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
+queue in that order with backfill (`js_sched::walk_in_order`, [queue-backfill.md](design/queue-backfill.md)): a job that fits no
+host now holds the host where its CPU curve fits first, at that start (every host it could use, when the walk can tell no start, as
+under `--placement-curves off`), and a job behind it takes any other host it fits now, and the held host only if all it uses ends
+by that start, so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
 placed, its allocation booked) before the host is told; a failed commit books nothing and the job stays queued. The engine counts
 job allocations and lease bookings side by side, so the two never overbook a host, and an allocation is freed only by the host's
 confirmation or the provider's absence (`crates/js-lease-server/src/job_alloc.rs`), which writes its usage history row in the same

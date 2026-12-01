@@ -128,7 +128,8 @@ fn shape_of(booked: Booked) -> (u64, u64) {
 /// host's CPU table takes 12 of them (96 000 m at every slot) and refuses the 13th as `cpu-curve`
 /// (104 000 m would pass its 96 800 m); its memory is not what stops it: no job is refused as
 /// `memory-curve`, and the host's memory charge with the 12 placed has room for another job of
-/// the class at every slot. The walk closes the host to the jobs behind the refused one.
+/// the class at every slot. The jobs behind the refused one, the same size, wait without being
+/// offered the host.
 ///
 /// A burst of 20 jobs of `mem-heavy` (a quarter core, and 20 GiB held for the first 30 slots, 60 s,
 /// then nothing) is limited by memory: each job's charge from age 0 is its 20 GiB with the margin

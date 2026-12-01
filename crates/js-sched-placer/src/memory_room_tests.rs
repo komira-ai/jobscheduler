@@ -367,8 +367,8 @@ fn every_class_with_a_kept_run_is_charged_from_its_first_kept_run() {
 /// with the margin for 10 slots, 1 GiB for 20); a second queued job is refused as `memory-curve` at
 /// slot 0, the first slot over, by the charge there plus its own charge there (the peak and 1 GiB,
 /// both with the margin, counted; the peak with the margin new; 20 GiB the limit), while `shadow`
-/// refuses the first by the flat bookings (12.25 GiB counted), which closes the host to the job
-/// behind it. Catches a running job held at its flat booking to its end, a placement booked by its
+/// refuses the first by the flat bookings (12.25 GiB counted), and the job behind it, the same
+/// size, is not offered the host. Catches a running job held at its flat booking to its end, a placement booked by its
 /// curve, and a walk whose placements are counted by their charge in the room.
 #[test]
 fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it() {

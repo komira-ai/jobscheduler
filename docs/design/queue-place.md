@@ -3,7 +3,7 @@
 Companion to [jobscheduler-design.md](jobscheduler-design.md), section 5.3 (submit, place, cancel),
 [job-retry-and-completion-callback.md](job-retry-and-completion-callback.md) (a job's retry policy) and
 [placement-profiles-live.md](placement-profiles-live.md), section 4 (the walk in queue order). Status: sections 2 to 4 and 6 are
-Built; section 5 (the clients) is Designed; section 7 (backfill) is Designed in a page of its own.
+Built; section 5 (the clients) is Designed; section 7 (backfill) is Built, on a page of its own ([queue-backfill.md](queue-backfill.md)).
 
 We did not invent the work queue. This page copies the parts of Slurm's model that answer our two problems, names the Slurm
 document each part comes from, and says where we differ and why.
@@ -141,10 +141,9 @@ could name a job lost long ago, or many jobs could name one; Slurm's requeue of 
 
 ## 7. Not in this page: backfill
 
-Slurm's EASY backfill (`sched/backfill`, <https://slurm.schedmd.com/sched_config.html>) gives the highest-priority job that does
-not fit a reservation at the earliest time it can start, and lets lower jobs start only where they do not delay it. It is the next
-change, on a page of its own. Until it lands the walk keeps its rule: a job that fits no host closes the hosts it could use to the
-jobs behind it (`js_sched::walk_in_order`).
+Slurm's backfill (`sched/backfill`, <https://slurm.schedmd.com/sched_config.html>) gives the highest-priority job that does not
+fit a reservation at the earliest time it can start, and lets lower jobs start only where they do not delay it. The walk does the
+same (`js_sched::walk_in_order`), on a page of its own: [queue-backfill.md](queue-backfill.md).
 
 ## 8. What to watch after it rolls
 

@@ -54,10 +54,11 @@
 //! A job of a curve class that no curve host fits waits, however long, and is never tested with
 //! its flat number instead: its flat number is its class's sustained level, below its bursts.
 //! It cannot starve. The walk takes the queue in its order (the higher priority first, then the
-//! earlier submit) and a job placed nowhere closes to every job behind it each host it could run
-//! on ([`js_sched::walk_in_order`]), so a job submitted later takes none of the room it waits
-//! for; and since its booking is held to each host's cores, every host it can run on fits it
-//! once the host's other bookings and readings leave room, an empty host first of all.
+//! earlier submit), and the first job placed nowhere holds the curve host where its curve fits
+//! first, at that start ([`HostTable::earliest`], [`js_sched::walk_in_order`]): a job behind it
+//! takes that host only if all it uses ends by then, so a job submitted later takes none of the
+//! room it waits for there; and since its booking is held to each host's cores, the host it
+//! holds fits it once the host's other bookings and readings leave room.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,7 +67,7 @@ use js_jobs::{
     JobStore, Needs,
 };
 use js_sched::{LoadView, Refusal, RefusalKind};
-use js_sizing::{CURVE_SLOTS, Curve, Key};
+use js_sizing::{CURVE_SLOTS, Curve, Key, TAIL_SLOT};
 use js_types::sched::{FarmTime, WorkerId};
 use js_types::{CpuBasis, HostId, Slots};
 use tracing::warn;
@@ -241,6 +242,20 @@ impl HostTable {
             limit: self.limit,
             measured_cpu_millis: None,
         })
+    }
+
+    /// The first slot from now at which a job booking `booking` from its start fits at every
+    /// slot of its booking, the host's load read at the slot the job would then be at; a slot
+    /// past the last reads the last. [`TAIL_SLOT`] when it fits at none before it: a start the
+    /// table cannot tell is no earlier than that, since the table holds what runs from then on
+    /// at every slot after.
+    pub(super) fn earliest(&self, booking: &[u64]) -> usize {
+        let fits_from = |start: &usize| {
+            let at = |slot: usize| self.load(slot.saturating_add(*start).min(TAIL_SLOT));
+            let fits = |(slot, new): (usize, &u64)| at(slot).saturating_add(*new) <= self.limit;
+            booking.iter().enumerate().all(fits)
+        };
+        (0..TAIL_SLOT).find(fits_from).unwrap_or(TAIL_SLOT)
     }
 
     /// The fullest slot of the host's predicted curve with `booking` added: the jobs' charges as
@@ -738,6 +753,25 @@ impl Engine {
         fitted
     }
 
+    /// The first slot from now at which `walker`'s CPU fits `host` at every slot of its
+    /// booking ([`HostTable::earliest`]), held to the host's cores, when `host` books by curve in
+    /// this walk under [`Curves::On`]; `None` on any other host, whose CPU the walk cannot tell
+    /// ahead.
+    pub(super) fn cpu_start(&self, walker: &Walker, host: &HostId) -> Option<usize> {
+        let table = self.book.tables.get(host);
+        let table = table.filter(|_| self.curves == Curves::On);
+        let flat = walker.request.resources.cpu_millis;
+        let own = walker.curve.as_ref().map(|own| &own.curve);
+        table.map(|table| table.earliest(&table.held(&booking_of(own, flat))))
+    }
+
+    /// What `walker` is charged at each slot from its start, as a placement adds it to its
+    /// host's table ([`Engine::placed_by_curve`]).
+    pub(super) fn charges_from_start(walker: &Walker) -> Vec<u64> {
+        let flat = walker.request.resources.cpu_millis;
+        charges_of(walker.curve.as_ref().map(|own| &own.curve), 0, flat)
+    }
+
     /// Tells `judged`, the fullest booked slot of each curve host the job may be placed on, to
     /// the scheduler for `operation`: its pack limit reads that figure as the host's booked CPU.
     pub(super) fn judge_cpu(
@@ -757,9 +791,7 @@ impl Engine {
     pub(super) fn placed_by_curve(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
         self.predict(walker, host, now);
         self.book.shadowed.remove(&walker.job);
-        let flat = walker.request.resources.cpu_millis;
-        let curve = walker.curve.as_ref().map(|own| &own.curve);
-        let charges = charges_of(curve, 0, flat);
+        let charges = Self::charges_from_start(walker);
         self.book
             .tables
             .get_mut(host)
@@ -866,6 +898,10 @@ mod squeeze_tests;
 #[cfg(test)]
 #[path = "curve_two_servers_tests.rs"]
 mod two_servers_tests;
+
+#[cfg(test)]
+#[path = "curve_backfill_tests.rs"]
+mod backfill_tests;
 
 #[cfg(test)]
 #[path = "curve_burst_tests.rs"]

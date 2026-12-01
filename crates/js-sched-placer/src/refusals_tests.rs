@@ -160,8 +160,8 @@ impl PassMetrics for Told {
     }
 }
 
-/// Behaviour: in a pass where a host refuses a queued job for CPU (the job behind it is not
-/// offered the host: a waiting job closes it), the pass logs one debug line for the refusal
+/// Behaviour: in a pass where a host refuses a queued job for CPU (the job behind it, the same
+/// size, is not offered the host: it would wait too), the pass logs one debug line for the refusal
 /// naming the job, the host, the reason and the figures, one info line for the host with the
 /// count and the figures of the latest refusal (so the default log level says why the host is
 /// not full), and tells the metrics the refusal by host and reason. A second pass logs its own
