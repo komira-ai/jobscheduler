@@ -47,8 +47,8 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   - `providers_down`: the mount providers whose file system the agent finds gone (a lookup of a directory one answered failed
     `ENOTCONN`, `EIO` or `ESTALE` beneath its mount root, and no probe of the root has answered since), the whole list, replacing the one
     the server holds, empty once every provider serves again; at most 64 provider names, none twice. Absent means unchanged since the last
-    list the server took (none, at a hello): the agent sends it when it differs, and again until a beat that carried it is answered. The
-    server places no job that names a provider of the list on the host; a server applies the list of a late beat (`seq`) not at all. Absent
+    list the server took (none, at a hello): the agent sends a list that names a provider in every beat, and the empty one until a beat that
+    carried it is answered. The server places no job that names a provider of the list on the host; a server applies the list of a late beat (`seq`) not at all. Absent
     from an older agent, ignored by an older server.
 - `HeartbeatReply`: `commands`, `result_acks` (`ResultAck`), `taint_ack`, `taint_cleared_ack`, `host_taint` (the taint the server holds for
   the host once it has taken the beat, informational, absent when it holds none), `exclusive`, and the per-job lists `job_acks`

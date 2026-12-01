@@ -23,9 +23,10 @@
 //!    system has gone: a FUSE mount whose server died) is gone ([`Fs::gone_roots`]): every
 //!    lookup beneath the descriptor held for it would be answered so, even once its file
 //!    system is mounted again. It is probed on the other pool, at once and then every
-//!    [`PROBE_MS`], each probe bounded by [`CHECK_MS`]: the root's path must answer
-//!    ([`PathCalls::answers`]) and is opened afresh, and that descriptor is held in place of
-//!    the old one, which ends the root's being gone.
+//!    [`PROBE_MS`], one probe at a time (one not answered within [`CHECK_MS`] is reported so
+//!    and followed until it answers): the root's path must answer ([`PathCalls::answers`])
+//!    and is opened afresh, and that descriptor is held in place of the old one, which ends
+//!    the root's being gone.
 //!
 //! The system calls are [`MountCalls`] (js-contain's) and [`PathCalls`], so what is built
 //! from them is tested with fakes as an ordinary user.
@@ -617,9 +618,12 @@ impl Fs {
     /// The roots whose file system has gone, by name, each with what it last answered, once
     /// the probes have been followed at `now_ms` (see the [module](self), item 5): a probe that
     /// answered the root opened puts that descriptor in place of the one held and ends the
-    /// root's being gone; one that answered anything else, or not within [`CHECK_MS`], keeps
-    /// it gone, with that answer, until the next is asked [`PROBE_MS`] later; a root found
-    /// gone since the last call is asked at once. Asked at every step of the lifecycle.
+    /// root's being gone; one that answered anything else keeps it gone, with that answer,
+    /// until the next is asked [`PROBE_MS`] later; one that has not answered within
+    /// [`CHECK_MS`] keeps it gone, named so, and is followed until it answers, no other probe
+    /// of the root being asked meanwhile, so a hung file system holds one thread of the pool
+    /// and not more; a root found gone since the last call is asked at once. Asked at every
+    /// step of the lifecycle.
     pub(crate) fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
         let names: Vec<String> = self.gone_now().keys().cloned().collect();
         for name in names {
@@ -635,9 +639,12 @@ impl Fs {
                         continue;
                     }
                     Poll::Answered(Err(why)) => self.still_gone(name.clone(), why, now_ms),
+                    // A probe past its bound still holds its thread (a hung file system holds
+                    // it for ever): it is followed until it answers, and no other is asked.
                     Poll::Unanswered(why) => {
                         let why = format!("the probe of the root {why} (bound {CHECK_MS} ms)");
-                        self.still_gone(name.clone(), why, now_ms)
+                        self.gone_now().insert(name.clone(), why);
+                        Probe::Asked(pending)
                     }
                 },
             };

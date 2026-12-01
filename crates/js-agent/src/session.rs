@@ -162,9 +162,10 @@
 //!
 //! The worker's snapshot names the mount providers the agent finds down
 //! ([`Lifecycle::providers_down`](crate::lifecycle::Lifecycle::providers_down)). A heartbeat
-//! carries the list in `providers_down` when it differs from what the server last took (none,
-//! at a welcome), the empty list included once every provider serves again, and again until a
-//! heartbeat that carried it is answered with a success; a new session starts again from none.
+//! carries the list in `providers_down` whenever it names a provider, so a server that did not
+//! take an earlier one learns it from the next; once every provider serves again it carries the
+//! empty list until a heartbeat that carried it is answered with a success, and then none
+//! (the module `told`); a new session starts again from none.
 //!
 //! # Usage
 //!
@@ -333,7 +334,7 @@ pub struct Session<'a> {
     saying: Option<u64>,
     /// The mount providers down the server last took (none at a welcome), and what the
     /// heartbeat in flight carries of them.
-    down: Told<Vec<String>>,
+    down: Told,
     /// The host's live-log credential, when the agent uploads live logs.
     log_grant: Option<Arc<HostGrant>>,
     /// The last tick's wait may end when the worker has news ([`Session::beats_on_news`]).

@@ -285,8 +285,9 @@ pub struct Heartbeat {
     /// mount root, and a probe of that root has not answered since. The whole list, replacing
     /// the one the server holds; empty when every provider serves again. A job that names one
     /// of them is placed elsewhere until a list without it. Absent means unchanged since the
-    /// last list the server took (none, at a hello): the agent sends it only when it differs,
-    /// and again until a heartbeat that carried it is answered. At most
+    /// last list the server took (none, at a hello): the agent sends a list that names a
+    /// provider in every heartbeat, and the empty one until a heartbeat that carried it is
+    /// answered. At most
     /// [`limits::MAX_CAPABILITIES`] names, each a provider's name, none twice. A server from
     /// before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -79,7 +79,7 @@ fn a_root_answered_enotconn_is_gone_until_a_probe_finds_it_answering() {
 /// Catches a root taken for gone for an answer about one path beneath it, and one gone for an
 /// error of the file system that is not one of a file system that has gone: a missing host
 /// path (`ENOENT`) makes no root gone, nor does `EACCES`; `EIO` and `ESTALE` do, each with the
-/// kernel's answer, and so does a `sub_path` answered so beneath a host path that was found.
+/// kernel's answer.
 #[test]
 fn only_a_file_system_that_has_gone_makes_its_root_gone() {
     let dir = scratch("fs-gone-which");
@@ -107,12 +107,13 @@ fn only_a_file_system_that_has_gone_makes_its_root_gone() {
     }
 }
 
-/// Catches a probe that blocks the step, or one that never gives up on a root whose path does
-/// not answer: a probe held past [`CHECK_MS`] is unanswered, and the root stays gone, named so,
-/// until the next probe; that probe, answered by a root that does not answer, keeps it gone
-/// with the root's path and the kernel's answer.
+/// Catches a probe that blocks the step, and a probe asked again while one that did not answer
+/// still holds its thread (a hung file system would take every thread of the pool, one each
+/// [`PROBE_MS`]): a probe held past [`CHECK_MS`] keeps the root gone, named so, and no other
+/// probe of it is asked, however long it is held; once it answers, its answer (here the root's
+/// path and `EIO`) is the root's.
 #[test]
-fn a_probe_that_does_not_answer_in_time_keeps_its_root_gone() {
+fn a_probe_that_does_not_answer_in_time_is_followed_until_it_answers() {
     let dir = scratch("fs-gone-held");
     let (mut paths, began, go) = Paths::holding_checks();
     let dead = Arc::clone(&paths.gone);
@@ -132,17 +133,15 @@ fn a_probe_that_does_not_answer_in_time_keeps_its_root_gone() {
     );
     let late = format!("the probe of the root did not answer in time (bound {CHECK_MS} ms)");
     assert_eq!(fs_.gone_roots(10 + CHECK_MS), gone(&[("ro", late.clone())]));
+    let much_later = 10 + CHECK_MS + 10 * PROBE_MS;
+    assert_eq!(fs_.gone_roots(much_later), gone(&[("ro", late)]));
+    assert!(began.try_recv().is_err(), "no second probe was asked");
     go.send(()).expect("the late probe let go");
-    let next = 10 + CHECK_MS + PROBE_MS;
-    assert_eq!(fs_.gone_roots(next - 1), gone(&[("ro", late)]));
-    fs_.gone_roots(next);
-    began.recv().expect("the next probe began");
-    go.send(()).expect("the next probe let go");
     let root = dir.path().join("ro").canonicalize().expect("the root");
     let eio = format!("{}: Input/output error (os error 5)", root.display());
     let expected = gone(&[("ro", eio)]);
     assert_eq!(
-        until(|| Some(fs_.gone_roots(next)).filter(|now| *now == expected)),
+        until(|| Some(fs_.gone_roots(much_later)).filter(|now| *now == expected)),
         expected
     );
 }
