@@ -41,8 +41,8 @@
 //!    commit that failed puts the grant back and the job stays queued
 //!    ([`Engine::whole_job_failed`]). A host that holds such a job's mark takes no other job,
 //!    except as backfill, which the walk below decides.
-//! 4. **Walks the queue** ([`Engine::walk_jobs`]) in the binding order of
-//!    [`js_sched::walk_in_order`], one placement round of the scheduler per job, over the
+//! 4. **Walks the queue** ([`Engine::walk_jobs`]) in the order of [`js_sched::walk_in_order`],
+//!    with its backfill (`jobs_backfill`), one placement round of the scheduler per job, over the
 //!    hosts the registry would let take a job now ([`open_to_jobs`]) and whose cordon the job
 //!    store does not hold ([`js_jobs::JobStore::cordons`], read with the tables and judged
 //!    against each pass's time, so a cordon placed through another server keeps the host out
@@ -125,6 +125,7 @@ use js_types::{EXEC_KEY, HostId, JobNetwork, QueueCode, QueueNote, Resources};
 use tracing::warn;
 
 use super::curve_room::shadow::ShadowRound;
+use super::jobs_backfill::JobWalk;
 use super::jobs_retry::placeable;
 use super::jobs_walker::{Walker, walker};
 use super::whole_jobs::{WholeJobStep, WholeJobs};
@@ -323,17 +324,20 @@ impl Engine {
     /// Each open host the engine knows by a shape it can describe is heard from now, with its
     /// capacity, as at a lease's start; the others are left out. The walk is
     /// [`js_sched::walk_in_order`]: each job is placed by one placement round held to the hosts the
-    /// walk leaves open to it (the same load placement, CPU slack and memory percent as a lease),
-    /// and a job placed nowhere closes to the jobs behind it every host it could run on with room
-    /// (its capabilities match and it fits the host's capacity, and the host's ceiling covers the
-    /// job's network level and each of its host ports, and no bar of the job keeps it off the host:
-    /// [`whole_jobs::barred_hosts`]). A host that holds a port a job declares is
-    /// capable of it but has no room for it until that allocation is freed: the job waits, and
-    /// closes the host to the jobs behind it as a job waiting for room does. A job with host
+    /// walk offers it (the same load placement, CPU slack and memory percent as a lease). The
+    /// first job placed nowhere holds, of the hosts it could run on with room (its capabilities
+    /// match and it fits the host's capacity, and the host's ceiling covers the job's network
+    /// level and each of its host ports, and no bar of the job keeps it off the host:
+    /// [`whole_jobs::barred_hosts`]), the one where its CPU curve fits first, at that start, or
+    /// every one when it can tell no start (`jobs_backfill`); a job behind it is offered every
+    /// other host, and a held host only if all it uses ends by the start held there, and a job
+    /// the same size as one that waited waits without a round. A host that holds a port a job
+    /// declares is capable of it but has no room for it until that allocation is freed: the job
+    /// waits, and can tell no start there. A job with host
     /// isolation is capable only of a host that runs host jobs, and the host it is placed on is
     /// left out of the room of every job behind it in the walk. A job that books the
     /// whole host is not walked, nor is one whose constraints are no platform requirements
-    /// (logged): neither closes a host.
+    /// (logged): neither holds a host.
     ///
     /// The scheduler holds its platform matches over the walk's rounds
     /// ([`js_sched::Scheduler::hold_matches`]): each open host is matched once per platform
@@ -405,25 +409,17 @@ impl Engine {
             .collect();
         let hosts: BTreeSet<HostId> = nodes.keys().cloned().collect();
         let order: Vec<usize> = (0..walkers.len()).collect();
-        // The hosts a host-isolation job was placed on in this walk: tainted from its commit on,
-        // so open to no job behind it.
-        let mut tainted: BTreeSet<HostId> = BTreeSet::new();
-        // Whether the scheduler was ticked at `now` after the last change the walk made to it
-        // (the capacity fed above, a placement held): a round with no host to try changes
-        // nothing a tick would not, so it is left out ([`Engine::try_job`]).
-        let mut settled = false;
-        let placed = js_sched::walk_in_order(
-            &order,
-            &hosts,
-            |at, host| usable[*at].contains(host),
-            |at, room| {
-                let walker = &walkers[*at];
-                let room: BTreeSet<HostId> = room.difference(&tainted).cloned().collect();
-                let host = self.shadowed_try(walker, (&room, &usable[*at]), now, &mut settled);
-                tainted.extend(host.clone().filter(|_| walker.host_isolation));
-                host
-            },
-        );
+        let ends = walkers.iter().map(|w| self.job_end(w, now)).collect();
+        let mut walk = JobWalk {
+            engine: self,
+            walkers: &walkers,
+            usable: &usable,
+            ends,
+            tainted: BTreeSet::new(),
+            settled: false,
+            now,
+        };
+        let placed = js_sched::walk_in_order(&order, &hosts, &mut walk);
         self.sched.drop_matches();
         self.end_curve_walk(now);
         let decided = walkers.into_iter().zip(placed).zip(&usable);

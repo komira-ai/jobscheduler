@@ -359,8 +359,8 @@ fn every_class_with_a_kept_run_is_charged_its_remaining_maximum() {
 /// next 5, the placed job's 1 GiB to its 30th slot, nothing after) and its charge by remaining
 /// maximum the running job's 1 GiB and the placed job's peak; a second queued job is refused as
 /// `memory-curve` at slot 0 (1 GiB and the peak with the margin counted, its own peak new, 20 GiB
-/// the limit), while `shadow` refuses the first by the flat bookings (12.25 GiB counted), which
-/// closes the host to the job behind it. Catches a running job held at its flat booking to its
+/// the limit), while `shadow` refuses the first by the flat bookings (12.25 GiB counted), and
+/// the job behind it, the same size, is not offered the host. Catches a running job held at its flat booking to its
 /// end, a placement booked by its curve, and a walk whose placements are left out of the table.
 #[test]
 fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it() {
