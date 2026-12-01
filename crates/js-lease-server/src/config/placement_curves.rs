@@ -351,7 +351,7 @@ mod tests {
         let hosts = CurveHosts::new([HostId::new("h-1").unwrap()].into_iter().collect());
         let settings = CurveSettings {
             hosts,
-            kinds: KindCurves::Shadow,
+            kinds: KindCurves::On,
             memory_hosts: MemoryCurveHosts::default(),
         };
         assert_eq!(given.settings, settings);
