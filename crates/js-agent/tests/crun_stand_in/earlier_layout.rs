@@ -107,7 +107,7 @@ fn a_run_in_the_cgroup_of_an_earlier_layout_is_adopted_there() {
 #[test]
 fn a_recorded_cgroup_that_is_not_a_lease_cgroup_of_an_earlier_layout_is_refused() {
     type Record = fn(&Node, &str) -> PathBuf;
-    let node = Node::new("earlier-layout-refuse");
+    let node = Node::new("earlier-layout-other-paths");
     let cases: [(&str, Record); 7] = [
         ("a-parent-hold", |node, name| {
             let dir = node.cgroups.join("old.slice/other").join(name);

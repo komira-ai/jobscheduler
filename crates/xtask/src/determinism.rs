@@ -759,6 +759,13 @@ pub const ALLOWED: &[Allowed] = &[
         reason: "the crun runtime's wall clock, the default of its Seams; the cell's real agents run the in-memory runtime",
     },
     Allowed {
+        file: "crates/js-agent/src/lifecycle/hold.rs",
+        item: "read_now",
+        token: Token::SystemTimeNow,
+        sites: 1,
+        reason: "the wall clock a hold file's expires_unix line is judged against; it decides nothing unless the state root holds a hold file with that line, which only the update hook's drain writes and no cell run does",
+    },
+    Allowed {
         file: "crates/js-agent/src/lifecycle/machine/clear.rs",
         item: "Lifecycle::finish_taint_clear",
         token: Token::SystemTimeNow,

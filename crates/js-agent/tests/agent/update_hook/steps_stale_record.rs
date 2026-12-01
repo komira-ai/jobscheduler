@@ -770,7 +770,8 @@ fn prepare_sets_aside_an_overtaken_record_whose_session_names_no_version_or_runt
 }
 
 /// Each thing the overtaken check reads, failing alone, keeps the record with the detail it had
-/// before: the order names no previous version or no previous release, the link is elsewhere,
+/// before: the order names no previous version and release (a first install; params naming one
+/// without the other are refused before any record is judged), the link is elsewhere,
 /// the unit is not up or cannot be read, an in-place request is pending or cannot be looked at,
 /// and the lease server cannot be read, shows no live session, or shows another version or
 /// runtime. No act, no file moved.
@@ -779,13 +780,7 @@ fn prepare_sets_aside_an_overtaken_record_whose_session_names_no_version_or_runt
 #[test]
 fn prepare_keeps_a_record_when_any_one_proof_that_the_host_has_left_it_fails() {
     type Make = fn(&Rig, &Spy<'_>, &mut Record, &mut Params);
-    let cases: [(&str, Make); 12] = [
-        ("no-version", |_, _, _, params| {
-            params.previous_version = None;
-        }),
-        ("no-release", |_, _, _, params| {
-            params.previous_release = None;
-        }),
+    let cases: [(&str, Make); 10] = [
         ("first-install-order", |_, _, _, params| {
             params.previous_version = None;
             params.previous_release = None;
