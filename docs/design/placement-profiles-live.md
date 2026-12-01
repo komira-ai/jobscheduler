@@ -363,9 +363,9 @@ unknown) is charged its flat number at every slot.
 The host's booked CPU, with the reading faded into it, is then:
 ```
 B_h    = max( 0, P_h + V_cpu - sum_j flat_j )                             what the scheduler books beyond the jobs
-E_h    = measured + V_cpu - sum_{j started} C_j(0)                         the reading beside the started jobs, now
+E_h    = measured + V_cpu - sum_{j seen} C_j(0)                            the reading beside the jobs it holds, now
 R_h(k) = max( B_h, max(0, E_h) x f(k) )
-D_h(k) = min( max(0, sum_{j covered, by curve} C_j(0) - measured - V_cpu) x f(k), sum_{j covered, by curve} C_j(k) )
+D_h(k) = min( max(0, sum_{j seen, by curve} C_j(0) - measured - V_cpu) x f(k), sum_{j seen, by curve} C_j(k) )
 L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 ```
 - `f(k)` is the share of a host's excess over its bookings still there `2k` seconds later (`FADE_PERMILLE` in
@@ -374,12 +374,18 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
   regression on itself, second by second, of what the jobs on a host used beyond what they booked.
 - `P_h` is every action lease of the host at its flat cost, with no reading: a reading in `B_h` would hold the host
   at the reading at every slot.
-- With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU beside the
-  started jobs and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
+- With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU (no job is
+  seen without a reading) and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
   (`L_h(0) - sum_j flat_j`), as the scheduler charges such a host.
-- A reading lowers only the jobs it covers: `j covered` is a started job whose lease the newest accepted reading lists
-  as running for its whole window (`js_sched::Scheduler::covered_leases`). A job that started inside the newest window
-  uses CPU no reading shows yet, so its own charges, at every slot, are never lowered until a window covers it.
+- A reading nets and lowers only the jobs it holds: `j seen` is a job that had started when the newest accepted
+  reading's window opened (the time the reading before it was taken in, `Engine::window_opened`) and whose lease that
+  reading lists as running for its whole window (`js_sched::Scheduler::covered_leases`). A job that started inside the
+  newest window, or since, uses CPU no reading shows yet, or shows only part of, so its own charges, at every slot, are
+  charged in full beside the reading until a window it ran whole is read: netted from the reading, a job a few hundred
+  milliseconds old cancelled its own charge out of the reading's excess, vanished from slot 0, and each pass between two
+  readings filled the host again. MEASURED on the farm once memory no longer bound, before this rule: hosts at 1.7 to
+  3.4 times their cores in load average, CPU 95-100% busy, CPU pressure (some, over a minute) 19-32%; that this hole
+  admitted the excess is from reading the code, not measured.
   Without that, jobs that start together read as idle and the host looks empty; and a flat sum of their bookings would
   not do, since a job's slot-0 curve charge can be above its flat booking.
 - A reading lowers only the jobs that book a curve (`j covered, by curve`). A job that books flat, its class's or
@@ -390,9 +396,11 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
   reading.
 - `L_h(0)` is the host's charges now, with the reading in full; with every job flat, no profile and the reading
   at the jobs' charges, it is the scheduler's charge above, every job at its flat number.
-- The reading's term nets only the started jobs' charges. A job placed and not started is in no reading, so netting
-  its charge would let a running job above its curve swallow it: the host would take a new job on top of a start.
-  Like `U_unseen` above, it is added on top in full.
+- The reading's term nets only the seen jobs' charges. A job placed and not started, or started since the reading's
+  window opened, is in no reading or in part of one, so netting its charge would let a running job above its curve, or
+  work no job accounts for, swallow it: the host would take a new job on top of a start. Like `U_unseen` above, it is
+  added on top in full; a job that started inside the window is so counted twice for the part of the window it ran,
+  until the next reading.
 
 ### The packing rule
 A job `n` fits host `h` when both hold:
@@ -779,10 +787,13 @@ against them, not built in this one.
 - **From the first run.** A class with one clean run books a curve, not flat; adding runs changes the slots; a slot
   one run reached books from it, and nothing falls back to flat for want of runs; a class failing a check keeps its
   curve.
-- **The reading.** A host whose reading exceeds its started jobs' charges is charged the excess in full at slot 0 and
-  faded by `f` after it; one whose reading is below them is lowered the same way, never below what the scheduler
-  books beyond the jobs or what a job placed and not started books. A job placed and not started is never netted
-  from a reading.
+- **The reading.** A host whose reading exceeds the charges of the jobs it holds is charged the excess in full at slot
+  0 and faded by `f` after it; one whose reading is below them is lowered the same way, never below what the
+  scheduler books beyond the jobs or what a job placed and not started books. A job placed and not started, or started
+  after the newest reading's window opened, is never netted from a reading
+  (`jobs_that_started_after_the_newest_window_opened_are_charged_beside_the_reading`), and a burst of 200 jobs placed
+  pass after pass over five hosts keeps each within its cores
+  (`a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores`).
 - **Two servers.** Two servers placing on one curve host at once never book it past its CPU room: the placing
   transaction refuses a placement decided without an allocation the host now holds (`multi-instance.md`, section 0.1).
 - **Past the flat sum.** On a curve host, a job whose curve fits every slot is placed even when the host's flat

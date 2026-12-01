@@ -145,9 +145,13 @@ pub struct Engine {
     /// The tainted hosts the engine cordoned in the scheduler ([`Engine::sync_taints`]).
     tainted: BTreeSet<HostId>,
     /// The job leases the engine held on each host when the scheduler last accepted a load
-    /// reading of it: the leases the next reading can cover. A host whose reading the
-    /// scheduler dropped has none.
-    at_reading: BTreeMap<HostId, BTreeSet<SchedLeaseId>>,
+    /// reading of it, and when that was: the leases the next reading can cover, and when its
+    /// window opened. A host whose reading the scheduler dropped has none.
+    at_reading: BTreeMap<HostId, (FarmTime, BTreeSet<SchedLeaseId>)>,
+    /// When the window of each host's newest accepted reading opened, for a reading that covers
+    /// leases: a job that started after it ran only part of the window, so the reading holds
+    /// only part of its use ([`Engine::window_opened`]).
+    window_from: BTreeMap<HostId, FarmTime>,
     /// The history the jobs that book nothing are sized from ([`crate::sizes`]).
     sizes: JobSizes,
     /// Why hosts refused the queued jobs the walks offered them, until a pass announces it
@@ -198,6 +202,7 @@ impl Engine {
             whole_settings: None,
             tainted: BTreeSet::new(),
             at_reading: BTreeMap::new(),
+            window_from: BTreeMap::new(),
             sizes: JobSizes::with_cold(settings.cold).with_curves(settings.curves),
             refused: refusals::Book::default(),
             whole_seq: 0,
@@ -322,6 +327,7 @@ impl Engine {
         // cordoned again by the next pass.
         self.tainted.remove(host);
         self.at_reading.remove(host);
+        self.window_from.remove(host);
         self.hosts.remove(host);
     }
 
@@ -384,9 +390,12 @@ impl Engine {
             .copied()
             .chain(self.pending_on(&map::worker(host)))
             .collect();
-        let covered = self.at_reading.get(host).map_or_else(Vec::new, |earlier| {
-            earlier.intersection(&jobs).copied().collect()
-        });
+        let covered = self
+            .at_reading
+            .get(host)
+            .map_or_else(Vec::new, |(_, earlier)| {
+                earlier.intersection(&jobs).copied().collect()
+            });
         let translated = load.map(|load| NodeLoad {
             covered,
             lease_clocks: Vec::new(),
@@ -403,12 +412,26 @@ impl Engine {
         let after = (self.sched.leases_held(), self.sched.queued_len());
         if load.is_some() {
             if self.sched.load_counters().readings_accepted > accepted {
-                self.at_reading.insert(host.clone(), jobs);
+                let earlier = self.at_reading.insert(host.clone(), (now, jobs));
+                // The reading just accepted covers the leases held at the one before it, so its
+                // window opened then; after a first or dropped reading it covers nothing.
+                self.window_from.remove(host);
+                if let Some((from, _)) = earlier {
+                    self.window_from.insert(host.clone(), from);
+                }
             } else {
                 self.at_reading.remove(host);
+                self.window_from.remove(host);
             }
         }
         !effects.is_empty() | (before != after)
+    }
+
+    /// When the window of the newest accepted reading of `host` opened, in milliseconds of farm
+    /// time, when that reading covers leases: the reading holds the use of a job that started
+    /// by then.
+    pub(crate) fn window_opened(&self, host: &HostId) -> Option<u64> {
+        self.window_from.get(host).map(|from| from.as_millis())
     }
 
     /// Lets go of what `placed` holds in the scheduler: its booking and its operation.
@@ -831,6 +854,7 @@ mod tests {
         assert_eq!(engine.load_of("b").unwrap().uncovered_cpu_millis, 0);
         engine.heard(&b, Some(&measured(2, 6000, 0)), at(15_000));
         assert!(!engine.at_reading.contains_key(&b));
+        assert!(!engine.window_from.contains_key(&b));
         engine.heard(&b, Some(&measured(7, 4000, 0)), at(20_000));
         assert_eq!(engine.load_of("b").unwrap().uncovered_cpu_millis, 2000);
         engine.heard(&b, Some(&measured(8, 6000, 0)), at(25_000));
@@ -843,18 +867,22 @@ mod tests {
     fn a_released_job_leaves_the_covered_set_and_a_forgotten_host_its_record() {
         let (mut engine, b) = holding(2, 1000, 64 * MIB);
         engine.heard(&b, Some(&measured(1, 0, 0)), at(5_000));
-        assert_eq!(engine.at_reading.get(&b).map(BTreeSet::len), Some(2));
+        let held = engine.at_reading.get(&b).map(|(_, held)| held.len());
+        assert_eq!(held, Some(2));
+        assert_eq!(engine.window_opened(&b), None);
         let gone = engine.jobs.keys().next().cloned().unwrap();
         let lease = engine.job_leases_on(&b).next().unwrap();
         engine.jobs.remove(&gone).unwrap();
         engine.sched.unplace(lease).unwrap();
         engine.heard(&b, Some(&measured(2, 1000, 0)), at(10_000));
+        assert_eq!(engine.window_opened(&b), Some(5_000));
         let view = engine.load_of("b").unwrap();
         assert_eq!(view.predicted_cpu_millis, 1000);
         assert_eq!(view.uncovered_cpu_millis, 0);
         engine.jobs.clear();
         engine.host_gone(&b);
         assert!(engine.at_reading.is_empty());
+        assert!(engine.window_from.is_empty());
     }
 
     /// A job's CPU time, handed over as its result reports it, reaches the scheduler's
