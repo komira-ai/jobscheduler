@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(kind_curves("off"), Ok(KindCurves::Off));
         assert_eq!(kind_curves("shadow"), Ok(KindCurves::Shadow));
         assert_eq!(kind_curves("on"), Ok(KindCurves::On));
-        assert_eq!(kinds_of(None), Ok(KindCurves::Shadow));
+        assert_eq!(kinds_of(None), Ok(KindCurves::On));
         assert_eq!(kinds_of(Some("off")), Ok(KindCurves::Off));
         for bad in ["On", " on", "Shadow", ""] {
             assert_eq!(
@@ -345,7 +345,7 @@ mod tests {
             mode: Curves::On,
             settings: CurveSettings::default(),
         };
-        assert_eq!(on.settings.kinds, KindCurves::Shadow);
+        assert_eq!(on.settings.kinds, KindCurves::On);
         assert_eq!(none, on);
         let given = of_line(&["--curve-hosts", "h-1"]).unwrap();
         let hosts = CurveHosts::new([HostId::new("h-1").unwrap()].into_iter().collect());
