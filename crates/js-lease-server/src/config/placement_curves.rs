@@ -46,11 +46,11 @@ pub struct CurveFlags {
     pub curve_hosts: Option<Vec<String>>,
     /// What a job whose class has no CPU curve (no CPU run kept) does with its kind's curve (the
     /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
-    /// `shadow` (the default) also teaches each run to its kind and records with each placement
-    /// the kind curve the job would have booked, booking flat; `on` books that kind curve as a
+    /// `shadow` also teaches each run to its kind and records with each placement the kind curve
+    /// the job would have booked, booking flat; `on` (the default) books that kind curve as a
     /// class curve is booked. Nothing is read under `--placement-curves off`. Needs
     /// `--agent-pool-config`.
-    #[arg(long, default_value = "shadow", value_parser = kind_curves)]
+    #[arg(long, default_value = "on", value_parser = kind_curves)]
     pub placement_kind_curves: KindCurves,
     /// Removed: a job whose class books by its curve waits until its curve fits, however long.
     /// Given with any value, the server refuses to start ([`WAIT_BOUND_REMOVED`]).
@@ -94,8 +94,8 @@ fn kind_curves(text: &str) -> Result<KindCurves, String> {
         .ok_or_else(|| format!("placement_kind_curves must be off, shadow or on; got {text:?}"))
 }
 
-/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `shadow`
-/// when the key is absent (`None`).
+/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `on` when
+/// the key is absent (`None`).
 pub(crate) fn kinds_of(text: Option<&str>) -> Result<KindCurves, String> {
     text.map_or_else(|| Ok(KindCurves::default()), kind_curves)
 }

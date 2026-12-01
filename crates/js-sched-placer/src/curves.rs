@@ -59,8 +59,8 @@ impl MemoryCurveHosts {
 }
 
 /// The settings of the live curve mode, read once at the server's start; by default, every
-/// host books by curve, and a class with no curve has its kind's recorded beside its flat
-/// booking ([`KindCurves::Shadow`]).
+/// host books by curve, and a class with no curve books its kind's when the kind has one
+/// ([`KindCurves::On`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveSettings {
     /// The hosts that book by curve.
