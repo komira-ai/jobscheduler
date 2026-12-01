@@ -1,0 +1,171 @@
+//! Both curves bind under `--placement-curves on`: a job is placed on a curve host only when its
+//! CPU curve fits the host's CPU table at every slot and its memory fits the host's memory charge
+//! by remaining maximum. Each pass is one walk over host `a`, 88 cores and 256 GiB held to
+//! [`ROOM`] of memory, read once 1 s before the walk (a fresh memory reading, and no CPU window
+//! yet, so the CPU is judged by the jobs' curves alone and the unread bound does not apply).
+//!
+//! Two classes are taught 24 runs of 60 s that each record both series, flat:
+//! - `cpu-heavy` uses 8 cores and holds 1 GiB;
+//! - `mem-heavy` uses a quarter core and holds 20 GiB.
+
+use std::collections::BTreeMap;
+
+use js_jobs::{Booked, Capacity, JobId, JobRecord};
+use js_sched::RefusalKind;
+use js_sizing::CURVE_SLOTS;
+use js_types::sched::usage::NodeLoad;
+use js_types::{HostId, Resources, Shape};
+
+use super::tests::NOW_MS;
+use crate::curves::CurveSettings;
+use crate::engine::jobs::OpenHost;
+use crate::engine::rig::{Tables, at, host};
+use crate::engine::{Engine, Settings};
+use crate::room::Room;
+use crate::sizes::Curves;
+use crate::sizes::curve_rig::{queued_of, teach_both};
+
+const GIB: u64 = 1 << 30;
+
+/// The memory the room holds host `a` to: its schedulable memory.
+const ROOM: u64 = 100 * GIB;
+
+/// What host `a` reads in use before the walk: 1 GiB, which no job accounts for.
+const USED: u64 = GIB;
+
+/// The CPU host `a` may be booked: its 88 cores times the default slack.
+const LIMIT: u64 = 96_800;
+
+/// The CPU a job of `cpu-heavy` books at every slot, and of `mem-heavy`.
+const HEAVY_CPU: u64 = 8_000;
+const LIGHT_CPU: u64 = 250;
+
+/// Host `a` under `--placement-curves on`, taught both classes and read once: the engine, its
+/// job tables and the host as the walk offers it.
+fn host_a() -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
+    let settings = Settings {
+        curves: Curves::On,
+        ..Settings::default()
+    };
+    let mut engine = Engine::build(settings, at(0)).with_curve_settings(CurveSettings::default());
+    let caps = [("arch".to_owned(), "x86_64".to_owned())]
+        .into_iter()
+        .collect();
+    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    engine.host_up(&host("a"), &shape, at(0));
+    let tables = Tables::new();
+    teach_both(engine.sizes(), &tables, ("cpu-heavy", 24), (128, 1_024, 60));
+    teach_both(engine.sizes(), &tables, ("mem-heavy", 24), (4, 20_480, 60));
+    let reading = NodeLoad {
+        seq: 1,
+        mono_usec: 5_000_000,
+        memory_working_set_bytes: USED,
+        ..NodeLoad::default()
+    };
+    engine.heard(&host("a"), Some(&reading), at(NOW_MS - 1_000));
+    let capacity = Capacity {
+        cpu_millis: 88_000,
+        memory_bytes: ROOM,
+        disk_bytes: 0,
+        accelerators: 0,
+    };
+    let offer = OpenHost {
+        capacity: Some(capacity),
+        ..OpenHost::default()
+    };
+    (engine, tables, BTreeMap::from([(host("a"), offer)]))
+}
+
+/// What one pass over `a` showed: the jobs it placed with their bookings, and how often it refused
+/// a job as `cpu-curve` and as `memory-curve` there.
+struct Pass {
+    placed: Vec<(JobId, Booked)>,
+    cpu_refused: usize,
+    memory_refused: usize,
+}
+
+/// One pass of a burst of `count` queued jobs of `class` over host `a`.
+fn burst(
+    engine: &mut Engine,
+    tables: &Tables,
+    open: &BTreeMap<HostId, OpenHost>,
+    (class, count): (&str, usize),
+) -> Pass {
+    let queued: Vec<JobRecord> = (0..count)
+        .map(|at| queued_of(tables, &format!("{class}-q{at:02}"), class))
+        .collect();
+    engine.set_room(Room::of(open, &[]));
+    engine.heard(&host("a"), None, at(NOW_MS));
+    let (decided, _) = engine.walk_jobs(&queued, open, at(NOW_MS));
+    let refused = engine.take_refused();
+    Pass {
+        placed: decided
+            .into_iter()
+            .map(|(job, _, booked, _)| (job, booked))
+            .collect(),
+        cpu_refused: refused.count(&host("a"), RefusalKind::CpuCurve),
+        memory_refused: refused.count(&host("a"), RefusalKind::MemoryCurve),
+    }
+}
+
+/// The CPU and the memory `booked` books.
+fn shape_of(booked: Booked) -> (u64, u64) {
+    match booked {
+        Booked::Shape {
+            cpu_millis,
+            memory_bytes,
+            ..
+        } => (cpu_millis, memory_bytes),
+        Booked::WholeHost => (0, 0),
+    }
+}
+
+/// Asserts that a burst stops at whichever of the two curves the host fills first, the other
+/// keeping room, on the same host, one pass each.
+///
+/// A burst of 20 jobs of `cpu-heavy` (8000 m and a little memory each) is limited by CPU: the
+/// host's CPU table takes 12 of them (96 000 m at every slot) and refuses the 13th as `cpu-curve`
+/// (104 000 m would pass its 96 800 m); its memory is not what stops it: no job is refused as
+/// `memory-curve`, and the host's memory charge with the 12 placed has room for another job of
+/// the class. The walk closes the host to the jobs behind the refused one.
+///
+/// A burst of 20 jobs of `mem-heavy` (a quarter core and 20 GiB each, booked flat with the margin)
+/// is limited by memory: the host takes as many as its 100 GiB less the 1 GiB it reads in use hold
+/// at their flat bookings (4), and refuses the next as `memory-curve`; its CPU is not what stops
+/// it: no job is refused as `cpu-curve`, and the CPU table with the 4 placed has room for another
+/// job of the class at every slot. Catches a placement that judges a curve host by one of the two
+/// curves alone: the CPU burst would pass the cores were the CPU table skipped, and the memory
+/// burst the schedulable memory were the memory charge.
+#[test]
+fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_first() {
+    let (mut engine, tables, open) = host_a();
+    let cpu = burst(&mut engine, &tables, &open, ("cpu-heavy", 20));
+    let fits = usize::try_from(LIMIT / HEAVY_CPU).unwrap();
+    assert_eq!(cpu.placed.len(), fits, "the CPU table takes 12");
+    assert!(
+        cpu.placed
+            .iter()
+            .all(|(_, booked)| shape_of(*booked).0 == HEAVY_CPU)
+    );
+    assert_eq!((cpu.cpu_refused, cpu.memory_refused), (1, 0));
+    let table = engine.book.tables[&host("a")].clone();
+    assert_eq!(table.load(0), HEAVY_CPU * 12);
+    let (_, heavy_memory) = shape_of(cpu.placed[0].1);
+    let charge = engine.remaining.charges[&host("a")];
+    assert!(charge.fits(heavy_memory), "memory has room: {charge:?}");
+
+    let (mut engine, tables, open) = host_a();
+    let memory = burst(&mut engine, &tables, &open, ("mem-heavy", 20));
+    let (light, flat) = shape_of(memory.placed[0].1);
+    assert_eq!(light, LIGHT_CPU);
+    let fits = usize::try_from((ROOM - USED) / flat).unwrap();
+    assert_eq!(
+        fits, 4,
+        "100 GiB less 1 GiB in use holds four of {flat} bytes"
+    );
+    assert_eq!(memory.placed.len(), fits);
+    assert_eq!((memory.cpu_refused, memory.memory_refused), (0, 1));
+    let table = engine.book.tables[&host("a")].clone();
+    let room = (0..CURVE_SLOTS).all(|slot| table.load(slot) + LIGHT_CPU <= LIMIT);
+    assert!(room, "CPU has room at every slot: {}", table.load(0));
+}

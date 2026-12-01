@@ -866,3 +866,7 @@ mod two_servers_tests;
 #[cfg(test)]
 #[path = "curve_burst_tests.rs"]
 mod burst_tests;
+
+#[cfg(test)]
+#[path = "curve_both_tests.rs"]
+mod both_tests;
