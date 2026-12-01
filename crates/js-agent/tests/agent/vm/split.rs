@@ -45,6 +45,22 @@ fn the_leases_left_alone_are_the_other_runtimes() {
     assert_eq!(with.unread_leases(), leases);
 }
 
+/// Asserts that the mount roots the agent's runtime finds gone are the router's: the
+/// lifecycle takes the providers beneath them down. Catches a router that answers with the
+/// trait's default (none), so a host with the VM backend keeps taking jobs over a dead mount.
+#[test]
+fn the_roots_gone_are_the_other_runtimes() {
+    let (mut with, fake) = split(&Arc::new(FakeDriver::new()));
+    fake.give_layers();
+    let enotconn = "Transport endpoint is not connected (os error 107)";
+    fake.roots_gone(&[("ro", enotconn)]);
+    let gone = with.gone_roots(0);
+    assert_eq!(
+        gone.into_iter().collect::<Vec<_>>(),
+        [("ro".to_owned(), enotconn.to_owned())]
+    );
+}
+
 /// Asserts that a run with the VM kind is made by the VM runtime and one without it by the
 /// other runtime, and that each later call about a run (poll, tail, log report, control
 /// group, where its container is, stop, removal, what the removal committed) goes to the

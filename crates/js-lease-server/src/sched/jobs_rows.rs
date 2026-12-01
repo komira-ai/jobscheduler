@@ -18,6 +18,10 @@
 //! there, is put on the registry's record of the host when the record holds no taint yet, and
 //! returned with the pass's own taints, so that its binding is written and the row deleted
 //! ([`Agents::keep_taints`]) as for a host job this server placed.
+//!
+//! Each open host carries the mount providers its agent reports down, as this server's
+//! registry holds them ([`js_registry::Registry::providers_down`]), so that a job naming one is
+//! not placed there: a host held by another server's registry carries none.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -236,6 +240,7 @@ impl Agents {
             .into_iter()
             .map(|view| (view.id.clone(), view))
             .collect();
+        let mut down = self.registry.providers_down();
         let mut offered = Offered::default();
         for (host, taint) in taints {
             let taint_of = |job: &JobId| Taint {
@@ -304,6 +309,7 @@ impl Agents {
                 capacity: Some(capacity),
                 quota_disk_bytes: capabilities.and_then(quota_default),
                 start_fence: capabilities.is_some_and(reports_start_fence),
+                providers_down: down.remove(host).unwrap_or_default(),
             };
             offered.open.insert(host.clone(), offer);
         }

@@ -315,6 +315,7 @@ impl Process {
             exclusive_refused: refused,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: listing.held.clone(),
             retired_jobs: listing.retired.clone(),
             log_grant_state: None,

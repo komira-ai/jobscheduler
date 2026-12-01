@@ -849,6 +849,15 @@ pub trait Runtime {
         None
     }
 
+    /// The mount roots (`--mount-root`, `--mount-root-ro`) whose file system has gone, by
+    /// name, each with what it last answered: a lookup beneath one was answered `ENOTCONN`,
+    /// `EIO` or `ESTALE`, and no probe of it has answered since. Asked at every step, `now_ms`
+    /// on the lifecycle's clock, which the runtime's probes are counted on. The default looks
+    /// up nothing.
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
     /// The code of an input of the host that no longer answered once the run `id` ended
     /// ([`refusal::INPUT_UNREADABLE`]): asked when the result of a job that did not succeed
     /// is built, which a runtime that checks holds back ([`Status::Running`]) until its

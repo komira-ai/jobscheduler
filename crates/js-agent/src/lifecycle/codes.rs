@@ -162,6 +162,14 @@ pub mod code {
     /// wait with it, and the agent's counts of the `Prepare`s not served and the calls sent
     /// again since it started.
     pub const PROVIDER_BACKOFF: &str = "provider-backoff";
+    /// A mount provider is down: a mount root beneath which it answered a directory has gone
+    /// (a lookup beneath it was answered `ENOTCONN`, `EIO` or `ESTALE`), so the heartbeats name
+    /// it among the providers down and the server places no job that names it on this host.
+    /// One when it goes down: the message names the provider, the root and what it answered.
+    pub const PROVIDER_DOWN: &str = "provider-down";
+    /// A mount provider that was down serves again: a probe of its roots answered. One when it
+    /// comes back, naming the provider.
+    pub const PROVIDER_SERVES: &str = "provider-serves";
     /// The record of a run's provider sources (`providers/<run>.json` in the state root) could
     /// not be written, so the start failed; or, when the agent started, a record could not be
     /// read, or named a provider this agent was not given (either is removed, its sources left

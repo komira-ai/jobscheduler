@@ -4,6 +4,7 @@
 //! order and compute the taint by the same [`taint_after`], so the two cannot answer
 //! differently for one state.
 
+use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::sync::PoisonError;
 
@@ -66,6 +67,17 @@ pub(super) fn agent_made(taint: &Taint) -> bool {
 /// when the session had no sequence number yet overtakes nothing.
 fn overtaken(record: &Record, heartbeat: &Heartbeat) -> bool {
     matches!((heartbeat.seq, record.last_seq), (Some(seq), Some(last)) if seq <= last)
+}
+
+/// The mount providers `record`'s host holds down once it has taken `heartbeat`: the list the
+/// beat carries ([`Heartbeat::providers_down`]), which replaces the one held; the one held for a
+/// beat that carries none (nothing changed) and for a late one ([`overtaken`]), whose list is
+/// older than the one held.
+pub(super) fn providers_down_after(record: &Record, heartbeat: &Heartbeat) -> BTreeSet<String> {
+    match &heartbeat.providers_down {
+        Some(down) if !overtaken(record, heartbeat) => down.iter().cloned().collect(),
+        _ => record.providers_down.clone(),
+    }
 }
 
 /// Whether `heartbeat` ends the taint `record` holds, in one of two ways. The agent says it
@@ -330,6 +342,7 @@ mod tests {
             exclusive_refused: None,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: Vec::new(),
             retired_jobs: Vec::new(),
             log_grant_state: None,

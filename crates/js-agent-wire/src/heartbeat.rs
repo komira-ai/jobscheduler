@@ -280,6 +280,17 @@ pub struct Heartbeat {
     /// the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_gib: Option<u64>,
+    /// The mount providers (`--mount-provider`) whose file system the agent finds gone: a
+    /// lookup of a directory one answered failed `ENOTCONN`, `EIO` or `ESTALE` beneath its
+    /// mount root, and a probe of that root has not answered since. The whole list, replacing
+    /// the one the server holds; empty when every provider serves again. A job that names one
+    /// of them is placed elsewhere until a list without it. Absent means unchanged since the
+    /// last list the server took (none, at a hello): the agent sends it only when it differs,
+    /// and again until a heartbeat that carried it is answered. At most
+    /// [`limits::MAX_CAPABILITIES`] names, each a provider's name, none twice. A server from
+    /// before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub providers_down: Option<Vec<String>>,
     /// Every job the agent holds that a [`Command::JobStart`] started, keyed by job id, each
     /// with its result once it has ended (see [`crate::per_job`]): at most
     /// [`limits::MAX_HELD`], no job id twice. Such a job is never in `held` and its result
@@ -511,6 +522,7 @@ impl fmt::Debug for Heartbeat {
             .field("exclusive_refused", &self.exclusive_refused)
             .field("load", &self.load)
             .field("disk_gib", &self.disk_gib)
+            .field("providers_down", &self.providers_down)
             .field("jobs", &self.jobs)
             .field("retired_jobs", &self.retired_jobs)
             .field("log_grant_state", &self.log_grant_state)
@@ -549,6 +561,9 @@ impl Heartbeat {
         if let Some(gib) = self.disk_gib {
             check::range(at.field("disk_gib"), gib, 0, limits::MAX_DISK_GIB)?;
         }
+        if let Some(down) = &self.providers_down {
+            check_providers_down(at.field("providers_down"), down)?;
+        }
         per_job::check_jobs(at, &self.jobs)?;
         per_job::check_ids(at.field("retired_jobs"), &self.retired_jobs)?;
         self.check_exclusive(at)
@@ -565,6 +580,16 @@ impl Heartbeat {
         }
         Ok(())
     }
+}
+
+/// The providers of [`Heartbeat::providers_down`]: at most [`limits::MAX_CAPABILITIES`], each
+/// a provider's name ([`crate::is_provider_name`]), none twice.
+fn check_providers_down(at: At, down: &[String]) -> Result<(), ValidationError> {
+    check::count(at, down.len(), limits::MAX_CAPABILITIES)?;
+    if !down.iter().all(|name| crate::is_provider_name(name)) {
+        return Err(at.fail(Rule::BadChars));
+    }
+    check::distinct(at, down.iter().map(String::as_str))
 }
 
 impl ResultAck {

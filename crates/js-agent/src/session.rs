@@ -158,6 +158,14 @@
 //! success. A beat that failed, or was refused, is followed by a beat that says it again; a new
 //! session starts again from the hello's value. A gauge with no answer adds no field.
 //!
+//! # Mount providers down
+//!
+//! The worker's snapshot names the mount providers the agent finds down
+//! ([`Lifecycle::providers_down`](crate::lifecycle::Lifecycle::providers_down)). A heartbeat
+//! carries the list in `providers_down` when it differs from what the server last took (none,
+//! at a welcome), the empty list included once every provider serves again, and again until a
+//! heartbeat that carried it is answered with a success; a new session starts again from none.
+//!
 //! # Usage
 //!
 //! A session given an [`Outbox`] ([`Session::with_usage`]) tells it the heartbeat interval
@@ -201,10 +209,12 @@ const BUSY_CAP: Duration = Duration::from_secs(60);
 mod fatal;
 mod note;
 mod reason;
+mod told;
 mod verdict;
 pub use fatal::Fatal;
 pub use note::Note;
 pub use reason::Reason;
+use told::Told;
 use verdict::{Verdict, verdict};
 
 /// The route of the hello.
@@ -321,6 +331,9 @@ pub struct Session<'a> {
     told: Option<u64>,
     /// The free disk the heartbeat in flight carries.
     saying: Option<u64>,
+    /// The mount providers down the server last took (none at a welcome), and what the
+    /// heartbeat in flight carries of them.
+    down: Told<Vec<String>>,
     /// The host's live-log credential, when the agent uploads live logs.
     log_grant: Option<Arc<HostGrant>>,
     /// The last tick's wait may end when the worker has news ([`Session::beats_on_news`]).
@@ -361,6 +374,7 @@ impl<'a> Session<'a> {
             disk: None,
             told: None,
             saying: None,
+            down: Told::default(),
             log_grant: None,
             news: false,
             seq: 0,
@@ -643,11 +657,12 @@ impl<'a> Session<'a> {
             .disk
             .and_then(|gauge| gauge.gib())
             .filter(|gib| Some(*gib) != self.told);
+        let down = self.down.say(jobs.providers_down.clone());
         let tainted = jobs.tainted.unwrap_or_default();
         self.health
             .iter()
             .for_each(|health| health.own_taint(tainted, jobs.taint_detail.as_deref()));
-        let message = self.heartbeat_message(live, lease, jobs, load);
+        let message = self.heartbeat_message(live, lease, jobs, (load, down));
         let sent = self.post(HEARTBEAT_PATH, message);
         if let Some(outbox) = &self.usage {
             settle(outbox, &sent);
@@ -660,7 +675,7 @@ impl<'a> Session<'a> {
         live: &Live,
         lease: Fields,
         jobs: Snapshot,
-        load: Option<NodeLoad>,
+        (load, providers_down): (Option<NodeLoad>, Option<Vec<String>>),
     ) -> Result<Value, ValidationError> {
         // The lease puts the agent in a phase only when nothing else does.
         let phase = match (self.phase, lease.phase) {
@@ -682,6 +697,7 @@ impl<'a> Session<'a> {
             exclusive_refused: lease.refused,
             load,
             disk_gib: self.saying,
+            providers_down,
             jobs: jobs.jobs,
             retired_jobs: jobs.retired_jobs,
             log_grant_state: self.log_grant.as_ref().map(|cell| cell.state()),
@@ -742,6 +758,7 @@ impl<'a> Session<'a> {
         });
         self.proven = false;
         self.seq = 0;
+        self.down = Told::default();
         self.told = self
             .hello
             .capabilities
@@ -785,6 +802,7 @@ impl<'a> Session<'a> {
         match verdict {
             Verdict::Done => {
                 self.told = self.saying.or(self.told);
+                self.down.taken();
                 self.beat_done(&answer.body, interval)
             }
             Verdict::Conflict => self.rehello(code),

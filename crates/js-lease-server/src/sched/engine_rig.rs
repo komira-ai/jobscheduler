@@ -145,6 +145,7 @@ impl Rig {
             exclusive_refused: None,
             load,
             disk_gib: None,
+            providers_down: None,
             jobs: Vec::new(),
             retired_jobs: Vec::new(),
             log_grant_state: None,

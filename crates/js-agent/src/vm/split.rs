@@ -219,6 +219,11 @@ impl Runtime for WithVms {
         self.other.mounts_of(run_id)
     }
 
+    /// The other runtime's: a VM run looks up no host path.
+    fn gone_roots(&mut self, now_ms: u64) -> std::collections::BTreeMap<String, String> {
+        self.other.gone_roots(now_ms)
+    }
+
     /// The other runtime's: a VM run has no input of the host, and the other runtime
     /// holds none of it.
     fn input_failure(&self, id: &RunHandle) -> Option<String> {

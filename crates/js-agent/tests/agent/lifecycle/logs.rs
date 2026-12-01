@@ -259,6 +259,7 @@ fn a_full_beat_with_noisy_tails_fits_the_body_limit() {
         exclusive_refused: None,
         load: Some(full_load()),
         disk_gib: None,
+        providers_down: None,
         jobs: h.life.held_jobs(),
         retired_jobs: Vec::new(),
         log_grant_state: None,

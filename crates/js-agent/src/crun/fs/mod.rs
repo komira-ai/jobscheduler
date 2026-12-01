@@ -18,7 +18,14 @@
 //! 3. the container takes what was made ([`Fs::take`]); a run never made has it removed
 //!    ([`Fs::discard`]); every end of a run unmounts it from the list ([`Fs::release`]);
 //! 4. after a job that did not succeed, each of its sources is asked whether it still
-//!    answers ([`Fs::check`], on the other pool), within [`CHECK_MS`].
+//!    answers ([`Fs::check`], on the other pool), within [`CHECK_MS`];
+//! 5. a root beneath which a lookup was answered `ENOTCONN`, `EIO` or `ESTALE` (its file
+//!    system has gone: a FUSE mount whose server died) is gone ([`Fs::gone_roots`]): every
+//!    lookup beneath the descriptor held for it would be answered so, even once its file
+//!    system is mounted again. It is probed on the other pool, at once and then every
+//!    [`PROBE_MS`], each probe bounded by [`CHECK_MS`]: the root's path must answer
+//!    ([`PathCalls::answers`]) and is opened afresh, and that descriptor is held in place of
+//!    the old one, which ends the root's being gone.
 //!
 //! The system calls are [`MountCalls`] (js-contain's) and [`PathCalls`], so what is built
 //! from them is tested with fakes as an ordinary user.
@@ -32,6 +39,8 @@ mod assemble_tests;
 #[cfg(test)]
 mod fs_tests;
 #[cfg(test)]
+mod gone_tests;
+#[cfg(test)]
 mod lookups_tests;
 #[cfg(test)]
 mod stamps_tests;
@@ -42,7 +51,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use js_agent_wire::{Layer, limits, refusal};
 use js_contain::job_fs::{MountCalls, ResolveError, make_private_dir, open_root};
@@ -76,8 +85,26 @@ pub const LOOKUP_MS: u64 = 60_000;
 /// every pool's: a provider that hangs holds at most these threads, and none of another pool.
 pub(crate) const LOOKUP_THREADS: usize = limits::MAX_LAYERS + limits::MAX_MOUNTS;
 
-/// How long the check of a job's sources after it ended may take.
+/// How long the check of a job's sources after it ended may take, and a probe of a root that
+/// has gone.
 pub const CHECK_MS: u64 = 5_000;
+
+/// How long after a probe of a root that has gone answered, without the root answering, the
+/// next probe is asked.
+pub const PROBE_MS: u64 = 10_000;
+
+/// The roots whose file system has gone, by name, each with what it last answered: written by
+/// the lookups' threads, which find it, and by [`Fs::gone_roots`].
+type Gone = Arc<Mutex<BTreeMap<String, String>>>;
+
+/// The probe of a root that has gone.
+#[derive(Debug)]
+enum Probe {
+    /// Asked of the assemblies' pool: the root opened afresh, or what it answered.
+    Asked(Pending<Result<OwnedFd, String>>),
+    /// Asked again once the clock reads this.
+    Waits(u64),
+}
 
 /// What a [`CrunRuntime`](super::CrunRuntime) prepares a job's file system with.
 #[derive(Clone)]
@@ -216,6 +243,10 @@ pub(crate) struct Fs {
     preps: BTreeMap<String, Prep>,
     /// What the lookups are stamped on.
     now_ms: WallClock,
+    /// The roots whose file system has gone.
+    gone: Gone,
+    /// The probe of each root that has gone, by name.
+    probes: BTreeMap<String, Probe>,
 }
 
 impl Prep {
@@ -292,6 +323,8 @@ impl Fs {
             pool: Pool::named(pool::THREADS, "js-paths")?,
             preps: BTreeMap::new(),
             now_ms: Arc::new(super::settings::system_now_ms),
+            gone: Gone::default(),
+            probes: BTreeMap::new(),
         })
     }
 
@@ -398,10 +431,11 @@ impl Fs {
         let (given, sub_path) = (path.to_owned(), sub_path.map(PathBuf::from));
         let deadline = now_ms.saturating_add(LOOKUP_MS);
         let clock = Arc::clone(&self.now_ms);
+        let gone = Arc::clone(&self.gone);
         let queued_at_ms = clock();
         let pending = self.lookups.run(deadline, move || {
             let started_at_ms = clock();
-            let opened = open_source(paths.as_ref(), root, (&given, sub_path));
+            let opened = open_source((paths.as_ref(), &gone), root, (&given, sub_path));
             let stamps = LookupStamps {
                 queued_at_ms,
                 started_at_ms,
@@ -579,15 +613,74 @@ impl Fs {
             })
         })
     }
+
+    /// The roots whose file system has gone, by name, each with what it last answered, once
+    /// the probes have been followed at `now_ms` (see the [module](self), item 5): a probe that
+    /// answered the root opened puts that descriptor in place of the one held and ends the
+    /// root's being gone; one that answered anything else, or not within [`CHECK_MS`], keeps
+    /// it gone, with that answer, until the next is asked [`PROBE_MS`] later; a root found
+    /// gone since the last call is asked at once. Asked at every step of the lifecycle.
+    pub(crate) fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
+        let names: Vec<String> = self.gone_now().keys().cloned().collect();
+        for name in names {
+            let probe = self.probes.remove(&name).unwrap_or(Probe::Waits(now_ms));
+            let next = match probe {
+                Probe::Waits(at) if at > now_ms => Probe::Waits(at),
+                Probe::Waits(_) => Probe::Asked(self.probe(&name, now_ms)),
+                Probe::Asked(pending) => match pending.poll(now_ms) {
+                    Poll::Waiting => Probe::Asked(pending),
+                    Poll::Answered(Ok(opened)) => {
+                        self.held.insert(name.clone(), Arc::new(opened));
+                        self.gone_now().remove(&name);
+                        continue;
+                    }
+                    Poll::Answered(Err(why)) => self.still_gone(name.clone(), why, now_ms),
+                    Poll::Unanswered(why) => {
+                        let why = format!("the probe of the root {why} (bound {CHECK_MS} ms)");
+                        self.still_gone(name.clone(), why, now_ms)
+                    }
+                },
+            };
+            self.probes.insert(name, next);
+        }
+        self.gone_now().clone()
+    }
+
+    /// The roots whose file system has gone, locked.
+    fn gone_now(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
+        self.gone.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the root `name` gone with `why`, its probe's answer, until the probe after
+    /// [`PROBE_MS`] from `now_ms`.
+    fn still_gone(&self, name: String, why: String, now_ms: u64) -> Probe {
+        self.gone_now().insert(name, why);
+        Probe::Waits(now_ms.saturating_add(PROBE_MS))
+    }
+
+    /// Asks the assemblies' pool, bounded by [`CHECK_MS`] from `now_ms`, whether the root
+    /// `name`'s path answers ([`PathCalls::answers`]) and, if it does, to open it afresh.
+    fn probe(&self, name: &str, now_ms: u64) -> Pending<Result<OwnedFd, String>> {
+        let path = self.roots.root(name).map(PathBuf::from).unwrap_or_default();
+        let paths = Arc::clone(&self.paths);
+        self.pool.run(now_ms.saturating_add(CHECK_MS), move || {
+            let failed = |why: String| format!("{}: {why}", path.display());
+            paths
+                .answers(&path)
+                .map_err(|why| failed(why.to_string()))?;
+            open_root(&path).map_err(|why| failed(why.to_string()))
+        })
+    }
 }
 
 /// A root this agent holds: the root, opened, its name, and the rest of a path below it.
 type HeldRoot = (Arc<OwnedFd>, String, PathBuf);
 
 /// What a thread of the lookups' pool does: opens the host path `given` beneath `root` (none
-/// when it lies beneath no root of this agent), and `sub_path` beneath it, with `paths`.
+/// when it lies beneath no root of this agent), and `sub_path` beneath it, with `paths`; a
+/// root whose file system answers it has gone is written to `gone` ([`note_gone`]).
 fn open_source(
-    paths: &dyn PathCalls,
+    (paths, gone): (&dyn PathCalls, &Gone),
     root: Option<HeldRoot>,
     (given, sub_path): (&str, Option<PathBuf>),
 ) -> Result<OwnedFd, NativeRefusal> {
@@ -596,17 +689,30 @@ fn open_source(
         return Err(not_allowed(why));
     };
     let host_path = || format!("the host path {given} (root {name})");
-    let opened = paths
-        .open_beneath(root.as_fd(), &rest)
-        .map_err(|why| refusal_of(&host_path(), why))?;
+    let opened = paths.open_beneath(root.as_fd(), &rest).map_err(|why| {
+        note_gone(gone, &name, &why);
+        refusal_of(&host_path(), why)
+    })?;
     match sub_path {
         None => Ok(opened),
         Some(sub_path) => paths
             .open_beneath(opened.as_fd(), &sub_path)
             .map_err(|why| {
+                note_gone(gone, &name, &why);
                 let named = format!("the sub_path {} of {}", sub_path.display(), host_path());
                 refusal_of(&named, why)
             }),
+    }
+}
+
+/// Writes the root `name` to `gone`, with the kernel's answer, when `why`, the answer of a
+/// lookup beneath it, says its file system has gone ([`kernel::unreadable`]).
+fn note_gone(gone: &Gone, name: &str, why: &ResolveError) {
+    if let ResolveError::Unavailable { source, .. } = why
+        && kernel::unreadable(source)
+    {
+        let mut held = gone.lock().unwrap_or_else(PoisonError::into_inner);
+        held.insert(name.to_owned(), source.to_string());
     }
 }
 

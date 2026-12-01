@@ -261,6 +261,7 @@ impl Cell {
             exclusive_refused: None,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs,
             retired_jobs: Vec::new(),
             log_grant_state: Some(self.grant.state()),

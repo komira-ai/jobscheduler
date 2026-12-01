@@ -651,8 +651,7 @@ impl Rig {
         answer.await.map(|Json(reply)| reply)
     }
 
-    /// The next heartbeat of `agent`'s host reporting `taint`, as [`Rig::beat_reporting`]
-    /// sends it.
+    /// The next heartbeat of `agent`'s host reporting `taint`, as [`Rig::beat_reporting`] sends it.
     pub(crate) fn heartbeat(&self, agent: &FakeAgent, taint: Option<Taint>) -> Heartbeat {
         let (epoch, session) = self.sessions[&agent.host].clone();
         let seq = self.seq.as_ref();
@@ -672,6 +671,7 @@ impl Rig {
             exclusive_refused: agent.refused.clone(),
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: agent.listing(),
             retired_jobs: agent.retired.iter().cloned().collect(),
             log_grant_state: agent.log_state(),

@@ -46,6 +46,7 @@ mod provider_flags;
 mod providers;
 mod providers_attempts;
 mod providers_backoff;
+mod providers_down;
 mod providers_end;
 mod providers_gate;
 mod providers_lost;

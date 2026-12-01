@@ -836,6 +836,11 @@ impl Runtime for CrunRuntime {
         Some(self.fs.as_ref()?.dir_of(&name))
     }
 
+    fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
+        let fs = self.fs.as_mut();
+        fs.map(|fs| fs.gone_roots(now_ms)).unwrap_or_default()
+    }
+
     fn input_failure(&self, id: &RunHandle) -> Option<String> {
         self.unreadable(&id.0)
     }

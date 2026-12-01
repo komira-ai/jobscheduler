@@ -35,6 +35,14 @@
 //!   ([`Runtime::unread_leases`]): its job may still run, and nothing here bounds it, so its
 //!   sources are kept for as long as this process runs and are never released by it. Every
 //!   other run's sources are released now, and its record removed.
+//! - **A provider is down** while a mount root beneath which it answered a directory has gone
+//!   ([`Runtime::gone_roots`], asked at every step): a lookup beneath the root was answered
+//!   `ENOTCONN`, `EIO` or `ESTALE`, as one beneath a FUSE mount whose server died is, and no
+//!   probe of the root has answered since. The roots of a provider are learnt from the
+//!   directories it answers, so a provider that has answered none since the agent started is
+//!   never down. Each heartbeat names the providers down ([`Lifecycle::providers_down`]), and
+//!   the server places no job that names one on this host until it serves again; the change
+//!   either way is one finding (`provider-down`, `provider-serves`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -150,6 +158,11 @@ pub(super) struct Attached {
     /// The calls sent again after a failure of the same source's call, since the agent
     /// started.
     retries: u64,
+    /// The mount roots the directories each provider answered lie beneath, by provider: a
+    /// root that has gone takes the providers it serves down ([`Attached::judge_roots`]).
+    roots: BTreeMap<String, BTreeSet<String>>,
+    /// The providers down, by name, each with the root that has gone and what it answered.
+    down: BTreeMap<String, String>,
 }
 
 impl Attached {
@@ -169,7 +182,59 @@ impl Attached {
             gates: BTreeMap::new(),
             turned_away: 0,
             retries: 0,
+            roots: BTreeMap::new(),
+            down: BTreeMap::new(),
         }
+    }
+
+    /// Remembers that the provider `provider` answered a directory beneath the mount root
+    /// `root`.
+    pub(super) fn learn(&mut self, provider: &str, root: &str) {
+        let roots = self.roots.entry(provider.to_owned()).or_default();
+        roots.insert(root.to_owned());
+    }
+
+    /// Takes the mount roots that have gone (`gone`, by name, each with what it answered): each
+    /// provider with a directory beneath one of them is down, with the first such root and its
+    /// answer, and every other provider serves. A provider that went down gives one
+    /// `provider-down` finding, and one that serves again one `provider-serves` finding.
+    pub(super) fn judge_roots(&mut self, gone: &BTreeMap<String, String>, events: &mut Vec<Event>) {
+        let down: BTreeMap<String, String> = self
+            .roots
+            .iter()
+            .filter_map(|(provider, roots)| {
+                let (root, why) = roots.iter().find_map(|root| gone.get_key_value(root))?;
+                Some((provider.clone(), format!("the mount root {root}: {why}")))
+            })
+            .collect();
+        let finding = |code: &'static str, message: String| {
+            Event::Finding(Finding {
+                run_id: None,
+                code,
+                message,
+            })
+        };
+        for (provider, why) in &down {
+            if !self.down.contains_key(provider) {
+                let message = format!(
+                    "the provider {provider} is down ({why}): the heartbeats name it, and no job \
+                     that names it is placed here until a probe of the root answers"
+                );
+                events.push(finding(code::PROVIDER_DOWN, message));
+            }
+        }
+        for provider in self.down.keys() {
+            if !down.contains_key(provider) {
+                let message = format!("the provider {provider} serves again: its roots answer");
+                events.push(finding(code::PROVIDER_SERVES, message));
+            }
+        }
+        self.down = down;
+    }
+
+    /// The providers down, by name.
+    pub(super) fn down(&self) -> Vec<String> {
+        self.down.keys().cloned().collect()
     }
 
     /// Whether the agent was given the provider `name`.
@@ -546,11 +611,21 @@ impl Lifecycle {
     }
 
     /// At every step: asks again for the sweeps that are not answered and the releases that
-    /// are owed.
+    /// are owed, and takes the mount roots the runtime finds gone ([`Runtime::gone_roots`])
+    /// into the providers down ([`Attached::judge_roots`]).
     pub(super) fn retry_providers(&mut self, events: &mut Vec<Event>) {
         let now = self.clock.now_ms();
         self.providers.sweep(now, events);
         self.providers.release(&self.config.state, now, events);
+        let gone = self.runtime.gone_roots(now);
+        self.providers.judge_roots(&gone, events);
+    }
+
+    /// The mount providers this agent finds down, by name: each has answered a directory
+    /// beneath a mount root whose file system has gone ([`Runtime::gone_roots`]), and no probe
+    /// of the root has answered since. Empty while every provider serves.
+    pub fn providers_down(&self) -> Vec<String> {
+        self.providers.down()
     }
 }
 

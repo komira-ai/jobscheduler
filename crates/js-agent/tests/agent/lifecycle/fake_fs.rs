@@ -28,6 +28,42 @@ impl FakeRuntime {
         self.script().owned = Some(below.to_owned());
     }
 
+    /// What `resolve_fs` does: logs the call, keeps `fs` as what the run's lookups were last
+    /// asked about, and answers as scripted for `run_id` (ready when not scripted).
+    pub(super) fn resolved(&self, run_id: &str, image: &str, fs: &JobFs) -> FsPrepared {
+        self.log.borrow_mut().push(format!(
+            "resolve {run_id} ({} layers, {} mounts, image {image:?})",
+            fs.layers.len(),
+            fs.mounts.len()
+        ));
+        self.state
+            .borrow_mut()
+            .looked_up
+            .insert(run_id.to_owned(), fs.clone());
+        let answer = self.script().resolved.get(run_id).cloned();
+        answer.unwrap_or(FsPrepared::Ready)
+    }
+
+    /// From now on `gone_roots` answers the roots `gone`, each with what it answered, until
+    /// the next call; none at first.
+    pub fn roots_gone(&self, gone: &[(&str, &str)]) {
+        let gone = gone
+            .iter()
+            .map(|(root, why)| ((*root).to_owned(), (*why).to_owned()));
+        self.script().gone = gone.collect();
+    }
+
+    /// What `gone_roots` answers: the roots [`FakeRuntime::roots_gone`] last named, none for
+    /// a runtime that gives no layers.
+    pub(super) fn roots_gone_now(&self) -> BTreeMap<String, String> {
+        let state = self.state.borrow();
+        state
+            .fs
+            .as_ref()
+            .map(|fs| fs.gone.clone())
+            .unwrap_or_default()
+    }
+
     /// `resolve_fs` answers `answer` for `run_id` from now on.
     pub fn resolve_answers(&self, run_id: &str, answer: FsPrepared) {
         self.script().resolved.insert(run_id.to_owned(), answer);
@@ -99,4 +135,6 @@ pub(super) struct FsScript {
     pub(super) mounts: Option<PathBuf>,
     /// The host paths below which the runtime takes a mount source itself (`owns_host_path`).
     pub(super) owned: Option<PathBuf>,
+    /// The roots `gone_roots` answers, by name, each with what it answered.
+    pub(super) gone: BTreeMap<String, String>,
 }

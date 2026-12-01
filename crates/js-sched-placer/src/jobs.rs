@@ -400,8 +400,10 @@ impl Engine {
                     let covered = within_ceiling(&offer.ceiling, walker.network, ports);
                     let allowed =
                         (!walker.host_isolation | offer.host_jobs) & !walker.barred.contains(*host);
+                    let served = offer.providers_down.is_disjoint(&walker.providers);
                     capacity.is_some_and(|capacity| {
-                        walker.request.runnable_on(caps, &capacity) & covered.is_ok() & allowed
+                        let runnable = walker.request.runnable_on(caps, &capacity);
+                        runnable & covered.is_ok() & allowed & served
                     })
                 };
                 nodes.iter().filter(fits).map(|(host, _)| host).collect()
@@ -977,3 +979,7 @@ mod rank_tests;
 #[cfg(test)]
 #[path = "jobs_bars_tests.rs"]
 mod bars_tests;
+
+#[cfg(test)]
+#[path = "jobs_providers_tests.rs"]
+mod providers_tests;

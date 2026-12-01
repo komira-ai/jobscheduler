@@ -67,6 +67,10 @@ pub(super) struct Record {
     /// The agent process id of the host's last hello ([`Hello::agent_process`]): a hello
     /// from the same process is not refused while the host is live.
     pub(super) agent_process: Option<String>,
+    /// The mount providers the host's agent last reported down
+    /// ([`Heartbeat::providers_down`]); empty at every hello, which begins a session with
+    /// every provider it names serving. Held in memory only.
+    pub(super) providers_down: BTreeSet<String>,
 }
 
 impl Record {
@@ -102,6 +106,7 @@ impl Record {
             claim: None,
             load: load::Kept::default(),
             agent_process: None,
+            providers_down: BTreeSet::new(),
         }
     }
 

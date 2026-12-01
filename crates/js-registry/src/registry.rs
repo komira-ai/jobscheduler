@@ -492,6 +492,7 @@ impl Registry {
         let mut guard = self.lock_at(now);
         let record = beat::admitted(guard.records.get_mut(&host), heartbeat, credential)?;
         let taint = beat::taint_after(record, heartbeat);
+        let down = beat::providers_down_after(record, heartbeat);
         record.heard = Some(now);
         record.phase = heartbeat.phase;
         record.beats = record.beats.saturating_add(1);
@@ -504,6 +505,7 @@ impl Registry {
             .map(|run| run.run_id.clone())
             .collect();
         record.taint = taint;
+        record.providers_down = down;
         Ok(beat::answer(heartbeat, record.taint.clone()))
     }
 
@@ -514,6 +516,18 @@ impl Registry {
     /// start, before the registry takes a hello.
     pub fn reserve(&self, ids: impl IntoIterator<Item = HostId>) {
         self.lock().reserved.extend(ids);
+    }
+
+    /// The mount providers each host's agent last reported down
+    /// ([`Heartbeat::providers_down`]), by host id, for the hosts that hold any: a job that
+    /// names one of a host's is not placed on it. A hello ends a host's report.
+    pub fn providers_down(&self) -> BTreeMap<HostId, BTreeSet<String>> {
+        let now = self.shared.clock.now();
+        let state = self.lock_at(now);
+        let records = state.records.iter();
+        let down = records.filter(|(_, record)| !record.providers_down.is_empty());
+        down.map(|(id, record)| (id.clone(), record.providers_down.clone()))
+            .collect()
     }
 
     /// What every known host id is bound to, in id order, with the taint the host
