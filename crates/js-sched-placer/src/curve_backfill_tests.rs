@@ -59,6 +59,10 @@ fn run_of(id: &JobId) -> u64 {
     RUNS.iter().find(class).map_or(0, |(_, secs)| *secs)
 }
 
+/// What a pass decided: each placement as the job and its host, and each job that waits with
+/// whether some host could run it.
+type Walked = (Vec<(JobId, HostId)>, Vec<(JobId, bool)>);
+
 /// Hosts under settings, their running jobs, and the job tables of the queue.
 struct Scene {
     engine: Engine,
@@ -116,7 +120,7 @@ impl Scene {
         queue: &mut Vec<JobRecord>,
         now_ms: u64,
         open: Option<&BTreeMap<HostId, OpenHost>>,
-    ) -> (Vec<(JobId, HostId)>, Vec<(JobId, bool)>) {
+    ) -> Walked {
         let ended: Vec<JobId> = self
             .running
             .iter()

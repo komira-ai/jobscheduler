@@ -29,7 +29,7 @@ pub trait QueueBackfill<J, H> {
     fn ends_by(&self, entry: &J, start: &Self::Start) -> bool;
 
     /// Places `entry` on one of `offered`, the hosts the walk offers it, and answers that
-    /// host; `None` when it fits none of them now.
+    /// host; `None` when it fits none of them now, as always when `offered` is empty.
     fn place(&mut self, entry: &J, offered: &BTreeSet<H>) -> Option<H>;
 
     /// The hosts of `open` that `entry`, which waits, holds, each with the start it expects
@@ -65,9 +65,9 @@ pub trait QueueBackfill<J, H> {
 /// at the start of the entry it is held for.
 ///
 /// **Equal sizes keep their order.** An entry the same size as one that waited before it in
-/// the walk ([`QueueBackfill::same_size`]) waits without being offered anything: it would fit
-/// nowhere the other did not. So entries of one size are placed in queue order, and a walk
-/// places at most one entry of each size that waits.
+/// the walk ([`QueueBackfill::same_size`]) is offered no host: it would fit nowhere the other
+/// did not. So entries of one size are placed in queue order, and a walk tries the hosts for
+/// at most one entry of each size that waits.
 ///
 /// **No mark (row 17).** Nothing is marked or kept for an entry that waits beyond this walk,
 /// and nothing that runs is stopped for it: the next walk holds again, from the hosts as they
@@ -83,14 +83,15 @@ pub fn walk_in_order<J, H: Ord + Clone, B: QueueBackfill<J, H>>(
     let mut placed = Vec::with_capacity(queue.len());
     for entry in queue {
         let behind_same = waited.iter().any(|other| walk.same_size(entry, other));
-        let host = if behind_same {
-            None
+        let offered = if behind_same {
+            BTreeSet::new()
         } else {
             let ends = held.iter().filter(|(_, start)| walk.ends_by(entry, start));
             let mut offered = open.clone();
             offered.extend(ends.map(|(host, _)| host.clone()));
-            walk.place(entry, &offered)
+            offered
         };
+        let host = walk.place(entry, &offered);
         if host.is_none() {
             if !behind_same {
                 waited.push(entry);
@@ -339,17 +340,21 @@ mod tests {
         );
     }
 
-    /// Asserts that an entry the same size as one that waited before it waits without being
-    /// offered anything, so entries of one size keep their order and a queue of many waits
-    /// costs one round; and that an entry of another size behind them is still offered the
-    /// hosts. It catches a walk that offers every entry of a waiting size again, and one that
-    /// stops offering after the first entry that waits.
+    /// Asserts that an entry the same size as one that waited before it is offered no host, so
+    /// entries of one size keep their order and a queue of many tries the hosts once; and that
+    /// an entry of another size behind them is still offered the hosts it may use. It catches a
+    /// walk that offers every entry of a waiting size the hosts again, and one that stops
+    /// offering after the first entry that waits.
     #[test]
     fn entries_the_size_of_one_that_waited_wait_without_a_round() {
         let mut hosts = Hosts::freeing(&[("a", 4, 8, 10), ("b", 3, 8, 20)]);
         let walked = hosts.walk(&[ask(6), ask(6), ask(6), ask(5), ask(3)]);
         assert_eq!(walked, [None, None, None, None, Some("b")]);
-        let asked: Vec<u32> = hosts.offers.iter().map(|(ask, _)| ask.size).collect();
-        assert_eq!(asked, [6, 5, 3]);
+        let offered: Vec<(u32, usize)> = hosts
+            .offers
+            .iter()
+            .map(|(a, o)| (a.size, o.len()))
+            .collect();
+        assert_eq!(offered, [(6, 2), (6, 0), (6, 0), (5, 1), (3, 1)]);
     }
 }

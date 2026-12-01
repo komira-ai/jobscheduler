@@ -12,9 +12,8 @@
 //! held there): the walk cannot tell when a host's memory frees. A job with no such host but some
 //! curve host it could run on holds the first of those alone, at start 0, which takes no job
 //! behind it, so the host drains for it. A job with no curve host it could run on holds every host
-//! it could run on at start 0, behind another job or not: the walk's order before backfill, so
-//! `--placement-curves off` and `shadow` place as before (a job the same size as one that waited
-//! still gets no round in every mode: [`js_sched::walk_in_order`]).
+//! it could run on at start 0, behind another job or not: the walk's order before backfill, which
+//! `--placement-curves off` and `shadow` keep.
 //!
 //! **When a job ends** ([`Engine::job_end`]). A job ends at the first slot from its start from
 //! which both its CPU charge (its class's curve, weighted by how many of the class's runs lasted

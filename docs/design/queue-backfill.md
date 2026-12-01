@@ -36,8 +36,7 @@ and the resources it does not hold are used meanwhile.
   - When no host has a start but some curve host could run it (its memory or a port keeps it off every one now), it holds the
     first of those alone, at start 0, which takes no job behind it: the host drains for it.
   - When no curve host could run it, it holds every host it could run on at start 0: the order before backfill. Under
-    `--placement-curves off` and `shadow` no host has a table, so the walk places the same jobs on the same hosts as it
-    did before backfill; only the same-size rule below spares it rounds.
+    `--placement-curves off` and `shadow` no host has a table, so the walk decides exactly as it did before backfill.
 - **Which jobs hold.** A job with a start holds only when no host it could use is held yet for a job ahead of it; behind one it
   waits its turn and holds nothing. So a few large jobs that wait hold a few hosts, and the small jobs behind them still find the
   others. A job with no start holds what it could use, behind another or not, as before.
@@ -46,8 +45,8 @@ and the resources it does not hold are used meanwhile.
   run) are 0 at every slot: every kept run of its class had ended by then. A job that named its CPU or memory, whose class kept no
   run of either, or some of whose runs lasted past 128 s, has no end the walk can tell, and never uses a held host.
 - **Equal sizes keep their order.** A job the same size as one that waited before it in the walk (the same request but for its
-  key, booking, network, host ports, isolation, bars, wall limit, CPU curve and end) waits without a round: it would fit nowhere
-  the other did not. This bounds the look-ahead by construction: a walk runs at most one round per job it places and one per size
+  key, booking, network, host ports, isolation, bars, wall limit, CPU curve and end) is offered no host, so it waits without a
+  round: it would fit nowhere the other did not. This bounds the look-ahead by construction: a walk runs at most one round per job it places and one per size
   that waits, however long the queue, and holds at most as many hosts as it walks.
 
 Both placement checks still run for every job a walk offers a host, held or not: the CPU curve at every slot and the memory
@@ -73,9 +72,8 @@ Both placement checks still run for every job a walk offers a host, held or not:
 ## 5. Compatibility
 
 Nothing stored or sent changes: the holds live for one walk. A server updated beside an older one places the same jobs by the same
-two checks; it only offers more of the queue a host. A job the same size as one that waited is offered nothing, in every mode, so
-it books no refusal: `js_placement_refusals_total` and the pass's refusal lines count a refusal for the first job of each size
-that waits, where they counted one for every such job a host was open to.
+two checks; it only offers more of the queue a host. A job the same size as one that waited is offered no host, as before
+backfill, when the waiting job closed every host it could use: it books no refusal, and its operation is numbered as before.
 
 ## 6. What to watch after it rolls
 
