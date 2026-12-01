@@ -8,8 +8,8 @@
 //!
 //! The classes, each taught 24 runs:
 //! - `fill` uses 4 cores for 40 s;
-//! - `compile` uses 22 cores (the most a slot books: a quarter of the largest host) for 60 s, then
-//!   a quarter core to 140 s, past the curve's 128 s, so its end is never told;
+//! - `compile` uses 22 cores for 60 s, then a quarter core to 140 s, past the curve's 128 s, so its
+//!   end is never told;
 //! - `link` uses 22 cores for 80 s, then a quarter core to 140 s;
 //! - `pin` uses a core and 64 MiB for 6 s (its CPU and memory end at the 3rd slot);
 //! - `slow` uses a core and 64 MiB for 30 s (both end at the 15th slot).
