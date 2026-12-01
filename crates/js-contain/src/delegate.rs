@@ -18,7 +18,7 @@
 //!    reports them. The kernel caps a cgroup's protection at its ancestors', so the
 //!    unit and its slice need `MemoryMin=` at least as large; [`Delegation`] names
 //!    the nearest ancestor (below the root) whose `memory.min` is lower; and writes
-//!    `supervisor/cpu.weight` ([`SUPERVISOR_CPU_WEIGHT`], ten times the kernel's default
+//!    `supervisor/cpu.weight` (1000, ten times the kernel's default
 //!    that `actions/` keeps): when the node's CPUs are all wanted, the kernel gives the
 //!    daemon's leaf ten shares for each one of all the leases together, so a node its
 //!    leases keep busy still runs the daemon at once and takes and reports starts. A
@@ -74,7 +74,7 @@ pub const SUPERVISOR: &str = "supervisor";
 /// shares to one when both want CPU. The leaf holds the daemon and each container's
 /// supervisor, which use little; the share is there so that a node whose leases want more
 /// than its cores does not keep the daemon waiting for a CPU.
-pub const SUPERVISOR_CPU_WEIGHT: u64 = 1000;
+const SUPERVISOR_CPU_WEIGHT: u64 = 1000;
 /// The cgroup every lease cgroup is made under.
 pub const ACTIONS: &str = "actions";
 /// The first pause before the processes are listed and moved again when enabling
@@ -224,7 +224,7 @@ impl CgroupFs for Mount<'_> {
 
 /// Sets up the daemon's delegated cgroup under the cgroup v2 mount `mount`, from the
 /// text of `/proc/self/cgroup` (see the module docs). Writes `supervisor_memory_min`
-/// (bytes) to `supervisor/memory.min`, [`SUPERVISOR_CPU_WEIGHT`] to `supervisor/cpu.weight`,
+/// (bytes) to `supervisor/memory.min`, 1000 to `supervisor/cpu.weight`,
 /// and `actions/memory.max` when
 /// `actions_memory_max` (bytes) is given.
 ///
