@@ -240,8 +240,10 @@ mod macos {
             &folders,
             OPEN,
             &[],
-            "/bin/sh",
-            &["-c", "/bin/ps -o nice= -p $$"],
+            // The job reads its own nice: a sandboxed process may not execute a setuid program
+            // such as `/bin/ps` (`Operation not permitted`), whatever its profile allows.
+            "/usr/bin/perl",
+            &["-e", "print getpriority(0, 0)"],
         );
         let (output, _, exit) = supervised_through(&folders, &job, &["/usr/bin/nice", "-n", "5"]);
         assert_eq!(

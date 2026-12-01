@@ -6,9 +6,9 @@
 //!
 //! Each test starts the real binary through `/usr/bin/nice`, which executes it in its own
 //! place, waits for one answer on the line protocol (a line that is not a request is refused),
-//! so `lease` has passed its reset and serves, and reads its nice with `ps`. Only root may start
-//! a process below 0: that test is `#[ignore]` and beta's step "Run js-vmm lease's root test as
-//! root" runs it.
+//! so `lease` has passed its reset and serves, and reads its nice with `getpriority`. Only root
+//! may start a process below 0: that test is `#[ignore]` and beta's step "Run js-vmm lease's root
+//! test as root" runs it.
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -40,18 +40,13 @@ fn serving_nice(nice: i32, name: &str) -> i32 {
         .read_line(&mut reply)
         .expect("read its answer");
     assert!(reply.contains("\"reply\":\"refused\""), "{reply:?}");
-    let ps = Command::new("/bin/ps")
-        .args(["-o", "nice=", "-p", &child.id().to_string()])
-        .output()
-        .expect("run ps");
+    // Read with the call the nice is set and read with (`getpriority`), on the process itself.
+    let pid = rustix::process::Pid::from_child(&child);
+    let nice = rustix::process::getpriority_process(Some(pid)).expect("read its nice");
     drop(input);
     let status = child.wait().expect("wait for lease");
     assert!(status.success(), "{status:?}");
-    let shown = String::from_utf8_lossy(&ps.stdout);
-    shown
-        .trim()
-        .parse()
-        .unwrap_or_else(|e| panic!("{shown:?}: {e}"))
+    nice
 }
 
 /// Started at nice 5 (an agent an operator ran behind other work), `lease` serves at 5. Catches
