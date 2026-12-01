@@ -31,9 +31,11 @@ pub fn behind_the_agent() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The system that drives the real hypervisor helper, files and clock.
 pub struct RealSystem;
 
 impl RealSystem {
+    /// Makes the real system.
     #[must_use]
     pub fn new() -> Self {
         Self
