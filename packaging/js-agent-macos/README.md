@@ -78,6 +78,9 @@ every exit, at most once in 30 seconds (`ThrottleInterval`). A refusal is read f
 It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
 `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256, and the
 supervisors and jobs it starts inherit the limit.
+It runs at nice -10 (`Nice`), so a Mac its jobs keep busy still takes a start at once. A child
+inherits its parent's nice, so each job's supervisor puts itself back at 0 before it starts the
+job: the jobs run at 0, as they did before, and nothing caps their threads.
 
 `js-agent.pf-pool` keeps the pool's pf anchor loaded, which the agent checks at its start and
 before every job with the network `on` (see Network). Its plist is fixed too

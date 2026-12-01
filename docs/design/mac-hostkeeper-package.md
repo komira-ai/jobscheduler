@@ -95,7 +95,7 @@ as owner), any script, and another identifier or version.
   `/Library/Application Support/js-agent/bin/js-agent --flags-file /etc/js-agent/flags
   --state-root /var/db/js-agent/state --scratch-root /var/db/js-agent/scratch/runs`
   (the account pool's flags, `--native-accounts` and `--native-account-range`, are in the flags file); it runs as root, with `RunAtLoad` false, `ThrottleInterval`
-  30, `ExitTimeOut` 120, 65536 open files soft and hard (`SoftResourceLimits` and `HardResourceLimits`, `NumberOfFiles`), and its logs in `.../js-agent/log/js-agent.log` and `js-agent.err.log`. `KeepAlive` is
+  30, `ExitTimeOut` 120, 65536 open files soft and hard (`SoftResourceLimits` and `HardResourceLimits`, `NumberOfFiles`), nice -10 (`Nice`; each job's supervisor puts itself back at 0 before the job starts, so the jobs run at 0), and its logs in `.../js-agent/log/js-agent.log` and `js-agent.err.log`. `KeepAlive` is
   conditional on the flags file `/etc/js-agent/flags` (`PathState`), not on a token: a Mac joins by hostkeeper's
   host certificate alone, which the flags file names (`--host-cert`, `--host-key`). It names no `--server` and no `--pool`: a host's own values (the
   lease server and its CA, the pool, `--native-network` and its pf flags) are in `/etc/js-agent/flags` and
