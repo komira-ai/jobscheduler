@@ -2,7 +2,9 @@
 //! (96 800 m under the default slack) busy with jobs of `fill` (4000 m each for 40 s, then done),
 //! a compile at the front of the queue that fits no host now, and small jobs behind it. Every
 //! clock is the test's: a pass at a farm time first ends the jobs that ran their time, then walks
-//! the queue, and each job it places starts at once.
+//! the queue, and each job it places starts at once. Each job uses, second by second, what its
+//! class was taught; where a test says so, each host reads that use every 5 s, as a host's
+//! heartbeat does, so the readings and the unread bound take part in each placement.
 //!
 //! The classes, each taught 24 runs:
 //! - `fill` uses 4 cores for 40 s;
@@ -19,7 +21,7 @@ use js_sched::RefusalKind;
 use js_types::HostId;
 
 use super::burst_tests::{slack, started};
-use super::tests::{NOW_MS, engine_in, live, mode};
+use super::tests::{NOW_MS, engine_in, live, mode, reading};
 use crate::curves::CurveSettings;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host};
@@ -36,14 +38,21 @@ const CORES: u64 = 88_000;
 /// What a job of `fill` books at each slot while it runs.
 const FILL_MILLIS: u64 = 4_000;
 
-/// How long a run of each class lasts, in seconds.
-const RUNS: [(&str, u64); 5] = [
-    ("compile", 140),
-    ("fill", 40),
-    ("link", 140),
-    ("pin", 6),
-    ("slow", 30),
+/// Each class: how long its run lasts, in seconds, and what it uses (in millicores) for how many
+/// seconds from its start; a quarter core after that, to its end.
+const CLASSES: [(&str, u64, (u64, u64)); 5] = [
+    ("compile", 140, (22_000, 60)),
+    ("fill", 40, (4_000, 40)),
+    ("link", 140, (22_000, 80)),
+    ("pin", 6, (1_000, 6)),
+    ("slow", 30, (1_000, 30)),
 ];
+
+/// What a job uses after its burst, in millicores: a quarter core.
+const IDLE_MILLIS: u64 = 250;
+
+/// Seconds between two readings of a host, when the hosts read.
+const READ_EVERY_S: u64 = 5;
 
 /// The hosts of the measured shape, and of the test of which jobs hold.
 const HOSTS: [&str; 3] = ["a", "b", "c"];
@@ -53,10 +62,23 @@ const HOSTS: [&str; 3] = ["a", "b", "c"];
 /// and fits `a` first, from the 5th slot, while a small job fits every one of them now.
 const MEASURED: [(&str, usize, u64); 3] = [("a", 19, 30), ("b", 19, 20), ("c", 19, 10)];
 
-/// How long a run of the job `id` lasts, in seconds: the run of the class its id starts with.
+/// The class of the job `id`, the one its id starts with: how long its run lasts and what it uses.
+fn class_of(id: &JobId) -> (u64, (u64, u64)) {
+    let class =
+        |(name, ..): &&(&str, u64, (u64, u64))| id.as_str().starts_with(&format!("{name}-"));
+    let found = CLASSES.iter().find(class);
+    found.map_or((0, (0, 0)), |(_, run, uses)| (*run, *uses))
+}
+
+/// How long a run of the job `id` lasts, in seconds.
 fn run_of(id: &JobId) -> u64 {
-    let class = |(name, _): &&(&str, u64)| id.as_str().starts_with(&format!("{name}-"));
-    RUNS.iter().find(class).map_or(0, |(_, secs)| *secs)
+    class_of(id).0
+}
+
+/// What the job `id` uses `age_s` seconds into its run, in millicores.
+fn use_of(id: &JobId, age_s: u64) -> u64 {
+    let (_, (burst, secs)) = class_of(id);
+    [IDLE_MILLIS, burst][usize::from(age_s < secs)]
 }
 
 /// What a pass decided: each placement as the job and its host, and each job that waits with
@@ -68,8 +90,8 @@ struct Scene {
     engine: Engine,
     tables: Tables,
     names: Vec<&'static str>,
-    /// Each running job, and the farm time it ends, in milliseconds.
-    running: BTreeMap<JobId, u64>,
+    /// Each running job, its host and the farm time it started, in milliseconds.
+    running: BTreeMap<JobId, (HostId, u64)>,
 }
 
 impl Scene {
@@ -92,8 +114,8 @@ impl Scene {
                 let name = format!("fill-{on}-{at:02}");
                 let age = (Some(&model), Some(age_s * 1000));
                 live(&mut engine, on, (&name, FILL_MILLIS), age);
-                let ends = NOW_MS - age_s * 1000 + run_of(&JobId::parse(&name).unwrap()) * 1000;
-                running.insert(JobId::parse(&name).unwrap(), ends);
+                let start = NOW_MS - age_s * 1000;
+                running.insert(JobId::parse(&name).unwrap(), (host(on), start));
             }
         }
         Self {
@@ -121,10 +143,18 @@ impl Scene {
         now_ms: u64,
         open: Option<&BTreeMap<HostId, OpenHost>>,
     ) -> Walked {
+        self.end_ran(now_ms);
+        self.walk(queue, now_ms, open)
+    }
+
+    /// Ends the jobs that ran their time by `now_ms`.
+    fn end_ran(&mut self, now_ms: u64) {
+        let ran =
+            |(job, (_, start)): &(&JobId, &(HostId, u64))| start + run_of(job) * 1000 <= now_ms;
         let ended: Vec<JobId> = self
             .running
             .iter()
-            .filter(|(_, ends)| **ends <= now_ms)
+            .filter(ran)
             .map(|(job, _)| job.clone())
             .collect();
         for job in ended {
@@ -132,6 +162,15 @@ impl Scene {
             self.engine.book.live.remove(&job);
             self.engine.job_failed(&job);
         }
+    }
+
+    /// The walk of [`Scene::pass`], with no job ended first.
+    fn walk(
+        &mut self,
+        queue: &mut Vec<JobRecord>,
+        now_ms: u64,
+        open: Option<&BTreeMap<HostId, OpenHost>>,
+    ) -> Walked {
         let plain = self.names.iter();
         let plain: BTreeMap<HostId, OpenHost> =
             plain.map(|on| (host(on), OpenHost::default())).collect();
@@ -148,12 +187,21 @@ impl Scene {
                 .unwrap()
                 .clone();
             started(&mut self.engine, (&job, &record), &on, booked, now_ms);
-            self.running
-                .insert(job.clone(), now_ms + run_of(&job) * 1000);
+            self.running.insert(job.clone(), (on.clone(), now_ms));
             placed.push((job, on));
         }
         queue.retain(|queued| !placed.iter().any(|(job, _)| *job == queued.id));
         (placed, waiting)
+    }
+
+    /// What each host's running jobs use at `now_ms`, in millicores.
+    fn uses(&self, now_ms: u64) -> BTreeMap<HostId, u64> {
+        let mut uses: BTreeMap<HostId, u64> = self.names.iter().map(|on| (host(on), 0)).collect();
+        for (job, (on, start)) in &self.running {
+            let age_s = now_ms.saturating_sub(*start) / 1000;
+            *uses.entry(on.clone()).or_default() += use_of(job, age_s);
+        }
+        uses
     }
 
     /// The fullest slot each host's table books after the last walk.
@@ -174,35 +222,70 @@ fn count_on(placed: &[(JobId, HostId)], prefix: &str, on: &str) -> usize {
 
 /// What a minute of passes showed: the pass, in seconds after [`NOW_MS`], that placed
 /// `compile-00` and the host it went to; the fullest slot any host's table booked after any pass;
-/// and how many jobs of the queue were still queued at the end.
+/// the most any host's jobs used in any second; and how many jobs of the queue were still queued
+/// at the end.
 #[derive(Debug, PartialEq, Eq)]
 struct Minute {
     compile: Option<(u64, HostId)>,
     fullest: u64,
+    used: u64,
     left: usize,
 }
 
 /// A pass a second for 60 s over the measured shape under `settings`, with `queue` (each entry an
-/// id prefix, a count and a class) queued in its order.
-fn minute(settings: Settings, queue: &[(&str, usize, &str)]) -> Minute {
+/// id prefix, a count and a class) queued in its order. With `reads`, every [`READ_EVERY_S`]
+/// seconds, before the pass, each host reads what its jobs used over the window before (as the
+/// burst of `curve_burst_tests` reads it), from a reading of an idle host just before the minute.
+fn minute(settings: Settings, queue: &[(&str, usize, &str)], reads: bool) -> Minute {
     let mut scene = Scene::new(settings, &MEASURED);
     let mut queued = Vec::new();
     for (prefix, count, class) in queue {
         queued.extend(scene.queue((prefix, *count), class));
     }
+    let hosts: Vec<HostId> = scene.names.iter().map(|on| host(on)).collect();
+    let mut seq = 1;
+    if reads {
+        for on in &hosts {
+            let before = at(NOW_MS - READ_EVERY_S * 1000);
+            scene.engine.heard(on, Some(&reading(seq, 0)), before);
+        }
+    }
+    let mut busy: BTreeMap<HostId, u64> = hosts.iter().map(|on| (on.clone(), 0)).collect();
+    let mut window = scene.uses(NOW_MS);
+    window.values_mut().for_each(|used| *used *= READ_EVERY_S);
     let mut shown = Minute {
         compile: None,
         fullest: 0,
+        used: 0,
         left: 0,
     };
     for second in 0..60 {
-        let (placed, _) = scene.pass(&mut queued, NOW_MS + second * 1000, None);
+        let now_ms = NOW_MS + second * 1000;
+        scene.end_ran(now_ms);
+        if reads & second.is_multiple_of(READ_EVERY_S) {
+            seq += 1;
+            for on in &hosts {
+                let used = busy.get_mut(on).unwrap();
+                *used += window[on] / READ_EVERY_S;
+                window.insert(on.clone(), 0);
+                scene
+                    .engine
+                    .heard(on, Some(&reading(seq, *used)), at(now_ms));
+            }
+        }
+        let (placed, _) = scene.walk(&mut queued, now_ms, None);
         let compile = placed.iter().find(|(job, _)| job.as_str() == "compile-00");
         shown.compile = shown
             .compile
             .or(compile.map(|(_, on)| (second, on.clone())));
         let fullest = scene.peaks().values().copied().max().unwrap_or(0);
         shown.fullest = shown.fullest.max(fullest);
+        let uses = scene.uses(now_ms);
+        for (on, used) in &uses {
+            *window.get_mut(on).unwrap() += used;
+        }
+        let used = uses.values().copied().max().unwrap_or(0);
+        shown.used = shown.used.max(used);
     }
     shown.left = queued.len();
     shown
@@ -238,25 +321,29 @@ fn small_jobs_behind_a_compile_that_fits_no_host_now_are_placed_at_once_and_it_s
         "the compile alone"
     );
 
-    let alone = minute(mode(Curves::On), &[("compile", 1, "compile")]);
+    let alone = minute(mode(Curves::On), &[("compile", 1, "compile")], false);
     let behind = [
         ("compile", 1, "compile"),
         ("pin", 6, "pin"),
         ("slow", 6, "slow"),
     ];
-    let with_smalls = minute(mode(Curves::On), &behind);
+    let with_smalls = minute(mode(Curves::On), &behind, false);
     assert_eq!(alone.compile, Some((10, a)));
     assert_eq!(with_smalls.compile, alone.compile);
     assert_eq!(with_smalls.left, 0);
 }
 
-/// Asserts the burst when the compile finally places: at a slack of 1.0, a queue of the compile, 60
-/// jobs of `pin` and 30 of `slow` over the measured shape, a pass a second for 60 s. No host's
-/// table books more than its 88 000 m at any slot after any pass, the pass that places the compile
-/// and the passes around it included; the compile is placed on `a` 10 s from now, when the jobs
-/// there end, as when it queues alone; and every job of the queue is placed within the minute.
-/// Catches a queue that drains in a burst onto a host past its cores once the held job places, and
-/// small jobs that keep the held host from the compile past its start.
+/// Asserts the burst when the compile finally places, with each job using what its class was
+/// taught and each host reading that use every 5 s (so the readings and the unread bound judge
+/// each placement, as on the farm): at a slack of 1.0, a queue of the compile, 60 jobs of `pin` and
+/// 30 of `slow` over the measured shape, a pass a second for 60 s. In no second does any host's
+/// jobs use more than its 88 000 m, nor does any host's table book more than that at any slot
+/// after any pass: not in the pass that places the compile, nor in those after it, when the jobs
+/// behind it no longer wait for it and the hosts the fills leave fill again. The compile is placed
+/// on `a`, the host it held, in the same pass as when it queues alone, and every job of the queue
+/// is placed within the minute. Catches a queue that drains in a burst onto a host past its cores
+/// once the held job places, small jobs piled onto one host because its reading lags their use,
+/// and small jobs that keep the held host from the compile past its start.
 #[test]
 fn the_queue_never_fills_a_host_past_its_cores_when_the_held_compile_places() {
     let queue = [
@@ -264,10 +351,12 @@ fn the_queue_never_fills_a_host_past_its_cores_when_the_held_compile_places() {
         ("pin", 60, "pin"),
         ("slow", 30, "slow"),
     ];
-    let shown = minute(slack(0), &queue);
-    let alone = minute(slack(0), &[("compile", 1, "compile")]);
-    assert_eq!(shown.compile, Some((10, host("a"))));
-    assert_eq!(shown.compile, alone.compile);
+    let shown = minute(slack(0), &queue, true);
+    let alone = minute(slack(0), &[("compile", 1, "compile")], true);
+    let placed = shown.compile.clone().map(|(_, on)| on);
+    assert_eq!(placed, Some(host("a")), "{shown:?}");
+    assert_eq!(shown.compile, alone.compile, "{shown:?} {alone:?}");
+    assert!(shown.used <= CORES, "{shown:?}");
     assert!(shown.fullest <= CORES, "{shown:?}");
     assert_eq!(shown.left, 0, "{shown:?}");
 }
