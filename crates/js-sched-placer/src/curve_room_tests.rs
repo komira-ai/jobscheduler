@@ -39,7 +39,7 @@ const GIB: u64 = 1 << 30;
 const LIMIT: u64 = 96_800;
 
 /// A host of 88 cores and 256 GiB.
-fn shape() -> Shape {
+pub(super) fn shape() -> Shape {
     let caps = [("arch".to_owned(), "x86_64".to_owned())]
         .into_iter()
         .collect();
@@ -716,7 +716,7 @@ fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits()
 }
 
 /// A host of 16 cores and 64 GiB: 17 600 m under the default slack, below the 22 000 m burst of
-/// `early`, which is held to a quarter of the largest host the engine knows (88 cores).
+/// `early`, which its runs used (22 cores, below the 88 cores of the largest host the engine knows).
 fn small_shape() -> Shape {
     let caps = [("arch".to_owned(), "x86_64".to_owned())]
         .into_iter()

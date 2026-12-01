@@ -62,7 +62,7 @@ use tracing::info;
 
 use super::kill::Kill;
 use super::stored::Stored;
-use super::{CPU_STEP, JobSizes, class_name, day_of_millis, host_share, micros, millis};
+use super::{CPU_STEP, JobSizes, class_name, day_of_millis, micros, millis};
 use crate::curves::{ClassChecks, MemoryClassChecks};
 use crate::telemetry::CurveChecks;
 
@@ -652,16 +652,22 @@ impl JobSizes {
     /// The CPU curve `key`'s class books under [`Curves::On`] for a job whose flat CPU is
     /// `flat_millis`, at `now` ([`Curve::of`]): `Some` for a class
     /// with a profile (so under [`Curves::Shadow`] and [`Curves::On`]) that has kept a run, while
-    /// the bounds of the hosts are known, held to a quarter core and to a quarter of the largest
-    /// host's cores, whatever its four checks say. Under `shadow` the placer only judges by it
+    /// the bounds of the hosts are known, held to a quarter core and to the largest host's cores
+    /// (the placer holds each slot to the cores of the host it judges), whatever its four checks
+    /// say. Its flat number stays held to a quarter of the largest host (`held_cpu` in `sizes.rs`):
+    /// only the curve is booked above it. Under `shadow` the placer only judges by it
     /// and books the flat number. `key` is a job's own class, or its kind when
     /// [`JobSizes::job_curve`] falls back to it; never its client's.
     pub(crate) fn curve_of(&self, key: &Key, flat_millis: u64, now: FarmTime) -> Option<Curve> {
         let (profiles, bounds) = (self.profiles.as_ref()?, self.bounds.as_ref()?);
         let class = profiles.classes.get(key)?;
+        // A slot books what the class's runs used there, up to every core of the largest host:
+        // the packing rule tests the job by its own curve at every slot, and a curve held below
+        // what its runs use (a compile of a thread per core held to a quarter of the host) let
+        // four such compiles fit a host on paper and use four times its cores.
         let clamp = Clamp {
             least_millis: CPU_STEP,
-            most_millis: host_share(bounds),
+            most_millis: u64::from(bounds.node_cpu_millis),
         };
         let learned = class.cpu.runs() > 0;
         learned.then(|| Curve::of(&class.cpu, flat_millis, clamp, now.as_millis()))

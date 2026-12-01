@@ -231,15 +231,14 @@ fn teach_full(engine: &mut Engine, tables: &Tables) -> (Key, Agent) {
 
 /// Asserts what a class whose every run used all 88 cores of a host twice over its cores learns,
 /// and that its jobs leave room. The runs got every core they could use, so the class learns them
-/// as recorded: with a largest host of 704 cores (so that a slot may book up to 176 cores and the
-/// curve shows what was learned) its curve peaks at the 88 cores, over the 20 slots of its 40 s,
+/// as recorded: with a largest host of 704 cores (so that a slot may book up to its 704 cores and
+/// the curve shows what was learned) its curve peaks at the 88 cores, over the 20 slots of its 40 s,
 /// none reaching slot 20; read at the squeeze with no ceiling it peaked at 176 cores, more than
 /// the host the runs ran on has, over 10 slots. Then, with the farm's hosts of 88 cores, host `a`
 /// holds a job of the class that has just started and host `b` nothing, both read idle: a queued
 /// job of the class and, behind it, a job of 0.1 core are both placed (each slot booked is held to
-/// a quarter of the largest host and to the host's cores, so this placement holds with or without
-/// the ceiling; it guards that a class learned at every core still places). Catches a run learned
-/// above its host's cores.
+/// the host's cores, so this placement holds with or without the ceiling; it guards that a class
+/// learned at every core still places). Catches a run learned above its host's cores.
 #[test]
 fn a_run_at_all_of_its_hosts_cores_on_a_host_twice_over_is_learned_at_them_and_leaves_room() {
     let tables = Tables::new();

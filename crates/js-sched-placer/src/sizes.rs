@@ -233,10 +233,11 @@ const AT_LIMIT_PERCENT: u64 = 95;
 /// A run throttled in at least one period in this many was held at its CPU ceiling (5%).
 const HELD_PERIODS: u64 = 20;
 
-/// A class books at most this share of the most cores a host has (one quarter, 22 of 88
-/// cores): no class's history books a host's CPU alone, and a job that waits for that much
-/// room (the walk holds a host for the first job that waits on it) leaves at most a quarter of
-/// the host unbooked meanwhile.
+/// A class's flat number is at most this share of the most cores a host has (one quarter, 22 of
+/// 88 cores): no class's history books a host's CPU alone by its flat number, and a job that
+/// waits for that much room (the walk holds a host for the first job that waits on it) leaves at
+/// most a quarter of the host unbooked meanwhile. A class's CPU curve is not held to it
+/// (`JobSizes::curve_of`): it books what its runs used, up to the largest host's cores.
 const HOST_CPU_SHARE: u64 = 4;
 /// What a class with no estimate books ([`JobSizes::sized`]): the server's `cold_cpu_millis`
 /// and `cold_memory_bytes`, by default ([`ColdSize::default`]) 22 cores and 4 GiB. A CPU above a

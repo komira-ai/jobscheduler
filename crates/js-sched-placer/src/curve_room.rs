@@ -872,5 +872,9 @@ mod two_servers_tests;
 mod burst_tests;
 
 #[cfg(test)]
+#[path = "curve_wave_tests.rs"]
+mod wave_tests;
+
+#[cfg(test)]
 #[path = "curve_both_tests.rs"]
 mod both_tests;
