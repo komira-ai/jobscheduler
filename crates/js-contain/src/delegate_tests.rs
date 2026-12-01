@@ -10,7 +10,7 @@
 //!   moving a process that has ended is ESRCH;
 //! - `memory.max` and `memory.min` exist only where the parent enables `memory`, and
 //!   not at the root;
-//!   `cpu.max` and `cpu.weight` only where the parent enables `cpu`, and not at the root;
+//!   `cpu.max` only where the parent enables `cpu`, and not at the root;
 //!   `cpuset.cpus.effective` only where the parent enables `cpuset`, and at the root;
 //! - making a cgroup in one this process may not write is EACCES.
 
@@ -118,9 +118,7 @@ impl Fake {
             "memory.max" | "memory.min" => {
                 cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "memory")
             }
-            "cpu.max" | "cpu.weight" => {
-                cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "cpu")
-            }
+            "cpu.max" => cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "cpu"),
             "cpuset.cpus.effective" => {
                 cgroup == "/" || self.controllers(cgroup).iter().any(|c| c == "cpuset")
             }
@@ -182,7 +180,6 @@ impl CgroupFs for Fake {
                     "memory.max" => "max\n".into(),
                     "memory.min" => "0\n".into(),
                     "cpu.max" => "max 100000\n".into(),
-                    "cpu.weight" => "100\n".into(),
                     _ => String::new(),
                 }))
             }
@@ -308,10 +305,8 @@ const MIN: u64 = 256 << 20;
 /// delegated cgroup, `actions/` without `memory` (no lease cgroup could set
 /// `memory.max`), the supervisor memory floor not reaching `supervisor/memory.min`
 /// (builds could then reclaim the daemon's memory), and the actions memory limit
-/// not reaching `actions/memory.max`, and the daemon's leaf left at the kernel's CPU weight
-/// beside `actions/` (a node its leases keep busy would keep the daemon waiting for a CPU):
-/// the leaf weighs 1000 and `actions/` keeps 100. The unit's own `memory.min` is the
-/// kernel's 0, so it caps the leaf's protection and is named.
+/// not reaching `actions/memory.max`. The unit's own `memory.min` is the kernel's 0, so
+/// it caps the leaf's protection and is named.
 #[test]
 fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
     let fake = Fake::host(UNIT, "cpuset cpu io memory pids", &[41, 42]);
@@ -332,7 +327,6 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             format!("{SUPERVISOR_CG}/cgroup.procs <- 42"),
             format!("{UNIT}/cgroup.subtree_control <- +cpu +memory +pids"),
             format!("{SUPERVISOR_CG}/memory.min <- 268435456"),
-            format!("{SUPERVISOR_CG}/cpu.weight <- 1000"),
             format!("mkdir {ACTIONS_CG}"),
             format!("{ACTIONS_CG}/cgroup.subtree_control <- +cpu +memory +pids"),
             format!("{ACTIONS_CG}/memory.max <- 3221225472"),
@@ -349,25 +343,6 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
         fake.read(SUPERVISOR_CG, "memory.min").expect("memory.min"),
         "268435456"
     );
-    let weights =
-        [SUPERVISOR_CG, ACTIONS_CG].map(|cg| fake.read(cg, "cpu.weight").expect("weight"));
-    assert_eq!(weights, ["1000", "100\n"]);
-}
-
-/// Catches a start that goes on when the daemon's leaf cannot be given its CPU weight: the
-/// error names the file and the step, and nothing after it (no `actions/`) is made.
-#[test]
-fn a_leaf_whose_cpu_weight_cannot_be_written_stops_the_start() {
-    let mut denied = Fake::host(UNIT, "cpu memory pids", &[41]);
-    denied.denied = vec![format!("{SUPERVISOR_CG}/cpu.weight")];
-    let err = delegate_in(&denied, SELF, MIN, None)
-        .expect_err("denied")
-        .to_string();
-    assert!(
-        err.contains(&format!("write /sys/fs/cgroup{SUPERVISOR_CG}/cpu.weight")),
-        "{err}"
-    );
-    assert!(!denied.exists(ACTIONS_CG), "{:?}", denied.log());
 }
 
 /// Catches the leaf's protection reported as whole when an ancestor's `memory.min`

@@ -17,12 +17,7 @@
 //!    node short of memory takes it from the builds and not from the process that
 //!    reports them. The kernel caps a cgroup's protection at its ancestors', so the
 //!    unit and its slice need `MemoryMin=` at least as large; [`Delegation`] names
-//!    the nearest ancestor (below the root) whose `memory.min` is lower; and writes
-//!    `supervisor/cpu.weight` (1000, ten times the kernel's default
-//!    that `actions/` keeps): when the node's CPUs are all wanted, the kernel gives the
-//!    daemon's leaf ten shares for each one of all the leases together, so a node its
-//!    leases keep busy still runs the daemon at once and takes and reports starts. A
-//!    weight is no reservation: what the daemon does not use, the leases take;
+//!    the nearest ancestor (below the root) whose `memory.min` is lower;
 //! 5. makes `actions/`, under which every lease cgroup is made, and enables the same
 //!    three in it;
 //! 6. writes `actions/memory.max` when given one (the actions memory limit): the most
@@ -70,11 +65,6 @@ const CONTROLLERS: [&str; 3] = ["cpu", "memory", "pids"];
 const CPU_PERIOD_US: u64 = 100_000;
 /// The leaf the daemon's processes move into.
 pub const SUPERVISOR: &str = "supervisor";
-/// The `cpu.weight` of the daemon's leaf, beside `actions/` at the kernel's default of 100: ten
-/// shares to one when both want CPU. The leaf holds the daemon and each container's
-/// supervisor, which use little; the share is there so that a node whose leases want more
-/// than its cores does not keep the daemon waiting for a CPU.
-const SUPERVISOR_CPU_WEIGHT: u64 = 1000;
 /// The cgroup every lease cgroup is made under.
 pub const ACTIONS: &str = "actions";
 /// The first pause before the processes are listed and moved again when enabling
@@ -224,8 +214,7 @@ impl CgroupFs for Mount<'_> {
 
 /// Sets up the daemon's delegated cgroup under the cgroup v2 mount `mount`, from the
 /// text of `/proc/self/cgroup` (see the module docs). Writes `supervisor_memory_min`
-/// (bytes) to `supervisor/memory.min`, 1000 to `supervisor/cpu.weight`,
-/// and `actions/memory.max` when
+/// (bytes) to `supervisor/memory.min`, and `actions/memory.max` when
 /// `actions_memory_max` (bytes) is given.
 ///
 /// # Errors
@@ -427,12 +416,6 @@ pub fn delegate_in(
     )
     .map_err(io_err(fs, "write", &supervisor, "memory.min"))?;
     let memory_min_capped = memory_min_below(fs, root, supervisor_memory_min)?;
-    fs.write(
-        &supervisor,
-        "cpu.weight",
-        &SUPERVISOR_CPU_WEIGHT.to_string(),
-    )
-    .map_err(io_err(fs, "write", &supervisor, "cpu.weight"))?;
 
     let actions = child(root, ACTIONS);
     make(fs, &actions)?;

@@ -68,15 +68,6 @@ async fn a_job_booked_half_a_core_is_never_throttled_and_reads_no_cpu_ceiling() 
     assert_eq!(read("memory.swap.max").trim(), "max");
 }
 
-/// Catches a daemon whose leaf the kernel weighs as it weighs all the leases together: on a
-/// real cgroup v2 mount the set-up leaves the daemon's leaf at `cpu.weight` 1000 and `actions/`
-/// at the kernel's 100, ten shares to one when the leases want every core.
-#[test]
-#[ignore = "real cgroups and root: run through cargo xtask crun-tests --job-user"]
-fn the_daemons_leaf_weighs_ten_times_all_the_leases() {
-    assert_eq!(crate::cell::delegated_cpu_weights(), (1000, 100));
-}
-
 /// Catches leases that want every core not sharing them as they booked them: the kernel
 /// takes the leases that booked 1 and 3 cores at weights 100 and 300, so when both want
 /// every core they get a quarter and three quarters of them, and neither has a `cpu.max`

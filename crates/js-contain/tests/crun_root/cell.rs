@@ -108,19 +108,6 @@ fn delegation() -> &'static Delegation {
     })
 }
 
-/// The `cpu.weight` the kernel holds for the daemon's leaf and for `actions/` of the unit's
-/// cgroup, as the set-up a daemon runs left them.
-pub fn delegated_cpu_weights() -> (u64, u64) {
-    let delegation = delegation();
-    let weight = |dir: PathBuf| -> u64 {
-        let text = fs::read_to_string(dir.join("cpu.weight"))
-            .unwrap_or_else(|e| panic!("read {}/cpu.weight: {e}", dir.display()));
-        text.trim().parse().expect("a weight")
-    };
-    let leaf = cgroup_dir(&delegation.root).join(delegate::SUPERVISOR);
-    (weight(leaf), weight(cgroup_dir(&delegation.actions)))
-}
-
 /// Removes the cgroup `dir` and the cgroups below it, deepest first; what is still busy
 /// stays.
 fn remove_cgroup_tree(dir: &Path) {

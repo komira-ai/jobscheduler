@@ -62,8 +62,8 @@ fn the_mount_reads_writes_and_makes_under_its_directory() {
     );
 }
 
-/// Catches `delegate` not passing the memory limits and the leaf's CPU weight through to the
-/// files the kernel reads, the processes of the unit not moved into `supervisor/`, and the controllers
+/// Catches `delegate` not passing the memory limits through to the files the kernel
+/// reads, the processes of the unit not moved into `supervisor/`, and the controllers
 /// not enabled in both the unit and `actions/`.
 #[test]
 fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
@@ -80,7 +80,6 @@ fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
     );
     let unit = dir.join("unit");
     assert_eq!(text(&unit.join("supervisor"), "memory.min"), "1048576");
-    assert_eq!(text(&unit.join("supervisor"), "cpu.weight"), "1000");
     // The last process the unit listed was written to the leaf's `cgroup.procs`.
     assert_eq!(text(&unit.join("supervisor"), "cgroup.procs"), "12");
     assert_eq!(text(&unit, "cgroup.subtree_control"), "+cpu +memory +pids");

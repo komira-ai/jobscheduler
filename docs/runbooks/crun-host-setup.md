@@ -125,15 +125,6 @@ above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with stat
 registers. The default, 0, keeps nothing. The jobs' memory does not change: leases still have no
 `memory.max`.
 
-## CPU kept for the agent
-
-When it sets its cgroups up the agent also writes `supervisor/cpu.weight` = 1000, and `actions/`
-keeps the kernel's 100: when the jobs want every core, the kernel gives the agent's leaf ten shares
-for each one of all the jobs together, so a busy host still runs the agent at once and takes and
-reports starts. A weight reserves nothing: what the agent does not use, the jobs take. It is not a
-setting; `cat /sys/fs/cgroup/<slice>/<unit>/supervisor/cpu.weight` shows it. A `CPUWeight=` on the
-unit does not do this, as it weighs the unit against other units, not the agent against its jobs.
-
 ## When the agent stops or crashes
 
 Each job's container runs under a supervisor process of its own (the agent's binary in a helper
