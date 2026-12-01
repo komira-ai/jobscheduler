@@ -357,6 +357,8 @@ pub struct JobSizes {
     stored: stored::Stored,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).
     fit: RunFit,
+    /// How far over its cores each host's readings showed it, which a run's CPU is learned by.
+    squeezes: profile::demand::Squeezes,
 }
 
 impl JobSizes {

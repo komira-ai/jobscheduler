@@ -36,7 +36,10 @@
 //! A run teaches its class's CPU profile when it succeeded, its CPU series is whole (it does not
 //! miss the run's start), the series agrees with the run's exact CPU time, and the run was not
 //! slowed by contention or held at a ceiling, or was and used more than the class's level (a
-//! slowed run may only raise its class). It teaches the memory profile when it succeeded and
+//! slowed run may only raise its class). The series it teaches is the one the run would have
+//! recorded on a host with room for it: where the readings of its host showed the host over its
+//! cores while it ran, its points are raised and its seconds shortened by how far over ([`demand`]),
+//! and the check line logs that series. It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
 //! no memory curve for the class. The profiles of all classes hold at most
@@ -65,6 +68,10 @@ use crate::telemetry::CurveChecks;
 
 #[path = "sizes_profile_bound.rs"]
 mod bound;
+#[path = "sizes_profile_demand.rs"]
+pub(super) mod demand;
+
+use demand::Squeeze;
 
 /// Whether the history learns profiles, and whether it books from them: the server's
 /// `--placement-curves`. Placement is the same with [`Curves::Off`] and [`Curves::Shadow`];
@@ -227,6 +234,7 @@ pub(super) struct Profiles {
 }
 
 /// A series as a result records it, with its points in the profile's unit.
+#[derive(Debug, PartialEq, Eq)]
 struct Read {
     granularity_secs: u32,
     points: Vec<u32>,
@@ -340,14 +348,26 @@ fn memory_agrees(_: RunSeries<'_>, _: Option<u64>) -> bool {
     true
 }
 
+/// The series `read` holds, as the learner reads it.
+fn series_of(read: &Read) -> RunSeries<'_> {
+    RunSeries {
+        granularity_secs: read.granularity_secs,
+        points: &read.points,
+        run_usec: read.run_usec,
+    }
+}
+
 /// Checks `read` against `profile`, then learns it as `clean` or not (`ended_ms` is when the run
-/// ended), unless the series is missing, partial or disagrees with `usage_usec`.
+/// ended), unless the series is missing, partial or disagrees with `usage_usec`; a run `squeeze`
+/// says its host squeezed is checked and learned as it would have run with room for it
+/// ([`Squeeze::demand`]).
 fn part(
     profile: &mut Profile,
     read: Option<&Read>,
     (ended_ms, clean): (u64, bool),
     usage_usec: Option<u64>,
     agrees: fn(RunSeries<'_>, Option<u64>) -> bool,
+    squeeze: Option<&Squeeze>,
 ) -> Part {
     let Some(read) = read else {
         return Part::skipped("no-series");
@@ -355,14 +375,11 @@ fn part(
     if read.partial {
         return Part::skipped("partial");
     }
-    let series = RunSeries {
-        granularity_secs: read.granularity_secs,
-        points: &read.points,
-        run_usec: read.run_usec,
-    };
-    if !agrees(series, usage_usec) {
+    if !agrees(series_of(read), usage_usec) {
         return Part::skipped("disagrees");
     }
+    let demanded = squeeze.and_then(|squeeze| squeeze.demand(read));
+    let series = series_of(demanded.as_ref().unwrap_or(read));
     let checked = profile.check_and_learn(series, ended_ms, clean);
     let status = if checked.learned {
         "learned"
@@ -434,26 +451,28 @@ impl Profiles {
         job: &JobRecord,
         (result, run): (&JobResult, &Run),
         kinds: bool,
+        squeeze: Option<&Squeeze>,
     ) -> (Part, Part) {
         let ended_ms = millis(result.timing.ended_at.as_duration());
         let parts = self.learn(JobSizes::key_of(job), ended_ms, |class| {
-            Self::check_class(class, result, run, ended_ms)
+            Self::check_class(class, (result, run), ended_ms, squeeze)
         });
         if let Some(kind) = kind_of(job, kinds) {
             self.learn(kind, ended_ms, |class| {
-                Self::check_class(class, result, run, ended_ms)
+                Self::check_class(class, (result, run), ended_ms, squeeze)
             });
         }
         parts
     }
 
     /// Checks and learns both dimensions of `class` from the successful run `result` records,
-    /// which ended at `ended_ms`.
+    /// which ended at `ended_ms`: its CPU as it would have run with room for it when `squeeze`
+    /// says its host squeezed it, its memory as recorded.
     fn check_class(
         class: &mut ClassProfile,
-        result: &JobResult,
-        run: &Run,
+        (result, run): (&JobResult, &Run),
         ended_ms: u64,
+        squeeze: Option<&Squeeze>,
     ) -> (Part, Part) {
         // A run slowed by contention or held at a ceiling may only raise its class.
         let quiet = run
@@ -484,6 +503,7 @@ impl Profiles {
             (ended_ms, clean),
             usage_usec,
             cpu_agrees,
+            squeeze,
         );
         let memory = part(
             &mut class.memory,
@@ -491,6 +511,7 @@ impl Profiles {
             (ended_ms, true),
             None,
             memory_agrees,
+            None,
         );
         class.series.push(usable(cpu.status));
         class.memory_series.push(usable(memory.status));
@@ -542,6 +563,7 @@ impl Profiles {
         job: &JobRecord,
         (result, run): (&JobResult, &Run),
         (log, kinds): (bool, bool),
+        squeeze: Option<&Squeeze>,
     ) {
         if run.outcome == Outcome::NodePressureKill {
             let ended_ms = millis(result.timing.ended_at.as_duration());
@@ -555,7 +577,7 @@ impl Profiles {
             self.kill(job, &kill, (log, kinds));
         }
         let (cpu, memory) = if run.outcome == Outcome::Success {
-            self.check(job, (result, run), kinds)
+            self.check(job, (result, run), kinds, squeeze)
         } else {
             // A run that is no success starts no class; one of a class that exists is a run
             // with no usable series. It leaves the end of the class's last run as it was. A run
@@ -792,15 +814,17 @@ impl JobSizes {
 
     /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles
     /// (and its kind's, while kinds are taught) and learns it, when profiles are kept; logs the
-    /// check when `log` is set. A job with no result has no run.
+    /// check when `log` is set. A job with no result has no run. Its CPU is learned as it would
+    /// have run with room for it, by the squeeze of the host it ran on ([`demand`]).
     pub(super) fn profile_run(&mut self, job: &JobRecord, run: &Run, log: bool) {
         let kinds = self.teaches_kinds();
         let Some(profiles) = self.profiles.as_mut() else {
             return;
         };
-        job.result
-            .iter()
-            .for_each(|result| profiles.feed(job, (result, run), (log, kinds)));
+        let squeeze = self.squeezes.of(job);
+        job.result.iter().for_each(|result| {
+            profiles.feed(job, (result, run), (log, kinds), squeeze.as_ref());
+        });
         class_changed(&mut self.stored, profiles, job, kinds);
     }
 

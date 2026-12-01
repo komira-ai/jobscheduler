@@ -329,6 +329,7 @@ impl Engine {
         self.at_reading.remove(host);
         self.window_from.remove(host);
         self.hosts.remove(host);
+        self.sizes.host_forgotten(host);
     }
 
     /// Feeds `event` at `now`, or at the last time fed if that is later. A whole-host job it
@@ -383,6 +384,11 @@ impl Engine {
         now: FarmTime,
     ) -> bool {
         self.memory_heard(host, load, now);
+        if let Some(load) = load {
+            let cores = self.sched.capacity(&map::worker(host));
+            let cores = cores.map_or(0, |capacity| capacity.cpu_millis);
+            self.sizes.host_read(host, load, cores, now);
+        }
         let before = (self.sched.leases_held(), self.sched.queued_len());
         let jobs: BTreeSet<SchedLeaseId> = self.job_leases_on(host).collect();
         let running = jobs

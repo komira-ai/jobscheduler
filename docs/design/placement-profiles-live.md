@@ -5,6 +5,7 @@ Status: built behind `--placement-curves on`, off by default: the curve booking 
 on the curve hosts, the pack limit's fullest slot, a job placed only where its curve fits however long it waits (the
 wait bound that once tested it flat, and its settings, were removed), `server.curve_hosts` with its flag `--curve-hosts`,
 the metrics of section 5,
+a run's CPU learned as it would have run on a host with room for it (section 2, "What a run demanded"),
 the `shadow` table's three columns, a curve arm of the replay that learns from the series the trace carries, the replay
 on held-out days (`js-cpu-replay run --learn-days`), under `shadow` and `on` the record of what each placement predicted and its
 report (`js-cpu-replay predicted`, section 5, "Predicted against used"), the kind's curve of section 4 for a class with
@@ -227,6 +228,40 @@ one whose own slot no run reached has outlived them and is charged its flat numb
   4.3 cores in its quiet slots and 22 cores in its burst slots, so two such compiles share a host freely while
   their bursts fall apart. If the burst moves from run to run, each slot's mean spreads the bursts thin, near its
   flat 4.5 cores: it fails check 2, and books that curve, much as it booked flat.
+
+### What a run demanded: a run its host squeezed
+A class's CPU curve learns what each run asked, not only what its host gave it. A job whose threads can all run at
+once (a compiler with a thread for every core) is elastic: on a host whose cores are all busy it gets a share of what
+it asks, runs longer, and does the same work. Its CPU series records the share. Learned as recorded, its class booked
+the squeezed shape, the placer put more such jobs on the host, and the host ran further over its cores: the class
+learned less with every full host, the opposite of what the reading corrects.
+- **The measurement (MEASURED, the usage listing of the farm's last 3 h at the compile wave, 18,111 runs with a
+  series; each host's second-by-second CPU rebuilt from the series of its runs).** Of 2,799 Mojo compile runs,
+  those whose host's other jobs held 0 to 30 cores peaked at about 37 cores (median per run) with a mean of 4.0 to 4.7
+  cores; those whose host's other jobs held 60 to 80 cores peaked at about 22 cores, 88 less the others, with a mean
+  of 3.5 cores, ran 1.3 times longer and did the same work (1.1 times the core-seconds, the median over 17 classes
+  with runs on both kinds of host). Per class, the curve's highest slot learned from the runs on quiet hosts was 14.3
+  cores against 10.1 from the runs on busy hosts (14 classes with three runs or more of each). The server's
+  predicted CPU of the hosts was 72 to 81 cores while the readings showed 118 to 141 cores demanded.
+- **Why the run's own pressure did not catch it (MEASURED, one host's agent log over 40 minutes, 237 compile
+  runs).** A run that waited for a CPU a tenth of its time or more may only raise its class (`profile.rs`); 98% of
+  those compiles waited less, 57 thousandths at the median when the host's other jobs held 60 to 80 cores. The
+  squeeze lands in the seconds of the burst, a small part of the run.
+- **The rule.** The placer keeps, per host, the windows between the readings it heard over the last hour (at most
+  4,096), each with its squeeze: the cores the host demanded, busy and waiting for a CPU, as the reading counts them
+  (section 3), over its cores, held to 1 at least and to 2 at most (the demand counts a busy core at most twice). A
+  point of a run's series is read as what the job did at the squeeze `q` of the windows over its seconds,
+  time-weighted, 1 where no window covers them: under a fair share every runnable thread gets the same share of a
+  core, so the job asked its value times `q`, and did its work in its seconds over `q`. The series learned is that
+  one, put back on points of its own granularity: the same CPU time, in less time, at more cores
+  (`crates/js-sched-placer/src/sizes_profile_demand.rs`). A run on a host that was never over its cores is learned as
+  recorded; so is a run the server did not hear the host over (a run read from the store at a start). A run whose own
+  pressure says it waited is still learned only when it raises its class's level.
+- **Memory is learned as recorded.** Memory is not shared out as CPU is: a run's memory is what it held, whatever
+  its host. Both checks still hold on every placement: the CPU curve and the memory charge.
+- **The flat number is unchanged.** A class's flat number (the median of its runs' mean CPU) is what its
+  `cpu.weight` and a job with no curve book; only the curve learns the demand.
+- **The check line** logs the run as learned: its mean, peak and errors are those of the series the curve learned.
 
 ### A class with no kept run: one flat number
 - **What it is.** `flat` is the class's sustained level: the median of its last 32 runs' mean CPU, rounded up to a
@@ -617,8 +652,8 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   jobs' bursts do meet runs above its cores until they pass.
 - **Within one reading** (5 s), what the host uses beyond its jobs' bookings enters `R_h`, which is charged at
   every slot. The next job is tested against what the host does.
-- **At its next run** the class learns what the run used, and its curve follows; its overruns are counted (check 3)
-  and exported, and change nothing. Nothing widens a curve or turns it flat.
+- **At its next run** the class learns what the run used (its CPU as it would have run on a host with room,
+  section 2, "What a run demanded"), and its curve follows; its overruns are counted (check 3) and exported, and change nothing. Nothing widens a curve or turns it flat.
   - A run with no usable series adds no score and no kept run, so it moves neither the checks 1 to 3 nor the curve.
 - **No wait bound.** A job of a curve class whose curve fits no host waits, however long, and is tested by its curve
   at every pass. It is never tested with its flat number instead: the flat number is the class's sustained level,
