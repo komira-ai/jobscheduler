@@ -24,7 +24,7 @@ use crate::{offline, signature, vz};
 ///
 /// # Errors
 /// The nice could not be read or set.
-pub fn behind_the_agent() -> std::io::Result<()> {
+pub(crate) fn behind_the_agent() -> std::io::Result<()> {
     if rustix::process::getpriority_process(None)? < 0 {
         rustix::process::setpriority_process(None, 0)?;
     }
