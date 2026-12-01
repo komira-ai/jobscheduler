@@ -1,11 +1,12 @@
 //! The memory shadow (`docs/design/placement-profiles-live.md`, "Memory over time, in shadow"):
 //! under `--placement-curves shadow` and `on`, beside the memory booking that places each job
-//! (flat, or by remaining maximum on the hosts `--memory-curve-hosts` names under `on`:
+//! (flat, or by each job's full memory curve on the hosts `--memory-curve-hosts` names under `on`:
 //! [`super::memory_room`]), what a booking that follows each class's memory curve per slot
 //! ([`js_sizing::MemoryCurve`]) would have allowed. Nothing its per-slot projection or its counts
 //! compute reaches a placement, a refusal or an agent; a placement's commit keeps the projection
-//! of the host the job was placed on as a record. The walk's start here also starts the remaining
-//! maximum's ([`Engine::begin_remaining_walk`]), which judges the named hosts under `on`.
+//! of the host the job was placed on as a record. The walk's start here also starts the memory
+//! booking's ([`Engine::begin_remaining_walk`]), which judges the named hosts by their jobs' curves
+//! under `on` and counts the remaining maximum beside them.
 //!
 //! At each walk, each open host the room holds to a memory capacity has a table of 65 slots
 //! (64 of 2 s, then one from 128 s on): `P(k) = sum_j M_j(k) + R`, where `M_j(k)` is what its

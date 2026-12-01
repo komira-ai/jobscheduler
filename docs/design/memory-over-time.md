@@ -142,7 +142,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 ### Decisions needed
 | # | Question | Recommend |
 |---|---|---|
-| 1 | What a running job is charged | Its remaining maximum: the 90th percentile, by run, of what its class's kept runs that reached the job's age still held from that age on, with the flat margin, never above flat, and flat once it has outlived every kept run. A queued job books flat (section 2) |
+| 1 | What a running job is charged | Its remaining maximum: the 90th percentile, by run, of what its class's kept runs that reached the job's age still held from that age on, with the flat margin, never above flat, and flat once it has outlived every kept run. A queued job books flat (section 2). Replaced by the full curve: at each slot ahead, the same percentile of what those runs held there, and a queued job its own curve from age 0 (section 2, "The full curve") |
 | 2 | The margin, and how it is learned | The curve's own margin, x1.2 + 128 MiB on the class's 90th percentile, not tuned per class. A class learns whether it may use its curve, from a held-out check (sections 2, 4) |
 | 3 | What protects a host when real memory passes the projection | No per-job limit (as today). A measured floor. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |

@@ -165,11 +165,30 @@ pub(super) struct RemainingBook {
 }
 
 /// A live job on a host as the walk charges its memory: its class when it left its memory at 0,
-/// its flat memory booking and its age once started.
+/// its flat memory booking, and its start and age once started.
 struct Live {
     key: Option<Key>,
     flat: u64,
+    started_ms: Option<u64>,
     age: Option<u64>,
+}
+
+/// Milliseconds of one slot of a curve.
+const SLOT_MS: u64 = 2_000;
+
+/// `row`, the row of a job `age_ms` old, as the table charges it: when the job is partway into
+/// a slot of its age, it passes into the next one within each slot of the table, so each slot is
+/// charged the larger of the row there and at the next (the last slot, the tail, as it is); a
+/// job on a slot's edge is charged its row as it is.
+fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
+    if age_ms.is_multiple_of(SLOT_MS) {
+        return row;
+    }
+    let next = row.iter().skip(1).chain(row.last());
+    row.iter()
+        .zip(next)
+        .map(|(here, next)| *here.max(next))
+        .collect()
 }
 
 impl Engine {
@@ -240,7 +259,11 @@ impl Engine {
             let leases = self.leases_on(host, &live);
             charges.insert((*host).clone(), self.charge_of(&live, leases, reading, now));
             if self.books_memory_by_curve(host) {
-                rooms.insert((*host).clone(), self.room_of(&live, leases, reading, now));
+                let read_ms = self
+                    .memory_reading(host)
+                    .map_or(0, |(at, _)| at.as_millis());
+                let room = self.room_of(&live, (leases, read_ms), reading, now);
+                rooms.insert((*host).clone(), room);
             }
         }
         for host in rooms.keys() {
@@ -265,6 +288,7 @@ impl Engine {
         let live = here.map(|held| Live {
             key: held.memory_key.clone(),
             flat: held.memory_bytes,
+            started_ms: held.started_ms,
             age: held.started_ms.map(|at| now.as_millis().saturating_sub(at)),
         });
         live.collect()
@@ -320,12 +344,16 @@ impl Engine {
     }
 
     /// The table of a host running `live` beside `leases`, which can book `limit` and whose fresh
-    /// reading showed `used`, as the walk at `now` finds it: each job charged its row at its age
-    /// (a job not started, its age-0 row), and the reading netted of the started jobs' slot 0.
+    /// reading, taken at `read_ms`, showed `used`, as the walk at `now` finds it: each job charged
+    /// its row at its age (a job not started, its age-0 row), and the reading netted of slot 0 of
+    /// the jobs that had started by the time it was taken (a job started since holds nothing the
+    /// reading saw). A job partway into a slot of its age reaches the next one before the table's
+    /// next slot, so each of its slots is charged the larger of its row there and at the next
+    /// ([`held_ahead`]).
     fn room_of(
         &mut self,
         live: &[Live],
-        leases: u64,
+        (leases, read_ms): (u64, u64),
         (limit, used): (u64, u64),
         now: FarmTime,
     ) -> MemoryRoom {
@@ -337,9 +365,11 @@ impl Engine {
         };
         let mut seen = leases;
         for job in live {
-            let row = self.memory_row(job.key.as_ref(), job.flat, job.age.unwrap_or(0), now);
+            let age = job.age.unwrap_or(0);
+            let row = held_ahead(self.memory_row(job.key.as_ref(), job.flat, age, now), age);
             let now_held = row.first().copied().unwrap_or(0);
-            seen = seen.saturating_add(job.age.map_or(0, |_| now_held));
+            let read = job.started_ms.is_some_and(|started| started <= read_ms);
+            seen = seen.saturating_add(if read { now_held } else { 0 });
             room.add(&row);
         }
         room.residual = used.saturating_sub(seen);

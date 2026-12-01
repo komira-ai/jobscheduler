@@ -21,9 +21,9 @@
 //! shadow reads a class's memory profile ([`JobSizes::memory_curve_of`]) to project each host's
 //! memory and record where a booking that followed it would have placed a job differently; it
 //! books nothing. A class's memory curve from its first kept memory run
-//! ([`JobSizes::memory_charge_of`], `docs/design/memory-over-time.md`) charges its running jobs
-//! their remaining maximum on the memory curve hosts under [`Curves::On`], and the memory shadow
-//! counts what that charge would have placed. Its six memory checks ([`MemoryChecks`]) gate
+//! ([`JobSizes::memory_charge_of`], `docs/design/memory-over-time.md`) charges each job its full
+//! curve from its age on the memory curve hosts under [`Curves::On`], and the memory shadow counts
+//! what a charge by remaining maximum would have placed. Its six memory checks ([`MemoryChecks`]) gate
 //! nothing: each class's are counted on `/metrics` ([`JobSizes::memory_curve_counts`]). Their
 //! state is kept here too: whether each of the last runs recorded a whole memory series (check
 //! 5), and, for each, whether its series stayed within the remaining maximum the class's curve
@@ -691,12 +691,13 @@ impl JobSizes {
         MemoryCurve::of(&class.memory, flat_bytes, now.as_millis())
     }
 
-    /// The memory curve `key`'s class charges its running jobs by remaining maximum
+    /// The memory curve `key`'s class charges its jobs by, slot by slot from their age
     /// (`docs/design/memory-over-time.md`, section 2) for a job whose flat memory booking is
     /// `flat_bytes`, at `now`, from the class's first kept memory run
     /// ([`MemoryCurve::from_first_run`]); its six memory checks measure it and gate nothing.
     /// `None` books flat: profiles not kept, no profile, or no memory run kept. The placer charges
-    /// it on the memory curve hosts under [`Curves::On`], and the memory shadow counts it under
+    /// it on the memory curve hosts under [`Curves::On`], and the memory shadow counts its
+    /// remaining maximum under
     /// [`Curves::Shadow`] and [`Curves::On`].
     pub(crate) fn memory_charge_of(
         &self,

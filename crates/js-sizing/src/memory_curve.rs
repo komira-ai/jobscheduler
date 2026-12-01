@@ -196,6 +196,11 @@ impl MemoryCurve {
     /// maximum at every slot (the tail is one figure, the 90th percentile of the peaks after
     /// 128 s), and a job whose own slot no kept run reached the flat booking at every slot.
     ///
+    /// A slot past the end of nine in ten of the runs (by weight) is charged 0, though the job may
+    /// be one of the long runs: as the job outlives the short runs, the runs that reached its age
+    /// are the long ones and its row rises to theirs, as its remaining maximum does, and what it
+    /// holds meanwhile shows in its host's reading.
+    ///
     /// It costs one pass over the kept runs (at most [`crate::MAX_RUNS`]) and one sort of them
     /// per slot from the job's own to [`TAIL_SLOT`]: at most [`CURVE_SLOTS`] sorts of
     /// [`crate::MAX_RUNS`] values.

@@ -152,7 +152,7 @@ fn two_jobs_whose_memory_peaks_line_up_are_never_placed_together_past_memory() {
     let second = |id: &str| Some((id.to_owned(), peak, peak, ROOM));
     for (age_ms, used, placed) in [
         (None, 0, vec!["p-1@a"]),
-        (Some(0), 2_048 * MIB, vec![]),
+        (Some(0), 0, vec![]),
         (Some(32_000), 40_960 * MIB, vec!["p-1@a"]),
     ] {
         let (mut engine, tables) = world(Curves::On);
@@ -206,4 +206,40 @@ fn a_host_with_no_reading_keeps_the_flat_memory_test() {
         let handed = engine.commit_capacity(&host("a"), Some(&offered));
         assert_eq!(handed.map(|capacity| capacity.memory_bytes), Some(ROOM));
     }
+}
+
+/// Asserts the two edges of a running job's row against the table and the reading, on a host of
+/// 64 GiB heard 1 s before the walk. A job of `peaky` exactly 28 s old (on the edge of its 15th
+/// slot) is charged 2 GiB with the margin at slot 0 and its peak from slot 1; one 29 s old,
+/// partway into that slot, reaches its peak within the table's slot 0, so it is charged its peak
+/// from slot 0, through the slot its runs end in. And a job started 500 ms ago, after the reading,
+/// is not netted from it: a reading of 3 GiB held by something else is carried in full beside the
+/// job's own charge. Catches a job charged a slot late, which lets a queued peak start beside its
+/// peak for up to 2 s, and a reading netted of a job it never saw, which hides what the host holds.
+#[test]
+fn a_job_partway_into_a_slot_or_started_since_the_reading_is_charged_ahead_of_both() {
+    let (early, peak) = (margined(2_048), margined(40_960));
+    for (age_ms, held) in [
+        (28_000, [slots(early, 1), slots(peak, 15)].concat()),
+        (29_000, slots(peak, 16)),
+    ] {
+        let (mut engine, tables) = world(Curves::On);
+        let booked = vec![running_of(
+            (&mut engine, &tables),
+            ("run-1", "peaky"),
+            age_ms,
+        )];
+        hear(&mut engine, "a", (1, early), NOW_MS - 1_000);
+        let open = open_of(&[("a", Some(ROOM))]);
+        assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
+        let expected = [held, slots(0, CURVE_SLOTS - 16)].concat();
+        assert_eq!(table(&engine, "a"), Some(expected), "{age_ms}");
+    }
+    let (mut engine, tables) = world(Curves::On);
+    let booked = vec![running_of((&mut engine, &tables), ("run-1", "peaky"), 500)];
+    hear(&mut engine, "a", (1, 3 * GIB), NOW_MS - 1_000);
+    let open = open_of(&[("a", Some(ROOM))]);
+    assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
+    let first = table(&engine, "a").unwrap()[0];
+    assert_eq!(first, early + 3 * GIB);
 }
