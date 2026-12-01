@@ -20,6 +20,11 @@
 //! its points times the squeeze, and did their work in their time over the squeeze. The series
 //! the profile learns is that one: each point's value times its squeeze, laid over its seconds
 //! divided by its squeeze, put back on points of the series' own granularity ([`Squeeze::demand`]).
+//! A point is never raised above its host's cores ([`Squeeze::held`]): a run cannot have asked
+//! more than every core of the host it ran on, so where its value times the squeeze would pass
+//! them, it is read at the squeeze that brings it to them (at least 1). A run recorded at every
+//! core, a point recorded above them, and a run on a host of unknown cores are learned as
+//! recorded.
 //! The CPU time is the run's, up to rounding; a run on a host that was never over its cores is
 //! learned as it was recorded. The memory profile learns the memory series as recorded: memory is
 //! not shared out as CPU is.
@@ -36,6 +41,9 @@ use crate::sizes::{JobSizes, millis};
 
 /// A squeeze of 1, in thousandths: the host had room.
 const ONE: u64 = 1_000;
+
+/// Sixteenths of a core in a core: the unit of a CPU series' points.
+const SIXTEENTHS: u64 = 16;
 
 /// The most a squeeze reads, in thousandths: 2. The demand counts each busy core once more for
 /// the share of the window in which some task waited, so it is at most twice the busy cores,
@@ -66,6 +74,8 @@ pub(super) struct Window {
 struct Host {
     /// The newest reading's counters and when it was heard.
     last: Option<(u64, NodeLoad)>,
+    /// The host's cores as of its newest reading, in millicores: the most a run on it could use.
+    cores: u64,
     /// The windows, oldest first.
     windows: VecDeque<Window>,
 }
@@ -105,6 +115,7 @@ impl Squeezes {
             ..NodeLoad::default()
         };
         let entry = self.hosts.entry(host.clone()).or_default();
+        entry.cores = cores;
         let Some((from_ms, earlier)) = entry.last.replace((at, kept)) else {
             return;
         };
@@ -145,7 +156,11 @@ impl Squeezes {
             .filter(|w| (w.to_ms > start_ms) & (w.from_ms < end_ms) & (w.permille > ONE))
             .copied()
             .collect();
-        Some(Squeeze { start_ms, windows })
+        Some(Squeeze {
+            start_ms,
+            cores: host.cores,
+            windows,
+        })
     }
 }
 
@@ -167,6 +182,9 @@ impl JobSizes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::sizes) struct Squeeze {
     start_ms: u64,
+    /// The cores of the run's host, in millicores: no point is raised above them
+    /// ([`Squeeze::demand`]).
+    cores: u64,
     windows: Vec<Window>,
 }
 
@@ -192,6 +210,24 @@ impl Squeeze {
         u64::try_from(weighed / u128::from((to - from).max(1))).unwrap_or(MOST_PERMILLE)
     }
 
+    /// The most a run on the host could use, in sixteenths of a core (the unit of a CPU series):
+    /// the host's cores.
+    fn most(&self) -> u64 {
+        self.cores.saturating_mul(SIXTEENTHS) / 1_000
+    }
+
+    /// The squeeze `permille` a point of `value` (sixteenths of a core) is read at, held so that
+    /// it asks no more than the host's cores ([`Squeeze::most`]): a run that got every core asked
+    /// no more than it got, and one that got half of them asked them all at most. Never below 1:
+    /// a point recorded above the cores (or on a host of unknown cores) is learned as recorded.
+    fn held(&self, value: u64, permille: u64) -> u64 {
+        let most = self.most();
+        if value.saturating_mul(permille) <= most.saturating_mul(ONE) {
+            return permille;
+        }
+        (most.saturating_mul(ONE) / value).max(ONE)
+    }
+
     /// The series `read` would have been on a host with room for it (the module docs): each
     /// point times the squeeze over its seconds, over those seconds divided by it, put back on
     /// points of `read`'s granularity, the last one covering what is left. A run its host never
@@ -208,11 +244,8 @@ impl Squeeze {
                     true => read.run_usec.div_ceil(1_000_000).clamp(start + 1, n * g) - start,
                     false => g,
                 };
-                (
-                    len,
-                    u64::from(read.points[i as usize]),
-                    self.over(start, len),
-                )
+                let value = u64::from(read.points[i as usize]);
+                (len, value, self.held(value, self.over(start, len)))
             })
             .collect();
         if spans.iter().all(|&(_, _, permille)| permille == ONE) {
@@ -242,10 +275,14 @@ impl Squeeze {
             }
             from = to;
         }
+        // No point is read above the host's cores (or the run's highest recorded point, where a
+        // reading put that above them): a span its rounding shortened stays within them.
+        let recorded = read.points.iter().copied().max().unwrap_or(0);
+        let top = u32::try_from(self.most()).unwrap_or(u32::MAX).max(recorded);
         let points = work.iter().enumerate().map(|(i, work)| {
             // The last point covers what is left of the run.
             let covers = u128::from(point_ms.min(run_ms - i as u64 * point_ms));
-            u32::try_from((work + covers / 2) / covers).unwrap_or(u32::MAX)
+            u32::try_from((work + covers / 2) / covers).map_or(top, |point| point.min(top))
         });
         let points = points.collect();
         Some(Read {
