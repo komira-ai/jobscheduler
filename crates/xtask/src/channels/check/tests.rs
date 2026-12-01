@@ -380,7 +380,10 @@ fn the_image_is_updated_and_upgraded_before_certificates_and_curl_are_installed(
     // ca-certificates curl` on the digest-pinned ubuntu:24.04 image refused with "you have held
     // broken packages" because the image's packages are older than the archive's: the apt-get
     // calls are `update`, then the upgrade, then the install of the two packages, before the
-    // repository is added, and the second `update` follows the source file.
+    // repository is added, and the second `update` follows the source file. Catches too: the
+    // failure of release 0.1.570's amd64 check, `ca-certificates` with "no installation
+    // candidate" after an `apt-get update` that could not fetch the archive's indexes and exited
+    // 0: each `update` fails on any index it could not fetch (`--error-on=any`).
     let dir = scratch("apt-upgrade-order");
     let machine = Machine::new(&dir);
     check_apt(&machine, &apt(&dir)).expect("checked");
@@ -392,10 +395,10 @@ fn the_image_is_updated_and_upgraded_before_certificates_and_curl_are_installed(
     assert_eq!(
         calls,
         [
-            "apt-get update",
+            "apt-get update --error-on=any",
             "apt-get dist-upgrade -y -o Dpkg::Options::=--force-confold",
             "apt-get install -y --no-install-recommends ca-certificates curl",
-            "apt-get update",
+            "apt-get update --error-on=any",
             "apt-get install -y --no-install-recommends js-agent=1.2.3",
         ]
     );
