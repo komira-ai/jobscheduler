@@ -1,9 +1,9 @@
 //! The settings and the view of the live curve mode, `--placement-curves on`
 //! (`docs/design/placement-profiles-live.md`): which hosts book by curve
-//! (`server.curve_hosts`), which of them book memory by each job's remaining maximum
-//! (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics` reads of
-//! it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books nothing;
-//! the remaining maximum books memory on the named hosts under `on`. A job whose class books by
+//! (`server.curve_hosts`), which of them book memory by each job's memory curve at its age, slot
+//! by slot (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics`
+//! reads of it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books
+//! nothing; the memory curves book memory on the named hosts under `on`. A job whose class books by
 //! its CPU curve is placed only where its curve fits, however long it waits: no wait bound turns
 //! it flat.
 
@@ -32,7 +32,7 @@ impl CurveHosts {
     }
 }
 
-/// The hosts whose memory is booked by each job's remaining maximum under
+/// The hosts whose memory is booked by each job's memory curve at its age, slot by slot, under
 /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 5), among the hosts
 /// that book CPU by curve: those named, or every host when none is named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,7 +45,7 @@ impl MemoryCurveHosts {
         Self(named)
     }
 
-    /// Whether `host` books memory by remaining maximum under [`crate::sizes::Curves::On`]: it
+    /// Whether `host` books memory by its jobs' memory curves under [`crate::sizes::Curves::On`]: it
     /// is named, or no host is.
     #[must_use]
     pub fn books(&self, host: &HostId) -> bool {
@@ -68,8 +68,8 @@ pub struct CurveSettings {
     /// Whether a class with no curve falls back to its kind's
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
-    /// The hosts, among those that book CPU by curve, whose memory is booked by each job's
-    /// remaining maximum; every such host by default.
+    /// The hosts, among those that book CPU by curve, whose memory is booked by each job's memory
+    /// curve at its age, slot by slot; every such host by default.
     pub memory_hosts: MemoryCurveHosts,
 }
 
