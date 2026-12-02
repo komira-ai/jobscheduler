@@ -121,7 +121,7 @@ fn expand(words: &[&str], flags_text: &str) -> Vec<String> {
     out
 }
 
-/// The package directory holds the four files the .deb is made of, and the README that describes
+/// The package directory holds the files the .deb is made of, and the README that describes
 /// them, and no other: a file added to it is a file the deb builder does not carry.
 ///
 /// Catches a packaging file that is added or renamed without the builder (and this test) knowing.
@@ -137,6 +137,7 @@ fn the_deb_directory_holds_the_packaged_files_and_the_readme() {
         names,
         [
             "README.md",
+            "jobscheduler-slice.conf",
             "js-agent-crun-gpu.service",
             "js-agent-crun.service",
             "postinst",
@@ -207,7 +208,7 @@ fn the_unit_expands_with_a_flags_file_to_a_command_line_the_agent_parses() {
 /// token written into the package.
 #[test]
 fn no_file_of_the_package_sets_the_environment_or_holds_token_text() {
-    for path in [UNIT, GPU_UNIT, TMPFILES, SYSUSERS] {
+    for path in [UNIT, GPU_UNIT, SLICE_DROPIN, TMPFILES, SYSUSERS] {
         let body = read(path);
         for line in body.lines().map(str::trim) {
             assert!(
@@ -455,6 +456,14 @@ fn js_agent_units_protect_agent_and_cap_jobs_slice() {
         .supervisor_memory_min
         .expect("--supervisor-memory-min");
     assert!(kept > 0, "--supervisor-memory-min {kept} keeps nothing");
+    // The flag is the package's: a flags file that names it again is refused, not merged.
+    let twice = format!("{SAMPLE_FLAGS}--supervisor-memory-min=1\n");
+    assert_eq!(
+        Cli::try_parse_from(expand(&words, &twice))
+            .unwrap_err()
+            .kind(),
+        clap::error::ErrorKind::ArgumentConflict
+    );
 
     let unit_min = memory_bytes(&unit_value(&unit, "[Service]", "MemoryMin"), FARM_MEMTOTAL);
     assert!(

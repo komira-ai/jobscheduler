@@ -122,8 +122,62 @@ so set `MemoryMin=` on both to at least the same amount. At start the agent logs
 `js-agent: --supervisor-memory-min: <bytes> bytes kept for the agent (<unit>/supervisor/memory.min)`,
 and when a cgroup above the leaf holds less it warns, naming that cgroup and what it holds. A value
 above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with status 2 before it
-registers. The default, 0, keeps nothing. The jobs' memory does not change: leases still have no
-`memory.max`.
+registers. Without the flag, or with 0, nothing is kept. The jobs' memory does not change: leases
+still have no `memory.max`.
+
+The units set it, all three together:
+
+| where | setting |
+|---|---|
+| the unit's command line (both units) | `--supervisor-memory-min 536870912` (512 MiB) |
+| the unit (both units) | `MemoryMin=512M` |
+| `jobscheduler.slice` (the .deb's drop-in `/usr/lib/systemd/system/jobscheduler.slice.d/js-agent.conf`) | `MemoryMin=512M` |
+
+512 MiB is the leaf's use with a margin: on three farm nodes running jobs, `supervisor/memory.peak`
+read 207 to 232 MB (about 9 hours after the agent started) and `memory.current` 46 to 51 MB, of
+which the agent's own RSS was about 15 MB; the rest is the containers' crun supervisors. The
+flag is on the unit's command line, so a flags file that names it again makes the agent refuse
+to start; to change it, override `ExecStart=` and `MemoryMin=` in a drop-in of the unit and the
+slice's `MemoryMin=` in a drop-in of the slice. The setup script installs no slice drop-in, so on
+a node it alone set up the agent warns at start that `jobscheduler.slice` keeps less.
+
+## Memory of the jobs together
+
+The same drop-in gives `jobscheduler.slice` `MemoryMax=93%`: the jobs together, with the agent,
+may use 93% of the host's memory, and the other 7% stays for the rest of the host. The value is a
+share because systemd takes no "memory less a reserve"; on a farm node (`MemTotal` 263974932 kB,
+251.7 GiB) the arithmetic is:
+
+| | GiB |
+|---|---|
+| `MemTotal` | 251.7 |
+| `MemoryMax=93%` of `jobscheduler.slice` | 234.1 |
+| left to the rest of the host (7%) | 17.6 |
+| what the scheduler books at most (`memory_schedulable_percent`, default 90%) | 226.6 |
+| room above the bookings before the slice's limit (3%) | 7.6 |
+
+The 17.6 GiB is for what `system.slice` holds that reclaim cannot take back (on three farm nodes
+at most 10.1 GB of anonymous memory and 4.8 GB of active file cache, mostly the storage daemons),
+hostkeeper (peak 0.7 GB), the network daemons, sshd and the kernel's own memory, and it is at
+least 16 GiB for that reason. The limit is above the bookings, so a job within its booking is never
+ended by it; it is in bytes only, with no CPU setting and no `MemoryHigh=`.
+
+When the jobs reach it, the kernel's OOM killer runs inside `jobscheduler.slice`, not for the
+whole host: it ends one job (the lease's `memory.oom.group` takes all its processes), and the
+host's daemons keep their memory. The lease's `memory.events` then counts a kill (`oom_kill`) but
+no OOM of its own (`oom` 0), since the limit that ran out is the slice's, so the agent classifies
+the end as a kill for the node's memory (`OomOutcome::BusyNode`, `end_of` in
+`crates/js-agent/src/crun/spec.rs`), not as the job running out of memory, and the job service
+ends the attempt `HostMemory` and runs the job again on another host with more memory
+(`crates/js-lease-server/src/job_retry.rs`). Without the limit the same overrun is a host-wide
+OOM, which can stall `systemd-networkd` and hostkeeper until the node drops its address and
+leaves the pool. Protecting the host's own daemons (`system.slice`, `systemd-networkd`,
+hostkeeper) is hostkeeper's, not this package's.
+
+To change the share on a host, write a drop-in of the slice whose name sorts after `js-agent.conf`
+(`/etc/systemd/system/jobscheduler.slice.d/90-memory.conf`) with `[Slice]` and `MemoryMax=`, or
+run `systemctl set-property jobscheduler.slice MemoryMax=<value>`, which writes such a drop-in
+and applies it to the running slice.
 
 ## CPU share of the agent
 

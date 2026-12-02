@@ -3,6 +3,8 @@
 # held host setup script installs, with the differences listed below. The package installs it as
 #   /usr/lib/systemd/system/js-agent-crun.service
 #   /usr/lib/tmpfiles.d/js-agent-crun.conf        (the package's tmpfiles.conf)
+#   /usr/lib/systemd/system/jobscheduler.slice.d/js-agent.conf   (its slice's memory settings,
+#                                                 the package's jobscheduler-slice.conf)
 # and the agent as /usr/bin/js-agent. hostkeeper installs the package (apt) at its `activate`
 # step, before `cutover` restarts the unit, so one install replaces the program the next start
 # runs. crates/xtask/tests/js_agent_deb_units.rs pins the settings described here. The package is
@@ -37,7 +39,24 @@
 #                         (Ubuntu 24.04 ships 255); the setup script refuses an older one. The name
 #                         is the one js-contain's delegate step already treats as the agent's leaf,
 #                         so it derives the unit cgroup, and <unit>/actions below it, from it
-#   Slice=                the node's job load is one slice, which an operator can cap
+#   Slice=                the node's job load is one slice, jobscheduler.slice. The package's
+#                         drop-in for it (/usr/lib/systemd/system/jobscheduler.slice.d/js-agent.conf,
+#                         from jobscheduler-slice.conf here) gives it MemoryMax=93% and
+#                         MemoryMin=512M: the jobs together leave the rest of the host 7% of its
+#                         memory, so when they outgrow the slice the kernel's OOM killer ends a
+#                         job inside it (the lease's memory.oom.group takes the whole job, which
+#                         the agent reports as a kill for the node's memory) instead of stalling
+#                         the host's own daemons in a host-wide OOM
+#   MemoryMin=512M and --supervisor-memory-min 536870912
+#                         the kernel keeps 512 MiB for the agent's leaf <unit>/supervisor (the agent
+#                         and each container's crun supervisor, never a job; on farm nodes the
+#                         leaf peaked at about 230 MB, the agent's own RSS about 15 MB): the agent
+#                         writes the flag's bytes to the leaf's memory.min at start, and the
+#                         kernel protects the leaf no further than the memory.min of the unit and
+#                         of its slice, so the unit's MemoryMin= is the same and the slice's no
+#                         less. Protection from reclaim, not a limit: the unit has no MemoryMax=
+#                         and no MemoryHigh=, and the agent none of its own. The flag is on this
+#                         line, so a flags file that names it again makes the agent refuse to start
 #   StateDirectory=       with StateDirectoryMode=0711 makes /var/lib/js-agent searchable by
 #                         others: the job's ids walk down through it to the scratch root
 #                         (0711, see the tmpfiles file); the state root below stays 0700
@@ -140,9 +159,10 @@ Delegate=yes
 DelegateSubgroup=supervisor
 StateDirectory=js-agent
 StateDirectoryMode=0711
-ExecStart=/usr/bin/js-agent --flags-file /etc/js-agent/flags --health-listen 127.0.0.1:7311 --drain-wait 3600 --stop-grace 120 --crun-bin /usr/bin/crun --job-user jsjob --state-root /var/lib/js-agent/state --scratch-root /var/lib/js-agent/scratch/runs
+ExecStart=/usr/bin/js-agent --flags-file /etc/js-agent/flags --health-listen 127.0.0.1:7311 --drain-wait 3600 --stop-grace 120 --crun-bin /usr/bin/crun --job-user jsjob --state-root /var/lib/js-agent/state --scratch-root /var/lib/js-agent/scratch/runs --supervisor-memory-min 536870912
 ExecStopPost=/usr/bin/js-agent crun-start-refused --result ${SERVICE_RESULT}
 KillMode=process
+MemoryMin=512M
 TimeoutStopSec=3900
 Restart=always
 RestartSec=30
