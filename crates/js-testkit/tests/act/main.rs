@@ -516,6 +516,62 @@ fn run_waits_for_its_program_and_shares_its_output() {
     );
 }
 
+/// Catches: `nice N` that adds `N` to the nice the process had instead of setting it (the
+/// second `nice` would leave 26, held at the kernel's highest), or `nice` printing another nice than the one set; `exec`
+/// that starts its program as a child instead of in this process's place (the shell would
+/// print another pid than the one started, and a test that reads the nice of the process it
+/// started would read the helper's), a program that does not keep the nice, and a step after
+/// `exec` run anyway.
+#[test]
+fn nice_sets_the_nice_and_exec_keeps_it_and_the_pid() {
+    let out = output(&["nice", "11", ";", "nice", "15", ";", "nice"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(text(&out.stdout), "15\n");
+
+    let dir = dir("act-exec");
+    let after = dir.join("after").display().to_string();
+    let out = output(&[
+        "nice", "17", ";", "exec", ACT, "nice", ";", "append", &after, "x",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(text(&out.stdout), "17\n");
+    assert!(!Path::new(&after).exists(), "a step after exec ran");
+
+    let child = act(&["exec", "/bin/sh", "-c", "echo $$"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("runs");
+    let pid = child.id();
+    let out = child.wait_with_output().expect("reaped");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(text(&out.stdout), format!("{pid}\n"));
+}
+
+/// Catches: `nice` taking a nice above the kernel's highest for done (the kernel holds it at
+/// the highest, and a test asking for it would run at another nice), a nice that is not a
+/// number read as some default, `exec` of a program that cannot be executed reported as
+/// done, and `exec` without a program accepted. Each exits before the step after it.
+#[test]
+fn nice_and_exec_fail_on_what_they_cannot_do() {
+    let dir = dir("act-nice-fails");
+    let after = dir.join("after").display().to_string();
+    let missing = dir.join("missing").display().to_string();
+    let cases: [(&[&str], i32, &str); 4] = [
+        (&["nice", "25"], 1, "asked for nice 25, at "),
+        (&["nice", "low"], 2, "\"low\" is not a nice"),
+        (&["exec", &missing], 1, "exec "),
+        (&["exec"], 2, "bad step"),
+    ];
+    for (args, code, said) in cases {
+        let mut all = args.to_vec();
+        all.extend([";", "append", &after, "x"]);
+        let out = output(&all);
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
+        assert!(text(&out.stderr).contains(said), "{args:?}: {out:?}");
+        assert!(!Path::new(&after).exists(), "{args:?}: a step ran");
+    }
+}
+
 /// Catches: `spawn-child --pid` reporting another process than the child (a test that
 /// waits for that pid to die would pass at once), writing it elsewhere than asked, or
 /// the child's `;;` steps not all run, or not in order. The child prints its own

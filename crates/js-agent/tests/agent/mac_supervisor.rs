@@ -172,14 +172,20 @@ mod macos {
         supervised_through(folders, spec, &[])
     }
 
-    /// A Perl program run as `perl -e AT_NICE -- <nice> <program> <args>...`: it sets its own nice
-    /// to `<nice>` with `setpriority`, ends with a message on stderr when that fails or the nice it
-    /// reads back is another, and otherwise executes `<program>` in its own place, which inherits
-    /// the nice. The nice is set, not added to the test's own as `/usr/bin/nice -n` adds to it:
-    /// from a test that runs below 0, `nice -n 5` starts the supervisor below 5.
-    const AT_NICE: &str = r#"my $nice = shift; setpriority(0, 0, $nice) or die "setpriority $nice: $!\n"; my $now = getpriority(0, 0); $now == $nice or die "asked for nice $nice, at $now\n"; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n";"#;
+    // This test binary answers as js-testkit's `kbf-act` when it is run through a link of that
+    // name (`act_link`).
+    js_testkit::act_test_hook!();
 
-    /// [`supervised`], with the verb started through the command `through` ([`AT_NICE`] at 5).
+    /// A link named `kbf-act` to this test binary, made in `folders`'s root: run through it, the
+    /// binary runs js-testkit's act steps (`nice`, `exec`) instead of the tests.
+    fn act_link(folders: &Folders) -> String {
+        let act = folders.root.join(js_testkit::act::NAME);
+        js_testkit::act::link_self(&act).unwrap();
+        act.display().to_string()
+    }
+
+    /// [`supervised`], with the verb started through the command `through` (`kbf-act nice 5 ;
+    /// exec`).
     fn supervised_through(
         folders: &Folders,
         spec: &SuperviseSpec,
@@ -243,17 +249,17 @@ mod macos {
     #[test]
     fn a_nice_at_or_above_zero_is_left_as_the_supervisor_inherited_it() {
         let folders = Folders::new("supervisor-nice");
-        let job = spec(
-            &folders,
-            OPEN,
-            &[],
-            // The job reads its own nice: a sandboxed process may not execute a setuid program
-            // such as `/bin/ps` (`Operation not permitted`), whatever its profile allows.
-            "/usr/bin/perl",
-            &["-e", "print getpriority(0, 0)"],
-        );
+        let act = act_link(&folders);
+        // The job prints its own nice (a sandboxed process may not execute a setuid program
+        // such as `/bin/ps`, whatever its profile allows).
+        let job = spec(&folders, OPEN, &[], &act, &["nice"]);
+        // `kbf-act` sets its nice to 5 with `setpriority`, fails with its reason when that is
+        // refused or the nice it reads back is another, and executes the supervisor in its own
+        // place. The nice is set, not added to the test's own as `/usr/bin/nice -n` adds to it:
+        // a hosted Mac runs its jobs' steps at -10, where `nice -n 5` starts the supervisor at
+        // -5.
         let (output, _, exit) =
-            supervised_through(&folders, &job, &["/usr/bin/perl", "-e", AT_NICE, "--", "5"]);
+            supervised_through(&folders, &job, &[&act, "nice", "5", ";", "exec"]);
         assert_eq!(
             exit.map(|exit| exit.ended),
             Some(Ended::Exited(0)),
