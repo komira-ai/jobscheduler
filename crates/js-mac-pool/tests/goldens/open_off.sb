@@ -23,6 +23,8 @@
 (allow process-info* (target self) (target same-sandbox))
 (deny mach-register)
 (deny ipc-posix-shm-write-create)
+(deny ipc-posix-sem-create)
+(allow ipc-posix-sem-create (ipc-posix-name-prefix "/mp-"))
 (deny job-creation)
 (deny lsopen)
 (deny file-read* file-write* (subpath "/private/var/protected/sfanalytics") (subpath "/private/var/protected/trustd/private"))

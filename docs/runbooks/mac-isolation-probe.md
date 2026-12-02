@@ -130,8 +130,10 @@ as the one before it):
    left.
 
 The same `find` judges the removal whatever it does (empty the account's places, or delete the account and make a
-new one for the slot): each marker is `found` or `gone`. A named semaphore is the one marker only its name can
-remove; it lasts until the Mac restarts unless a `find` on its slot removes it.
+new one for the slot): each marker is `found` or `gone`. The job profile refuses the named semaphore marker (`/jsiso.<token>`: a job creates
+one only under Python `multiprocessing`'s prefix `/mp-`), so `leave` answers `denied` and `find` `gone`. A semaphore a
+job did make under that prefix is the one marker only its name can remove; it lasts until the Mac restarts unless a
+`find` on its slot removes it.
 
 ## Changing an answer
 
