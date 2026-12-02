@@ -657,4 +657,44 @@ mod tests {
             )
         );
     }
+
+    /// The finding, naming no run, of `code` and `message`.
+    fn said(code: &'static str, message: &str) -> Event {
+        Event::Finding(Finding {
+            run_id: None,
+            code,
+            message: message.to_owned(),
+        })
+    }
+
+    /// Asserts that a provider whose root goes and comes back is said down once and serving
+    /// once, each by exact equality, and nothing while it stays as it is; and that a root it
+    /// does not serve beneath takes it down not at all. Catches a provider kept down once its
+    /// root is back, and a line repeated at each judgement.
+    #[test]
+    fn a_provider_whose_root_comes_back_is_said_to_serve_again_once() {
+        let mut attached = Attached::none();
+        attached.learn("tier", "ro");
+        let gone = BTreeMap::from([("ro".to_owned(), "not mounted".to_owned())]);
+        let mut events = Vec::new();
+        attached.judge_roots(&gone, &mut events);
+        attached.judge_roots(&gone, &mut events);
+        let down = "the provider tier is down (the mount root ro: not mounted): each start that \
+                    names it fails input-unavailable until the root serves again";
+        assert_eq!(events, [said(code::PROVIDER_DOWN, down)]);
+        assert_eq!(attached.down(), ["tier"]);
+        assert_eq!(
+            attached.down_reason("tier"),
+            Some("the mount root ro: not mounted")
+        );
+
+        let mut events = Vec::new();
+        let other = BTreeMap::from([("data".to_owned(), "not mounted".to_owned())]);
+        attached.judge_roots(&other, &mut events);
+        attached.judge_roots(&BTreeMap::new(), &mut events);
+        let serves = "the provider tier serves again: its roots are there";
+        assert_eq!(events, [said(code::PROVIDER_SERVES, serves)]);
+        assert!(attached.down().is_empty());
+        assert_eq!(attached.down_reason("tier"), None);
+    }
 }
