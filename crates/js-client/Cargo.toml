@@ -31,7 +31,14 @@ webpki-roots = { workspace = true, optional = true }
 [features]
 # The client of the job service, `jobs::JobClient`. Off by default: js-agent and the macOS
 # helper use the HTTP client only and link none of it; js-cli turns it on.
-jobs = ["dep:hyper-util", "dep:js-proto", "dep:tokio", "dep:tokio-rustls", "dep:tonic", "dep:webpki-roots"]
+# It also turns on the build dependencies with which build.rs renders the client's methods.
+jobs = ["dep:hyper-util", "dep:js-job-surface", "dep:js-proto", "dep:tokio", "dep:tokio-rustls", "dep:tonic", "dep:webpki-roots"]
+
+# With the `jobs` feature, build.rs renders the job client's methods (src/jobs) from the job
+# service's descriptor set into OUT_DIR.
+[build-dependencies]
+js-job-surface = { path = "../js-job-surface", optional = true }
+js-proto = { path = "../js-proto", optional = true }
 
 [dev-dependencies]
 http-body-util.workspace = true
