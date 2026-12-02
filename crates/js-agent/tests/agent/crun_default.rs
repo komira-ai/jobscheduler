@@ -100,16 +100,6 @@ pub(crate) struct Started {
 /// and `extra`, exactly as given: a crun start unless `extra` names `--no-jobs` or `--allow-container-engine`. The server refuses
 /// the hello for good (`host-bound`), so an agent that gets as far as its hello ends there.
 pub(crate) fn start_on(fixture: &Fixture, extra: &[&str]) -> Started {
-    start_edited(fixture, extra, &|host| host).0
-}
-
-/// [`start_on`] on the fixture's host as `edit` changes it; also returns the bodies of what the
-/// agent sent (its hello first).
-pub(crate) fn start_edited(
-    fixture: &Fixture,
-    extra: &[&str],
-    edit: &dyn Fn(Host) -> Host,
-) -> (Started, Vec<serde_json::Value>) {
     let (crun, state, scratch) = (
         fixture.crun.display().to_string(),
         fixture.state.display().to_string(),
@@ -128,7 +118,7 @@ pub(crate) fn start_edited(
         crun: fixture.host.clone(),
         opened: opened.clone(),
     });
-    let host = edit(host_of(fixture));
+    let host = host_of(fixture);
     let ran = run_on_defaulted(
         &flags(&all),
         &host,
@@ -137,13 +127,12 @@ pub(crate) fn start_edited(
         &mut Lowest,
         (machine, None),
     );
-    let bodies: Vec<serde_json::Value> = sent.borrow().iter().map(|(_, body)| body.clone()).collect();
-    let started = Started {
+    let sent = sent.borrow().len();
+    Started {
         ran,
-        sent: bodies.len(),
+        sent,
         opened: opened.load(Ordering::SeqCst),
-    };
-    (started, bodies)
+    }
 }
 
 /// What a row of the refusal table does to the host before the agent starts.
