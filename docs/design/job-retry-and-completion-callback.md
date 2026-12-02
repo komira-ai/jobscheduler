@@ -91,7 +91,7 @@ What does not change:
   window counts from the job's final end.
 - The placement-time requeues stay as they are: a failed whole-host prepare, and a start refused `host-held`, `no-capacity`,
   `bundle-pending` or `input-unavailable: provider-wait`. None of them is an attempt (section 3.2).
-- Silence never starts a retry. A host silent for less than the server's `silence_limit` ends nothing; one silent past it has its jobs
+- Silence never starts a retry. A host silent for less than the server's `silence_limit` (30 minutes by default) ends no job; one silent past it, whose agent reported `silence-bound`, has its jobs
   ended lost with the cause `host-silent` (section 6.3 of the design), and that loss is never retried, whatever the job's policy: the
   attempt may still run on the host, and a retry would place it a second time.
 
@@ -237,7 +237,7 @@ own memory limit, which the job service runs again outside the policy by a rule 
 | the kernel ended it for its host's memory, not for a limit of its own (the agent's result says `host_memory`) | the attempt `FAILED`, reason `HOST_MEMORY`; the job `QUEUED` again booking at least twice the larger of its booking and what it held (a job that names its memory or books the whole host: as booked), or `FAILED`, reason `MEMORY`, when the attempt held all its booking and the booking could not grow | **retries** at once (host memory), whatever the policy, however often, not counted against `max_attempts` |
 | a host path or host port failed while it ran | `FAILED`, reason `INPUT_FAILED` | no: the job ran |
 | lost: the host was read absent, or did not list the job after a hello | `LOST` (placed, starting or running) | **retries** (host lost) |
-| the agent stopped it for its host's sake: its silence bound (`killed`, `silence-stop`) or its own end, a drain past its wait or a wind-down (`killed`, `host-stop`) | `LOST` | **retries** (host lost) |
+| the agent stopped it for its host's sake: its silence bound, the server's silence limit less its stop grace and 70 s (`killed`, `silence-stop`) or its own end, a drain past its wait or a wind-down (`killed`, `host-stop`) | `LOST` | **retries** (host lost) |
 | the start timed out | `FAILED_TO_START`, `START_TIMEOUT` | **retries** (start failure) |
 | an input could not be read on the host | `FAILED_TO_START`, `INPUT_UNAVAILABLE` | **retries** (start failure) |
 | the agent refused it with a code of the host | `FAILED_TO_START`, `AGENT_REFUSED` | **retries** (start failure) |
@@ -456,7 +456,7 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
 - **The key.** Attempt 1 keeps today's prefix `P = prefix/H/job_id/`, so a job without retries, and every log written before this
   change, reads exactly as before. Attempt `n ≥ 2` gets `P = prefix/H/S/job_id/`, where `H` is that attempt's host and `S` is the 64
   lower-case hex digits of SHA-256 of `job id "/" n`.
-  - **No collision.** A job id is at most 63 bytes (`crates/js-types/src/job_id.rs`), so a 64-byte `S` is never a job id. No job's
+  - **No collision.** A job id that has a log prefix is at most 63 bytes (a job id may be up to 100 bytes, `crates/js-types/src/job_id.rs`, but one over 63 bytes gets no prefix and no sink), so a 64-byte `S` is never such a job id. No job's
     attempt-1 prefix `prefix/H/Y/` can contain another job's later attempt. Two later attempts differ in `S`.
   - **Within the host's grant.** The last segment is still the job id, as the agent requires. The key stays under the host's prefix,
     which the host's credential already covers.

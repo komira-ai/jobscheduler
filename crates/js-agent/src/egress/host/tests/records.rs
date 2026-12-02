@@ -63,6 +63,7 @@ pub(in crate::egress::host) fn put(
     let record = Record {
         index,
         level,
+        class: None,
         ports: maps(ports),
     };
     store.write(run, &record).expect("a record");

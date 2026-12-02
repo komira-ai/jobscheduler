@@ -314,8 +314,9 @@ job's `constraints.os_version` (`26`: macOS 26 or newer) is compared with it as 
   hostkeeper runs the hook's `rollback` (a first install) and retries later. A system call of the setup that macOS
   refuses (`EPERM`) fails `prepare` instead (`host_setup_refused`, exit 1), naming the path and the error, and is not
   retried as if it could pass. `cutover` never starts an agent whose roots share a device.
-- A path or user of the Mac's neighbours that the flags file names is not there: tierstore's mount (a
-  `--mount-root-ro`, the `--native-trees-root`), the directory of its provider socket or its account
+- A path or user of the Mac's neighbours that the flags file names is not there: the parent of tierstore's mount
+  point (a `--mount-root-ro`, the `--native-trees-root`; the mount point itself, and the mount on it, may be absent:
+  the agent then starts with its providers down), the directory of its provider socket or its account
   (`--mount-provider`, `--mount-provider-user`), or its put directory or account (`--native-put-root`,
   `--native-put-user`). Before `prepare` does anything else it runs the agent's own start checks of those flags on
   the host's flags file, and defers `host_setup_missing` (exit 75) naming the flag, with nothing read or written:

@@ -14,7 +14,8 @@ use js_agent::crun::{
 };
 use js_agent::image::RegistryImages;
 use js_agent::lifecycle::{
-    Capacity, Config, DirLayout, MountRoots, Prepared, RunHandle, RunSpec, ScratchRoot, StateRoot,
+    Capacity, Config, DirLayout, FilesRoot, MountRoots, Prepared, RunHandle, RunSpec, ScratchRoot,
+    StateRoot,
 };
 use js_contain::OciConfig;
 use js_contain::delegate::{self, Delegation, PROC_SELF_CGROUP};
@@ -225,6 +226,21 @@ impl CrunSubject {
         settings.gpus = Some(gpus);
         CrunRuntime::open(settings, registry(&self.settings.scratch))
             .unwrap_or_else(|e| panic!("open with GPUs as {host_id}: {e}"))
+    }
+
+    /// Another runtime over the same store and cgroup, registered as `host_id`, that hands
+    /// the runs that carry files their directory of a files root of its own, with the root:
+    /// a [`DirLayout::Searchable`] one in the subject's directory, as the crun runtime's
+    /// agent opens it.
+    pub fn open_with_files(&self, host_id: &str) -> (CrunRuntime, FilesRoot) {
+        let root = FilesRoot::open_with(&self.base.join("files"), DirLayout::Searchable)
+            .unwrap_or_else(|e| panic!("open the files root: {e}"));
+        let mut settings = self.settings.clone();
+        settings.host_id = host_id.to_owned();
+        settings.files = Some(root.clone());
+        let crun = CrunRuntime::open(settings, registry(&self.settings.scratch))
+            .unwrap_or_else(|e| panic!("open with files as {host_id}: {e}"));
+        (crun, root)
     }
 
     /// Another runtime over the same store and cgroup, registered as `host_id`, that

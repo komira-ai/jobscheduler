@@ -31,11 +31,13 @@ futures-util.workspace = true
 hex.workspace = true
 # `channels check-apt` runs the agent's own start check of the job user on the installed system.
 js-agent = { path = "../js-agent" }
-# `gen-job-surface` renders the route table of docs/http-gateway.md from the gateway's routes,
+# `gen-gateway-page` renders the route table of docs/http-gateway.md from the gateway's routes,
 # and its served paragraph from the calls the lease server serves.
 js-api-gateway = { path = "../js-api-gateway" }
 # `agent-handover-check` runs the check of this crate (docs/runbooks/agent-handover-check.md).
 js-handover-check = { path = "../js-handover-check" }
+# `gen-job-surface` writes the job surface js-job-surface renders into a directory of the caller's.
+js-job-surface = { path = "../js-job-surface" }
 # `release smoke-bundle`: the smoke bundle packed and pushed with `js-bundle`'s own commands,
 # pulled back with the agent's registry client and extracted with the agent's extractor.
 js-bundle = { path = "../js-bundle" }
@@ -44,8 +46,7 @@ js-oci = { path = "../js-oci" }
 js-lease-server = { path = "../js-lease-server" }
 # `pkg stage-macos` renders the package's two plists from the daemons this crate describes.
 js-mac-provision = { path = "../js-mac-provision" }
-# `gen-job-surface` reads the job service's descriptor set: the one js-proto builds, decoded
-# with prost into prost-types' descriptor messages.
+# `gen-job-surface` reads, by default, the job service's descriptor set that js-proto builds.
 js-proto = { path = "../js-proto" }
 prost.workspace = true
 prost-types.workspace = true
@@ -101,6 +102,9 @@ js-client = { path = "../js-client" }
 # generator renders for the test definition (tests/job_surface.rs).
 js-cli = { path = "../js-cli" }
 js-elastic = { path = "../js-elastic" }
+# The share of a host's memory the scheduler books by default, which the jobs' slice limit of the
+# js-agent package must stay above (tests/js_agent_deb_units.rs).
+js-types = { path = "../js-types" }
 # The hook's step bounds, which the lease server's declaration must keep (tests/js_lease_server_declaration.rs).
 js-update-hook = { path = "../js-update-hook" }
 # The test definition of tests/job_surface.rs, compiled as js-proto's build script compiles

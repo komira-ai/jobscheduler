@@ -12,7 +12,8 @@ reads the non-file memory alone.
 **Changed by the owner's ruling for curves (as komira-ai/jobscheduler#1336 did for CPU):** a class
 is charged its remaining maximum from its first kept memory run, with no count of runs to wait
 for; the six checks of section 4 are measured and counted on `/metrics` and gate nothing; and under
-`on` every curve host books memory by remaining maximum unless `--memory-curve-hosts` names some.
+`on` every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory books memory by remaining maximum unless `--memory-curve-hosts` names some
+(section 1, "Only a capped host is judged by curve"); every other host books it flat.
 Where the sections below say a class books flat until a check holds, or that a host must be named,
 read them as the design this ruling replaced.
 
@@ -52,12 +53,25 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   only where the next job goes.
 - **The kernel can still end a job when a host runs out of memory.** It can do that on a flat host today. Booking
   by curves packs a named host closer to its memory, so the chance of a kill there goes up.
+- **Only a capped host is judged by curve.** A host is judged by its jobs' memory curves only when its agent
+  reports a memory cap on its jobs together (`memory-cap-bytes`: the lowest `memory.max` on the agent's cgroup path,
+  the js-agent package's `MemoryMax=` on `jobscheduler.slice`) at or below the host's memory, which is its
+  schedulable memory plus the share `memory_schedulable_percent` leaves for the system. Every other host keeps
+  the flat memory test and js-sched's flat memory guard, whatever the curve mode: a host whose agent reports no
+  cap (an agent of an earlier release, a host without the package's slice), a value that is not a number of
+  bytes, or a cap above its memory, which bounds nothing it could hold. The reason: on a capped host a wrong curve
+  ends one job inside the slice, which is retried; on a host with no cap it takes the whole host. The cap is read
+  from the host's last hello at each pass (`js host list` lists it), so a host whose agent is updated to report one
+  is judged by curve at the next pass, with no restart of the server. It is the last item of what bounds the
+  chance below, made a condition.
 - **What bounds the chance:**
   - 5% of every host is never booked;
   - 32 GiB of swap, with zswap in front, absorbs a miss before the kernel acts;
   - a host stops taking jobs once its measured memory reaches the booked limit;
   - a class books its curve only after a held-out check of its last 16 runs;
-  - the canary is one host, and the first such kill stops it.
+  - the canary is one host, and the first such kill stops it;
+  - the kernel's cap on the jobs' slice (section 3, step 5), which a host must report to be judged by curve at
+    all.
 - **A job the kernel ends for host memory is retried on another host, not failed.** It was not its fault. Its
   class is taught from the run. The job service has no such path today. Build step 1 adds it, and it is useful on
   flat hosts now.
@@ -90,8 +104,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
     makes sure of it.
 - **A job has no memory limit of its own.** Since komira-ai/jobscheduler#1027 the agent's leases (`TrackedMemory`)
   get no `memory.max`, `memory.high` or `memory.swap.max` (`crates/js-contain/src/cgroup.rs:313-315`). They get
-  `memory.oom.group`, so a kernel kill takes the whole job (`cgroup.rs:306`). The only memory bound is the booking
-  test against `memory_schedulable_percent` (rule B14). A job above its booking runs on, and its class books higher
+  `memory.oom.group`, so a kernel kill takes the whole job (`cgroup.rs:306`). The only memory bound placement applies
+  is the booking test against `memory_schedulable_percent` (rule B14); the kernel's one bound is the host backstop of
+  section 3, step 5, on all the jobs together. A job above its booking runs on, and its class books higher
   next time. A kill at a job's own limit (`OomOutcome::OwnLimit`, the agent's `out-of-memory`) therefore comes only
   from a lease an agent of an earlier release made with its booking as `memory.max` and this one adopted, or from a
   limit the job put on a cgroup of its own (`crates/js-agent/src/crun/spec.rs`, `exit_of`). The service used to end
@@ -289,9 +304,12 @@ the same hosts had held 7 to 29 jobs. The percentile charges a new job what nine
 - **The charge rises as a job outlives the small runs.** The runs that reached a later age are the long ones, so a
   job still running when the small runs of its class have ended is charged what the long runs held. For a fixed
   profile it no longer only falls with age.
-- **A job that holds more than its charge shows in its host's reading.** A job's present figure (what the shadow's
-  curve says it holds now) is held to at most its remaining maximum, so the residual `R` of section 5 takes in, in
-  full, whatever the host holds beyond its jobs' charges. The 10% of a host that is never booked, the host memory
+- **A job that holds more than its charge shows in its host's reading, and in its own report.** A job's present
+  figure (what the shadow's curve says it holds now) is held to at most its remaining maximum, so the residual `R`
+  of section 5 takes in, in full, whatever the host holds beyond its jobs' charges. Under `on` a job that reports
+  holding more than its row is charged that at every slot ahead, up to its flat booking, and its class's next job
+  at its tail slot (section 3): `R` alone would carry the excess once, now, and charge the slots ahead and the
+  class's next job the old row again. The 10% of a host that is never booked, the host memory
   kill's retry on another host and the retry with more memory of a job killed at its own limit (section 3, build
   step 1) cover the large job placed at a small job's charge.
 - Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at the
@@ -334,7 +352,8 @@ work queued on idle hosts. The charge is now a row, `MemoryCurve::ahead(age)`
   0 where the percentile is 0.
 - **A job in the tail,** or one whose own slot no kept run reached, is charged its remaining maximum at every
   slot: the tail percentile, or the flat booking.
-- **Never above the remaining maximum** at any slot, so the row's largest figure is the old charge.
+- **Never above the remaining maximum** at any slot, so the row's largest figure is the old charge; under `on`, a
+  job that reports holding more is charged that instead, never above its flat booking (section 3).
 
 **The host's charge.** At each slot `k`, `H(k) = S(k) + L + R`: `S(k)` the sum of the running jobs' figures at
 slot `k`, `L` and `R` held at every slot (section 3). A job with no curve, or that names its memory, adds its flat
@@ -413,17 +432,26 @@ From the first defence to the last.
    - `S` is the sum of the running jobs' charges, taken at each slot ahead: `S(k)`, so `H(k) = S(k) + L + R`
      (section 2). Each job's row is its by-run 90th percentile at that slot, so a job past its peak adds less at
      the slots before and after it.
+     - A running job is charged at every slot at least what it holds now, never above its flat booking. The
+       heartbeat lists each running job with what it holds (`memory_bytes`, the last point of the memory series
+       its runtime records), and a report counts while at most 15 s old and from the job's own host. A class
+       learns a larger population only when its runs end, which takes a quarter of an hour for the longest, so
+       until then its running jobs are what shows it. A job with no fresh report (an agent from before the field,
+       a runtime that records no memory) is charged its row.
    - `L` is the leases on the host that are not jobs, at the flat memory cost js-sched charges them.
      - Action leases and VMs can share a host with jobs: the registry's placer places a lease seeing the job
        allocations (`crates/js-sched-placer/src/jobs.rs:107-108`, INFERRED from that).
      - A whole-machine lease or a whole-host job holds the whole host, so it never shares one.
    - `R` is what the host's non-file memory plus its swap in use shows beyond `sum_j M_j(0) + L`, never below 0.
-     - `M_j(0)` is each job's figure at its present slot, the row's slot 0 (0 for a job not yet started); never
-       above the job's remaining maximum.
-     - It is the shadow's residual with swap added, read by this page's rule. A job's present figure is never above
-       its remaining maximum, so `H` is never below the measured use plus swap.
+     - `M_j(0)` is each job's figure at its present slot, the row's slot 0 (0 for a job not yet started), with
+       what it reports holding taken in as above; never above the job's flat booking.
+     - It is the shadow's residual with swap added, read by this page's rule. A job's present figure is its row's
+       slot 0, so `H` is never below the measured use plus swap.
    - A job fits when `H(k) + its age-0 row(k) <= the host's schedulable memory` at every slot `k`; the first slot
-     over refuses it as `memory-curve`. `R` and `L` are held at every slot: what the host holds beyond its jobs now
+     over refuses it as `memory-curve`. At its tail slot (from 128 s on) its row is at least what the live job of
+     its class at least 128 s old that holds the most reports holding, on any host, never above its own flat
+     booking: the class's next job is charged what its running jobs have grown to. Neither this nor the floor of a
+     running job sees a burst of a class placed before any of its jobs has grown. `R` and `L` are held at every slot: what the host holds beyond its jobs now
      is assumed to stay.
    - Swap is added because swapped pages have left the non-file figure.
    - A placed job that has not started yet is charged its age-0 row, so it counts before it uses anything.
@@ -457,9 +485,18 @@ From the first defence to the last.
      projected" lines. If that is above 16 GiB, the cushion grows to match. If it is above 32 GiB, the step stops.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
-5. **The kernel.** If all of these fail, the kernel ends a job, as it can on a flat host today. The job is retried on
-   another host and its class is taught (build step 1). One such end on a named host means the lead turns memory
-   curves off (section 6).
+5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today.
+   The job is retried on another host and its class is taught (build step 1). One such end on a named host means the
+   lead turns memory curves off (section 6).
+   - The js-agent package gives `jobscheduler.slice` `MemoryMax=93%` (`packaging/js-agent/deb/jobscheduler-slice.conf`),
+     the one host-level backstop B14 allows. It is a cap on all the jobs together, above the 90% that is booked, so
+     the kernel's OOM runs inside the slice and never for the whole host. A job it ends has no OOM of its own in its
+     lease, so the agent reports it `BusyNode` and the job service retries it as a host-memory end.
+   - Why: on 2026-12-01 at 21:32Z a farm node's jobs slice reached 250 GB of a 251 GiB host with no swap. The host
+     thrashed, `systemd-networkd` put the link in `Failed`, and the node lost its address and left the pool for
+     five hours. With the backstop the same overrun is an OOM inside the jobs' slice.
+   - Placement still books by `memory_schedulable_percent` and the curves. The backstop is not a booking input.
+     The figures and the reserve arithmetic are in `docs/runbooks/crun-host-setup.md`.
 
 **No per-job limit.** Each job keeps today's limit, which is none. A `memory.max` at the charge would turn a wrong
 estimate into a kill. A `memory.high` would throttle. B14 forbids both.
@@ -467,6 +504,10 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 **What replaces the flat memory guard on a named host.**
 - js-sched's flat guard keeps the sum of every lease's flat memory within the host's memory
   (`flat_memory_refusal`, `crates/js-sched/src/admission/horizon.rs:161-172`). It is on by default.
+- It is skipped only on a host whose agent reports a memory cap at or below the host's memory
+  (`memory-cap-bytes`, "Only a capped host is judged by curve" above). Without the cap, runs that hold more than
+  their curve charges have nothing to end one of them: the host runs out of memory as a whole. With it, the kernel
+  ends a job inside the slice and the host stays up.
 - It exists to bound a memory misfit shared by many keys, which the curves cannot see (`horizon.rs:34-41`), such as
   a toolchain change that raises every class at once.
 - It must be skipped on a named host. Left on, it holds the flat sum to the host's memory, and curves give nothing
@@ -511,6 +552,7 @@ Also flat:
 - a whole-host job;
 - a class with no profile;
 - a host not named;
+- a host whose agent reports no memory cap at or below its memory (section 1);
 - nothing else: as for CPU, a job whose curve fits no host waits for one, and is never booked flat after a wait
   (the CPU wait bound `server.curve_max_wait_seconds` was removed, and memory has none).
 
@@ -539,8 +581,9 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
     reason to decide again, not a hole in the test.
   - **This pass's placements** are added to the host's charge by their rows, so a later placement in the same
     pass is tested against them.
-  - **A host that is not judged** (a reading older than 15 s, a host not named, or `shadow`) keeps today's flat
-    memory test in the room and the store.
+  - **A host that is not judged** (a reading older than 15 s, a host not named, a host whose agent reports no
+    memory cap at or below its memory, or `shadow`) keeps today's flat memory test in the room and the store, and
+    js-sched's flat memory guard.
   - Placement is serial on the store's commit head ([multi-instance.md](multi-instance.md)).
 - **The pass judges memory itself on a named host.** That needs a memory-judged switch beside `set_cpu_judged`
   (`crates/js-sched/src/scheduler/gate.rs:192`).
@@ -699,7 +742,10 @@ The minimum, in the repository's simulator and unit tests:
 
 ## 8. Considered and not chosen
 - **A per-job limit, `memory.high`, or evicting or moving a job when a host runs short.** Each kills, throttles or
-  moves a running job on an estimate. B14 forbids a memory limit beyond `memory_schedulable_percent`.
+  moves a running job on an estimate. B14 forbids a per-job, per-lease or per-pod memory limit. It allows one
+  host-level backstop, the `MemoryMax=` of `jobscheduler.slice` (section 3, step 5): that limit is on all the jobs
+  together, above the booked share, and turns a host-wide OOM, which stalled a node's network daemon until the node
+  left the pool, into an OOM inside the jobs' slice.
 - **One remaining-peak number per job** (the first build of section 2). It charged a job its late peak from its
   first second: five compiles that will each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host
   while holding far less. The per-slot charge replaced it.

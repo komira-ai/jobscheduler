@@ -23,8 +23,10 @@
 //!    their next attempt when their retry policy leaves one, each in a commit that checks the
 //!    row is still absent (design `multi-instance.md`, G6).
 //! 3. **End the jobs of a host silent past the limit** ([`job_loss::lose_silent`]): a host
-//!    whose `node/` row was last heard the server's `silence_limit` (10 minutes by default) or
-//!    more before `now` has its placed, starting and running jobs ended as lost, with the cause
+//!    whose `node/` row was last heard the limit the row holds (the server's `silence_limit`,
+//!    30 minutes by default, as its last welcome sent it to an agent that reports
+//!    `silence-bound`; a row without one is never judged) or more before `now` has its placed,
+//!    starting and running jobs ended as lost, with the cause
 //!    `host-silent` and no retry, their allocations moved to releasing, not freed. It comes
 //!    after the second step, so a host both absent and silent is settled as absent.
 //!
@@ -44,7 +46,8 @@
 //! server's [`SilenceFloor`]: the store's time when this server's pass first read the store's
 //! clock after the server booted or after a pass that failed. A host is never judged silent for
 //! a time no server could hear it or the store could not be read: after any such outage each
-//! host has the whole limit to be heard again. See [`crate::job_loss`] for why no job runs
+//! host has the whole limit to be heard again. The agent stops its own jobs before the limit,
+//! so by the time the pass ends a host's jobs the agent has stopped them. See [`crate::job_loss`] for why no job runs
 //! twice.
 //!
 //! The pass holds each queue-wait and start deadline to at least the job's deadline floor,
@@ -124,8 +127,7 @@ pub(crate) fn run(
     let expired = job_expiry::expire(jobs, limits, now, metrics)?;
     let deleted = jobs.tick()?;
     let lost = job_loss::lose_absent(jobs, observer, metrics)?;
-    let silence = (limits.silence_limit, floor);
-    let silent = job_loss::lose_silent(jobs, silence, now, metrics)?;
+    let silent = job_loss::lose_silent(jobs, floor, now, metrics)?;
     Ok(Passed {
         unprepared,
         expired,

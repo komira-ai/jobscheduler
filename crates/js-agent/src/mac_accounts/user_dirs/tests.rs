@@ -161,3 +161,96 @@ fn the_folders_are_asked_of_getconf_in_order_and_returned() {
         ]
     );
 }
+
+/// The two folders of the slot below `root`, as a lookup answers them.
+fn found(root: &Path) -> Vec<PathBuf> {
+    vec![root.join("ab/slot/T"), root.join("ab/slot/C")]
+}
+
+/// Asserts that the folders of a slot are asked once: a second account of the same uid and
+/// `GeneratedUID` gets the kept folders without a lookup, and an account of another uid, or
+/// of the same uid and another `GeneratedUID`, is asked of its own.
+///
+/// Catches a start that asks the system for every account (two `getconf` runs as the account
+/// each start), and a slot given another slot's folders.
+#[test]
+fn the_folders_of_a_slot_are_asked_once_and_kept_for_its_next_account() {
+    let (_dir, root) = folders("kept");
+    let known = KnownFolders::default();
+    let mut asked = 0;
+    let mut ask = || {
+        asked += 1;
+        Ok(found(&root))
+    };
+    assert_eq!(known.of(&slot(), &root, &mut ask).unwrap(), found(&root));
+    let next = Account {
+        name: "js-slot-3-next".to_owned(),
+        ..slot()
+    };
+    assert_eq!(known.of(&next, &root, &mut ask).unwrap(), found(&root));
+    assert_eq!(asked, 1);
+    let other_uid = Account {
+        uid: me() + 1,
+        ..slot()
+    };
+    let other_record = Account {
+        generated_uid: "4B424641-4343-5400-8000-000000000003".to_owned(),
+        ..slot()
+    };
+    let mut others = Vec::new();
+    for account in [&other_uid, &other_record] {
+        let got = known.of(account, &root, &mut || {
+            others.push(account.uid);
+            Ok(vec![root.join("ab/slot/X")])
+        });
+        assert_eq!(got.unwrap(), [root.join("ab/slot/X")]);
+    }
+    assert_eq!(others, [me() + 1, me()]);
+}
+
+/// Asserts that kept folders are checked again at each lookup: once one of them is no longer
+/// a directory, the slot is asked again and its new answer is kept in place of the old.
+///
+/// Catches a grant of a kept path that has become something else since it was found.
+#[test]
+fn a_kept_folder_that_fails_its_check_again_is_asked_again() {
+    let (_dir, root) = folders("stale");
+    let known = KnownFolders::default();
+    known.of(&slot(), &root, &mut || Ok(found(&root))).unwrap();
+    fs::remove_dir(root.join("ab/slot/C")).unwrap();
+    fs::write(root.join("ab/slot/C"), "x").unwrap();
+    let fresh = vec![root.join("ab/slot/T")];
+    let mut asked = 0;
+    let mut ask = || {
+        asked += 1;
+        Ok(fresh.clone())
+    };
+    assert_eq!(known.of(&slot(), &root, &mut ask).unwrap(), fresh);
+    assert_eq!(known.of(&slot(), &root, &mut ask).unwrap(), fresh);
+    assert_eq!(asked, 1);
+}
+
+/// Asserts that a lookup that fails fails with its own error and keeps nothing, not even
+/// what was kept before it: the next lookup of the slot is asked again.
+///
+/// Catches a failure kept as an answer, and a stale answer kept after its check and its
+/// lookup both failed.
+#[test]
+fn a_failed_lookup_keeps_nothing_for_the_slot() {
+    let (_dir, root) = folders("failed");
+    let known = KnownFolders::default();
+    known.of(&slot(), &root, &mut || Ok(found(&root))).unwrap();
+    fs::remove_dir(root.join("ab/slot/T")).unwrap();
+    let why = known
+        .of(&slot(), &root, &mut || Err(io::Error::other("no spawn")))
+        .unwrap_err();
+    assert_eq!(why.to_string(), "no spawn");
+    fs::create_dir(root.join("ab/slot/T")).unwrap();
+    let mut asked = 0;
+    let got = known.of(&slot(), &root, &mut || {
+        asked += 1;
+        Ok(found(&root))
+    });
+    assert_eq!(got.unwrap(), found(&root));
+    assert_eq!(asked, 1);
+}

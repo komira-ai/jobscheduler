@@ -18,8 +18,9 @@
 //!    an `owed-*` record (a job of the running agent whose checks have not run yet: stopping the
 //!    agent now would leave the record, whose check the next agent then runs at its start, or
 //!    taints the host for when it cannot) defers (75, class environment,
-//!    `drain_bound`) with nothing stopped; the records are read after the host and the taint
-//!    again after the records, so a check that failed meanwhile with a taint the restarted agent
+//!    `drain_bound`) with nothing stopped, unless the update drains under its own bound (the
+//!    record's `bounded_drain`, see [`bounded`]): its stop goes on and ends them. The records
+//!    are read after the host and the taint again after the records, so a check that failed meanwhile with a taint the restarted agent
 //!    will not re-check halts (76). A failed lift of the cordon on the way is no reason to fail:
 //!    the cordon stays as recorded, as in `prepare`, for the next prepare, cleanup or rollback
 //!    to lift. A cordon that is not ours (an operator's) is neither renewed nor
@@ -39,14 +40,23 @@
 //!    handover file is written in the agent's state root just before every stop issued (the
 //!    agent reads it when the stop reaches it, finishes the starts, stops and post-job checks
 //!    under way, and exits leaving its runs), and removed once the unit is down (the new agent
-//!    removes one it finds at its start, so a removal that fails is let be);
-//! 4. if the record holds a restart plan (the unit changed, see `prepare`) on systemd, the wait
-//!    for the unit's cgroup to hold no process, so that the new `Slice`, `Delegate` and
-//!    `DelegateSubgroup` layout starts from an empty cgroup (`KillMode=process` leaves strays
-//!    behind); a cgroup still busy at the same bound ends `unit_not_empty`, class environment.
-//!    launchd's `bootout` already empties the job;
+//!    removes one it finds at its start, so a removal that fails is let be). On an update that
+//!    drains under its own bound the drain bound file, with what is left of the bound, is
+//!    written and removed the same way: the agent stops the runs still running once it has
+//!    passed;
+//! 4. if the record holds a restart plan (the unit changed, see `prepare`) on systemd and the
+//!    update drains, the wait for the unit's cgroup to hold no process, so that the new `Slice`,
+//!    `Delegate` and `DelegateSubgroup` layout starts from an empty cgroup (`KillMode=process`
+//!    leaves strays behind); a cgroup still busy at the same bound ends `unit_not_empty`, class
+//!    environment. An update that hands the runs over with a changed unit (one that changes only
+//!    in keys a start takes up, see `prepare`) skips it: the runs it leaves stay in the cgroup,
+//!    which never empties, and the new unit keeps its layout. launchd's `bootout` already empties
+//!    the job;
 //! 5. the record gets `link_moved` (kept under its name: the link was moved by the updater and
-//!    this is the mark that the start is next, and for a first install the commit); then, with
+//!    this is the mark that the start is next, and for a first install the commit); the unit's
+//!    new file is loaded at the start, on a changed unit too: the unit wants and is ordered after
+//!    `js-agent-crun-gpu.service`, whose `ExecStopPost=` runs `systemctl daemon-reload` before
+//!    every start of the unit (packaging/js-agent/deb/js-agent-crun-gpu.service); then, with
 //!    the start not issued yet, on a launchd host the retired root helper job is booted out and
 //!    its plist removed (see `helper`), and then, with a `pf_unit` (the job that keeps the pool's
 //!    pf anchor loaded, see `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
@@ -100,7 +110,7 @@ use crate::update_hook::{
 
 use super::prepare::{ask_secs, busy_detail, idle, owed, place, refuse_host, refuse_taint, renew};
 use super::{Env, OnLease, failure, open_state, save, success};
-use super::{helper, in_place, pf};
+use super::{bounded, helper, in_place, pf};
 
 /// Runs `cutover`.
 pub fn cutover(env: &Env<'_>, params: &Params) -> Done {
@@ -192,6 +202,7 @@ fn go(env: &Env<'_>, params: &Params, held: &Held, record: &mut Record) -> Resul
         let since = env.ports.clock.now_ms();
         stop(env, held, record, params, state, entered_begun)?;
         withdraw_handover(env, record);
+        bounded::withdraw(env, record);
         // A unit started by an earlier run holds the new agent: nothing to wait for.
         if !record.start_issued {
             wait_empty(env, held, record, params, since)?;
@@ -350,7 +361,9 @@ fn hold(
     // its record went has its taint on disk already.
     let owed = owed(env)?;
     refuse_taint(env)?;
-    if idle(&host, &owed) {
+    // An update that drains under its own bound stops the agent busy or not: the agent ends what
+    // still runs at the bound (see `bounded`).
+    if idle(&host, &owed) || record.bounded_drain {
         return Ok(host.session_started_ms);
     }
     Err(busy(env, held, record, params, &host, &owed).unwrap_or_else(|done| done))
@@ -493,10 +506,13 @@ fn stop(
                 return Ok(());
             }
             request_handover(env, record)?;
+            bounded::request(env, record)?;
             env.ports.point();
             if let Err(why) = env.ports.units.stop_no_block(&unit) {
-                // No stop reached the agent: a later one is not the update's to hand over.
+                // No stop reached the agent: a later one is not the update's to hand over, nor
+                // to end at the update's bound.
                 withdraw_handover(env, record);
+                bounded::withdraw(env, record);
                 return Err(environment(
                     Reason::StopFailed,
                     format!("cannot stop {unit}: {why}"),
@@ -563,9 +579,10 @@ fn tasks_current(env: &Env<'_>, unit: &str) -> Result<u64, Done> {
     }
 }
 
-/// With a restart plan on systemd, waits until the stopped unit's cgroup holds no process, for
-/// at most the stop's bound counted from `since_ms`, so that the unit starts on its new layout
-/// from an empty cgroup.
+/// With a restart plan on systemd and an update that drains, waits until the stopped unit's
+/// cgroup holds no process, for at most the stop's bound counted from `since_ms`, so that the
+/// unit starts on its new layout from an empty cgroup. An update that hands the runs over leaves
+/// them in the cgroup, and has a plan only for a change a start takes up: it does not wait.
 fn wait_empty(
     env: &Env<'_>,
     held: &Held,
@@ -576,7 +593,7 @@ fn wait_empty(
     let Some(restart) = record.unit_restart.clone() else {
         return Ok(());
     };
-    if env.manager != Manager::Systemd {
+    if env.manager != Manager::Systemd || record.handover {
         return Ok(());
     }
     let unit = record.update.unit.clone();

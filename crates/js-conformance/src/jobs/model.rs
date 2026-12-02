@@ -16,6 +16,7 @@ use js_proto::v1::{
     RetireHostResponse, SubmitJobRequest, SubmitJobResponse, UncordonHostRequest,
     UncordonHostResponse,
 };
+use js_types::JobId;
 use tonic::transport::Channel;
 use tonic::{Request, Response, Status};
 
@@ -162,12 +163,10 @@ struct Inner {
     jobs: BTreeMap<String, Stored>,
 }
 
-/// Whether `text` is a job id: 1 to 63 bytes of letters, digits, `.`, `_` and `-`.
+/// Whether `text` is a job id: 1 to 100 bytes of letters, digits, `.`, `_` and `-`. The grammar
+/// is `js_types`'s, which the real service checks with.
 fn valid_id(text: &str) -> bool {
-    let bytes_ok = text
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() | matches!(byte, b'.' | b'_' | b'-'));
-    (1..=63).contains(&text.len()) & bytes_ok
+    JobId::parse(text).is_ok()
 }
 
 fn invalid(field: &str) -> Status {
@@ -213,8 +212,10 @@ impl Inner {
 
     fn submit(&mut self, request: SubmitJobRequest) -> Result<v1::Job, Status> {
         let spec = request.spec.ok_or_else(|| invalid("spec"))?;
-        if !spec.job_id.is_empty() && !valid_id(&spec.job_id) {
-            return Err(invalid("spec.jobId"));
+        if !spec.job_id.is_empty() {
+            JobId::parse(&spec.job_id).map_err(|error| {
+                Status::invalid_argument(format!("field: spec.jobId: {}", error.fault))
+            })?;
         }
         let walls = spec.wall_limit_seconds.unwrap_or(0) == 0;
         if walls && !self.has(Defect::WallZeroAccepted) {

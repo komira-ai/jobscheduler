@@ -1,6 +1,7 @@
 //! An update that hands the agent's runs over to the new agent instead of draining the host:
-//! `prepare` decides it once (a crun host on systemd, the unit unchanged, a previous agent whose
-//! `--version` lists the handover, and, on a host with an egress ceiling in the flags, one
+//! `prepare` decides it once (a crun host on systemd, the unit unchanged (a unit changed only in
+//! keys a start takes up has its cases in `steps_unit` and `steps_unit_keys`), a previous agent
+//! whose `--version` lists the handover, and, on a host with an egress ceiling in the flags, one
 //! that lists `egress-handover` too) and records it;
 //! `prepare` then places no cordon and waits for nothing; `cutover` and `rollback` write the
 //! handover file before they stop the unit, remove it once the unit is down, and never wait for

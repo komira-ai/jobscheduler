@@ -31,11 +31,11 @@ the gateway and the gRPC service together on a port of their own, `--job-listen`
 ## Routes
 
 The table is `js_api_gateway::ROUTES`, in the order of the service definition, which the
-gateway's build reads from the `google.api.http` options. `cargo xtask gen-job-surface --out .`
-writes it between the markers below, and `cargo xtask gen-job-surface --check --out .` (run by
-`cargo test -p xtask --test job_surface`) fails naming this page when it differs.
+gateway's build reads from the `google.api.http` options. `cargo xtask gen-gateway-page --root .`
+writes it between the markers below, and `cargo xtask gen-gateway-page --check --root .` (run by
+`cargo test -p xtask --test gateway_page`) fails naming this page when it differs.
 
-<!-- gen-job-surface routes begin -->
+<!-- gen-gateway-page routes begin -->
 | route | method of `JobService` | success |
 |---|---|---|
 | `POST /v1/jobs` | `SubmitJob` | 201 |
@@ -52,7 +52,7 @@ writes it between the markers below, and `cargo xtask gen-job-surface --check --
 | `GET /v1/pools` | `ListPools` | 200 |
 | `GET /v1/providers` | `ListProviders` | 200 |
 | `GET /v1/usage` | `GetUsage` | 200 |
-<!-- gen-job-surface routes end -->
+<!-- gen-gateway-page routes end -->
 
 A call that succeeds answers its response with the status of the last column: 200, or the
 status the method's `http_success_status` option names. A submit answers 201, also when it is
@@ -94,10 +94,14 @@ when present. The mapping is the generic one of the other calls.
   both in one request. A 400 names it by its JSON name either way, and a map entry's
   parameter by the map field alone (`labels`, not `labels[team]`), since the key is a value
   of the request.
-- A `job_id` (1 to 63 bytes of letters, digits, dot, underscore and dash) is checked before
+- A `job_id` (1 to 100 bytes of letters, digits, dot, underscore and dash) is checked before
   the call, in the path, the body and the query. An empty one in a body or a query is left to
-  the service: an empty job id in a submit asks the service to mint one. Any other path
-  variable, such as a `host_id`, must not be empty; the service judges the rest.
+  the service: an empty job id in a submit asks the service to mint one. The 400 for a bad
+  one in the path names `jobId`; for one in the body or the query it names the field and then
+  why, as the service does: `spec.jobId: has a byte other than a letter, a digit, '.', '_' or
+  '-' at offset 4` (the offset, in bytes from 0, of the first byte outside the alphabet), or
+  `spec.jobId: is 101 bytes, more than 100`; never the value. Any other path variable, such
+  as a `host_id`, must not be empty; the service judges the rest.
 
 ## JSON mapping
 
@@ -132,8 +136,9 @@ request head; the listener in front of it bounds the head, query string included
 
 An answer that is not the call's response is `{"error": "<code>"}`, plus `"field"` (the first
 offending field, by its JSON-name path: `spec.jobId` inside the submitted job,
-`spec.ports[1].hostPort` in a list, a map field without its key) and `"reason"` (a
-fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
+`spec.ports[1].hostPort` in a list, a map field without its key), which for a refusal that
+says why goes on after the path, a colon and a space (`spec.env: invalid-env`, `spec.jobId: is
+101 bytes, more than 100`), and `"reason"` (a fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
 cause.
 
 | answer | status | `error` |
@@ -321,12 +326,12 @@ reaches no call and writes no call line. The job record does not take a `cancell
 the line is the record of who cancelled.
 
 Both transports are served on the port of `--job-listen` (off by default). The paragraph
-between the markers below is written by `cargo xtask gen-job-surface` from the server's list
+between the markers below is written by `cargo xtask gen-gateway-page` from the server's list
 of the calls it serves, which a test of the server holds to what its service answers:
 
-<!-- gen-job-surface served begin -->
+<!-- gen-gateway-page served begin -->
 The server serves every call of the service (`js_lease_server::SERVED_CALLS`).
-<!-- gen-job-surface served end -->
+<!-- gen-gateway-page served end -->
 
 A request carries at most 64 KiB over either transport: a larger gateway body is 413
 `request-too-large`, and a larger gRPC message is not decoded (`OUT_OF_RANGE`).
@@ -541,8 +546,8 @@ answer from what the commit returned; neither holds anything of its own outside 
    mode, propagation and protocol known; a host port and a job port are 1 to 65535, and no job port is given
    twice or is the container port of one of `ports` (each refused naming the entry's field,
    such as `spec.mounts[<i>].target` or `spec.hostPorts[<i>].containerPort`). A job with any
-   of them is refused with host isolation (naming `spec.constraints.isolation`) and with the
-   whole host (naming `spec.needs`), and records
+   of them is refused with host isolation (naming `spec.constraints.isolation`), one with a
+   host port is refused with the whole host (naming `spec.needs`), and each records
    `layered-rootfs=true` among its capabilities, and each provider it names
    `mount-provider.<name>=true`, which admission and placement ask a host for; one with
    layers, or a host port at a job port of its own, records the execution mode
@@ -555,7 +560,8 @@ answer from what the commit returned; neither holds anything of its own outside 
    naming `spec.native`. Each option set is recorded as the capability `unix-sockets=true` or
    `local-mounts=true`, which admission leaves unasked and placement asks a host for, so a
    resubmit that leaves one out is `job-id-conflict`. The job id is empty (the service mints one) or 1
-   to 63 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId`. A
+   to 100 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId` and
+   why (the offset of the first byte outside the alphabet, or the length). A
    refusal never repeats a value of the request. Every check runs before the id is looked
    up, so a retry of a job the ceiling now refuses is refused, not answered.
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the

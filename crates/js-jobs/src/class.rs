@@ -5,7 +5,10 @@
 //! class goes ahead of the jobs of a lower one submitted up to [`CLASS_STEP`] per class between
 //! them before it, and a job of a lower class that has waited longer than that goes ahead of it,
 //! until both have waited [`MAX_AGE`]. No class waits for ever behind another: the waiting ages
-//! every job alike, so a job ages past every job submitted after it.
+//! every job alike, so a job ages past every job submitted after it. The classes are the default,
+//! the pull-request check and the build target (one step over the default each) and release work
+//! (two steps); the target class orders the queue as the check does and differs from it in what
+//! a start of it may reach, not in its place.
 //!
 //! Below [`MAX_AGE`] the order is the same at every time, and is [`crate::queue_order`]'s; the
 //! placer orders a queue holding a job older than that at each pass ([`queue_order_at`]).
@@ -33,7 +36,10 @@ pub const CLASS_STEP: Duration = Duration::from_secs(30 * 60);
 /// whole of it still ranks ahead of release work submitted now.
 pub const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
-/// The priority class of a job, lowest first (see the module documentation).
+/// The priority class of a job, by its rank: the [`CLASS_STEP`]s it is over the default (see the
+/// module documentation). The variants are in the order of their ranks, and [`JobClass::Target`]
+/// ranks with [`JobClass::PrCheck`], so the order the type derives puts it after it though the
+/// queue does not.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JobClass {
     /// Work of a client with no class: the lowest.
@@ -41,16 +47,28 @@ pub enum JobClass {
     Default,
     /// A pull-request check: one [`CLASS_STEP`] over [`JobClass::Default`].
     PrCheck,
+    /// The work of one build target: the check work of the build's own graph, so it ranks as
+    /// [`JobClass::PrCheck`] does, one [`CLASS_STEP`] over [`JobClass::Default`]. What sets it
+    /// apart from a check is not its place in the queue but where it may reach: a start of this
+    /// class in a container at the allow-list level carries the agent's target egress class
+    /// (`docs/design/agent-egress.md`).
+    Target,
     /// Release work: one [`CLASS_STEP`] over [`JobClass::PrCheck`].
     Release,
 }
 
-/// Every class, lowest first.
-pub const JOB_CLASSES: [JobClass; 3] = [JobClass::Default, JobClass::PrCheck, JobClass::Release];
+/// Every class, in the order of the variants: by rank, [`JobClass::Target`] with
+/// [`JobClass::PrCheck`].
+pub const JOB_CLASSES: [JobClass; 4] = [
+    JobClass::Default,
+    JobClass::PrCheck,
+    JobClass::Target,
+    JobClass::Release,
+];
 
 impl JobClass {
-    /// The class named `text` as a configuration names it (`default`, `pr-check`, `release`),
-    /// `None` for any other text.
+    /// The class named `text` as a configuration names it (`default`, `pr-check`, `target`,
+    /// `release`), `None` for any other text.
     #[must_use]
     pub fn parse(text: &str) -> Option<JobClass> {
         JOB_CLASSES.into_iter().find(|class| class.as_str() == text)
@@ -62,25 +80,30 @@ impl JobClass {
         match self {
             JobClass::Default => "default",
             JobClass::PrCheck => "pr-check",
+            JobClass::Target => "target",
             JobClass::Release => "release",
         }
     }
 
-    /// How many [`CLASS_STEP`]s the class is over [`JobClass::Default`].
+    /// How many [`CLASS_STEP`]s the class is over [`JobClass::Default`]: one for
+    /// [`JobClass::PrCheck`] and for [`JobClass::Target`], two for [`JobClass::Release`].
     fn rank(self) -> u32 {
         match self {
             JobClass::Default => 0,
-            JobClass::PrCheck => 1,
+            JobClass::PrCheck | JobClass::Target => 1,
             JobClass::Release => 2,
         }
     }
 
-    /// The byte a job row holds for the class; [`JobClass::Default`] is written as no byte.
+    /// The byte a job row holds for the class; [`JobClass::Default`] is written as no byte. A
+    /// byte is never renumbered: [`JobClass::Target`]'s, 3, was added after
+    /// [`JobClass::Release`]'s, 2.
     pub(crate) fn code(self) -> u8 {
         match self {
             JobClass::Default => 0,
             JobClass::PrCheck => 1,
             JobClass::Release => 2,
+            JobClass::Target => 3,
         }
     }
 

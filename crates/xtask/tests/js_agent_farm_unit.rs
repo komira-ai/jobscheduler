@@ -238,6 +238,7 @@ fn the_unit_sets_only_the_settings_listed_here() {
         ("Service", "ExecStart"),
         ("Service", "ExecStopPost"),
         ("Service", "KillMode"),
+        ("Service", "MemoryMin"),
         ("Service", "Restart"),
         ("Service", "RestartSec"),
         ("Service", "Slice"),

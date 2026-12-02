@@ -10,9 +10,11 @@ use js_agent_wire::{
 
 use js_agent_wire::{
     DISPATCH_CAPABILITY, HOST_JOBS_CAPABILITY, LOAD_ADMISSION_CAPABILITY, PER_JOB_CAPABILITY,
-    START_FENCE_CAPABILITY,
+    SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
-use js_caps::{DETECTED_KEYS, DISK_GIB, OS_VERSION, REPORT_ONLY_KEYS, is_mount_provider_key};
+use js_caps::{
+    DETECTED_KEYS, DISK_GIB, MEMORY_CAP_BYTES, OS_VERSION, REPORT_ONLY_KEYS, is_mount_provider_key,
+};
 use js_types::normalise_arch;
 
 use crate::bundle::{BundleHost, Settings, hello_capabilities, report, reserve_bytes};
@@ -79,6 +81,7 @@ fn capabilities(
                 | PER_JOB_CAPABILITY
                 | HOST_JOBS_CAPABILITY
                 | START_FENCE_CAPABILITY
+                | SILENCE_BOUND_CAPABILITY
                 | DISPATCH_CAPABILITY
                 | LOAD_ADMISSION_CAPABILITY
                 | EGRESS_CAPABILITY
@@ -168,6 +171,19 @@ fn disk(
     }
 }
 
+/// The memory cap of the jobs together: the lowest `memory.max` of the cgroup the agent runs in
+/// and of each cgroup above it (the js-agent package gives `jobscheduler.slice`
+/// `MemoryMax=93%`), which the kernel holds the agent and every job it starts to, as
+/// [`MEMORY_CAP_BYTES`] in bytes. None on a Mac, whose agent reads no cgroup, and none when the
+/// path has no such limit (`max`, an absent or unreadable file, cgroup v1).
+fn memory_cap(platform: &Platform, files: &dyn FileReader) -> Option<(String, String)> {
+    let cap = match platform.is_macos() {
+        true => None,
+        false => crate::container::memory_bytes(files),
+    };
+    cap.map(|cap| (MEMORY_CAP_BYTES.to_owned(), cap.to_string()))
+}
+
 /// The id to register under.
 fn id(
     cli: &Cli,
@@ -204,7 +220,8 @@ pub struct StoreView<'a> {
 /// that has a bundle store (`store`) also reports `bundle-root` and `bundle` (see
 /// [`crate::bundle`]), and the disk it offers (the
 /// shape's `disk_bytes` and `disk-gib`) leaves out the unused part of the store's budget:
-/// `floor((free - max(0, budget - used) - low_water) / GiB)`.
+/// `floor((free - max(0, budget - used) - low_water) / GiB)`. A Linux host whose cgroup path
+/// limits its memory reports the limit as `memory-cap-bytes` ([`memory_cap`]).
 ///
 /// # Errors
 ///
@@ -251,6 +268,7 @@ pub fn offer(
     let kept_back = kept_back.saturating_add(images.unwrap_or_default());
     let (disk_bytes, advisory, disk_warning) = disk(cli, runner, kept_back);
     capabilities.extend(advisory);
+    capabilities.extend(memory_cap(platform, files));
     let long_values = store.is_some_and(|view| view.long_values);
     let reported = store.map(|view| report(view.settings, view.host, view.long_values, &xcodes));
     capabilities.extend(

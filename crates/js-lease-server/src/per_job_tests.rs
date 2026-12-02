@@ -14,13 +14,12 @@ use js_jobs::{
     Booked, CpuPeak, CpuThrottle, JobEnd, JobRecord, JobSpec, JobState, JobStoreError, Needs,
     Output, ResourceUsage, ResultReason, StartFailure,
 };
-use js_state::StoreError;
+use js_state::{Store, StoreError};
 use js_types::{CpuSeries, HostId, MemorySeries, Resources};
-
-use js_state::Store;
 
 use super::{BeatContext, Command, NO_EXIT_CODE, RowState, end_of, serve};
 use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, starts, stops, tables};
+use crate::job_start::StartClasses;
 use crate::metrics::{MetricsSink, NoMetrics};
 
 fn host() -> HostId {
@@ -32,6 +31,7 @@ mod requeue;
 
 fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: job_id.to_owned(),
         state,
         result,
@@ -43,7 +43,7 @@ fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob 
 #[test]
 fn a_retired_id_that_is_no_job_id_is_acknowledged() {
     let (store, jobs) = tables();
-    let long = "x".repeat(70);
+    let long = "x".repeat(101);
     let ceiling = NetworkCeiling::default();
     let before = store.commit_stats().txns;
     let reply = serve(
@@ -60,6 +60,7 @@ fn a_retired_id_that_is_no_job_id_is_acknowledged() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&[], std::slice::from_ref(&long)),
@@ -99,6 +100,7 @@ fn a_listed_state_that_names_no_step_moves_nothing() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&listing, &[]),
@@ -146,6 +148,7 @@ fn a_failed_end_commit_is_an_error() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&listing, &[]),
@@ -194,6 +197,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&[], &[]),
@@ -224,6 +228,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&[], &[]),
@@ -272,6 +277,7 @@ fn a_whole_host_job_is_started_only_once_ready_and_never_stopped_while_preparing
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let beat =
@@ -604,6 +610,7 @@ pub(super) fn listed_end(
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let listing = [listed("job-a", HeldState::ExitedUnacked, Some(result))];

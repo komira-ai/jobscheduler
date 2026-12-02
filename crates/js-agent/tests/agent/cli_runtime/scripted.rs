@@ -566,6 +566,31 @@ impl Scripted {
         if let Some(text) = state.says.get(sub) {
             return Ok(text.clone());
         }
+        // A `stop` of several containers (`-- <id> <id> ...`) stops every one it knows and,
+        // as the engines do, fails when one of them is not there.
+        let listed = args
+            .iter()
+            .position(|arg| *arg == "--")
+            .map(|at| &args[at + 1..]);
+        if let Some(keys) = listed.filter(|keys| sub == "stop" && keys.len() > 1) {
+            let mut stopped = String::new();
+            let mut missing = false;
+            for key in keys {
+                match state.resolve(key) {
+                    Some(id) => {
+                        let container = state.containers.get_mut(&id).unwrap();
+                        container.exit = container.exit.or(Some((137, false)));
+                        stopped.push_str(&format!("{id}\n"));
+                    }
+                    None => missing = true,
+                }
+            }
+            return if missing {
+                failed(program)
+            } else {
+                Ok(stopped)
+            };
+        }
         let key = args.last().copied().unwrap_or_default();
         let id = state.resolve(key).unwrap_or_default();
         let known = state.containers.contains_key(&id);

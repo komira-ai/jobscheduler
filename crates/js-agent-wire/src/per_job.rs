@@ -21,6 +21,7 @@ use js_types::{Arch, JobNetwork, Os, PortMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, At};
+use crate::class::{EgressClass, PrincipalClass};
 use crate::command::Isolation;
 use crate::error::{Rule, ValidationError};
 use crate::files::{self, RunFile};
@@ -53,8 +54,9 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// same job id under a new allocation is a new fence and
 /// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
 /// it holds that wait to start are not started and their fences are retired, and the starts
-/// that reach it while the silence lasts are refused; its running jobs run on to their wall
-/// limits. An agent without it promises none of this: it may judge a start by its job id
+/// that reach it while the silence lasts are refused. Its running jobs run on through the
+/// silence, and are stopped only when it also reports [`SILENCE_BOUND_CAPABILITY`] and the
+/// welcome set a silence limit. An agent without it promises none of this: it may judge a start by its job id
 /// alone. A server tells the two apart by this capability; nothing else on the wire
 /// changes.
 pub const START_FENCE_CAPABILITY: &str = "start-fence";
@@ -74,6 +76,18 @@ pub const HOST_JOBS_CAPABILITY: &str = "host-jobs";
 /// waiting for its next heartbeat. An agent without it waits the interval after every reply,
 /// so a server never holds its heartbeat: a held reply would stretch its interval.
 pub const HELD_BEAT_CAPABILITY: &str = "held-beat";
+
+/// The hello capability of an agent that stops its jobs before the server's silence limit.
+/// Its value is `true`. A server that ends a silent host's jobs as lost tells such an agent
+/// its limit in the welcome ([`crate::Welcome::silence_limit_ms`]), and ends the host's jobs
+/// for its silence only at that limit and only while that welcome's session stands. The
+/// agent counts the silence from the last welcome or heartbeat the server answered `200`,
+/// also across a restart of its process (the count is kept in its state root), and before the
+/// limit runs out by that count it stops every job it holds, so that none still runs once the
+/// server has ended it and its client may run it again elsewhere. A server never ends for
+/// silence a job of a host whose agent does not report it: such an agent may keep its running
+/// jobs through any silence. Nothing else on the wire changes.
+pub const SILENCE_BOUND_CAPABILITY: &str = "silence-bound";
 
 /// The hello capability of an agent that admits a job start from the job service by the job
 /// service's own placement. Its value is `true`. Such an agent does not refuse a
@@ -295,6 +309,19 @@ pub struct JobStartSpec {
         deserialize_with = "log_sink::lenient"
     )]
     pub sizing: Option<StartSizing>,
+    /// Which allow-list the job reaches at the level `allow-list` ([`EgressClass`]): absent
+    /// for the host's (`--egress-allow`), `target` for the class `target`'s
+    /// (`--egress-target-allow`). The server sends it only with the level `allow-list`, and
+    /// only to a host whose hello reports [`crate::EGRESS_TARGET_CAPABILITY`]: an agent that
+    /// predates the field ignores it and would give the job the host's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the job is trusted ([`PrincipalClass`]), which the
+    /// agent passes to the providers of the job's layers and mounts with each source. Absent
+    /// when the server sends none; a provider reads a source without it as untrusted. An agent
+    /// that predates the field ignores it, and its providers then see no class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<PrincipalClass>,
 }
 
 impl JobStartSpec {
@@ -800,6 +827,21 @@ pub struct HeldJob {
     /// The job's result, once it has ended, until a [`JobResultAck`] names the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<JobResult>,
+    /// The memory the running job holds now, in bytes: the last point of the memory series
+    /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
+    /// runtime's polls of its container: on Linux the non-file memory of its control group,
+    /// `memory.current - (file - shmem)`; on a Mac the physical footprint of its processes),
+    /// the most it held in the series' last span, a MiB a point. Sent only while the job is
+    /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new
+    /// sample for it. Telemetry, not checked: a value that is not a `u64` reads as absent and
+    /// never fails the heartbeat around it. Absent from an agent from before the field, and a
+    /// server from before it ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "log_sink::lenient"
+    )]
+    pub memory_bytes: Option<u64>,
 }
 
 impl HeldJob {

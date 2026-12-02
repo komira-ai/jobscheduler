@@ -23,6 +23,8 @@ fn pinned(name: &str) -> String {
 /// mode, the copy-on-write one at `/work` and a read-only one below it) and two host ports.
 fn start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image: pinned("ubuntu:24.04"),

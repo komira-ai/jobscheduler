@@ -24,6 +24,12 @@ pub const MODE_READ_WRITE: i32 = 2;
 /// `MountMode.MOUNT_MODE_COPY_ON_WRITE`: the job's changes are its own.
 pub const MODE_COPY_ON_WRITE: i32 = 3;
 
+/// `PrincipalClass.PRINCIPAL_CLASS_TRUSTED`: the job's client is one the server's
+/// configuration marks trusted.
+pub const PRINCIPAL_TRUSTED: i32 = 1;
+/// `PrincipalClass.PRINCIPAL_CLASS_UNTRUSTED`: any other client.
+pub const PRINCIPAL_UNTRUSTED: i32 = 2;
+
 /// `Source`: one source of one run, named in full in every call.
 #[derive(Clone, PartialEq, Eq, prost::Message)]
 pub struct Source {
@@ -39,6 +45,10 @@ pub struct Source {
     /// The run's attempt on this agent; 0 is not given, and is not written.
     #[prost(uint64, tag = "4")]
     pub attempt: u64,
+    /// Whether the job's client is trusted: 0 (not given, and not written) or one of the
+    /// `PRINCIPAL_` constants. A provider reads 0 as untrusted.
+    #[prost(int32, tag = "5")]
+    pub principal_class: i32,
 }
 
 /// `PrepareRequest`: begin making a source's tree.

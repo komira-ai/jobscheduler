@@ -52,8 +52,14 @@
 //!   outside `/work` and a remapped host port at admission.
 //! - `start-fence` is `true` wherever `per-job` is: the agent judges a job start by its
 //!   fence (the job id with the allocation id), keeps the fences it retired in its state root,
-//!   and starts nothing after a silence of the server, keeping its running jobs
-//!   ([`js_agent_wire::START_FENCE_CAPABILITY`]). An operator cannot set it.
+//!   and starts nothing after a silence of the server, keeping its running jobs until the job
+//!   bound ([`js_agent_wire::START_FENCE_CAPABILITY`]). An operator cannot set it.
+//! - `silence-bound` is `true` wherever `per-job` is: when the welcome carries the server's
+//!   silence limit, the agent stops every job it holds, together, before the server ends them
+//!   (the limit less the stop grace less 70 s after the last 200 welcome or heartbeat answer),
+//!   and a welcome without the limit leaves them running
+//!   ([`js_agent_wire::SILENCE_BOUND_CAPABILITY`]). The server ends a host's jobs for silence
+//!   only for a host that reports it. An operator cannot set it.
 //! - `held-beat` is `true` wherever `per-job` is: the session sends its next heartbeat at
 //!   once after a reply the server held open ([`js_agent_wire::HELD_BEAT_CAPABILITY`]).
 //! - `dispatch-poll` is `true` wherever `per-job` is: the agent polls
@@ -95,7 +101,7 @@
 
 use js_agent_wire::{
     DISPATCH_CAPABILITY, HELD_BEAT_CAPABILITY, Hello, LOAD_ADMISSION_CAPABILITY,
-    PER_JOB_CAPABILITY, START_FENCE_CAPABILITY,
+    PER_JOB_CAPABILITY, SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, RUN_FILES, mount_provider_key};
 
@@ -107,7 +113,8 @@ mod container;
 pub(crate) use container::{ToolkitHook, report, report_fuse, report_host_jobs};
 
 /// Says that the agent takes the job-keyed start and stop, that it fences them (it refuses a
-/// start whose fence it retired and starts nothing after a silence), and that it beats again
+/// start whose fence it retired and starts nothing after a silence), that it stops its jobs
+/// at the job bound the welcome's silence limit sets (`silence-bound`), that it beats again
 /// at once after a held reply (`held-beat`, the session's), and that it polls the dispatch
 /// route when its welcome says the server serves it (`dispatch-poll`, [`crate::dispatch`]), and
 /// that it admits a job start by the job service's placement, never refusing one for the
@@ -120,6 +127,9 @@ pub(crate) fn report_per_job(hello: &mut Hello) {
     hello
         .capabilities
         .insert(START_FENCE_CAPABILITY.to_owned(), FLAG_SET.to_owned());
+    hello
+        .capabilities
+        .insert(SILENCE_BOUND_CAPABILITY.to_owned(), FLAG_SET.to_owned());
     hello
         .capabilities
         .insert(HELD_BEAT_CAPABILITY.to_owned(), FLAG_SET.to_owned());

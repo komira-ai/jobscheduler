@@ -113,8 +113,8 @@ fn named(named: &[&str]) -> CurveSettings {
     }
 }
 
-/// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores, and its
-/// clock, at [`NOW_MS`].
+/// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores whose agent
+/// reports its 256 GiB as the cap of its jobs, and its clock, at [`NOW_MS`].
 fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
     let clock = ManualClock::new(Timestamp::from_millis(NOW_MS));
     let settings = crate::engine::Settings {
@@ -122,10 +122,18 @@ fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
         ..crate::engine::Settings::default()
     };
     let placer = SchedPlacer::new(settings, clock.clone()).with_curve_settings(curve);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
-    placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
+    placer
+        .engine()
+        .host_up(&host("a"), &shape_of_a(Some(256 * GIB)), at(NOW_MS));
     (placer, clock)
+}
+
+/// Host `a`, of 88 cores and 256 GiB, as its agent's hello reports it with `cap` as the memory
+/// cap of its jobs (`None`: no cap).
+fn shape_of_a(cap: Option<u64>) -> Shape {
+    let mut caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
+    caps.extend(cap.map(|cap| ("memory-cap-bytes".to_owned(), cap.to_string())));
+    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
 }
 
 /// Teaches `placer` 24 runs of `fall`.
@@ -459,6 +467,40 @@ fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
         let figures = format!("counted {used}MiB + new 2528MiB > limit 6000MiB");
         assert!(said.contains(&figures), "{said}");
     }
+}
+
+/// Asserts that the memory cap is read at each pass from what the host's last hello reported,
+/// with no restart of the placer: host `a`, its agent reporting no cap, keeps the flat test (with
+/// 6000 MiB bookable the flat sum, 7616 MiB, refuses the job as `booked-memory` and the capacity
+/// handed is the store's 6000 MiB); once its agent says hello again with a cap of its 256 GiB
+/// (an agent update), the next pass judges it by curve and places the job (`H` of 2000 MiB plus
+/// its 2528 MiB fit 6000 MiB) with the memory of the capacity lifted; and once a hello reports no
+/// cap again, the pass after keeps the flat test, and the second queued job stays queued.
+/// Catches a cap read once when the placer starts, and one kept after the agent stopped
+/// reporting it.
+#[test]
+fn a_host_whose_agent_reports_a_cap_after_an_update_is_judged_at_the_next_pass() {
+    let (placer, _, tables) = crowded(named(&["a"]), 2);
+    placer.host_up(&host("a"), &shape_of_a(None));
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, Vec::new());
+    assert_eq!(told.refusals(), vec![(host("a"), "booked-memory")]);
+    assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
+    placer.host_up(&host("a"), &shape_of_a(Some(256 * GIB)));
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, jobs(&["next-1"]));
+    assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
+    placer.host_up(&host("a"), &shape_of_a(None));
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, Vec::new());
+    assert_eq!(state(&tables, "next-2"), JobState::Queued);
+    assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
 }
 
 /// Asserts that a host is judged when the settings name no memory host: with the list empty (every

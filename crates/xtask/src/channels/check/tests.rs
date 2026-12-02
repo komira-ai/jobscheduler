@@ -201,7 +201,7 @@ fn a_clean_install_from_testing_is_checked_and_adds_the_repository_the_way_a_use
 }
 
 #[test]
-fn a_package_missing_any_of_its_nine_files_is_named() {
+fn a_package_missing_any_of_its_files_is_named() {
     // Catches: a package that installs without the files the units and the setup script need.
     let dir = scratch("apt-files");
     let mut machine = Machine::new(&dir);
@@ -219,6 +219,7 @@ fn a_package_missing_any_of_its_nine_files_is_named() {
             "usr/bin/js-agent",
             "usr/lib/systemd/system/js-agent-crun.service",
             "usr/lib/systemd/system/js-agent-crun-gpu.service",
+            "usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
             "usr/lib/tmpfiles.d/js-agent-crun.conf",
             "usr/lib/sysusers.d/js-agent.conf",
             "usr/lib/systemd/system/js-agent.service",
@@ -547,9 +548,10 @@ fn the_check_says_the_job_user_was_accepted() {
     let said = check_apt(&machine, &apt(&dir)).expect("checked");
     assert_eq!(
         said,
-        [
-            "check-apt: js-agent 1.2.3 installed from the suite testing on amd64; it says \"js-agent 1.2.3\"; its 9 files are there; the agent's start check accepts the job user jsjob and its subordinate ranges; no unit is enabled and nothing runs"
-        ]
+        [format!(
+            "check-apt: js-agent 1.2.3 installed from the suite testing on amd64; it says \"js-agent 1.2.3\"; its {} files are there; the agent's start check accepts the job user jsjob and its subordinate ranges; no unit is enabled and nothing runs",
+            crate::release::deb::FILES.len()
+        )]
     );
 }
 

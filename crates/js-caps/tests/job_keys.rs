@@ -132,6 +132,7 @@ fn a_request_names_only_some_detected_keys() {
         "gpu-passthrough",
         "exec",
         "disk-gib",
+        "memory-cap-bytes",
         "run-files",
         "scratch-quota",
         "scratch-default-gib",
@@ -146,7 +147,7 @@ fn a_request_names_only_some_detected_keys() {
         "xcode",
         "full-disk-access",
     ];
-    assert_eq!(DETECTED_KEYS.as_slice(), detected.as_slice());
+    assert_eq!(DETECTED_KEYS, detected.as_slice());
     let nameable = [
         DISK_GIB,
         EXEC,

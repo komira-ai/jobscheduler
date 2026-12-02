@@ -5,15 +5,18 @@ The job service is one protobuf `service`, `jobscheduler.v1.JobService`, in
 generated from it, so a call added to the definition appears in both with no hand-written
 code:
 
-- `crates/js-client/src/jobs/generated.rs`: one method of `js_client::jobs::JobClient` per
-  call, taking and returning the messages of `js-proto`.
-- `crates/js-cli/src/jobs/generated.rs`: `SURFACE`, the table of the `js` job commands (the
-  words of each command, one flag per request field, the call), and `dispatch`, which sends a
-  request through the client.
+- `client.rs`: one method of `js_client::jobs::JobClient` per call, taking and returning the
+  messages of `js-proto`.
+- `cli.rs`: `SURFACE`, the table of the `js` job commands (the words of each command, one flag
+  per request field, the call), and `dispatch`, which sends a request through the client.
 
-Both are rendered by `cargo xtask gen-job-surface` (`crates/xtask/src/job_surface`) from the
-descriptor set js-proto builds, and both are checked in: a build needs no protobuf compiler,
-and the generated code is reviewed with the change that makes it. The hand-written parts are
+Both are rendered by js-job-surface (`crates/js-job-surface`) from the descriptor set js-proto
+builds, when js-client and js-cli are built: the build script of each (`build.rs`) writes them,
+and this page as `job-surface.md`, into the build's output directory (`OUT_DIR`), and the crate
+includes its file from there. Neither is in the source tree, so neither can fall behind the
+definition. To read them, `cargo xtask gen-job-surface --out target/job-surface` writes the
+same three files into a directory outside the source tree; js-job-surface refuses an output
+directory inside it (but below `target` or `buck-out`). The hand-written parts are
 the connection and the classification of failures in js-client (`jobs/mod.rs`, `jobs/wire.rs`,
 `jobs/error.rs`), its reading of a submit's answer for a retry policy or callback the server
 dropped (`jobs/dropped.rs`: `dropped_policies`), and the interpreter in js-cli (`jobs/mod.rs`, `jobs/text.rs`), which builds
@@ -29,33 +32,66 @@ read their flags, print, and map the job's end to the exit status. `job run` tak
 flags of `job submit` from the table, so a field added to `SubmitJobRequest` is a flag of
 both. Their help is held to goldens beside the generated commands'.
 
+## `js call` and `--request`
+
+`js call PACKAGE.SERVICE/METHOD --request PATH` makes one call of the job service named in
+full, with its whole request as one JSON object in proto3 JSON, read from the file `PATH` or
+from standard input when `PATH` is `-`, and prints each answer on stdout as one JSON object on
+one line and nothing else:
+
+```text
+echo '{"jobId": "j-1"}' \
+  | js --server https://jobs.example:7300 --token-file js.token --json \
+      call jobscheduler.v1.JobService/GetJob --request -
+```
+
+It connects with the same global flags, client and token as every other `js` command, and
+exits as they do: 2 when the name is not a call of the service or the request is not the
+call's request message in JSON (nothing is sent), 1, 3 or 4 as a job command's failures, and 9
+when the request was sent and no answer was read (`unconfirmed`). The request is sent as read;
+`js call` draws no id.
+
+Every generated command, and `js job run`, also takes `--request PATH` in place of its own
+flags (`js job get --request -`); only `--id` of `job submit` and `job run` may join it, and
+replaces the request's id, so after a lost answer the same command with the `--id` it names
+sends the same job again (with `--request -`, pipe the same request in again). The flag is added by the interpreter (`src/jobs/call.rs` of
+js-cli) to each command it builds from the table, so neither the generated files nor
+the generator change for it, and a call added to the definition takes
+`--request` and is a name `js call` accepts with no hand-written code. The rules in full are in
+the crate docs of js-cli ("`js call` and `--request`").
+
 ## Adding a call
 
 1. Add the `rpc` and its messages to the `.proto` files, under the evolution rule in the
    header of `service.proto`, with a comment on the call and on every field: the comments
    become the client's documentation and the commands' help.
-2. Render the files again from the repository root:
+2. Build js-cli: its build renders the command and the client's method. To read what it
+   renders:
 
    ```text
-   cargo xtask gen-job-surface --out .
+   cargo xtask gen-job-surface --out target/job-surface
    ```
 
 3. Move the goldens the change moves (the help texts under
    `crates/js-cli/tests/cli/goldens/job_help/` and `job_surface.json`), and add the call's
    server side. When the server starts serving a call, add it to
    `js_lease_server::SERVED_CALLS` (`crates/js-lease-server/src/job_api/wiring.rs`, whose test
-   fails when the list and what the server serves differ) and render the files again.
+   fails when the list and what the server serves differ) and render the gateway's page again
+   (`cargo xtask gen-gateway-page --root .`).
 
-The same verb writes two blocks of `docs/http-gateway.md`, each between its marker lines
-(`<!-- gen-job-surface routes begin -->` and `... end -->`, and the same for `served`): the
+`cargo xtask gen-gateway-page` writes two blocks of `docs/http-gateway.md`, each between its
+marker lines (`<!-- gen-gateway-page routes begin -->` and `... end -->`, and the same for
+`served`): the
 route table, from `js_api_gateway::ROUTES` (which the gateway's build reads from the
 `google.api.http` options), and the paragraph that says which calls the server serves, from
 `SERVED_CALLS`. The rest of the page is hand-written.
 
-`cargo test -p xtask --test job_surface` runs `cargo xtask gen-job-surface --check --out .`,
-which fails naming each checked-in file that is not what the definition renders (the page
-too, when a block differs or its markers are missing), so a definition changed without
-step 2 is red in CI.
+`cargo test -p xtask --test gateway_page` runs `cargo xtask gen-gateway-page --check --root .`,
+which fails when a block of the page is not what the routes and the served calls render or
+its markers are missing, so a change to either without rendering the page again is red in CI.
+`cargo test -p xtask --test generated_files` fails when a generated file is checked in (a file
+that carries a marker generators write, outside the exclusions it lists, each with its reason)
+or when a file this generator renders is in the tree again.
 
 `cargo test -p xtask --test doc_refs` checks the other direction for the operator docs: every
 `js` command, with its flags, in `docs/runbooks/*.md`, and every `/v1/` route there and in
@@ -134,3 +170,24 @@ flag is `--id`, and `js` draws a random id when it is not given, so that a submi
 was lost can be run again as it was. Reading the job service fails when the call or the field
 is gone, so the entry cannot fall out of date unnoticed; an additive option in the definition
 would replace it.
+
+The id that key names is 1 to 100 bytes of letters, digits, `.`, `_` and `-` (a build
+target's key of 64 hex digits, a separator and a platform suffix fits). A submit with another
+id is refused `INVALID_ARGUMENT` with the text `field: spec.jobId: <fault>`, where the fault
+is `has a byte other than a letter, a digit, '.', '_' or '-' at offset N` (the offset, in
+bytes counted from 0, of the first such byte, judged before the length) or `is N bytes, more
+than 100`; the text never holds the id, and `js` shows it after `rejected: `. Over HTTP
+the gateway checks the id first and answers 400 `invalid-argument` with the same text after
+`spec.jobId: ` as its `field`. A read, cancel or log call with a bad id is refused as before,
+`field: jobId`, with no offset.
+
+Submitting an id twice is one job. While the first is queued or running, a submit with the same
+id and the same job (every field but the priority) answers that same job, so the work runs
+once; after it ended, the submit answers the ended job in its recorded state, and `GetResult`
+returns the same result to every caller that reads it. The same id with a different job is
+refused `job-id-conflict`. A job whose id is over 63 bytes has no live logs: the log store's
+object layout takes ids of at most 63 bytes (its attempt segment is 64 hex digits and must
+never be a job id), so the server builds the job no log sink and `GetLogs` answers
+`no-live-logs`; the job itself runs and ends as any other. A server released before ids over
+63 bytes reads a stored job whose id is longer as no job (its rows do not decode there), so a
+server is rolled back past this only once no such job is kept.

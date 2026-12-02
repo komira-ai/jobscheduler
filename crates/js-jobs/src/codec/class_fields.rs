@@ -1,5 +1,5 @@
 //! A job's priority class ([`crate::JobRecord::class`]): tag 81 of a job row, one byte
-//! ([`crate::JobClass`]'s code: 1 a pull-request check, 2 release).
+//! ([`crate::JobClass`]'s code: 1 a pull-request check, 2 release, 3 a build target).
 //!
 //! The tag is written only for a job of a class above the default, so the row of every other job
 //! is the bytes a build before the tag wrote, and a row without it reads as of the default class.
@@ -10,7 +10,9 @@
 //! **Additive (B8).** A value that is not one byte of a class this build knows is neither an error
 //! nor dropped: the job reads as of the default class, and the field stays among the fields the
 //! record carries, so the next write of the row keeps it for the build that wrote it. A class only
-//! moves a job forward, so reading none hides nothing and refuses nothing.
+//! moves a job forward, so reading none hides nothing and refuses nothing. So a build from before
+//! the build-target class (code 3) reads a row of that class as one of the default class, and
+//! writes the byte back unchanged.
 
 use super::{Fields, Writer};
 use crate::class::JobClass;

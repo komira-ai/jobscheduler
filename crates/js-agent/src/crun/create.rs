@@ -405,8 +405,11 @@ impl Maker {
             made.map_err(|fault| (fault, Some(Box::new(entry.clone()))))?;
         let net = match host {
             // The host's own network: nothing to wire, nothing to forward.
-            true => net::Net::asked(js_types::JobNetwork::None, Vec::new(), Vec::new()),
-            false => net::Net::asked(spec.network, spec.ports.clone(), spec.host_ports.clone()),
+            true => net::Net::asked((js_types::JobNetwork::None, None), Vec::new(), Vec::new()),
+            false => {
+                let asked = (spec.network, net::class_of(&spec.labels));
+                net::Net::asked(asked, spec.ports.clone(), spec.host_ports.clone())
+            }
         };
         Ok(Run {
             spec: container,
