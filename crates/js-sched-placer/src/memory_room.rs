@@ -187,8 +187,9 @@ const SLOT_MS: u64 = 2_000;
 /// `row`, the charge of a job `age_ms` old at each slot ahead, as the table holds it: when the job
 /// is partway into a slot of its age it passes into the next one within each slot of the table, so
 /// each slot is charged the larger of the row there and at the next (the last slot, the tail, as
-/// it is); a job on a slot's edge is charged its row as it is.
-fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
+/// it is); a job on a slot's edge is charged its row as it is. The memory shadow projects its
+/// hosts' running jobs the same way ([`super::memory_shadow`]).
+pub(super) fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
     if age_ms.is_multiple_of(SLOT_MS) {
         return row;
     }
@@ -197,6 +198,17 @@ fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
         .zip(next)
         .map(|(here, next)| *here.max(next))
         .collect()
+}
+
+/// `ahead`, a live job's charge at each slot ahead, at least `now_held` (what its agent last
+/// reported it holds, by a fresh report) at every slot, never above `flat`: a job that holds
+/// more than its curve charges is charged what it holds at every slot ahead, as the curve has not
+/// seen it yet. The memory shadow projects its hosts' running jobs the same way
+/// ([`super::memory_shadow`]).
+pub(super) fn held_at_least(ahead: &mut [u64], now_held: Option<u64>, flat: u64) {
+    if let Some(floor) = now_held.map(|bytes| bytes.min(flat)) {
+        ahead.iter_mut().for_each(|slot| *slot = (*slot).max(floor));
+    }
 }
 
 /// A live job of a host as `charge_of` reads it: its memory key, its flat booking,
@@ -249,16 +261,31 @@ impl Engine {
     pub(super) fn age0_charge(&mut self, key: Option<&Key>, flat: u64, now: FarmTime) -> Vec<u64> {
         let curve = key.and_then(|key| self.memory_charge(key, flat, now));
         let mut charge = curve.map_or_else(|| vec![flat; CURVE_SLOTS], |curve| curve.ahead(0));
+        self.tail_at_least_held(&mut charge, key, flat, now);
+        charge
+    }
+
+    /// `charge`, what a job of `key`'s class booking `flat` is charged from age 0, at least what
+    /// the live job of its class in its tail that holds the most holds now
+    /// ([`Engine::class_held_now`]) at the tail slot, never above `flat`. The memory charge
+    /// ([`Engine::age0_charge`]) and the memory shadow's booking of a queued job
+    /// ([`super::memory_shadow`]) both take it.
+    pub(super) fn tail_at_least_held(
+        &mut self,
+        charge: &mut [u64],
+        key: Option<&Key>,
+        flat: u64,
+        now: FarmTime,
+    ) {
         let floor = key.and_then(|key| self.class_held_now(key, now));
         if let Some((tail, floor)) = charge.get_mut(TAIL_SLOT).zip(floor) {
             *tail = (*tail).max(floor.min(flat));
         }
-        charge
     }
 
     /// What `job`'s agent last reported it holds, in bytes, when the report came from `host`,
     /// where the walk holds the job, and is at most [`FRESH_MS`] old at `now`.
-    fn held_now(&self, job: &JobId, host: &HostId, now: FarmTime) -> Option<u64> {
+    pub(super) fn held_now(&self, job: &JobId, host: &HostId, now: FarmTime) -> Option<u64> {
         let held = self.remaining.held_now.get(job)?;
         let age = now.as_millis().saturating_sub(held.at.as_millis());
         (held.host == *host && age <= FRESH_MS).then_some(held.bytes)
@@ -349,10 +376,7 @@ impl Engine {
         free: Vec<&'a HostId>,
         now: FarmTime,
     ) -> Vec<&'a HostId> {
-        let judged = |engine: &Self, host: &HostId| {
-            let worker = map::worker(host);
-            engine.remaining.judged.contains(&worker) & engine.remaining.charges.contains_key(host)
-        };
+        let judged = |engine: &Self, host: &HostId| engine.judges_memory(host);
         if !free.iter().any(|host| judged(self, host)) {
             return free;
         }
@@ -373,12 +397,19 @@ impl Engine {
         kept
     }
 
+    /// Whether the walk under way judges `host`'s memory slot by slot: the settings book it for
+    /// memory under `on` and it has a charge (a fresh reading and a memory capacity). A job the
+    /// walk places on such a host fitted its charge ([`Engine::within_memory`]).
+    pub(super) fn judges_memory(&self, host: &HostId) -> bool {
+        let judged = self.remaining.judged.contains(&map::worker(host));
+        judged & self.remaining.charges.contains_key(host)
+    }
+
     /// Whether `walker`'s memory fits `host` at `now` as [`Engine::within_memory`] judges it: on a
     /// host whose memory the walk judges, its charge from age 0 within the host's charge at every
     /// slot; on any other host, always (the room judges its memory).
     pub(super) fn memory_fits(&mut self, walker: &Walker, host: &HostId, now: FarmTime) -> bool {
-        let judged = self.remaining.judged.contains(&map::worker(host));
-        if !judged | !self.remaining.charges.contains_key(host) {
+        if !self.judges_memory(host) {
             return true;
         }
         let key = self.memory_key_of(&walker.job);
@@ -415,11 +446,7 @@ impl Engine {
                 .as_ref()
                 .map_or_else(|| vec![flat; CURVE_SLOTS], |curve| curve.ahead(age));
             let mut ahead = held_ahead(ahead, age);
-            // A job that holds more than its curve charges is charged what it holds at every
-            // slot ahead, never above its flat booking: the curve has not seen it yet.
-            if let Some(floor) = now_held.map(|bytes| bytes.min(flat)) {
-                ahead.iter_mut().for_each(|slot| *slot = (*slot).max(floor));
-            }
+            held_at_least(&mut ahead, now_held, flat);
             // Only a job the reading saw is netted from it: one started since holds memory the
             // reading does not show yet.
             let seen = started_ms.zip(read_ms).is_some_and(|(at, read)| at <= read);

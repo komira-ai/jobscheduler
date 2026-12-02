@@ -11,6 +11,7 @@ use super::*;
 
 /// Asserts the memory shadow's families of a scrape that read its view: the placements by
 /// verdict (2, 3 and 1, so a swap shows), the milliseconds the sooner ones would have gained,
+/// the placements the memory charge admitted and the shadow refused (7),
 /// and for each host in host order its projected memory, its last reading (left out for a host
 /// with none), its comparisons, and those too low and by how much; the same for the remaining
 /// maximum (verdicts 5, 8 and 4, 9000 ms, the host's charge, checks, low and short); and that a scrape with no view writes none of them. Catches a verdict given another's count, a
@@ -32,6 +33,7 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
         same: 2,
         sooner: 3,
         later: 1,
+        on_admitted_shadow_refused: 7,
         sooner_ms: 45_000,
         remaining_same: 5,
         remaining_sooner: 8,
@@ -66,6 +68,8 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
             js_memory_curve_placements_total{verdict=\"later\"} 1\n",
         "# TYPE js_memory_curve_sooner_milliseconds_total counter\n\
             js_memory_curve_sooner_milliseconds_total 45000\n",
+        "# TYPE js_memory_curve_on_admitted_shadow_refused_total counter\n\
+            js_memory_curve_on_admitted_shadow_refused_total 7\n",
         "# TYPE js_host_memory_projected_bytes gauge\n\
             js_host_memory_projected_bytes{host=\"host-a\"} 3221225472\n\
             js_host_memory_projected_bytes{host=\"host-b\"} 0\n",

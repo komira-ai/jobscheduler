@@ -155,6 +155,13 @@ pub struct MemoryShadowView {
     /// Placements the memory curve would not have made: its projection of the host the flat
     /// booking chose, with the job's curve added, was over the host's memory at some slot.
     pub later: u64,
+    /// Of the placements counted in [`MemoryShadowView::later`], those on a host whose memory
+    /// the walk judged by each running job's memory charge under `--placement-curves on`: the
+    /// charge admitted the job and the shadow's projection refused it. The two charge a job by
+    /// one rule, so a count here is a class the shadow books flat (before its profile has scored
+    /// sixteen runs, or while its held-out check holds a miss) or a defect in one of the two
+    /// tables, not a second opinion.
+    pub on_admitted_shadow_refused: u64,
     /// The sum, over the placements counted in [`MemoryShadowView::sooner`], of the time from
     /// the first walk the memory curve fitted a host to the placement, in milliseconds.
     pub sooner_ms: u64,

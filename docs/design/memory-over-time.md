@@ -86,13 +86,12 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 - **The profile is learned and projected, not booked.** Under `shadow` and `on` the service learns a memory profile
   per class from the runs' memory series. The memory shadow turns it into a class's memory curve
   (`MemoryCurve::of`, `crates/js-sizing/src/memory_curve.rs:32`).
-  - **Before 128 s:** per 2 s slot, the load-weighted 90th percentile of the slot's largest second.
-  - **From 128 s on:** one tail booking. It is the 90th percentile of the runs' peaks after 128 s, each run weighted
-    by its decay weight x its seconds past 128 s x its peak (`Profile::tail_p90`,
-    `crates/js-sizing/src/profile.rs:314-327`). So a run that ends a few seconds after 128 s with a high spike,
-    such as a short link step, weighs little, and a late short spike is under-booked.
-  - Each slot carries the flat margin and is held to at most flat. A class has no curve until it has scored 16
-    runs.
+  - **Before 128 s:** per 2 s slot, the 90th percentile by run (each run its decay weight) of the slot's largest
+    second over the runs that reached it: the row a job at age 0 is charged (section 2, "The per-slot charge").
+  - **From 128 s on:** one tail booking, the 90th percentile by run of the peaks after 128 s of the runs that lasted
+    past it.
+  - Each slot carries the flat margin and is held to at most flat, and is 0 where no run reached it. A class has no
+    curve here until it has scored 16 runs.
   - The shadow projects each host per slot (`crates/js-sched-placer/src/memory_shadow.rs`). It counts each placement
     `same`, `sooner` or `later`, and compares each heartbeat reading with the projection.
   - Nothing that books or places a job reads it.
@@ -275,10 +274,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 The remaining maximum below is the largest of a job's charge row, and the figure the shadow's own
 counts and section 6's tables still name. The charge itself is the row of section 2's last part,
 "The per-slot charge". The enforced charge is built from the curve the shadow already computes (`MemoryCurve`,
-`crates/js-sizing/src/memory_curve.rs`) and the kept runs it is read from. It is new code beside `charge`, not a
-maximum of `charge` itself. The curve books flat at any slot fewer than 4 kept runs reached
-(`memory_curve.rs:36-41`), and every class passes through such slots near the end of its runs' lives. So a plain
-maximum of `charge(a, k)` over every slot ahead would be flat at every age, and give nothing back.
+`crates/js-sizing/src/memory_curve.rs`) and the kept runs it is read from. The shadow's per-slot booking and
+projection are read from the same rows (`MemoryCurve::booking` is the row at age 0, `MemoryCurve::charge` a slot of
+the row ahead), so the shadow and this charge judge one rule.
 
 For a running job of age `a`, its **remaining maximum** is read from the kept runs that reached `a`'s slot:
 - **each such run's remaining peak:** its largest value from that slot to its end, its peak after 128 s included;
@@ -315,8 +313,7 @@ the same hosts had held 7 to 29 jobs. The percentile charges a new job what nine
 - Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at the
   same age. That is the class learning, and the measured floor holds the host meanwhile.
 - **A job that outlives every kept run of its class is charged flat.** A job that reaches 128 s in a class no kept
-  run of which lasted that long is such a job. The shadow is stricter here: it goes flat at a slot 0 to 3 kept runs
-  reached (`memory_curve.rs`). That is the gap where its counts do not bound this charge (below).
+  run of which lasted that long is such a job. The shadow charges it the same (below).
 - **A queued job is charged its flat booking in the store.** A pass tests each candidate by its own age-0 row
   (below); the store books it flat, and from the next pass on a placed job counts at its row.
 - **No survival weighting,** as in the shadow. A job still running is charged as if it runs on.
@@ -391,21 +388,21 @@ share a host; jobs whose peaks would meet are refused.
   used. The row is wrong about it for longer than one number was, because it also drops a peak still ahead once
   the clock passes it.
 
-### The shadow's counts bound it, at flat density only
-- **How the counts bound it, for a class whose runs are alike.**
-  - When every kept run that reached a job's slot also reaches the slots ahead with like values, the job's row
-    here is at least its per-slot charge at every slot ahead that 4 or more kept runs reached.
-  - A queued job's flat booking is at least its curve.
-  - The residual is the shadow's (section 3).
-  - So for such classes the charge is at least the shadow's at those slots. There it is too low no more often
-    than the shadow's, and it places a job sooner no more often.
-- **A mixed class is not bounded so.** In a class whose many runs are small and few are large and long, a young job
-  is charged the 90th percentile of its class's remaining peaks, the small runs' value, which is below the shadow's
-  per-slot booking at a later slot only the large runs reached. That is the intended trade (section 2): the residual
-  and the remaining maximum's own too-low counts measure it.
-- **Where the bound does not hold.** At a slot that only 1 to 3 kept runs reached, the shadow books flat and this
-  page books those runs' own values, so here it can be lower. Step 3's own too-low counts, written under `shadow`
-  beside the shadow's, measure that directly, and the go table reads both.
+### The shadow's counts check it, at flat density only
+- **One rule, two tables.** The shadow books a queued job by the row of a job at age 0 and projects a running job by
+  its row ahead, as this page charges them, whatever the class's runs (alike or mixed, a slot one run reached or
+  many), with the same two floors of what jobs report holding (section 3): a running job at least what it holds
+  now, and a queued job at its tail slot at least what its class's jobs in their tail hold. Its table is its own: built from its readings, its residual measured against every live job's figure now
+  (a job placed since the reading included) and with no `L` (the reading holds the leases' memory).
+- **Where they still differ.** The shadow reads a class's curve only once its profile has scored 16 runs and while
+  its held-out check passes, and books the class flat before then; this charge reads it from the first kept run. Its
+  residual is at most the charge's `L + R`. So where the queued job's class and those of the host's jobs have a
+  curve in the shadow, the shadow's table at a slot is never above `H` there, and a job the charge admits on a
+  judged host the shadow fits too.
+- **The disagreement count.** A placement the charge admitted on a host it judged (under `on`) and the shadow
+  refused is counted (`js_memory_curve_on_admitted_shadow_refused_total`), beside `later`: a class the shadow books
+  flat, or a defect in one of the two tables. Step 3's own too-low counts, written under `shadow` beside the
+  shadow's, measure the charge against the readings directly, and the go table reads both.
 - **The counts were taken while the farm packs by flat bookings.** Enforcing curves packs a host denser by design.
   A miss that is harmless at flat density can be a kernel kill at 95%.
 - **So the go table measures misses at flat density, and only the canary measures them at curve density.** That is
@@ -704,8 +701,10 @@ The minimum, in the repository's simulator and unit tests:
   the shadow's.
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses
   the next job once its memory rises.
-- **Bounded by the shadow:** for classes whose runs are alike, at every slot that 4 or more kept runs reached, the
-  host's `H` is at least the shadow's `P(k)`; a mixed class is not bounded so (section 2).
+- **One rule with the shadow:** a class's booking is its row at age 0 at every slot a kept run reached (a mixed class
+  of 64 runs, its tail slot included), a running job is projected as its row ahead at every age, a host's `P(k)`
+  is its `H(k)` at every slot, and ten jobs of one class on a host that fits six are placed six by the charge and
+  fitted six by the shadow; a placement the charge admits and the shadow refuses is counted (section 2).
 - **Above its profile:** a running job above its charge raises `H` at the next heartbeat. The next job is refused, the
   class books flat at the next pass, and the running job runs to its end.
 - **Too little history:** 15 scored runs book flat, 16 may book the curve.
