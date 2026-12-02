@@ -517,24 +517,30 @@ fn run_waits_for_its_program_and_shares_its_output() {
 }
 
 /// Catches: `nice N` that adds `N` to the nice the process had instead of setting it (the
-/// second `nice` would leave 26, held at the kernel's highest), or `nice` printing another nice than the one set; `exec`
-/// that starts its program as a child instead of in this process's place (the shell would
-/// print another pid than the one started, and a test that reads the nice of the process it
-/// started would read the helper's), a program that does not keep the nice, and a step after
-/// `exec` run anyway.
+/// print after two would show their sum added to the test's nice), or `nice` printing another nice than the one
+/// set; `exec` that starts its program as a child instead of in this process's place (the
+/// shell would print another pid than the one started, and a test that reads the nice of the
+/// process it started would read the helper's), a program that does not keep the nice, and a
+/// step after `exec` run anyway. Each nice is above the test's own, which any user may set.
 #[test]
 fn nice_sets_the_nice_and_exec_keeps_it_and_the_pid() {
-    let out = output(&["nice", "11", ";", "nice", "15", ";", "nice"]);
+    let own = rustix::process::getpriority_process(None).expect("the test's nice");
+    assert!(
+        own <= 16,
+        "the test runs at nice {own}: no room above it for three nices"
+    );
+    let [first, second, third] = [own + 1, own + 3, own + 2].map(|nice| nice.to_string());
+    let out = output(&["nice", &first, ";", "nice", &second, ";", "nice"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(text(&out.stdout), "15\n");
+    assert_eq!(text(&out.stdout), format!("{second}\n"));
 
     let dir = dir("act-exec");
     let after = dir.join("after").display().to_string();
     let out = output(&[
-        "nice", "17", ";", "exec", ACT, "nice", ";", "append", &after, "x",
+        "nice", &third, ";", "exec", ACT, "nice", ";", "append", &after, "x",
     ]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(text(&out.stdout), "17\n");
+    assert_eq!(text(&out.stdout), format!("{third}\n"));
     assert!(!Path::new(&after).exists(), "a step after exec ran");
 
     let child = act(&["exec", "/bin/sh", "-c", "echo $$"])
