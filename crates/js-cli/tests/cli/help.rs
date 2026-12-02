@@ -10,8 +10,8 @@ use crate::support::{Scratch, against, http, recording, run, services};
 const GOLDENS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cli/goldens");
 
 /// The program and the job commands, whose help is held to `goldens/job_help/`: the
-/// generated ones, and the hand-written `job wait`, `job follow` and `job run`.
-const JOB: [&[&str]; 22] = [
+/// generated ones, the hand-written `job wait`, `job follow` and `job run`, and `call`.
+const JOB: &[&[&str]] = &[
     &[],
     &["job"],
     &["job", "submit"],
@@ -34,6 +34,7 @@ const JOB: [&[&str]; 22] = [
     &["provider"],
     &["provider", "list"],
     &["usage"],
+    &["call"],
 ];
 
 /// What `js <words> --help` prints on stdout; it must exit 0 and print nothing on stderr.
@@ -76,7 +77,7 @@ pub fn differing(dir: &str, commands: &[&[&str]]) -> Vec<String> {
 /// rules moves these goldens.
 #[test]
 fn job_help_text_matches_goldens() {
-    let differ = differing("job_help", &JOB);
+    let differ = differing("job_help", JOB);
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
@@ -105,7 +106,7 @@ fn the_public_command_tree_is_the_parsed_one() {
         .get_subcommands()
         .map(clap::Command::get_name)
         .collect();
-    assert_eq!(top, ["job", "host", "pool", "provider", "usage"]);
+    assert_eq!(top, ["job", "host", "pool", "provider", "usage", "call"]);
     let globals: Vec<&str> = tree
         .get_arguments()
         .filter(|arg| arg.is_global_set())
@@ -118,7 +119,7 @@ fn the_public_command_tree_is_the_parsed_one() {
 /// usage error: exit 2, nothing on stdout, a message that names the unrecognized
 /// subcommand, and no request sent to the server it was pointed at (the server is one that
 /// records what it reads). It also asserts that `js --help` lists the generated job, host,
-/// pool, provider and usage commands, and no `lease` or `join-token` command. It catches a
+/// pool, provider and usage commands and `call`, and no `lease` or `join-token` command. It catches a
 /// removed command that parses again or that reaches the server before it is refused.
 #[test]
 fn the_lease_and_join_token_commands_are_gone_from_the_cli() {
@@ -173,7 +174,7 @@ fn the_lease_and_join_token_commands_are_gone_from_the_cli() {
         .collect();
     assert_eq!(
         commands,
-        ["job", "host", "pool", "provider", "usage", "help"]
+        ["job", "host", "pool", "provider", "usage", "call", "help"]
     );
     assert!(js_cli::command().find_subcommand("lease").is_none());
     assert!(js_cli::command().find_subcommand("join-token").is_none());
