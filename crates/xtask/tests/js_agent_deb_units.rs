@@ -37,10 +37,12 @@ const CUTOVER_SECS: u64 = 4320;
 /// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host the slice's
 /// limit is checked against.
 const FARM_MEMTOTAL: u64 = 263_974_932 * 1024;
-/// The least memory the jobs' slice leaves to the rest of the host: what system.slice holds that
-/// reclaim cannot take back (on three farm nodes at most 10.1 GB anonymous memory and 4.8 GB of
-/// active file cache, mostly the storage daemons) and the kernel's own, rounded up.
-const SYSTEM_RESERVE: u64 = 16 << 30;
+/// The least memory the jobs' slice leaves to the rest of the host: what runs beside the jobs on
+/// a build node at its peak, rounded up. At a host-wide OOM of a farm node (2026-12-02) tierstore,
+/// SeaweedFS and kbf held 24 GiB of RSS, the other services about 1 GiB and the kernel's
+/// unreclaimable slab 2 GiB, about 27 GiB together; tierstore runs two instances during a switch
+/// (up to 10.1 GiB at its peak) and SeaweedFS has reached 15.6 + 11.0 GiB on one node.
+const SYSTEM_RESERVE: u64 = 36 << 30;
 /// The flags file of a host, as an operator writes it.
 const SAMPLE_FLAGS: &str = "# this host's own flags\n--server=https://js.example.com:8443\n--pool=farm\n--host-cert=/var/lib/hostkeeper/identity/host.crt\n--host-key=/var/lib/hostkeeper/identity/host.key\n--host-id=node-5\n";
 
@@ -431,16 +433,18 @@ fn memory_bytes(value: &str, total: u64) -> Option<u64> {
 /// command line carries `--supervisor-memory-min`, the unit and its slice each have a
 /// `MemoryMin=` of at least that much (the kernel protects the leaf no further than its
 /// ancestors), and the slice, through the drop-in the package installs for it, has a
-/// `MemoryMax=` that leaves the rest of a farm node at least [`SYSTEM_RESERVE`] and is above
-/// what the scheduler books on it (`memory_schedulable_percent`'s default), so a job within its
-/// booking is never killed by it. The unit itself has no memory limit, and the slice none but
+/// `MemoryMax=` that leaves the rest of a farm node at least [`SYSTEM_RESERVE`]. The bookings
+/// stay below that limit by construction, so nothing here checks them: the agent offers the
+/// lowest `memory.max` on its path (this one) as the host's memory and reports it as
+/// `memory-cap-bytes`, and the scheduler books `memory_schedulable_percent` (90% by default) of
+/// that. The unit itself has no memory limit, and the slice none but
 /// `MemoryMax=` (no `MemoryHigh=`, no CPU setting): the limit is bytes, on all the jobs
 /// together.
 ///
 /// Catches a unit or slice without the protection the agent asks for (the agent's leaf is then
 /// reclaimed when the jobs fill the host), a slice with no limit or one that leaves the host's
-/// daemons less than the reserve (a global OOM, which stalls them), a limit at or below the
-/// booking share, and a drop-in the package does not install for the unit's slice.
+/// daemons less than the reserve (a global OOM, which stalls them), and a drop-in the package
+/// does not install for the unit's slice.
 #[test]
 fn js_agent_units_protect_agent_and_cap_jobs_slice() {
     let unit = read(UNIT);
@@ -511,11 +515,6 @@ fn js_agent_units_protect_agent_and_cap_jobs_slice() {
     assert!(
         max <= FARM_MEMTOTAL - SYSTEM_RESERVE,
         "the slice's MemoryMax= {max} leaves the host less than {SYSTEM_RESERVE}"
-    );
-    let booked = FARM_MEMTOTAL / 100 * u64::from(js_types::MemoryPercent::POOL_DEFAULT.get());
-    assert!(
-        max > booked,
-        "the slice's MemoryMax= {max} is not above the {booked} bytes the scheduler books"
     );
 }
 

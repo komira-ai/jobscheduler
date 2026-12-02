@@ -32,7 +32,7 @@
 #                         so it derives the unit cgroup, and <unit>/actions below it, from it
 #   Slice=                the node's job load is one slice, jobscheduler.slice. The .deb installs
 #                         a drop-in for it (packaging/js-agent/deb/jobscheduler-slice.conf) with
-#                         MemoryMax=93% and MemoryMin=512M; the setup script installs none, so on
+#                         MemoryMax=85% and MemoryMin=512M; the setup script installs none, so on
 #                         a node it alone set up the agent warns at start that the slice keeps less
 #                         than --supervisor-memory-min
 #   MemoryMin=512M and --supervisor-memory-min 536870912
