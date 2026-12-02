@@ -16,6 +16,9 @@ const CI: &str = "ci-token-0123456789-abcdefghijklmnopqrst";
 /// The token of the client `ops`.
 const OPS: &str = "ops-token-0123456789-abcdefghijklmnopqrs";
 
+/// The token of the client `bridge`, a reader.
+const READER: &str = "reader-token-0123456789-abcdefghijklmn";
+
 /// A token no client has.
 const STRANGER: &str = "stranger-token-0123456789-abcdefghijklmn";
 
@@ -260,12 +263,12 @@ fn config_is_validated_naming_the_entry() {
         ),
         (
             rig.client_flags(&[("bad name", CI)]),
-            "entry 1: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\" or \"operator\""
+            "entry 1: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\", \"operator\" or \"reader\""
                 .to_owned(),
         ),
         (
             both(rig.client_flags(&[("ci", CI)]), vec![flag.into(), CI.into()]),
-            "entry 2: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\" or \"operator\""
+            "entry 2: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\", \"operator\" or \"reader\""
                 .to_owned(),
         ),
         (
@@ -468,11 +471,11 @@ fn a_named_client_is_a_client_unless_its_entry_says_operator() {
     for (role, wants) in [
         (
             "role = \"admin\"",
-            "client \"ci\": role: must be \"client\" or \"operator\"",
+            "client \"ci\": role: must be \"client\", \"operator\" or \"reader\"",
         ),
         (
             "role = \"Operator\"",
-            "client \"ci\": role: must be \"client\" or \"operator\"",
+            "client \"ci\": role: must be \"client\", \"operator\" or \"reader\"",
         ),
         ("role = 3", "client \"ci\": role:"),
     ] {
@@ -487,6 +490,79 @@ fn a_named_client_is_a_client_unless_its_entry_says_operator() {
             !refused.contains("admin") && !refused.contains("Operator\""),
             "{refused}"
         );
+    }
+}
+
+/// Asserts that a named client is a `reader` when its entry says `reader`, by flag
+/// (`NAME:reader=PATH`) and by table (`role = "reader"`), next to a `client` and an
+/// `operator` whose roles are unchanged; that every role reads back under the name it was
+/// parsed from; and that a near spelling (`Reader`, `readers`, `read`) is refused at start
+/// with the role key's message, never repeating the value. Catches a reader entry read as a
+/// client or an operator, a reader that logs under another role's name, and a misspelt
+/// reader let through as any role.
+#[test]
+fn a_named_client_is_a_reader_when_its_entry_says_reader() {
+    let rig = ClientsRig::new("readers");
+    let flag = |name: &str, token: &str| -> Vec<OsString> {
+        let path = rig.token_file("role", token);
+        vec![
+            "--client-token".into(),
+            format!("{name}={}", path.display()).into(),
+        ]
+    };
+    let flags = [
+        flag("ci", CI),
+        flag("bridge:reader", READER),
+        flag("ops:operator", OPS),
+    ]
+    .concat();
+    let by_flag = rig.config_of_flags(&flags).expect("the flags start");
+    let table = |name: &str, token: &str, role: &str| {
+        let path = rig.token_file(name, token);
+        format!(
+            "[[client]]\nname = {name:?}\ntoken_file = {:?}\n{role}\n",
+            path.display().to_string()
+        )
+    };
+    let tables = [
+        table("ci", CI, ""),
+        table("bridge", READER, "role = \"reader\""),
+        table("ops", OPS, "role = \"operator\""),
+    ]
+    .concat();
+    let text = rig.file("job_listen = \"127.0.0.1:0\"", &tables);
+    let by_file = rig.config_of_file(&text).expect("the file starts");
+    for config in [&by_flag, &by_file] {
+        assert_eq!(
+            format!("{:?}", config.clients),
+            r#"Clients([("default", "operator"), ("ci", "client"), ("bridge", "reader"), ("ops", "operator")])"#
+        );
+        let now = config.clients.now();
+        let role_of = |token: &str| now.identify(token.as_bytes()).map(|(_, role)| role);
+        assert_eq!(role_of(READER), Some(Role::Reader));
+        assert_eq!(role_of(CI), Some(Role::Client));
+        assert_eq!(role_of(OPS), Some(Role::Operator));
+        assert_eq!(role_of(DEFAULT_TOKEN), Some(Role::Operator));
+    }
+    for role in [Role::Client, Role::Operator, Role::Reader] {
+        assert_eq!(Role::parse(role.as_str()), Some(role), "{role:?}");
+    }
+    for wrong in ["Reader", "readers", "read"] {
+        assert_eq!(Role::parse(wrong), None, "{wrong}");
+        let text = rig.file(
+            "job_listen = \"127.0.0.1:0\"",
+            &table("ci", CI, &format!("role = {wrong:?}")),
+        );
+        let refused = rig
+            .config_of_file(&text)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(
+            refused.contains("client \"ci\": role: must be \"client\", \"operator\" or \"reader\""),
+            "{wrong}: {refused}"
+        );
+        assert!(!refused.contains(&format!("{wrong:?}")), "{refused}");
     }
 }
 

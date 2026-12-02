@@ -1,6 +1,7 @@
-//! The submit call: `SubmitJob` (design section 5.3, steps 1 to 4). The checks of a
-//! submitted job are in `validate.rs`. The group's own state is [`Ctx`], set through
-//! [`JobApi::with_submit`]: the ceiling on a job's wall limit and where admission asks
+//! The submit call: `SubmitJob` (design section 5.3, steps 1 to 4). A caller of the role
+//! `reader` never reaches it: the service refuses its submit `PERMISSION_DENIED` `read-only`
+//! before any step below. The checks of a submitted job are in `validate.rs`. The group's
+//! own state is [`Ctx`], set through [`JobApi::with_submit`]: the ceiling on a job's wall limit and where admission asks
 //! whether anything could ever serve a job. A context without them ([`Ctx::default`])
 //! answers `UNIMPLEMENTED`.
 //!

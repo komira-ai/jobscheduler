@@ -22,7 +22,8 @@
 //!
 //! A job of another client, asked for by a caller of the role `client`, is answered as one
 //! with no row (`unknown-job`, before any other check of the job), and a listing of such a
-//! caller keeps its own jobs only ([`super::roles`]).
+//! caller keeps its own jobs only ([`super::roles`]). A caller of the role `reader` or
+//! `operator` reads and lists every job.
 //!
 //! A swept job has no tombstone: it is the same unknown job as one that never existed.
 //! `GetJob` and `ListJobs` show a job until it is swept, its retention end passed or not.
@@ -237,7 +238,7 @@ impl Reads<'_> {
         let found = self.0.on_tables(move |jobs| jobs.get_job(&id)).await;
         let found = found.map_err(|error| read_failed(&error))?;
         let job = found.ok_or_else(unknown_job)?;
-        match caller.owns(&job) {
+        match caller.reads(&job) {
             true => Ok(job),
             false => Err(hidden()),
         }

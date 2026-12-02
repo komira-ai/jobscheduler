@@ -36,7 +36,7 @@ status 2 and before the file is read: `--listen: not allowed with --config; set 
 | `--cold-cpu-millis-on <OS=MILLIS>` | `server.cold_cpu_millis_on`, a table such as `{ macos = 1000 }`: the CPU a queued job whose `os` constraint is that operating system (the name as the job gives it) books in place of the cold CPU while neither its class, its fallback class nor its client has a run with a CPU sample ([sizing.md](sizing.md), section 7.7). The millicores are whole numbers from `250` to `4294967295`; a value outside them, negative or not an integer, and an empty name, are refused at start naming the key. A job of any other `os`, or of none, books `server.cold_cpu_millis`. A CPU above a quarter of the most cores a registered host has books that quarter. The flag is repeatable, each operating system once (one given twice is refused at start), and is refused without `--agent-pool-config` |
 | none (the file only) | `server.alert_webhook_url`, `server.alert_webhook_token_file` and `server.alert_repeat_after`: every alert of the scaler, and the store's `store:unreachable`, is also POSTed as `{source, key, text}` JSON to the URL (`https`, or `http` to a loopback address) when it begins to hold, again every `alert_repeat_after` (default 1h, plus up to one tick and the receiver's latency) while it holds, and again if it clears and returns; delivery is off the tick path; the token file is owner-only and holds the bearer token the receiver wants; both other keys are refused without the URL |
 | `--token-file` | `server.client_token_file` |
-| `--client-token NAME=PATH` or `NAME:ROLE=PATH` (repeatable) | a `[[client]]` table with `name`, `token_file` and, optionally, `role` (`"client"`, the default, or `"operator"`): one more client of the job service (see "The job service's port" below); refused without `--job-listen` (`server.job_listen`) |
+| `--client-token NAME=PATH` or `NAME:ROLE=PATH` (repeatable) | a `[[client]]` table with `name`, `token_file` and, optionally, `role` (`"client"`, the default, `"reader"` or `"operator"`): one more client of the job service (see "The job service's port" below); refused without `--job-listen` (`server.job_listen`) |
 | `--pool-config` | removed: refused at start with the migration of [Migrating an agentless pool](#migrating-an-agentless-pool); a `[[pool]]` with `provider = { kind = "static", hosts_file = ... }` is refused the same way |
 | `--agent-pool-config` | a `[[pool]]` with `kind = "joined"` for machines started by hand (the pool's shape and timing are its keys), or with an elastic provider for machines the server launches |
 | `--agent-token-file` | `join_token_file` of that pool: both are accepted, hidden from help and not read (a path that does not exist still starts), and each one given prints one warning at start naming it and saying it is ignored because agents are admitted by host certificate only (the way `placement` is accepted and ignored). They stay because the deployed stack passes `--agent-token-file` and a release deploys automatically. `--require-host-credential` and `server.require_host_credential` are treated the same way |
@@ -57,7 +57,7 @@ table:
 [[client]]
 name       = "ci"                             # 1 to 40 bytes of letters, digits, '.', '_' and '-'; unique; not "default"
 token_file = "/run/credentials/js/ci-token"   # owner-only (0600 or 0400), one token of at least 32 bytes, as client_token_file
-role       = "client"                         # optional: "client" (the default) or "operator"; anything else is refused
+role       = "client"                         # optional: "client" (the default), "reader" or "operator"; anything else is refused
 class      = "pr-check"                       # optional: "default" (the default), "pr-check" or "release"; anything else is refused
 ```
 
@@ -71,7 +71,8 @@ A start is refused, naming the entry and never the token, for two clients of one
 one, a short token, a token file others can read, and the same token in two entries. The server keeps each named client's token only as its SHA-256 digest, compares a presented token with every
 client's, records the client's name on each job it submits (`Job.client`, and the `client` filter of `ListJobs`), and logs the
 client, its role, the target and the outcome on each call's line. A `client` reads, lists and cancels only its own jobs and makes no
-fleet call; an `operator`, and `default` always, may call everything on every job. An entry with no role is a `client`, so an entry
+fleet call; a `reader` reads and lists every job (`GetJob`, `GetResult`, `GetLogs`, `ListJobs`) and is refused every other call; an
+`operator`, and `default` always, may call everything on every job. An entry with no role is a `client`, so an entry
 whose holder calls the fleet calls or cancels other clients' jobs needs `role = "operator"` (the role model is in
 [http-gateway.md](../http-gateway.md), "Clients, roles and token reload"). Every tick reads each named client's token file again:
 to rotate or revoke a token, write the new token into its file, and the old one is refused from the request after the next tick;

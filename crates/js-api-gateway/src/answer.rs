@@ -134,6 +134,7 @@ impl Answer {
             },
             Code::PermissionDenied => match message {
                 "operator-only" => Self::coded(StatusCode::FORBIDDEN, "operator-only"),
+                "read-only" => Self::coded(StatusCode::FORBIDDEN, "read-only"),
                 _ => Self::internal(),
             },
             Code::Unimplemented => Self::coded(StatusCode::NOT_IMPLEMENTED, "unimplemented"),

@@ -1,7 +1,8 @@
 //! The roles of the job service's clients over the transports, in one process: what a
 //! `client` and an `operator` may call (every method, on its own job, another client's and
 //! one recorded with no client), and the one log line of every call, with who called, what it
-//! named and how it ended. No socket is bound and nothing sleeps.
+//! named and how it ended. No socket is bound and nothing sleeps. A `reader`'s calls are in
+//! `access_reader_tests.rs`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -40,6 +41,9 @@ use crate::config::{Clients, Entry, LiveClients, Role, parse_token};
 use crate::hosts::HostList;
 use crate::status::PoolsView;
 
+/// The token of `bridge`, a reader.
+pub(super) const READER: &str = "bridge-token-0123456789-abcdefghijklmn";
+
 /// The token of `ci`, a client.
 pub(super) const CI: &str = "ci-token-0123456789-abcdefghijklmnopqrst";
 
@@ -49,12 +53,13 @@ const KBF: &str = "kbf-token-0123456789-abcdefghijklmnopqrs";
 /// The token of `ops`, an operator.
 pub(super) const OPS: &str = "ops-token-0123456789-abcdefghijklmnopqrs";
 
-/// The clients `default` (operator, [`TOKEN`]), `ci` and `kbf` (clients) and `ops`
-/// (operator).
+/// The clients `default` (operator, [`TOKEN`]), `bridge` (reader), `ci` and `kbf` (clients)
+/// and `ops` (operator).
 pub(super) fn clients() -> LiveClients {
     let token = |text: &str| parse_token(text.as_bytes()).expect("a valid token");
     let mut clients = Clients::only(&token(TOKEN), "--token-file");
     for (name, role, text) in [
+        ("bridge", Role::Reader, READER),
         ("ci", Role::Client, CI),
         ("kbf", Role::Client, KBF),
         ("ops", Role::Operator, OPS),
@@ -149,7 +154,7 @@ impl Pools for NoPools {
 
 /// The service over fresh tables, with a served submit that admits every job and a served
 /// fleet group, behind the bearer layer of [`clients`].
-async fn served() -> Writes {
+pub(super) async fn served() -> Writes {
     let clock = Arc::new(ManualClock::default());
     clock.advance(Duration::from_millis(START_MS));
     let (_, jobs) = tables_on(Arc::clone(&clock), Retention::DEFAULT);
@@ -163,7 +168,7 @@ async fn served() -> Writes {
 }
 
 /// The code and message of an answer, `(OK, "")` for a response.
-fn status<T>(answer: Result<T, Status>) -> (Code, String) {
+pub(super) fn status<T>(answer: Result<T, Status>) -> (Code, String) {
     match answer {
         Ok(_) => (Code::Ok, String::new()),
         Err(status) => (status.code(), status.message().to_owned()),
@@ -172,7 +177,7 @@ fn status<T>(answer: Result<T, Status>) -> (Code, String) {
 
 /// The calls of the matrix, each made with a token over gRPC.
 #[derive(Debug, Clone, Copy)]
-enum Call {
+pub(super) enum Call {
     Submit(&'static str),
     Get(&'static str),
     Result(&'static str),
@@ -190,7 +195,7 @@ enum Call {
 }
 
 /// The code and message `call` is answered with `token`.
-async fn answer(rig: &Writes, token: &str, call: Call) -> (Code, String) {
+pub(super) async fn answer(rig: &Writes, token: &str, call: Call) -> (Code, String) {
     let job = |id: &str| id.to_owned();
     match call {
         Call::Submit(id) => {
@@ -315,7 +320,7 @@ pub(super) fn recorded(rig: &Writes, id: &str, client: Option<&str>) {
 }
 
 /// The ids `ListJobs` answers `token`, with the filter `client`.
-async fn listed(rig: &Writes, token: &str, client: Option<&str>) -> Vec<String> {
+pub(super) async fn listed(rig: &Writes, token: &str, client: Option<&str>) -> Vec<String> {
     let request = ListJobsRequest {
         client: client.map(str::to_owned),
         ..ListJobsRequest::default()
@@ -328,7 +333,7 @@ async fn listed(rig: &Writes, token: &str, client: Option<&str>) -> Vec<String> 
 }
 
 /// Whether the cancel of the job `id` was asked for.
-fn cancel_asked(rig: &Writes, id: &str) -> bool {
+pub(super) fn cancel_asked(rig: &Writes, id: &str) -> bool {
     let job = rig.jobs.get_job(&job_id(id)).expect("read");
     job.expect("the job is recorded").cancel_requested
 }
@@ -433,7 +438,7 @@ async fn each_role_is_answered_as_the_role_table_says() {
 }
 
 /// Whether the job `id` has ended.
-fn job_ended(rig: &Writes, id: &str) -> bool {
+pub(super) fn job_ended(rig: &Writes, id: &str) -> bool {
     let job = rig.jobs.get_job(&job_id(id)).expect("read");
     job.expect("the job is recorded").state.is_ended()
 }
@@ -554,7 +559,7 @@ impl Subscriber for Events {
 }
 
 /// The fields every call's line must carry, as `(name, value)`.
-fn line(
+pub(super) fn line(
     call: &str,
     client: &str,
     role: &str,
@@ -713,7 +718,7 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
     }
     for event in &seen {
         for value in event.fields.values() {
-            for token in [CI, OPS, KBF, TOKEN] {
+            for token in [CI, OPS, KBF, READER, TOKEN] {
                 assert!(!value.contains(token), "{event:?}");
             }
         }
@@ -721,7 +726,7 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
 }
 
 /// The events of this crate at `level` among `events`.
-fn at(level: Level, events: &[Event]) -> Vec<&Event> {
+pub(super) fn at(level: Level, events: &[Event]) -> Vec<&Event> {
     events
         .iter()
         .filter(|event| event.level == level)

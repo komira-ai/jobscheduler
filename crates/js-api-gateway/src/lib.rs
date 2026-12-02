@@ -126,6 +126,7 @@
 //! | `RESOURCE_EXHAUSTED`, message `too-many-follows` | 429 | `too-many-follows` |
 //! | `UNAVAILABLE`, message `log-store-unavailable` | 503 | `log-store-unavailable` |
 //! | `PERMISSION_DENIED`, message `operator-only` (a fleet call of a client that is no operator) | 403 | `operator-only` |
+//! | `PERMISSION_DENIED`, message `read-only` (a submit or a cancel of a client of the role `reader`) | 403 | `read-only` |
 //! | `UNIMPLEMENTED` | 501 | `unimplemented` |
 //! | `INTERNAL`, message `state-write-failed` (a store write that failed) | 500 | `state-write-failed` |
 //! | `UNAVAILABLE`, message `state-write-failed` (a store write the store was too busy to take) | 503 | `state-write-failed` |
