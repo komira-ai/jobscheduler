@@ -42,8 +42,10 @@ pub struct UpdateInfo {
 }
 
 /// The plan to restart the unit on a new layout: the staged release carries a unit that
-/// differs from the installed one, so `cutover` waits, after the stop, for the unit's cgroup to
-/// hold no process before it starts the agent (see `cutover`).
+/// differs from the installed one, so `cutover` of an update that drains waits, after the stop,
+/// for the unit's cgroup to hold no process before it starts the agent (see `cutover`). An update
+/// that hands the runs over with a plan (every key that differs is one a start takes up, see
+/// `prepare`) stops and starts the unit with no such wait.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitRestart {

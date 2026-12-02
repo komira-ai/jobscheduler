@@ -76,6 +76,7 @@ mod steps_stale_record;
 mod steps_stale_record_forced;
 mod steps_taint_clearable;
 mod steps_unit;
+mod steps_unit_keys;
 mod steps_verify;
 mod unit_conformance;
 mod unit_files;
