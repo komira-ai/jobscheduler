@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
-use js_caps::{FULL_DISK_ACCESS, MEMORY_CAP_BYTES};
+use js_caps::{FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, UNIX_SOCKETS};
 use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
 use js_types::sched::usage::NodeLoad;
@@ -295,7 +295,9 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// places nothing (a request cannot name it), so only the listing carries it. The memory cap on
 /// the host's jobs ([`MEMORY_CAP_BYTES`]) is listed as the host is placed by it: the one its last
 /// hello reported, or none, whatever the pool's shape names, so an operator reads which hosts the
-/// placer may judge by memory curve.
+/// placer may judge by memory curve. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
+/// ([`LOCAL_MOUNTS`]) its agent gives a native job, so an operator reads which Macs take a job
+/// that asks for them.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
     let mut listed = host.shape.capabilities().clone();
     let claimed = host.claim.as_ref().map(Shape::capabilities);
@@ -305,9 +307,11 @@ fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
             .entry(FULL_DISK_ACCESS.to_owned())
             .or_insert_with(|| state.clone());
     }
-    listed.remove(MEMORY_CAP_BYTES);
-    let cap = claimed.and_then(|claim| claim.get(MEMORY_CAP_BYTES));
-    listed.extend(cap.map(|cap| (MEMORY_CAP_BYTES.to_owned(), cap.clone())));
+    for key in [MEMORY_CAP_BYTES, UNIX_SOCKETS, LOCAL_MOUNTS] {
+        listed.remove(key);
+        let value = claimed.and_then(|claim| claim.get(key));
+        listed.extend(value.map(|value| (key.to_owned(), value.clone())));
+    }
     listed
 }
 

@@ -4,7 +4,9 @@
 //! when it is `none`; and a job started with `local_mounts` mounts an NFS export served from
 //! `127.0.0.1` (by a small NFSv3 server this file runs) and a disk image attached with
 //! `hdiutil`, at directories below its run directory, as its slot account, and not without it.
-//! A mount a job leaves is gone when the run is removed, and the pool starts the next job.
+//! A mount a job leaves is gone when the run is removed, and the pool starts the next job. And
+//! nothing wider: a `loopback_unix` job cannot connect to a Unix socket outside its run
+//! directory, and a job with `local_mounts` cannot mount at its run directory or above it.
 //!
 //! Each test needs root for what the other tests of this package need it for: the pool makes
 //! and deletes the accounts the jobs run as. The mounts themselves are the job's own, made as

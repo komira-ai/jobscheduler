@@ -479,7 +479,8 @@ fn a_mac_is_placed_by_the_value_its_agent_reported_whatever_the_pool_names() {
     named.insert(LOCAL_MOUNTS.to_owned(), FLAG_SET.to_owned());
     let shape = Shape::new(pool_shape().resources().clone(), named);
     let name = ProviderId::new("builders").unwrap();
-    let naming = fixture_of(PoolConfig::new(name, class(), shape, 4));
+    let naming = PoolConfig::new(name, class(), shape, 4).with_exec(ExecMode::SandboxExec);
+    let naming = fixture_of(naming);
     let reported = mac("m", &[UNIX_SOCKETS, LOCAL_MOUNTS]);
     naming.hello(&reported, &cred("t")).unwrap();
     assert!(placed_on(
