@@ -390,6 +390,7 @@ fn ended(jobs: &ServerJobs, id: &str, logs: Option<LogReport>) -> HeldJob {
     );
     listed.logs = logs;
     HeldJob {
+        memory_bytes: None,
         job_id: id.to_owned(),
         state: HeldState::ExitedUnacked,
         result: Some(listed),

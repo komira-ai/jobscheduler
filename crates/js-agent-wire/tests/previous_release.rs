@@ -425,6 +425,7 @@ fn previous_agent_wire_reads_the_new_wire_types_without_error() {
 
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "job-1".into(),
             state: HeldState::ExitedUnacked,
             result: Some(JobResult {
@@ -537,6 +538,7 @@ fn an_old_agent_ignores_log_sink() {
 
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(JobResult {
@@ -596,6 +598,7 @@ fn an_old_agent_ignores_log_sink() {
 fn an_old_server_ignores_input_failure() {
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-43".into(),
             state: HeldState::ExitedUnacked,
             result: Some(JobResult {

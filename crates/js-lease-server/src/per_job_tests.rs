@@ -31,6 +31,7 @@ mod requeue;
 
 fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: job_id.to_owned(),
         state,
         result,

@@ -351,6 +351,7 @@ fn a_heartbeat_with_log_fields_stays_inside_the_totals_the_existing_test_fixes()
         stderr_dropped: u64::MAX,
     };
     let listing = |i: usize, logs: Option<LogReport>| HeldJob {
+        memory_bytes: None,
         job_id: wide(i),
         state: HeldState::ExitedUnacked,
         result: Some(JobResult {

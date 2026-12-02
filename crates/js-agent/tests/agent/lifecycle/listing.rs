@@ -15,8 +15,9 @@ use super::{Harness, job, names, reply_json};
 
 /// The entries a heartbeat takes at the longest ids: the body (65,536 bytes) less the
 /// largest load (28,672), the envelope (4,096) and one result at its largest (8,192) leaves
-/// 24,576 bytes, and an entry at a 128-byte id and its longest state weighs 167.
-const LISTABLE: usize = 147;
+/// 24,576 bytes, and an entry at a 128-byte id, at its longest state and the most memory a
+/// running job lists, weighs 190.
+const LISTABLE: usize = 129;
 
 /// An id of 128 bytes, the longest, ending in `i`.
 fn wide(i: usize) -> String {
@@ -133,7 +134,7 @@ fn starts_past_what_a_beat_lists_are_skipped_and_taken_again_once_results_go_out
 /// Asserts that a server that sends job starts and acknowledges nothing makes the agent take
 /// [`LISTABLE`] of them and skip the next as `Full`; that every job is listed in every
 /// heartbeat, each a job that ended; that the retired job ids of stops for jobs the agent does
-/// not hold go first, oldest first, as far as the entries leave room (62 of 96 at 128-byte
+/// not hold go first, oldest first, as far as the entries leave room (63 of 96 at 128-byte
 /// ids), and the results after them, oldest first, each beat's carried results the oldest
 /// jobs' and the rest listed without one; and that as the server acknowledges what each beat
 /// carries, every retired id and every result goes out once, in order, while each heartbeat
@@ -167,8 +168,8 @@ fn job_starts_past_what_a_beat_lists_are_skipped_and_results_and_retired_ids_wai
             .iter()
             .all(|j| j.state == HeldState::ExitedUnacked)
     );
-    // 147 entries of 167 bytes leave 8,219 of the 32,768: 62 retired ids of 131.
-    assert_eq!(first.retired_jobs, stops[..62]);
+    // 129 entries of 190 bytes leave 8,258 of the 32,768: 63 retired ids of 131.
+    assert_eq!(first.retired_jobs, stops[..63]);
     assert!(
         first.jobs.iter().all(|j| j.result.is_none()),
         "no room left"

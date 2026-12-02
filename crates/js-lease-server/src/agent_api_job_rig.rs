@@ -799,8 +799,7 @@ impl FakeAgent {
         }
     }
 
-    /// What its next heartbeat reports of its log credential: nothing for an agent that does
-    /// not upload.
+    /// What its next heartbeat reports of its log credential: none if it does not upload.
     pub(crate) fn log_state(&self) -> Option<LogGrantState> {
         self.uploads.then(|| LogGrantState {
             stale: self.stale,
@@ -811,6 +810,7 @@ impl FakeAgent {
     /// The job listing of its next heartbeat.
     pub(crate) fn listing(&self) -> Vec<HeldJob> {
         let listed = self.held.iter().map(|(job_id, held)| HeldJob {
+            memory_bytes: None,
             job_id: job_id.clone(),
             state: held.state,
             result: held.result.clone(),
