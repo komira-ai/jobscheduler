@@ -71,7 +71,8 @@ A start is refused, naming the entry and never the token, for two clients of one
 one, a short token, a token file others can read, and the same token in two entries. The server keeps each named client's token only as its SHA-256 digest, compares a presented token with every
 client's, records the client's name on each job it submits (`Job.client`, and the `client` filter of `ListJobs`), and logs the
 client, its role, the target and the outcome on each call's line. A `client` reads, lists and cancels only its own jobs and makes no
-fleet call; a `reader` reads and lists every job (`GetJob`, `GetResult`, `GetLogs`, `ListJobs`) and is refused every other call; an
+fleet call; a `reader` reads and lists every job (`GetJob`, `GetResult`, `GetLogs`, `ListJobs`), shown with every environment
+value and callback URL empty, and is refused every other call; an
 `operator`, and `default` always, may call everything on every job. An entry with no role is a `client`, so an entry
 whose holder calls the fleet calls or cancels other clients' jobs needs `role = "operator"` (the role model is in
 [http-gateway.md](../http-gateway.md), "Clients, roles and token reload"). Every tick reads each named client's token file again:

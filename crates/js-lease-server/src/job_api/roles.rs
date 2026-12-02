@@ -14,7 +14,10 @@
 //! another client is answered exactly as a job id with no row, so a client learns nothing of
 //! the jobs it does not own; only the call's log line ([`outcome`]) says `denied`. A reader
 //! reads every job, as an operator does, and changes nothing: its submit and cancel are
-//! refused before any job is read, so the refusal says nothing of the job either.
+//! refused before any job is read, so the refusal says nothing of the job either. A job a
+//! reader reads with `GetJob` or `ListJobs` shows every value of its environment empty (the
+//! names are kept) and its callback's URL empty ([`Caller::sees_secrets`]); the job's logs and
+//! result are not scrubbed.
 
 use std::error::Error;
 use std::fmt;
@@ -52,6 +55,16 @@ impl Caller {
     /// jobs recorded with its name.
     pub(crate) fn reads(&self, job: &JobRecord) -> bool {
         self.role == Role::Reader || self.owns(job)
+    }
+
+    /// Whether a job this caller reads shows the values of its environment and its callback's
+    /// URL: for a client (its own jobs) and an operator; not for a reader, which reads every
+    /// client's jobs and is shown each environment value and the callback URL empty.
+    pub(crate) fn sees_secrets(&self) -> bool {
+        match self.role {
+            Role::Client | Role::Operator => true,
+            Role::Reader => false,
+        }
     }
 
     /// The client whose jobs alone a listing of this caller may show: its own name for a

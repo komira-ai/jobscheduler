@@ -106,7 +106,8 @@ fn job_of(client: Option<&str>) -> JobRecord {
 /// and a job with no client: a client reads and owns its own job only and writes; a reader
 /// reads every job, owns none but its own (it never gets to a cancel or a retry, since it is
 /// refused `PERMISSION_DENIED` `read-only` before), is not held to its name in a listing, and
-/// is refused the fleet `operator-only`; an operator reads, owns and writes everything.
+/// is refused the fleet `operator-only`, and is the one role not shown a job's secrets; an
+/// operator reads, owns and writes everything.
 /// Catches a reader that may cancel, a reader whose listing is cut to its own jobs, a reader
 /// let through the fleet gate, and a write gate that also stops a client or an operator.
 #[test]
@@ -125,6 +126,10 @@ fn a_reader_reads_every_job_and_writes_nothing() {
         assert_eq!(jobs.map(|job| who.reads(job)), reads, "{who:?} reads");
         assert_eq!(jobs.map(|job| who.owns(job)), owns, "{who:?} owns");
     }
+    assert_eq!(
+        [&ci, &bridge, &ops].map(Caller::sees_secrets),
+        [true, false, true]
+    );
     assert!(ci.writes().is_ok());
     assert!(ops.writes().is_ok());
     let refused = bridge.writes().unwrap_err();

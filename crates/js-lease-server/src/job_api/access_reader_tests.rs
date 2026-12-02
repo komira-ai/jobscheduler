@@ -1,21 +1,28 @@
 //! The role `reader` over the transports, in one process: a reader reads every job (`GetJob`,
-//! `GetResult`, `GetLogs`, `ListJobs`) and is refused every other call by name, while a
-//! `client` and an `operator` keep the rights they had. No socket is bound and nothing sleeps.
+//! `GetResult`, `GetLogs`, `ListJobs`), with no environment value and no callback URL, and is
+//! refused every other call by name, while a `client` and an `operator` keep the rights they
+//! had. No socket is bound and nothing sleeps.
+
+use std::collections::BTreeMap;
 
 use axum::http::StatusCode;
+use js_jobs::{CallbackKey, ClientName, JobCallback, JobSpec, NewJob};
 use js_proto::v1::{
-    GetJobRequest, GetJobResponse, GetResultRequest, GetResultResponse, SubmitJobRequest,
+    self, GetJobRequest, GetJobResponse, GetResultRequest, GetResultResponse, ListJobsRequest,
+    ListJobsResponse, SubmitJobRequest,
 };
+use js_types::SigningKey;
 use serde_json::json;
 use tonic::Code;
 use tracing::Level;
 
 use super::access_tests::{
-    CI, Call, Events, OPS, READER, answer, at, cancel_asked, info, job_ended, line, listed,
+    CI, Call, Events, KBF, OPS, READER, answer, at, cancel_asked, info, job_ended, line, listed,
     recorded, served,
 };
 use super::read_tests::json_of;
 use super::writes_rig::{Writes, id as job_id, rows, to_json, wire};
+use crate::agent_api::job_rig::spec;
 
 /// The fleet calls, every one of which only an operator may make.
 const FLEET: [Call; 8] = [
@@ -310,5 +317,117 @@ async fn a_readers_calls_log_their_role_and_how_they_ended() {
         for value in event.fields.values() {
             assert!(!value.contains(READER), "{event:?}");
         }
+    }
+}
+
+/// The value of the environment variable `API_TOKEN` of the job `kbf-env`: a secret.
+const SECRET: &str = "s3cret-value-of-kbf";
+
+/// The callback URL of the job `kbf-env`, with a secret in its query string.
+const HOOK: &str = "https://hooks.example/kbf?token=hook-secret";
+
+/// Records the queued job `kbf-env` of `kbf`, whose environment is `API_TOKEN` = [`SECRET`]
+/// and `MODE` = `fast` and whose callback goes to [`HOOK`] within an hour.
+fn recorded_with_secrets(rig: &Writes) {
+    let env = BTreeMap::from([
+        ("API_TOKEN".to_owned(), SECRET.to_owned()),
+        ("MODE".to_owned(), "fast".to_owned()),
+    ]);
+    let callback = JobCallback {
+        url: HOOK.to_owned(),
+        key: CallbackKey::Key(SigningKey::new(vec![3; 32]).expect("a key")),
+        deadline_seconds: Some(3600),
+    };
+    let new = NewJob {
+        id: Some(job_id("kbf-env")),
+        spec: JobSpec {
+            env,
+            callback: Some(callback),
+            ..spec()
+        },
+        priority: 0,
+        client: Some(ClientName::parse("kbf").expect("a client name")),
+    };
+    rig.jobs.insert_queued(new).expect("recorded");
+}
+
+/// The environment and the callback of the job `id` as `GetJob` and as `ListJobs` show it to
+/// `token`, each as `(env, callback)`.
+async fn secrets_seen(
+    rig: &Writes,
+    token: &str,
+    id: &str,
+) -> [(BTreeMap<String, String>, Option<v1::Callback>); 2] {
+    let of = |job: v1::Job| {
+        let spec = job.spec.expect("a job carries its spec");
+        (spec.env.into_iter().collect(), spec.callback)
+    };
+    let request = GetJobRequest {
+        job_id: id.to_owned(),
+    };
+    let got: GetJobResponse = rig
+        .grpc_as(token, "GetJob", request)
+        .await
+        .expect("the job is read");
+    let page: ListJobsResponse = rig
+        .grpc_as(token, "ListJobs", ListJobsRequest::default())
+        .await
+        .expect("a listing");
+    let listed = page.jobs.into_iter().find(|job| job.id == id);
+    [
+        of(got.job.expect("an answer carries the job")),
+        of(listed.expect("the job is listed")),
+    ]
+}
+
+/// Asserts that `GetJob` and `ListJobs` show the reader `bridge` the job of another client
+/// with every value of its environment empty and its names kept, and its callback with an
+/// empty URL and its deadline kept, the whole message compared; while the operator `ops` and
+/// the job's own client `kbf` are shown the values and the URL as submitted; and that the
+/// gateway's answer to the reader holds neither the value nor any part of the URL. Catches a
+/// reader shown another client's secret through the job's environment or its callback URL, in
+/// one call or in the listing, over either transport, and a redaction that also blanks the
+/// operator's or the owner's view.
+#[tokio::test]
+async fn a_reader_is_shown_no_environment_value_or_callback_url() {
+    let rig = with_jobs().await;
+    recorded_with_secrets(&rig);
+    let callback = |url: &str| v1::Callback {
+        url: url.to_owned(),
+        signing_key: Vec::new(),
+        deadline_seconds: Some(3600),
+    };
+    let env = |token: &str, mode: &str| {
+        BTreeMap::from([
+            ("API_TOKEN".to_owned(), token.to_owned()),
+            ("MODE".to_owned(), mode.to_owned()),
+        ])
+    };
+    let redacted = (env("", ""), Some(callback("")));
+    let whole = (env(SECRET, "fast"), Some(callback(HOOK)));
+    assert_eq!(
+        secrets_seen(&rig, READER, "kbf-env").await,
+        [redacted.clone(), redacted]
+    );
+    for token in [OPS, KBF] {
+        assert_eq!(
+            secrets_seen(&rig, token, "kbf-env").await,
+            [whole.clone(), whole.clone()]
+        );
+    }
+    let plain = (BTreeMap::new(), None);
+    assert_eq!(
+        secrets_seen(&rig, READER, "kbf-job").await,
+        [plain.clone(), plain],
+        "a job with no environment and no callback is shown as it is"
+    );
+    for uri in ["/v1/jobs/kbf-env", "/v1/jobs"] {
+        let (status, body) = rig.http_as(READER, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        let body = String::from_utf8(body).expect("JSON is text");
+        for secret in [SECRET, "hooks.example", "hook-secret"] {
+            assert!(!body.contains(secret), "{uri}: {body}");
+        }
+        assert!(body.contains("API_TOKEN"), "{uri}: {body}");
     }
 }

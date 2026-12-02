@@ -48,7 +48,7 @@ pub(super) const READER: &str = "bridge-token-0123456789-abcdefghijklmn";
 pub(super) const CI: &str = "ci-token-0123456789-abcdefghijklmnopqrst";
 
 /// The token of `kbf`, a client.
-const KBF: &str = "kbf-token-0123456789-abcdefghijklmnopqrs";
+pub(super) const KBF: &str = "kbf-token-0123456789-abcdefghijklmnopqrs";
 
 /// The token of `ops`, an operator.
 pub(super) const OPS: &str = "ops-token-0123456789-abcdefghijklmnopqrs";

@@ -212,6 +212,26 @@ refused before any job is read, so the answer is `read-only` whether or not the 
 nothing is recorded or cancelled. A reader's listing takes the `client` filter like an
 operator's, and a job with no row is `unknown-job` to it as to anyone.
 
+**What a reader is shown.** A reader reads other clients' jobs, so `GetJob` and `ListJobs`
+leave out what a submitter puts a secret in:
+
+- `spec.env`: every variable is listed by name with an empty value. An operator, and the
+  client that submitted the job, see the values.
+- `spec.callback`: the URL is empty (its query string and path can hold a token); the deadline
+  and `callbackStatus` are shown. The signing key is empty for every caller.
+- `spec.files`: every file is named with empty contents, as for every caller.
+
+Every other field of a job is shown as to an operator: the image, the command and its
+arguments, the labels, the resources, the host, the times, the attempts and their outcomes, and
+the client. Put secrets in the environment or in files, never in the arguments or labels.
+
+`GetResult` and `GetLogs` are not scrubbed. A reader reads the result of every job (its exit
+code, its reason, its times, its resource usage and the tails of its standard output and
+standard error) and, with a stream,
+every page of the job's standard output and standard error for each attempt, live or stored,
+byte for byte as the job wrote them. Whatever a job prints, a reader can read; a job that
+prints a secret discloses it to every reader.
+
 A client's own jobs are the ones recorded with its name. A job recorded with no client
 (submitted before clients were named) belongs to no client, so only an operator can read or
 cancel it. When a client asks for another client's job, the answer is the same as for an id
@@ -259,7 +279,9 @@ shared between clients:
 
    or, with flags, `--client-token bridge:reader=/run/credentials/js/bridge-token`.
 3. Restart the server: a new client, like a change of role, is read at start. A restart ends
-   no job.
+   no job. A server of an earlier release refuses `role = "reader"` (and `NAME:reader=PATH`) at
+   start, naming the entry, so add the entry only once every server that reads the
+   configuration runs a release that has the role.
 4. Give the token to the service, which sends it as `Authorization: Bearer <token>`. Its calls
    log `client="bridge"` and `role="reader"`.
 
