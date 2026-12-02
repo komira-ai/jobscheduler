@@ -20,6 +20,8 @@
 //!   Then the sources left are named in a `provider-release-failed` finding and left to the
 //!   provider's own collection. It never taints the host, and it holds no slot: the run's
 //!   cleanup does not wait for it.
+//!   Each release names the principal class its source's `Prepare` named (kept with the source
+//!   and in its record).
 //! - **The calls that failed** are counted for the whole agent: the `Prepare`s a provider did
 //!   not serve and the calls sent again after a failure, both named in every
 //!   `provider-backoff` line.
@@ -439,6 +441,7 @@ impl Attached {
                     run_id: run_id.clone(),
                     attempt,
                     index,
+                    principal: owed.source.principal,
                 };
                 let provider = owed.source.provider.as_str();
                 let seed = seed(provider, &run_id, index);

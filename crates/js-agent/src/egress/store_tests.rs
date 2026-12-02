@@ -18,6 +18,7 @@ fn record(index: u32, level: JobNetwork, ports: &[PortMap]) -> Record {
     Record {
         index,
         level,
+        class: None,
         ports: ports.to_vec(),
     }
 }
@@ -270,4 +271,46 @@ fn a_record_that_cannot_be_read_is_listed_with_why() {
         Err("the level \"closed\" is not one".to_owned())
     );
     assert_eq!(by("portless"), Ok(record(4, JobNetwork::None, &[])));
+}
+
+/// Asserts that a record of a run of the class `target` carries it as `"class":"target"` right
+/// after the level, byte for byte, and reads back with it; that a record of no class has no such
+/// field (the text an earlier release wrote, which reads back with no class); and that a class
+/// this release does not know makes the record unreadable, named in the listing. Catches a
+/// class lost between the write and the read (the adopting agent would put the run's interface
+/// in the host's set), a field every record grows, and an unknown class read as none.
+#[test]
+fn a_record_names_its_egress_class_only_when_it_has_one() {
+    let root = scratch("class");
+    let store = Store::open(&root).expect("opened");
+    let target = Record {
+        class: Some(EgressClass::Target),
+        ..record(3, JobNetwork::AllowList, &[port(8080, 80)])
+    };
+    let plain = record(4, JobNetwork::AllowList, &[]);
+    store.write("targeted", &target).expect("written");
+    store.write("plain", &plain).expect("written");
+    let text = |name: &str| fs::read_to_string(store.dir().join(name)).expect("read");
+    assert_eq!(
+        text("targeted.json"),
+        r#"{"version":1,"index":3,"level":"allow-list","class":"target","ports":[{"host":8080,"container":80}]}"#
+    );
+    assert_eq!(
+        text("plain.json"),
+        r#"{"version":1,"index":4,"level":"allow-list","ports":[]}"#
+    );
+    fs::write(
+        store.dir().join("unknown.json"),
+        r#"{"version":1,"index":5,"level":"allow-list","class":"build","ports":[]}"#,
+    )
+    .expect("file");
+    let read = store.records().expect("listed");
+    assert_eq!(read[0], ("plain".to_owned(), Ok(plain)));
+    assert_eq!(read[1], ("targeted".to_owned(), Ok(target)));
+    assert_eq!(read[2].0, "unknown");
+    let why = read[2].1.clone().expect_err("an unknown class");
+    assert!(
+        why.starts_with("not a record: unknown variant `build`"),
+        "{why}"
+    );
 }

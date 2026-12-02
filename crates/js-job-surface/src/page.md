@@ -170,3 +170,24 @@ flag is `--id`, and `js` draws a random id when it is not given, so that a submi
 was lost can be run again as it was. Reading the job service fails when the call or the field
 is gone, so the entry cannot fall out of date unnoticed; an additive option in the definition
 would replace it.
+
+The id that key names is 1 to 100 bytes of letters, digits, `.`, `_` and `-` (a build
+target's key of 64 hex digits, a separator and a platform suffix fits). A submit with another
+id is refused `INVALID_ARGUMENT` with the text `field: spec.jobId: <fault>`, where the fault
+is `has a byte other than a letter, a digit, '.', '_' or '-' at offset N` (the offset, in
+bytes counted from 0, of the first such byte, judged before the length) or `is N bytes, more
+than 100`; the text never holds the id, and `js` shows it after `rejected: `. Over HTTP
+the gateway checks the id first and answers 400 `invalid-argument` with the same text after
+`spec.jobId: ` as its `field`. A read, cancel or log call with a bad id is refused as before,
+`field: jobId`, with no offset.
+
+Submitting an id twice is one job. While the first is queued or running, a submit with the same
+id and the same job (every field but the priority) answers that same job, so the work runs
+once; after it ended, the submit answers the ended job in its recorded state, and `GetResult`
+returns the same result to every caller that reads it. The same id with a different job is
+refused `job-id-conflict`. A job whose id is over 63 bytes has no live logs: the log store's
+object layout takes ids of at most 63 bytes (its attempt segment is 64 hex digits and must
+never be a job id), so the server builds the job no log sink and `GetLogs` answers
+`no-live-logs`; the job itself runs and ends as any other. A server released before ids over
+63 bytes reads a stored job whose id is longer as no job (its rows do not decode there), so a
+server is rolled back past this only once no such job is kept.

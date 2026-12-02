@@ -58,14 +58,31 @@ table:
 name       = "ci"                             # 1 to 40 bytes of letters, digits, '.', '_' and '-'; unique; not "default"
 token_file = "/run/credentials/js/ci-token"   # owner-only (0600 or 0400), one token of at least 32 bytes, as client_token_file
 role       = "client"                         # optional: "client" (the default) or "operator"; anything else is refused
-class      = "pr-check"                       # optional: "default" (the default), "pr-check" or "release"; anything else is refused
+class      = "pr-check"                       # optional: "default" (the default), "pr-check", "target" or "release"; anything else is refused
+trusted    = false                            # optional: true or false (the default); anything that is not a boolean is refused
 ```
 
 The `class` is the priority class of every job the client submits ([queue-place.md](queue-place.md)): a release job goes ahead of
 the pull-request checks submitted less than 30 minutes before it, and a check ahead of the default class's jobs likewise. No
 request names a class, and a `client`'s request is recorded at priority 0 whatever priority it asks (only an `operator` sets
 one), so a client's jobs are raised only by its entry here; give release workflows a client of their own. A
-change of class takes a restart, as a change of role does, and applies to the jobs submitted after it.
+change of class takes a restart, as a change of role does, and applies to the jobs submitted after it. The class `target` is the
+work of one build target: it ranks with `pr-check` in the queue (one step over `default`, [queue-place.md](queue-place.md)) and has
+no wait family of its own in the metrics below (its waits count in `js_queue_wait_seconds` alone, as a `default` job's do). It also
+sets the job apart where it may reach: a start of a `target` job that runs in a container at the network level `allow-list` names
+the egress class `target` to the agent, which gives it the agent's `--egress-target-allow` list instead of the host's
+(`docs/design/agent-egress.md`), and the server sends it only to a host whose hello reports `egress-target=yes`, so a start for a
+host that does not is not sent (the job waits as placed, and the start timeout ends it). A native (Mac) job never carries the
+egress class: its allow-list is the host's packet filter. A row of class `target` read by a server of a release from before the
+class is of class `default` there (the class byte is one it does not know, and it keeps the byte), so the job is ordered by its
+submit as a default job is.
+
+The `trusted` key says whether the client's jobs are trusted. The server sends it with every start as the principal class
+(`trusted` or `untrusted`), which the agent passes to the node-local mount providers of the job's trees with each source, so a
+provider can keep what an untrusted job wrote apart from what a trusted one wrote. It is read from the configuration at the start of
+each job, not recorded on the job's row, so a restart that changes it applies to the jobs not yet started; a job with no recorded
+client, and one whose client the configuration no longer names, is untrusted, as is a client with no `trusted` key. A change of
+`trusted` takes a restart, as a change of class does.
 
 A start is refused, naming the entry and never the token, for two clients of one name, a client named `default`, a name that is not
 one, a short token, a token file others can read, and the same token in two entries. The server keeps each named client's token only as its SHA-256 digest, compares a presented token with every

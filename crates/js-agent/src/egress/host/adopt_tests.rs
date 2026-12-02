@@ -6,9 +6,13 @@
 
 use std::net::Ipv4Addr;
 
+use js_agent_wire::EgressClass;
+
 use super::super::tests::records::{forwarding, put, scratch, store_in};
+use super::super::tests::target::targeted;
 use super::super::tests::{Fake, links};
 use super::*;
+use crate::egress::ruleset::{IFACE_SET, OPEN_SET, TARGET_SET};
 
 fn forward(host: u16, last: u8, container: u16, iface: &str) -> Forward {
     Forward {
@@ -101,7 +105,7 @@ fn found_keeps_usable_records_names_why_it_drops_the_rest_and_finds_the_strays()
     let kept = |index, ports: &[(u16, u16)], forwards| Kept {
         index,
         level: JobNetwork::AllowList,
-        set: IFACE_SET,
+        set: Some(IFACE_SET),
         ports: ports
             .iter()
             .map(|&(host, container)| port(host, container))
@@ -184,7 +188,7 @@ fn what_is_kept_is_put_back_as_members_then_forwards_and_its_blocks_stay_in_use(
                 kept(
                     2,
                     JobNetwork::AllowList,
-                    IFACE_SET,
+                    Some(IFACE_SET),
                     vec![forward(9000, 10, 90, "jsv2")],
                 ),
             ),
@@ -193,13 +197,13 @@ fn what_is_kept_is_put_back_as_members_then_forwards_and_its_blocks_stay_in_use(
                 kept(
                     0,
                     JobNetwork::Open,
-                    OPEN_SET,
+                    Some(OPEN_SET),
                     vec![forward(8080, 2, 80, "jsv0")],
                 ),
             ),
             (
                 "run-1".to_owned(),
-                kept(1, JobNetwork::AllowList, IFACE_SET, Vec::new()),
+                kept(1, JobNetwork::AllowList, Some(IFACE_SET), Vec::new()),
             ),
         ]),
         unusable: vec![("old".to_owned(), "why".to_owned())],
@@ -216,4 +220,73 @@ fn what_is_kept_is_put_back_as_members_then_forwards_and_its_blocks_stay_in_use(
         )
     );
     assert_eq!(left.blocks(), BTreeSet::from([0, 1, 2, 5]));
+}
+
+/// The set each kept run's interface goes back in, by run.
+fn sets(left: &Left) -> Vec<(&str, Option<&'static str>)> {
+    left.kept
+        .iter()
+        .map(|(run, kept)| (run.as_str(), kept.set))
+        .collect()
+}
+
+/// Asserts that the set a kept interface goes back in is the one its record's level and class
+/// name under this agent's configuration: a run of no class in `jobifs`, an `open` run in
+/// `openifs` whatever its class, a run of the class `target` in `targetifs` when the agent has
+/// target endpoints and in none when it has none; and that `text` names a member only for a run
+/// that has a set. Catches a hand-over that puts a target run's interface in the host's list or
+/// in a set the ruleset does not declare.
+#[test]
+fn a_kept_run_goes_back_in_the_set_its_class_names_under_this_agents_configuration() {
+    let dir = scratch("found-class");
+    let store = store_in(&dir);
+    let record = |index, level, class| Record {
+        index,
+        level,
+        class,
+        ports: Vec::new(),
+    };
+    let target = Some(EgressClass::Target);
+    let runs = [
+        ("plain", record(0, JobNetwork::AllowList, None)),
+        ("target", record(1, JobNetwork::AllowList, target)),
+        ("wide", record(2, JobNetwork::Open, target)),
+    ];
+    for (run, record) in &runs {
+        store.write(run, record).expect("a record");
+    }
+    let fake = Fake::new();
+    fake.answer("link show", Ok(links(&["jsv0", "jsv1", "jsv2"])));
+    let left_under = |config: &Config| found(&*fake, config, Some(&store)).expect("found");
+
+    let left = left_under(&targeted("open", &["192.0.2.20:443"]));
+    assert_eq!(
+        sets(&left),
+        [
+            ("plain", Some(IFACE_SET)),
+            ("target", Some(TARGET_SET)),
+            ("wide", Some(OPEN_SET)),
+        ]
+    );
+    assert_eq!(
+        left.text(),
+        "add element inet js_crun_egress jobifs { \"jsv0\" }\n\
+         add element inet js_crun_egress targetifs { \"jsv1\" }\n\
+         add element inet js_crun_egress openifs { \"jsv2\" }\n"
+    );
+
+    let left = left_under(&targeted("open", &[]));
+    assert_eq!(
+        sets(&left),
+        [
+            ("plain", Some(IFACE_SET)),
+            ("target", None),
+            ("wide", Some(OPEN_SET)),
+        ]
+    );
+    assert_eq!(
+        left.text(),
+        "add element inet js_crun_egress jobifs { \"jsv0\" }\n\
+         add element inet js_crun_egress openifs { \"jsv2\" }\n"
+    );
 }

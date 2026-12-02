@@ -29,8 +29,9 @@ fn the_pass_sink_passes_each_placement_on_with_its_class() {
 
 /// Asserts that a placed job's wait counts in `js_queue_wait_seconds` whatever its class, and in
 /// the family of its class only: release in `js_queue_wait_release_seconds`, pr-check in
-/// `js_queue_wait_pr_check_seconds`, the default class in neither. Catches a wait counted in the
-/// wrong class's family, or a default-class job counted as one of them.
+/// `js_queue_wait_pr_check_seconds`, the default class and the class target in neither. Catches a
+/// wait counted in the wrong class's family, or a default-class or target-class job counted as
+/// one of them.
 #[test]
 fn a_placed_jobs_wait_counts_in_the_family_of_its_class_only() {
     let recorder = Recorder::default();
@@ -47,5 +48,7 @@ fn a_placed_jobs_wait_counts_in_the_family_of_its_class_only() {
     assert_eq!(counts(&recorder), (2, 1, 0));
     recorder.job_placed_as(Duration::from_secs(2), JobClass::PrCheck);
     assert_eq!(counts(&recorder), (3, 1, 1));
-    assert_eq!(recorder.placed.load(Ordering::Relaxed), 3);
+    recorder.job_placed_as(Duration::from_secs(2), JobClass::Target);
+    assert_eq!(counts(&recorder), (4, 1, 1));
+    assert_eq!(recorder.placed.load(Ordering::Relaxed), 4);
 }

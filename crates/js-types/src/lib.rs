@@ -98,7 +98,7 @@ pub use job::{
     DISK_GIB_KEY, EXEC_KEY, ExecMode, ImageDigestRef, ImageRefError, JobContainer, OS_VERSION_KEY,
     Os, PlatformConflict, Requirements, RequirementsError, UnknownExecMode, UnknownOs,
 };
-pub use job_id::{JobId, JobIdError, MAX_JOB_ID_LEN};
+pub use job_id::{JobId, JobIdError, JobIdFault, MAX_JOB_ID_LEN};
 pub use labels::{LabelError, Labels, RESERVED_PREFIX, ReservedKey};
 pub use memory::{MEMORY_PERCENT_KEY, MemoryHeadroom, MemoryPercent, MemoryPercentError};
 pub use memory_series::{MEMORY_SERIES_BYTES_PER_POINT, MEMORY_SERIES_MAX_POINTS, MemorySeries};

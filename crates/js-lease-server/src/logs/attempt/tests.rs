@@ -42,9 +42,9 @@ fn template(text: &str) -> SinkTemplate {
 /// the start's sink carries those prefixes; and that over four job ids, two hosts and 40
 /// attempts no attempt's prefix is the prefix of another's, among them a job whose id is the
 /// first 63 hex digits of another job's segment and one whose id ends as an attempt marker
-/// (`x_a2`), while the 64-digit segment itself is no job id. Catches a later attempt that
-/// reuses attempt 1's keys, a change to the keys of jobs without retries, and an attempt's
-/// keys that another job's could hold.
+/// (`x_a2`), while the 64-digit segment, which is a valid job id, is given no prefix. Catches
+/// a later attempt that reuses attempt 1's keys, a change to the keys of jobs without
+/// retries, and an attempt's keys that another job's could hold.
 #[test]
 fn each_attempt_gets_its_own_log_prefix() {
     let js = log_prefix("js");
@@ -76,7 +76,7 @@ fn each_attempt_gets_its_own_log_prefix() {
     );
 
     let lookalike = &BUILD_42_SECOND[..63];
-    assert!(JobId::parse(BUILD_42_SECOND).is_err());
+    assert!(JobId::parse(BUILD_42_SECOND).is_ok());
     assert_eq!(attempt_prefix(&js, "host-a", BUILD_42_SECOND, 1), None);
     let mut prefixes = Vec::new();
     for job in ["build-42", "x_a2", lookalike, "a"] {
@@ -93,6 +93,32 @@ fn each_attempt_gets_its_own_log_prefix() {
             assert!(i == j || !other.starts_with(one.as_str()), "{one} {other}");
         }
     }
+}
+
+/// Asserts that a job id of 64 to 100 bytes, which the job service accepts, is built no sink
+/// at any attempt (the job runs without live logs), whether it is 64 hex digits, a target
+/// key with its platform suffix or the longest id, while an id of 63 bytes still is, and that
+/// no prefix is built for it by [`attempt_prefix`] either. Catches a long id given a prefix
+/// whose last segment could be the segment of another job's later attempt, and a start
+/// failed for want of a sink.
+#[test]
+fn a_job_id_over_63_bytes_runs_without_live_logs() {
+    let sinks = template("js");
+    let key_id = format!("{}-linux-x86_64", "0123456789abcdef".repeat(4));
+    let longest = "k".repeat(js_jobs::MAX_JOB_ID_LEN);
+    for long in [BUILD_42_SECOND, key_id.as_str(), longest.as_str()] {
+        assert!(JobId::parse(long).is_ok(), "{long}");
+        for attempt in [1, 2] {
+            assert_eq!(sinks.sink_for("host-a", long, attempt), None, "{long}");
+            assert_eq!(
+                attempt_prefix(&log_prefix("js"), "host-a", long, attempt),
+                None,
+                "{long}"
+            );
+        }
+    }
+    let kept = "k".repeat(63);
+    assert!(sinks.sink_for("host-a", &kept, 1).is_some());
 }
 
 /// The `[logs]` table of an STS sink under the log prefix `text`.

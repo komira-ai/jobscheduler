@@ -244,6 +244,7 @@ impl JobApi {
 /// The answer to a submitted job that `fault` refuses.
 fn refused(fault: Fault) -> Status {
     match fault {
+        Fault::JobId(why) => Status::invalid_argument(format!("field: spec.jobId: {why}")),
         Fault::Field(field) => Status::invalid_argument(format!("field: {field}")),
         Fault::Wire(field, code) => Status::invalid_argument(format!("field: {field}: {code}")),
         Fault::Port(at, field) => {

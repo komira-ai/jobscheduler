@@ -291,6 +291,8 @@ pub fn start(dir: &Scratch, machine: &FakeMachine) -> Worker {
 /// limit, the image of a job pinned by digest and nothing else asked of it.
 pub fn job_start(id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: id.to_owned(),
         allocation_id: format!("alloc-{id}"),
         image: "registry.example/job:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),

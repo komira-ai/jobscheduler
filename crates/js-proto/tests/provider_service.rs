@@ -18,7 +18,7 @@ use js_proto::provider::v1::mount_provider_server::{
 };
 use js_proto::provider::v1::{
     KeptAttempt, MountMode, MountRequest, MountResponse, PrepareRequest, PrepareResponse,
-    ReleaseRequest, ReleaseResponse, Source, SweepRequest, SweepResponse,
+    PrincipalClass, ReleaseRequest, ReleaseResponse, Source, SweepRequest, SweepResponse,
 };
 use prost::Message;
 use prost::encoding::{WireType, encode_key, encode_varint};
@@ -130,6 +130,7 @@ fn source() -> Source {
         run: "js.job-1".to_owned(),
         index: 2,
         attempt: 0,
+        principal_class: 0,
     }
 }
 
@@ -138,6 +139,22 @@ fn source_with_attempt() -> Source {
     Source {
         attempt: 3,
         ..source()
+    }
+}
+
+/// [`source_with_attempt`] of a client the job service marks trusted.
+fn source_trusted() -> Source {
+    Source {
+        principal_class: PrincipalClass::Trusted as i32,
+        ..source_with_attempt()
+    }
+}
+
+/// [`source_with_attempt`] of any other client.
+fn source_untrusted() -> Source {
+    Source {
+        principal_class: PrincipalClass::Untrusted as i32,
+        ..source_with_attempt()
     }
 }
 
@@ -200,10 +217,13 @@ fn sweep_response() -> SweepResponse {
 /// and decodes from them with unknown fields of every wire type appended; and that the
 /// golden holds no other line. The lines of `Source` and `SweepRequest` without an attempt
 /// are the bytes of an agent before attempts were counted: a reader of attempts reads them as
-/// attempt 0, and attempt 0 is not written, so each side reads the other's. It catches a
+/// attempt 0, and attempt 0 is not written, so each side reads the other's; so are the lines
+/// of `Source` and the others without a principal class, the bytes of an agent before it, which
+/// a reader of it reads as unspecified, which is not written either. It catches a
 /// renumbered, retyped or reordered field, a field that does not skip an unknown one, an
-/// attempt of 0 that is written (an older provider would still skip it, but the bytes would no
-/// longer be an older agent's), and a message the golden does not pin.
+/// attempt of 0 or a principal class of 0 that is written (an older provider would still skip
+/// it, but the bytes would no longer be an older agent's), and a message the golden does not
+/// pin.
 #[test]
 fn every_message_of_the_protocol_has_its_golden_bytes() {
     let golden = golden();
@@ -217,13 +237,15 @@ fn every_message_of_the_protocol_has_its_golden_bytes() {
     holds(&golden, "SweepRequest", &sweep_request());
     holds(&golden, "SweepResponse", &sweep_response());
     holds(&golden, "SourceWithAttempt", &source_with_attempt());
+    holds(&golden, "SourceTrusted", &source_trusted());
+    holds(&golden, "SourceUntrusted", &source_untrusted());
     holds(&golden, "KeptAttempt", &kept_attempt());
     holds(
         &golden,
         "SweepRequestWithAttempts",
         &sweep_request_with_attempts(),
     );
-    assert_eq!(golden.len(), 12);
+    assert_eq!(golden.len(), 14);
 }
 
 /// Asserts the numbers of the mount mode and how a request reads one: the four values at 0 to
@@ -251,6 +273,38 @@ fn the_mount_mode_has_its_numbers_and_keeps_a_later_one() {
     let absent = PrepareRequest::decode(&b""[..]).expect("an empty request decodes");
     assert_eq!(absent.mode(), MountMode::Unspecified);
     assert_eq!(absent.source, None);
+}
+
+/// Asserts the numbers of the principal class and how a source reads one: the three values at
+/// 0 to 2, a number this version does not name kept as the raw number through a decode and an
+/// encode and read as unspecified by the accessor, and a source of an agent before the field
+/// read as unspecified. It catches a renumbered value and a reader that refuses or rewrites
+/// a later release's class, or reads an absent one as trusted.
+#[test]
+fn the_principal_class_has_its_numbers_and_keeps_a_later_one() {
+    assert_eq!(PrincipalClass::Unspecified as i32, 0);
+    assert_eq!(PrincipalClass::Trusted as i32, 1);
+    assert_eq!(PrincipalClass::Untrusted as i32, 2);
+    assert_eq!(
+        PrincipalClass::Trusted.as_str_name(),
+        "PRINCIPAL_CLASS_TRUSTED"
+    );
+    assert_eq!(source_trusted().principal_class(), PrincipalClass::Trusted);
+    assert_eq!(
+        source_untrusted().principal_class(),
+        PrincipalClass::Untrusted
+    );
+    let later = Source {
+        principal_class: 99,
+        ..source()
+    };
+    let bytes = later.encode_to_vec();
+    let read = Source::decode(bytes.as_slice()).expect("the source decodes");
+    assert_eq!(read.principal_class, 99);
+    assert_eq!(read.principal_class(), PrincipalClass::Unspecified);
+    assert_eq!(read.encode_to_vec(), bytes);
+    let before = Source::decode(golden()["Source"].as_slice()).expect("an older agent's source");
+    assert_eq!(before.principal_class(), PrincipalClass::Unspecified);
 }
 
 /// One call as the recording server received it.

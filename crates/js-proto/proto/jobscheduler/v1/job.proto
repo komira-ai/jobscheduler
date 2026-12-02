@@ -132,11 +132,16 @@ message JobFile {
 
 // A job as the client submits it: one OCI image run to completion (design section 3.2).
 message JobSpec {
-  // The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (design
-  // section 5.3; the service checks it). Submitting the same id with the same job (every
-  // field but the priority) answers from the job already made; the same id with a
-  // different job is refused job-id-conflict. Empty: the service mints one, so a submit
-  // without an id that is repeated after a lost answer makes a second job.
+  // The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (design
+  // section 5.3). The service checks it: a bad id is refused naming spec.jobId and why, the
+  // offset of the first byte outside the alphabet or the length, never the id itself.
+  // Submitting the same id with the same job (every field but the priority) answers from the
+  // job already made, in whatever state it is in: while it is queued or running, the same
+  // job, so the work runs once; once it has ended, the ended job, whose result GetResult
+  // returns to every caller. The same id with a different job is refused job-id-conflict. An
+  // id over 63 bytes runs without live logs (GetLogs answers no-live-logs). Empty: the
+  // service mints one, so a submit without an id that is repeated after a lost answer makes
+  // a second job.
   string job_id = 1;
   // The image, pinned by digest: NAME@sha256:HEX, with an optional tag after the name. The
   // service rejects an image without a digest. Empty only when layers is not: the root is

@@ -30,9 +30,11 @@ higher QOS goes first; a job of a lower QOS that has waited long enough overtake
 
 We keep the two factors and nothing else, and write their weights as a time:
 
-- **The QOS is the job's class** (`js_jobs::JobClass`): `default`, `pr-check` or `release`, lowest first.
+- **The QOS is the job's class** (`js_jobs::JobClass`): `default`, `pr-check`, `target` or `release`, by rank: `pr-check` and
+  `target` share the middle rank. `target` is the work of one build target; it orders the queue as `pr-check` does and differs
+  from it only in what a start of it may reach ([agent-egress.md](agent-egress.md)).
 - **One class is worth `CLASS_STEP` = 30 minutes of age** (`PriorityWeightQOS` over `PriorityWeightAge`, as a time): a
-  `pr-check` job is worth 30 minutes of waiting over a `default` one, a `release` job 30 minutes over a `pr-check` one. Thirty
+  `pr-check` or `target` job is worth 30 minutes of waiting over a `default` one, a `release` job 30 minutes over either. Thirty
   minutes is above the 12 to 19 minutes release jobs waited behind checks on the busy day that started this, so a release job
   goes ahead of every check queued in that time.
 - **The age is capped at `MAX_AGE` = 60 minutes** (Slurm's `PriorityMaxAge`): a job that has waited longer ranks as one that
@@ -129,13 +131,16 @@ could name a job lost long ago, or many jobs could name one; Slurm's requeue of 
 
 ## 6. Compatibility
 
-- **Rows (B8).** The class is tag 81 of a job row, one byte, written only for a class above `default`
-  (`crates/js-jobs/src/codec/class_fields.rs`). Every other row is the bytes it was. A row without the tag reads as `default`. A
+- **Rows (B8).** The class is tag 81 of a job row, one byte, written only for a class above `default` (1 `pr-check`, 2 `release`,
+  3 `target`, added after the others; a byte is never renumbered) (`crates/js-jobs/src/codec/class_fields.rs`). A row of class
+  `target` read by a build from before the class has a byte it does not know, so the job reads as `default` there and the byte is
+  kept for the build that wrote it. Every other row is the bytes it was. A row without the tag reads as `default`. A
   value this build does not read (no byte, two bytes, a byte no class has, the default's own byte) reads as `default` and is kept
   for the build that wrote it. An older build carries the tag and orders the job by its submit. Tags 78 to 80 were only written by
   drafts of this page that never reached `main`; no build writes them, and a row holding one reads and carries it.
 - **Wire.** Nothing changes: no field is added to the API. A read shows no class.
-- **Configuration.** `class` is a new optional key of `[[client]]`; a file without it means what it did.
+- **Configuration.** `class` is a new optional key of `[[client]]`; a file without it means what it did. The value `target` is
+  accepted only by a build that has the class; an older server refuses a file that holds it at start.
 - **Rolling deploy.** An older server orders every job by its submit; a newer one orders by class and age. While both place, the
   order is each server's own; neither misplaces a job, they only disagree on who goes first.
 
@@ -149,7 +154,7 @@ same (`js_sched::walk_in_order`), on a page of its own: [queue-backfill.md](queu
 
 - `js_queue_wait_seconds` is every placed job's wait from its submit. `js_queue_wait_release_seconds` and
   `js_queue_wait_pr_check_seconds` (new) are the waits of the placed jobs of the classes `release` and `pr-check`, each a part of
-  it.
+  it. The classes `default` and `target` have no family of their own: their waits are in `js_queue_wait_seconds` alone.
 - Once the clients have classes (section 5), on a busy day the release jobs' mean wait
   (`rate(js_queue_wait_release_seconds_sum[1h]) / rate(js_queue_wait_release_seconds_count[1h])`) should be under the checks'
   (the same over `js_queue_wait_pr_check_seconds`), where it was 12 to 19 minutes behind them: release work goes ahead of every

@@ -25,6 +25,8 @@ const REPLY: &str = include_str!("fixtures/v0.1.135/reply.json");
 /// A valid job start of the job `job_id`, with no sink.
 fn start_of(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job_id.into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image: format!("ubuntu:24.04@{DIGEST}"),

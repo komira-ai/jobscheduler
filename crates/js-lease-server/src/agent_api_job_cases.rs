@@ -26,6 +26,8 @@ async fn a_start_is_resent_until_listed() {
     let mut agent = FakeAgent::new("host-a");
     let id = rig.place("job-a", "host-a");
     let expected = JobStartSpec {
+        egress_class: None,
+        principal: Some(js_agent_wire::PrincipalClass::Untrusted),
         job_id: "job-a".to_owned(),
         allocation_id: rig.allocation(&id).allocation_id.to_string(),
         image: image(),
@@ -104,7 +106,7 @@ async fn a_listed_job_the_store_holds_no_record_of_is_kept_and_a_lost_one_is_sto
         agent.hold(id, &allocation, HeldState::Running);
         lost.push(job);
     }
-    let long = "x".repeat(70);
+    let long = "x".repeat(101);
     agent.hold("ghost", "00", HeldState::Running);
     agent.hold(&long, "00", HeldState::Starting);
     let before = rig.commits();

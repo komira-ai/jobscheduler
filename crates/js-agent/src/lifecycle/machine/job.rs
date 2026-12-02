@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use js_agent_wire::{
-    CpuSeries, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport,
-    MEMORY_SERIES_BYTES_PER_POINT, MemorySeries, NativeSpec, Outcome, RunResult, StartSizing,
-    Taint, refusal,
+    CpuSeries, EgressClass, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport,
+    MEMORY_SERIES_BYTES_PER_POINT, MemorySeries, NativeSpec, Outcome, PrincipalClass, RunResult,
+    StartSizing, Taint, refusal,
 };
 
 use super::providing::Providing;
 use super::{RETIRED_CAP, SLOTS};
+use crate::lifecycle::egress_label;
 use crate::lifecycle::runtime::{
     Body, Exit, Found, JobFs, ResolvedMount, RunHandle, RunSpec, Ticket,
 };
@@ -79,6 +80,15 @@ pub(super) struct Given {
     /// ([`JobStartSpec::sizing`](js_agent_wire::JobStartSpec::sizing)), checked
     /// ([`StartSizing::checked`]), for the journal alone; `None` for a start that is not on the wire.
     pub(super) sizing: Option<StartSizing>,
+    /// The egress class the start names
+    /// ([`JobStartSpec::egress_class`](js_agent_wire::JobStartSpec::egress_class)), which the
+    /// run carries as [`egress_label::EGRESS_CLASS`] for a runtime that wires its network by class.
+    pub(super) egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the start is trusted
+    /// ([`JobStartSpec::principal`](js_agent_wire::JobStartSpec::principal)), named in every
+    /// call to the providers of the start's sources; `None` for a start that is not on the
+    /// wire or that named none.
+    pub(super) principal: Option<PrincipalClass>,
 }
 
 /// What a start that waits is waiting for besides its images.
@@ -847,6 +857,12 @@ pub(super) fn run_spec(
     labels.extend(own.map(|(key, value)| (key.to_owned(), value)));
     if given.vm {
         labels.insert(label::KIND.to_owned(), label::VM_KIND.to_owned());
+    }
+    if let Some(EgressClass::Target) = given.egress_class {
+        labels.insert(
+            egress_label::EGRESS_CLASS.to_owned(),
+            egress_label::EGRESS_TARGET.to_owned(),
+        );
     }
     RunSpec {
         run_id: spec.run_id.clone(),

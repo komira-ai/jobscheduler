@@ -94,10 +94,14 @@ when present. The mapping is the generic one of the other calls.
   both in one request. A 400 names it by its JSON name either way, and a map entry's
   parameter by the map field alone (`labels`, not `labels[team]`), since the key is a value
   of the request.
-- A `job_id` (1 to 63 bytes of letters, digits, dot, underscore and dash) is checked before
+- A `job_id` (1 to 100 bytes of letters, digits, dot, underscore and dash) is checked before
   the call, in the path, the body and the query. An empty one in a body or a query is left to
-  the service: an empty job id in a submit asks the service to mint one. Any other path
-  variable, such as a `host_id`, must not be empty; the service judges the rest.
+  the service: an empty job id in a submit asks the service to mint one. The 400 for a bad
+  one in the path names `jobId`; for one in the body or the query it names the field and then
+  why, as the service does: `spec.jobId: has a byte other than a letter, a digit, '.', '_' or
+  '-' at offset 4` (the offset, in bytes from 0, of the first byte outside the alphabet), or
+  `spec.jobId: is 101 bytes, more than 100`; never the value. Any other path variable, such
+  as a `host_id`, must not be empty; the service judges the rest.
 
 ## JSON mapping
 
@@ -132,8 +136,9 @@ request head; the listener in front of it bounds the head, query string included
 
 An answer that is not the call's response is `{"error": "<code>"}`, plus `"field"` (the first
 offending field, by its JSON-name path: `spec.jobId` inside the submitted job,
-`spec.ports[1].hostPort` in a list, a map field without its key) and `"reason"` (a
-fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
+`spec.ports[1].hostPort` in a list, a map field without its key), which for a refusal that
+says why goes on after the path, a colon and a space (`spec.env: invalid-env`, `spec.jobId: is
+101 bytes, more than 100`), and `"reason"` (a fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
 cause.
 
 | answer | status | `error` |
@@ -496,7 +501,8 @@ answer from what the commit returned; neither holds anything of its own outside 
    naming `spec.native`. Each option set is recorded as the capability `unix-sockets=true` or
    `local-mounts=true`, which admission leaves unasked and placement asks a host for, so a
    resubmit that leaves one out is `job-id-conflict`. The job id is empty (the service mints one) or 1
-   to 63 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId`. A
+   to 100 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId` and
+   why (the offset of the first byte outside the alphabet, or the length). A
    refusal never repeats a value of the request. Every check runs before the id is looked
    up, so a retry of a job the ceiling now refuses is refused, not answered.
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the
