@@ -341,6 +341,10 @@ impl Engine {
 }
 
 #[cfg(test)]
+#[path = "memory_cap_tests.rs"]
+mod cap_tests;
+
+#[cfg(test)]
 #[path = "memory_room_tests.rs"]
 mod tests;
 
