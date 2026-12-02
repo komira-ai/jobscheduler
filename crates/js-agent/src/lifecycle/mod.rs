@@ -307,6 +307,7 @@
 //! the flags ([`Local`]) and the hello's shape ([`Capacity::of`]).
 
 mod codes;
+pub mod drain_bound;
 mod event;
 mod finding;
 pub mod handover;
