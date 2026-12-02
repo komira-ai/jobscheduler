@@ -174,10 +174,17 @@ pub fn ioreg() -> String {
 /// environment.
 pub type RanWith = (String, Vec<(String, String)>);
 
+/// Files a program wrote, by path: what a [`FakeFiles`] that shares them reads before its own.
+pub type Written = Rc<RefCell<BTreeMap<String, String>>>;
+
 /// Programs and their recorded output. A program not listed is not found.
 #[derive(Clone, Default)]
 pub struct FakeCommands {
     answers: BTreeMap<String, Result<String, String>>,
+    /// The file each line writes when it succeeds, as a path and its new text.
+    effects: BTreeMap<String, (String, String)>,
+    /// What the programs wrote ([`FakeCommands::with_effect`]).
+    pub written: Written,
     pub ran: Rc<RefCell<Vec<String>>>,
     /// The environment of each program run with both streams read, by its line.
     pub envs: Rc<RefCell<Vec<RanWith>>>,
@@ -189,12 +196,26 @@ impl FakeCommands {
         self.answers.insert(line.to_owned(), answer);
         self
     }
+
+    /// `line` succeeds, printing nothing, and writes `text` to the file at `path` (as
+    /// `systemctl set-property` writes a cgroup's file): a [`FakeFiles`] that shares
+    /// [`FakeCommands::written`] reads it from then on.
+    #[cfg(target_os = "linux")]
+    pub fn with_effect(mut self, line: &str, path: &str, text: &str) -> Self {
+        self.answers.insert(line.to_owned(), Ok(String::new()));
+        let effect = (path.to_owned(), text.to_owned());
+        self.effects.insert(line.to_owned(), effect);
+        self
+    }
 }
 
 impl CommandRunner for FakeCommands {
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
         let line = format!("{program} {}", args.join(" "));
         self.ran.borrow_mut().push(line.clone());
+        if let Some((path, text)) = self.effects.get(&line) {
+            self.written.borrow_mut().insert(path.clone(), text.clone());
+        }
         self.answers
             .get(&line)
             .cloned()
@@ -259,9 +280,18 @@ pub struct FakeFiles {
     /// Paths under a prefix cannot be looked at.
     unlooked: Vec<PathBuf>,
     disk_under: Vec<PathBuf>,
+    /// Files the programs wrote, read before the ones listed ([`FakeFiles::sharing`]).
+    written: Written,
 }
 
 impl FakeFiles {
+    /// The files `commands` writes are read from here too, in place of the ones listed.
+    #[cfg(target_os = "linux")]
+    pub fn sharing(mut self, commands: &FakeCommands) -> Self {
+        self.written = commands.written.clone();
+        self
+    }
+
     pub fn with(mut self, path: &str, text: &str) -> Self {
         self.files.insert(path.to_owned(), text.to_owned());
         self
@@ -347,6 +377,9 @@ impl FileReader for FakeFiles {
     }
 
     fn read(&self, path: &str) -> Result<String, String> {
+        if let Some(text) = self.written.borrow().get(path) {
+            return Ok(text.clone());
+        }
         self.files
             .get(path)
             .cloned()

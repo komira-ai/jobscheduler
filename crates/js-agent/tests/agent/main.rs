@@ -47,6 +47,8 @@ mod hold_cordon;
 mod host_certs;
 mod host_id_facts;
 mod host_login;
+#[cfg(target_os = "linux")]
+mod host_memory_reserve;
 mod identity;
 #[cfg(target_os = "linux")]
 mod image_budget;
