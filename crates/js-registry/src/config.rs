@@ -434,11 +434,22 @@ impl PoolConfig {
     /// claim's other capabilities the pool's shape does not name are added too. A host
     /// already listed and free is listed again with that shape.
     pub(crate) fn list_claimed(&self, book: &mut HostBook, host: HostId, claim: Option<&Shape>) {
-        let resources = self.booked_from(self.booked.resources(), claim, self.book_percent());
-        let booked = Shape::new(resources, self.booked.capabilities().clone());
-        let shape = placement_shape(&booked, claim, self.by_hello);
+        let shape = self.told_shape(claim);
         book.remove_free(&host);
         book.insert_host_with(host, shape, self.headroom_of(claim));
+    }
+
+    /// The shape the book lists, and the placer is told of, a host whose last hello claimed
+    /// `claim`: what the claim reports ([`Self::booked_from`]) with its memory at the share the
+    /// book lists ([`Self::book_percent`]: all of it with [`Self::booking_whole_memory`]), with
+    /// the capabilities [`placement_shape`] gives. A hello, the adoption of another server's
+    /// session and a host known by its row alone ([`crate::Registry::told_shape_in`]) all build
+    /// it here, so the placer holds one shape of a host whichever way it learned of it. With no
+    /// claim, the pool's booked shape.
+    pub(crate) fn told_shape(&self, claim: Option<&Shape>) -> Shape {
+        let resources = self.booked_from(self.booked.resources(), claim, self.book_percent());
+        let booked = Shape::new(resources, self.booked.capabilities().clone());
+        placement_shape(&booked, claim, self.by_hello)
     }
 
     pub(crate) fn max_machines(&self) -> usize {

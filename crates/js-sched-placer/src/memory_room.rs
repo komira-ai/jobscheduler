@@ -226,10 +226,14 @@ impl Engine {
 
     /// Whether `host`'s last hello reported a memory cap on its jobs together
     /// ([`MEMORY_CAP_BYTES`], a number of bytes) at or below the memory it offers: the share the
-    /// engine books (`memory_schedulable_percent`) and the share that leaves for the system. A
-    /// host that reports no cap, a value that is not a number of bytes, or a cap above its memory
-    /// (which bounds nothing it could hold) is not capped: a wrong curve there would take the
-    /// whole host, so it keeps the flat memory test.
+    /// engine books (`memory_schedulable_percent`) and the share that leaves for the system. That
+    /// is the memory of the shape the engine was told of the host, which is the host's whole
+    /// memory as its hello reported it, uncut: the engine cuts it to the percent itself, and the
+    /// registry tells it that shape at a hello, at an adoption and for a host it knows by its
+    /// row alone (`js_registry::Registry::told_shape_in`). A host that reports no cap, a value
+    /// that is not a number of bytes, or a cap above its memory (which bounds nothing it could
+    /// hold) is not capped: a wrong curve there would take the whole host, so it keeps the flat
+    /// memory test.
     fn memory_capped(&self, host: &HostId) -> bool {
         self.hosts.get(host).is_some_and(|shape| {
             let cap = shape.capabilities().get(MEMORY_CAP_BYTES);
