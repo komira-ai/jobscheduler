@@ -2,6 +2,7 @@
 //! VM kind ([`label::KIND`]) goes to the [`VmRuntime`]; every other run, and every
 //! question about the host, goes to the runtime the agent had without VMs.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -217,6 +218,16 @@ impl Runtime for WithVms {
 
     fn mounts_of(&self, run_id: &str) -> Option<PathBuf> {
         self.other.mounts_of(run_id)
+    }
+
+    /// The other runtime's: the mount roots are its, and a VM run mounts none.
+    fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
+        self.other.gone_roots(now_ms)
+    }
+
+    /// The other runtime's: the mount roots are its, and a VM run mounts none.
+    fn served_roots(&self) -> Vec<String> {
+        self.other.served_roots()
     }
 
     /// The other runtime's: a VM run has no input of the host, and the other runtime

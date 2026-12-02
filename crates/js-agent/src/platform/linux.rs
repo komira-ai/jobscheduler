@@ -897,6 +897,10 @@ pub(crate) fn warn(local: &Local, err: &mut dyn Write) {
 /// disk.
 pub(crate) const RUN_FILES_ON_TMPFS: bool = true;
 
+/// A `--mount-root-ro` must be there when the agent starts: the crun runtime opens every root
+/// then ([`crate::lifecycle::MountRoots::of_flags`]).
+pub(crate) const READ_ONLY_ROOTS_WAIT: bool = false;
+
 /// The runtime of `build` on the machine itself: `crun` for a crun plan, the container
 /// engine's command line otherwise.
 pub(crate) fn runtime(

@@ -162,6 +162,14 @@ pub mod code {
     /// wait with it, and the agent's counts of the `Prepare`s not served and the calls sent
     /// again since it started.
     pub const PROVIDER_BACKOFF: &str = "provider-backoff";
+    /// A mount provider is down: a mount root it serves beneath is not there to serve from
+    /// (a Mac's trees root, `--native-trees-root`, that is not mounted), so each start that
+    /// names the provider fails `input-unavailable` at once, without asking it. One when it
+    /// goes down: the message names the provider, the root and why.
+    pub const PROVIDER_DOWN: &str = "provider-down";
+    /// A mount provider that was down serves again: its roots are there. One when it comes
+    /// back, naming the provider.
+    pub const PROVIDER_SERVES: &str = "provider-serves";
     /// The record of a run's provider sources (`providers/<run>.json` in the state root) could
     /// not be written, so the start failed; or, when the agent started, a record could not be
     /// read, or named a provider this agent was not given (either is removed, its sources left

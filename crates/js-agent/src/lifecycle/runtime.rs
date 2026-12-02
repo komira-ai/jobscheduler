@@ -849,6 +849,23 @@ pub trait Runtime {
         None
     }
 
+    /// The mount roots (`--mount-root`, `--mount-root-ro`) that cannot serve now, by name, each
+    /// with why: a Mac's trees root (`--native-trees-root`) that is not mounted. Asked at every
+    /// step, `now_ms` on the lifecycle's clock; the answer of that step stands for every start
+    /// admitted in it, and the next step asks again, so a root that comes back serves the next
+    /// start with no restart. The default finds none.
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
+    /// The mount roots, by name, beneath which every mount provider of this agent serves the
+    /// directories it answers, as the flags say (a Mac's trees root: the provider's one mount
+    /// of the host): a provider is down while one of them is gone ([`Runtime::gone_roots`]).
+    /// The default names none.
+    fn served_roots(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The code of an input of the host that no longer answered once the run `id` ended
     /// ([`refusal::INPUT_UNREADABLE`]): asked when the result of a job that did not succeed
     /// is built, which a runtime that checks holds back ([`Status::Running`]) until its
