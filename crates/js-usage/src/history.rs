@@ -397,8 +397,8 @@ pub struct EndedRow {
     pub attempt: Option<u32>,
     /// The job's non-file memory second by second over its run (what its control group held
     /// that the kernel cannot drop: anonymous, unreclaimable kernel, shared memory and tmpfs
-    /// pages, and no page cache or reclaimable slab), as its host reported it, when it did and the series is well formed
-    /// ([`MemorySeries::is_well_formed`]); `None` otherwise. Stored after the attempt and
+    /// pages, and no page cache or reclaimable slab), as its host reported it, when it did
+    /// and the series is well formed ([`MemorySeries::is_well_formed`]); `None` otherwise. Stored after the attempt and
     /// written only when present, so a row without one is the bytes it was before the field.
     pub memory_series: Option<MemorySeries>,
     /// When the attempt started, in milliseconds since the epoch, when it did; `None`

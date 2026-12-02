@@ -84,9 +84,9 @@ pub struct NodeLoad {
     pub cpu_usage_usec: u64,
     /// Memory in use that cannot simply be dropped: the whole host's non-file memory (its
     /// anonymous memory, the kernel memory the kernel cannot free and its shared memory and
-    /// tmpfs, no page cache or reclaimable slab) from an
-    /// agent that sends it; from one that does not, the actions cgroup's `memory.current`
-    /// minus its inactive file pages, clamped at 0 when the inactive file is the larger.
+    /// tmpfs, no page cache or reclaimable slab) from an agent that sends it; from one that
+    /// does not, the actions cgroup's `memory.current` minus its inactive file pages, clamped
+    /// at 0 when the inactive file is the larger.
     pub memory_working_set_bytes: u64,
     /// The active file pages counted in `memory_working_set_bytes` (`active_file` of the
     /// actions cgroup's `memory.stat`), in bytes; 0 with the whole host's non-file memory,
