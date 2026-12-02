@@ -30,32 +30,26 @@ the gateway and the gRPC service together on a port of their own, `--job-listen`
 
 ## Routes
 
-The table is `js_api_gateway::ROUTES`, in the order of the service definition, which the
-gateway's build reads from the `google.api.http` options. `cargo xtask gen-job-surface --out .`
-writes it between the markers below, and `cargo xtask gen-job-surface --check --out .` (run by
-`cargo test -p xtask --test job_surface`) fails naming this page when it differs.
+The gateway's routes are `js_api_gateway::ROUTES`, in the order of the service definition,
+which the gateway's build reads from the `google.api.http` options in `service.proto`. By
+resource:
 
-<!-- gen-job-surface routes begin -->
-| route | method of `JobService` | success |
-|---|---|---|
-| `POST /v1/jobs` | `SubmitJob` | 201 |
-| `GET /v1/jobs/{job_id}` | `GetJob` | 200 |
-| `GET /v1/jobs` | `ListJobs` | 200 |
-| `POST /v1/jobs/{job_id}:cancel` | `CancelJob` | 200 |
-| `GET /v1/jobs/{job_id}/result` | `GetResult` | 200 |
-| `GET /v1/jobs/{job_id}/logs` | `GetLogs` | 200 |
-| `GET /v1/hosts` | `ListHosts` | 200 |
-| `POST /v1/hosts/{host_id}:cordon` | `CordonHost` | 200 |
-| `POST /v1/hosts/{host_id}:uncordon` | `UncordonHost` | 200 |
-| `POST /v1/hosts/{host_id}:cleartaint` | `ClearHostTaint` | 200 |
-| `POST /v1/hosts/{host_id}:retire` | `RetireHost` | 200 |
-| `GET /v1/pools` | `ListPools` | 200 |
-| `GET /v1/providers` | `ListProviders` | 200 |
-| `GET /v1/usage` | `GetUsage` | 200 |
-<!-- gen-job-surface routes end -->
+- Jobs: `POST /v1/jobs` submits a job (`SubmitJob`), `GET /v1/jobs/{job_id}` reads one
+  (`GetJob`) and `GET /v1/jobs` lists them (`ListJobs`); `POST /v1/jobs/{job_id}:cancel`
+  cancels one (`CancelJob`); `GET /v1/jobs/{job_id}/result` reads its result (`GetResult`) and
+  `GET /v1/jobs/{job_id}/logs` its output (`GetLogs`).
+- Hosts: `GET /v1/hosts` lists them (`ListHosts`); `POST /v1/hosts/{host_id}:cordon` and
+  `POST /v1/hosts/{host_id}:uncordon` cordon a host and lift the cordon (`CordonHost`,
+  `UncordonHost`), `POST /v1/hosts/{host_id}:cleartaint` clears its taint (`ClearHostTaint`)
+  and `POST /v1/hosts/{host_id}:retire` retires its id (`RetireHost`).
+- Pools, providers and usage: `GET /v1/pools` (`ListPools`), `GET /v1/providers`
+  (`ListProviders`) and `GET /v1/usage` (`GetUsage`).
 
-A call that succeeds answers its response with the status of the last column: 200, or the
-status the method's `http_success_status` option names. A submit answers 201, also when it is
+`cargo test -p js-api-gateway --test gateway_page` fails when this section leaves out a route
+of the gateway or names one it does not have.
+
+A call that succeeds answers its response with 200, or with the status its method's
+`http_success_status` option names: `SubmitJob` names 201. A submit answers 201 also when it is
 a repeat that the service answers from the job already made, with the same body, so a client
 needs no branch for a first and a repeated submit.
 
@@ -261,13 +255,10 @@ info like any other. No line holds a token or its digest. A request whose token 
 reaches no call and writes no call line. The job record does not take a `cancelled_by` field:
 the line is the record of who cancelled.
 
-Both transports are served on the port of `--job-listen` (off by default). The paragraph
-between the markers below is written by `cargo xtask gen-job-surface` from the server's list
-of the calls it serves, which a test of the server holds to what its service answers:
-
-<!-- gen-job-surface served begin -->
-The server serves every call of the service (`js_lease_server::SERVED_CALLS`).
-<!-- gen-job-surface served end -->
+Both transports are served on the port of `--job-listen` (off by default). The server serves
+every call of the service: `js_lease_server::SERVED_CALLS` lists the calls it serves, a test
+of the server holds that list to what its service answers, and another fails when the list
+leaves out a call of the service, so this sentence cannot fall behind the server.
 
 A request carries at most 64 KiB over either transport: a larger gateway body is 413
 `request-too-large`, and a larger gRPC message is not decoded (`OUT_OF_RANGE`).
@@ -539,8 +530,8 @@ commit is `state-write-failed` and the job is as it was.
 The service's calls that are not about one job are an operator's view of the fleet. They
 take the same bearer token as the job calls, and only a client of the role `operator` may call
 them: any other client is answered `PERMISSION_DENIED` `operator-only` (403). This is what
-`fleet.rs` does with the server's handles; whether the server serves these calls is the
-generated paragraph above.
+`fleet.rs` does with the server's handles; the server serves them, as it serves every call
+(above).
 
 - `ListHosts` lists every host, by id, as `GET /v1/hosts` does (one function reads both), with
   the resources booked on it in `booked`: one `HostBooking` per live allocation (booked or

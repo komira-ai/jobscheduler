@@ -16,7 +16,8 @@
 //! # Routes
 //!
 //! [`ROUTES`] is the table the router is built from, in the order of the service
-//! definition. It prints as the table of `docs/http-gateway.md`:
+//! definition. The `Routes` section of `docs/http-gateway.md` names each route by hand, and
+//! `tests/gateway_page.rs` holds that section to this table:
 //!
 //! ```
 //! for route in js_api_gateway::ROUTES {

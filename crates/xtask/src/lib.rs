@@ -140,14 +140,12 @@
 //!   the jobs again.
 //! - `gen-job-surface --out <dir> [--descriptor <path>] [--check]` ([`job_surface`]): the job
 //!   commands of `js` and the methods of `js_client::jobs::JobClient`, rendered from the job
-//!   service's descriptor set into the two checked-in files, and the generated blocks of
-//!   `docs/http-gateway.md` (its route table and the paragraph that says which calls the
-//!   server serves); `--check` fails naming a file that is not current (docs/job-surface.md).
-//! - `gen-report [--root <dir>] [--check]` ([`report`]): the generated table of the technical
-//!   report, `docs/report/jobscheduler.html` (the section 8 rows of the design and the scenarios
-//!   of `docs/simulation.md` that cover them); `--check` also fails on a crate, path, test,
-//!   constant or metric the report quotes that the tree does not have. The test
-//!   `cargo test -p xtask --test report` runs the check on this tree.
+//!   service's descriptor set into the two checked-in files; `--check` fails naming a file
+//!   that is not current (docs/job-surface.md). It writes no documentation.
+//! - `check-report [--root <dir>]` ([`report`]): fails on a crate, path, anchor, test,
+//!   constant or metric the technical report, `docs/report/jobscheduler.html`, quotes that the
+//!   tree does not have, and writes nothing. The test `cargo test -p xtask --test report` runs
+//!   it on this tree.
 //! - [`doc_refs`]: every `js` command the runbooks show and every `/v1/` route they and
 //!   `docs/http-gateway.md` name exists, used by the `doc_refs` test rather than a verb:
 //!   `cargo test -p xtask --test doc_refs`.
@@ -502,9 +500,8 @@ enum Verb {
     /// Render the job commands of js and the job client's methods from the job service's
     /// descriptor set, or with `--check` fail when the checked-in files differ.
     GenJobSurface(job_surface::Args),
-    /// Render the technical report's table of section 8 rows and their scenarios, or with
-    /// `--check` fail when it is stale or the report quotes what the tree does not have.
-    GenReport(report::Args),
+    /// Fail when the technical report quotes what the tree does not have.
+    CheckReport(report::Args),
     /// Write the build descriptions of the linux-x86_64 and linux-arm64 machine images, and the
     /// cloud-init seed that builds each one (no network: every archive is pinned).
     ImageRecipe(image::Args),
@@ -733,7 +730,7 @@ fn run(cli: Cli) -> Result<String, Error> {
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),
         Verb::MergeProfiles(args) => Ok(merge_profiles::run(&args)?),
         Verb::GenJobSurface(args) => Ok(job_surface::run(&args)?),
-        Verb::GenReport(args) => Ok(report::run(&args)?),
+        Verb::CheckReport(args) => Ok(report::run(&args)?),
         Verb::ImageRecipe(args) => Ok(image::run(&args)?),
         Verb::Channels { verb } => Ok(channels::run(verb)?.join("\n")),
         Verb::Pkg { verb } => Ok(match verb {
