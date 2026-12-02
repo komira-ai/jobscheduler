@@ -20,6 +20,7 @@
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::Command;
 
@@ -29,15 +30,20 @@ use js_agent_wire::NetworkLevel;
 
 use super::{exited, fixture, home_of, runtime_with, settle, spec};
 
-/// The job of the socket tests: `WANT WHAT`. `WHAT` is `tcp` (listen on `127.0.0.1:0`, connect
-/// to that listener and accept) or `unix` (listen on a Unix socket named `s.sock` in the
-/// working directory, which is the run directory, connect to it and accept). `WANT` is
-/// `allowed` (exit 0 when seven of eight tries work and every failure is `EPERM`) or
-/// `refused` (exit 0 when all eight fail with `EPERM`). It prints the count and the errnos.
+/// The job of the socket tests: `WANT WHAT [PATH]`. `WHAT` is `tcp` (listen on `127.0.0.1:0`,
+/// connect to that listener and accept), `unix` (listen on a Unix socket named `s.sock` in the
+/// working directory, which is the run directory, connect to it and accept) or `peer` (connect
+/// to the Unix socket at `PATH`, which another process listens on). `WANT` is `allowed` (exit 0
+/// when seven of eight tries work and every failure is `EPERM`) or `refused` (exit 0 when all
+/// eight fail with `EPERM`). It prints the count and the errnos.
 const SOCKETS: &str = r#"use IO::Socket::IP;
 use IO::Socket::UNIX;
-my ($want, $what) = @ARGV;
+my ($want, $what, $path) = @ARGV;
 sub once {
+    if ($what eq "peer") {
+        IO::Socket::UNIX->new(Peer => $path) or return $! + 0;
+        return 0;
+    }
     if ($what eq "tcp") {
         my $l = IO::Socket::IP->new(Listen => 1, LocalHost => "127.0.0.1", LocalPort => 0) or return $! + 0;
         my $c = IO::Socket::IP->new(PeerHost => "127.0.0.1", PeerPort => $l->sockport) or return $! + 0;
@@ -128,14 +134,14 @@ fn run_job(
 
 /// Runs the socket job `want what` at `level` and asserts that it exited 0.
 fn sockets(rt: &mut NativeRuntime, run_id: &str, level: NetworkLevel, want: &str, what: &str) {
-    let outcome = run_job(
-        rt,
-        run_id,
-        level,
-        false,
-        "/usr/bin/perl",
-        &["-e", SOCKETS, want, what],
-    );
+    sockets_at(rt, run_id, level, &[want, what]);
+}
+
+/// Runs the socket job with `args` (`WANT WHAT [PATH]`) at `level` and asserts that it exited 0.
+fn sockets_at(rt: &mut NativeRuntime, run_id: &str, level: NetworkLevel, args: &[&str]) {
+    let mut argv = vec!["-e", SOCKETS];
+    argv.extend_from_slice(args);
+    let outcome = run_job(rt, run_id, level, false, "/usr/bin/perl", &argv);
     assert_eq!(outcome.status, exited(0), "{}", outcome.said);
 }
 
@@ -161,6 +167,26 @@ fn a_loopback_unix_job_uses_tcp_on_loopback_and_a_unix_socket_in_its_run_directo
         "allowed",
         "unix",
     );
+}
+
+/// Asserts that a job of the level `loopback_unix` cannot connect to a Unix socket outside its
+/// run directory: this test listens on a socket in the fixture's root, mode 0777 in a directory
+/// every user may search (so the system would let the slot account connect, and a connect
+/// writes no file), and every try of the job to connect to it is refused with `EPERM`. Catches
+/// Unix socket rules wider than the run directory, which would let a job reach another
+/// account's program or a daemon of the Mac over its socket.
+#[test]
+#[ignore = "needs root and creates users"]
+fn a_loopback_unix_job_cannot_connect_to_a_unix_socket_outside_its_run_directory() {
+    let mut rt = loopback_runtime();
+    let outside = fixture().root.join("peer.sock");
+    let listener = UnixListener::bind(&outside).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let path = outside.to_str().unwrap();
+    let args = ["refused", "peer", path];
+    sockets_at(&mut rt, "sock-lu-out", NetworkLevel::LoopbackUnix, &args);
+    drop(listener);
+    std::fs::remove_file(&outside).unwrap();
 }
 
 /// Asserts that a job of the level `none` still has its loopback and has no Unix socket: the
@@ -198,10 +224,16 @@ fn mounted_below(dir: &Path) -> Vec<String> {
 /// of the server on `port` there, then runs `then`. It exits 3 when the directory cannot be
 /// made and 4 when the mount fails, so a status says which step stopped the job.
 fn nfs_script(port: u16, then: &str) -> String {
+    let mount = mount_nfs(port, "m");
+    format!("mkdir m || exit 3; {mount} || exit 4; {then}")
+}
+
+/// The command that mounts the NFS export of the server on `port` at `point`, a word of the
+/// shell (quoted by the caller where it needs it).
+fn mount_nfs(port: u16, point: &str) -> String {
     format!(
-        "mkdir m || exit 3; \
-         /sbin/mount_nfs -o vers=3,tcp,port={port},mountport={port},nolocks,locallocks,\
-         soft,intr,timeo=10,retrans=2 127.0.0.1:/ m || exit 4; {then}"
+        "/sbin/mount_nfs -o vers=3,tcp,port={port},mountport={port},nolocks,locallocks,\
+         soft,intr,timeo=10,retrans=2 127.0.0.1:/ {point}"
     )
 }
 
@@ -246,6 +278,39 @@ fn a_job_without_local_mounts_cannot_mount_an_nfs_export() {
         &["-c", &script],
     );
     assert_eq!(outcome.status, exited(4), "{}", outcome.said);
+}
+
+/// Asserts that a job started with `local_mounts` cannot mount the export at its run directory
+/// itself, nor at its account's home, the directory above it: each is a directory its slot
+/// account owns, as one below its run directory is, so only the profile refuses the mount.
+/// Both mounts are refused (exit 4, the status of the mount step); a mount that went through
+/// would be undone and exit 0. Catches mount rules wider than strictly below the run
+/// directory, which would let a job cover its run directory or a directory outside it with a
+/// file system of its own.
+#[test]
+#[ignore = "needs root and creates users"]
+fn a_job_with_local_mounts_cannot_mount_at_or_above_its_run_directory() {
+    let port = serve_nfs().unwrap();
+    let mut rt = loopback_runtime();
+    let mount_at = |point: &str| {
+        let mount = mount_nfs(port, point);
+        format!("{mount} || exit 4; /sbin/umount {point}")
+    };
+    let cases = [
+        ("mnt-at-run", mount_at("\"$PWD\"")),
+        ("mnt-at-home", mount_at("\"$PWD/..\"")),
+    ];
+    for (run_id, script) in cases {
+        let outcome = run_job(
+            &mut rt,
+            run_id,
+            NetworkLevel::Off,
+            true,
+            "/bin/sh",
+            &["-c", &script],
+        );
+        assert_eq!(outcome.status, exited(4), "{}", outcome.said);
+    }
 }
 
 /// Asserts that a job that mounts the export and exits with it still mounted leaves nothing
