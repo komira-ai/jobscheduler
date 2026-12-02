@@ -409,9 +409,9 @@ fn adopted_bookings_are_checked_against_the_offer_and_each_other() {
 }
 
 /// The containers `n0000`, `n0001`, ... taken over before the entries reach what a heartbeat
-/// lists: an entry at a five-byte id weighs 44 bytes, and 558 of them fit the 24,576 the
+/// lists: an entry at a five-byte id weighs 67 bytes, and 366 of them fit the 24,576 the
 /// entries may take.
-const ADOPTABLE: usize = 558;
+const ADOPTABLE: usize = 366;
 const _: () = assert!(ADOPTABLE < MAX_HELD);
 
 /// Asserts that adoption stops at what a heartbeat can list: with two containers more than

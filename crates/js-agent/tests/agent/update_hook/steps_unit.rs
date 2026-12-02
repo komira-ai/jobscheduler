@@ -1,7 +1,14 @@
 //! What `prepare` makes of the unit the staged release carries and `cutover` does about it: a
 //! unit identical to the installed one changes nothing; a different one is recorded by the keys
 //! that differ, and `cutover` on systemd waits, after the stop, for the unit's cgroup to hold no
-//! process before it starts the agent. And the host certificate a first install needs.
+//! process before it starts the agent. A unit that differs only in keys the new agent takes up
+//! at its start (the memory keys, and `ExecStart` only in `--supervisor-memory-min`) hands the
+//! runs over by stop and start instead, never in place, with no wait for an empty cgroup:
+//! `a_unit_that_differs_only_in_memory_min_and_the_supervisor_memory_min_flag_hands_the_runs_over`
+//! and `a_rollback_of_a_safe_unit_change_hands_the_runs_back`; a layout or root change still
+//! drains: `a_unit_that_differs_in_delegate_subgroup_still_drains` and
+//! `an_exec_start_that_differs_in_state_root_still_drains` (the other keys and flags are in
+//! `steps_unit_keys`). And the host certificate a first install needs.
 
 use std::fs;
 
@@ -12,8 +19,8 @@ use js_client::HostIdentity;
 use serde_json::json;
 
 use super::step_rig::{
-    DRAINS_NO_HANDOVER, HOST_CERT_PATH, HOST_KEY_PATH, RETRY_AFTER_SECS, Rig, Spy, UNIT, end_state,
-    killable, line, marks, running,
+    DRAINS_NO_HANDOVER, HOST_CERT_PATH, HOST_KEY_PATH, RETRY_AFTER_SECS, Rig, SYSTEMD_255, Spy,
+    UNIT, end_state, killable, line, marks, running,
 };
 
 const SHOW: &str = "/usr/bin/systemctl show --property=TasksCurrent --value js-agent-crun.service";
@@ -29,6 +36,69 @@ fn cgroup_reads(spy: &Spy<'_>) -> usize {
 fn changed(restart: Option<UnitRestart>) -> Vec<String> {
     restart.expect("a restart plan").changed
 }
+
+/// What an agent that hands its runs over, in place too, prints to `--version`.
+pub(super) const HANDS_OVER: &str =
+    "js-agent 1.4.0\nruntimes: docker crun\nstops: drain handover in-place\n";
+
+/// The `[Service]` lines of the installed crun unit that every unit of these tests shares.
+pub(super) const SERVICE: &str = "Type=simple\nSlice=jobscheduler.slice\nDelegate=yes\n\
+     DelegateSubgroup=supervisor\nKillMode=process\nTimeoutStopSec=3900\nRestart=always\n";
+
+/// The `ExecStart` of the installed crun unit, before the agent kept memory for itself.
+pub(super) const EXEC_START: &str = "/usr/bin/js-agent --flags-file /etc/js-agent/flags \
+     --drain-wait 3600 --stop-grace 120 --crun-bin /usr/bin/crun --job-user jsjob \
+     --state-root /var/lib/js-agent/state --scratch-root /var/lib/js-agent/scratch/runs";
+
+/// A crun unit whose service runs `exec_start` and has the lines `extra` besides [`SERVICE`].
+pub(super) fn crun_unit(exec_start: &str, extra: &str) -> String {
+    format!(
+        "[Unit]\nDescription=jobscheduler agent (crun runtime)\nAfter=network-online.target\n\n\
+         [Service]\n{SERVICE}ExecStart={exec_start}\n{extra}\n[Install]\nWantedBy=multi-user.target\n"
+    )
+}
+
+/// The previous release of `rig` carries the unit `old` and the staged release `new`.
+pub(super) fn units(rig: &Rig, old: &str, new: &str) {
+    let previous = rig.params.previous_release.clone().unwrap();
+    fs::write(rig.unit_file(&previous), old).unwrap();
+    fs::write(rig.unit_file(&rig.params.staged_release), new).unwrap();
+}
+
+/// A spy whose previous and staged agents both hand over in place, on Ubuntu 24.04's systemd.
+pub(super) fn handing_spy(rig: &Rig) -> Spy<'_> {
+    let spy = Spy::new(rig);
+    *spy.version.borrow_mut() = Ok(HANDS_OVER.to_owned());
+    *spy.systemd.borrow_mut() = Ok(SYSTEMD_255.to_owned());
+    spy
+}
+
+/// A busy host (two leases, the agent running) whose staged unit differs from the installed one
+/// only in `MemoryMin=` and the `--supervisor-memory-min` flag, as the release that added them.
+fn memory_min_unit(name: &str) -> Rig {
+    let rig = Rig::new(name);
+    units(
+        &rig,
+        &crun_unit(EXEC_START, ""),
+        &crun_unit(
+            &format!("{EXEC_START} --supervisor-memory-min 536870912"),
+            "MemoryMin=512M\n",
+        ),
+    );
+    rig.world.seed_unit(UNIT, "active", "running");
+    rig.set_leases(2);
+    rig
+}
+
+/// What a prepare that hands over by stop and start says when the unit changes only in keys the
+/// new agent takes up at its start.
+const SAFE_HANDOVER: &str = "the cutover hands the running jobs over to the new agent: no cordon \
+     and no drain; the unit changes only in keys the new agent takes up at its start with the \
+     jobs left running (Service.ExecStart, Service.MemoryMin): the cutover stops the unit and \
+     starts it on the new one (not in place) and does not wait for its cgroup to empty";
+
+const REQUEST: &str = "handover.request";
+const WITHDRAW: &str = "handover.withdraw";
 
 /// A unit identical to the installed one: nothing is recorded, prepare says nothing of it, and
 /// cutover never asks about the cgroup.
@@ -387,6 +457,161 @@ fn on_a_mac_a_changed_plist_is_recorded_and_reported_and_cutover_reads_no_cgroup
     let done = spy.cutover(&rig);
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
     assert!(spy.log().iter().all(|call| !call.contains("systemctl")));
+}
+
+/// A unit that differs from the installed one only in `MemoryMin=` and the ExecStart flag
+/// `--supervisor-memory-min`, on systemd 255 with crun and two agents that both hand over (in
+/// place too): `prepare` places no cordon, records the hand-over by stop and start (not in place:
+/// a program that runs again in place keeps its old command line) with the changed keys, and says
+/// so with the keys; a rerun keeps it. `cutover` writes the handover file, stops the unit, removes
+/// the file and starts the unit, with the jobs still running and no wait: it never reads the
+/// unit's cgroup, which the runs a hand-over leaves keep busy.
+///
+/// Catches an update whose unit gains only a memory setting cordoning every node and draining it
+/// for up to an hour, one that hands over in place (the new flag would never apply), and a
+/// cutover that waits for an empty cgroup the runs it left keep busy.
+#[test]
+fn a_unit_that_differs_only_in_memory_min_and_the_supervisor_memory_min_flag_hands_the_runs_over() {
+    let rig = memory_min_unit("hook-unit-memory-min-hands-over");
+    let spy = handing_spy(&rig);
+    let done = spy.prepare(&rig);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(done.report.detail.as_deref(), Some(SAFE_HANDOVER));
+    assert_eq!(rig.cordon_expiry(), None, "no cordon");
+    assert!(spy.log().iter().all(|call| !call.starts_with("cordon(")));
+    let record = rig.record().unwrap();
+    assert!(record.handover);
+    assert!(!record.in_place);
+    assert!(!record.cordon.placed);
+    assert_eq!(
+        changed(record.unit_restart.clone()),
+        ["Service.ExecStart", "Service.MemoryMin"]
+    );
+    assert_eq!(rig.world.ticks(), 0, "nothing is waited for");
+    let again = handing_spy(&rig).prepare(&rig);
+    assert_eq!(again.report.detail.as_deref(), Some(SAFE_HANDOVER));
+    assert_eq!(rig.record().unwrap(), record);
+    rig.kill.disarm();
+
+    let spy = Spy::new(&rig);
+    spy.tasks
+        .borrow_mut()
+        .extend(std::iter::repeat_n(Ok("4\n".to_owned()), 600));
+    let done = spy.cutover(&rig);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(line(&done)["reversible"], json!(false));
+    assert_eq!(
+        spy.act_names(),
+        [
+            REQUEST.to_owned(),
+            format!("units.stop({UNIT})"),
+            WITHDRAW.to_owned(),
+            format!("units.start({UNIT})"),
+        ]
+    );
+    assert_eq!(cgroup_reads(&spy), 0, "no wait for an empty cgroup");
+    assert_eq!(rig.world.ticks(), 0, "nothing is waited for");
+    assert_eq!(rig.cordon_expiry(), None);
+    assert_eq!(rig.host().leases, 2, "the jobs run on");
+    assert_eq!(marks(&rig), [true, true, true]);
+}
+
+/// A unit that differs in `DelegateSubgroup=` alone moves the agent's cgroup: it drains whatever
+/// the agents list, and says the key.
+///
+/// Catches a layout change let through as a hand-over, whose start would find the runs in a
+/// cgroup the new layout does not have.
+#[test]
+fn a_unit_that_differs_in_delegate_subgroup_still_drains() {
+    let rig = Rig::new("hook-unit-delegate-subgroup-drains");
+    units(
+        &rig,
+        &crun_unit(EXEC_START, ""),
+        &crun_unit(EXEC_START, "").replace("DelegateSubgroup=supervisor", "DelegateSubgroup=agent"),
+    );
+    rig.world.seed_unit(UNIT, "active", "running");
+    let done = handing_spy(&rig).prepare(&rig);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(
+        done.report.detail.as_deref(),
+        Some(
+            "the unit changes (Service.DelegateSubgroup): cutover starts the agent on the new unit"
+        )
+    );
+    let record = rig.record().unwrap();
+    assert!(!record.handover);
+    assert!(!record.in_place);
+    assert!(record.cordon.placed);
+    assert!(rig.cordon_expiry().is_some());
+}
+
+/// An `ExecStart` that differs in the state root (a root the next agent adopts runs from) drains
+/// whatever the agents list, and says the key.
+///
+/// Catches an `ExecStart` change let through because it is only a flag, whose new agent would look
+/// for the runs under another root and lose them.
+#[test]
+fn an_exec_start_that_differs_in_state_root_still_drains() {
+    let rig = Rig::new("hook-unit-state-root-drains");
+    units(
+        &rig,
+        &crun_unit(EXEC_START, ""),
+        &crun_unit(
+            &EXEC_START.replace("/var/lib/js-agent/state ", "/var/lib/js-agent/state2 "),
+            "",
+        ),
+    );
+    rig.world.seed_unit(UNIT, "active", "running");
+    let done = handing_spy(&rig).prepare(&rig);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(
+        done.report.detail.as_deref(),
+        Some("the unit changes (Service.ExecStart): cutover starts the agent on the new unit")
+    );
+    let record = rig.record().unwrap();
+    assert!(!record.handover);
+    assert!(record.cordon.placed);
+    assert!(rig.cordon_expiry().is_some());
+}
+
+/// The rollback of an update whose unit changed only in safe keys, verified with the jobs still
+/// running: the new agent is asked to hand over and stopped (no drain, no cordon, no lease
+/// waited for, no cgroup read), the request is removed once it is down, and the previous agent
+/// is started and says hello.
+///
+/// Catches a rollback of such an update that drains the node, or stops the new agent with no
+/// request, which would cut the jobs it adopted.
+#[test]
+fn a_rollback_of_a_safe_unit_change_hands_the_runs_back() {
+    let rig = memory_min_unit("hook-unit-memory-min-rollback");
+    assert_eq!(handing_spy(&rig).prepare(&rig).outcome, Outcome::Success);
+    rig.kill.disarm();
+    assert_eq!(Spy::new(&rig).cutover(&rig).outcome, Outcome::Success);
+    assert_eq!(Spy::new(&rig).verify(&rig).outcome, Outcome::Success);
+    let new_session = rig.host().session_started_ms;
+    let ticks = rig.world.ticks();
+    let spy = Spy::new(&rig);
+    spy.tasks
+        .borrow_mut()
+        .extend(std::iter::repeat_n(Ok("4\n".to_owned()), 600));
+    let done = spy.rollback(&rig);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    assert_eq!(
+        spy.act_names(),
+        [
+            REQUEST.to_owned(),
+            format!("units.stop({UNIT})"),
+            WITHDRAW.to_owned(),
+            format!("units.start({UNIT})"),
+        ]
+    );
+    assert!(spy.log().iter().all(|call| !call.starts_with("cordon(")));
+    assert_eq!(cgroup_reads(&spy), 0);
+    assert_eq!(rig.world.ticks(), ticks, "nothing is waited for");
+    assert_eq!(rig.host().leases, 2, "the jobs run on");
+    assert_ne!(rig.host().session_started_ms, new_session);
+    assert_eq!(rig.host().agent_version.as_deref(), Some("1.3.0"));
+    assert!(rig.record().is_none(), "the rollback finished");
 }
 
 // The host certificate a first install needs.

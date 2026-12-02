@@ -627,6 +627,18 @@ pub struct Welcome {
     /// Absent (a server from before the poll) means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dispatch_poll: bool,
+    /// The silence limit of this session, in milliseconds: the server ends every job of the
+    /// host as lost once it has applied no hello or heartbeat of the host for this long, and
+    /// for no shorter silence. Said only to an agent whose hello reported
+    /// [`crate::SILENCE_BOUND_CAPABILITY`], by a server that ends a silent host's jobs; such
+    /// an agent stops every job it holds before the limit runs out (by its own count, from
+    /// the last welcome or heartbeat the server answered `200`), so no job of the host still
+    /// runs once the server has ended it. At least [`limits::MIN_SILENCE_LIMIT_MS`], at most
+    /// [`limits::MAX_SILENCE_LIMIT_MS`]. Absent (a server from before the limit, or one that
+    /// ends no job of this host for its silence) means the server ends none, and the agent
+    /// stops no running job for a silence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silence_limit_ms: Option<u64>,
 }
 
 /// Every field but `session`, which prints as `".."`: the secret never reaches a log or a
@@ -641,6 +653,7 @@ impl fmt::Debug for Welcome {
             .field("pool", &self.pool)
             .field("session", &"..")
             .field("dispatch_poll", &self.dispatch_poll)
+            .field("silence_limit_ms", &self.silence_limit_ms)
             .finish()
     }
 }
@@ -648,8 +661,8 @@ impl fmt::Debug for Welcome {
 impl Welcome {
     /// Checks the welcome the way the agent must before it acts on it: a server (or
     /// whoever answers in its place) is not trusted to send a zero interval that would
-    /// make the agent spin, a grace shorter than the interval, or a protocol the agent
-    /// does not speak.
+    /// make the agent spin, a grace shorter than the interval, a silence limit out of its
+    /// range, or a protocol the agent does not speak.
     pub fn validate(&self) -> Result<(), ValidationError> {
         let at = At::new("welcome", refusal::INVALID_WELCOME);
         let speaks = ProtocolRange::THIS;
@@ -673,6 +686,14 @@ impl Welcome {
             return Err(grace.fail(Rule::Inconsistent));
         }
         check::ident(at.field("pool"), &self.pool)?;
+        if let Some(limit) = self.silence_limit_ms {
+            check::range(
+                at.field("silence_limit_ms"),
+                limit,
+                limits::MIN_SILENCE_LIMIT_MS,
+                limits::MAX_SILENCE_LIMIT_MS,
+            )?;
+        }
         check::session(at.field("session"), &self.session)
     }
 }

@@ -6,6 +6,10 @@ use js_agent::update_hook::StateView;
 
 use super::Spy;
 
+/// What a version 255 prints, as Ubuntu 24.04's systemd does: older than 258, so a hand-over by
+/// stop and start is allowed.
+pub const SYSTEMD_255: &str = "systemd 255 (255.4-1ubuntu8.6)\n+PAM +AUDIT\n";
+
 /// The version `systemctl --version` prints by default: one older than the first that starts a
 /// service's first process in the unit's own cgroup, so that a hand-over by stop and start is
 /// allowed.

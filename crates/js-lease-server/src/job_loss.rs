@@ -26,9 +26,13 @@
 //!    when the host confirms the container gone, which the same listing does
 //!    ([`crate::per_job`]). A placed job the listing omits is not lost: its start is due again
 //!    and rides on the reply. A job the listing names keeps its state.
-//! 3. **The host is silent past the server's `silence_limit`** ([`lose_silent`], step 3 of the
-//!    tick). A host whose `node/` row was last heard (a hello or an applied beat, stamped by the
-//!    store's clock) `silence_limit` or more before the pass's `now` has each of its placed,
+//! 3. **The host is silent past the limit its welcome carried** ([`lose_silent`], step 3 of
+//!    the tick). The server sends its `silence_limit` in the welcome of a host whose agent
+//!    reports the `silence-bound` capability, and writes the same number on the host's row in
+//!    the hello's own write; a host whose agent does not report it, or whose last hello was
+//!    answered by a server without job tables, has no limit on its row and is never judged
+//!    silent. A host whose `node/` row was last heard (a hello or an applied beat, stamped by
+//!    the store's clock) the row's limit or more before the pass's `now` has each of its placed,
 //!    starting and running jobs (a cancel asked for or not) ended as lost with the cause
 //!    [`LostCause::HostSilent`], which `GetJob` shows, its allocation moved to releasing in the
 //!    same commit ([`js_jobs::JobStore::end_job`]). The silence counts from the later of the
@@ -44,11 +48,13 @@
 //!    polls), the provider reads the host absent (the first way), or the operator retires the
 //!    host ([`crate::agents::Agents::retire`]). No job runs twice for it: the server places
 //!    nothing new for the job, and a host that comes back is told to stop it and never to
-//!    start it. An agent cut off from the server keeps running the jobs it had started and
-//!    starts nothing new once it has not been answered for its `--silence-stop` (300 s by
-//!    default), far inside the limit; a job it still runs when the limit passes is stopped
-//!    when the host is heard again, and its result is dropped. A client that wants the work
-//!    done again submits a new job.
+//!    start it. An agent cut off from the server starts nothing new once it has not been
+//!    answered for its `--silence-stop` (300 s by default), and stops every job it holds
+//!    before the limit (at the limit less its stop grace and 70 s, counted from the last
+//!    welcome or heartbeat it was answered 200), so the server ends the jobs of a host only
+//!    after the agent has stopped them; a job it still runs when the limit passes (an agent
+//!    that could not run) is stopped when the host is heard again, and its result is dropped.
+//!    A client that wants the work done again submits a new job.
 //!
 //! Lost is terminal: a host that later lists a lost job is told to stop it and the job is never
 //! revived ([`crate::per_job::stops_for`]); a result it reports for it is acknowledged and
@@ -214,12 +220,14 @@ pub(crate) fn lose_unlisted(
 }
 
 /// Ends as lost, with the cause [`LostCause::HostSilent`] and no retry, each placed, starting or
-/// running job with a live allocation on a host silent for `limit` or longer at `now` (the
-/// third way of the module docs), each in one commit with its allocation's move to releasing,
-/// conditional on the host's row at the version read; returns the jobs it ended, host by host
-/// in host order and each host's in id order. A host is silent when the later of its row's
-/// `heard_at` and `floor` is `limit` or more before `now`; a host with no readable row is not
-/// judged. A beat that lands on a host's row before one of its ends commits leaves that job and
+/// running job with a live allocation on a host silent for its row's own limit or longer at
+/// `now` (the third way of the module docs), each in one commit with its allocation's move to
+/// releasing, conditional on the host's row at the version read; returns the jobs it ended,
+/// host by host in host order and each host's in id order. The limit is the one the row holds
+/// ([`js_jobs::NodeRecord::silence_limit_ms`]), the one the host's welcome carried; a host whose
+/// row holds none is never judged silent. A host is silent when the later of its row's
+/// `heard_at` and `floor` is its limit or more before `now`; a host with no readable row is
+/// not judged. A beat that lands on a host's row before one of its ends commits leaves that job and
 /// the host's later ones as they are; a job another writer moved or ended in between keeps what
 /// it has. Each job it ends is told to `metrics` as its commit lands.
 ///
@@ -228,7 +236,7 @@ pub(crate) fn lose_unlisted(
 /// change to the job or the host's row; what was committed before it stays.
 pub(crate) fn lose_silent(
     jobs: &ServerJobs,
-    (limit, floor): (Duration, StoreTime),
+    floor: StoreTime,
     now: StoreTime,
     metrics: &dyn MetricsSink,
 ) -> Result<Vec<JobId>, JobStoreError> {
@@ -241,8 +249,11 @@ pub(crate) fn lose_silent(
     let silent: BTreeMap<HostId, _> = rows
         .into_iter()
         .filter(|row| holding.contains(&row.record.host))
-        .filter(|row| row.record.heard_at.max(floor).saturating_add(limit) <= now)
-        .map(|row| (row.record.host, row.version))
+        .filter_map(|row| {
+            let limit = Duration::from_millis(row.record.silence_limit_ms?);
+            let silent = row.record.heard_at.max(floor).saturating_add(limit) <= now;
+            silent.then_some((row.record.host, row.version))
+        })
         .collect();
     let mut lost = Vec::new();
     for (host, version) in silent {

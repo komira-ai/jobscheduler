@@ -19,6 +19,13 @@
 //! What is left then is not dropped: a run whose container still exists is adopted by the
 //! next process of the agent, which lists it first, and its result is sent from there.
 //!
+//! A stop request that finds the drain bound file in the state root (the update hook writes it
+//! before it stops an agent whose update drains the host, see
+//! [`crate::lifecycle::drain_bound`]), in a session given the state root to look in
+//! ([`Session::with_handover`]), drains the same way with a shorter wait: the runs are stopped
+//! once the file's bound has passed, or [`Drain::wait`] when that is shorter. A file that is
+//! there but not of its form changes nothing, and the log says why.
+//!
 //! # The handover
 //!
 //! A stop request that finds the handover file in the state root (the update hook writes it
@@ -93,6 +100,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use crate::hold_cordon::Keeper;
+use crate::lifecycle::drain_bound::DrainBound;
 use crate::lifecycle::handover::Handover;
 use crate::session::{Drain, Fatal, Note, Session, Step};
 use crate::worker::{Parked, Snapshot};
@@ -287,6 +295,7 @@ fn stop(session: &mut Session<'_>, sleeper: &mut dyn Sleeper, log: &mut dyn Writ
         Some(plan) => match session.handover() {
             Handover::Asked => hand_over(session, plan, sleeper, log, Ends::Stopped),
             Handover::Absent => {
+                let plan = bounded(session, plan, log);
                 let exit = drain_jobs(session, plan, sleeper, log);
                 leaving(session, log, exit)
             }
@@ -295,6 +304,7 @@ fn stop(session: &mut Session<'_>, sleeper: &mut dyn Sleeper, log: &mut dyn Writ
                     log,
                     "js-agent: the handover file is not used ({why}): the agent drains"
                 );
+                let plan = bounded(session, plan, log);
                 let exit = drain_jobs(session, plan, sleeper, log);
                 leaving(session, log, exit)
             }
@@ -304,6 +314,35 @@ fn stop(session: &mut Session<'_>, sleeper: &mut dyn Sleeper, log: &mut dyn Writ
                 let _ = writeln!(log, "js-agent: {note}");
             });
             Exit::Stopped
+        }
+    }
+}
+
+/// The drain `plan` of a stop, with the bound of an update's drain when the state root holds a
+/// request for one (see [`crate::lifecycle::drain_bound`]): the runs still running are stopped
+/// once it has passed, or once [`Drain::wait`] has when that is shorter. A file that is not of
+/// its form changes nothing, and the log says why.
+fn bounded(session: &Session<'_>, plan: Drain, log: &mut dyn Write) -> Drain {
+    match session.drain_bound() {
+        DrainBound::Absent => plan,
+        DrainBound::Asked(bound) => {
+            let wait = plan.wait.min(bound);
+            let _ = writeln!(
+                log,
+                "js-agent: an update drains the agent: the runs still running after {} s are \
+                 stopped (killed, host-stop) and the server runs them again",
+                wait.as_secs()
+            );
+            Drain { wait, ..plan }
+        }
+        DrainBound::Refused(why) => {
+            let _ = writeln!(
+                log,
+                "js-agent: the drain bound file is not used ({why}): the runs still running \
+                 after the drain wait of {} s are stopped",
+                plan.wait.as_secs()
+            );
+            plan
         }
     }
 }

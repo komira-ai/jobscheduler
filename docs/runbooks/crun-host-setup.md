@@ -204,6 +204,12 @@ process, on a stop and after a crash, so the supervisors and the containers outl
 
 - **A plain stop** (`systemctl stop`) drains: the agent lets its jobs run for up to
   `--drain-wait` seconds, stops them within `--stop-grace`, reports, and exits.
+- **An update that cannot hand over** drains under its own bound when the running agent lists
+  `drain-bound` on the `stops:` line of `js-agent --version`: the update hook waits at most 300 s
+  for the host to be idle, then stops the unit with the `drain-bound` file in the state root, and
+  the agent stops the jobs still running once what is left of the 300 s has passed (each
+  `killed` with the detail `host-stop`, which the lease server runs again on another host) or
+  after `--drain-wait` when that is shorter. A stop that finds no such file waits `--drain-wait`.
 - **An update** hands the jobs over instead (see "Agent updates while jobs run" below): the agent
   hands over in place, or exits within seconds, leaving every job running, and the new agent takes
   them over as after a crash.
@@ -299,8 +305,23 @@ The update hands over only when all of these hold; otherwise it drains as before
 for no lease, stop):
 
 - the runtime is crun and the unit manager systemd;
-- the new release's unit is the same as the installed one (a changed unit must start from an
-  empty cgroup, which a running job keeps busy);
+- the new release's unit is the same as the installed one, or differs from it only in keys the
+  new agent takes up at its start with the jobs left where they are: `MemoryMin=`, `MemoryLow=`,
+  `MemoryHigh=` and `MemoryMax=` (systemd writes them to the unit's cgroup where it is), and
+  `ExecStart=` when its command line differs only in `--supervisor-memory-min` and its value (the
+  other words the same, in the same order; a line with quotes or backslashes is not split, and
+  counts as another change). Such an update is handed over by stop and start, never in place
+  (the agent that runs its program again in place keeps its old command line, and the unit's new
+  settings wait for a start), so it needs the systemd older than 258 of the last item, and the
+  cutover does not wait for the unit's cgroup to empty, which the jobs it hands over keep busy.
+  Every other change drains: the layout keys `Slice=`, `Delegate=`, `DelegateSubgroup=`,
+  `KillMode=` and `Type=` move the unit's cgroup or change what a stop leaves, so the unit must
+  start from an empty cgroup; the other flags of `ExecStart=` (`--state-root`, `--scratch-root`,
+  `--crun-bin` and the rest) name the roots and the runtime the new agent adopts the jobs from;
+  and any `[Unit]` or `[Install]` key, or a key not listed here, drains because nothing says it is
+  safe. The detail of `prepare` names the keys that differ either way. The unit's new file is
+  loaded at the start: the unit wants `js-agent-crun-gpu.service`, whose `ExecStopPost=` runs
+  `systemctl daemon-reload` before every start of the agent;
 - on a host whose flags file sets `--egress allow-list` or `open`, both the running agent (which
   leaves the wiring in place) and the new release's agent (which adopts it) list
   `egress-handover` on the `stops:` line of `js-agent --version`; a host whose flags file cannot be

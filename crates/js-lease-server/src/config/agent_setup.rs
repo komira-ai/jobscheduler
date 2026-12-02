@@ -107,9 +107,11 @@ pub(crate) fn check_more(
 }
 
 impl Config {
-    /// The same configuration with the job pass ending the jobs of a host silent for `limit`,
-    /// in place of `server.silence_limit` (or its default for a server started on flags): how a
-    /// server run in a simulation keeps a cut-off host's jobs past the default ten minutes.
+    /// The same configuration sending `limit` in the welcome of a host whose agent reports
+    /// `silence-bound` (and ending that host's jobs when it is silent that long), in place of
+    /// `server.silence_limit` (or its default for a server started on flags): how a server run
+    /// in a simulation keeps a cut-off host's jobs past the default 30 minutes. The range the
+    /// file's key is held to is not checked here.
     #[must_use]
     pub fn with_silence_limit(mut self, limit: std::time::Duration) -> Self {
         self.agents.job_limits = self.agents.job_limits.with_silence_limit(limit);

@@ -535,9 +535,9 @@ fn a_result_is_written_again_when_its_log_tail_is_cut() {
 }
 
 /// The results `x0000`, `x0001`, ... read back before their entries reach what a heartbeat
-/// lists: an entry at a five-byte id weighs 44 bytes, and 558 of them fit the 24,576 the
+/// lists: an entry at a five-byte id weighs 67 bytes, and 366 of them fit the 24,576 the
 /// entries may take.
-const LISTABLE: usize = 558;
+const LISTABLE: usize = 366;
 const _: () = assert!(LISTABLE < MAX_HELD);
 
 /// Asserts that no more than the agent can list are read back: of one file more than the
@@ -628,7 +628,7 @@ fn a_taken_over_jobs_file_does_not_use_up_room() {
     h.fake.fail("remove", u32::MAX);
     h.life.step();
     let dir = held_dir(&h);
-    // `r1`'s entry (41 bytes) leaves 24,535 bytes: 557 entries of 44, one fewer than
+    // `r1`'s entry (64 bytes) leaves 24,512 bytes: 365 entries of 67, one fewer than
     // [`LISTABLE`].
     for n in 0..LISTABLE {
         let id = format!("x{n:04}");

@@ -63,6 +63,7 @@ mod rules;
 mod running;
 mod scratch;
 pub mod silence;
+mod silence_jobs;
 mod slots;
 mod taint;
 mod taint_clear;

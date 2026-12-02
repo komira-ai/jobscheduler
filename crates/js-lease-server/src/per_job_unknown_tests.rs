@@ -26,6 +26,7 @@ fn host() -> HostId {
 
 fn running(job_id: &str) -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: job_id.to_owned(),
         state: HeldState::Running,
         result: None,
