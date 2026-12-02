@@ -28,16 +28,19 @@ fn bad_id(field: &str) -> serde_json::Value {
 }
 
 /// Asserts that a job id outside its grammar (a character outside letters, digits, dot,
-/// underscore and dash, a percent-escaped slash among them; 64 bytes; an empty path
-/// segment) is a 400 naming `jobId` that repeats no value and calls nothing, in the path,
-/// in a query and as `spec.jobId` in a submit's body; that an empty host id in a path is a
-/// 400 naming `hostId`; and that job ids in the grammar (an upper-case one, as the design's
-/// letters allow, and a 63-byte one) and any non-empty host id reach the service. Catches
-/// an id that reaches the service, a 400 with no field, and an echoed value.
+/// underscore and dash, a percent-escaped slash among them; 101 bytes; an empty path
+/// segment) is a 400 naming `jobId` that repeats no value and calls nothing, in the path;
+/// that the same id in a query or as `spec.jobId` in a submit's body is a 400 whose field
+/// names the fault after the path (the offset of the first byte outside the alphabet, or the
+/// length), as the service's own refusal does; that an empty host id in a path is a 400
+/// naming `hostId`; and that job ids in the grammar (an upper-case one, as the design's
+/// letters allow, and a 100-byte one) and any non-empty host id reach the service. Catches
+/// an id that reaches the service, a 400 with no field, a fault that names no offset, a
+/// length bound left at 63, and an echoed value.
 #[tokio::test]
 async fn bad_job_id_is_a_400_naming_the_field() {
     let (stub, router) = serve();
-    let long = "a".repeat(64);
+    let long = "a".repeat(101);
     let refused = [
         ("GET", "/v1/jobs/bad~id".to_owned(), "jobId"),
         ("GET", format!("/v1/jobs/{long}"), "jobId"),
@@ -51,19 +54,28 @@ async fn bad_job_id_is_a_400_naming_the_field() {
         ("POST", "/v1/hosts/:cordon".to_owned(), "hostId"),
         ("POST", "/v1/hosts/:cleartaint".to_owned(), "hostId"),
         ("POST", "/v1/hosts/:retire".to_owned(), "hostId"),
-        ("GET", "/v1/usage?job_id=bad~id".to_owned(), "jobId"),
     ];
     for (method, path, field) in &refused {
         let reply = send(&router, method, path, "").await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{method} {path}");
         assert_eq!(reply.json(), bad_id(field), "{method} {path}");
     }
-    let body = json!({ "spec": { "jobId": "bad~id", "image": "x" } }).to_string();
-    let reply = send(&router, "POST", "/v1/jobs", body).await;
-    assert_eq!(reply.json(), bad_id("spec.jobId"));
+    let outside = "has a byte other than a letter, a digit, '.', '_' or '-' at offset 3";
+    let reply = send(&router, "GET", "/v1/usage?job_id=bad~id", "").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.json(), bad_id(&format!("jobId: {outside}")));
+    for (id, said) in [
+        ("bad~id", outside.to_owned()),
+        (long.as_str(), "is 101 bytes, more than 100".to_owned()),
+    ] {
+        let body = json!({ "spec": { "jobId": id, "image": "x" } }).to_string();
+        let reply = send(&router, "POST", "/v1/jobs", body).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply.json(), bad_id(&format!("spec.jobId: {said}")));
+    }
     assert_eq!(stub.rpcs(), Vec::<&str>::new());
 
-    let max = "b".repeat(63);
+    let max = "b".repeat(100);
     let reply = send(&router, "GET", &format!("/v1/jobs/{max}"), "").await;
     assert_eq!(reply.status, StatusCode::OK);
     let reply = send(&router, "GET", "/v1/jobs/Job-A.1_x", "").await;

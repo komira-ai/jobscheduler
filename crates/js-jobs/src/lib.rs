@@ -166,7 +166,7 @@
 //! begins from indexes that agree. A key under `idx/` this build does not name is left as it
 //! is.
 //!
-//! A job id is 1 to 63 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]), so a
+//! A job id is 1 to 100 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]), so a
 //! key never needs escaping. A minted job id is 128 random bits as 32 lowercase hex digits;
 //! every placement mints a new [`AllocationId`] of 128 bits, so the job id with the
 //! allocation id names one placement.

@@ -94,6 +94,8 @@ pub fn job() -> JobSpec {
 /// A job start with a pinned image and booked resources, every optional field unset.
 pub fn job_start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image:

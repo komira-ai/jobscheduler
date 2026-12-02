@@ -24,6 +24,7 @@ use super::job_rig::{
 use super::log_tests::{LONG_GRACE, capture, sink_of, start_of, tick};
 use crate::api::rig::Lines;
 use crate::clock::SharedClock;
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::metrics::NoMetrics;
 use crate::per_job::{self, BeatContext};
@@ -456,6 +457,7 @@ async fn the_log_lengths_are_stored_with_the_result_and_swept_with_it() {
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let served = per_job::serve(
@@ -508,6 +510,7 @@ async fn a_sink_the_agent_would_refuse_is_left_out_of_the_start() {
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let start = crate::job_start::start_of(&job, &allocation, &context).unwrap();

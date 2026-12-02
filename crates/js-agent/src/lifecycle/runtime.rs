@@ -71,6 +71,12 @@ pub mod label {
     /// start's order, so a restarted agent takes over their forwards; absent on a run with
     /// none.
     pub const NETWORK_PORTS: &str = "jobscheduler.dev/network-ports";
+    /// The egress class of a run that asked for one ([`EGRESS_TARGET`], from the start's
+    /// `egress_class`), which the `crun` runtime wires the run's network by at the level
+    /// `allow-list`; absent on a run of no class and on a container an earlier agent made.
+    pub const EGRESS_CLASS: &str = "jobscheduler.dev/egress-class";
+    /// The value of [`EGRESS_CLASS`] on a run of the class `target`.
+    pub const EGRESS_TARGET: &str = "target";
     /// The id the agent registered under. A runtime puts it on every container it makes
     /// and lists only the containers that carry it, so two agents sharing one runtime
     /// never adopt each other's jobs.

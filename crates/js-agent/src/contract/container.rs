@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use js_agent_wire::{HOST_JOBS_CAPABILITY, Hello, LOG_UPLOAD_CAPABILITY, NetworkCeiling};
+use js_agent_wire::{
+    EGRESS_TARGET_CAPABILITY, HOST_JOBS_CAPABILITY, Hello, LOG_UPLOAD_CAPABILITY, NetworkCeiling,
+};
 use js_caps::{
     EXEC, FLAG_SET, FUSE_JOBS, FUSE_URING, GPU_PASSTHROUGH, GPU_TOOLKIT, RUNTIME,
     SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT,
@@ -15,6 +17,9 @@ use js_types::ExecMode;
 use super::{report_per_job, report_run_files};
 use crate::facts::CommandRunner;
 use crate::fuse_env::FuseEnv;
+
+/// The value of the capability [`EGRESS_TARGET_CAPABILITY`]: present means set.
+const EGRESS_TARGET_SET: &str = "yes";
 
 /// The `PATH` the toolkit hook runs with; it inherits nothing else.
 const HOOK_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -86,9 +91,12 @@ pub(crate) fn report_fuse(hello: &mut Hello, allowed: bool, env: &FuseEnv) -> Ve
 /// Adds the capabilities of the host contract to the hello of an agent that runs
 /// containers. `scratch_default_gib` is the default of an agent whose scratch quota is on;
 /// `gpu_passthrough` says the runtime gives jobs the GPUs they book, `ceiling` is the most
-/// network its jobs may ask for, and `log_upload` says the runtime uploads live logs (the
-/// `crun` runtime; a native agent reports it through [`crate::platform`]), reported as
-/// `log-upload`. Returns the warnings the operator should read.
+/// network its jobs may ask for (an agent whose ceiling is above `none` also reports
+/// [`EGRESS_TARGET_CAPABILITY`]: it keeps the allow-list of the class `target` apart from the
+/// host's, which is empty when `--egress-target-allow` is not given), and `log_upload` says the
+/// runtime uploads live logs (the `crun` runtime; a native agent reports it through
+/// [`crate::platform`]), reported as `log-upload`. Returns the warnings the operator should
+/// read.
 pub(crate) fn report(
     hello: &mut Hello,
     hook: Option<&ToolkitHook>,
@@ -101,6 +109,12 @@ pub(crate) fn report(
     hello.capabilities.insert(RUNTIME.to_owned(), mode.clone());
     hello.capabilities.insert(EXEC.to_owned(), mode);
     ceiling.insert_into(&mut hello.capabilities);
+    if !ceiling.level.is_none() {
+        hello.capabilities.insert(
+            EGRESS_TARGET_CAPABILITY.to_owned(),
+            EGRESS_TARGET_SET.to_owned(),
+        );
+    }
     report_per_job(hello);
     report_run_files(hello, run_files);
     let upload = (LOG_UPLOAD_CAPABILITY.to_owned(), FLAG_SET.to_owned());
@@ -390,6 +404,45 @@ mod tests {
             }
             assert_eq!(config("open", &[]).ceiling().level, JobNetwork::Open);
         }
+    }
+
+    /// Asserts that the capability `egress-target` is `yes` in the hello of an agent whose
+    /// ceiling is `allow-list` or `open` (with no target endpoint too: the agent then keeps
+    /// the class's list empty) and is not there for the ceiling `none`, and that the hello
+    /// still validates. Catches a server that never learns an agent keeps the class's list
+    /// apart (and so never sends it a target job), and one that is told so by an agent that
+    /// would give such a job the host's list.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn egress_target_is_reported_under_a_wired_ceiling_only() {
+        use crate::egress::Flags;
+        let none = reported(&Config::none());
+        assert!(!none.capabilities.contains_key(EGRESS_TARGET_CAPABILITY));
+        let program = crate::egress::stand_in::StandIn::new("contract-target");
+        let program = program.path();
+        let target = ["192.0.2.20:443".to_owned()];
+        for (mode, target_allow) in [("allow-list", &target[..]), ("open", &[][..])] {
+            let config = Config::from_flags(&Flags {
+                mode: Some(mode),
+                target_allow,
+                ip: Some(&program),
+                nft: Some(&program),
+                nsenter: Some(&program),
+                ..Flags::default()
+            })
+            .expect("a sound configuration");
+            let hello = reported(&config);
+            assert_eq!(
+                hello
+                    .capabilities
+                    .get(EGRESS_TARGET_CAPABILITY)
+                    .map(String::as_str),
+                Some("yes"),
+                "{mode}"
+            );
+            assert_eq!(hello.validate(), Ok(()));
+        }
+        assert_eq!(EGRESS_TARGET_CAPABILITY, "egress-target");
     }
 
     /// Asserts that `host-jobs` is reported as `true` only by an agent started with

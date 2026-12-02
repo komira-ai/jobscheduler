@@ -502,6 +502,10 @@ fn egress_allow_list_is_refused_without_the_crun_runtime() {
     );
     for (flags, name) in [
         (&["--egress-allow", "192.0.2.10:443"][..], "--egress-allow"),
+        (
+            &["--egress-target-allow", "192.0.2.10:443"][..],
+            "--egress-target-allow",
+        ),
         (&["--egress-dns", "192.0.2.53"][..], "--egress-dns"),
         (
             &["--egress-forward-port", "80"][..],
@@ -549,7 +553,10 @@ fn egress_allow_list_is_refused_without_the_crun_runtime() {
         "{said}"
     );
     let said = refused(&with(&["--egress", "allow-list"]), &host);
-    assert!(said.contains("needs at least one --egress-allow"), "{said}");
+    assert!(
+        said.contains("needs at least one --egress-allow or --egress-target-allow"),
+        "{said}"
+    );
     let programs = ["--egress-ip", "/bin/sh", "--egress-nft", "/bin/sh"];
     let mut open = vec!["--egress", "open", "--egress-nsenter", "/bin/sh"];
     open.extend(programs);

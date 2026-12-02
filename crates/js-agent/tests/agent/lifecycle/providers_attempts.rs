@@ -68,6 +68,7 @@ impl Trees {
                 run_id,
                 attempt,
                 index,
+                ..
             } = &call
             {
                 shelf.trees.remove(&(run_id.clone(), *attempt, *index));
@@ -125,6 +126,7 @@ impl Providers for Trees {
                 run_id,
                 attempt,
                 index,
+                ..
             } => ProviderAnswer::Done(Some(format!("{}{run_id}-a{attempt}-{index}", self.root))),
             ProviderCall::Release { .. } if shelf.hold_releases => {
                 shelf.out.push(call.clone());
@@ -134,6 +136,7 @@ impl Providers for Trees {
                 run_id,
                 attempt,
                 index,
+                ..
             } => {
                 shelf.trees.remove(&(run_id.clone(), *attempt, *index));
                 ProviderAnswer::Done(None)
@@ -157,6 +160,7 @@ fn release_of(run_id: &str, attempt: u64) -> ProviderCall {
         run_id: run_id.to_owned(),
         attempt,
         index: 0,
+        principal: None,
     }
 }
 

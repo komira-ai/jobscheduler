@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::agent::Agent;
-use crate::rig::{Kind, Rig, Spec, Via, text};
+use crate::node::image;
+use crate::rig::{Jobs, Kind, Rig, Spec, Via, text};
 use crate::runner::Case;
 use crate::server::Server;
 
@@ -20,7 +21,7 @@ type ByStore = fn(Kind);
 
 /// Every case, named `STORE::CLIENT::BEHAVIOUR` or `STORE::BEHAVIOUR`.
 pub fn all() -> Vec<Case> {
-    let by_client: [(&str, ByClient); 4] = [
+    let by_client: [(&str, ByClient); 5] = [
         (
             "a_job_runs_once_and_succeeds_with_its_output",
             a_job_runs_once_and_succeeds_with_its_output,
@@ -34,8 +35,12 @@ pub fn all() -> Vec<Case> {
             "a_second_whole_host_job_runs_after_the_first_ends",
             a_second_whole_host_job_runs_after_the_first_ends,
         ),
+        (
+            "a_target_key_id_submitted_twice_runs_once_and_every_caller_reads_one_result",
+            a_target_key_id_submitted_twice_runs_once_and_every_caller_reads_one_result,
+        ),
     ];
-    let by_store: [(&str, ByStore); 5] = [
+    let by_store: [(&str, ByStore); 6] = [
         (
             "get_job_answers_after_the_server_restarts",
             get_job_answers_after_the_server_restarts,
@@ -55,6 +60,10 @@ pub fn all() -> Vec<Case> {
         (
             "sigterm_lets_a_running_job_finish_and_reports_it",
             sigterm_lets_a_running_job_finish_and_reports_it,
+        ),
+        (
+            "an_id_with_a_bad_byte_is_refused_naming_its_offset",
+            an_id_with_a_bad_byte_is_refused_naming_its_offset,
         ),
     ];
     let mut cases: Vec<Case> = Vec::new();
@@ -208,6 +217,115 @@ fn a_second_whole_host_job_runs_after_the_first_ends(kind: Kind, via: Via) {
         ["start w1", "end w1", "start w2", "end w2"],
         "the second ran after the first ended, never beside it"
     );
+}
+
+/// Asserts the path of a job whose id is a build target's key (64 hex digits and a platform
+/// suffix, 77 bytes, past the 63 bytes a live log allows), submitted twice at once, through
+/// `via` and through the other client: both answers name the one id; the job runs and ends
+/// succeeded, and the stand-in's record is one start and one end of it. A third submit after
+/// it ended answers the ended job, succeeded, and starts nothing; `GetResult` through the
+/// command line and through the gateway is the same answer (exit code 0 and the line it
+/// printed), the one read before the third submit, and in the heartbeats after it there is
+/// still one start. It catches an id of more than 63 bytes refused or failing its start, a
+/// repeated submit that makes a second job or runs the job twice, a submit after the end that
+/// runs the job again, and a result that differs between callers.
+fn a_target_key_id_submitted_twice_runs_once_and_every_caller_reads_one_result(
+    kind: Kind,
+    via: Via,
+) {
+    let rig = Rig::new(&name("target", kind, Some(via)), kind, &[]);
+    let id = format!("{}-linux-x86_64", "0123456789abcdef".repeat(4));
+    assert_eq!(
+        id.len(),
+        77,
+        "a key and a suffix: past 63 bytes, within 100"
+    );
+    let spec = Spec::new(&id);
+    let (first, second) = std::thread::scope(|scope| {
+        let (http, js, spec) = (&rig.http, &rig.js, &spec);
+        let other = scope.spawn(move || match via {
+            Via::Cli => Jobs::submit(http, spec),
+            Via::Http => Jobs::submit(js, spec),
+        });
+        let first = rig.client(via).submit(spec);
+        (first, other.join().expect("the second submit"))
+    });
+    assert_eq!(first["id"], id.as_str(), "{first}");
+    assert_eq!(second["id"], id.as_str(), "{second}");
+    rig.until_state(&id, "JOB_STATE_SUCCEEDED");
+    assert_eq!(
+        rig.node.events(),
+        [format!("start {id}"), format!("end {id}")],
+        "one run of the job, however many submits made it"
+    );
+    let result = rig.client(via).result(&id);
+    assert_eq!(result["state"], "JOB_STATE_SUCCEEDED");
+    assert_eq!(result["exitCode"], 0, "{result}");
+    assert_eq!(text(&result["stdoutTail"]), format!("{}\n", spec.says()));
+    let third = rig.submit(via, &spec);
+    assert_eq!(third["id"], id.as_str(), "{third}");
+    assert_eq!(third["state"], "JOB_STATE_SUCCEEDED", "{third}");
+    for other in [Via::Cli, Via::Http] {
+        assert_eq!(
+            rig.client(other).result(&id),
+            result,
+            "GetResult through {}",
+            other.name()
+        );
+    }
+    for _ in 0..QUIET_BEATS {
+        rig.agent.beat();
+    }
+    assert_eq!(rig.starts(&id), 1, "{:?}", rig.node.events());
+    assert_eq!(rig.state(&id), "JOB_STATE_SUCCEEDED");
+}
+
+/// Asserts that a job id with a byte outside the id alphabet (`ab/c`: the slash is at offset
+/// 2) is refused. Through the command line the server's refusal is `INVALID_ARGUMENT` (exit
+/// 4, `rejected`) naming `spec.jobId` and the offset; through the gateway it is a 400
+/// `invalid-argument` whose field names `spec.jobId` and the offset; neither repeats the id
+/// (both texts are asserted whole). It catches an id with a bad
+/// byte accepted, a refusal that says nothing of where the byte is, and an answer that echoes
+/// the id the caller sent.
+fn an_id_with_a_bad_byte_is_refused_naming_its_offset(kind: Kind) {
+    const REFUSAL: &str =
+        "field: spec.jobId: has a byte other than a letter, a digit, '.', '_' or '-' at offset 2";
+    let rig = Rig::new(&name("badid", kind, None), kind, &[]);
+    let bad = "ab/c";
+    let image = image();
+    let cli = rig.js.run(&[
+        "job",
+        "submit",
+        "--id",
+        bad,
+        "--spec.image",
+        &image,
+        "--spec.command",
+        "/bin/tool",
+        "--spec.wall-limit-seconds",
+        "600",
+        "--spec.needs.cpu-millis",
+        "1000",
+        "--spec.needs.memory-bytes",
+        "268435456",
+    ]);
+    assert_eq!(cli.status, 4, "{cli:?}");
+    let refused: Value = serde_json::from_str(&cli.err).expect("the refusal as JSON");
+    assert_eq!(refused["error"], "rejected", "{refused}");
+    assert_eq!(refused["message"], REFUSAL, "{refused}");
+    assert!(!cli.err.contains(bad), "{cli:?}");
+    let body = json!({ "spec": {
+        "jobId": bad,
+        "image": image,
+        "command": "/bin/tool",
+        "needs": { "cpuMillis": "1000", "memoryBytes": "268435456" },
+        "wallLimitSeconds": "600",
+    }});
+    let http = rig.http.post("/v1/jobs", &body);
+    assert_eq!(http.status, 400, "{http:?}");
+    assert_eq!(http.body["error"], "invalid-argument", "{http:?}");
+    assert_eq!(http.body["field"], &REFUSAL["field: ".len()..], "{http:?}");
+    assert!(!http.body.to_string().contains(bad), "{http:?}");
 }
 
 /// Asserts that the server's job state outlives the process: a job ends succeeded, the agent

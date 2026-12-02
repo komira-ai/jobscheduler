@@ -179,6 +179,7 @@
 
 mod caps;
 mod check;
+mod class;
 mod command;
 pub mod dispatch;
 mod env;
@@ -204,6 +205,7 @@ pub mod sizing;
 pub use caps::{
     Caps, LOG_UPLOAD_CAPABILITY, ONE_JOB_CAPABILITY, ReadModel, bundle_capability, is_xcode_build,
 };
+pub use class::{EGRESS_TARGET_CAPABILITY, EgressClass, PrincipalClass};
 pub use command::{Command, Isolation, JobSpec, Limits, Mount};
 pub use dispatch::{
     DISPATCH_CAPABILITY, DISPATCH_PATH, DispatchAck, DispatchKind, DispatchPoll, DispatchReply,

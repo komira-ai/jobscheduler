@@ -21,6 +21,7 @@ use js_types::{Arch, JobNetwork, Os, PortMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, At};
+use crate::class::{EgressClass, PrincipalClass};
 use crate::command::Isolation;
 use crate::error::{Rule, ValidationError};
 use crate::files::{self, RunFile};
@@ -295,6 +296,19 @@ pub struct JobStartSpec {
         deserialize_with = "log_sink::lenient"
     )]
     pub sizing: Option<StartSizing>,
+    /// Which allow-list the job reaches at the level `allow-list` ([`EgressClass`]): absent
+    /// for the host's (`--egress-allow`), `target` for the class `target`'s
+    /// (`--egress-target-allow`). The server sends it only with the level `allow-list`, and
+    /// only to a host whose hello reports [`crate::EGRESS_TARGET_CAPABILITY`]: an agent that
+    /// predates the field ignores it and would give the job the host's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the job is trusted ([`PrincipalClass`]), which the
+    /// agent passes to the providers of the job's layers and mounts with each source. Absent
+    /// when the server sends none; a provider reads a source without it as untrusted. An agent
+    /// that predates the field ignores it, and its providers then see no class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<PrincipalClass>,
 }
 
 impl JobStartSpec {

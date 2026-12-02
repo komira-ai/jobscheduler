@@ -10,7 +10,7 @@
 //! | field | rule | refused as |
 //! |---|---|---|
 //! | `spec` | present | `field: spec` |
-//! | `spec.jobId` | empty (the store mints an id), or 1 to 63 bytes of letters, digits, `.`, `_` and `-` | `field: spec.jobId` |
+//! | `spec.jobId` | empty (the store mints an id), or 1 to 100 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]) | `field: spec.jobId: <fault>`: `is N bytes, more than 100`, or `has a byte other than a letter, a digit, '.', '_' or '-' at offset N`, the offset of the first such byte, which is judged before the length; never the id |
 //! | `spec.image` | `NAME[:TAG]@sha256:<64 hex>`: a tag alone is refused; empty only beside `spec.layers` | `field: spec.image` |
 //! | `spec.command` | with an empty image, an absolute path in normal form ([`js_types::path::absolute`]) | `field: spec.command` |
 //! | `spec.env` | as a start's environment is (`js_agent_wire::check_env`): at most `js_agent_wire::limits::MAX_ENV` entries; each name non-empty, of `[A-Za-z_][A-Za-z0-9_]*`, at most `MAX_ENV_KEY_LEN` bytes and not one the agent owns or that steers the loader, the agent or a shell ([`js_types::env::env_name_reserved`]: `HOME`, `TMPDIR`, `LD_*`, `JS_*`, `IFS` and the rest); each value without NUL; the values and names within the wire's caps | `field: spec.env: invalid-env` |
@@ -71,7 +71,8 @@ use js_proto::v1;
 use js_types::{
     ACCEL_COUNT_KEY, ACCEL_FORM_FACTOR_KEY, ACCEL_INTERCONNECT_KEY, ACCEL_MEMORY_GIB_KEY,
     ACCEL_MODEL_KEY, ACCEL_VENDOR_KEY, AcceleratorNeed, ExecMode, HistoryKey, ImageDigestRef,
-    IsaLevel, Labels, OS_VERSION_KEY, Os, Requirements, Resources, RetryPolicy, normalise_arch,
+    IsaLevel, JobIdFault, Labels, OS_VERSION_KEY, Os, Requirements, Resources, RetryPolicy,
+    normalise_arch,
 };
 // The network level a job asks a host for, by a name of its own: the type's own name followed
 // by a path separator reads as the server's network module to the source scan of design
@@ -101,6 +102,8 @@ pub(crate) struct Valid {
 /// Why a submitted job is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fault {
+    /// The client's job id is not a job id, and why (the fault names an offset, never the id).
+    JobId(JobIdFault),
     /// The field, by its JSON name, is not valid.
     Field(&'static str),
     /// The field, by its JSON name, breaks a rule whose code the answer carries: one of the
@@ -259,13 +262,13 @@ fn imageless(image: Option<&ImageDigestRef>, command: &str, layers: &[Layer]) ->
     js_types::path::absolute(command).map_err(|_| Fault::Field("spec.command"))
 }
 
-/// The client's id: none when empty, else a job id.
+/// The client's id: none when empty, else a job id, or why the text is not one.
 fn id(text: &str) -> Result<Option<JobId>, Fault> {
     match text.is_empty() {
         true => Ok(None),
         false => JobId::parse(text)
             .map(Some)
-            .map_err(|_| Fault::Field("spec.jobId")),
+            .map_err(|error| Fault::JobId(error.fault)),
     }
 }
 

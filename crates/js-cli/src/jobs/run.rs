@@ -48,7 +48,7 @@ pub(crate) fn command(submit: &'static Command) -> clap::Command {
     ];
     with_flags(clap::Command::new("run"), submit)
         .mut_arg("id", |id| {
-            id.help("The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.")
+            id.help("The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.")
         })
         .about("Submits a job, writes its output as it runs, and exits with a status that says how it ended.")
         .long_about(

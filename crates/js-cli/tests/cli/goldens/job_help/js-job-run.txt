@@ -16,7 +16,7 @@ Options:
           Print machine output (one JSON object per line) instead of text; errors too
 
       --id <TEXT>
-          The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.
+          The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.
 
       --spec.args <TEXT>
           The arguments the program is started with, in order. Repeat for more.

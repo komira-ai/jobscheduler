@@ -57,11 +57,14 @@
 //! (`pageSize` for `page_size`), and without a map key (`labels`, not `labels[a]`, also
 //! when the value does not decode), since the key is a value of the request.
 //!
-//! A `job_id` (1 to 63 bytes of letters, digits, dot, underscore and dash, design section
+//! A `job_id` (1 to 100 bytes of letters, digits, dot, underscore and dash, design section
 //! 5.3 and `job.proto`) is checked before the call, in the path, the body and the query
 //! (outside lists and maps); an empty one in a body or query is left to the service (an
-//! empty job id in a submit asks the service to mint one). Any other path variable, such as
-//! a `host_id`, must not be empty; the service judges the rest.
+//! empty job id in a submit asks the service to mint one). The 400 for one in the path names
+//! `jobId`; for one in the body or the query it names the field and then why, as the service
+//! does (`spec.jobId: has a byte other than a letter, a digit, '.', '_' or '-' at offset 4`,
+//! or `spec.jobId: is 101 bytes, more than 100`), never the value. Any other path variable,
+//! such as a `host_id`, must not be empty; the service judges the rest.
 //!
 //! A call that succeeds answers 200 with its response, or the status the method's
 //! `jobscheduler.v1.http_success_status` option names: `SubmitJob` answers 201, also for a

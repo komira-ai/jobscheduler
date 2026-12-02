@@ -15,10 +15,10 @@
 //! which `default` always has. The set is held behind one shared handle ([`LiveClients`]):
 //! the bearer layer reads the set in force at each request, and [`LiveClients::reload`] reads
 //! every named client's token file again and replaces the set only when every file is still
-//! valid. The names, roles and paths are the configuration's, read once at start; the token
-//! of `default` is the lease routes' token, read once at start with them.
+//! valid. The names, roles, classes, trust and paths are the configuration's, read once at
+//! start; the token of `default` is the lease routes' token, read once at start with them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -139,6 +139,9 @@ pub(crate) struct Clients {
     /// The priority class of each client the configuration gives one ([`JobClass`]); a client
     /// not here is of the default class.
     classes: BTreeMap<ClientName, JobClass>,
+    /// The clients the configuration marks trusted (`[[client]] trusted = true`); a client not
+    /// here is untrusted.
+    trusted: BTreeSet<ClientName>,
 }
 
 impl Clients {
@@ -155,6 +158,7 @@ impl Clients {
         Clients {
             each: vec![default],
             classes: BTreeMap::new(),
+            trusted: BTreeSet::new(),
         }
     }
 
@@ -167,6 +171,22 @@ impl Clients {
     /// records on each job the client submits. A client not here is of the default class.
     pub(crate) fn classes(&self) -> BTreeMap<ClientName, JobClass> {
         self.classes.clone()
+    }
+
+    /// Marks the client `name` trusted when `trusted` is true, and untrusted when it is not
+    /// ([`Clients::trusted`]).
+    pub(crate) fn trust(&mut self, name: ClientName, trusted: bool) {
+        match trusted {
+            true => self.trusted.insert(name),
+            false => self.trusted.remove(&name),
+        };
+    }
+
+    /// The clients the configuration marks trusted: the principal class the server sends with
+    /// each start of a job whose client is one of them. A client not here, and a job with no
+    /// client, is untrusted.
+    pub(crate) fn trusted(&self) -> BTreeSet<ClientName> {
+        self.trusted.clone()
     }
 
     /// Adds the client `entry` names, whose token is `token`, read from the entry's file.
@@ -190,9 +210,9 @@ impl Clients {
     }
 
     /// The same clients, each named client's token read again from its file by `read`:
-    /// `default` and every name, role and order kept. Refused, naming the client's entry and
-    /// never the token, when a file cannot be read or holds no valid token, or when two clients
-    /// would hold one token; nothing is replaced then.
+    /// `default` and every name, role, class, trust and order kept. Refused, naming the
+    /// client's entry and never the token, when a file cannot be read or holds no valid token,
+    /// or when two clients would hold one token; nothing is replaced then.
     pub(crate) fn reread(
         &self,
         read: &dyn Fn(&Path) -> Result<Vec<u8>, String>,
@@ -200,6 +220,7 @@ impl Clients {
         let mut again = Clients {
             each: Vec::with_capacity(self.each.len()),
             classes: self.classes.clone(),
+            trusted: self.trusted.clone(),
         };
         for client in &self.each {
             let Some(file) = &client.file else {
