@@ -112,9 +112,13 @@ impl MountRoots {
         let mut roots = BTreeMap::new();
         let all = entries
             .iter()
-            .map(|entry| (entry, "--mount-root"))
-            .chain(read_only.iter().map(|entry| (entry, "--mount-root-ro")));
-        for ((name, path), flag) in all {
+            .map(|entry| (entry, "--mount-root", false))
+            .chain(
+                read_only
+                    .iter()
+                    .map(|entry| (entry, "--mount-root-ro", waiting)),
+            );
+        for ((name, path), flag, planned) in all {
             let probe = Mount {
                 root_name: name.clone(),
                 rel: "x".to_owned(),
@@ -123,7 +127,6 @@ impl MountRoots {
             probe
                 .validate()
                 .map_err(|_| format!("{flag} {name:?}: not a usable root name"))?;
-            let planned = waiting && flag == "--mount-root-ro";
             let canonical = canonical_dir(path, planned)
                 .ok_or_else(|| format!("{flag} {name}: not an existing directory"))?;
             if !carries(&canonical) {
