@@ -66,7 +66,7 @@ mod kill;
 mod systemctl;
 use kill::Shared;
 pub use kill::{Kill, as_root};
-pub use systemctl::{OnSignal, SYSTEMD_257, SYSTEMD_258};
+pub use systemctl::{OnSignal, SYSTEMD_255, SYSTEMD_257, SYSTEMD_258};
 
 /// What a Mac's release directories carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
