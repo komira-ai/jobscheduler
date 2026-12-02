@@ -11,7 +11,7 @@
 //! | [`GPU_PASSTHROUGH`] | [`FLAG_SET`] | the crun runtime gives a job the device nodes of the GPUs it booked |
 //! | [`EXEC`] | an [`ExecMode`] name | the agent runs jobs, in that mode |
 //! | [`DISK_GIB`] | whole GiB | the agent has a work volume (`--scratch-root`) and could read its free space |
-//! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (`jobscheduler.slice`, which the js-agent package caps at 93% of the host) has a `memory.max` other than `max`: the lowest such value |
+//! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (`jobscheduler.slice`, which the js-agent package caps at 85% of the host) has a `memory.max` other than `max`: the lowest such value |
 //! | [`RUN_FILES`] | [`FLAG_SET`] | the agent runs containers and writes a start's run files |
 //! | [`SCRATCH_QUOTA`] | [`SCRATCH_QUOTA_PROJECT`] | the agent enforces a quota on each run's scratch disk |
 //! | [`SCRATCH_DEFAULT_GIB`] | whole GiB | the quota it enforces on a run that names none |
@@ -94,7 +94,7 @@ pub const DISK_GIB: &str = js_types::DISK_GIB_KEY;
 
 /// The capability key of the memory cap of the jobs together, in bytes: the lowest `memory.max`
 /// of the cgroup the agent runs in and of each cgroup above it (the js-agent package gives
-/// `jobscheduler.slice` `MemoryMax=93%`), which the kernel holds the agent and every job it starts
+/// `jobscheduler.slice` `MemoryMax=85%`), which the kernel holds the agent and every job it starts
 /// to. An agent on Linux reports it when that path has a limit, and never on a Mac. The placer
 /// judges a host's memory by its jobs' memory curves only when the host reports a cap at or
 /// below its memory; every other host keeps the flat memory test
