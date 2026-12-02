@@ -692,11 +692,13 @@ pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
 /// most the job's group held over `granularity_secs` seconds of its run, in order from its
 /// start, in MiB rounded up ([`MEMORY_SERIES_BYTES_PER_POINT`]).
 ///
-/// Non-file memory is `memory.current - (file - shmem)` of the group's `memory.stat`: its
-/// anonymous and kernel memory and its shared memory and tmpfs pages, which the kernel cannot
-/// drop, and none of the page cache of the files it read, which it can. On a Mac, which runs a
-/// job as the processes of an account, it is their physical footprint together, which counts
-/// no file page either. The agent samples it about once a second while the job runs.
+/// Non-file memory is `memory.current - (file - shmem) - slab_reclaimable` of the group's
+/// `memory.stat`: its anonymous memory, the kernel memory the kernel cannot free and its shared
+/// memory and tmpfs pages, which the kernel cannot drop, and none of the page cache of the files
+/// it read or of its reclaimable slab, which it can (an agent of an earlier release counts the
+/// reclaimable slab as held). On a Mac, which runs a job as the processes of an account, it is
+/// their physical footprint together, which counts no file page either. The agent samples it
+/// about once a second while the job runs.
 ///
 /// The series starts at one second a point. Each time a run outlasts its points, neighbouring
 /// points are combined in pairs by their maximum and the granularity doubles, as a
@@ -830,7 +832,8 @@ pub struct HeldJob {
     /// The memory the running job holds now, in bytes: the last point of the memory series
     /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
     /// runtime's polls of its container: on Linux the non-file memory of its control group,
-    /// `memory.current - (file - shmem)`; on a Mac the physical footprint of its processes),
+    /// `memory.current - (file - shmem) - slab_reclaimable`; on a Mac the physical footprint
+    /// of its processes),
     /// the most it held in the series' last span, a MiB a point. Sent only while the job is
     /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new
     /// sample for it. Telemetry, not checked: a value that is not a `u64` reads as absent and

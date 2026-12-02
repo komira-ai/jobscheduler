@@ -83,7 +83,8 @@ pub struct NodeLoad {
     /// cumulative CPU time instead.
     pub cpu_usage_usec: u64,
     /// Memory in use that cannot simply be dropped: the whole host's non-file memory (its
-    /// anonymous and kernel memory and its shared memory and tmpfs, no page cache) from an
+    /// anonymous memory, the kernel memory the kernel cannot free and its shared memory and
+    /// tmpfs, no page cache or reclaimable slab) from an
     /// agent that sends it; from one that does not, the actions cgroup's `memory.current`
     /// minus its inactive file pages, clamped at 0 when the inactive file is the larger.
     pub memory_working_set_bytes: u64,

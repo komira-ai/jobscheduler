@@ -686,8 +686,8 @@ generated paragraph above.
   non-file memory second by second (an agent started with `--memory-series`): the same four
   fields and the same bounds, each point the most the job held over its span in MiB rounded up.
   Non-file memory is what the job's control group held that the kernel cannot drop: its
-  anonymous and kernel memory, its shared memory and tmpfs pages, and none of the page cache of
-  the files it read (on a Mac, the physical footprint of its processes). On Linux
+  anonymous memory, the kernel memory the kernel cannot free, its shared memory and tmpfs pages,
+  and none of the page cache of the files it read or of its reclaimable slab (on a Mac, the physical footprint of its processes). On Linux
   `used.peak_memory_bytes` is the group's `memory.peak`, which counts that page cache too, so
   it can be the larger. A job's record also carries `prediction` (what the placer predicted
   when it placed the job under `--placement-curves shadow` or `on`: the job's CPU and memory

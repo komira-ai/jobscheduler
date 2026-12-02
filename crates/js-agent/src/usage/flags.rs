@@ -17,8 +17,8 @@ pub struct SampleFlags {
     /// Record each job's memory about once a second and send it with the job's result
     /// (`memory_series`): at most 128 points in MiB, each the most of its span, combined in
     /// pairs by their maximum when a run outlasts them. On Linux the non-file memory of the
-    /// job's cgroup (`memory.current - (file - shmem)`: no page cache, shared memory and tmpfs
-    /// kept), by the crun runtime only; on a Mac the physical footprint of the run's processes
+    /// job's cgroup (`memory.current - (file - shmem) - slab_reclaimable`: no page cache or
+    /// reclaimable slab, shared memory and tmpfs kept), by the crun runtime only; on a Mac the physical footprint of the run's processes
     /// together, by the native runtime. The job service books a class's memory from the peak
     /// of it.
     #[arg(long)]
