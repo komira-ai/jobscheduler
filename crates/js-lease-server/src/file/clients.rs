@@ -5,7 +5,7 @@
 //! [[client]]
 //! name = "ci"                                   # 1 to 40 letters, digits, '.', '_', '-'
 //! token_file = "/run/credentials/js/ci-token"   # owner-only, one token as --token-file's
-//! role = "operator"                             # optional: "client" (the default) or "operator"
+//! role = "operator"                             # optional: "client" (the default), "operator" or "reader"
 //! class = "release"                             # optional: "default" (the default), "pr-check", "target" or "release"
 //! trusted = true                                # optional: true or false (the default)
 //! ```

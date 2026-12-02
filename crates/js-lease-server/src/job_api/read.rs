@@ -22,7 +22,8 @@
 //!
 //! A job of another client, asked for by a caller of the role `client`, is answered as one
 //! with no row (`unknown-job`, before any other check of the job), and a listing of such a
-//! caller keeps its own jobs only ([`super::roles`]).
+//! caller keeps its own jobs only ([`super::roles`]). A caller of the role `reader` or
+//! `operator` reads and lists every job.
 //!
 //! A swept job has no tombstone: it is the same unknown job as one that never existed.
 //! `GetJob` and `ListJobs` show a job until it is swept, its retention end passed or not.
@@ -45,7 +46,16 @@
 //! `GetJob` and `ListJobs` show, for a job that asked for a completion callback, where its
 //! delivery stands (`callback_status`), read from its `callback/` row in the same call of the
 //! tables for every job of the answer ([`statuses`]); a job without one shows none. A job shows
-//! its callback's URL and deadline, and never its key: `signing_key` is empty.
+//! its callback's URL (empty to a reader, below) and deadline, and never its key: `signing_key`
+//! is empty.
+//!
+//! # What a reader is shown
+//!
+//! A caller of the role `reader` reads every client's jobs, so `GetJob` and `ListJobs` show it
+//! a job's environment with every value empty (the names kept) and its callback with an empty
+//! URL (the deadline and the delivery status kept): an environment value or a callback URL is
+//! where a submitter puts a secret. Every other field is shown as to an operator. `GetResult`
+//! and `GetLogs` are not scrubbed: a reader reads a job's output as written.
 //!
 //! # `GetLogs` without a stream
 //!
@@ -173,16 +183,31 @@ impl Ctx {
     }
 }
 
-/// `job` as the read calls show it: its record, with the silence of its host among `silences`
-/// when it has not ended and has one, and its callback's status among `statuses`.
-fn shown(job: &JobRecord, statuses: &Statuses, silences: &Silences) -> v1::Job {
+/// `job` as the read calls show it to `caller`: its record, with the silence of its host among
+/// `silences` when it has not ended and has one, and its callback's status among `statuses`;
+/// for a caller that does not see secrets (a reader, [`Caller::sees_secrets`]), every value of
+/// its environment empty, the names kept, and its callback's URL empty.
+fn shown(job: &JobRecord, caller: &Caller, statuses: &Statuses, silences: &Silences) -> v1::Job {
     let holding = job.host.as_ref().filter(|_| !job.state.is_ended());
     let silent = holding.and_then(|host| silences.get(host).copied());
-    v1::Job {
+    let mut shown = v1::Job {
         host_silent_since_ms: silent,
         callback_status: statuses.get(&job.id).map(view::callback_status),
         ..view::job(job)
+    };
+    if !caller.sees_secrets() {
+        shown.spec.iter_mut().for_each(redact);
     }
+    shown
+}
+
+/// `spec` with every value of its environment empty, the names kept, and its callback's URL
+/// empty: a job as a reader is shown it.
+fn redact(spec: &mut v1::JobSpec) {
+    spec.env.values_mut().for_each(String::clear);
+    spec.callback
+        .iter_mut()
+        .for_each(|callback| callback.url.clear());
 }
 
 impl JobApi {
@@ -238,7 +263,7 @@ impl Reads<'_> {
         let found = self.0.on_tables(move |jobs| jobs.get_job(&id)).await;
         let found = found.map_err(|error| read_failed(&error))?;
         let job = found.ok_or_else(unknown_job)?;
-        match caller.owns(&job) {
+        match caller.reads(&job) {
             true => Ok(job),
             false => Err(hidden()),
         }
@@ -316,7 +341,7 @@ pub(super) async fn get_job(
     let statuses = Reads(api).statuses(std::slice::from_ref(&job)).await?;
     let silences = Reads(api).silences(std::slice::from_ref(&job)).await?;
     Ok(Response::new(GetJobResponse {
-        job: Some(shown(&job, &statuses, &silences)),
+        job: Some(shown(&job, caller, &statuses, &silences)),
     }))
 }
 
@@ -521,7 +546,7 @@ pub(super) async fn list_jobs(
     Ok(Response::new(ListJobsResponse {
         jobs: jobs
             .iter()
-            .map(|job| shown(job, &statuses, &silences))
+            .map(|job| shown(job, caller, &statuses, &silences))
             .collect(),
         next_page_token: next.map(|token| token.key().to_owned()).unwrap_or_default(),
     }))

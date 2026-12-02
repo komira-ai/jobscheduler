@@ -102,7 +102,7 @@ jobscheduler is the service that answers these. It is one scheduler service (`js
 
 ### 2.2 Non-goals
 
-- Multi-tenant isolation beyond job ownership. The job service names its clients, each with its own token and a role: a `client` sees and cancels only its own jobs, an `operator` everything (`docs/http-gateway.md`, "Clients, roles and token reload"). The lease routes keep one token and one trust domain (section 11).
+- Multi-tenant isolation beyond job ownership. The job service names its clients, each with its own token and a role: a `client` sees and cancels only its own jobs, a `reader` reads every job and changes nothing, an `operator` everything (`docs/http-gateway.md`, "Clients, roles and token reload"). The lease routes keep one token and one trust domain (section 11).
 - High availability of the service in the first target. It is one active writer over Postgres; whether to add a standby is open (section 13, question 1).
 - Hosting a public listener. The service is meant to sit on a private network.
 - Being a workflow engine. It places and contains jobs; result interpretation belongs to the client. The service retries a job only as the job's retry policy asks, and only after a start failure or a lost host ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md)); a job with no policy is requeued so at most 3 times, as Slurm requeues on a node failure ([queue-place.md](queue-place.md), section 4), with one exception that needs no policy: an attempt the kernel ended for its host's memory, retried however often ([memory-over-time.md](memory-over-time.md), build step 1a). It tells a client a job ended only by a signed, bare webhook the client asked for, never by a watch stream.

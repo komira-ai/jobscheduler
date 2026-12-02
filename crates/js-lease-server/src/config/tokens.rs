@@ -11,9 +11,9 @@
 //! length, so neither does the token's length. No `Debug` of this module prints a token or a
 //! digest.
 //!
-//! Each client has a role ([`Role`]): `client`, the default of a named client, or `operator`,
-//! which `default` always has. The set is held behind one shared handle ([`LiveClients`]):
-//! the bearer layer reads the set in force at each request, and [`LiveClients::reload`] reads
+//! Each client has a role ([`Role`]): `client`, the default of a named client, `reader`, or
+//! `operator`, which `default` always has. The set is held behind one shared handle
+//! ([`LiveClients`]): the bearer layer reads the set in force at each request, and [`LiveClients::reload`] reads
 //! every named client's token file again and replaces the set only when every file is still
 //! valid. The names, roles, classes, trust and paths are the configuration's, read once at
 //! start; the token of `default` is the lease routes' token, read once at start with them.
@@ -93,17 +93,22 @@ pub(crate) enum Role {
     /// Every call, on every job: the fleet calls, and the reads and cancels of any job. The
     /// role of `default`, whose token is the lease routes'.
     Operator,
+    /// Reads every job (`GetJob`, `GetResult`, `GetLogs`, `ListJobs`) and nothing else: no
+    /// submit, no cancel, no fleet call.
+    Reader,
 }
 
 impl Role {
     /// What an entry's role must be, for the refusals.
-    pub(crate) const MUST: &'static str = "must be \"client\" or \"operator\"";
+    pub(crate) const MUST: &'static str = "must be \"client\", \"operator\" or \"reader\"";
 
-    /// The role `text` names: `client` or `operator`, exactly; `None` for anything else.
+    /// The role `text` names: `client`, `operator` or `reader`, exactly; `None` for anything
+    /// else.
     pub(crate) fn parse(text: &str) -> Option<Role> {
         match text {
             "client" => Some(Role::Client),
             "operator" => Some(Role::Operator),
+            "reader" => Some(Role::Reader),
             _ => None,
         }
     }
@@ -113,6 +118,7 @@ impl Role {
         match self {
             Role::Client => "client",
             Role::Operator => "operator",
+            Role::Reader => "reader",
         }
     }
 }
@@ -390,7 +396,7 @@ const FLAG: &str = "--client-token";
 
 /// What an entry of `--client-token` must be.
 const ENTRY_MUST: &str = "must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of \
-     letters, digits, '.', '_' and '-' and ROLE \"client\" or \"operator\"";
+     letters, digits, '.', '_' and '-' and ROLE \"client\", \"operator\" or \"reader\"";
 
 /// The name, role and path an entry of `--client-token` gives: `NAME=PATH` (the role
 /// `client`) or `NAME:ROLE=PATH`. A name holds no `:`, so the first `:` before the `=` ends
