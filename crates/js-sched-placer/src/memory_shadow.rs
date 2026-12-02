@@ -10,20 +10,31 @@
 //!
 //! At each walk, each open host the room holds to a memory capacity has a table of 65 slots
 //! (64 of 2 s, then one from 128 s on): `P(k) = sum_j M_j(k) + R`, where `M_j(k)` is what its
-//! live job `j` is projected to hold `k` slots ahead at its age ([`js_sizing::MemoryCurve::charge`];
-//! its flat memory booking when its class has no memory curve or it named its memory), and `R`
-//! the residual, what the host's last reading (when it is at most [`FRESH_MS`] old) showed
-//! beyond `M(0)`, carried to every slot. A queued job would fit the host by its curve when, at
-//! every slot, `P(k) + B(k)` is within the host's memory capacity, `B` being its own curve's
-//! booking (its flat memory booking at every slot when it has none), and the room has space for
-//! it on every other axis. The scheduler's load test is not run for it.
+//! live job `j` is projected to hold `k` slots ahead at its age: its row ahead
+//! ([`js_sizing::MemoryCurve::ahead`]), each slot the larger of the row there and at the next
+//! while the job is partway into a slot of its age ([`super::memory_room::held_ahead`]), as the
+//! memory charge holds it; its flat memory booking when its class has no memory curve or it
+//! named its memory. `R` is the residual, what the host's last reading (when it is at most
+//! [`FRESH_MS`] old) showed beyond `M(0)`, carried to every slot. A queued job would fit the host
+//! by its curve when, at every slot, `P(k) + B(k)` is within the host's memory capacity, `B`
+//! being its own curve's booking, the row a job of its class is charged at age 0
+//! ([`js_sizing::MemoryCurve::booking`]; its flat memory booking at every slot when it has
+//! none), and the room has space for it on every other axis. The scheduler's load test is not
+//! run for it. Where its class has a curve here, the shadow charges a job what the memory charge
+//! charges it ([`super::memory_room`]); it reads a class's curve only once its profile has scored
+//! sixteen runs and its held-out check passes ([`crate::sizes::JobSizes::memory_curve_of`]), and
+//! builds its own table from its readings, so it stays a check on the memory charge.
 //!
 //! Each placement is then one of three: `sooner`, when at an earlier walk the job was placed
 //! nowhere while its curve fitted a host the flat memory booking refused; `later`, when its curve
 //! does not fit the host the flat booking chose; else `same`. A `sooner` or `later` placement logs
-//! one line. Each host's reading is compared with the projection the last walk made of the
-//! reading's moment, and a reading above it logs one line. The counts are kept since the
-//! server started, for `/metrics` ([`crate::curves::MemoryShadowView`]).
+//! one line. A `later` placement on a host whose memory the walk judges by the memory charge
+//! under `on` is one the charge admitted and the shadow's table refused: it is counted apart too
+//! (`on_admitted_shadow_refused`), so the two disagreeing shows on `/metrics`: a class the
+//! shadow books flat, or a defect in one of the two tables. Each host's
+//! reading is compared with the projection the last walk made of the reading's moment, and a
+//! reading above it logs one line. The counts are kept since the server started, for `/metrics`
+//! ([`crate::curves::MemoryShadowView`]).
 //!
 //! Beside those, the same walk counts the booking by each running job's memory charge at each
 //! slot ahead (`docs/design/memory-over-time.md`, section 2, [`super::memory_room`]), so the two
@@ -47,6 +58,7 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
+use super::memory_room::held_ahead;
 use crate::curves::MemoryShadowView;
 use crate::sizes::{Curves, JobSizes, class_name};
 
@@ -120,11 +132,8 @@ pub(super) struct MemoryShadow {
 
 /// How a round's job would fare by its memory curve, judged before the round places it.
 pub(super) struct Judged {
-    /// Its curve, when its class has one.
-    curve: Option<MemoryCurve>,
-    /// Its flat memory booking.
-    flat: u64,
-    /// What it would book at each slot: its curve's booking, or its flat booking.
+    /// What it would book at each slot, and add to its host's projection once placed: its
+    /// curve's booking (the row a job of its class is charged at age 0), or its flat booking.
     booking: Vec<u64>,
     /// Whether its curve fits a host the flat memory booking refuses.
     refused_fits: bool,
@@ -143,13 +152,13 @@ fn booking_of(curve: Option<&MemoryCurve>, flat: u64) -> Vec<u64> {
         .collect()
 }
 
-/// What a running job `age_ms` old is projected to hold at each slot ahead: `curve`'s charge, or
-/// `flat` at every slot.
+/// What a running job `age_ms` old is projected to hold at each slot ahead: `curve`'s row ahead
+/// at its age as the memory charge holds it ([`held_ahead`]), or `flat` at every slot.
 fn charges_of(curve: Option<&MemoryCurve>, age_ms: u64, flat: u64) -> Vec<u64> {
-    let slots = 0..CURVE_SLOTS;
-    slots
-        .map(|slot| curve.map_or(flat, |curve| curve.charge(age_ms, slot)))
-        .collect()
+    curve.map_or_else(
+        || vec![flat; CURVE_SLOTS],
+        |curve| held_ahead(curve.ahead(age_ms), age_ms),
+    )
 }
 
 /// `held` with `charges` added at each slot.
@@ -303,8 +312,6 @@ impl Engine {
             charge.is_some_and(|charge| charge.fits(&age0))
         });
         Judged {
-            curve,
-            flat,
             booking,
             refused_fits,
             age0,
@@ -316,7 +323,9 @@ impl Engine {
     /// nowhere) at `now`: a job placed nowhere while its curve (or its memory charge) fitted a
     /// host the flat memory booking refused starts its time; a placement on a host with a table
     /// is counted, logged when it differs, and projected on that host from age 0, by the per-slot
-    /// curve and by the memory charge ([`Engine::remaining_decided`]).
+    /// curve and by the memory charge ([`Engine::remaining_decided`]). A `later` placement on a
+    /// host whose memory the walk judges ([`Engine::judges_memory`]) is counted as one the memory
+    /// charge admitted and the table refused as well.
     fn memory_decided(
         &mut self,
         walker: &Walker,
@@ -345,10 +354,10 @@ impl Engine {
             return;
         };
         let over = table.first_over(&judged.booking);
-        add(
-            &mut table.held,
-            &charges_of(judged.curve.as_ref(), 0, judged.flat),
-        );
+        add(&mut table.held, &judged.booking);
+        // The walk placed the job on a host whose memory it judges only when the job fitted the
+        // host's charge: the memory charge admitted it.
+        let admitted = self.judges_memory(host);
         self.remaining_decided(walker, &judged, host, (remaining_since, now));
         let class = self.memory.queued.get(&walker.job);
         let class = class.map_or("", |queued| queued.class.as_str());
@@ -356,6 +365,10 @@ impl Engine {
         match (over, since) {
             (Some(slot), _) => {
                 view.later = view.later.saturating_add(1);
+                if admitted {
+                    view.on_admitted_shadow_refused =
+                        view.on_admitted_shadow_refused.saturating_add(1);
+                }
                 info!(
                     target: "js_sched_placer::sizes::profile",
                     job = %walker.job,
@@ -514,6 +527,10 @@ impl Engine {
 #[cfg(test)]
 #[path = "memory_shadow_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "memory_agree_tests.rs"]
+mod agree_tests;
 
 #[cfg(test)]
 #[path = "memory_shadow_remaining_tests.rs"]

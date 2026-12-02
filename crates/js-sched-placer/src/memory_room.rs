@@ -151,8 +151,9 @@ const SLOT_MS: u64 = 2_000;
 /// `row`, the charge of a job `age_ms` old at each slot ahead, as the table holds it: when the job
 /// is partway into a slot of its age it passes into the next one within each slot of the table, so
 /// each slot is charged the larger of the row there and at the next (the last slot, the tail, as
-/// it is); a job on a slot's edge is charged its row as it is.
-fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
+/// it is); a job on a slot's edge is charged its row as it is. The memory shadow projects its
+/// hosts' running jobs the same way ([`super::memory_shadow`]).
+pub(super) fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
     if age_ms.is_multiple_of(SLOT_MS) {
         return row;
     }
@@ -226,10 +227,7 @@ impl Engine {
         free: Vec<&'a HostId>,
         now: FarmTime,
     ) -> Vec<&'a HostId> {
-        let judged = |engine: &Self, host: &HostId| {
-            let worker = map::worker(host);
-            engine.remaining.judged.contains(&worker) & engine.remaining.charges.contains_key(host)
-        };
+        let judged = |engine: &Self, host: &HostId| engine.judges_memory(host);
         if !free.iter().any(|host| judged(self, host)) {
             return free;
         }
@@ -250,12 +248,19 @@ impl Engine {
         kept
     }
 
+    /// Whether the walk under way judges `host`'s memory slot by slot: the settings book it for
+    /// memory under `on` and it has a charge (a fresh reading and a memory capacity). A job the
+    /// walk places on such a host fitted its charge ([`Engine::within_memory`]).
+    pub(super) fn judges_memory(&self, host: &HostId) -> bool {
+        let judged = self.remaining.judged.contains(&map::worker(host));
+        judged & self.remaining.charges.contains_key(host)
+    }
+
     /// Whether `walker`'s memory fits `host` at `now` as [`Engine::within_memory`] judges it: on a
     /// host whose memory the walk judges, its charge from age 0 within the host's charge at every
     /// slot; on any other host, always (the room judges its memory).
     pub(super) fn memory_fits(&mut self, walker: &Walker, host: &HostId, now: FarmTime) -> bool {
-        let judged = self.remaining.judged.contains(&map::worker(host));
-        if !judged | !self.remaining.charges.contains_key(host) {
+        if !self.judges_memory(host) {
             return true;
         }
         let key = self.memory_key_of(&walker.job);

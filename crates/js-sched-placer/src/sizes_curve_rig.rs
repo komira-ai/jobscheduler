@@ -183,10 +183,20 @@ pub(crate) fn failed_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
 /// `points` MiB (one second a point) and whose wall time and peak are the series': it records
 /// no CPU series.
 pub(crate) fn memory_run(tables: &Tables, (id, class): (&str, &str), points: &[u32]) -> JobRecord {
-    let secs = u64::try_from(points.len()).unwrap();
+    memory_run_every(tables, (id, class), (1, points))
+}
+
+/// [`memory_run`] with `granularity_secs` seconds a point, for a run longer than a series of one
+/// second a point holds.
+pub(crate) fn memory_run_every(
+    tables: &Tables,
+    (id, class): (&str, &str),
+    (granularity_secs, points): (u32, &[u32]),
+) -> JobRecord {
+    let secs = u64::try_from(points.len()).unwrap() * u64::from(granularity_secs);
     let peak = u64::from(points.iter().copied().max().unwrap()) * MIB;
     let mut output = output(peak, Duration::from_secs(secs));
-    let series = MemorySeries::new(1, points.to_vec(), secs * 1_000_000, false);
+    let series = MemorySeries::new(granularity_secs, points.to_vec(), secs * 1_000_000, false);
     output.memory_series = Some(series.unwrap());
     let end = JobEnd::Exited {
         exit_code: 0,
