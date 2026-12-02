@@ -844,9 +844,12 @@ impl Local {
             .with_abandon_limit(self.scratch_abandon_limit)
     }
 
-    /// Refuses a state root whose device number (`st_dev`) equals that of a mount root or
+    /// Refuses a state root whose device number (`st_dev`) equals that of a `--mount-root` or
     /// the scratch root. A job with a read-write mount, or its own scratch directory, can
-    /// fill that file system, and the taint marker could then not be written. This is a
+    /// fill that file system, and the taint marker could then not be written. A
+    /// `--mount-root-ro` is not compared: a job cannot write it, and a provider's mount point
+    /// that is not mounted yet (its directory then on the volume beneath it) must not stop the
+    /// agent, since the mount is another daemon's and may come later. This is a
     /// best-effort guard: the state root is to be on a disk of its own, which `st_dev` does
     /// not prove (subvolumes sharing free space have distinct device numbers), and the
     /// engine's data root and container layers are not compared.
@@ -887,7 +890,7 @@ impl Local {
         let own = device(state.path())?;
         let roots = self
             .mounts
-            .paths()
+            .writable_paths()
             .map(|path| ("the --mount-root", path))
             .chain(
                 self.scratch
