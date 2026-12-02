@@ -4,12 +4,12 @@
 SCHEMA = 2
 RUSTC = "1.95.0"
 TARGET = "x86_64-unknown-linux-gnu"
-CARGO_LOCK_SHA256 = "e73aefa81816a3da06574334a5ff0d82a822914b7c9d3bd8e9fd837eeb1f6ca2"
+CARGO_LOCK_SHA256 = "3f5e566c0a309154698b540d14426859c07c3bb242c1684b001bc1c5ea234c84"
 MANIFEST_SHA256 = {
     "Cargo.toml": "9b9faa1aa75b6c02a5a4947e86160fae7ebef450b975be6ed7020b9cce15360a",
     "crates/js-agent-usage/Cargo.toml": "eb4f33ee86f779ec8745bcaf2419317e1dd8d97b148bad2fa2d8019b6726f147",
     "crates/js-agent-wire/Cargo.toml": "22099db6711d6c4a5c4a37c98fab41552ea087c9db1e610511d5ed2ec722f82b",
-    "crates/js-agent/Cargo.toml": "0fa8a194e5e96b0ef707cb742e528354bcb0329c77e9c5bc1fc98912837312b9",
+    "crates/js-agent/Cargo.toml": "4ef043360b7d83a8519da2bb07c8c0e99b536f402c2d65c6964ac237b50f71c4",
     "crates/js-alert/Cargo.toml": "643847634b5bd4e252707143bd488c0e8ebfa8dba974de43fe1f4452ee231eb1",
     "crates/js-analysis/Cargo.toml": "64f41142f7ff29b2af9064469d5ae8c4e7b4c79d8340e183618e90eed527b2f5",
     "crates/js-api-gateway/Cargo.toml": "6e3f1fd3cf53ebc8ee65294e36823d3033c6ac242ff5655d10d7625e8f1a6e42",
