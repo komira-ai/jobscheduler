@@ -4,11 +4,13 @@
 //! helpers it starts, which inherit from it, run their VM's job behind the agent. A nice at or
 //! above 0 is left as it is.
 //!
-//! Each test starts the real binary through `/usr/bin/nice`, which executes it in its own
-//! place, waits for one answer on the line protocol (a line that is not a request is refused),
-//! so `lease` has passed its reset and serves, and reads its nice with `getpriority`. Only root
-//! may start a process below 0: that test is `#[ignore]` and beta's step "Run js-vmm lease's root
-//! test as root" runs it.
+//! Each test starts the real binary through [`AT_NICE`], which sets its own nice to the one asked
+//! for with `setpriority`, reads it back, and executes `lease` in its own place; it then waits for
+//! one answer on the line protocol (a line that is not a request is refused), so `lease` has
+//! passed its reset and serves, and reads its nice with `getpriority`. The nice is set, not
+//! added to the test's own as `/usr/bin/nice -n` adds to it: from a test that runs below 0,
+//! `nice -n 5` starts `lease` below 5. Only root may start a process below 0: that test is
+//! `#[ignore]` and beta's step "Run js-vmm lease's root test as root" runs it.
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -19,6 +21,12 @@ use js_testkit::dir::TestDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_js-vmm");
 
+/// A Perl program run as `perl -e AT_NICE -- <nice> <program> <args>...` (`--`, so a nice below 0
+/// is not read as a switch): it sets its own nice to `<nice>` with `setpriority`, ends with a
+/// message on stderr when that fails or the nice it reads back is another, and otherwise executes
+/// `<program>` in its own place, which inherits the nice.
+const AT_NICE: &str = r#"my $nice = shift; setpriority(0, 0, $nice) or die "setpriority $nice: $!\n"; my $now = getpriority(0, 0); $now == $nice or die "asked for nice $nice, at $now\n"; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n";"#;
+
 /// The nice `lease` serves at when it is started at `nice`, in the store directory `name`;
 /// `lease` then ends with status 0 once its input is closed.
 fn serving_nice(nice: i32, name: &str) -> i32 {
@@ -26,8 +34,16 @@ fn serving_nice(nice: i32, name: &str) -> i32 {
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("lease-nice"),
         name,
     );
-    let mut child = Command::new("/usr/bin/nice")
-        .args(["-n", &nice.to_string(), BIN, "lease", "--store"])
+    let mut child = Command::new("/usr/bin/perl")
+        .args([
+            "-e",
+            AT_NICE,
+            "--",
+            &nice.to_string(),
+            BIN,
+            "lease",
+            "--store",
+        ])
         .arg(store.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

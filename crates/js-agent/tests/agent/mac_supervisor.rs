@@ -172,7 +172,14 @@ mod macos {
         supervised_through(folders, spec, &[])
     }
 
-    /// [`supervised`], with the verb started through the command `through` (`nice -n 5`).
+    /// A Perl program run as `perl -e AT_NICE -- <nice> <program> <args>...`: it sets its own nice
+    /// to `<nice>` with `setpriority`, ends with a message on stderr when that fails or the nice it
+    /// reads back is another, and otherwise executes `<program>` in its own place, which inherits
+    /// the nice. The nice is set, not added to the test's own as `/usr/bin/nice -n` adds to it:
+    /// from a test that runs below 0, `nice -n 5` starts the supervisor below 5.
+    const AT_NICE: &str = r#"my $nice = shift; setpriority(0, 0, $nice) or die "setpriority $nice: $!\n"; my $now = getpriority(0, 0); $now == $nice or die "asked for nice $nice, at $now\n"; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n";"#;
+
+    /// [`supervised`], with the verb started through the command `through` ([`AT_NICE`] at 5).
     fn supervised_through(
         folders: &Folders,
         spec: &SuperviseSpec,
@@ -245,7 +252,8 @@ mod macos {
             "/usr/bin/perl",
             &["-e", "print getpriority(0, 0)"],
         );
-        let (output, _, exit) = supervised_through(&folders, &job, &["/usr/bin/nice", "-n", "5"]);
+        let (output, _, exit) =
+            supervised_through(&folders, &job, &["/usr/bin/perl", "-e", AT_NICE, "--", "5"]);
         assert_eq!(
             exit.map(|exit| exit.ended),
             Some(Ended::Exited(0)),

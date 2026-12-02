@@ -49,6 +49,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Temporary, removed before merge: the nice this job's steps run at, and the nice of a
+      # child started with `/usr/bin/nice -n 5` and of one that sets 5 itself.
+      - name: Show the nice the job's steps run at
+        run: |
+          ps -o pid,ppid,nice,command -p "$$,$PPID"
+          /usr/bin/perl -e 'print "step: ", getpriority(0, 0), "\n"'
+          /usr/bin/nice -n 5 /usr/bin/perl -e 'print "nice -n 5: ", getpriority(0, 0), "\n"'
+          /usr/bin/perl -e 'setpriority(0, 0, 5) or die "$!\n"; print "setpriority 5: ", getpriority(0, 0), "\n"'
+          ps -axo pid,ppid,nice,command | grep -i '[r]unner\.' || true
       - run: rustup toolchain install
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cargo-cache
