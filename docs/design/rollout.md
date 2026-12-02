@@ -65,7 +65,9 @@ one shared Postgres, a run spec and the action image and `kbf-tools` version it 
 2. **Then `js-agent`**, ordered `after = ["kbf"]`, so no agent is updated until every kbf host runs its desired version. Never two services on
    one host at once (kbf#1825). Per host: the updater installs on trial; on a `crun` host the running agent hands its jobs over (it exits
    within seconds, leaving them running, and the new agent adopts them; docs/runbooks/crun-host-setup.md), and any other host is cordoned
-   and drained until it holds no run (bounded by a cap, because the agent's own SIGTERM stops jobs after `--drain-wait`); the helper
+   and drained until it holds no run (bounded by a cap, because the agent's own SIGTERM stops jobs after `--drain-wait`; when the running
+   agent lists `drain-bound` on its `stops:` line the drain lasts at most 300 s, after which the agent's stop ends the runs still running,
+   `killed` with `host-stop`, and the lease server runs them again elsewhere: `update_hook/step/bounded.rs`); the helper
    switches, the agent says `Hello`, the ready check passes, the helper confirms or reverts, and a cordon placed is lifted.
 3. **Action images and `kbf-tools`** are staged before the frontend that names them places work. Rollback of the executor path is the flag: `--executor kbf-daemon` (the default) needs no package change.
 

@@ -186,6 +186,7 @@ use crate::dispatch::Cell;
 use crate::exclusive::{Fields, Hold, PREPARE_TIMEOUT, Quiesce};
 use crate::health::Health;
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound::{self, DrainBound};
 use crate::lifecycle::handover::{self, Handover};
 use crate::logs::HostGrant;
 use crate::refused_body::{code_of, field_of, reason_of, supported_of};
@@ -387,6 +388,15 @@ impl<'a> Session<'a> {
         let owner = rustix::process::geteuid().as_raw();
         let read = |root: &&Path| handover::read(root, owner);
         self.handover.as_ref().map_or(Handover::Absent, read)
+    }
+
+    /// What the state root says of an update's drain bound now (see
+    /// [`crate::lifecycle::drain_bound`]), in the state root the session looks in for a
+    /// handover; absent for a session given none.
+    pub fn drain_bound(&self) -> DrainBound {
+        let owner = rustix::process::geteuid().as_raw();
+        let read = |root: &&Path| drain_bound::read(root, owner);
+        self.handover.as_ref().map_or(DrainBound::Absent, read)
     }
 
     /// Whether the next process of the agent can adopt the runs of this session: it was given

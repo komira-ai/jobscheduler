@@ -230,9 +230,12 @@ fn usage_errors_and_help() {
     let after: &[&str] = match cfg!(target_os = "linux") {
         true => &[
             "runtimes: docker crun",
-            "stops: drain handover egress-handover in-place",
+            "stops: drain handover egress-handover in-place drain-bound",
         ],
-        false => &["runtimes: native", "stops: drain native-handover"],
+        false => &[
+            "runtimes: native",
+            "stops: drain native-handover drain-bound",
+        ],
     };
     let lines: Vec<&str> = version.out.lines().collect();
     assert_eq!(lines[1..], *after, "{}", version.out);

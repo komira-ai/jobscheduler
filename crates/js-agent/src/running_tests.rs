@@ -10,6 +10,7 @@ use js_testkit::dir::TestDir;
 
 use super::{Previous, Running, announce, start_line};
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound::{self, DRAIN_BOUND_FILE};
 use crate::lifecycle::handover::{self, HANDOVER_FILE, PROCESS_FILE, VERSION_FILE};
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -143,6 +144,20 @@ fn a_stale_version_file_without_a_handover_is_fresh_and_removed() {
     put_version(root, "0.0.9");
     assert_eq!(started(Some(root), true), line("fresh"));
     assert!(!root.join(VERSION_FILE).exists());
+}
+
+/// Proves a start removes the drain bound file an update's stop of the process before it left,
+/// whether or not it adopts runs, and says nothing of it: the start is fresh. Catches a bound
+/// left for a later stop of this process, which would cut an operator's drain short.
+#[test]
+fn a_start_removes_a_drain_bound_the_stop_before_it_left() {
+    for adopts in [true, false] {
+        let dir = scratch("running-drain-bound");
+        let root = dir.path();
+        drain_bound::write(root, 300).unwrap();
+        assert_eq!(started(Some(root), adopts), line("fresh"), "{adopts}");
+        assert!(!root.join(DRAIN_BOUND_FILE).exists(), "{adopts}");
+    }
 }
 
 /// Proves a process that adopts nothing leaves a handover file where it is and still takes the

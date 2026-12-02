@@ -324,8 +324,9 @@ pub struct Cli {
     /// stops them. The agent announces that it drains at once, takes no new job, and sends
     /// the results of the jobs as they end. Also the longest a hand-over (a stop the update
     /// hook asked for, or a refusal for good) waits for a start, stop or check under way before
-    /// it leaves the runs to the next process. By default the stop grace; at most 3600. Not
-    /// with `--no-jobs`.
+    /// it leaves the runs to the next process. A stop the update hook made with a drain bound
+    /// in the state root stops the jobs once that bound has passed, when it is shorter. By
+    /// default the stop grace; at most 3600. Not with `--no-jobs`.
     #[arg(long, value_name = "SECONDS")]
     pub drain_wait: Option<u64>,
     /// How many seconds the agent goes on starting work when it hears nothing from the

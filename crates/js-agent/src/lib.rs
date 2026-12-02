@@ -235,7 +235,9 @@
 //! [`drive`] for the whole of it): it takes no new job, announces `draining` at once, lets the
 //! running jobs finish for `--drain-wait`, then stops them (each `killed`, detail `host-stop`:
 //! the server ends it lost and retries it), and heartbeats until the server has acknowledged
-//! every result and the host holds no job, or `--stop-grace` and [`DRAIN_SETTLE`] more passed. A second signal ends it at once. A result that
+//! every result and the host holds no job, or `--stop-grace` and [`DRAIN_SETTLE`] more passed. A stop
+//! that finds the update hook's drain bound in the state root stops the jobs once that bound has
+//! passed instead, when it is shorter than `--drain-wait` (see [`lifecycle::drain_bound`]). A second signal ends it at once. A result that
 //! is not acknowledged is never dropped: its run stays listed, and a container that is
 //! still there is adopted by the next process.
 //!
