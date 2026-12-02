@@ -247,7 +247,7 @@ depend on which instance runs it or how many run it at once. Pulling from the qu
      instance whose advance of the duty's row commits runs it for the period.
    No step elects, leases, counts instances or relies on being the only process. An instance that dies at any point leaves no
    lock or lease that another must clear by a timeout, except the dispatch claims it held, which expire (section 0.1): its transaction committed or it did not. (A host that falls silent
-   keeps its jobs, as today: silence settles nothing (`jobscheduler-design.md` section 6.3, question 25), and a host is settled
+   keeps its allocations: silence settles nothing, though past the silence limit its jobs end lost (`jobscheduler-design.md` section 6.3, question 25; [silent-host.md](silent-host.md)), and a host is settled
    only once its row is gone, which no instance's hold decides.)
 3. **Time is the database's.** A time that one instance writes and another compares (a deadline, an expiry, a due time, a
    last-heard time) is read from the store's clock (`Store::now`, the database's `now()`), never from the process clock. The
@@ -452,7 +452,7 @@ host reads.
   `jobscheduler-design.md` section 6.3 has it: a host that holds a live allocation and has no `node/<host>` row is absent. Only a
   removal deletes a row that still holds work, the scaler's once the cloud confirmed the machine gone (`scaler/live.rs`
   `remove`, `live_marks.rs` `forget_removed`); a silent host's row is forgotten only once it holds nothing
-  (`forget_silent_nodes`), so a silent host keeps its jobs however long it is silent (question 25: silence alone is never
+  (`forget_silent_nodes`), so a silent host keeps its allocations however long it is silent (question 25: silence ends its jobs lost at the limit, but is never
   absence). Each live allocation of an absent host is ended in a transaction that also checks `node/<host>` still absent
   (`JobStore::guarded_absent`), so a hello that lands meanwhile makes the settlement a conflict and nothing more of the host is
   lost; its first listing then judges the rest. The registry's `gone` map is gone, and the job pass no longer bypasses its
@@ -567,7 +567,7 @@ overlap from this repository's side; the stop grace is the deployment's.
   every host its placer holds a job allocation on, and `jobscheduler-design.md` section 6.3 (question 25) makes that the
   accepted limit. What filled the local `gone` map was the scaler's removal of a host whose machine the cloud confirmed gone,
   which also deletes `node/<host>`; so the row's absence is that removal, read alike on every instance. Settling by `heard_at`
-  would reverse question 25. Every beat still sets `heard_at = now()` in its own UPDATE (G15), which the listings, `HostLive`
+  would settle on silence, which question 25 does not do: silence ends a job lost and keeps its room booked. Every beat still sets `heard_at = now()` in its own UPDATE (G15), which the listings, `HostLive`
   and the forgetting of rows that hold nothing read.
 - **`PoolFull` takes a row lock per pool, and only for a host new to the pool.** That serializes exactly the hellos that can
   overrun the cap, with no counter to keep in step.
@@ -628,10 +628,10 @@ on every update now, whatever section 9 has built.
 
 An agent whose connection was closed or refused retries with its backoff. Today the instance it reaches holds no session for it, so a
 beat is answered `409 unknown-host` or `403 session-mismatch` and the agent says hello there (`js-agent/src/session.rs:32-45`); after G15 it serves the beat from the `node/` row and no hello is repeated.
-Its jobs run on throughout: an agent keeps its running jobs through any silence of the server, and stops only starting work once it
+Its jobs run on throughout: an agent keeps its running jobs through a silence of the server that is shorter than its job bound, and stops only starting work once it
 has heard no answer for `--silence-stop` (300 s by default, `js-agent/src/cli.rs`), far more than the drain hold and drain timeout
-(25 s); any answer an instance writes, a refusal included, is hearing it. On the server's side silence ends no job before the
-server's `silence_limit` (10 minutes by default) and frees nothing before grace plus retention ([absence.md](absence.md)).
+(25 s); any answer an instance writes, a refusal included, is hearing it for that bound. The job bound, at which the agent stops every job it holds, is the server's `silence_limit` less its stop grace and 70 s, counted only from a 200 welcome or heartbeat ([silent-host.md](silent-host.md)). On the server's side silence ends no job before the
+server's `silence_limit` (30 minutes by default) and frees nothing before grace plus retention ([absence.md](absence.md)).
 
 **The update, by the two rules of section 0.1.** Heartbeats, the job API and dispatch go through the edge to any instance, old or
 new, all the time; nothing is routed by version, and no state lives in an instance.

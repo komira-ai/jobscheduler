@@ -469,7 +469,7 @@ const LATE_RUN: Duration = Duration::from_secs(1_500);
 const LATE_SETTLE: Duration = Duration::from_secs(1_800);
 /// The server's silence limit in the late-result scenario: longer than the cut, so the first
 /// attempt ends at the start timeout and retries, rather than being lost to the silence limit
-/// (ten minutes by default), which never retries.
+/// (30 minutes by default), which never retries.
 const LATE_LIMIT: Duration = Duration::from_secs(3_600);
 
 /// Proves that a late result of an earlier attempt is answered stale and changes nothing.

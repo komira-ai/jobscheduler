@@ -178,6 +178,7 @@ impl Observe for Returning<'_> {
             agent_version: None,
             swap_bytes: None,
             agent_start_secs: None,
+            silence_limit_ms: None,
         };
         self.0.hello_node(host, &hello).unwrap();
         Ok(Seen::Absent)
@@ -307,8 +308,16 @@ fn silent_tables() -> (
     (clock, store, jobs, other)
 }
 
-/// Writes the row of `name`'s hello, heard now, and answers its epoch.
+/// Writes the row of `name`'s hello, heard now, carrying the silence limit [`LIMIT`] (the hello
+/// of an agent that reports `silence-bound`), and answers its epoch.
 fn hello(jobs: &ServerJobs, name: &str) -> u64 {
+    let limit = u64::try_from(LIMIT.as_millis()).unwrap();
+    hello_with(jobs, name, Some(limit))
+}
+
+/// Writes the row of `name`'s hello, heard now, carrying the silence limit `limit_ms`, and
+/// answers its epoch.
+fn hello_with(jobs: &ServerJobs, name: &str, limit_ms: Option<u64>) -> u64 {
     let hello = NodeHello {
         session: None,
         pool: "pool-a".to_owned(),
@@ -320,6 +329,7 @@ fn hello(jobs: &ServerJobs, name: &str) -> u64 {
         agent_version: None,
         swap_bytes: None,
         agent_start_secs: None,
+        silence_limit_ms: limit_ms,
     };
     jobs.hello_node(&host(name), &hello).unwrap().record.epoch
 }
@@ -327,7 +337,7 @@ fn hello(jobs: &ServerJobs, name: &str) -> u64 {
 /// The third way over `jobs` at the store's clock now, with no floor.
 fn silent_pass(jobs: &ServerJobs) -> Result<Vec<JobId>, JobStoreError> {
     let now = jobs.now().unwrap();
-    lose_silent(jobs, (LIMIT, StoreTime::ZERO), now, &NoMetrics)
+    lose_silent(jobs, StoreTime::ZERO, now, &NoMetrics)
 }
 
 /// The state, the lost cause and the allocation's step of the job `id`.
@@ -361,8 +371,7 @@ fn a_host_silent_for_the_limit_has_its_live_jobs_lost_and_its_allocations_releas
     // The boundary is measured from host-a's row: every commit of the fake moves its clock on.
     let row = jobs.read_node(&host("host-a")).unwrap().unwrap();
     let limit_at = row.record.heard_at.saturating_add(LIMIT);
-    let pass_at =
-        |now: StoreTime, floor: StoreTime| lose_silent(&jobs, (LIMIT, floor), now, &NoMetrics);
+    let pass_at = |now: StoreTime, floor: StoreTime| lose_silent(&jobs, floor, now, &NoMetrics);
     let before = row
         .record
         .heard_at
@@ -410,6 +419,48 @@ fn a_host_silent_for_the_limit_has_its_live_jobs_lost_and_its_allocations_releas
         assert_eq!(silenced(&jobs, id), booked, "{id}");
     }
     assert_eq!(pass_at(limit_at, zero), Ok(Vec::new()), "a second pass");
+}
+
+// Catches a host whose row holds no limit (its agent never reported `silence-bound`, or its last
+// hello was answered by a server that sent none) ended for silence, a limit read from anywhere
+// but the row (one host's limit applied to another), and a host's own limit ignored: a host
+// whose row holds twice the limit of another is ended at its own limit, not the other's.
+#[test]
+fn a_host_is_ended_only_at_the_limit_its_row_holds_and_never_without_one() {
+    let (clock, _, jobs, _) = silent_tables();
+    hello_with(&jobs, "host-none", None);
+    hello(&jobs, "host-short");
+    let long = u64::try_from((2 * LIMIT).as_millis()).unwrap();
+    hello_with(&jobs, "host-long", Some(long));
+    let none = at_default(&jobs, "job-none", "host-none", JobState::Running);
+    let short = at_default(&jobs, "job-short", "host-short", JobState::Running);
+    let longer = at_default(&jobs, "job-long", "host-long", JobState::Running);
+    let booked = (JobState::Running, None, AllocationStep::Booked);
+
+    clock.advance(LIMIT + LIMIT / 2);
+    assert_eq!(silent_pass(&jobs), Ok(vec![short.clone()]));
+    for id in [&none, &longer] {
+        assert_eq!(silenced(&jobs, id), booked, "{id} after one limit");
+    }
+    clock.advance(10 * LIMIT);
+    assert_eq!(silent_pass(&jobs), Ok(vec![longer.clone()]));
+    assert_eq!(silenced(&jobs, &none), booked, "ten limits, no limit held");
+}
+
+// Catches a limit kept across a hello that carries none: a host whose later hello sent no limit
+// (an agent that no longer reports `silence-bound`, or a server without the field) is silent
+// for ten limits and nothing ends, and a hello that sends a limit again turns the pass on.
+#[test]
+fn a_later_hello_without_a_limit_turns_the_host_off_and_one_with_a_limit_turns_it_on() {
+    let (clock, _, jobs, _) = silent_tables();
+    hello(&jobs, "host-a");
+    hello_with(&jobs, "host-a", None);
+    let running = at_default(&jobs, "job-run", "host-a", JobState::Running);
+    clock.advance(10 * LIMIT);
+    assert_eq!(silent_pass(&jobs), Ok(Vec::new()));
+    hello(&jobs, "host-a");
+    clock.advance(LIMIT);
+    assert_eq!(silent_pass(&jobs), Ok(vec![running]));
 }
 
 // Catches a pass that goes on ending a host's jobs after a beat of the host landed between its

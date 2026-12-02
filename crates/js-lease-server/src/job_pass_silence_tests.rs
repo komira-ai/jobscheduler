@@ -12,6 +12,7 @@ use js_jobs::{AllocationStep, EndReason, JobId, JobSpec, JobState, LostCause};
 use js_proto::v1::job_service_server::JobService;
 use js_proto::v1::{self, GetJobRequest};
 use js_types::RetryPolicy;
+use serde_json::json;
 use tonic::Request;
 
 use crate::agent_api::job_rig::{BOOKED, FakeAgent, Rig, clocked_rig, placed, spec, starts, stops};
@@ -28,12 +29,19 @@ const MINUTE: Duration = Duration::from_secs(60);
 const YEAR: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// The server's limits in these tests: no job runs out of time while it waits, and the silence
-/// limit is the default, ten minutes.
+/// limit is the default, 30 minutes.
 const LIMITS: JobLimits = JobLimits {
     max_queue_wait: YEAR,
     start_timeout: YEAR,
     ..JobLimits::DEFAULT
 };
+
+/// Registers `host`, whose agent reports the `per-job` and `silence-bound` capabilities: its
+/// welcome carries the server's limit and its row keeps it.
+fn register_bound(rig: &mut Rig, host: &str) {
+    let capabilities = json!({ "per-job": "true", "silence-bound": "true", "arch": "x86_64" });
+    rig.register_with(host, capabilities);
+}
 
 /// The job service over the rig's tables and clock.
 fn api(rig: &Rig) -> JobApi {
@@ -73,8 +81,8 @@ async fn started(rig: &Rig, agent: &mut FakeAgent, id: &str, spec: JobSpec, run:
 async fn a_host_silent_past_the_limit_has_its_jobs_lost_and_told_to_stop_on_its_return() {
     let mut rig = clocked_rig("silence_lost", true, LIMITS);
     let api = api(&rig);
-    rig.register("host-a", true);
-    rig.register("host-b", true);
+    register_bound(&mut rig, "host-a");
+    register_bound(&mut rig, "host-b");
     let mut agent = FakeAgent::new("host-a");
     let mut heard = FakeAgent::new("host-b");
     let retrying = JobSpec {
@@ -167,7 +175,7 @@ async fn a_host_silent_past_the_limit_has_its_jobs_lost_and_told_to_stop_on_its_
 #[tokio::test]
 async fn a_host_heard_within_the_limit_keeps_its_jobs_and_each_beat_restarts_the_count() {
     let mut rig = clocked_rig("silence_within", true, LIMITS);
-    rig.register("host-a", true);
+    register_bound(&mut rig, "host-a");
     let mut agent = FakeAgent::new("host-a");
     let running = started(&rig, &mut agent, "job-run", spec(), true).await;
     rig.tick();
@@ -193,7 +201,7 @@ async fn a_host_heard_within_the_limit_keeps_its_jobs_and_each_beat_restarts_the
 #[tokio::test]
 async fn silence_counts_from_the_first_pass_after_a_boot_and_after_a_failed_pass() {
     let mut rig = clocked_rig("silence_floor", true, LIMITS);
-    rig.register("host-a", true);
+    register_bound(&mut rig, "host-a");
     let mut agent = FakeAgent::new("host-a");
     let running = started(&rig, &mut agent, "job-run", spec(), true).await;
     let booked = (JobState::Running, AllocationStep::Booked);
@@ -222,6 +230,60 @@ async fn silence_counts_from_the_first_pass_after_a_boot_and_after_a_failed_pass
     rig.tick();
     assert_eq!(rig.states(&running), booked, "just before the limit again");
     rig.advance(MARGIN);
+    rig.tick();
+    let lost = (JobState::Lost, AllocationStep::Releasing);
+    assert_eq!(rig.states(&running), lost);
+}
+
+// Catches a job of a host whose agent never reported `silence-bound` ended for silence (that
+// agent's own stop is a flag the server cannot read), and a gate that stays on across a later
+// hello that reports no capability: the host is silent for ten limits and nothing ends, both
+// when it never reported it and when it reported it in an earlier hello.
+#[tokio::test]
+async fn a_host_without_the_silence_bound_is_silent_for_ten_limits_and_nothing_ends() {
+    let mut rig = clocked_rig("silence_unbound", true, LIMITS);
+    rig.register("host-a", true);
+    register_bound(&mut rig, "host-b");
+    let mut plain = FakeAgent::new("host-a");
+    let mut later = FakeAgent::new("host-b");
+    let first = started(&rig, &mut plain, "job-plain", spec(), true).await;
+    let second = started(&rig, &mut later, "job-later", spec(), true).await;
+    rig.register("host-b", true);
+    let booked = (JobState::Running, AllocationStep::Booked);
+
+    rig.advance(10 * DEFAULT_SILENCE_LIMIT);
+    rig.tick();
+    rig.advance(10 * DEFAULT_SILENCE_LIMIT);
+    rig.tick();
+    assert_eq!(rig.states(&first), booked, "a host that never reported it");
+    assert_eq!(
+        rig.states(&second),
+        booked,
+        "a host whose last hello did not"
+    );
+}
+
+// Catches a limit that is not the one the host's own welcome carried: a host told the default
+// 30 minutes has it on its row and is ended at it, not before.
+#[tokio::test]
+async fn a_host_is_ended_at_the_limit_its_welcome_carried() {
+    let mut rig = clocked_rig("silence_sent", true, LIMITS);
+    register_bound(&mut rig, "host-a");
+    let mut agent = FakeAgent::new("host-a");
+    let running = started(&rig, &mut agent, "job-run", spec(), true).await;
+    let row = rig.jobs.nodes().unwrap().1.remove(0).record;
+    assert_eq!(
+        row.silence_limit_ms,
+        Some(u64::try_from(DEFAULT_SILENCE_LIMIT.as_millis()).unwrap())
+    );
+    // The server's first pass, which starts its count after a boot, comes at the last beat.
+    rig.tick();
+
+    rig.advance(DEFAULT_SILENCE_LIMIT - MARGIN);
+    rig.tick();
+    let booked = (JobState::Running, AllocationStep::Booked);
+    assert_eq!(rig.states(&running), booked, "just before the limit sent");
+    rig.advance(2 * MARGIN);
     rig.tick();
     let lost = (JobState::Lost, AllocationStep::Releasing);
     assert_eq!(rig.states(&running), lost);

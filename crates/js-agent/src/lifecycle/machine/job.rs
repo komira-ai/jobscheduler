@@ -197,7 +197,8 @@ pub(super) enum Cause {
     Stopped,
     /// The wall-time limit.
     TimedOut,
-    /// The server was not heard for the silence bound (see `silence`).
+    /// The server was not heard for the silence bound (see `silence`), or for the job bound
+    /// (see `job_bound`).
     Silenced,
     /// The agent stopped every job for its own end, not because the server asked: a drain
     /// past its wait, a wind-down (see `silence`).

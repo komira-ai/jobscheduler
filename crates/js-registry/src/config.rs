@@ -148,6 +148,7 @@ impl PoolConfig {
             pool: self.name.to_string(),
             session: "probe".to_string(),
             dispatch_poll: false,
+            silence_limit_ms: None,
         };
         probe.validate()?;
         self.heartbeat_interval_ms = heartbeat_interval_ms;

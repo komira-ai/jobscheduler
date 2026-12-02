@@ -253,9 +253,12 @@ impl ServerSpec {
     }
 
     /// This server, ending the jobs of a host unheard for `limit` as lost, in place of the
-    /// server's default of ten minutes ([`js_lease_server::Config::with_silence_limit`]): for a
-    /// scenario that cuts a host off for longer and is about another limit. A server started
-    /// on flags only; an elastic pool's server is configured by the server node.
+    /// server's default of 30 minutes ([`js_lease_server::Config::with_silence_limit`]): for a
+    /// scenario that cuts a host off for longer, or for exactly the limit, and is about
+    /// another limit. The server ends jobs for silence only on a host whose agent reports
+    /// `silence-bound` (the cell's real agents do, its fake agents do not), and refuses a
+    /// limit below ten minutes. A server started on flags only; an elastic pool's server is
+    /// configured by the server node.
     #[must_use]
     pub fn silence_limit(mut self, limit: Duration) -> Self {
         self.silence_limit = Some(limit);
