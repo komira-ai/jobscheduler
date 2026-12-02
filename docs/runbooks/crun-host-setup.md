@@ -325,6 +325,17 @@ its steps treat the record so:
   shows a live session of that version on the runtime the settings give. It moves the record
   aside as `record.overtaken-<target>-<ms>.json`, says so in its detail, and goes on. A read
   that fails keeps the record, with the detail above.
+- after a force, hostkeeper sets `updater.after_force = true` in the params of every step of
+  the next update, until the hook has run one of them to its exit. The force chose the release
+  that runs, and the agent it started may not be live (the release can be the one this update
+  replaces), so `prepare` then sets aside the record of an update past its stop on less: the
+  update names a previous version and release, the release link is on that release, and a
+  record that hands the runs over in place has no request left. It reads neither the unit nor
+  the lease server for this, and the record may return the host to this update's previous
+  release or to another one. It moves the record aside as `record.overtaken-<target>-<ms>.json`,
+  its detail begins `set aside the record of <target>, which a force has left`, and it goes on.
+  When one of those three fails, the record is judged as without the key. A first install's
+  record is judged as without the key too: its rollback stops the agent it started.
 - the updater's `rollback` that follows rolls back the update on record, with the record's own
   target, previous version, digest and releases, and its detail begins `the record is of the
   update to <target>, not <ordered>`. It is refused, record kept, when the record returns the
