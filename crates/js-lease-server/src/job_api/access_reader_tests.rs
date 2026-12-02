@@ -73,7 +73,7 @@ async fn a_reader_reads_every_job_and_lists_all_jobs() {
     let unknown = (Code::NotFound, "unknown-job".to_owned());
     let not_finished = (Code::FailedPrecondition, "not-finished".to_owned());
     let reads = [
-        (Call::Get("kbf-job"), ok.clone(), ok.clone()),
+        (Call::Get("kbf-job"), ok.clone(), unknown.clone()),
         (Call::Get("ci-job"), ok.clone(), ok.clone()),
         (Call::Get("none-job"), ok.clone(), unknown.clone()),
         (Call::Result("kbf-done"), ok.clone(), unknown.clone()),
