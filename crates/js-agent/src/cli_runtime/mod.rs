@@ -1,4 +1,4 @@
-//! A [`Runtime`] over the `docker` or `podman` command line.
+//! A [`Runtime`](crate::lifecycle::Runtime) over the `docker` or `podman` command line.
 //!
 //! [`CliRuntime`] starts the runtime's program through a [`CommandRunner`] (so a test
 //! feeds recorded answers, and the real runner bounds every call in time and output), by
@@ -51,7 +51,7 @@
 //! it.
 //!
 //! Every container carries `jobscheduler.dev/agent=<host id>` and the time it was
-//! created, beside the lifecycle's own labels; [`Runtime::list_labelled`] asks
+//! created, beside the lifecycle's own labels; [`Runtime::list_labelled`](crate::lifecycle::Runtime::list_labelled) asks
 //! for the containers that carry the run label *and* this agent's label, so two agents
 //! sharing one runtime never adopt each other's jobs.
 //!
@@ -94,7 +94,7 @@
 //! fail, and nothing is removed.
 //!
 //! A container that was created and never started is never taken for a running job:
-//! [`Runtime::list_labelled`] lists one in the state `created` (Podman:
+//! [`Runtime::list_labelled`](crate::lifecycle::Runtime::list_labelled) lists one in the state `created` (Podman:
 //! `configured`) marked [`Found::never_started`] and removes nothing, and the lifecycle
 //! evicts it like any container it cannot adopt (it books it while the removal fails, and
 //! tries again at every step). A listing therefore never fails because one container
@@ -246,7 +246,7 @@
 //!
 //! A container on a Mac runs in a Linux virtual machine that cannot reach the Apple GPU.
 //! A job that names a GPU there is refused as `failed_to_start` with the detail
-//! `gpu-unsupported` and nothing is created ([`Runtime::supports_gpus`]); the Mac
+//! `gpu-unsupported` and nothing is created ([`Runtime::supports_gpus`](crate::lifecycle::Runtime::supports_gpus)); the Mac
 //! path for GPU work is a lease of the whole host. The runtime itself works on a Mac, but
 //! the agent does not accept `--container-bin` there: the post-job checks of
 //! [`integrity`](crate::integrity) read `/proc`, and a job must not run unchecked.
@@ -255,7 +255,7 @@
 //!
 //! `create` bounds the container's log on the host (see [`logs`]), and once a job has
 //! exited, before the container is removed, one `logs` call reads the last bytes of its
-//! standard output and standard error, apart, for the result ([`Runtime::log_tail`]).
+//! standard output and standard error, apart, for the result ([`Runtime::log_tail`](crate::lifecycle::Runtime::log_tail)).
 //! The call has the same limits as every other. The tail is returned verbatim to whoever
 //! can read the run: a job must not print secrets.
 //!
@@ -267,11 +267,13 @@
 
 mod args;
 mod logs;
+mod runtime_impl;
 #[cfg(target_os = "linux")]
 pub(crate) use logs::text_of;
 pub use logs::{LOGS_LIMIT, tail_of};
 mod seccomp;
 mod settings;
+mod stop_all;
 mod subid;
 
 use std::collections::BTreeMap;
@@ -279,7 +281,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use js_agent_wire::{Isolation, LogTail};
+use js_agent_wire::Isolation;
 use serde_json::Value;
 
 use args::user_args;
@@ -297,9 +299,7 @@ pub use subid::{
 };
 
 use crate::facts::{CommandRunner, FileReader, Platform, SystemCommands, SystemFiles};
-use crate::lifecycle::{
-    Body, Exit, Found, RunHandle, RunSpec, Runtime, RuntimeError, Status, label,
-};
+use crate::lifecycle::{Body, Exit, Found, RunHandle, RunSpec, RuntimeError, Status, label};
 use crate::usage::layout_of;
 
 /// How long one call of the runtime may take, besides the stop grace it is given: long
@@ -1356,44 +1356,5 @@ fn parse_status(text: &str) -> Option<Status> {
             _ => Status::Exited(exit),
         }),
         _ => None,
-    }
-}
-
-impl Runtime for CliRuntime {
-    fn create_and_start(&mut self, spec: &RunSpec) -> Result<RunHandle, RuntimeError> {
-        self.launch(spec).map_err(RuntimeError::from)
-    }
-
-    fn poll(&mut self, id: &RunHandle) -> Result<Status, RuntimeError> {
-        self.status(id).map_err(RuntimeError::from)
-    }
-
-    fn stop(&mut self, id: &RunHandle, grace: Duration) -> Result<(), RuntimeError> {
-        self.halt(id, grace).map_err(RuntimeError::from)
-    }
-
-    fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
-        self.delete(id).map_err(RuntimeError::from)
-    }
-
-    fn list_labelled(&mut self) -> Result<Vec<Found>, RuntimeError> {
-        self.listing().map_err(RuntimeError::from)
-    }
-
-    fn list_ids(&mut self) -> Result<Vec<RunHandle>, RuntimeError> {
-        let ids = self.listed().map_err(RuntimeError::from)?;
-        Ok(ids.into_iter().map(RunHandle).collect())
-    }
-
-    fn supports_gpus(&self) -> bool {
-        self.gpus
-    }
-
-    fn log_tail(&mut self, id: &RunHandle) -> Result<Option<LogTail>, RuntimeError> {
-        self.read_logs(id).map_err(RuntimeError::from)
-    }
-
-    fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {
-        self.cgroup_of(id)
     }
 }

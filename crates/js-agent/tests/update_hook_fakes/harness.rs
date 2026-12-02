@@ -727,4 +727,12 @@ impl StateView for FaultedState<'_> {
     fn handover_pending(&self) -> Result<bool, PortError> {
         self.root.handover_pending()
     }
+
+    fn request_drain_bound(&self, secs: u64) -> Result<(), PortError> {
+        self.root.request_drain_bound(secs)
+    }
+
+    fn withdraw_drain_bound(&self) -> Result<(), PortError> {
+        self.root.withdraw_drain_bound()
+    }
 }

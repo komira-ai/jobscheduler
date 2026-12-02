@@ -122,6 +122,7 @@ impl Lifecycle {
             answered: Vec::new(),
             unknown_here: Vec::new(),
             silence: None,
+            job_bound: super::job_bound::JobBound::default(),
             blind_wait: DEFAULT_SETTLE,
             taint_recheck: DEFAULT_TAINT_RECHECK,
             providers: Attached::none(),

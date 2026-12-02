@@ -62,8 +62,10 @@ pub const PLIST_TEXT: &str = "<plist><dict><key>Label</key><string>x</string></d
 /// See [`PLIST_TEXT`].
 pub const NEW_PLIST_TEXT: &str = "<plist><dict><key>Label</key><string>y</string></dict></plist>\n";
 
+mod agent;
 mod kill;
 mod systemctl;
+pub use agent::RigAgent;
 use kill::Shared;
 pub use kill::{Kill, as_root};
 pub use systemctl::{OnSignal, SYSTEMD_257, SYSTEMD_258};
@@ -482,6 +484,8 @@ pub struct Spy<'a> {
     pub systemd: RefCell<Result<String, String>>,
     /// What the agent does when the signal of the in-place request reaches it.
     pub on_signal: Cell<OnSignal>,
+    /// The agent a stop of its unit reaches, when a test gives the rig one.
+    pub agent: RefCell<Option<RigAgent>>,
     /// The state (`ActiveState`, `SubState`) a signal the unit manager refuses leaves the unit
     /// in, as a unit whose agent had ended before the signal reads after it; `None` leaves it.
     pub kill_refused_leaves: RefCell<Option<(&'static str, &'static str)>>,
@@ -572,6 +576,7 @@ impl<'a> Spy<'a> {
             tasks: RefCell::new(VecDeque::new()),
             systemd: RefCell::new(Ok(SYSTEMD_257.to_owned())),
             on_signal: Cell::new(OnSignal::Takes),
+            agent: RefCell::new(None),
             kill_refused_leaves: RefCell::new(None),
             world: &rig.world,
             kill: &rig.kill,
@@ -749,6 +754,9 @@ impl Units for Spy<'_> {
             MAC_PF => "stop-pf",
             _ => "stop",
         })?;
+        if self.agent_stops(unit) {
+            return Ok(());
+        }
         match *self.stop_leaves.borrow() {
             Some((active, sub)) => {
                 self.world.seed_unit(unit, active, sub);
@@ -870,6 +878,17 @@ impl StateView for Spy<'_> {
         self.port_check("pending")?;
         StateView::handover_pending(&self.state)
     }
+
+    fn request_drain_bound(&self, secs: u64) -> Result<(), PortError> {
+        self.act(format!("drain_bound.request({secs})"));
+        self.port_check("drain-bound")?;
+        StateView::request_drain_bound(&self.state, secs)
+    }
+
+    fn withdraw_drain_bound(&self) -> Result<(), PortError> {
+        self.act("drain_bound.withdraw".to_owned());
+        StateView::withdraw_drain_bound(&self.state)
+    }
 }
 
 impl Clock for Spy<'_> {
@@ -879,6 +898,7 @@ impl Clock for Spy<'_> {
 
     fn pause(&self, span: Duration) {
         self.world.pause(span);
+        self.agent_steps();
         let ticks = self.world.ticks();
         // Taken out while it runs, so that it may change the spy.
         let hook = self.on_pause.borrow_mut().take();

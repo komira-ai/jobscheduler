@@ -43,6 +43,8 @@ mod dispatch;
 #[cfg(target_os = "linux")]
 mod drain;
 #[cfg(target_os = "linux")]
+mod drain_bound;
+#[cfg(target_os = "linux")]
 mod e2e;
 #[cfg(target_os = "linux")]
 mod ends;
@@ -73,6 +75,8 @@ mod refused;
 mod session;
 #[cfg(target_os = "linux")]
 mod silence;
+#[cfg(target_os = "linux")]
+mod silence_bound;
 mod system;
 #[cfg(target_os = "linux")]
 mod taint_health;

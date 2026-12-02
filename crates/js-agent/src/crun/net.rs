@@ -10,7 +10,7 @@
 //! [`EgressPort::attach_classed`] with the job's level, egress class and declared ports, the
 //! offer of the run's host ports, and [`Wired::release`] and the offer's close once the run
 //! has ended or is removed. The egress class of a run (`target`, or none for the host's list)
-//! reaches the runtime in the run's label [`label::EGRESS_CLASS`], which only the agent's
+//! reaches the runtime in the run's label [`egress_label::EGRESS_CLASS`], which only the agent's
 //! lifecycle sets ([`class_of`]). An agent in mode none has no port, and none of the egress
 //! runs: its containers have loopback only, as before. Under a ceiling a `none` job is not
 //! attached either: its bundle has the loopback resolver and no route wait ([`create`]), and
@@ -28,7 +28,7 @@ use js_types::{JobNetwork, PortMap};
 
 use crate::egress::{Attachment, Config, Egress, EgressError, Mode, ROUTE_WAIT};
 use crate::host_ports::{Forwarder, OfferError, Offered};
-use crate::lifecycle::{RuntimeError, label};
+use crate::lifecycle::{RuntimeError, egress_label, label};
 
 // The container's init waits for its listeners as long as for its route, and the runtime asks
 // for the pid that long.
@@ -472,12 +472,12 @@ pub(super) fn check(egress: Option<&dyn EgressPort>) -> Result<(), RuntimeError>
     }
 }
 
-/// The egress class a run's `labels` record ([`label::EGRESS_CLASS`]): `target` for the class
+/// The egress class a run's `labels` record ([`egress_label::EGRESS_CLASS`]): `target` for the class
 /// `target`, none for any other value or no label. Only the agent's lifecycle writes the label
 /// (a job's own labels may not use the agent's prefix), and only for the class `target`.
 pub(super) fn class_of(labels: &BTreeMap<String, String>) -> Option<EgressClass> {
-    match labels.get(label::EGRESS_CLASS).map(String::as_str) {
-        Some(label::EGRESS_TARGET) => Some(EgressClass::Target),
+    match labels.get(egress_label::EGRESS_CLASS).map(String::as_str) {
+        Some(egress_label::EGRESS_TARGET) => Some(EgressClass::Target),
         _ => None,
     }
 }

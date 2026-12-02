@@ -8,7 +8,7 @@ use js_types::{JobNetwork, PortMap};
 
 use super::net::{EgressPort, Net, Wired, attach, class_of, network_labels, recorded_network};
 use crate::egress::EgressError;
-use crate::lifecycle::label;
+use crate::lifecycle::egress_label;
 
 /// Asserts the labels a start writes for a network are read back as the same level and
 /// ports (the level's name alone when no port is declared, `host:container` pairs joined by
@@ -220,7 +220,7 @@ impl EgressPort for Classed {
 
 /// The labels of a run with the egress class label `value`.
 fn labelled(value: &str) -> BTreeMap<String, String> {
-    BTreeMap::from([(label::EGRESS_CLASS.to_owned(), value.to_owned())])
+    BTreeMap::from([(egress_label::EGRESS_CLASS.to_owned(), value.to_owned())])
 }
 
 /// Asserts that a run's egress class is read from the label the lifecycle writes and from
@@ -230,14 +230,14 @@ fn labelled(value: &str) -> BTreeMap<String, String> {
 #[test]
 fn a_runs_egress_class_is_the_label_the_lifecycle_writes() {
     assert_eq!(
-        class_of(&labelled(label::EGRESS_TARGET)),
+        class_of(&labelled(egress_label::EGRESS_TARGET)),
         Some(EgressClass::Target)
     );
     assert_eq!(class_of(&labelled("open")), None);
     assert_eq!(class_of(&labelled("")), None);
     assert_eq!(class_of(&BTreeMap::new()), None);
-    assert_eq!(label::EGRESS_CLASS, "jobscheduler.dev/egress-class");
-    assert_eq!(label::EGRESS_TARGET, "target");
+    assert_eq!(egress_label::EGRESS_CLASS, "jobscheduler.dev/egress-class");
+    assert_eq!(egress_label::EGRESS_TARGET, "target");
 }
 
 /// Asserts that the wiring step hands the egress the run's level, class and ports: a port

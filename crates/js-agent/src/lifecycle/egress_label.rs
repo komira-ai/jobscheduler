@@ -1,5 +1,5 @@
-//! The run label that carries a start's egress class to the runtime, which
-//! [`super::runtime::label`] holds beside the other labels.
+//! The run label that carries a start's egress class to the runtime, beside the labels of
+//! [`super::runtime::label`].
 
 /// The egress class of a run that asked for one ([`EGRESS_TARGET`], from the start's
 /// `egress_class`), which the `crun` runtime wires the run's network by at the level

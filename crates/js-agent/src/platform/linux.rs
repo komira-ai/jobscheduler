@@ -32,10 +32,12 @@ pub(crate) use claims::{claim, report};
 /// agents of an update on a host with an egress ceiling: the one it stops leaves the runs'
 /// network wiring in place, and the one it starts adopts it; and `in-place`: SIGHUP to the main
 /// process, with a handover request in the state root, hands the runs over and runs the program
-/// again in the same process, so the unit is not stopped and systemd starts nothing.
+/// again in the same process, so the unit is not stopped and systemd starts nothing; and
+/// `drain-bound`: a drain that finds the update hook's bound in the state root stops the runs
+/// once it has passed (see [`crate::lifecycle::drain_bound`]).
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place"
+    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound"
 );
 
 /// The one warning of an agent that runs its jobs through the container engine.

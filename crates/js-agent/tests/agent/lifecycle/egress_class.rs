@@ -3,7 +3,7 @@
 //! choose the allow-list its wiring uses and which is kept with the run for an agent that
 //! adopts it.
 
-use js_agent::lifecycle::label;
+use js_agent::lifecycle::egress_label;
 use js_agent_wire::EgressClass;
 
 use super::Harness;
@@ -26,7 +26,10 @@ fn a_start_of_the_class_target_is_created_with_the_egress_class_label() {
             .map(|spec| spec.labels.clone())
             .expect("a run was created")
     };
-    assert_eq!(labels_of("t1")[label::EGRESS_CLASS], label::EGRESS_TARGET);
-    assert_eq!(label::EGRESS_TARGET, "target");
-    assert!(!labels_of("d1").contains_key(label::EGRESS_CLASS));
+    assert_eq!(
+        labels_of("t1")[egress_label::EGRESS_CLASS],
+        egress_label::EGRESS_TARGET
+    );
+    assert_eq!(egress_label::EGRESS_TARGET, "target");
+    assert!(!labels_of("d1").contains_key(egress_label::EGRESS_CLASS));
 }

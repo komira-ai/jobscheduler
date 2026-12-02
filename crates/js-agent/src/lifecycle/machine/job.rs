@@ -12,6 +12,7 @@ use js_agent_wire::{
 
 use super::providing::Providing;
 use super::{RETIRED_CAP, SLOTS};
+use crate::lifecycle::egress_label;
 use crate::lifecycle::runtime::{
     Body, Exit, Found, JobFs, ResolvedMount, RunHandle, RunSpec, Ticket,
 };
@@ -80,7 +81,7 @@ pub(super) struct Given {
     pub(super) sizing: Option<StartSizing>,
     /// The egress class the start names
     /// ([`JobStartSpec::egress_class`](js_agent_wire::JobStartSpec::egress_class)), which the
-    /// run carries as [`label::EGRESS_CLASS`] for a runtime that wires its network by class.
+    /// run carries as [`egress_label::EGRESS_CLASS`] for a runtime that wires its network by class.
     pub(super) egress_class: Option<EgressClass>,
     /// Whether the client that submitted the start is trusted
     /// ([`JobStartSpec::principal`](js_agent_wire::JobStartSpec::principal)), named in every
@@ -206,7 +207,8 @@ pub(super) enum Cause {
     Stopped,
     /// The wall-time limit.
     TimedOut,
-    /// The server was not heard for the silence bound (see `silence`).
+    /// The server was not heard for the silence bound (see `silence`), or for the job bound
+    /// (see `job_bound`).
     Silenced,
     /// The agent stopped every job for its own end, not because the server asked: a drain
     /// past its wait, a wind-down (see `silence`).
@@ -842,8 +844,8 @@ pub(super) fn run_spec(
     }
     if let Some(EgressClass::Target) = given.egress_class {
         labels.insert(
-            label::EGRESS_CLASS.to_owned(),
-            label::EGRESS_TARGET.to_owned(),
+            egress_label::EGRESS_CLASS.to_owned(),
+            egress_label::EGRESS_TARGET.to_owned(),
         );
     }
     RunSpec {

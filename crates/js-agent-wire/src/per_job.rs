@@ -54,8 +54,9 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// same job id under a new allocation is a new fence and
 /// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
 /// it holds that wait to start are not started and their fences are retired, and the starts
-/// that reach it while the silence lasts are refused; its running jobs run on to their wall
-/// limits. An agent without it promises none of this: it may judge a start by its job id
+/// that reach it while the silence lasts are refused. Its running jobs run on through the
+/// silence, and are stopped only when it also reports [`SILENCE_BOUND_CAPABILITY`] and the
+/// welcome set a silence limit. An agent without it promises none of this: it may judge a start by its job id
 /// alone. A server tells the two apart by this capability; nothing else on the wire
 /// changes.
 pub const START_FENCE_CAPABILITY: &str = "start-fence";
@@ -75,6 +76,18 @@ pub const HOST_JOBS_CAPABILITY: &str = "host-jobs";
 /// waiting for its next heartbeat. An agent without it waits the interval after every reply,
 /// so a server never holds its heartbeat: a held reply would stretch its interval.
 pub const HELD_BEAT_CAPABILITY: &str = "held-beat";
+
+/// The hello capability of an agent that stops its jobs before the server's silence limit.
+/// Its value is `true`. A server that ends a silent host's jobs as lost tells such an agent
+/// its limit in the welcome ([`crate::Welcome::silence_limit_ms`]), and ends the host's jobs
+/// for its silence only at that limit and only while that welcome's session stands. The
+/// agent counts the silence from the last welcome or heartbeat the server answered `200`,
+/// also across a restart of its process (the count is kept in its state root), and before the
+/// limit runs out by that count it stops every job it holds, so that none still runs once the
+/// server has ended it and its client may run it again elsewhere. A server never ends for
+/// silence a job of a host whose agent does not report it: such an agent may keep its running
+/// jobs through any silence. Nothing else on the wire changes.
+pub const SILENCE_BOUND_CAPABILITY: &str = "silence-bound";
 
 /// The hello capability of an agent that admits a job start from the job service by the job
 /// service's own placement. Its value is `true`. Such an agent does not refuse a
