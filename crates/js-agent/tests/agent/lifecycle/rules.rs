@@ -471,9 +471,9 @@ fn a_container_that_vanishes_ends_its_job() {
 }
 
 /// The refused starts `x0`, `x1`, ... the agent holds before its entries reach what a
-/// heartbeat lists: an entry weighs 39 bytes and its id, so `x0` to `x9` take 410, `x10` to
-/// `x99` 3,780, and 474 more of 43 bytes fit the 24,576 the entries may take (24,572 in all).
-const HELD_SHORT: usize = 574;
+/// heartbeat lists: an entry weighs 62 bytes and its id, so `x0` to `x9` take 640, `x10` to
+/// `x99` 5,850, and 274 more of 66 bytes fit the 24,576 the entries may take (24,574 in all).
+const HELD_SHORT: usize = 374;
 
 /// Asserts that starts that are refused cannot grow what the agent holds past what a
 /// heartbeat can list, whatever the wire's count caps allow: of [`MAX_HELD`] refused starts

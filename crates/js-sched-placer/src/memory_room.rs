@@ -190,6 +190,10 @@ fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
         .collect()
 }
 
+/// A live job of a host as `charge_of` reads it: its memory key, its flat booking,
+/// when it started, and the fresh memory it reported holding.
+type LiveJob = (Option<Key>, u64, Option<u64>, Option<u64>);
+
 impl Engine {
     /// Whether the walk judges `host`'s memory slot by slot when it has a fresh reading: the mode
     /// is on, the settings book it for memory and it books CPU by curve.
@@ -371,7 +375,7 @@ impl Engine {
     /// walk at `now` finds it.
     fn charge_of(&mut self, host: &HostId, (limit, used): (u64, u64), now: FarmTime) -> HostCharge {
         let here = self.book.live.iter().filter(|(_, held)| held.host == *host);
-        let jobs: Vec<(Option<Key>, u64, Option<u64>, Option<u64>)> = here
+        let jobs: Vec<LiveJob> = here
             .map(|(job, held)| {
                 let now_held = self.held_now(job, host, now);
                 let key = held.memory_key.clone();

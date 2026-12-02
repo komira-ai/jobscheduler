@@ -891,10 +891,13 @@ fn a_start_that_runs_out_of_free_slots_while_skipping_is_refused() {
     for run in ["a", "b", "c", "d", "e"] {
         assert_eq!(names(&h.start(small(run))), [format!("started {run}")]);
     }
-    // 4091 free slots, all in use: 511 starts park 4088 of them, the next finds three.
+    // 4091 free slots, all in use: 511 starts park 4088 of them, the next finds three. Each
+    // refused result is acknowledged, so the held entries stay within what a heartbeat lists.
     for n in 0..511 {
-        let events = names(&h.start(small(&format!("x{n}"))));
+        let id = format!("x{n}");
+        let events = names(&h.start(small(&id)));
         assert_eq!(events.len(), 9, "{n}");
+        h.ack(&id, "ACCEPTED");
     }
     let events = names(&h.start(small("last")));
     assert_eq!(
