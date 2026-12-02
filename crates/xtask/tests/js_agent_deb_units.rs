@@ -19,6 +19,8 @@ const SYSUSERS: &str = "packaging/js-agent/deb/sysusers.conf";
 const FARM_UNIT: &str = "packaging/js-agent/js-agent-crun.service";
 const FARM_GPU_UNIT: &str = "packaging/js-agent/js-agent-crun-gpu.service";
 const FARM_TMPFILES: &str = "packaging/js-agent/tmpfiles-crun.conf";
+/// The package's drop-in for the slice the unit runs in.
+const SLICE_DROPIN: &str = "packaging/js-agent/deb/jobscheduler-slice.conf";
 
 /// The program the package installs.
 const PROGRAM: &str = "/usr/bin/js-agent";
@@ -32,6 +34,13 @@ const HEALTH: &str = "127.0.0.1:7311";
 const INSTALLED_UNIT: &str = "/usr/lib/systemd/system/js-agent-crun.service";
 /// The cutover bound of the hook manifest (`cargo xtask release desired`, `timeoutSecs.cutover`).
 const CUTOVER_SECS: u64 = 4320;
+/// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host the slice's
+/// limit is checked against.
+const FARM_MEMTOTAL: u64 = 263_974_932 * 1024;
+/// The least memory the jobs' slice leaves to the rest of the host: what system.slice holds that
+/// reclaim cannot take back (on three farm nodes at most 10.1 GB anonymous memory and 4.8 GB of
+/// active file cache, mostly the storage daemons) and the kernel's own, rounded up.
+const SYSTEM_RESERVE: u64 = 16 << 30;
 /// The flags file of a host, as an operator writes it.
 const SAMPLE_FLAGS: &str = "# this host's own flags\n--server=https://js.example.com:8443\n--pool=farm\n--host-cert=/var/lib/hostkeeper/identity/host.crt\n--host-key=/var/lib/hostkeeper/identity/host.key\n--host-id=node-5\n";
 
@@ -393,4 +402,122 @@ fn the_sysusers_file_makes_the_job_user_the_unit_names_as_a_system_account() {
             "u {JOB_USER} - \"jobscheduler job user\" {JOB_USER_HOME} {JOB_USER_SHELL}"
         )]
     );
+}
+
+/// A size as systemd reads a `Memory*=` value: bytes, with a `K`, `M`, `G` or `T` suffix of 1024
+/// steps, or a percentage of the host's `total`; `None` for `infinity`.
+fn memory_bytes(value: &str, total: u64) -> Option<u64> {
+    if value == "infinity" {
+        return None;
+    }
+    if let Some(percent) = value.strip_suffix('%') {
+        let percent: u64 = percent.parse().unwrap_or_else(|e| panic!("{value}: {e}"));
+        assert!(percent <= 100, "{value}");
+        return Some(total / 100 * percent);
+    }
+    let (digits, shift) = match value.as_bytes().last() {
+        Some(b'K') => (&value[..value.len() - 1], 10),
+        Some(b'M') => (&value[..value.len() - 1], 20),
+        Some(b'G') => (&value[..value.len() - 1], 30),
+        Some(b'T') => (&value[..value.len() - 1], 40),
+        _ => (value, 0),
+    };
+    let n: u64 = digits.parse().unwrap_or_else(|e| panic!("{value}: {e}"));
+    Some(n << shift)
+}
+
+/// The agent's leaf keeps its memory and the jobs together cannot take the host: the packaged
+/// command line carries `--supervisor-memory-min`, the unit and its slice each have a
+/// `MemoryMin=` of at least that much (the kernel protects the leaf no further than its
+/// ancestors), and the slice, through the drop-in the package installs for it, has a
+/// `MemoryMax=` that leaves the rest of a farm node at least [`SYSTEM_RESERVE`] and is above
+/// what the scheduler books on it (`memory_schedulable_percent`'s default), so a job within its
+/// booking is never killed by it. The unit itself has no memory limit, and the slice none but
+/// `MemoryMax=` (no `MemoryHigh=`, no CPU setting): the limit is bytes, on all the jobs
+/// together.
+///
+/// Catches a unit or slice without the protection the agent asks for (the agent's leaf is then
+/// reclaimed when the jobs fill the host), a slice with no limit or one that leaves the host's
+/// daemons less than the reserve (a global OOM, which stalls them), a limit at or below the
+/// booking share, and a drop-in the package does not install for the unit's slice.
+#[test]
+fn js_agent_units_protect_agent_and_cap_jobs_slice() {
+    let unit = read(UNIT);
+    let exec = unit_value(&unit, "[Service]", "ExecStart");
+    let words: Vec<&str> = exec.split_whitespace().collect();
+    assert!(
+        words.contains(&"--supervisor-memory-min"),
+        "the packaged command line has no --supervisor-memory-min: {exec}"
+    );
+    let cli = Cli::try_parse_from(expand(&words, SAMPLE_FLAGS)).expect("a command line");
+    let kept = cli
+        .os
+        .supervisor_memory_min
+        .expect("--supervisor-memory-min");
+    assert!(kept > 0, "--supervisor-memory-min {kept} keeps nothing");
+
+    let unit_min = memory_bytes(&unit_value(&unit, "[Service]", "MemoryMin"), FARM_MEMTOTAL);
+    assert!(
+        unit_min >= Some(kept),
+        "the unit's MemoryMin= {unit_min:?} < {kept}"
+    );
+    let unit_memory: Vec<String> = assignments(&unit)
+        .into_iter()
+        .filter(|(_, key, _)| key.starts_with("Memory"))
+        .map(|(_, key, _)| key)
+        .collect();
+    assert_eq!(unit_memory, ["MemoryMin"], "the unit's memory settings");
+
+    let slice = unit_value(&unit, "[Service]", "Slice");
+    assert_eq!(slice, "jobscheduler.slice");
+    let dropin = read(SLICE_DROPIN);
+    let installed = format!("/usr/lib/systemd/system/{slice}.d/js-agent.conf");
+    let packaged = xtask::release::deb::FILES
+        .iter()
+        .find(|file| file.path == installed)
+        .unwrap_or_else(|| panic!("the package installs no {installed}"));
+    assert_eq!(
+        (packaged.text, packaged.mode),
+        (Some(dropin.as_str()), 0o644)
+    );
+    let mut keys: Vec<(String, String)> = assignments(&dropin)
+        .into_iter()
+        .map(|(section, key, _)| (section, key))
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            ("[Slice]".to_owned(), "MemoryMax".to_owned()),
+            ("[Slice]".to_owned(), "MemoryMin".to_owned())
+        ]
+    );
+    let slice_min = memory_bytes(&unit_value(&dropin, "[Slice]", "MemoryMin"), FARM_MEMTOTAL);
+    assert!(
+        slice_min >= Some(kept),
+        "the slice's MemoryMin= {slice_min:?} < {kept}"
+    );
+    let max = memory_bytes(&unit_value(&dropin, "[Slice]", "MemoryMax"), FARM_MEMTOTAL)
+        .expect("a MemoryMax= of the slice that is not infinity");
+    assert!(
+        max <= FARM_MEMTOTAL - SYSTEM_RESERVE,
+        "the slice's MemoryMax= {max} leaves the host less than {SYSTEM_RESERVE}"
+    );
+    let booked = FARM_MEMTOTAL / 100 * u64::from(js_types::MemoryPercent::POOL_DEFAULT.get());
+    assert!(
+        max > booked,
+        "the slice's MemoryMax= {max} is not above the {booked} bytes the scheduler books"
+    );
+}
+
+/// The sizes systemd reads: plain bytes, each suffix, a percentage of the host and `infinity`.
+#[test]
+fn memory_bytes_reads_the_sizes_systemd_reads() {
+    assert_eq!(memory_bytes("4096", 0), Some(4096));
+    assert_eq!(memory_bytes("2K", 0), Some(2048));
+    assert_eq!(memory_bytes("512M", 0), Some(512 << 20));
+    assert_eq!(memory_bytes("3G", 0), Some(3 << 30));
+    assert_eq!(memory_bytes("1T", 0), Some(1 << 40));
+    assert_eq!(memory_bytes("93%", 1000), Some(930));
+    assert_eq!(memory_bytes("infinity", 1000), None);
 }
