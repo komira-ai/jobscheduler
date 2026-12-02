@@ -660,4 +660,57 @@ mod tests {
             )
         );
     }
+
+    /// The finding of the agent (naming no run) with the code `code` and the message
+    /// `message`.
+    fn finding(code: &'static str, message: &str) -> Event {
+        Event::Finding(Finding {
+            run_id: None,
+            code,
+            message: message.to_owned(),
+        })
+    }
+
+    /// Asserts, by exact equality, that a provider whose root goes away is down with one
+    /// `provider-down` finding, stays down with no second one while the root is still gone,
+    /// serves again with one `provider-serves` finding once the root is back, and says
+    /// nothing more while it serves. Catches a provider held down after its root returns, and
+    /// a finding repeated at every step.
+    #[test]
+    fn a_provider_whose_root_returns_serves_again_once() {
+        let mut attached = Attached::none();
+        attached.learn("tier", "ro");
+        let gone = BTreeMap::from([("ro".to_owned(), "not mounted".to_owned())]);
+
+        let mut events = Vec::new();
+        attached.judge_roots(&gone, &mut events);
+        assert_eq!(
+            events,
+            [finding(
+                code::PROVIDER_DOWN,
+                "the provider tier is down (the mount root ro: not mounted): each start that \
+                 names it fails input-unavailable until the root serves again"
+            )]
+        );
+        assert_eq!(attached.down(), ["tier"]);
+
+        let mut events = Vec::new();
+        attached.judge_roots(&gone, &mut events);
+        assert!(events.is_empty(), "said once");
+
+        let mut events = Vec::new();
+        attached.judge_roots(&BTreeMap::new(), &mut events);
+        assert_eq!(
+            events,
+            [finding(
+                code::PROVIDER_SERVES,
+                "the provider tier serves again: its roots are there"
+            )]
+        );
+        assert!(attached.down().is_empty());
+
+        let mut events = Vec::new();
+        attached.judge_roots(&BTreeMap::new(), &mut events);
+        assert!(events.is_empty(), "said once");
+    }
 }
