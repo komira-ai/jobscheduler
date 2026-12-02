@@ -1,7 +1,9 @@
 //! A job's non-file memory second by second (`memory_series`), as the runtime recorded it: it
 //! is read with the job's usage when the job has ended, listed in its result, and counted in
-//! what the result weighs when the log tails are cut to fit a heartbeat.
+//! what the result weighs when the log tails are cut to fit a heartbeat; while the job runs, the
+//! last point recorded so far is listed as what it holds now (`memory_bytes`).
 
+use js_agent_wire::limits::MAX_MEMORY_BYTES;
 use js_agent_wire::{LogTail, MemorySeries};
 
 use super::Harness;
@@ -68,4 +70,42 @@ fn a_memory_series_is_weighed_with_its_result() {
     assert!(!plain_cut, "a result that fits its budget keeps its tail");
     let (_, series_cut) = cut("weigh-series-mem", true, Some(plain));
     assert!(series_cut, "the series is part of the weight");
+}
+
+/// Proves a running job is listed with what it holds now, the last point of the series its
+/// runtime has recorded so far, read at each step that sees it running: 768 MiB from 512, 1024
+/// and 768 MiB, then 2048 MiB once the series grows; that a series with no point, a runtime
+/// that records none, and a job that has ended list none; and that a figure past the wire's
+/// most is listed at that most. Catches the largest point listed as the job's now, a figure
+/// kept from an earlier step, one listed for a job that ended (its memory is gone), a 0 invented
+/// for a job whose memory is not recorded, and a figure the heartbeat's budget did not weigh.
+#[test]
+fn a_running_job_lists_the_last_point_of_its_series_as_what_it_holds() {
+    const MIB: u64 = 1 << 20;
+    let mut h = Harness::new("job-memory-now");
+    h.apply(vec![job_start(start("j1")), job_start(start("j2"))]);
+    let now = |h: &Harness, job_id: &str| listing(h, job_id).memory_bytes;
+    let recorded = |points: Vec<u32>| MemorySeries {
+        granularity_secs: 1,
+        run_usec: u64::try_from(points.len()).unwrap() * 1_000_000,
+        points,
+        partial: false,
+    };
+    h.fake.report_memory_series("j1", recorded(Vec::new()));
+    h.life.step();
+    assert_eq!((now(&h, "j1"), now(&h, "j2")), (None, None));
+    h.fake
+        .report_memory_series("j1", recorded(vec![512, 1024, 768]));
+    h.life.step();
+    assert_eq!((now(&h, "j1"), now(&h, "j2")), (Some(768 * MIB), None));
+    h.fake
+        .report_memory_series("j1", recorded(vec![512, 1024, 768, 2048]));
+    h.life.step();
+    assert_eq!(now(&h, "j1"), Some(2048 * MIB));
+    h.fake.report_memory_series("j2", recorded(vec![u32::MAX]));
+    h.life.step();
+    assert_eq!(now(&h, "j2"), Some(MAX_MEMORY_BYTES));
+    h.fake.exit("j1", 0);
+    h.life.step();
+    assert_eq!(now(&h, "j1"), None);
 }

@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use js_agent_wire::{
-    HeldJob, JobResult, JobResultAck, JobSpec, JobStartSpec, Limits, RunResult, StartKind,
-    StartSizing, StopReason, limits,
+    HeldJob, HeldState, JobResult, JobResultAck, JobSpec, JobStartSpec, Limits, RunResult,
+    StartKind, StartSizing, StopReason, limits,
 };
 
 use super::Lifecycle;
@@ -215,8 +215,9 @@ impl Lifecycle {
     /// The jobs the agent holds, for the `jobs` of the next heartbeat: adopted ones first,
     /// then in the order they started, each with its result once it has ended and the
     /// heartbeat has room for it (`listing`: oldest first; a result that waits is carried by a
-    /// later heartbeat, its job listed without it meanwhile). A job is listed until its
-    /// container and scratch are gone and its result is acknowledged.
+    /// later heartbeat, its job listed without it meanwhile), and a running one with what it
+    /// held at the last step that saw it running, at most [`limits::MAX_MEMORY_BYTES`]. A job
+    /// is listed until its container and scratch are gone and its result is acknowledged.
     pub fn held_jobs(&self) -> Vec<HeldJob> {
         let fit = self.fit();
         self.jobs
@@ -225,6 +226,10 @@ impl Lifecycle {
             .map(|(job, carried)| HeldJob {
                 job_id: job.run_id.clone(),
                 state: job.held_state(),
+                memory_bytes: job
+                    .memory_now
+                    .filter(|_| job.held_state() == HeldState::Running)
+                    .map(|bytes| bytes.min(limits::MAX_MEMORY_BYTES)),
                 result: job
                     .result
                     .as_ref()
