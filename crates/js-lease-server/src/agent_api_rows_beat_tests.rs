@@ -247,6 +247,7 @@ async fn the_pass_places_on_a_host_whose_row_says_clean_whichever_server_wrote_i
     let queued = queue(&world);
     let state = || world.jobs.get_job(&queued).unwrap().unwrap().state;
     let ghost = HeldJob {
+        memory_bytes: None,
         job_id: "ghost".to_owned(),
         state: HeldState::Running,
         result: None,

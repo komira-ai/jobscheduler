@@ -796,6 +796,7 @@ async fn the_listing_flag_is_the_rows_and_an_unread_row_is_unclean() {
     server.beat(&session, Some(1), Vec::new()).await.unwrap();
     assert!(server.agents.listing_clean(&host));
     let ghost = HeldJob {
+        memory_bytes: None,
         job_id: "ghost".to_owned(),
         state: js_agent_wire::HeldState::Running,
         result: None,

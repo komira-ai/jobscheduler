@@ -800,6 +800,21 @@ pub struct HeldJob {
     /// The job's result, once it has ended, until a [`JobResultAck`] names the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<JobResult>,
+    /// The memory the running job holds now, in bytes: the last point of the memory series
+    /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
+    /// runtime's polls of its container: on Linux the non-file memory of its control group,
+    /// `memory.current - (file - shmem)`; on a Mac the physical footprint of its processes),
+    /// the most it held in the series' last span, a MiB a point. Sent only while the job is
+    /// [`HeldState::Running`] and its runtime records its memory, so the agent reads nothing
+    /// more for it. Telemetry, not checked: a value that is not a `u64` reads as absent and
+    /// never fails the heartbeat around it. Absent from an agent from before the field, and a
+    /// server from before it ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "log_sink::lenient"
+    )]
+    pub memory_bytes: Option<u64>,
 }
 
 impl HeldJob {

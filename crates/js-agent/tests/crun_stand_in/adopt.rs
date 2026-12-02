@@ -242,6 +242,7 @@ fn a_restart_adopts_a_live_job_and_lists_it() {
         "{events:?}"
     );
     let listed = HeldJob {
+        memory_bytes: None,
         job_id: "r1-hold".to_owned(),
         state: HeldState::Running,
         result: None,
@@ -436,6 +437,7 @@ fn a_job_with_no_record_is_removed_and_the_server_is_told_it_is_gone() {
     let (mut life, _) = lifecycle(&node, second, &clock, LONG);
     let jobs = life.held_jobs();
     let running = HeldJob {
+        memory_bytes: None,
         job_id: "r6-hold".to_owned(),
         state: HeldState::Running,
         result: None,

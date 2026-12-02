@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use js_agent_wire::{
-    CpuSeries, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport, MemorySeries,
-    NativeSpec, Outcome, RunResult, StartSizing, Taint, refusal,
+    CpuSeries, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport,
+    MEMORY_SERIES_BYTES_PER_POINT, MemorySeries, NativeSpec, Outcome, RunResult, StartSizing,
+    Taint, refusal,
 };
 
 use super::providing::Providing;
@@ -391,6 +392,10 @@ pub(super) struct Job {
     pub(super) cgroup_missing_told: bool,
     /// The host was tainted because the runtime could not name this run's group.
     pub(super) blind_told: bool,
+    /// What the run held at the last step that saw it running, in bytes ([`memory_now`]),
+    /// which the heartbeat lists while it runs: none before such a step, and from a runtime
+    /// that records no memory series.
+    pub(super) memory_now: Option<u64>,
     /// When a step first saw this run running with no control group the runtime could name
     /// (on the agent's clock). The host is tainted only when the run is still so a settle
     /// time later: a run that ended a moment ago has no group left and is still read as
@@ -526,6 +531,14 @@ impl Job {
     }
 }
 
+/// What a run holds now, from `series`, the memory its runtime has recorded of it so far: the
+/// last point, the most it held in the series' last span, in bytes. `None` for a series with
+/// no point.
+pub(super) fn memory_now(series: &MemorySeries) -> Option<u64> {
+    let last = series.points.last()?;
+    Some(u64::from(*last).saturating_mul(MEMORY_SERIES_BYTES_PER_POINT))
+}
+
 /// The outcome of a container that exited (`Some`) or vanished (`None`), and the exit
 /// status when the job's own exit is what ended it.
 pub(super) fn outcome(cause: Option<Cause>, exit: Option<Exit>) -> (Outcome, Option<i32>) {
@@ -647,6 +660,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: false,
             usage_held: None,
@@ -692,6 +706,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: false,
             usage_held: None,
@@ -733,6 +748,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: true,
             usage_held: None,

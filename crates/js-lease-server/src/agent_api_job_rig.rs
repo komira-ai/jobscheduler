@@ -811,6 +811,7 @@ impl FakeAgent {
     /// The job listing of its next heartbeat.
     pub(crate) fn listing(&self) -> Vec<HeldJob> {
         let listed = self.held.iter().map(|(job_id, held)| HeldJob {
+            memory_bytes: None,
             job_id: job_id.clone(),
             state: held.state,
             result: held.result.clone(),
