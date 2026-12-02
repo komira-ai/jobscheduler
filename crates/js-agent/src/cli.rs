@@ -324,8 +324,9 @@ pub struct Cli {
     /// stops them. The agent announces that it drains at once, takes no new job, and sends
     /// the results of the jobs as they end. Also the longest a hand-over (a stop the update
     /// hook asked for, or a refusal for good) waits for a start, stop or check under way before
-    /// it leaves the runs to the next process. By default the stop grace; at most 3600. Not
-    /// with `--no-jobs`.
+    /// it leaves the runs to the next process. A stop the update hook made with a drain bound
+    /// in the state root stops the jobs once that bound has passed, when it is shorter. By
+    /// default the stop grace; at most 3600. Not with `--no-jobs`.
     #[arg(long, value_name = "SECONDS")]
     pub drain_wait: Option<u64>,
     /// How many seconds the agent goes on starting work when it hears nothing from the
@@ -333,8 +334,11 @@ pub struct Cli {
     /// error or a proxy's empty answer is not): then it starts nothing until it hears the
     /// server again. Each job that waits to start is not started and is reported
     /// `failed_to_start` with the detail `silence-stop`, and so is every start that comes
-    /// meanwhile. Running jobs run on to their own limits and their results are reported once
-    /// the server answers. By default 300; from 1 to 7200; it must be above the stop grace
+    /// meanwhile. Running jobs run on until the job bound (the server's silence limit, which
+    /// its welcome carries, less the stop grace less 70 seconds, counted from the last 200
+    /// welcome or heartbeat answer), when every job is stopped together; with no limit in
+    /// the welcome they run to their own limits. A value above the job bound less a second is
+    /// cut to that, never refused. By default 300; from 1 to 7200; it must be above the stop grace
     /// plus the server's default grace of 15 seconds, and a welcome whose grace plus the stop
     /// grace is not below it ends the agent. There is no value that turns it off. Not with
     /// `--no-jobs`.

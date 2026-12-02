@@ -3,7 +3,7 @@
 //! (`whole.rs`), the five of a job, its allocations and its result (`jobs.rs`), the five
 //! of an elastic pool's cloud (`elastic.rs`), the two of the usage history (`usage.rs`), the one of
 //! a cordon (`cordon.rs`), the four of the walk over a pool's machine providers (`walk.rs`),
-//! the three of a job's attempts and callback (`attempts.rs`),
+//! the four of a job's attempts, a client's runs again and the callback (`attempts.rs`),
 //! and the [`Checker`] that tests them.
 //!
 //! The checker runs a step check ([`Checker::step`]) after every kernel step and every
@@ -261,6 +261,10 @@ pub enum Invariant {
     /// start of a job under an allocation while an agent, the same or another, still holds
     /// the job under another one, by the agents' truth (`invariant/attempts.rs`).
     OneAttemptAtATime,
+    /// Step check. No two jobs of one item run at once: by the agents' truth, the jobs
+    /// running across all agents name at most one job id for each item, `sim-job-<n>` or a
+    /// run again of it, `sim-job-<n>-run-<k>`, being item `n`'s (`invariant/attempts.rs`).
+    OneRunningJobPerItem,
     /// Step check. Every call the cell's callback receiver got for a job was made after the
     /// job's row ended, never while it waits for or runs another attempt, and every call of
     /// one job carries one webhook id (`invariant/attempts.rs`).
@@ -269,7 +273,7 @@ pub enum Invariant {
 
 impl Invariant {
     /// Every invariant.
-    pub const ALL: [Invariant; 31] = [
+    pub const ALL: [Invariant; 32] = [
         Invariant::NoDoubleBooking,
         Invariant::AtMostOneLaunch,
         Invariant::OneTerminalAnswer,
@@ -300,6 +304,7 @@ impl Invariant {
         Invariant::FreeHostBeatsAcquire,
         Invariant::AttemptsBounded,
         Invariant::OneAttemptAtATime,
+        Invariant::OneRunningJobPerItem,
         Invariant::CallbackAfterTheFinalEnd,
     ];
 
@@ -337,6 +342,7 @@ impl Invariant {
             Invariant::FreeHostBeatsAcquire => "free-host-beats-acquire",
             Invariant::AttemptsBounded => "attempts-bounded",
             Invariant::OneAttemptAtATime => "one-attempt-at-a-time",
+            Invariant::OneRunningJobPerItem => "one-running-job-per-item",
             Invariant::CallbackAfterTheFinalEnd => "callback-after-the-final-end",
         }
     }
@@ -369,6 +375,7 @@ impl Invariant {
             | Invariant::FreeHostBeatsAcquire
             | Invariant::AttemptsBounded
             | Invariant::OneAttemptAtATime
+            | Invariant::OneRunningJobPerItem
             | Invariant::CallbackAfterTheFinalEnd => Checked::EveryStep,
             Invariant::SettlesWhenQuiet
             | Invariant::BookingsMatchAgents

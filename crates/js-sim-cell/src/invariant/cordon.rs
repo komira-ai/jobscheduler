@@ -33,8 +33,8 @@ use js_types::sched::FarmTime;
 
 use super::{Found, Invariant};
 use crate::cordon::Window;
-use crate::jobs::{AllocationRow, JOB_PREFIX};
-use crate::observe::{ItemId, Observations};
+use crate::jobs::{AllocationRow, item_of_job};
+use crate::observe::Observations;
 use crate::text;
 
 /// What the cell read of one allocation: its last row, and when a read first showed it no
@@ -162,8 +162,7 @@ fn killed_by(observations: &Observations, row: &AllocationRow, at: FarmTime) -> 
 
 /// When the client first asked to cancel `job`, by the item the front submitted it for.
 fn asked_cancel(observations: &Observations, job: &JobId) -> Option<FarmTime> {
-    let number = job.as_str().strip_prefix(JOB_PREFIX);
-    let item = number.and_then(|number| number.parse().ok()).map(ItemId);
+    let item = item_of_job(job.as_str());
     item.and_then(|item| observations.cancels.get(&item).copied())
 }
 

@@ -711,6 +711,7 @@ fn a_reply_with_a_maximum_credential_fits_the_reply_bound() {
 fn log_fields_are_omitted_when_empty() {
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(result_with(None)),
@@ -741,6 +742,7 @@ fn an_inconsistent_logs_report_does_not_refuse_the_heartbeat() {
         assert_eq!(result.validate(), Ok(()));
         assert_eq!(result.logs_report(), None);
         let job = HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(result),
@@ -777,6 +779,7 @@ fn logs_report_round_trips() {
     round_trip(&result);
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(result),

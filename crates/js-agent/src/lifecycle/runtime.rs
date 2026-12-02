@@ -512,6 +512,14 @@ pub trait Runtime {
     /// The runtime cannot stop it.
     fn stop(&mut self, id: &RunHandle, grace: Duration) -> Result<(), RuntimeError>;
 
+    /// [`Runtime::stop`] of every container in `ids` at once: all are asked to stop, all
+    /// share the one `grace`, and those still there are killed together. One answer for each
+    /// id, in order. The default stops them one after another, right for a runtime whose
+    /// stop does not wait.
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        ids.iter().map(|id| self.stop(id, grace)).collect()
+    }
+
     /// Removes the container, running or not. Removing one that is gone succeeds.
     ///
     /// # Errors

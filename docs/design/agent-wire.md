@@ -36,7 +36,7 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   `capabilities`, `gpu_devices`, `labels`, `phase`, `held` (the runs held), `identity` (the cloud's
   signed identity of the machine, `{"document", "signature"}` as its metadata service served them, `js_elastic::SignedIdentity`;
   sent only by an agent started with `--identity-source aws` or `gce`, absent otherwise; no server reads it yet), and `agent_process` (the id of the agent process: 32 lowercase hex characters the agent draws when a process starts, or takes over from the process before it on the host when that one stopped at a stop request (a hand-over in an update, or a drain, as a restart for a new flags file does: it leaves its id and its session's grace in the state root, the file `handover-process`, which the next one reads once, removes, and uses only within that grace), and sends in every hello of it, in the id grammar; a server that holds the host live in a session whose hello named the same process takes the hello at once instead of refusing `host-live`, so a host is not seen lost while its agent is restarted; absent from an older agent, ignored by an older server), and `swap_bytes` (the host's swap size in bytes, `SwapTotal` of `/proc/meminfo` read when the agent starts, 0 for a host with no swap, at most `MAX_MEMORY_BYTES`; the server keeps it in the host's row and lists it in `js host list` and `GET /v1/hosts`; swap is never room, nothing books it; absent from an older agent, from one that could not read it and from a Mac's agent, ignored by an older server), and `agent_start_secs` (when the agent program started, in whole seconds since the Unix epoch, as the program read its wall clock once at its start; a hand-over in place runs the new program in the same process, which reads its own start, so the time follows the program and its `agent_version`; not checked; the server keeps it in the host's row and lists it in `js host list` and `GET /v1/hosts` and as `js_host_agent_start_seconds`; absent from an older agent, ignored by an older server).
-- `Welcome`: `protocol`, `epoch`, `heartbeat_interval_ms`, `grace_ms`, `pool`, `session`, `dispatch_poll` (the server serves the dispatch poll to this host). Over HTTP the welcome is
+- `Welcome`: `protocol`, `epoch`, `heartbeat_interval_ms`, `grace_ms`, `pool`, `session`, `dispatch_poll` (the server serves the dispatch poll to this host), and `silence_limit_ms` (optional, skipped when absent: the silence limit `L` the server will end this host's jobs at, in milliseconds, sent only to an agent that reported the hello capability `silence-bound`; `Welcome::validate` refuses a value below 10 minutes or above 7 days; an older agent ignores it, and a welcome without it clears the limit the agent holds). Over HTTP the welcome is
   bare (200) and a refusal is the API's `{"error", "supported", "field"}` body; `HelloReply` is the transport-neutral form.
   The names `Welcome.host_credential` and `Hello.accepts_host_credential` are retired (G3) and must not be reused: an old agent's extra field is ignored by a server of this release, and an older server reads their absence as false and none.
 - `Heartbeat`: `host_id`, `epoch`, `session`, `phase`, `held` (`HeldRun`), `results` (`RunResult`), `taint`, `taint_cleared` (the taint the agent
@@ -134,14 +134,28 @@ body encodes differently (`crates/js-agent-wire/tests/start_fence.rs`). An agent
 stopped or cancelled, or that it did not start for a silence of the server; a `job_stop` for a job it does not hold names no
 allocation and retires every fence of the job, unless it is a `replaced` stop and the agent retired the fence of an ended attempt of
 that job, when the stop is for that attempt and retires nothing more), keeps the retired fences in its state root across a restart, takes the same job
-under a new allocation, and starts nothing once it has not heard the server for its silence bound (`--silence-stop`, 300 s by
-default): each job that waits to start is not started, its fence is retired and it is reported `failed_to_start` with the detail
-`silence-stop`, and so is every start that comes while the silence lasts. Its running jobs run on to their own limits. The server
-never places a job again for its host's silence: past its `silence_limit` (10 minutes by default) it ends the host's jobs `lost`,
-keeps their room booked, and tells the host to stop each one when it is heard again; the start timeout of a placed or starting job
-may end that attempt sooner. Any answer the server wrote to a hello or a heartbeat (a JSON body, whatever its status, a 503 with its
-`error` code included) is hearing it; a transport error or a proxy's empty answer is not. A server that does not see the capability
-can expect none of this.
+under a new allocation, and starts nothing once it has not heard the server for its intake bound (`--silence-stop`, 300 s by
+default, at most one second below the job bound `A` below): each job that waits to start is not started, its fence is retired and it
+is reported `failed_to_start` with the detail `silence-stop`, and so is every start that comes while the silence lasts. For this
+bound any answer the server wrote to a hello or a heartbeat (a JSON body, whatever its status, a 503 with its `error` code
+included) is hearing it; a transport error or a proxy's empty answer is not. Its running jobs run on to their own limits while the
+silence is shorter than the job bound.
+
+**The silence bound.** An agent also reports the hello capability `silence-bound` (`SILENCE_BOUND_CAPABILITY`) wherever it reports
+`start-fence`, and the server puts its silence limit `L` (`server.silence_limit`, 30 minutes by default) in the `silence_limit_ms`
+of that agent's welcome, and in no other's. The agent counts a second clock, restarted only by a 200 welcome or a 200 heartbeat (a
+refused beat, a 503 or a 409 leaves it where it was, because the server writes the host's last-heard time only for a beat it
+applies). At `A = L - S - 70 s` of that clock, where `S` is its stop grace (`--stop-grace`), it retires the fence of every job it
+holds (running, waiting to start and creating) and stops them all at once: SIGTERM to each, one shared stop grace, then a kill of
+the survivors in one sweep. A job that was running or being created is reported `killed` with the detail `silence-stop`, and one
+that had not started `failed_to_start` with the same detail. It writes the heard time and `L` to its state root, so a restarted
+process counts on from the same time. A welcome whose limit leaves `A` at zero or less (`S + 70 s >= L`) is refused naming
+`--stop-grace`; a welcome without the field clears the limit, and then no running job is stopped for silence. The server ends a
+silent host's jobs `lost` (cause `host-silent`) only at the limit it sent, counted from the host's last heard time, and only while
+the epoch of that welcome is still the host's row's, so a host whose agent never reported the capability has its jobs ended by no
+silence. The server never places a job again for its host's silence: it keeps their room booked, and tells the host to stop each
+one when it is heard again; the start timeout of a placed or starting job may end that attempt sooner. The rule and its numbers
+are in [silent-host.md](silent-host.md). A server that does not see the capability can expect none of this.
 An agent also reports `killed` with the detail `host-stop` each job it stopped for its own end rather than at the server's word
 (a drain past its wait, a wind-down after a refusal for good). The server ends a job reported `killed` with that detail (or with
 `silence-stop`, as an earlier agent reports a job it stopped for a silence) as lost, the host's end, which its retry policy retries
@@ -515,7 +529,7 @@ options A and B: HTTP request and response heads, TLS records, and the TCP and T
   since transport delay, a broken stream and a full worker queue remain. The design states no goal for this delay.
 
 **What a stream would change about section 6.3 (presence and loss).** Section 6.3 makes a host lost when it misses the grace, and
-says that no silence shorter than the server's `silence_limit` (10 minutes by default) ends a job. With a stream, a break would be a new, earlier signal, but it must not shorten
+says that no silence shorter than the server's `silence_limit` (30 minutes by default) ends a job. With a stream, a break would be a new, earlier signal, but it must not shorten
 the grace: a break followed by a reconnect inside the grace is the equivalent of today's lost heartbeat that the next one repairs,
 and treating the break as loss would make a network blip end a session that polling keeps. Whether a reconnect resumes the session
 (same epoch and secret) or says hello again (new epoch) is a choice the design does not make (open point 6). The grace would have to

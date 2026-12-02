@@ -45,7 +45,7 @@ use crate::status::Status;
 /// The calls of the job service that [`from_server`] builds and serves, in the order of the
 /// service definition; every other call answers `UNIMPLEMENTED` (over the gateway, 501
 /// `unimplemented`). `docs/http-gateway.md` says which calls are served from this list
-/// (`cargo xtask gen-job-surface` writes that text), and a test of this file sends every call
+/// (`cargo xtask gen-gateway-page` writes that text), and a test of this file sends every call
 /// to the service `from_server` builds and fails when one answers otherwise than this list
 /// says.
 pub const SERVED_CALLS: [Rpc; 14] = [

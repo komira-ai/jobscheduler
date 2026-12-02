@@ -217,17 +217,24 @@ mod tests {
         hello
     }
 
-    /// Asserts that `start-fence`, `held-beat`, `dispatch-poll` and `load-admission` are reported as `true`, beside `per-job`, by
-    /// the hello of an agent that runs containers (its lifecycle judges a job start by its fence
-    /// and starts nothing after a silence; its session beats again at once after a held reply),
-    /// and that the hello still validates. It catches a server never told that a container
-    /// agent enforces fences, and one never told it may hold the agent's heartbeat.
+    /// Asserts that `start-fence`, `silence-bound`, `held-beat`, `dispatch-poll` and
+    /// `load-admission` are reported as `true`, beside `per-job`, by the hello of an agent that
+    /// runs containers (its lifecycle judges a job start by its fence, starts nothing after a
+    /// silence and stops its jobs at the job bound; its session beats again at once after a
+    /// held reply), and that the hello still validates. It catches a server never told that a
+    /// container agent enforces fences, one never told it may end the jobs of a silent host
+    /// because the agent stops them first, and one never told it may hold the agent's
+    /// heartbeat.
     #[test]
     fn the_hello_reports_start_fence_only_when_enforced() {
         let contained = reported(&Config::none());
         let flag = |hello: &Hello, key: &str| hello.capabilities.get(key).cloned();
         assert_eq!(
             flag(&contained, START_FENCE_CAPABILITY).as_deref(),
+            Some(FLAG_SET)
+        );
+        assert_eq!(
+            flag(&contained, js_agent_wire::SILENCE_BOUND_CAPABILITY).as_deref(),
             Some(FLAG_SET)
         );
         assert_eq!(
@@ -248,6 +255,7 @@ mod tests {
         );
         assert_eq!(contained.validate(), Ok(()));
         assert_eq!(START_FENCE_CAPABILITY, "start-fence");
+        assert_eq!(js_agent_wire::SILENCE_BOUND_CAPABILITY, "silence-bound");
         assert_eq!(js_agent_wire::LOAD_ADMISSION_CAPABILITY, "load-admission");
     }
 
@@ -262,6 +270,7 @@ mod tests {
         for key in [
             PER_JOB_CAPABILITY,
             START_FENCE_CAPABILITY,
+            js_agent_wire::SILENCE_BOUND_CAPABILITY,
             HELD_BEAT_CAPABILITY,
             DISPATCH_CAPABILITY,
             js_agent_wire::LOAD_ADMISSION_CAPABILITY,

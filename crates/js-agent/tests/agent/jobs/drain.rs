@@ -298,6 +298,7 @@ fn a_refusal_or_a_dead_worker_ends_the_loop() {
 fn a_reply_that_finds_the_queue_gone_during_the_drain_ends_it_as_failed() {
     let machine = FakeMachine::new();
     let running = HeldJob {
+        memory_bytes: None,
         job_id: "r1".to_owned(),
         state: HeldState::Running,
         result: None,

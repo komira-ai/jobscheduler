@@ -1,12 +1,17 @@
-//! The silence bound (`--silence-stop`): how long the agent goes on starting work when it
-//! hears nothing from the server, and the [`Contact`] the session stamps and the lifecycle
-//! reads (see `Lifecycle::stop_on_silence`).
+//! The silence bounds: `--silence-stop`, how long the agent goes on starting work when it
+//! hears nothing from the server, and the bound on the jobs themselves that the server's
+//! limit sets (see `Lifecycle::stop_jobs_on_silence`). Both are counted on a [`Contact`] the
+//! session stamps and the lifecycle reads.
 //!
-//! Contact is any answer the server wrote to a hello or a heartbeat: a body that is a JSON
-//! object, whatever the status. A server that answers 503 because its store fails is there,
-//! and is heard. Past the bound the agent ends the jobs that wait to start and refuses new
-//! starts, and its running jobs run on to their own limits; the server never places a job
-//! again for its host's silence.
+//! Two contacts are kept. The alive one is any answer the server wrote to a hello or a
+//! heartbeat: a body that is a JSON object, whatever the status. A server that answers 503
+//! because its store fails is there, and is heard. Past `--silence-stop` the agent ends the
+//! jobs that wait to start and refuses new starts. The heard one is a 200 welcome or a 200
+//! heartbeat answer alone: those are what the server counts its silence limit from. A
+//! welcome that carries the limit `L` (`silence_limit_ms`) sets the job bound
+//! `A = L - stop grace - `[`SILENCE_MARGIN`]: once the heard contact is `A` old the agent
+//! stops every job it holds, together. A welcome without the field clears the limit, and
+//! then no running job is stopped for silence; it runs to its own limits.
 //!
 //! # Why 300 seconds
 //!
@@ -29,7 +34,8 @@
 //! longer `--silence-stop`), and again when a welcome names the server's own grace: the
 //! agent then ends, naming the flag. The most the flag takes is [`MAX_SILENCE_STOP_SECS`]
 //! (two hours, so that the longest `--stop-grace`, an hour, has a bound above it). There is
-//! no value that turns the watch off.
+//! no value that turns the watch off. When a limit is set the intake bound is the least of
+//! the flag and `A` less a second, so a flag above `A` is cut, never refused.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +48,12 @@ use super::DEFAULT_STOP_GRACE;
 /// How long the agent goes on starting work when it hears nothing from the server, when
 /// `--silence-stop` is not given: 300 seconds (see the module for the arithmetic).
 pub const DEFAULT_SILENCE_STOP: Duration = Duration::from_secs(300);
+
+/// What the job bound keeps clear of the server's silence limit beyond the stop grace: the
+/// agent's request limit (10 s, how far its count may run behind the server's) and the time
+/// to kill and reap the survivors of a stop (60 s). The job bound is the limit less the stop
+/// grace less this.
+pub const SILENCE_MARGIN: Duration = Duration::from_secs(70);
 
 /// The most seconds `--silence-stop` takes: two hours.
 pub const MAX_SILENCE_STOP_SECS: u64 = 7200;
@@ -112,9 +124,43 @@ pub fn fits_grace(bound: Duration, grace_ms: u64, stop_grace: Duration) -> Resul
     }
 }
 
+/// The job bound `A` in milliseconds for the server's limit `limit_ms` and the stop grace
+/// `stop_grace`: the limit less the grace less [`SILENCE_MARGIN`]; none when that is not
+/// above zero.
+pub(crate) fn job_bound_ms(limit_ms: u64, stop_grace: Duration) -> Option<u64> {
+    let kept = stop_grace.saturating_add(SILENCE_MARGIN).as_millis();
+    let kept = u64::try_from(kept).unwrap_or(u64::MAX);
+    limit_ms.checked_sub(kept).filter(|bound| *bound > 0)
+}
+
+/// Whether the server's silence limit `limit` leaves the job bound above zero beside the stop
+/// grace `stop_grace`; a welcome without a limit always does.
+///
+/// # Errors
+///
+/// The text names `--stop-grace` and the numbers.
+pub fn fits_limit(limit: Option<Duration>, stop_grace: Duration) -> Result<(), String> {
+    let Some(limit) = limit else {
+        return Ok(());
+    };
+    let limit_ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+    job_bound_ms(limit_ms, stop_grace)
+        .map(|_| ())
+        .ok_or_else(|| {
+            format!(
+                "--stop-grace: {} ms plus the margin of {} ms is not below the server's silence \
+             limit of {limit_ms} ms, so the agent could not stop its jobs before the server \
+             ends them; give a shorter stop grace",
+                stop_grace.as_millis(),
+                SILENCE_MARGIN.as_millis()
+            )
+        })
+}
+
 /// When the agent last heard from the server, on the lifecycle's clock
-/// ([`Clock`](super::Clock)): the session stamps it at every answer the server wrote to a
-/// hello or a heartbeat, whatever its status (a reply the worker had no room for included),
+/// ([`Clock`](super::Clock)): the session stamps it at the answers that count (the alive
+/// contact at every answer the server wrote, whatever its status, a reply the worker had no
+/// room for included; the heard contact at a 200 welcome and a 200 heartbeat answer only),
 /// and the lifecycle reads it at every step. Clones share one stamp, across threads.
 #[derive(Debug, Clone, Default)]
 pub struct Contact(Arc<AtomicU64>);

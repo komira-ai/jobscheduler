@@ -27,7 +27,8 @@ pub mod detail {
     /// The detail of a `failed_to_start` result when the agent did not start the job because
     /// it had not heard from the server for its silence bound (`--silence-stop`): the job
     /// waited to start when the bound was reached, or its start came while the silence
-    /// lasted. Nothing of the job ran, and the agent never ends a running job for a silence:
+    /// lasted. Nothing of the job ran. Also the detail of the `killed` result of a job the
+    /// agent stopped at the job bound, `A`, which the server's silence limit sets:
     /// [`js_agent_wire::refusal::SILENCE_STOP`].
     pub const SILENCE_STOP: &str = js_agent_wire::refusal::SILENCE_STOP;
     /// The detail of a `killed` result when the agent stopped the job for its own end (a
@@ -134,9 +135,17 @@ pub mod code {
     /// A held result or the retired list in the state root could not be read at start.
     pub const HELD_UNREADABLE: &str = "held-record-unreadable";
     /// The agent had not heard from the server for its silence bound and did not start the
-    /// job, which waited to start (its result says
-    /// [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
+    /// job, which waited to start, or for the job bound and stopped the job, which ran (its
+    /// result says [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
     pub const SILENCE_STOP: &str = "silence-stop";
+    /// The record of the silence in the state root (`silence.json`: when the server was last
+    /// heard, by the wall clock, and the limit it told) could not be written; it is tried
+    /// again at every step, and reported once until a write succeeds. A restart before then
+    /// counts the silence from its own start.
+    pub const SILENCE_RECORD_FAILED: &str = "silence-record-failed";
+    /// `--silence-stop` is above what the job bound leaves (`A` less a second), so the agent
+    /// stops starting work at that earlier time; reported once for each such bound.
+    pub const SILENCE_STOP_CLAMPED: &str = "silence-stop-clamped";
     /// The agent stopped the job for its own end and not because the server asked: a drain
     /// past its wait, or a wind-down (its result says
     /// [`detail::HOST_STOP`](super::detail::HOST_STOP)).

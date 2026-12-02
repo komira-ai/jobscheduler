@@ -1,7 +1,7 @@
 //! The job commands of `js`: `job`, `host`, `pool`, `provider` and `usage`, one command per
 //! call of the job service. The table of commands, [`surface`], and the dispatcher that
-//! sends a request through the client are generated from the service definition by
-//! `cargo xtask gen-job-surface` (`generated.rs`); this module interprets the table and
+//! sends a request through the client are generated from the service definition by the
+//! build (`build.rs` runs js-job-surface into `OUT_DIR`); this module interprets the table and
 //! names no call, so a call added to the definition becomes a command with no code here
 //! (the hand-written commands below are the exception).
 //!
@@ -29,7 +29,11 @@ mod wait;
 
 pub(crate) use text::lines as text_lines;
 
-mod generated;
+/// The command table and its dispatcher, rendered from the job service's descriptor set into
+/// the build's output directory by `build.rs` (crate js-job-surface).
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/cli.rs"));
+}
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

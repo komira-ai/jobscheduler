@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use js_agent_wire::limits::{MAX_SILENCE_LIMIT_MS, MIN_SILENCE_LIMIT_MS};
 use js_elastic::SchedulerId;
 use js_jobs::Retention;
 use js_sched_placer::curves::CurveSettings;
@@ -141,7 +142,8 @@ pub(crate) struct Server {
     /// is unreachable; 60 s unless the file sets it.
     pub(crate) store_unreachable_after: Duration,
     /// `silence_limit`: how long a host may go unheard before the job pass ends its jobs as
-    /// lost ([`crate::job_loss::lose_silent`]); 10 minutes unless the file sets it.
+    /// lost ([`crate::job_loss::lose_silent`]); 30 minutes unless the file sets it, and from 10 minutes
+    /// to 7 days.
     pub(crate) silence_limit: Duration,
     /// `dispatch_lease_secs` and `dispatch_recheck_ms`: what the dispatch poll is timed by;
     /// 10 s and 500 ms unless the file sets them.
@@ -373,7 +375,7 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let max_job_wall = read_max_job_wall(&mut s)?;
     let (store, allow_sqlite_store) = read_store(&mut s)?;
     let store_unreachable_after = s.duration_or("store_unreachable_after", UNREACHABLE_AFTER)?;
-    let silence_limit = s.duration_or("silence_limit", DEFAULT_SILENCE_LIMIT)?;
+    let silence_limit = read_silence_limit(&mut s)?;
     let dispatch = read_dispatch(&mut s)?;
     let max_lease_wall = s.duration("max_lease_wall")?;
     if let Some(wall) = max_lease_wall {
@@ -479,6 +481,22 @@ fn read_max_job_wall(s: &mut Section) -> Result<Option<Duration>, StartupError> 
     let wall = parse_max_job_wall(&text).map_err(|_| s.fail("max_job_wall", MAX_JOB_WALL_MUST))?;
     Ok(Some(wall))
 }
+
+/// The `silence_limit` key: [`DEFAULT_SILENCE_LIMIT`] when the file does not give it. The server
+/// sends it to agents, which accept only a limit from 10 minutes to 7 days
+/// ([`js_agent_wire::limits::MIN_SILENCE_LIMIT_MS`]), so a value outside that range is refused here, naming the key.
+fn read_silence_limit(s: &mut Section) -> Result<Duration, StartupError> {
+    let limit = s.duration_or("silence_limit", DEFAULT_SILENCE_LIMIT)?;
+    let range =
+        Duration::from_millis(MIN_SILENCE_LIMIT_MS)..=Duration::from_millis(MAX_SILENCE_LIMIT_MS);
+    match range.contains(&limit) {
+        true => Ok(limit),
+        false => Err(s.fail("silence_limit", SILENCE_LIMIT_MUST)),
+    }
+}
+
+/// What a `silence_limit` must be, which a refusal says without repeating the value.
+const SILENCE_LIMIT_MUST: &str = "must be from 10m to 7d";
 
 /// The `job_retention` key, read as `--job-retention` is; [`Retention::DEFAULT`] when the
 /// file does not give it. A refusal says what the value must be and does not repeat it.

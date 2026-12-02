@@ -1,8 +1,6 @@
 //! The generator's refusals, each on a small descriptor set made by hand: what it cannot
 //! read, what it cannot render, and the retry-key entry that names a call or field the
-//! definition lost.
-
-use std::path::{Path, PathBuf};
+//! definition lost; and the job service's own definition, which reads and renders.
 
 use prost::Message as _;
 use prost_types::field_descriptor_proto::{Label, Type};
@@ -12,8 +10,7 @@ use prost_types::{
     MethodDescriptorProto, MethodOptions, ServiceDescriptorProto,
 };
 
-use super::docs::{page_with, route_table, served_paragraph, splice};
-use super::{Args, generate, run};
+use super::generate;
 
 /// A field `name` of `kind`; `type_name` names its enum or message, when it has one.
 fn field(name: &str, number: i32, kind: Type, type_name: &str) -> FieldDescriptorProto {
@@ -297,144 +294,48 @@ fn a_message_of_another_package_is_refused() {
     );
 }
 
-/// The directory of this crate, which holds no generated file.
-fn here() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Asserts the verb's own refusals: a descriptor file that cannot be read or does not
-/// decode, a root the files cannot be written under (it is a file), and `--check` against a
-/// root without them, which names all three.
+/// Asserts that the job service's own definition (js-proto's descriptor set) reads and
+/// renders: the surface holds every call of the service in the order the definition names
+/// them, `SubmitJob` carries the retry key of [`super::surface::RETRY_KEYS`], both files open
+/// with the header naming `jobscheduler.v1.JobService`, and the client has one method per
+/// call. It fails when a call of the definition is dropped or reordered, or loses its method.
 #[test]
-fn the_verb_names_what_it_cannot_read_write_or_match() {
-    let missing = here().join("no-such-descriptor.bin");
-    let args = |descriptor: Option<PathBuf>, out: &Path, check: bool| Args {
-        descriptor,
-        out: out.to_path_buf(),
-        check,
-    };
-    let said = run(&args(Some(missing.clone()), &here(), false))
-        .err()
-        .map(|e| e.to_string());
-    let want = format!("cannot read {}: ", missing.display());
-    assert!(said.unwrap_or_default().starts_with(&want));
-    // A Rust source file opens with `//`, a field tag of wire type 7, which no message has.
-    let undecodable = here().join("src/job_surface/tests.rs");
-    let said = run(&args(Some(undecodable), &here(), false))
-        .err()
-        .map(|e| e.to_string());
-    assert!(
-        said.unwrap_or_default()
-            .starts_with("the descriptor set does not decode: ")
-    );
-    let file = here().join("Cargo.toml");
-    let said = run(&args(None, &file, false)).err().map(|e| e.to_string());
-    let want = format!("cannot write {}: ", file.join(super::CLIENT_FILE).display());
-    assert!(said.unwrap_or_default().starts_with(&want));
-    let said = run(&args(None, &here(), true)).err().map(|e| e.to_string());
+fn the_job_service_renders_every_call() {
+    let set = FileDescriptorSet::decode(js_proto::FILE_DESCRIPTOR_SET).expect("a descriptor set");
+    let calls: Vec<String> = set
+        .file
+        .iter()
+        .flat_map(|file| &file.service)
+        .filter(|service| service.name() == "JobService")
+        .flat_map(|service| &service.method)
+        .map(|method| method.name().to_owned())
+        .collect();
+    assert!(!calls.is_empty(), "the job service has calls");
+    let surface = super::surface::read(&set).expect("the job service reads");
+    let names: Vec<&str> = surface.rpcs.iter().map(|rpc| rpc.name.as_str()).collect();
+    assert_eq!(names, calls);
+    let submit = surface.rpcs.iter().find(|rpc| rpc.name == "SubmitJob");
+    let key = submit.and_then(|rpc| rpc.retry_key.as_ref());
+    let entry = &super::surface::RETRY_KEYS[0];
     assert_eq!(
-        said.unwrap_or_default(),
-        "not what `cargo xtask gen-job-surface --out .` renders from the job service: crates/js-client/src/jobs/generated.rs, crates/js-cli/src/jobs/generated.rs, docs/http-gateway.md"
+        key.map(|key| (key.field.join("."), key.flag.as_str())),
+        Some((entry.field.to_owned(), entry.flag))
     );
-}
-
-/// A page with both blocks' markers around `routes` and `served` (each block's old text).
-fn marked(routes: &str, served: &str) -> String {
-    format!(
-        "# Page\n\n<!-- gen-job-surface routes begin -->\n{routes}<!-- gen-job-surface routes end -->\n\nText.\n\n<!-- gen-job-surface served begin -->\n{served}<!-- gen-job-surface served end -->\n\nEnd.\n"
-    )
-}
-
-/// Asserts that the route table is a header and one row per route of the gateway, in its
-/// order, with the verb, the template, the method and the success status (201 for a
-/// submit), and that a page's blocks are replaced by the table and the paragraph while the
-/// text around them is kept byte for byte.
-#[test]
-fn the_blocks_are_rendered_between_their_markers() {
-    let routes = &js_api_gateway::ROUTES[..2];
+    let generated = generate(js_proto::FILE_DESCRIPTOR_SET).expect("the job service renders");
+    let header = super::client::header(&surface);
+    assert!(header.contains("`jobscheduler.v1.JobService`"), "{header}");
+    assert!(generated.client.starts_with(&header));
+    assert!(generated.cli.starts_with(&header));
+    let missing: Vec<&String> = calls
+        .iter()
+        .filter(|call| {
+            let method = format!("pub async fn {}(", super::words::snake(call));
+            !generated.client.contains(&method)
+        })
+        .collect();
     assert_eq!(
-        route_table(routes),
-        "| route | method of `JobService` | success |\n|---|---|---|\n| `POST /v1/jobs` | `SubmitJob` | 201 |\n| `GET /v1/jobs/{job_id}` | `GetJob` | 200 |\n"
-    );
-    let served = [js_api_gateway::Rpc::GetJob];
-    let page = page_with(&marked("stale\n", "old\nlines\n"), routes, &served);
-    assert_eq!(
-        page,
-        Ok(marked(
-            &route_table(routes),
-            "The server serves `GetJob` (`js_lease_server::SERVED_CALLS`). Every other call answers `UNIMPLEMENTED` (over the gateway, 501 `unimplemented`) until the server serves it: `SubmitJob`.\n"
-        ))
-    );
-    let again = page_with(&page.clone().unwrap_or_default(), routes, &served);
-    assert_eq!(again, page, "rendering a current page changes nothing");
-}
-
-/// Asserts that the served paragraph names exactly the calls of the served list, in the
-/// order of the routes, and every other call as unimplemented: the server's list, which holds
-/// every call, says every call is served; a copy without `GetUsage` names the other thirteen and
-/// `GetUsage` as unimplemented; a copy without `ListHosts` and `GetUsage` names both, in the
-/// order of the routes; and an empty list says no call is served.
-#[test]
-fn the_served_paragraph_follows_the_served_list() {
-    use js_api_gateway::Rpc;
-    let routes = js_api_gateway::ROUTES;
-    assert_eq!(
-        served_paragraph(routes, &js_lease_server::SERVED_CALLS),
-        "The server serves every call of the service (`js_lease_server::SERVED_CALLS`).\n"
-    );
-    let without = |left_out: &[Rpc]| -> Vec<Rpc> {
-        js_lease_server::SERVED_CALLS
-            .into_iter()
-            .filter(|rpc| !left_out.contains(rpc))
-            .collect()
-    };
-    assert_eq!(
-        served_paragraph(routes, &without(&[Rpc::GetUsage])),
-        "The server serves `SubmitJob`, `GetJob`, `ListJobs`, `CancelJob`, `GetResult`, `GetLogs`, `ListHosts`, `CordonHost`, `UncordonHost`, `ClearHostTaint`, `RetireHost`, `ListPools` and `ListProviders` (`js_lease_server::SERVED_CALLS`). Every other call answers `UNIMPLEMENTED` (over the gateway, 501 `unimplemented`) until the server serves it: `GetUsage`.\n"
-    );
-    assert_eq!(
-        served_paragraph(routes, &without(&[Rpc::GetUsage, Rpc::ListHosts])),
-        "The server serves `SubmitJob`, `GetJob`, `ListJobs`, `CancelJob`, `GetResult`, `GetLogs`, `CordonHost`, `UncordonHost`, `ClearHostTaint`, `RetireHost`, `ListPools` and `ListProviders` (`js_lease_server::SERVED_CALLS`). Every other call answers `UNIMPLEMENTED` (over the gateway, 501 `unimplemented`) until the server serves it: `ListHosts` and `GetUsage`.\n"
-    );
-    assert_eq!(
-        served_paragraph(routes, &[]),
-        "The server serves no call yet (`js_lease_server::SERVED_CALLS`): every call answers `UNIMPLEMENTED` (over the gateway, 501 `unimplemented`).\n"
-    );
-}
-
-/// Asserts each refusal of the markers by its exact text: a begin or an end line missing, a
-/// marker there twice, and an end before its begin; none of them returns a page.
-#[test]
-fn wrong_markers_are_refused_by_name() {
-    let begin = "<!-- gen-job-surface routes begin -->\n";
-    let end = "<!-- gen-job-surface routes end -->\n";
-    let cases = [
-        (
-            format!("a\n{end}"),
-            "has no line <!-- gen-job-surface routes begin -->",
-        ),
-        (
-            format!("{begin}a\n"),
-            "has no line <!-- gen-job-surface routes end -->",
-        ),
-        (
-            format!("{begin}{begin}{end}"),
-            "has the line <!-- gen-job-surface routes begin --> more than once",
-        ),
-        (
-            format!("{end}a\n{begin}"),
-            "the line <!-- gen-job-surface routes end --> comes before <!-- gen-job-surface routes begin -->",
-        ),
-    ];
-    for (text, why) in cases {
-        assert_eq!(
-            splice(&text, "routes", "x\n"),
-            Err(why.to_owned()),
-            "{text}"
-        );
-    }
-    assert_eq!(
-        splice(&format!("{begin}old\n{end}tail"), "routes", "new\n"),
-        Ok(format!("{begin}new\n{end}tail"))
+        missing,
+        Vec::<&String>::new(),
+        "calls without a client method"
     );
 }

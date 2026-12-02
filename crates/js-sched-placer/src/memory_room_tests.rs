@@ -86,7 +86,7 @@ fn shape(memory_bytes: u64) -> Shape {
 }
 
 /// The settings that name `hosts` for memory and leave the rest as they are by default.
-fn naming(hosts: &[&str]) -> CurveSettings {
+pub(super) fn naming(hosts: &[&str]) -> CurveSettings {
     let named: BTreeSet<HostId> = hosts.iter().map(|name| host(name)).collect();
     CurveSettings {
         memory_hosts: MemoryCurveHosts::new(named),
@@ -107,7 +107,7 @@ fn teach(engine: &mut Engine, tables: &Tables) {
 
 /// An engine in mode `curves` with `curve`, over the hosts `names` of `memory_bytes` each, taught
 /// the four classes.
-fn world(
+pub(super) fn world(
     (curves, curve): (Curves, CurveSettings),
     names: &[&str],
     memory_bytes: u64,
@@ -140,7 +140,7 @@ fn flat_of(class: &str, memory_bytes: u64) -> u64 {
 }
 
 /// The memory `booked` books.
-fn memory_of(booked: Booked) -> u64 {
+pub(super) fn memory_of(booked: Booked) -> u64 {
     match booked {
         Booked::Shape { memory_bytes, .. } => memory_bytes,
         Booked::WholeHost => 0,
@@ -148,7 +148,7 @@ fn memory_of(booked: Booked) -> u64 {
 }
 
 /// The hosts of `offers`, each held to the memory it names (`None`: to no capacity at all).
-fn open_of(offers: &[(&str, Option<u64>)]) -> BTreeMap<HostId, OpenHost> {
+pub(super) fn open_of(offers: &[(&str, Option<u64>)]) -> BTreeMap<HostId, OpenHost> {
     let offer = |memory: &Option<u64>| OpenHost {
         capacity: memory.map(|memory_bytes| Capacity {
             cpu_millis: 88_000,
@@ -175,13 +175,13 @@ fn reading(seq: u64, used: u64) -> NodeLoad {
 }
 
 /// Host `on` is heard at `at_ms` with reading `seq` showing `used`.
-fn hear(engine: &mut Engine, on: &str, (seq, used): (u64, u64), at_ms: u64) {
+pub(super) fn hear(engine: &mut Engine, on: &str, (seq, used): (u64, u64), at_ms: u64) {
     engine.heard(&host(on), Some(&reading(seq, used)), at(at_ms));
 }
 
 /// The job `name` booking `flat` of memory, live on `on` as the pass holds it: of `class` (`None`:
 /// it named its memory) and `age_ms` old at [`NOW_MS`] (`None`: not started). What it books.
-fn running(
+pub(super) fn running(
     engine: &mut Engine,
     (on, name): (&str, &str),
     (class, flat): (Option<&JobRecord>, u64),
@@ -226,7 +226,7 @@ fn take_action(engine: &mut Engine, on: &str, (name, memory): (&str, u64)) {
 
 /// Walks `queued` over `open` at `now_ms`, its room holding `booked` (host and booking of each):
 /// where each job was placed and what it books.
-fn walk(
+pub(super) fn walk(
     engine: &mut Engine,
     queued: &[JobRecord],
     open: &BTreeMap<HostId, OpenHost>,
@@ -246,22 +246,22 @@ fn walk(
 }
 
 /// Each placement as `job@host`, in the order the walk made them.
-fn placed_on(decided: &[(JobId, HostId, Booked)]) -> Vec<String> {
+pub(super) fn placed_on(decided: &[(JobId, HostId, Booked)]) -> Vec<String> {
     let line = |(job, on, _): &(JobId, HostId, Booked)| format!("{job}@{on}");
     decided.iter().map(line).collect()
 }
 
 /// The charge of host `on` as the last walk found it.
-fn charge(engine: &Engine, on: &str) -> Option<HostCharge> {
+pub(super) fn charge(engine: &Engine, on: &str) -> Option<HostCharge> {
     engine.remaining.charges.get(&host(on)).cloned()
 }
 
 /// A refusal as the job refused, what the host counted, what the job added and the limit.
-type Figures = (String, u64, u64, u64);
+pub(super) type Figures = (String, u64, u64, u64);
 
 /// The `memory-curve` refusal the walks since the last call booked for `on`: the job, what the
 /// host counted, what the job added and the limit.
-fn memory_refusal(engine: &mut Engine, on: &str) -> Option<Figures> {
+pub(super) fn memory_refusal(engine: &mut Engine, on: &str) -> Option<Figures> {
     let refused = engine.take_refused();
     let (job, figures) = refused.latest(&host(on), RefusalKind::MemoryCurve)?;
     Some((job.to_string(), figures.counted, figures.new, figures.limit))

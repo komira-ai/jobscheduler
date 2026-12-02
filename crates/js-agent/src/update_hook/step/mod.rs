@@ -14,6 +14,7 @@
 //! ([`Ports::point`](super::Ports::point)), so that a test, and later the conformance harness,
 //! can end the step at any of them and run it again.
 
+mod bounded;
 mod cleanup;
 mod cutover;
 mod drain;
@@ -41,6 +42,7 @@ use super::{
     Params, PortError, Ports, Reason, Record, Report, StateError, Step, Units, validate,
 };
 
+pub use bounded::UPDATE_DRAIN_SECS;
 pub use cleanup::cleanup;
 pub use cutover::cutover;
 pub(crate) use cutover::{Life, life};
