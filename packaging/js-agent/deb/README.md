@@ -16,6 +16,7 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `js-agent` (the release binary) | `/usr/bin/js-agent` | static, byte for byte what the release builds |
 | `js-agent-crun.service` | `/usr/lib/systemd/system/js-agent-crun.service` | the agent, run with crun; the one unit hostkeeper starts, stops and enables |
 | `js-agent-crun-gpu.service` | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | the oneshot that writes the GPU drop-in; pulled in by the agent's unit |
+| `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMax=93%` on the jobs together, `MemoryMin=512M` for the agent (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | the directories of the unit; the package's one tmpfiles.d file |
 | `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges) |
 | `../js-agent.service` | `/usr/lib/systemd/system/js-agent.service` | the agent run through Docker or Podman, for a host that installs the package by hand; hostkeeper does not start it |

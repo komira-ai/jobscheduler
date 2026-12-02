@@ -71,12 +71,7 @@ pub mod label {
     /// start's order, so a restarted agent takes over their forwards; absent on a run with
     /// none.
     pub const NETWORK_PORTS: &str = "jobscheduler.dev/network-ports";
-    /// The egress class of a run that asked for one ([`EGRESS_TARGET`], from the start's
-    /// `egress_class`), which the `crun` runtime wires the run's network by at the level
-    /// `allow-list`; absent on a run of no class and on a container an earlier agent made.
-    pub const EGRESS_CLASS: &str = "jobscheduler.dev/egress-class";
-    /// The value of [`EGRESS_CLASS`] on a run of the class `target`.
-    pub const EGRESS_TARGET: &str = "target";
+    pub use crate::lifecycle::egress_label::{EGRESS_CLASS, EGRESS_TARGET};
     /// The id the agent registered under. A runtime puts it on every container it makes
     /// and lists only the containers that carry it, so two agents sharing one runtime
     /// never adopt each other's jobs.
@@ -853,6 +848,23 @@ pub trait Runtime {
     /// not count as that run's; `None` from a runtime that mounts nothing.
     fn mounts_of(&self, _run_id: &str) -> Option<PathBuf> {
         None
+    }
+
+    /// The mount roots (`--mount-root`, `--mount-root-ro`) that cannot serve now, by name, each
+    /// with why: a Mac's trees root (`--native-trees-root`) that is not mounted. Asked at every
+    /// step, `now_ms` on the lifecycle's clock; the answer of that step stands for every start
+    /// admitted in it, and the next step asks again, so a root that comes back serves the next
+    /// start with no restart. The default finds none.
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
+    /// The mount roots, by name, beneath which every mount provider of this agent serves the
+    /// directories it answers, as the flags say (a Mac's trees root: the provider's one mount
+    /// of the host): a provider is down while one of them is gone ([`Runtime::gone_roots`]).
+    /// The default names none.
+    fn served_roots(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// The code of an input of the host that no longer answered once the run `id` ended

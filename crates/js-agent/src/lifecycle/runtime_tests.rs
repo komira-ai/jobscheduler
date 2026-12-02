@@ -75,6 +75,8 @@ fn a_runtime_that_gives_no_layers_prepares_nothing() {
     assert_eq!(bare.mounts_of("r1"), None);
     assert_eq!(bare.input_failure(&id), None);
     assert!(!bare.ends_held(&id));
+    assert!(bare.gone_roots(0).is_empty());
+    assert!(bare.served_roots().is_empty());
 }
 
 /// Asserts that a runtime that keeps the trait's defaults creates on the caller's thread:

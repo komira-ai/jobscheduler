@@ -15,5 +15,8 @@ Options:
       --json
           Print machine output (one JSON object per line) instead of text; errors too
 
+      --request <PATH>
+          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it
+
   -h, --help
           Print help (see a summary with '-h')

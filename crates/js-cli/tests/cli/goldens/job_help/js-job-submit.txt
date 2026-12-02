@@ -15,6 +15,9 @@ Options:
       --json
           Print machine output (one JSON object per line) instead of text; errors too
 
+      --request <PATH>
+          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id
+
       --id <TEXT>
           The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (design section 5.3). The service checks it: a bad id is refused naming spec.jobId and why, the offset of the first byte outside the alphabet or the length, never the id itself. Submitting the same id with the same job (every field but the priority) answers from the job already made, in whatever state it is in: while it is queued or running, the same job, so the work runs once; once it has ended, the ended job, whose result GetResult returns to every caller. The same id with a different job is refused job-id-conflict. An id over 63 bytes runs without live logs (GetLogs answers no-live-logs). Empty: the service mints one, so a submit without an id that is repeated after a lost answer makes a second job.
 

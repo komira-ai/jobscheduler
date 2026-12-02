@@ -44,6 +44,10 @@
 //!   (`input-not-allowed`). Each of the two provider codes is followed by the provider's
 //!   reason as `reason` gives it. A provider whose sweep at start is not answered yet is not
 //!   asked.
+//! - **A provider that is down** (a mount root it serves beneath is gone, `provided`) fails a
+//!   start that names it at admission, before anything is asked or recorded:
+//!   `input-unavailable` and why, the host's fault, which the server sends back to the queue.
+//!   The start does not wait for `--mount-provider-wait`.
 //! - **From the admission to `--mount-provider-wait`** a start may wait; past it the start
 //!   fails `input-unavailable: provider-wait` and the provider's last reason as `reason`
 //!   gives it, once, with the first source without a directory and that reason in the
@@ -512,8 +516,10 @@ impl Lifecycle {
     ///
     /// # Errors
     ///
-    /// A provider refused a source at once (the record is not written then; the sources are
-    /// remembered, so the failed start's cleanup releases them), or the record could not be
+    /// A provider the start names is down ([`Attached::down_reason`]): nothing is asked, given
+    /// an attempt or recorded. A provider refused a source at once (the record is not written
+    /// then; the sources are remembered, so the failed start's cleanup releases them), or the
+    /// record could not be
     /// written (the providers were asked already, and the same cleanup releases what they
     /// were asked for).
     pub(super) fn provide(
@@ -527,6 +533,18 @@ impl Lifecycle {
         let provided = given.fs.providers();
         if provided.is_empty() {
             return Ok(None);
+        }
+        let down = provided.iter().find_map(|source| {
+            let why = self.providers.down_reason(source.provider)?;
+            Some(format!("the provider {} is down ({why})", source.provider))
+        });
+        if let Some(why) = down {
+            return Err((
+                Cow::Owned(reason::detail(refusal::INPUT_UNAVAILABLE, &why)),
+                code::START_FAILED,
+                why,
+                false,
+            ));
         }
         let sources: Vec<Source> = provided
             .iter()
