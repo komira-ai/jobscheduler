@@ -19,7 +19,7 @@
 //! | `--native-pf-uid-start <uid>`, `--native-pf-uid-count <n>` | (macOS build only) the uids whose egress the anchor limits; both required with `--native-network on`, refused otherwise (with `open` the agent does not start) |
 //! | `--native-pf-endpoint <ip:port>` | (macOS build only) an endpoint the pool may reach, which the pf job (`js-agent __pf-anchor`) reads from this flags file and loads; repeatable; needs `--native-network on` |
 //! | `--native-pf-anchor <name>`, `--native-pf-state-dir <path>`, `--native-pfctl <path>` | (macOS build only) the anchor (default `com.apple/com.komira.js.pool`), the provisioner's state directory (default `/var/db/com.komira.js-pf`) and the `pfctl` (default `/sbin/pfctl`); absolute paths; need `--native-network on` |
-//! | `--native-trees-root <path>` | (macOS build only) the mount point under which the `--mount-provider` serves every job's trees (tierstore's one NFS mount of the Mac); must be a `--mount-root-ro` that no `--mount-root` names, with no other mount root above or below it, and needs `--mount-provider`; it is the one mount root that is not a read deny of every run: a run's profile denies reads below it and grants back the run's own trees; a job's mount below it must be read-only and `no_exec` (`input-not-allowed`) |
+//! | `--native-trees-root <path>` | (macOS build only) the mount point under which the `--mount-provider` serves every job's trees (tierstore's one NFS mount of the Mac); must be a `--mount-root-ro` that no `--mount-root` names, with no other mount root above or below it, and needs `--mount-provider`; the agent starts whether or not a file system is mounted on it, and whether or not it is there yet (its parent must be): while the table of mounts lists none on it (read at every step of the lifecycle, never the root itself), the host stays live and every provider is down, which one `provider-down` finding says when it begins (`the provider tierstore is down (the mount root trees: /private/var/tierstore/fs is not mounted): ...`) and one `provider-serves` finding when it ends, and each start that names a provider fails `input-unavailable` at once; the next start after the mount appears is served, with no restart of the agent; a start that names no provider is not held to it; it is the one mount root that is not a read deny of every run: a run's profile denies reads below it and grants back the run's own trees; a job's mount below it must be read-only and `no_exec` (`input-not-allowed`) |
 //! | `--native-put-root <path>` | (macOS build only) the put ingest's directory (tierstore's put root): a read-write mount of `<this>/cas/b/<build>/<nonce>` at `/work/<rest>` is a run's put target, never linked into its folder nor granted in its profile; after the run the agent commits the run's `<rest>/pack` there as it is (`pack.part`, `pack.sha256-<hex>.part`, `pack`) and notes the key, digest and size as the finding `outputs-committed`; any other mount beneath it is refused (`input-not-allowed`); it is no `--mount-root` and every run's profile denies reads below it; needs `--native-put-user` and `--native-accounts` |
 //! | `--native-put-user <user>` | (macOS build only) the user the tierstore node runs as, by name or number (a number is its uid and its group): the folders of each key become its and each run's put directory its group's (mode 0770); needs `--native-put-root` |
 //! | `--vm-driver <path>` | turns the VM backend on (see [`vm`]): the absolute path of the signed `js-vmm` binary, started as `js-vmm lease` (one process for each VM, through the disclaiming spawner) to make and drive the VMs; a VM start (`kind: vm`) then runs in a fresh VM cloned from the base image and destroyed when it ends, at most two at once (a third is refused `no-capacity`), and the hello reports `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib`; without it a VM start is refused `vm-unavailable`; macOS build only; needs `--vm-store` and `--native-accounts` |
@@ -425,6 +425,9 @@ pub(crate) struct Jobs {
     /// The mount roots (`--mount-root`, `--mount-root-ro`): read denies of every run, and
     /// what a job's mounts must lie beneath.
     mounts: Vec<crate::native::MountRoot>,
+    /// The name of the trees root (`--native-trees-root`) among the mount roots: while it is
+    /// not mounted, every provider is down (`NativeRuntime::gone_roots`).
+    trees_name: Option<String>,
     /// The run files root's layout: the run's user reaches its own directory.
     pub(crate) layout: crate::lifecycle::DirLayout,
     /// Egress none: the native ceiling is `--native-network`'s.
@@ -474,6 +477,7 @@ pub(crate) fn jobs(
     Ok(Jobs {
         native: None,
         mounts: crate::native::roots_of(mounts, trees.as_deref()),
+        trees_name: trees.and_then(|trees| crate::native_fs::trees_name(mounts, &trees)),
         layout: crate::lifecycle::DirLayout::Private,
         egress: crate::egress::Config::default(),
         settle: crate::lifecycle::DEFAULT_SETTLE,
@@ -540,7 +544,13 @@ impl Jobs {
                     cpu: cli.samples.cpu_series,
                     memory: cli.samples.memory_series,
                 };
-                Some(native.with_put(put).with_series(series))
+                let trees = self.trees_name.clone();
+                Some(
+                    native
+                        .with_put(put)
+                        .with_series(series)
+                        .with_trees_name(trees),
+                )
             }
             None if put.native_put_root.is_some() || put.native_put_user.is_some() => {
                 return Err("--native-put-root: needs --native-accounts".to_owned());
@@ -703,6 +713,11 @@ pub(crate) fn warn(_local: &Local, _err: &mut dyn Write) {}
 /// A Mac has no tmpfs: a native agent's run files root is wherever the operator put it.
 pub(crate) const RUN_FILES_ON_TMPFS: bool = false;
 
+/// A `--mount-root-ro` may not be there yet when the agent starts (tierstore's mount point is
+/// tierstore's to make): the native runtime looks a root up per start, and the trees root's
+/// providers are down until it is mounted ([`crate::lifecycle::MountRoots::of_flags`]).
+pub(crate) const READ_ONLY_ROOTS_WAIT: bool = true;
+
 /// The bits of a native runtime's term that are random. A run's lease is `<term>.<sequence>`
 /// and the job name the pool records for its account is `<term>-<sequence>` (at most 63
 /// bytes): 40 bits is below 10^13, which leaves room for any sequence.
@@ -736,7 +751,8 @@ pub(crate) fn runtime(
         .with_xcodes(native.xcodes().to_vec())
         .with_live_logs(native.logs().live())
         .with_put(native.put().cloned())
-        .with_series(native.series());
+        .with_series(native.series())
+        .with_trees_name(native.trees_name().map(str::to_owned));
     self_tested(runtime.with_host_read_allow(native.xcodes())?)
 }
 

@@ -271,7 +271,10 @@ fn a_read_only_mount_root_on_the_state_roots_file_system_does_not_stop_the_agent
     let flags = ["--state-root", &state_s, "--mount-root-ro", &mount];
     let (status, err, _) = start_on(&host, &flags);
     assert_eq!(status, code(0), "{err}");
-    assert!(!err.contains("--state-root: on the same file system"), "{err}");
+    assert!(
+        !err.contains("--state-root: on the same file system"),
+        "{err}"
+    );
 }
 
 /// Asserts that a `--mount-root` (read-write) on the state root's device still stops the agent

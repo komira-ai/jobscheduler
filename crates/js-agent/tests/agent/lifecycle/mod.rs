@@ -51,6 +51,7 @@ mod providers_gate;
 mod providers_lost;
 mod providers_restart;
 mod providers_stop;
+mod providers_unmounted;
 pub mod providers_unread;
 pub mod quota;
 mod quota_health;

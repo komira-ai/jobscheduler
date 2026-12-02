@@ -317,6 +317,7 @@ mod job_fs;
 mod machine;
 mod mount_providers;
 mod mounts;
+pub(crate) use mounts::canonical_dir;
 mod prefetch;
 mod provider;
 mod quota;
@@ -693,7 +694,8 @@ impl Local {
         euid: u32,
         crun: Option<Settings>,
     ) -> Result<Self, String> {
-        let mounts = MountRoots::with_read_only(&cli.mount_roots, &cli.mount_roots_ro)?;
+        let wait = crate::platform::READ_ONLY_ROOTS_WAIT;
+        let mounts = MountRoots::of_flags(&cli.mount_roots, &cli.mount_roots_ro, wait)?;
         // The flags of this build's runtime (see `platform`).
         let mut jobs = crate::platform::jobs(cli, crun, &mounts)?;
         let layout = jobs.layout;
