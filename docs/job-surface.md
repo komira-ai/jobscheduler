@@ -168,7 +168,7 @@ target's key of 64 hex digits, a separator and a platform suffix fits). A submit
 id is refused `INVALID_ARGUMENT` with the text `field: spec.jobId: <fault>`, where the fault
 is `has a byte other than a letter, a digit, '.', '_' or '-' at offset N` (the offset, in
 bytes counted from 0, of the first such byte, judged before the length) or `is N bytes, more
-than 100`; the text never holds the id, and `js` shows it as the service sent it. Over HTTP
+than 100`; the text never holds the id, and `js` shows it after `rejected: `. Over HTTP
 the gateway checks the id first and answers 400 `invalid-argument` with the same text after
 `spec.jobId: ` as its `field`. A read, cancel or log call with a bad id is refused as before,
 `field: jobId`, with no offset.

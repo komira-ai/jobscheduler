@@ -312,7 +312,11 @@ fn an_id_with_a_bad_byte_is_refused_naming_its_offset(kind: Kind) {
     assert_eq!(cli.status, 4, "{cli:?}");
     let refused: Value = serde_json::from_str(&cli.err).expect("the refusal as JSON");
     assert_eq!(refused["error"], "rejected", "{refused}");
-    assert_eq!(refused["message"], REFUSAL, "{refused}");
+    assert_eq!(
+        refused["message"],
+        format!("rejected: {REFUSAL}"),
+        "{refused}"
+    );
     assert!(!cli.err.contains(bad), "{cli:?}");
     let body = json!({ "spec": {
         "jobId": bad,

@@ -37,7 +37,7 @@ use js_jobs::{
     SizedFrom,
 };
 use js_sched_placer::sizes::class_name;
-use js_types::{Arch, ExecMode, JobNetwork, Os, PortMap, Resources};
+use js_types::{Arch, ExecMode, JobNetwork as Level, Os, PortMap, Resources};
 
 use crate::job_api::read::view::millis;
 use crate::per_job::BeatContext;
@@ -303,7 +303,7 @@ pub(crate) fn start_of(
         ),
     };
     let egress_class = match (job.class, network, native_image) {
-        (JobClass::Target, JobNetwork::AllowList, None) => Some(EgressClass::Target),
+        (JobClass::Target, Level::AllowList, None) => Some(EgressClass::Target),
         _ => None,
     };
     if egress_class.is_some() & !context.classes.egress_target {
