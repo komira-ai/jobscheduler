@@ -75,7 +75,7 @@ fn ended_at_twenty(runtime: &mut CrunRuntime, clock: &AtomicU64, id: &RunHandle)
 }
 
 /// Proves a job polled while it runs gives, per second, the largest of its non-file memory
-/// (`memory.current - (file - shmem)`) in MiB rounded up, over the run that ends where the
+/// (`memory.current - (file - shmem) - slab_reclaimable`) in MiB rounded up, over the run that ends where the
 /// poll saw the end. Started at 10 s: 10 s reads 500 MiB with 100 file and 20 shared (420),
 /// 10.5 s reads 300 MiB with no file pages (300), so the first point is the larger 420, not
 /// the last (300) nor the mean; 11 s reads 200 MiB and one byte (201); 13 s reads 600 MiB
