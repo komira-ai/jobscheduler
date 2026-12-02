@@ -361,7 +361,6 @@ fn call_unconfirmed_is_exit_9() {
                 image: "img".to_owned(),
                 ..JobSpec::default()
             }),
-            ..SubmitJobRequest::default()
         }
     );
 }

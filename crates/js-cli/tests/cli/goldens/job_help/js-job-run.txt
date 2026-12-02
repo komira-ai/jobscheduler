@@ -16,7 +16,7 @@ Options:
           Print machine output (one JSON object per line) instead of text; errors too
 
       --request <PATH>
-          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it, but for the id the call is idempotent on (--id of job submit and job run), which replaces the request's
+          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id
 
       --id <TEXT>
           The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.

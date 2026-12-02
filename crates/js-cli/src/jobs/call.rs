@@ -37,7 +37,10 @@ pub(crate) const REQUEST: &str = "request";
 const METHOD: &str = "method";
 
 /// Help for `--request`.
-const REQUEST_HELP: &str = "The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it, but for the id the call is idempotent on (--id of job submit and job run), which replaces the request's";
+const REQUEST_HELP: &str = "The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it";
+
+/// Help for `--request` on a command with a retry key (`job submit`, `job run`).
+const KEYED_REQUEST_HELP: &str = "The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id";
 
 /// Help for `js call`'s `--request`.
 const CALL_REQUEST_HELP: &str = "The request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`, and sent as read. Required";
@@ -60,7 +63,13 @@ pub(crate) fn request_arg(command: &'static Command) -> Arg {
         .flags
         .iter()
         .filter(|flag| Some(flag.field) != command.retry_key);
-    request_flag().conflicts_with_all(others.map(|flag| flag.name))
+    let help = match command.retry_key {
+        Some(_) => KEYED_REQUEST_HELP,
+        None => REQUEST_HELP,
+    };
+    request_flag()
+        .help(help)
+        .conflicts_with_all(others.map(|flag| flag.name))
 }
 
 /// `--request`: a path, `-` for standard input. It stands after the global flags and before
@@ -69,7 +78,6 @@ fn request_flag() -> Arg {
     Arg::new(REQUEST)
         .long(REQUEST)
         .value_name("PATH")
-        .help(REQUEST_HELP)
         .display_order(FLAG_ORDER - 1)
         .value_parser(clap::value_parser!(PathBuf))
 }

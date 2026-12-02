@@ -16,7 +16,7 @@ Options:
           Print machine output (one JSON object per line) instead of text; errors too
 
       --request <PATH>
-          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it, but for the id the call is idempotent on (--id of job submit and job run), which replaces the request's
+          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it
 
       --cordon-secs <DURATION>
           How long the cordon holds unless it is extended, in seconds from the call. Absent: 300. The server cuts a longer one to 604800 (seven days). A duration: 90, 90s, 15m or 2h.

@@ -18,7 +18,8 @@
 //! read the flags, print, and map the outcome to the exit status.
 //!
 //! `js call` (`call.rs`) makes one call named in full with its whole request in proto3 JSON,
-//! and every command here also takes that request with `--request` in place of its flags.
+//! and every generated command, and `job run`, also takes that request with `--request` in
+//! place of its flags.
 
 mod call;
 mod follow;

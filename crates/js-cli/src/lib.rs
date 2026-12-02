@@ -148,7 +148,8 @@
 //! command may be given with it, but for `--id` of `job submit` and `job run`, whose value
 //! replaces the request's `spec.jobId`; when neither gives an id (or the request's is empty)
 //! `js` draws one and prints it first, as without `--request`, so the command a lost answer
-//! names (`... --id <id>`) can be run with the same file. The answer prints as the command's
+//! names (`... --id <id>`) can be run with the same file (with `--request -`, with the same
+//! request on standard input again). The answer prints as the command's
 //! does (text, or JSON with `--json`).
 //!
 //! Text the server sends in an error or a reason is printed without its control

@@ -50,7 +50,8 @@ when the request was sent and no answer was read (`unconfirmed`). The request is
 
 Every generated command, and `js job run`, also takes `--request PATH` in place of its own
 flags (`js job get --request -`); only `--id` of `job submit` and `job run` may join it, and
-replaces the request's id. The flag is added by the interpreter (`src/jobs/call.rs` of
+replaces the request's id, so after a lost answer the same command with the `--id` it names
+sends the same job again (with `--request -`, pipe the same request in again). The flag is added by the interpreter (`src/jobs/call.rs` of
 js-cli) to each command it builds from the table, so neither the generated files nor
 `cargo xtask gen-job-surface` change for it, and a call added to the definition takes
 `--request` and is a name `js call` accepts with no hand-written code. The rules in full are in
