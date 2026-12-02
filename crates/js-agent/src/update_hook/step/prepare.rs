@@ -63,7 +63,13 @@
 //!    check that failed before it removes the record, so a check that fails during the wait
 //!    with a taint the restarted agent will not re-check (item 2) halts the step (76), the
 //!    cordon left in place. A drain bound that passes with a record still there defers (75,
-//!    `drain_bound`) as for a lease, and the detail names the runs.
+//!    `drain_bound`) as for a lease, and the detail names the runs. An update that drains under
+//!    its own bound (the record's `bounded_drain`, decided when the record is written: the previous
+//!    agent lists `drain-bound` on its `stops:` line, see [`bounded`]) waits at most
+//!    [`UPDATE_DRAIN_SECS`](super::UPDATE_DRAIN_SECS), counted from the first placement of its
+//!    cordon, and a host still busy then does not defer: the step succeeds with the cordon in
+//!    place, and its detail names the leases still running and the checks still owed, which the
+//!    cutover's stop ends.
 //!
 //! An update hands the runs over instead (`hands_over`, decided once, when the record is written,
 //! and kept in it as `handover`) on systemd with the crun runtime, the staged unit the same as the
@@ -115,6 +121,7 @@
 //! as the record's restart plan, every key that differs, and named in the detail of the success;
 //! `cutover` acts on it, and waits for an empty cgroup only on an update that drains.
 
+use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Duration;
 
@@ -127,6 +134,7 @@ use crate::update_hook::{
     Record, Report, SYSTEMCTL, UnitRestart, UpdateInfo, agent_in,
 };
 
+use super::bounded;
 use super::host_setup::set_up;
 use super::supersede::{judge, noted, set_aside};
 use super::{Env, OnLease, check, failure, open_unchecked, save, success};
@@ -184,7 +192,10 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
     };
     check_agent(env, params)?;
     let change = staged_unit(env, params)?;
-    let verdict = hands_over(env, params, change.as_ref());
+    // The previous agent's `stops:` words, read at most once: the hand-over and the bound of a
+    // drain both depend on them.
+    let previous = OnceCell::new();
+    let verdict = hands_over(env, params, change.as_ref(), &previous);
     let handover = match fresh {
         true => verdict.is_ok(),
         false => record.handover,
@@ -227,6 +238,7 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
         record.unit_restart = change.map(|change| change.restart);
         record.handover = handover;
         record.in_place = in_place;
+        record.bounded_drain = !handover && bounded::bounds(previous_stops(env, params, &previous));
     }
     if record.handover {
         if fresh {
@@ -376,9 +388,14 @@ impl Drain {
 /// service's first process in the unit's own cgroup (258 or newer) refuses while the runs the
 /// stop left hold controllers there: that is allowed only on a systemd whose version is read and
 /// is older, and every other host drains.
-fn hands_over(env: &Env<'_>, params: &Params, change: Option<&UnitChange>) -> Result<Way, Drain> {
+fn hands_over(
+    env: &Env<'_>,
+    params: &Params,
+    change: Option<&UnitChange>,
+    previous: &OnceCell<Vec<String>>,
+) -> Result<Way, Drain> {
     if env.manager == Manager::Launchd {
-        return hands_over_native(env, params, change);
+        return hands_over_native(env, params, change, previous);
     }
     if params.settings.runtime != "crun" {
         return Err(Drain::NotCrun);
@@ -386,11 +403,7 @@ fn hands_over(env: &Env<'_>, params: &Params, change: Option<&UnitChange>) -> Re
     if change.is_some_and(|change| !change.at_start) {
         return Err(Drain::UnitChanges);
     }
-    let previous = params
-        .previous_release
-        .as_deref()
-        .map(|release| stops_of(env, release))
-        .unwrap_or_default();
+    let previous = previous_stops(env, params, previous);
     if !previous.iter().any(|word| word == HANDOVER_WORD) {
         return Err(Drain::PreviousKeepsNoHandover);
     }
@@ -404,7 +417,7 @@ fn hands_over(env: &Env<'_>, params: &Params, change: Option<&UnitChange>) -> Re
         }
     }
     let lists = |words: &[String]| words.iter().any(|word| word == IN_PLACE_WORD);
-    let in_place = lists(&previous) && lists(&staged);
+    let in_place = lists(previous) && lists(&staged);
     if in_place && change.is_none() {
         return Ok(Way::InPlace);
     }
@@ -432,6 +445,7 @@ fn hands_over_native(
     env: &Env<'_>,
     params: &Params,
     change: Option<&UnitChange>,
+    previous: &OnceCell<Vec<String>>,
 ) -> Result<Way, Drain> {
     if params.settings.runtime != "native" {
         return Err(Drain::NotNative);
@@ -440,12 +454,7 @@ fn hands_over_native(
         return Err(Drain::UnitChanges);
     }
     let lists = |words: &[String]| words.iter().any(|word| word == NATIVE_WORD);
-    let previous = params
-        .previous_release
-        .as_deref()
-        .map(|release| stops_of(env, release))
-        .unwrap_or_default();
-    if !lists(&previous) {
+    if !lists(previous_stops(env, params, previous)) {
         return Err(Drain::PreviousKeepsNoNative);
     }
     if !lists(&stops_of(env, &params.staged_release)) {
@@ -464,6 +473,22 @@ enum Way {
     InPlace,
     /// The unit is stopped and started (on launchd: the job booted out and bootstrapped).
     StopStart,
+}
+
+/// The words on the `stops:` lines of the `--version` of the previous release's agent, the one
+/// `cutover` stops, run once and kept in `read`; none on a first install and when it cannot be
+/// run.
+fn previous_stops<'a>(
+    env: &Env<'_>,
+    params: &Params,
+    read: &'a OnceCell<Vec<String>>,
+) -> &'a [String] {
+    read.get_or_init(|| {
+        let release = params.previous_release.as_deref();
+        release
+            .map(|release| stops_of(env, release))
+            .unwrap_or_default()
+    })
 }
 
 /// The words on the `stops:` lines of the `--version` of the agent of the release `release`;
@@ -498,17 +523,23 @@ fn staged_unit(env: &Env<'_>, params: &Params) -> Result<Option<UnitChange>, Don
     })
 }
 
-/// A success of a prepare that drains says why, and the unit that changes, and which keys; a
+/// A success of a prepare that drains says why, and the unit that changes, and which keys, and
+/// after them what was still running at the update's own bound when the wait reached it; a
 /// deferral for the drain bound says why the host was draining. The unit's text stands alone
 /// when the unit is the cause, so that no two notes say the same thing.
 fn note_drain(mut done: Done, record: &Record, cause: Drain) -> Done {
     match done.outcome {
         Outcome::Success => {
             let drain = cause.note();
-            done.report.detail = Some(match (&record.unit_restart, cause) {
+            let note = match (&record.unit_restart, cause) {
                 (Some(restart), Drain::UnitChanges) => unit_note(restart),
                 (Some(restart), _) => format!("{}; {drain}", unit_note(restart)),
                 (None, _) => drain,
+            };
+            // What the wait left at the update's own bound, when it reached it.
+            done.report.detail = Some(match done.report.detail.take() {
+                Some(left) => format!("{note}; {left}"),
+                None => note,
             });
         }
         // The other ending `wait` gives: the deferral for the drain bound.
@@ -889,8 +920,10 @@ pub(super) fn renew(
     Ok(())
 }
 
-/// Waits for the host to hold no lease and owe no check, up to the drain bound. The host is
-/// read first, then the records, then the taint (see item 7 of the module header).
+/// Waits for the host to hold no lease and owe no check, up to the drain bound: the update's own
+/// bound when it drains under one (see [`bounded`]), which ends the step a success with the host
+/// still busy, and `drain_wait_secs`, which defers. The host is read first, then the records,
+/// then the taint (see item 7 of the module header).
 fn wait(env: &Env<'_>, held: &Held, record: &mut Record, params: &Params) -> Result<Done, Done> {
     let on = OnLease::defer(params);
     let started = env.ports.clock.now_ms();
@@ -901,7 +934,11 @@ fn wait(env: &Env<'_>, held: &Held, record: &mut Record, params: &Params) -> Res
         if idle(&host, &owed) {
             return Ok(success());
         }
-        let waited = env.ports.clock.now_ms().saturating_sub(started);
+        let now = env.ports.clock.now_ms();
+        if record.bounded_drain && bounded::left_secs(record, started, now) == 0 {
+            return Ok(bounded::at_bound(&host, &owed));
+        }
+        let waited = now.saturating_sub(started);
         if waited >= params.drain_wait_secs.saturating_mul(1000) {
             return defer(env, held, record, params, &host, &owed);
         }

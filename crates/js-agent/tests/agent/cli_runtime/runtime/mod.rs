@@ -1,7 +1,7 @@
 //! `CliRuntime` over a runner that answers like the command line: every call, every
 //! answer, and every failure. One file per topic: the `create` call and its refusals,
 //! the cleanup of a failed create, the mount read-back, `poll`, `stop` and `remove`, the
-//! listing, and the engine's environment, scratch and clock.
+//! stop of several containers in one call, the listing, and the engine's environment, scratch and clock.
 
 mod cgroup;
 mod cleanup;
@@ -12,6 +12,7 @@ mod list;
 mod mounts;
 mod poll;
 mod seen;
+mod stop_all;
 mod userns;
 
 use js_agent::cli_runtime::CliRuntime;

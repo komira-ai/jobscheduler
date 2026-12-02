@@ -51,6 +51,7 @@ mod steps_cutover;
 mod steps_cutover_cordon;
 mod steps_cutover_launchd;
 mod steps_drain;
+mod steps_drain_bound;
 mod steps_handover;
 mod steps_handover_native;
 mod steps_helper;

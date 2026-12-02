@@ -235,3 +235,110 @@ fn a_lease_directory_that_is_already_gone_does_not_fail_the_removal() {
     assert_eq!(runtime.remove(&id), Ok(()));
     assert!(runtime.list_labelled().expect("lists").is_empty());
 }
+
+/// Proves `stop_all` sends SIGTERM to every container and waits for all of them under the one
+/// grace: two jobs that handle SIGTERM both end with their own status (143), the answer is
+/// a success for each, and nothing is killed. Catches a batch that leaves a container out, and
+/// one that kills what would have ended on its own.
+#[test]
+fn stop_all_lets_every_job_that_handles_sigterm_end_within_the_one_grace() {
+    let node = Node::new("stop-all-term");
+    let mut runtime = node.open();
+    let first = started_and_up(&node, &mut runtime, "t1-hold");
+    let second = started_and_up(&node, &mut runtime, "t2-hold");
+    let ids = [first.clone(), second.clone()];
+    assert_eq!(runtime.stop_all(&ids, LONG), [Ok(()), Ok(())]);
+    assert_eq!(runtime.poll(&first), Ok(exited(143)));
+    assert_eq!(runtime.poll(&second), Ok(exited(143)));
+    assert_eq!(runtime.remove(&first), Ok(()));
+    assert_eq!(runtime.remove(&second), Ok(()));
+}
+
+/// Proves `stop_all` kills every job that ignores SIGTERM through its own lease cgroup once the
+/// grace is spent: two jobs that hold until `cgroup.kill` is written are stopped with a grace
+/// of zero, both answer a success and both end with 137. Catches a batch that kills the first
+/// survivor and returns, and one that leaves a survivor running.
+#[test]
+fn stop_all_kills_every_job_that_ignores_sigterm_through_its_lease_cgroup() {
+    let node = Node::new("stop-all-kill");
+    let mut runtime = node.open();
+    let first = started_and_up(&node, &mut runtime, "k1-stubborn");
+    let second = started_and_up(&node, &mut runtime, "k2-stubborn");
+    let ids = [first.clone(), second.clone()];
+    assert_eq!(runtime.stop_all(&ids, Duration::ZERO), [Ok(()), Ok(())]);
+    assert_eq!(runtime.poll(&first), Ok(exited(137)));
+    assert_eq!(runtime.poll(&second), Ok(exited(137)));
+    assert_eq!(runtime.remove(&first), Ok(()));
+    assert_eq!(runtime.remove(&second), Ok(()));
+}
+
+/// Proves `stop_all` answers for each container on its own and touches only the ones asked:
+/// a job killed through its cgroup, a job that ended already, a run made and not started, and
+/// a handle the runtime does not hold each get their answer in the order given, and a job that
+/// runs and was not named is still running. Catches a stop of a container that was not asked
+/// for, and an answer for a container that is gone.
+#[test]
+fn stop_all_answers_for_each_container_and_stops_only_those_named() {
+    let node = Node::new("stop-all-each");
+    let mut runtime = node.open();
+    let killed = started_and_up(&node, &mut runtime, "e1-stubborn");
+    let other = started_and_up(&node, &mut runtime, "e3-stubborn");
+    let ended = runtime
+        .create_and_start(&node.spec("e4-exit"))
+        .expect("started");
+    runtime.wait_ended(&ended);
+    let staged = runtime.stage(&node.spec("e5-hold")).expect("staged");
+    let ids = [
+        killed.clone(),
+        ended,
+        staged,
+        RunHandle("js-nobody".to_owned()),
+    ];
+    let answers = runtime.stop_all(&ids, Duration::ZERO);
+    assert_eq!(answers, [Ok(()), Ok(()), Ok(()), Ok(())]);
+    assert_eq!(runtime.poll(&killed), Ok(exited(137)));
+    assert_eq!(runtime.poll(&other), Ok(Status::Running));
+    for id in [&killed, &other] {
+        assert_eq!(runtime.remove(id), Ok(()));
+    }
+}
+
+/// Proves a job whose kill cannot be written (its lease's cgroup is gone) fails its own
+/// answer in a batch, naming the cgroup, while a job beside it that ended already answers
+/// success, and that both are removed after. Catches an error that spreads to the other
+/// answers, and a batch that says it stopped a job it could not signal.
+#[test]
+fn stop_all_fails_only_the_job_whose_kill_cannot_be_written() {
+    let node = Node::new("stop-all-no-cgroup");
+    let mut runtime = node.open_impatient();
+    let no_cgroup = started_and_up(&node, &mut runtime, "n1-stuck");
+    let ended = runtime
+        .create_and_start(&node.spec("n2-exit"))
+        .expect("started");
+    runtime.wait_ended(&ended);
+    std::fs::remove_dir_all(node.cgroup_of(&no_cgroup.0)).expect("remove the cgroup");
+    let answers = runtime.stop_all(&[no_cgroup.clone(), ended.clone()], Duration::ZERO);
+    let why = answers[0].as_ref().expect_err("not killed");
+    assert!(why.to_string().contains("kill the lease's cgroup"), "{why}");
+    assert_eq!(answers[1], Ok(()));
+    for id in [&no_cgroup, &ended] {
+        assert_eq!(runtime.remove(id), Ok(()));
+    }
+}
+
+/// Proves a job the kill does not end fails its own answer in a batch, naming the run, once
+/// the wait after the kill (given as zero) is spent, as the stop of one container does.
+/// Catches a batch that reports a job that still runs as stopped.
+#[test]
+fn stop_all_fails_the_job_the_kill_does_not_end() {
+    let node = Node::new("stop-all-stuck");
+    let mut runtime = node.open_impatient();
+    let id = started_and_up(&node, &mut runtime, "u1-stuck");
+    let answers = runtime.stop_all(std::slice::from_ref(&id), Duration::ZERO);
+    let why = answers[0].as_ref().expect_err("still runs");
+    assert!(
+        why.to_string().contains("still runs after its kill"),
+        "{why}"
+    );
+    assert_eq!(runtime.remove(&id), Ok(()));
+}
