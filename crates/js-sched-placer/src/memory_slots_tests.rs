@@ -252,6 +252,46 @@ fn two_compiles_whose_peaks_would_meet_are_never_placed_together_past_memory() {
     }
 }
 
+/// The charge of host `a` at each slot as the last walk left it.
+fn charged(engine: &Engine) -> Vec<u64> {
+    let charge = &engine.remaining.charges[&host("a")];
+    (0..js_sizing::CURVE_SLOTS)
+        .map(|slot| charge.held_at(slot))
+        .collect()
+}
+
+/// `value` over `n` slots.
+fn slots(value: u64, n: usize) -> Vec<u64> {
+    vec![value; n]
+}
+
+/// Asserts the two edges of a running job's charge against the table's slots and the reading. A
+/// job of `compile` exactly 38 s old (on the edge of the 20th slot of its age) is charged 1 GiB
+/// with the margin at slot 0 and its peak over the 10 slots after; one 39 s old, partway into that
+/// slot, reaches its peak within the table's slot 0, so it is charged its peak from slot 0, over
+/// 11 slots. And a job of `short` started 500 ms ago, after the reading, is not netted from it: a
+/// reading of 3 GiB is carried in full beside the job's own 8 GiB with the margin. Catches a job
+/// charged its next slot's peak up to 2 s late, which lets a queued peak start beside it
+/// uncharged, and a reading netted of a job it never saw, which hides what the host holds.
+#[test]
+fn a_job_partway_into_a_slot_or_started_after_the_reading_is_charged_ahead_of_both() {
+    let low = margined(1024);
+    for (age_ms, held) in [
+        (38_000, [slots(low, 1), slots(compile_peak(), 10)].concat()),
+        (39_000, slots(compile_peak(), 11)),
+    ] {
+        let (mut engine, tables, open) = host_a(96 * GIB, USED);
+        running(&mut engine, &tables, ("run-1", "compile"), age_ms);
+        assert!(walk(&mut engine, &open, &[]).placed.is_empty());
+        let expected = [held, slots(0, js_sizing::CURVE_SLOTS - 11)].concat();
+        assert_eq!(charged(&engine), expected, "{age_ms}");
+    }
+    let (mut engine, tables, open) = host_a(96 * GIB, 3 * GIB);
+    running(&mut engine, &tables, ("run-1", "short"), 500);
+    assert!(walk(&mut engine, &open, &[]).placed.is_empty());
+    assert_eq!(charged(&engine)[0], eight() + 3 * GIB);
+}
+
 /// Asserts that jobs of a class whose runs are mostly short and one in ten long and large are
 /// each charged the long run's memory at the slots only it reached, so a walk does not place
 /// more of them on a host than their peaks fit. The class `build` keeps nine runs that hold

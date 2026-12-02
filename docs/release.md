@@ -556,7 +556,10 @@ The two maintenance steps. `drain` writes the hold file in the agent's state roo
 host on the lease server and returns once the host is idle (no lease, no running job, not
 releasing, no mark). It has no bound unless the run gives a deadline; once the deadline passes
 with the host not idle it puts the host back and exits 75 with the reason `drain_deadline`. A host
-that is idle succeeds whatever the deadline. `resume` removes the hold file and lifts the cordon,
+that is idle succeeds whatever the deadline. The hold file carries its own end (`expires_unix`,
+six hours after `drain` last wrote it; a waiting `drain` writes it again at least hourly): an
+agent that finds it past its expiry treats the host as not held, so a run that is forced or
+abandoned between the two steps gives the host back by itself. `resume` removes the hold file and lifts the cordon,
 unless the host was cordoned before `drain`; when the host's facts changed since `drain` and the
 host is idle it restarts the agent first. `resume` on a host that has no hold file changes
 nothing and does not call the lease server.

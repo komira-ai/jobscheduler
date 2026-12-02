@@ -379,7 +379,9 @@ Known limits:
   start (`--native-network: on needs the pf anchor of the pool in force`) until launchd starts it
   again.
 - The package carries no host setup. The update hook's `prepare` makes it on the Mac, as
-  root, from its param `scratch_root`: the agent's state root `/var/db/js-agent/state` and a scratch root
+  root, from its param `scratch_root`, and the agent's start makes whatever of it is missing
+  (the state root, the mount point, the volume with its quota, the scratch root), so a Mac the
+  hook has not set up starts all the same: the agent's state root `/var/db/js-agent/state` and a scratch root
   `/var/db/js-agent/scratch/runs` on an APFS volume of its own (`js-agent-scratch`), as the agent
   requires. The volume is mounted on `/var/db/js-agent/scratch` (root's, 0711), the scratch root's
   parent, so that the bundle store `/var/db/js-agent/scratch/bundles` (made by the agent at its

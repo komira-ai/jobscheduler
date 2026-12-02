@@ -339,7 +339,13 @@ work queued on idle hosts. The charge is now a row, `MemoryCurve::ahead(age)`
 **The host's charge.** At each slot `k`, `H(k) = S(k) + L + R`: `S(k)` the sum of the running jobs' figures at
 slot `k`, `L` and `R` held at every slot (section 3). A job with no curve, or that names its memory, adds its flat
 booking at every slot; a placed job not yet started adds its age-0 row. `R` is the host's reading less the jobs'
-present figures (each row's slot 0, 0 if unstarted) and `L`, never below 0.
+present figures (each row's slot 0; 0 for a job not started, or started after the reading was taken, which holds
+nothing the reading saw and is charged in full beside it) and `L`, never below 0.
+
+**A job between two slots of its age.** Rows are per 2 s slot of a job's age, and the table's slots are 2 s from
+now. A job partway into a slot of its age passes into the next one within each slot of the table, so each slot
+charges it the larger of its row there and at the next. Without that, a peak beginning inside a table slot could
+meet a queued job's peak for up to 2 s uncharged.
 
 **The test.** A candidate is tested by its own age-0 row, `booking(k)`: it fits when `H(k) + booking(k)` is at
 most the host's schedulable memory at every slot. The first slot over refuses it as `memory-curve`, naming the

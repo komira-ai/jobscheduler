@@ -61,6 +61,9 @@ pub const SYS_UID_MAX: u32 = 999;
 pub const KEYRING: &str = "usr/share/keyrings/komira-archive-keyring.gpg";
 const KEYRING_PATH: &str = "/usr/share/keyrings/komira-archive-keyring.gpg";
 
+/// `apt-get update` failing when any index could not be fetched, where it would warn and exit 0.
+const UPDATE: [&str; 2] = ["update", "--error-on=any"];
+
 /// The source file (below the root).
 pub const SOURCES: &str = "etc/apt/sources.list.d/komira.sources";
 
@@ -384,8 +387,12 @@ pub fn check_apt(host: &dyn Host, r: &Apt) -> Result<Vec<String>, Error> {
     // ("you have held broken packages"). So the installed packages are brought up to date before
     // anything is installed. `dist-upgrade` may install or remove packages to do so, which
     // `upgrade` never does; `--force-confold` keeps the image's configuration files, as there
-    // is nobody to answer dpkg's question.
-    must(host, r.apt_get, &["update"])?;
+    // is nobody to answer dpkg's question. `apt-get update` exits 0 when it could not fetch an
+    // index (it warns and keeps the lists it had, which in a clean image are none), and the
+    // install after it then finds no package at all ("has no installation candidate"):
+    // `--error-on=any` makes a failed fetch fail the update, which names the mirror and the
+    // error, so the check says what went wrong where it went wrong.
+    must(host, r.apt_get, &UPDATE)?;
     must(
         host,
         r.apt_get,
@@ -435,7 +442,7 @@ pub fn check_apt(host: &dyn Host, r: &Apt) -> Result<Vec<String>, Error> {
         )));
     }
     write(&r.root.join(SOURCES), source(r.apt_url, r.arch).as_bytes())?;
-    must(host, r.apt_get, &["update"])?;
+    must(host, r.apt_get, &UPDATE)?;
     let target = format!("{PACKAGE}={}", r.version);
     must(
         host,

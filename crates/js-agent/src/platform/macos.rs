@@ -312,10 +312,11 @@ impl Start {
     }
 }
 
-/// Mounts the scratch volume, which nothing mounts after a boot, on the scratch root's parent
-/// ([`scratch_volume::mount_at_start`]), before anything opens the scratch root or looks at the
-/// bundle store beside it (the store is made and checked on that volume). An agent that runs no
-/// job, or has no `--native-accounts` (which [`open`] refuses), mounts nothing.
+/// Makes the scratch volume when the host has none and mounts it (which nothing does after a
+/// boot) on the scratch root's parent ([`scratch_volume::mount_at_start`]), before anything
+/// opens the scratch root or looks at the bundle store beside it (the store is made and checked
+/// on that volume). An agent that runs no job, or has no `--native-accounts` (which [`open`]
+/// refuses), does neither.
 ///
 /// # Errors
 ///

@@ -211,10 +211,11 @@ fn a_failed_run_counts_in_its_kinds_window_and_the_kind_keeps_its_curve() {
 }
 
 /// Asserts the words of the kind mode: `off`, `shadow` and `on` read as the mode they name and
-/// spell it back; an upper-case, padded or empty word is none; and the mode is `shadow` unless
-/// set. Catches a parse that ignores case or trims, and a default that books by kind.
+/// spell it back; an upper-case, padded or empty word is none; and the mode is `on` unless set,
+/// so a job whose class has no curve books its kind's. Catches a parse that ignores case or trims,
+/// and a default that books flat where the kind has a curve.
 #[test]
-fn the_kind_modes_are_read_by_their_words_and_shadow_is_the_default() {
+fn the_kind_modes_are_read_by_their_words_and_on_is_the_default() {
     for kinds in [KindCurves::Off, KindCurves::Shadow, KindCurves::On] {
         assert_eq!(KindCurves::parse(kinds.as_str()), Some(kinds));
     }
@@ -225,6 +226,6 @@ fn the_kind_modes_are_read_by_their_words_and_shadow_is_the_default() {
     for word in ["On", " on", ""] {
         assert_eq!(KindCurves::parse(word), None, "{word:?}");
     }
-    assert_eq!(KindCurves::default(), KindCurves::Shadow);
-    assert_eq!(JobSizes::new().kind_curves(), KindCurves::Shadow);
+    assert_eq!(KindCurves::default(), KindCurves::On);
+    assert_eq!(JobSizes::new().kind_curves(), KindCurves::On);
 }

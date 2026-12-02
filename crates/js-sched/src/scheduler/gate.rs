@@ -203,7 +203,7 @@ impl Scheduler {
     }
 
     /// Leaves the memory tests of `operation` on `workers` to the caller (the job service's
-    /// remaining maximum on the hosts `--memory-curve-hosts` names). From the next placement
+    /// memory curves, slot by slot, on the hosts `--memory-curve-hosts` names). From the next placement
     /// round, on a worker named, none of the scheduler's memory tests of an action is made:
     /// not the predicted-memory inequality of the load predicate (at minute 0 on the horizon
     /// path, or on the flat path) and not the flat memory guard. A VM keeps the guard. CPU,

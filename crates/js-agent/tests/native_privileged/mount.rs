@@ -19,6 +19,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -291,30 +292,46 @@ fn a_mount_a_job_leaves_is_gone_when_the_run_is_removed_and_the_next_job_runs() 
     assert_eq!(next.stdout.trim(), "usable", "{}", next.said);
 }
 
-/// Asserts that a job started with `local_mounts` makes a one-megabyte disk image in its run
-/// directory, attaches it with `hdiutil attach -mountpoint` at a directory it makes there,
+/// Asserts that a job started with `local_mounts` copies a one-megabyte disk image into its run
+/// directory, attaches the copy with `hdiutil attach -mountpoint` at a directory it makes there,
 /// writes a file on it and reads that back, and detaches it: it exits 0, its log holds what it
-/// wrote, and nothing is mounted below its home when it has ended. Catches a profile that
-/// lets a job mount a network file system and not a disk image. Each step has its own exit
-/// status (3 to 8) so a red run names the step.
+/// wrote, and nothing is mounted below its home when it has ended. The image is made here, as
+/// root, before the job starts: a job may attach an image below its run directory, which is
+/// what local mounts give it, and `hdiutil create -fs` is refused to it (`Operation not
+/// permitted`). Catches a profile that lets a job mount a network file system and not a disk
+/// image. Each step has its own exit status (3 to 8) so a red run names the step.
 #[test]
 #[ignore = "needs root and creates users"]
 fn a_job_with_local_mounts_attaches_a_disk_image_below_its_run_directory() {
     let fixture = fixture();
     let mut rt = loopback_runtime();
-    let script = "/usr/bin/hdiutil create -size 1m -fs HFS+ -volname t img.dmg || exit 3; \
-                  mkdir m || exit 4; \
-                  /usr/bin/hdiutil attach -nobrowse -mountpoint m img.dmg || exit 5; \
-                  echo from-disk-image > m/f || exit 6; \
-                  cat m/f || exit 7; \
-                  /usr/bin/hdiutil detach m || exit 8";
+    let images = fixture.root.join("images");
+    std::fs::create_dir(&images).unwrap();
+    std::fs::set_permissions(&images, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let image = images.join("img.dmg");
+    let made = Command::new("/usr/bin/hdiutil")
+        .args(["create", "-size", "1m", "-fs", "HFS+", "-volname", "t"])
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "hdiutil create: {made:?}");
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let script = format!(
+        "/bin/cp '{}' img.dmg || exit 3; \
+         mkdir m || exit 4; \
+         /usr/bin/hdiutil attach -nobrowse -mountpoint m img.dmg || exit 5; \
+         echo from-disk-image > m/f || exit 6; \
+         cat m/f || exit 7; \
+         /usr/bin/hdiutil detach m || exit 8",
+        image.display()
+    );
     let id = start(
         &mut rt,
         "mnt-dmg",
         NetworkLevel::Off,
         true,
         "/bin/sh",
-        &["-c", script],
+        &["-c", &script],
     );
     let outcome = finish(&mut rt, &id, "mnt-dmg");
     let home = home_of(fixture);
