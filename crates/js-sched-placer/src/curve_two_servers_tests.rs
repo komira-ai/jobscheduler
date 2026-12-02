@@ -11,12 +11,12 @@ use std::time::Duration;
 use js_jobs::{Capacity, JobId, JobRecord, JobState, NewJob};
 use js_registry::Placer;
 use js_sched::RefusalKind;
-use js_types::{HostId, ManualClock, Resources, Shape, Timestamp};
+use js_types::{HostId, ManualClock, Timestamp};
 
 use super::tests::{NOW_MS, engine_in, live, mode, reading, refusal, walk};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
@@ -64,8 +64,7 @@ fn server(runs: &[JobRecord]) -> SchedPlacer {
         ..CurveSettings::default()
     };
     let placer = SchedPlacer::new(mode(Curves::On), clock).with_curve_settings(curve);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(88_000, 256 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
     for run in runs {
         assert!(

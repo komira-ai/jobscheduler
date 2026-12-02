@@ -31,6 +31,22 @@ pub(crate) fn store(ms: u64) -> StoreTime {
     StoreTime::from_duration(Duration::from_millis(ms))
 }
 
+/// A host of `cpu_millis` and `memory_bytes`, `arch` x86_64, whose agent reports its whole memory
+/// as the memory cap of its jobs (`memory-cap-bytes`): a host the walk may judge by memory curve.
+pub(crate) fn capped_shape(cpu_millis: u64, memory_bytes: u64) -> Shape {
+    let caps = BTreeMap::from([
+        ("arch".to_owned(), "x86_64".to_owned()),
+        (
+            js_caps::MEMORY_CAP_BYTES.to_owned(),
+            memory_bytes.to_string(),
+        ),
+    ]);
+    Shape::new(
+        Resources::new(cpu_millis, memory_bytes, 0, None).unwrap(),
+        caps,
+    )
+}
+
 /// The host `name`.
 pub(crate) fn host(name: &str) -> HostId {
     HostId::new(name).unwrap()
