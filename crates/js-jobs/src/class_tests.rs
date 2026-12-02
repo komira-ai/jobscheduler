@@ -55,11 +55,11 @@ fn job(id: &str, class: JobClass, secs: u64) -> JobRecord {
 #[test]
 fn each_class_is_named_as_the_configuration_names_it() {
     let names: Vec<&str> = JOB_CLASSES.iter().map(|class| class.as_str()).collect();
-    assert_eq!(names, ["default", "pr-check", "release"]);
+    assert_eq!(names, ["default", "pr-check", "target", "release"]);
     for class in JOB_CLASSES {
         assert_eq!(JobClass::parse(class.as_str()), Some(class));
     }
-    for text in ["", "Release", "pr_check", "batch"] {
+    for text in ["", "Release", "pr_check", "Target", "batch"] {
         assert_eq!(JobClass::parse(text), None, "{text:?}");
     }
     assert_eq!(JobClass::default(), JobClass::Default);
@@ -70,12 +70,40 @@ fn each_class_is_named_as_the_configuration_names_it() {
 #[test]
 fn each_class_has_a_byte_of_its_own() {
     let codes: Vec<u8> = JOB_CLASSES.iter().map(|class| class.code()).collect();
-    assert_eq!(codes, [0, 1, 2]);
+    assert_eq!(codes, [0, 1, 3, 2]);
     for class in JOB_CLASSES {
         assert_eq!(JobClass::of_code(class.code()), Some(class));
     }
-    assert_eq!(JobClass::of_code(3), None);
+    assert_eq!(JobClass::of_code(3), Some(JobClass::Target));
+    assert_eq!(JobClass::of_code(4), None);
     assert_eq!(JobClass::of_code(u8::MAX), None);
+}
+
+// Catches the target class ranked as the default (no step), as release (two steps), or ordered
+// by the order the type derives instead of by rank: a target job and a check job submitted
+// together are in submit order, and a release job is a step ahead of either.
+#[test]
+fn a_target_job_ranks_as_a_pull_request_check_does() {
+    assert_eq!(JobClass::Target.as_str(), "target");
+    let check = job("m-check", JobClass::PrCheck, 1_000);
+    let target = job("m-target", JobClass::Target, 1_000);
+    assert_eq!(check.queue_key(), target.queue_key());
+    assert_eq!(target.queue_key(), at(2_800));
+    assert_eq!(target.rank_at(at(600)), check.rank_at(at(600)));
+    assert_eq!(target.rank_at(at(1_600)), Duration::from_secs(2_400));
+    assert_eq!(queue_order(&check, &target), Ordering::Less, "by id");
+    assert_eq!(queue_order(&target, &check), Ordering::Greater, "by id");
+    let sooner = job("z-target", JobClass::Target, 999);
+    assert_eq!(queue_order(&sooner, &check), Ordering::Less, "by submit");
+    let later = job("m-later", JobClass::Target, 5_000);
+    let plain = job("a-plain", JobClass::Default, 3_199);
+    assert_eq!(queue_order(&plain, &later), Ordering::Less);
+    let plain_late = job("a-plain", JobClass::Default, 3_201);
+    assert_eq!(queue_order(&later, &plain_late), Ordering::Less);
+    let release = job("a-release", JobClass::Release, 2_799);
+    assert_eq!(queue_order(&release, &target), Ordering::Less);
+    let release_late = job("a-release", JobClass::Release, 2_801);
+    assert_eq!(queue_order(&target, &release_late), Ordering::Less);
 }
 
 // Catches a class that does not move a job ahead (release behind an older pull-request check of

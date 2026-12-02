@@ -10,11 +10,11 @@ use js_types::{JobNetwork, PortMap};
 use serde_json::Value;
 
 use super::super::forward::{self, Forward};
-use super::super::ruleset::{IF_PREFIX, IFACE_SET, OPEN_SET, TABLE};
+use super::super::ruleset::{IF_PREFIX, TABLE};
 use super::super::store::{Record, Store};
 use super::{
     Attachment, Config, Egress, EgressError, PEER_PREFIX, Sys, call, command, forwards, listing,
-    lock, remove, unwire,
+    lock, remove, set_of, unwire,
 };
 
 /// One run's wiring a start kept, as its record names it.
@@ -24,8 +24,9 @@ pub(super) struct Kept {
     index: u32,
     /// The level its job asked for.
     level: JobNetwork,
-    /// The set its interface is in: the level's.
-    set: &'static str,
+    /// The set its interface is in: the level's and the class's (`set_of`); none for a run of
+    /// the class `target` when this agent has no target endpoint.
+    set: Option<&'static str>,
     /// The ports it declared, sorted by host port.
     ports: Vec<PortMap>,
     /// Their forwards, sorted.
@@ -48,15 +49,17 @@ pub(super) struct Left {
 
 impl Left {
     /// The `nft -f` lines that follow the ruleset in the start's one transaction: each kept
-    /// interface back in its set, then each kept forward.
+    /// interface back in its set (one that is in none is not named), then each kept forward.
     pub(super) fn text(&self) -> String {
         let mut out = String::new();
         for kept in self.kept.values() {
-            let _ = writeln!(
-                out,
-                "add element inet {TABLE} {} {{ \"{IF_PREFIX}{}\" }}",
-                kept.set, kept.index
-            );
+            if let Some(set) = kept.set {
+                let _ = writeln!(
+                    out,
+                    "add element inet {TABLE} {set} {{ \"{IF_PREFIX}{}\" }}",
+                    kept.index
+                );
+            }
         }
         out.push_str(&forward::transaction(&self.forwards()));
         out
@@ -147,18 +150,20 @@ pub(super) fn found(
 }
 
 /// The wiring `record` names, when this agent can keep it: a block of the pool, a level the
-/// ceiling allows, and ports within the ceiling's.
+/// ceiling allows, and ports within the ceiling's. Its interface goes back in the set its level
+/// and class name under this agent's configuration (`set_of`).
 fn keep(config: &Config, record: &Record) -> Result<Kept, String> {
-    let set = match record.level {
-        JobNetwork::AllowList => IFACE_SET,
-        JobNetwork::Open if config.mode().level() == JobNetwork::Open => OPEN_SET,
+    match record.level {
+        JobNetwork::AllowList => {}
+        JobNetwork::Open if config.mode().level() == JobNetwork::Open => {}
         level => {
             return Err(format!(
                 "the ceiling {} does not allow {level}",
                 config.mode()
             ));
         }
-    };
+    }
+    let set = set_of(config, (record.level, record.class));
     let ranges = config.forward_ports();
     let outside = record
         .ports
@@ -281,11 +286,7 @@ impl Egress {
         for (run, kept) in left.kept {
             let hosts: Vec<u16> = kept.forwards.iter().map(|forward| forward.host).collect();
             let name = format!("{IF_PREFIX}{}", kept.index);
-            let unwired = unwire(
-                inner,
-                (kept.index, &name, Some(kept.set)),
-                (&hosts, Some(&run)),
-            );
+            let unwired = unwire(inner, (kept.index, &name, kept.set), (&hosts, Some(&run)));
             result = result.and(unwired);
         }
         for (run, _) in left.unusable {

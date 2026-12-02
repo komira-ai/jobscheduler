@@ -1,7 +1,7 @@
 //! The memory shadow (`docs/design/placement-profiles-live.md`, "Memory over time, in shadow"):
 //! under `--placement-curves shadow` and `on`, beside the memory booking that places each job
 //! (flat, or by its jobs' memory charges slot by slot on the hosts `--memory-curve-hosts` names
-//! under `on`:
+//! whose agent reports a memory cap at or below their memory, under `on`:
 //! [`super::memory_room`]), what a booking that follows each class's memory curve per slot
 //! ([`js_sizing::MemoryCurve`]) would have allowed. Nothing its per-slot projection or its counts
 //! compute reaches a placement, a refusal or an agent; a placement's commit keeps the projection

@@ -25,20 +25,23 @@
 //! goes out as it is, saying `beat_now`, so the agent's next heartbeat opens a new connection
 //! at once and reaches whichever server still accepts one.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::{HeartbeatReply, HeldJob, HeldState, NetworkCeiling};
+use js_jobs::ClientName;
 use js_types::{Clock, HostId, Os, Resources, Shape};
 use tracing::warn;
 
 use crate::admit::{
     reported_mount_providers, reported_os, reported_xcodes, reports_dispatch_poll,
-    reports_host_jobs, reports_layered_rootfs,
+    reports_egress_target, reports_host_jobs, reports_layered_rootfs,
 };
 use crate::agents::Agents;
 use crate::held_beat::Watch;
 use crate::job_expiry::JobLimits;
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::logs::LogGrants;
 use crate::metrics::MetricsSink;
@@ -58,6 +61,9 @@ pub(super) struct HostFacts {
     pub(super) tainted: bool,
     /// The pool's limits, of which a refusal for capacity reads its requeue count and bar.
     pub(super) limits: JobLimits,
+    /// The clients the configuration in force marks trusted when the facts were read
+    /// ([`crate::config::Clients::trusted`]), which the principal class of a start is read from.
+    pub(super) trusted: BTreeSet<ClientName>,
 }
 
 impl HostFacts {
@@ -77,6 +83,7 @@ impl HostFacts {
                     booked,
                     tainted,
                     limits: agents.job_limits,
+                    trusted: agents.clients.now().trusted(),
                 })
             })
     }
@@ -92,6 +99,10 @@ pub(super) struct Inputs {
     pub(super) layered_rootfs: bool,
     pub(super) mount_providers: Vec<String>,
     pub(super) xcodes: Vec<String>,
+    /// Whether the host's agent reported `egress-target=yes` ([`reports_egress_target`]).
+    pub(super) egress_target: bool,
+    /// The clients marked trusted when the beat (or the poll) was read ([`HostFacts::trusted`]).
+    pub(super) trusted: BTreeSet<ClientName>,
     /// The operating system the host's agent reported ([`reported_os`]).
     pub(super) os: Option<Os>,
     /// Whether the host's agent polls dispatch (and the server holds the job tables, as it
@@ -127,6 +138,8 @@ impl Inputs {
             layered_rootfs: reports_layered_rootfs(capabilities),
             mount_providers: reported_mount_providers(capabilities),
             xcodes: reported_xcodes(capabilities),
+            egress_target: reports_egress_target(capabilities),
+            trusted: facts.trusted.clone(),
             os: reported_os(capabilities),
             polls_dispatch: reports_dispatch_poll(capabilities),
             booked: facts.booked.clone(),
@@ -147,6 +160,10 @@ impl Inputs {
             layered_rootfs: self.layered_rootfs,
             mount_providers: &self.mount_providers,
             xcodes: &self.xcodes,
+            classes: StartClasses {
+                egress_target: self.egress_target,
+                trusted: &self.trusted,
+            },
             shape: Some(&self.booked),
             os: self.os,
             logs: self.logs.as_deref(),

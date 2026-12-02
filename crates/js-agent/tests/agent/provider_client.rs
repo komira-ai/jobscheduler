@@ -25,6 +25,7 @@ use js_testkit::mount_provider::{FakeProvider, Kind, Seen, mount_path};
 use js_testkit::dir::TestDir;
 
 mod chain;
+mod principal;
 
 /// How long a test waits for an answer before it fails: far above any answer, and no test
 /// passes by it.
@@ -118,6 +119,7 @@ fn prepare(run_id: &str, index: u32, reference: &str, mode: MountMode) -> Provid
         index,
         reference: reference.to_owned(),
         mode,
+        principal: None,
     }
 }
 
@@ -126,6 +128,7 @@ fn mount(run_id: &str, index: u32) -> ProviderCall {
         run_id: run_id.to_owned(),
         attempt: ATTEMPT,
         index,
+        principal: None,
     }
 }
 
@@ -139,6 +142,7 @@ fn release_of(run_id: &str, attempt: u64, index: u32) -> ProviderCall {
         run_id: run_id.to_owned(),
         attempt,
         index,
+        principal: None,
     }
 }
 
@@ -210,6 +214,7 @@ fn source(run: &str, index: u32) -> Option<pb::Source> {
         run: run.to_owned(),
         index,
         attempt: ATTEMPT,
+        principal_class: 0,
     })
 }
 

@@ -115,7 +115,7 @@
 //! # Crash points
 //!
 //! The ledger (`<state>/accounts`, see `ledger`) is written before each action and
-//! `fsync`ed. [`Pool::open`] is given the jobs the restarted agent adopted (a job outlives a
+//! synced (on macOS a barrier sync: `ledger`, its section The sync). [`Pool::open`] is given the jobs the restarted agent adopted (a job outlives a
 //! restart of the agent under its supervisor) and replays the ledger and sweeps: an account
 //! `lent` to one of those jobs is kept as it is, its uid still held, for [`Pool::retire`] to
 //! end when the job is over (unless its record or its home is gone, when it is deleted); an

@@ -15,6 +15,7 @@ use js_types::HostId;
 use super::{BeatContext, JobReply, RowState, serve, unknown_of};
 use crate::agent_api::job_rig::{BOOKED, placed, result, spec, tables_on};
 use crate::job_expiry::JobLimits;
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::metrics::NoMetrics;
 
@@ -63,6 +64,7 @@ fn beat(
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: JobLimits {
             orphan_after: after,
             ..JobLimits::DEFAULT

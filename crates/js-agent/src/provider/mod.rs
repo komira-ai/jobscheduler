@@ -32,7 +32,10 @@
 //!   agent does not link `js-proto`.
 //!
 //! The calls carry the agent's own id (the host id it registered under) in every `Source` and
-//! in `SweepRequest.agent`, and `js.` before every run id.
+//! in `SweepRequest.agent`, and `js.` before every run id. A `Prepare`, a `Mount` and a
+//! `Release` carry the principal class of the start in their `Source`: the one the server
+//! sent with the start, or not given when it sent none; a `Mount` the client sends itself
+//! after a `Prepare` carries the `Prepare`'s.
 
 mod call;
 pub(crate) use call::run_name;
@@ -45,6 +48,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use js_agent_wire::PrincipalClass;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tonic::transport::{Channel, Endpoint};
 
@@ -182,7 +186,8 @@ fn flight_key(provider: &str, call: &ProviderCall) -> Key {
 }
 
 /// The key of the `Prepare` of the source `index` of the attempt `attempt` of `run_id` to
-/// `provider`, whatever its ref and mode (which [`ProviderCall::key`] leaves out).
+/// `provider`, whatever its ref, mode and principal class (which [`ProviderCall::key`] leaves
+/// out).
 fn prepare_key(provider: &str, (run_id, attempt): (&str, u64), index: u32) -> Key {
     let call = ProviderCall::Prepare {
         run_id: run_id.to_owned(),
@@ -190,30 +195,39 @@ fn prepare_key(provider: &str, (run_id, attempt): (&str, u64), index: u32) -> Ke
         index,
         reference: String::new(),
         mode: js_agent_wire::MountMode::ReadOnly,
+        principal: None,
     };
     flight_key(provider, &call)
 }
 
-/// The `Mount` of the source `index` of the attempt `attempt` of `run_id`.
-fn mount_of((run_id, attempt): (&str, u64), index: u32) -> ProviderCall {
+/// The `Mount` of the source `index` of the attempt `attempt` of `run_id`, of a client of
+/// class `principal`.
+fn mount_of(
+    (run_id, attempt): (&str, u64),
+    index: u32,
+    principal: Option<PrincipalClass>,
+) -> ProviderCall {
     ProviderCall::Mount {
         run_id: run_id.to_owned(),
         attempt,
         index,
+        principal,
     }
 }
 
 /// The call the client sends itself once `call` has succeeded: a source's `Mount` after its
 /// `Prepare`, so the `Mount` does not wait for the lifecycle's next step. It is sent only after
-/// the `Prepare`'s answer is in, so the provider sees the two in that order.
+/// the `Prepare`'s answer is in, so the provider sees the two in that order. The `Mount` names
+/// the class the `Prepare` named.
 fn then(call: &ProviderCall) -> Option<ProviderCall> {
     match call {
         ProviderCall::Prepare {
             run_id,
             attempt,
             index,
+            principal,
             ..
-        } => Some(mount_of((run_id.as_str(), *attempt), *index)),
+        } => Some(mount_of((run_id.as_str(), *attempt), *index, *principal)),
         ProviderCall::Mount { .. } | ProviderCall::Release { .. } | ProviderCall::Sweep { .. } => {
             None
         }
@@ -298,12 +312,13 @@ impl Providers for ProviderClient {
             run_id,
             attempt,
             index,
+            ..
         } = call
         {
             let run = (run_id.as_str(), *attempt);
             let source = [
                 prepare_key(provider, run, *index),
-                flight_key(provider, &mount_of(run, *index)),
+                flight_key(provider, &mount_of(run, *index, None)),
             ];
             self.flights.forget(&source);
         }

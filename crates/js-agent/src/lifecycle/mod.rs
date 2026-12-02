@@ -308,6 +308,7 @@
 
 mod codes;
 pub mod drain_bound;
+pub mod egress_label;
 mod event;
 mod finding;
 pub mod handover;

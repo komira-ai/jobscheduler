@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use js_agent_wire::{
-    DISPATCH_CAPABILITY, HELD_BEAT_CAPABILITY, HOST_JOBS_CAPABILITY, LOAD_ADMISSION_CAPABILITY,
-    SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
+    DISPATCH_CAPABILITY, EGRESS_TARGET_CAPABILITY, HELD_BEAT_CAPABILITY, HOST_JOBS_CAPABILITY,
+    LOAD_ADMISSION_CAPABILITY, SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, is_mount_provider_key};
 use js_elastic::CapacityProvider;
@@ -199,6 +199,19 @@ pub(crate) fn reports_dispatch_poll(capabilities: &BTreeMap<String, String>) -> 
 /// mounts and host ports ([`LAYERED_ROOTFS`] is exactly [`FLAG_SET`]).
 pub(crate) fn reports_layered_rootfs(capabilities: &BTreeMap<String, String>) -> bool {
     capabilities.get(LAYERED_ROOTFS).map(String::as_str) == Some(FLAG_SET)
+}
+
+/// The value a host's agent reports [`EGRESS_TARGET_CAPABILITY`] with.
+const EGRESS_TARGET_VALUE: &str = "yes";
+
+/// Whether `capabilities`, those a host's hello reported, say its agent keeps the allow-list of
+/// the egress class `target` apart from the host's ([`EGRESS_TARGET_CAPABILITY`] is exactly
+/// `yes`), so a start naming that class may be sent to it.
+pub(crate) fn reports_egress_target(capabilities: &BTreeMap<String, String>) -> bool {
+    capabilities
+        .get(EGRESS_TARGET_CAPABILITY)
+        .map(String::as_str)
+        == Some(EGRESS_TARGET_VALUE)
 }
 
 /// The capability a host's agent reports its operating system under.
@@ -439,6 +452,27 @@ mod tests {
         }
         let host_jobs = BTreeMap::from([(HOST_JOBS_CAPABILITY.to_owned(), "true".to_owned())]);
         assert!(!reports_layered_rootfs(&host_jobs));
+    }
+
+    /// Asserts that a hello reports the egress class `target` only by the value `yes` under
+    /// `egress-target`, and not by another value, another key, or none. Catches a host that
+    /// reports `true`, `no` or nothing taken for one that keeps the target list apart, and a
+    /// job of that class sent to a host that would give it the host's list.
+    #[test]
+    fn egress_target_is_reported_only_by_the_value_yes() {
+        let said = |value: Option<&str>| {
+            let caps: BTreeMap<String, String> = value
+                .map(|value| (EGRESS_TARGET_CAPABILITY.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+            reports_egress_target(&caps)
+        };
+        assert!(said(Some("yes")));
+        for other in [None, Some("true"), Some("no"), Some("Yes"), Some("yes ")] {
+            assert!(!said(other), "{other:?}");
+        }
+        let layered = BTreeMap::from([(LAYERED_ROOTFS.to_owned(), "yes".to_owned())]);
+        assert!(!reports_egress_target(&layered));
     }
 
     /// Asserts that a hello reports a mount provider only by a `mount-provider.<name>` key

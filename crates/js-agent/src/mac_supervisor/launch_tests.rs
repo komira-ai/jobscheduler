@@ -10,10 +10,13 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use js_testkit::dir::TestDir;
 
-use super::{LaunchRequest, Launcher, Supervised, Supervision, SupervisorChild, SystemLauncher};
+use super::{
+    LaunchRequest, Launcher, PAUSE, Supervised, Supervision, SupervisorChild, SystemLauncher,
+};
 use crate::mac_supervisor::record::{EXIT, Ended, ExitRecord, READY, Ready, SPEC, Step};
 use crate::mac_supervisor::spec::tests::spec;
 
@@ -316,4 +319,13 @@ fn a_launch_that_cannot_start_leaves_no_spec() {
 
     assert!(SystemLauncher::current().unwrap().exe.is_absolute());
     super::pause();
+}
+
+/// Asserts that the agent looks for the ready record every millisecond while it waits.
+///
+/// Catches a wait that sees the job's start only at the next of 20 ms ticks, which added up to
+/// 20 ms (10 at the median) to every native start.
+#[test]
+fn the_ready_record_is_looked_for_every_millisecond() {
+    assert_eq!(PAUSE, Duration::from_millis(1));
 }

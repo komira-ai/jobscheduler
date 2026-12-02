@@ -8,7 +8,7 @@ use js_jobs::JobClass;
 
 use super::{Histogram, QUEUE_WAIT};
 
-/// The queue waits of the placed jobs of each class above the default.
+/// The queue waits of the placed jobs of the classes `release` and `pr-check`.
 #[derive(Debug)]
 pub(super) struct ClassWaits {
     /// The waits of the jobs of the class `release`.
@@ -28,12 +28,13 @@ impl Default for ClassWaits {
 
 impl ClassWaits {
     /// Counts `waited`, the wait of a placed job of `class`, in its class's family; a job of the
-    /// default class in neither.
+    /// default class or of the class `target` in neither (the target class has no family: its
+    /// waits are part of `js_queue_wait_seconds` alone).
     pub(super) fn observe(&self, waited: Duration, class: JobClass) {
         match class {
             JobClass::Release => self.release.observe(waited),
             JobClass::PrCheck => self.pr_check.observe(waited),
-            JobClass::Default => {}
+            JobClass::Default | JobClass::Target => {}
         }
     }
 }

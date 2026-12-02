@@ -548,7 +548,7 @@ impl CrunRuntime {
             // that ended has no wiring to release.
             net: {
                 let (level, ports) = network.unwrap_or((JobNetwork::None, Vec::new()));
-                net::Net::asked(level, ports, host_ports)
+                net::Net::asked((level, net::class_of(&entry.labels)), ports, host_ports)
             },
             entry: entry.clone(),
             // Its uploader, if its lease holds a progress record, comes with the runtime's live

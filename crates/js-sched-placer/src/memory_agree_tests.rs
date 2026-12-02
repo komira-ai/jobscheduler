@@ -28,7 +28,7 @@ use super::super::curve_room::LiveJob;
 use super::booking_of;
 use crate::curves::CurveSettings;
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
@@ -68,18 +68,25 @@ fn sdk_runs() -> Vec<(u32, Vec<u32>)> {
     runs
 }
 
-/// An engine in mode `curves` over host `a`, taught `runs` of `class` (each its seconds a point
-/// and its points).
+/// An engine in mode `curves` over host `a`, whose agent reports its 256 GiB as the cap of its
+/// jobs (so under `on` the walk judges its memory by its jobs' charges), taught `runs` of `class`
+/// (each its seconds a point and its points).
 fn world(curves: Curves, class: &str, runs: &[(u32, Vec<u32>)]) -> (Engine, Tables) {
+    world_of(curves, capped_shape(88_000, 256 * GIB), class, runs)
+}
+
+/// [`world`] with host `a` of `shape`.
+fn world_of(
+    curves: Curves,
+    shape: Shape,
+    class: &str,
+    runs: &[(u32, Vec<u32>)],
+) -> (Engine, Tables) {
     let settings = Settings {
         curves,
         ..Settings::default()
     };
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(CurveSettings::default());
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
     engine.host_up(&host("a"), &shape, at(0));
     let tables = Tables::new();
     for (n, (every, points)) in runs.iter().enumerate() {
@@ -237,17 +244,26 @@ fn ten_jobs_of_one_class_on_a_host_that_fits_six_are_placed_six_by_both() {
 /// charge's fullest slot with 100 MiB to spare, or to the job's flat booking where that is more:
 /// room for the charge beside the reading, and for the flat booking alone, but not for the flat
 /// booking beside the reading. The job is placed. Under `on` the charge judged the host and
-/// admitted it and the shadow refused it: `later` and the count are 1. Under `shadow` the room
-/// placed it by its flat test and nothing judged the host's memory by the charge: `later` is 1
-/// and the count 0. Catches a count of every `later`, and a count of a placement the charge did
-/// not judge.
+/// admitted it and the shadow refused it: `later` and the count are 1. Under `on` on the same host
+/// whose agent reports no memory cap, and under `shadow`, the room placed it by its flat test and
+/// nothing judged the host's memory by the charge: `later` is 1 and the count 0. Catches a count
+/// of every `later`, and a count of a placement the charge did not judge.
 #[test]
 fn a_job_the_charge_admits_and_the_shadow_refuses_is_counted_apart() {
     let runs = vec![(1, series(&[(20, 2_048)])); 8];
     let flat = flat_of("few", &runs);
+    let uncapped = || {
+        let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
+        Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    };
+    let worlds = [
+        (Curves::On, capped_shape(88_000, 256 * GIB)),
+        (Curves::On, uncapped()),
+        (Curves::Shadow, capped_shape(88_000, 256 * GIB)),
+    ];
     let mut counts = Vec::new();
-    for curves in [Curves::On, Curves::Shadow] {
-        let (mut engine, tables) = world(curves, "few", &runs);
+    for (curves, shape) in worlds {
+        let (mut engine, tables) = world_of(curves, shape, "few", &runs);
         let job = queued_of(&tables, "few-new", "few");
         let key = JobSizes::key_of(&job);
         assert!(engine.memory_curve(&key, flat, at(NOW_MS)).is_none());
@@ -262,7 +278,7 @@ fn a_job_the_charge_admits_and_the_shadow_refuses_is_counted_apart() {
         let view = engine.memory_shadow_view().unwrap();
         counts.push((view.later, view.on_admitted_shadow_refused));
     }
-    assert_eq!(counts, [(1, 1), (1, 0)]);
+    assert_eq!(counts, [(1, 1), (1, 0), (1, 0)]);
 }
 
 /// Host `a`'s agent reports at 1 s before the walk that each named job of it holds `bytes`.

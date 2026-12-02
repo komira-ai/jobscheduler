@@ -1,8 +1,10 @@
 //! Memory booked by each running job's charge at each slot ahead (`docs/design/memory-over-time.md`,
 //! sections 2, 3 and 5): under `--placement-curves on`, on the memory curve hosts (every host that
 //! books CPU by curve, unless `--memory-curve-hosts` narrows them:
-//! [`crate::curves::MemoryCurveHosts`]), a host's memory is judged slot by slot by its jobs'
-//! memory charges, not by the sum of its jobs' flat memory bookings; under `shadow` and `on` the
+//! [`crate::curves::MemoryCurveHosts`]) whose agent reports a memory cap on its jobs
+//! ([`js_caps::MEMORY_CAP_BYTES`]) at or below the host's memory, a host's memory is judged slot
+//! by slot by its jobs' memory charges, not by the sum of its jobs' flat memory bookings; under
+//! `shadow` and `on` the
 //! memory shadow counts what that charge would have placed, on every host
 //! ([`super::memory_shadow`]).
 //!
@@ -53,12 +55,19 @@
 //! servers from both booking a slot's room is the host's live allocations each placement carries
 //! ([`js_jobs::Placement::seen`]). The scheduler is told that it does not judge such a host's
 //! memory ([`js_sched::Scheduler::set_memory_judged`]): none of its memory tests of the job is made
-//! there, the flat memory guard included. A memory curve host with no fresh reading, a host the
-//! settings do not book for memory, and every host under `shadow` keep the flat test. The stored
-//! booking stays the flat one in every mode.
+//! there, the flat memory guard included. So a host is judged so only when its agent reports a
+//! memory cap on its jobs together at or below the host's memory ([`js_caps::MEMORY_CAP_BYTES`],
+//! the js-agent package's `MemoryMax=` on `jobscheduler.slice`): where a wrong curve overfills the
+//! host, the kernel then ends a job inside the jobs' slice and the host stays up. A host that
+//! reports no such cap (an agent of an earlier release, or a host without the package's slice), a
+//! memory curve host with no fresh reading, a host the settings do not book for memory, and every
+//! host under `shadow` keep the flat test and the scheduler's flat memory guard. The cap is read
+//! from the host's last hello at each walk, so an agent that starts reporting one (or stops) is
+//! judged accordingly at the next walk. The stored booking stays the flat one in every mode.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use js_caps::MEMORY_CAP_BYTES;
 use js_jobs::JobId;
 use js_sched::{Refusal, RefusalKind};
 use js_sizing::{CURVE_SLOTS, Key, MemoryCurve, TAIL_SLOT, age_slot};
@@ -208,10 +217,25 @@ type LiveJob = (Option<Key>, u64, Option<u64>, Option<u64>);
 
 impl Engine {
     /// Whether the walk judges `host`'s memory slot by slot when it has a fresh reading: the mode
-    /// is on, the settings book it for memory and it books CPU by curve.
+    /// is on, the settings book it for memory, it books CPU by curve and its agent reports a cap
+    /// on its jobs' memory that the kernel holds them to ([`Engine::memory_capped`]).
     fn books_memory_by_curve(&self, host: &HostId) -> bool {
         let named = self.curve.memory_hosts.books(host) & self.curve.hosts.books(host);
-        (self.curves == Curves::On) & named
+        (self.curves == Curves::On) & named & self.memory_capped(host)
+    }
+
+    /// Whether `host`'s last hello reported a memory cap on its jobs together
+    /// ([`MEMORY_CAP_BYTES`], a number of bytes) at or below the memory it offers: the share the
+    /// engine books (`memory_schedulable_percent`) and the share that leaves for the system. A
+    /// host that reports no cap, a value that is not a number of bytes, or a cap above its memory
+    /// (which bounds nothing it could hold) is not capped: a wrong curve there would take the
+    /// whole host, so it keeps the flat memory test.
+    fn memory_capped(&self, host: &HostId) -> bool {
+        self.hosts.get(host).is_some_and(|shape| {
+            let cap = shape.capabilities().get(MEMORY_CAP_BYTES);
+            let cap = cap.and_then(|cap| cap.parse::<u64>().ok());
+            cap.is_some_and(|cap| cap <= shape.resources().memory_bytes())
+        })
     }
 
     /// The memory curve `key`'s class charges for a flat booking of `flat` at `now`, read once a
@@ -474,6 +498,10 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "memory_cap_tests.rs"]
+mod cap_tests;
 
 #[cfg(test)]
 #[path = "memory_room_tests.rs"]

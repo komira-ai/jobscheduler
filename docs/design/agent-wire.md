@@ -104,6 +104,16 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   the field is decoded as `logs` is; an agent from before it ignores it, and an agent from before the 512-byte class leaves out a
   class outside the grammar of an id. The result's journal line writes the class as one word, or in double quotes (`"` and `\`
   escaped by a `\`) when it holds a space, a `"` or a `\` or is `-`.
+- `JobStartSpec.egress_class` (`EgressClass`: `target`), which allow-list a job at the level `allow-list` reaches: absent for
+  the host's (`--egress-allow`), `target` for the agent's `--egress-target-allow` (none when that flag is not given). The lease
+  server sends it for a container job of the client class `target` at the level `allow-list`, and only to a host whose hello
+  reports the capability `egress-target` with the value `yes`; to any other host the start is not sent (fail closed: an agent from
+  before the field ignores it and would give the job the host's list). An unknown value fails to decode, as an unknown level does.
+- `JobStartSpec.principal` (`PrincipalClass`: `trusted` or `untrusted`), whether the client that submitted the job is trusted
+  (`[[client]] trusted`), read from the server's configuration at the start. The lease server sends it on every start; the agent
+  names it in every call to the mount providers of the job's sources (`Source.principal_class` of `provider.proto`). An agent
+  from before the field ignores it, and its providers then see no class, which a provider reads as untrusted.
+  `crates/js-agent-wire/tests/previous_release.rs` decodes a start carrying both fields with the previous release's types.
 
 **A job the server holds no record of is not stopped.** The server sends `job_stop` only for a record it holds of the job on the host:
 its end (`ended`), its client's cancel (`cancelled`), or an attempt of it on this host that ended, after which the job was queued or

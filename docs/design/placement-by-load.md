@@ -275,7 +275,7 @@ and not part of shipping; the off switch keeps the flat rule one setting away.
 
 The job service's live path does not use these lease curves for memory. Its memory shadow
 ([placement-profiles-live.md](placement-profiles-live.md) section 2) projects a job per 2 s slot of its class's
-profile, not by the remaining maximum, and books nothing. On its memory curve hosts (every curve host unless `--memory-curve-hosts` narrows them), the job service
+profile, not by the remaining maximum, and books nothing. On its memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, unless `--memory-curve-hosts` narrows them), the job service
 books memory by each job's memory curve at its own age, per 2 s slot ([memory-over-time.md](memory-over-time.md),
 section 2), not by these lease curves.
 

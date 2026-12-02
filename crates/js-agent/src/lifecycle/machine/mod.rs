@@ -226,9 +226,9 @@ impl Lifecycle {
     /// `job_acks`, stopped by a `JobStop`, and fenced by its job id with its allocation id.
     /// It gives the start nothing a `JobStartSpec` adds beyond the [`JobSpec`] (no
     /// environment, no live-log sink, not a VM, no host ports, no layers or mounts of a job's
-    /// file system, no placement time, no Xcode, no sizing). The start is received at the
-    /// lifecycle's clock now. The jobs are then swept and the held results written down, as
-    /// [`Lifecycle::apply`] does, and the events are returned.
+    /// file system, no placement time, no Xcode, no sizing, no principal class). The start is
+    /// received at the lifecycle's clock now. The jobs are then swept and the held results
+    /// written down, as [`Lifecycle::apply`] does, and the events are returned.
     pub fn start_spec(&mut self, spec: &JobSpec) -> Vec<Event> {
         let received = self.clock.now_ms();
         let mut events = Vec::new();

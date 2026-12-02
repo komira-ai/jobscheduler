@@ -138,11 +138,14 @@
 //!   --before <commit> --attempt <n> --github-output <file>` ([`queue_run`]): whether a push to
 //!   main takes the result of the merge queue's run that passed the same tree, instead of running
 //!   the jobs again.
-//! - `gen-job-surface --out <dir> [--descriptor <path>] [--check]` ([`job_surface`]): the job
-//!   commands of `js` and the methods of `js_client::jobs::JobClient`, rendered from the job
-//!   service's descriptor set into the two checked-in files, and the generated blocks of
-//!   `docs/http-gateway.md` (its route table and the paragraph that says which calls the
-//!   server serves); `--check` fails naming a file that is not current (docs/job-surface.md).
+//! - `gen-gateway-page --root <dir> [--check]` ([`gateway_page`]): the generated blocks of
+//!   `docs/http-gateway.md` (its route table and the paragraph that says which calls the server
+//!   serves); `--check` fails when the page is not what the verb renders.
+//! - `gen-job-surface --out <dir> [--descriptor <path>]` ([`job_surface`]): the job commands
+//!   of `js`, the methods of `js_client::jobs::JobClient` and the page that says how they are
+//!   generated, rendered from the job service's descriptor set by js-job-surface into a
+//!   directory outside the source tree, to read them. The builds of js-client and js-cli write
+//!   the same files into their own output directories.
 //! - `gen-report [--root <dir>] [--check]` ([`report`]): the generated table of the technical
 //!   report, `docs/report/jobscheduler.html` (the section 8 rows of the design and the scenarios
 //!   of `docs/simulation.md` that cover them); `--check` also fails on a crate, path, test,
@@ -190,6 +193,7 @@ pub mod determinism;
 pub mod doc_refs;
 pub mod farm;
 pub mod fetch;
+pub mod gateway_page;
 pub mod image;
 pub mod job_surface;
 pub mod layering;
@@ -290,9 +294,12 @@ pub enum Error {
     /// The machine image recipes could not be made.
     #[error("image-recipe: {0}")]
     Image(#[from] image::Error),
-    /// The job surface could not be generated, or the checked-in files are not current.
+    /// The gateway page's blocks could not be rendered or written, or are not current.
     #[error(transparent)]
-    JobSurface(#[from] job_surface::GenError),
+    GatewayPage(#[from] gateway_page::Error),
+    /// The job surface could not be generated or written.
+    #[error(transparent)]
+    JobSurface(#[from] job_surface::Error),
     /// The report's generated block could not be written, or the report does not hold to the
     /// tree.
     #[error(transparent)]
@@ -499,8 +506,11 @@ enum Verb {
     /// Merge the raw coverage profiles at the top of a directory into one indexed profile,
     /// with the toolchain's llvm-profdata.
     MergeProfiles(merge_profiles::Args),
-    /// Render the job commands of js and the job client's methods from the job service's
-    /// descriptor set, or with `--check` fail when the checked-in files differ.
+    /// Render the generated blocks of the gateway's page, or with `--check` fail when they
+    /// differ from what renders.
+    GenGatewayPage(gateway_page::Args),
+    /// Render the job commands of js, the job client's methods and their page from the job
+    /// service's descriptor set into a directory outside the source tree.
     GenJobSurface(job_surface::Args),
     /// Render the technical report's table of section 8 rows and their scenarios, or with
     /// `--check` fail when it is stale or the report quotes what the tree does not have.
@@ -732,6 +742,7 @@ fn run(cli: Cli) -> Result<String, Error> {
         Verb::PostgresForTests(args) => Ok(postgres_for_tests::run(&args)?),
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),
         Verb::MergeProfiles(args) => Ok(merge_profiles::run(&args)?),
+        Verb::GenGatewayPage(args) => Ok(gateway_page::run(&args)?),
         Verb::GenJobSurface(args) => Ok(job_surface::run(&args)?),
         Verb::GenReport(args) => Ok(report::run(&args)?),
         Verb::ImageRecipe(args) => Ok(image::run(&args)?),

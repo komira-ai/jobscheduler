@@ -44,13 +44,19 @@
 //!    drains under its own bound the drain bound file, with what is left of the bound, is
 //!    written and removed the same way: the agent stops the runs still running once it has
 //!    passed;
-//! 4. if the record holds a restart plan (the unit changed, see `prepare`) on systemd, the wait
-//!    for the unit's cgroup to hold no process, so that the new `Slice`, `Delegate` and
-//!    `DelegateSubgroup` layout starts from an empty cgroup (`KillMode=process` leaves strays
-//!    behind); a cgroup still busy at the same bound ends `unit_not_empty`, class environment.
-//!    launchd's `bootout` already empties the job;
+//! 4. if the record holds a restart plan (the unit changed, see `prepare`) on systemd and the
+//!    update drains, the wait for the unit's cgroup to hold no process, so that the new `Slice`,
+//!    `Delegate` and `DelegateSubgroup` layout starts from an empty cgroup (`KillMode=process`
+//!    leaves strays behind); a cgroup still busy at the same bound ends `unit_not_empty`, class
+//!    environment. An update that hands the runs over with a changed unit (one that changes only
+//!    in keys a start takes up, see `prepare`) skips it: the runs it leaves stay in the cgroup,
+//!    which never empties, and the new unit keeps its layout. launchd's `bootout` already empties
+//!    the job;
 //! 5. the record gets `link_moved` (kept under its name: the link was moved by the updater and
-//!    this is the mark that the start is next, and for a first install the commit); then, with
+//!    this is the mark that the start is next, and for a first install the commit); the unit's
+//!    new file is loaded at the start, on a changed unit too: the unit wants and is ordered after
+//!    `js-agent-crun-gpu.service`, whose `ExecStopPost=` runs `systemctl daemon-reload` before
+//!    every start of the unit (packaging/js-agent/deb/js-agent-crun-gpu.service); then, with
 //!    the start not issued yet, on a launchd host the retired root helper job is booted out and
 //!    its plist removed (see `helper`), and then, with a `pf_unit` (the job that keeps the pool's
 //!    pf anchor loaded, see `pf`), that job is booted out, the anchor of the host's flags file is loaded by the staged
@@ -573,9 +579,10 @@ fn tasks_current(env: &Env<'_>, unit: &str) -> Result<u64, Done> {
     }
 }
 
-/// With a restart plan on systemd, waits until the stopped unit's cgroup holds no process, for
-/// at most the stop's bound counted from `since_ms`, so that the unit starts on its new layout
-/// from an empty cgroup.
+/// With a restart plan on systemd and an update that drains, waits until the stopped unit's
+/// cgroup holds no process, for at most the stop's bound counted from `since_ms`, so that the
+/// unit starts on its new layout from an empty cgroup. An update that hands the runs over leaves
+/// them in the cgroup, and has a plan only for a change a start takes up: it does not wait.
 fn wait_empty(
     env: &Env<'_>,
     held: &Held,
@@ -586,7 +593,7 @@ fn wait_empty(
     let Some(restart) = record.unit_restart.clone() else {
         return Ok(());
     };
-    if env.manager != Manager::Systemd {
+    if env.manager != Manager::Systemd || record.handover {
         return Ok(());
     }
     let unit = record.update.unit.clone();
