@@ -131,7 +131,7 @@ The units set it, all three together:
 |---|---|
 | the unit's command line (both units) | `--supervisor-memory-min 536870912` (512 MiB) |
 | the unit (both units) | `MemoryMin=512M` |
-| `jobscheduler.slice` (the .deb's drop-in `/usr/lib/systemd/system/jobscheduler.slice.d/js-agent.conf`) | `MemoryMin=512M` |
+| `jobscheduler.slice` (the .deb's drop-in `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf`) | `MemoryMin=512M` |
 
 512 MiB is the leaf's use with a margin: on three farm nodes running jobs, `supervisor/memory.peak`
 read 207 to 232 MB (about 9 hours after the agent started) and `memory.current` 46 to 51 MB, of
@@ -174,10 +174,13 @@ OOM, which can stall `systemd-networkd` and hostkeeper until the node drops its 
 leaves the pool. Protecting the host's own daemons (`system.slice`, `systemd-networkd`,
 hostkeeper) is hostkeeper's, not this package's.
 
-To change the share on a host, write a drop-in of the slice whose name sorts after `js-agent.conf`
+systemd reads a unit's drop-ins in the order of their file names, whatever their directory, and a
+later one wins; the package's is named `10-js-agent.conf` so that a host's own sorts after it. To
+change the share on a host, write a drop-in of the slice whose name sorts after `10-js-agent.conf`
 (`/etc/systemd/system/jobscheduler.slice.d/90-memory.conf`) with `[Slice]` and `MemoryMax=`, or
-run `systemctl set-property jobscheduler.slice MemoryMax=<value>`, which writes such a drop-in
-and applies it to the running slice.
+run `systemctl set-property jobscheduler.slice MemoryMax=<value>`, which writes
+`/etc/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf` (it sorts after the
+package's too) and applies it to the running slice.
 
 ## CPU share of the agent
 

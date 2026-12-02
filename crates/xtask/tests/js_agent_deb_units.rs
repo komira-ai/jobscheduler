@@ -480,7 +480,7 @@ fn js_agent_units_protect_agent_and_cap_jobs_slice() {
     let slice = unit_value(&unit, "[Service]", "Slice");
     assert_eq!(slice, "jobscheduler.slice");
     let dropin = read(SLICE_DROPIN);
-    let installed = format!("/usr/lib/systemd/system/{slice}.d/js-agent.conf");
+    let installed = format!("/usr/lib/systemd/system/{slice}.d/10-js-agent.conf");
     let packaged = xtask::release::deb::FILES
         .iter()
         .find(|file| file.path == installed)

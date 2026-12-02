@@ -3,7 +3,7 @@
 # held host setup script installs, with the differences listed below. The package installs it as
 #   /usr/lib/systemd/system/js-agent-crun.service
 #   /usr/lib/tmpfiles.d/js-agent-crun.conf        (the package's tmpfiles.conf)
-#   /usr/lib/systemd/system/jobscheduler.slice.d/js-agent.conf   (its slice's memory settings,
+#   /usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf   (its slice's memory settings,
 #                                                 the package's jobscheduler-slice.conf)
 # and the agent as /usr/bin/js-agent. hostkeeper installs the package (apt) at its `activate`
 # step, before `cutover` restarts the unit, so one install replaces the program the next start
@@ -40,7 +40,7 @@
 #                         is the one js-contain's delegate step already treats as the agent's leaf,
 #                         so it derives the unit cgroup, and <unit>/actions below it, from it
 #   Slice=                the node's job load is one slice, jobscheduler.slice. The package's
-#                         drop-in for it (/usr/lib/systemd/system/jobscheduler.slice.d/js-agent.conf,
+#                         drop-in for it (/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf,
 #                         from jobscheduler-slice.conf here) gives it MemoryMax=93% and
 #                         MemoryMin=512M: the jobs together leave the rest of the host 7% of its
 #                         memory, so when they outgrow the slice the kernel's OOM killer ends a
