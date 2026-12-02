@@ -94,7 +94,7 @@ impl MountRoots {
     }
 
     /// As [`MountRoots::with_read_only`], but with `waiting` a `--mount-root-ro` that is not
-    /// there yet is taken where it will be ([`canonical_dir`]): a provider's mount point is
+    /// there yet is taken where it will be (`canonical_dir`): a provider's mount point is
     /// another daemon's to make, and an agent whose runtime looks a root up only per start (a
     /// Mac's native runtime, `crate::platform::READ_ONLY_ROOTS_WAIT`) must not depend on it at
     /// its own start. A runtime that opens every root when the agent starts (crun) needs it
@@ -251,10 +251,6 @@ pub struct Beneath<'a> {
     pub read_only: bool,
 }
 
-/// Whether a runtime's mount option can carry `path` as it is: text with no comma (the
-/// option separator), no colon (the separator of the short mount form), no double quote
-/// (the quote of a value in the option list) and no control character. A path that is
-/// not text cannot be.
 /// The canonical path of the directory `path`, or `None` when it is no directory. With
 /// `planned`, a `path` that is not there at all (not even a link) is the canonical path of
 /// its parent, which must be an existing directory, joined with its last name: the place a
@@ -272,6 +268,10 @@ pub(crate) fn canonical_dir(path: &Path, planned: bool) -> Option<PathBuf> {
     }
 }
 
+/// Whether a runtime's mount option can carry `path` as it is: text with no comma (the
+/// option separator), no colon (the separator of the short mount form), no double quote
+/// (the quote of a value in the option list) and no control character. A path that is
+/// not text cannot be.
 fn carries(path: &Path) -> bool {
     path.to_str().is_some_and(|text| {
         !text

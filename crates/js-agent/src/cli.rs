@@ -129,10 +129,9 @@ pub struct Cli {
     /// yet (a provider's mount point, another daemon's to make): it is then taken at the
     /// canonical path of its parent, which must be there, and its last name (on Linux the
     /// crun runtime opens every root at start, so it must be there). May be given more than
-    /// once. The comparison of file
-    /// systems sees the root's own device only: a scratch device mounted below a root (a
-    /// submount that a recursive bind brings along) is not seen, and the operator must
-    /// see to it that there is none.
+    /// once. The comparison of file systems sees the root's own device only: a scratch
+    /// device mounted below a root (a submount that a recursive bind brings along) is not
+    /// seen, and the operator must see to it that there is none.
     #[arg(long = "mount-root-ro", value_name = "NAME=PATH", value_parser = named_path)]
     pub mount_roots_ro: Vec<(String, PathBuf)>,
     /// The node-local mount providers (`--mount-provider`, `--mount-provider-user`,
