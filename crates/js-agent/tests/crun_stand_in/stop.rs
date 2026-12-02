@@ -273,41 +273,55 @@ fn stop_all_kills_every_job_that_ignores_sigterm_through_its_lease_cgroup() {
 }
 
 /// Proves `stop_all` answers for each container on its own and touches only the ones asked:
-/// a job killed through its cgroup, a job whose cgroup is gone (an error naming the kill, the
-/// others' answers untouched), a job that ended already, a run made and not started, and a
-/// handle the runtime does not hold each get their answer in the order given, and a job that
-/// runs and was not named is still running. Catches an error that spreads to the other
-/// answers, a stop of a container that was not asked for, and an answer for a container that
-/// is gone.
+/// a job killed through its cgroup, a job that ended already, a run made and not started, and
+/// a handle the runtime does not hold each get their answer in the order given, and a job that
+/// runs and was not named is still running. Catches a stop of a container that was not asked
+/// for, and an answer for a container that is gone.
 #[test]
 fn stop_all_answers_for_each_container_and_stops_only_those_named() {
     let node = Node::new("stop-all-each");
     let mut runtime = node.open();
     let killed = started_and_up(&node, &mut runtime, "e1-stubborn");
-    let no_cgroup = started_and_up(&node, &mut runtime, "e2-stubborn");
     let other = started_and_up(&node, &mut runtime, "e3-stubborn");
     let ended = runtime
         .create_and_start(&node.spec("e4-exit"))
         .expect("started");
     runtime.wait_ended(&ended);
     let staged = runtime.stage(&node.spec("e5-hold")).expect("staged");
-    std::fs::remove_dir_all(node.cgroup_of(&no_cgroup.0)).expect("remove the cgroup");
     let ids = [
         killed.clone(),
-        no_cgroup.clone(),
         ended,
         staged,
         RunHandle("js-nobody".to_owned()),
     ];
     let answers = runtime.stop_all(&ids, Duration::ZERO);
-    assert_eq!(answers.len(), ids.len());
-    assert_eq!(answers[0], Ok(()));
-    let why = answers[1].as_ref().expect_err("not killed");
-    assert!(why.to_string().contains("kill the lease's cgroup"), "{why}");
-    assert!(answers[2..].iter().all(|answer| answer == &Ok(())));
+    assert_eq!(answers, [Ok(()), Ok(()), Ok(()), Ok(())]);
     assert_eq!(runtime.poll(&killed), Ok(exited(137)));
     assert_eq!(runtime.poll(&other), Ok(Status::Running));
-    for id in [&killed, &no_cgroup, &other] {
+    for id in [&killed, &other] {
+        assert_eq!(runtime.remove(id), Ok(()));
+    }
+}
+
+/// Proves a job whose kill cannot be written (its lease's cgroup is gone) fails its own
+/// answer in a batch, naming the cgroup, while a job beside it that ended already answers
+/// success, and that both are removed after. Catches an error that spreads to the other
+/// answers, and a batch that says it stopped a job it could not signal.
+#[test]
+fn stop_all_fails_only_the_job_whose_kill_cannot_be_written() {
+    let node = Node::new("stop-all-no-cgroup");
+    let mut runtime = node.open_impatient();
+    let no_cgroup = started_and_up(&node, &mut runtime, "n1-stuck");
+    let ended = runtime
+        .create_and_start(&node.spec("n2-exit"))
+        .expect("started");
+    runtime.wait_ended(&ended);
+    std::fs::remove_dir_all(node.cgroup_of(&no_cgroup.0)).expect("remove the cgroup");
+    let answers = runtime.stop_all(&[no_cgroup.clone(), ended.clone()], Duration::ZERO);
+    let why = answers[0].as_ref().expect_err("not killed");
+    assert!(why.to_string().contains("kill the lease's cgroup"), "{why}");
+    assert_eq!(answers[1], Ok(()));
+    for id in [&no_cgroup, &ended] {
         assert_eq!(runtime.remove(id), Ok(()));
     }
 }

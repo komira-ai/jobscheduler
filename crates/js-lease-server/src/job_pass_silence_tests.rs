@@ -276,6 +276,8 @@ async fn a_host_is_ended_at_the_limit_its_welcome_carried() {
         row.silence_limit_ms,
         Some(u64::try_from(DEFAULT_SILENCE_LIMIT.as_millis()).unwrap())
     );
+    // The server's first pass, which starts its count after a boot, comes at the last beat.
+    rig.tick();
 
     rig.advance(DEFAULT_SILENCE_LIMIT - MARGIN);
     rig.tick();
