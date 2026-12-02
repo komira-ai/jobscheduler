@@ -1,6 +1,6 @@
 //! Which hosts the walk judges by memory curve under `--placement-curves on`: only a host whose
 //! agent reports a memory cap on its jobs' slice (`memory-cap-bytes`) at or below the memory the
-//! host offers (`docs/design/memory-over-time.md`, section 3, "Only a capped host is judged by
+//! host offers (`docs/design/memory-over-time.md`, section 1, "Only a capped host is judged by
 //! curve"). Every other host keeps the flat memory test of the room and the scheduler's flat
 //! memory guard, whatever the curve mode. Every walk is a whole walk over open hosts at a farm
 //! time the test sets, as in the tests of the memory charge.

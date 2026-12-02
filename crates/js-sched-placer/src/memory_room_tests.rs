@@ -34,7 +34,7 @@ use super::super::{Placed, recovered_as};
 use super::HostCharge;
 use crate::curves::{CurveHosts, CurveSettings, MemoryCurveHosts};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{queued_of, teach_memory};
@@ -80,12 +80,9 @@ fn row(parts: &[(usize, u64)]) -> Vec<u64> {
     slots
 }
 
-/// A host of 88 cores and `memory_bytes`.
+/// A host of 88 cores and `memory_bytes`, whose agent reports it as the cap of its jobs.
 fn shape(memory_bytes: u64) -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(88_000, memory_bytes, 0, None).unwrap(), caps)
+    capped_shape(88_000, memory_bytes)
 }
 
 /// The settings that name `hosts` for memory and leave the rest as they are by default.

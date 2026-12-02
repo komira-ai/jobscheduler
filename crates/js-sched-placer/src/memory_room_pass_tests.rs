@@ -113,8 +113,8 @@ fn named(named: &[&str]) -> CurveSettings {
     }
 }
 
-/// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores, and its
-/// clock, at [`NOW_MS`].
+/// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores whose agent
+/// reports its 256 GiB as the cap of its jobs, and its clock, at [`NOW_MS`].
 fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
     let clock = ManualClock::new(Timestamp::from_millis(NOW_MS));
     let settings = crate::engine::Settings {
@@ -124,7 +124,7 @@ fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
     let placer = SchedPlacer::new(settings, clock.clone()).with_curve_settings(curve);
     placer
         .engine()
-        .host_up(&host("a"), &shape_of_a(None), at(NOW_MS));
+        .host_up(&host("a"), &shape_of_a(Some(256 * GIB)), at(NOW_MS));
     (placer, clock)
 }
 

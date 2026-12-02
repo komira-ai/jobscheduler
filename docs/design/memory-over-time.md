@@ -12,7 +12,8 @@ reads the non-file memory alone.
 **Changed by the owner's ruling for curves (as komira-ai/jobscheduler#1336 did for CPU):** a class
 is charged its remaining maximum from its first kept memory run, with no count of runs to wait
 for; the six checks of section 4 are measured and counted on `/metrics` and gate nothing; and under
-`on` every curve host books memory by remaining maximum unless `--memory-curve-hosts` names some.
+`on` every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory books memory by remaining maximum unless `--memory-curve-hosts` names some
+(section 1, "Only a capped host is judged by curve"); every other host books it flat.
 Where the sections below say a class books flat until a check holds, or that a host must be named,
 read them as the design this ruling replaced.
 
@@ -52,12 +53,25 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   only where the next job goes.
 - **The kernel can still end a job when a host runs out of memory.** It can do that on a flat host today. Booking
   by curves packs a named host closer to its memory, so the chance of a kill there goes up.
+- **Only a capped host is judged by curve.** A host is judged by its jobs' memory curves only when its agent
+  reports a memory cap on its jobs together (`memory-cap-bytes`: the lowest `memory.max` on the agent's cgroup path,
+  the js-agent package's `MemoryMax=` on `jobscheduler.slice`) at or below the host's memory, which is its
+  schedulable memory plus the share `memory_schedulable_percent` leaves for the system. Every other host keeps
+  the flat memory test and js-sched's flat memory guard, whatever the curve mode: a host whose agent reports no
+  cap (an agent of an earlier release, a host without the package's slice), a value that is not a number of
+  bytes, or a cap above its memory, which bounds nothing it could hold. The reason: on a capped host a wrong curve
+  ends one job inside the slice, which is retried; on a host with no cap it takes the whole host. The cap is read
+  from the host's last hello at each pass (`js host list` lists it), so a host whose agent is updated to report one
+  is judged by curve at the next pass, with no restart of the server. It is the last item of what bounds the
+  chance below, made a condition.
 - **What bounds the chance:**
   - 5% of every host is never booked;
   - 32 GiB of swap, with zswap in front, absorbs a miss before the kernel acts;
   - a host stops taking jobs once its measured memory reaches the booked limit;
   - a class books its curve only after a held-out check of its last 16 runs;
-  - the canary is one host, and the first such kill stops it.
+  - the canary is one host, and the first such kill stops it;
+  - the kernel's cap on the jobs' slice (section 3, step 5), which a host must report to be judged by curve at
+    all.
 - **A job the kernel ends for host memory is retried on another host, not failed.** It was not its fault. Its
   class is taught from the run. The job service has no such path today. Build step 1 adds it, and it is useful on
   flat hosts now.
@@ -477,6 +491,10 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 **What replaces the flat memory guard on a named host.**
 - js-sched's flat guard keeps the sum of every lease's flat memory within the host's memory
   (`flat_memory_refusal`, `crates/js-sched/src/admission/horizon.rs:161-172`). It is on by default.
+- It is skipped only on a host whose agent reports a memory cap at or below the host's memory
+  (`memory-cap-bytes`, "Only a capped host is judged by curve" above). Without the cap, runs that hold more than
+  their curve charges have nothing to end one of them: the host runs out of memory as a whole. With it, the kernel
+  ends a job inside the slice and the host stays up.
 - It exists to bound a memory misfit shared by many keys, which the curves cannot see (`horizon.rs:34-41`), such as
   a toolchain change that raises every class at once.
 - It must be skipped on a named host. Left on, it holds the flat sum to the host's memory, and curves give nothing
@@ -521,6 +539,7 @@ Also flat:
 - a whole-host job;
 - a class with no profile;
 - a host not named;
+- a host whose agent reports no memory cap at or below its memory (section 1);
 - nothing else: as for CPU, a job whose curve fits no host waits for one, and is never booked flat after a wait
   (the CPU wait bound `server.curve_max_wait_seconds` was removed, and memory has none).
 
@@ -549,8 +568,9 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
     reason to decide again, not a hole in the test.
   - **This pass's placements** are added to the host's charge by their rows, so a later placement in the same
     pass is tested against them.
-  - **A host that is not judged** (a reading older than 15 s, a host not named, or `shadow`) keeps today's flat
-    memory test in the room and the store.
+  - **A host that is not judged** (a reading older than 15 s, a host not named, a host whose agent reports no
+    memory cap at or below its memory, or `shadow`) keeps today's flat memory test in the room and the store, and
+    js-sched's flat memory guard.
   - Placement is serial on the store's commit head ([multi-instance.md](multi-instance.md)).
 - **The pass judges memory itself on a named host.** That needs a memory-judged switch beside `set_cpu_judged`
   (`crates/js-sched/src/scheduler/gate.rs:192`).

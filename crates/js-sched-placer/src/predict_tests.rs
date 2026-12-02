@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, NewJob};
 use js_types::{
-    CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Resources, Shape, Slots,
+    CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Shape, Slots,
 };
 
 use super::LiveJob;
 use super::tests::{live as live_leased, reading};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host, hosts};
+use crate::engine::rig::{Tables, at, capped_shape, host, hosts};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{
@@ -35,8 +35,7 @@ const ROOM: u64 = 20 * GIB;
 
 /// A host of 88 cores and 256 GiB.
 fn shape() -> Shape {
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    capped_shape(88_000, 256 * GIB)
 }
 
 /// An engine in mode `curves` over host `a`, booking by curve on the hosts `named` names (every
