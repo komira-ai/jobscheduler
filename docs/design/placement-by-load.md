@@ -275,7 +275,9 @@ and not part of shipping; the off switch keeps the flat rule one setting away.
 
 The job service's live path does not use these lease curves for memory. Its memory shadow
 ([placement-profiles-live.md](placement-profiles-live.md) section 2) projects a job per 2 s slot of its class's
-profile, not by the remaining maximum, and books nothing.
+profile, not by the remaining maximum, and books nothing. On its memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, unless `--memory-curve-hosts` narrows them), the job service
+books memory by each job's memory curve at its own age, per 2 s slot ([memory-over-time.md](memory-over-time.md),
+section 2), not by these lease curves.
 
 ## Starvation
 A host marked for a whole-node request (reserved or draining for a whole-machine, exclusive or VM lease) is excluded **before** the load predicate and before scoring: its load falls as it drains, which would otherwise let the predicate pass it for work that refills it, so the whole-node request would miss its deadline. The existing mark is the gate; the predicate never sees such a host.
@@ -304,7 +306,7 @@ Servable means eligible, not placeable now: the request is servable whenever any
   broken reader on any node with turnover; a node running only leases longer than the span is unchecked and says so, and an agent that lies in both
   places is out of scope.
 - **Scheduler restart or new leader.** Recovered leases count their persisted cost (never recomputed from the current estimator) as uncovered; the first heartbeat
-  after re-registration has no previous reading, so the worker is in fallback for it and measured from the second (about `2W`). After a restart every worker reads as never-measured until its next accepted reading, so recovered leases are charged at the 1000 m fallback floor until the second heartbeat. Never booked-only.
+  after re-registration has no previous reading, so the worker is in fallback for it and measured from the second (about `2W`). After a restart every worker reads as never-measured until its next accepted reading, so recovered leases are charged at the 1000 m fallback floor until that first reading; from it on each is charged its persisted cost until the second reading measures the worker. Never booked-only.
 - **Lease end** removes its cost at the result; a short action therefore costs its prediction for its whole life, which is why the sub-core floor matters.
 
 ## Plumbing
@@ -384,7 +386,7 @@ The rest of the placement's figures are exported in `/metrics` as well (`configu
 
 - *Admission*, from `LoadCounters`: `js_placement_admissions_total`, `_fallback_total` and `_cold_total`; `js_placement_scored_total`; `js_placement_decided_total{key}` (the placements decided by key 1 as `slack`, key 3 as `distrusted`, key 4 as `concentrated` and by `tie-break`; a placement can count under more than one key); `js_placement_score_evaluations_total`; `js_load_readings_total{result}` (`accepted` or `dropped`, which is where a reading that fails the plausibility checks shows); `js_load_floor_windows_total` and `js_load_floor_binds_total`, whose ratio is the share of node-windows where the floor binds.
 - *Per host*, from the scheduler's worker: `js_host_cpu_capacity_millicores` and `js_host_memory_capacity_bytes` (after `memory_schedulable_percent`), `js_host_cpu_measured_millicores` and `js_host_memory_working_set_bytes` (no series before the host has them), `js_host_cpu_predicted_millicores`, `js_host_cpu_uncovered_millicores`, `js_host_memory_predicted_bytes`, `js_host_memory_uncovered_bytes` and `js_host_load_fallback`. Measured CPU over capacity, the working set over `C_mem` and the share of windows above `1 + s_cpu` are the query's to compute from these.
-- *Per host*, from the registry: `js_host_cpu_pressure_some_seconds_total` (the run-queue proxy: the host's `/proc/pressure/cpu` some total, 0 when not measured), `js_host_actions_oom_events_total` (OOM events of the `actions/` cgroup, from `memory.events.local`) and `js_hosts_kept_empty`.
+- *Per host*, from the registry: `js_host_cpu_pressure_some_seconds_total` (the run-queue proxy: the host's `/proc/pressure/cpu` some total, 0 when not measured), `js_host_actions_oom_events_total` (OOM events of the `actions/` cgroup, from `memory.events.local`), `js_host_swap_used_bytes` (the host's swap in use, from `/proc/meminfo`), `js_host_agent_info` (the agent's version, as the label `version`, value 1), `js_host_agent_start_seconds` and `js_host_agent_rss_bytes` (when the agent program started and its own resident memory; none of the three for a lost host) and `js_hosts_kept_empty`.
 - *Per finished run*, for the successful runs freed while the server is serving (a run read from the job store's history at the start is not counted): the histograms `js_run_cpu_mean_over_booked` (`k`), `js_run_cpu_peak_over_mean` (`r`) and `js_run_memory_peak_over_booked` (`k_m`), and `js_run_memory_kills_total`. A run under a second has no CPU sample, so it gives no `k`. Here `p_i` is what the run booked, not a warm prediction: cold bookings and explicit client CPU count too, so the histogram bounds warm `k` from above. `r`'s peak is the agent's five-second window (a run shorter than it reads 1), not the daemon's per-heartbeat read, and `k_m`'s peak is the non-file memory series' peak when the host recorded a whole series, else the group's `memory.peak`.
 - *Per profile check*: `js_curve_checks_total{resource, status}` and `js_curve_overruns_total{resource}`; `js_curve_classes` is written under `shadow` as well as `on`.
 

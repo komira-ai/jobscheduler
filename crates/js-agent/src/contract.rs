@@ -52,8 +52,14 @@
 //!   outside `/work` and a remapped host port at admission.
 //! - `start-fence` is `true` wherever `per-job` is: the agent judges a job start by its
 //!   fence (the job id with the allocation id), keeps the fences it retired in its state root,
-//!   and stops every job after a silence of the server
-//!   ([`js_agent_wire::START_FENCE_CAPABILITY`]). An operator cannot set it.
+//!   and starts nothing after a silence of the server, keeping its running jobs until the job
+//!   bound ([`js_agent_wire::START_FENCE_CAPABILITY`]). An operator cannot set it.
+//! - `silence-bound` is `true` wherever `per-job` is: when the welcome carries the server's
+//!   silence limit, the agent stops every job it holds, together, before the server ends them
+//!   (the limit less the stop grace less 70 s after the last 200 welcome or heartbeat answer),
+//!   and a welcome without the limit leaves them running
+//!   ([`js_agent_wire::SILENCE_BOUND_CAPABILITY`]). The server ends a host's jobs for silence
+//!   only for a host that reports it. An operator cannot set it.
 //! - `held-beat` is `true` wherever `per-job` is: the session sends its next heartbeat at
 //!   once after a reply the server held open ([`js_agent_wire::HELD_BEAT_CAPABILITY`]).
 //! - `dispatch-poll` is `true` wherever `per-job` is: the agent polls
@@ -77,6 +83,16 @@
 //!   [`crate::fuse_env`]); a flag whose probe fails is a warning naming what is missing and
 //!   reports neither. A server sends a start with `fuse` only to a host that reports
 //!   `fuse-jobs`. An operator cannot set either.
+//! - `unix-sockets` is `true` for a native agent whose `--native-network` ceiling is `loopback`
+//!   or above: it runs a native job at the network level `loopback_unix` (loopback and Unix
+//!   sockets below the run's own directory). An agent from before the level cannot decode such
+//!   a start, so a server sends one only to a host that reports it. An operator cannot set it.
+//! - `local-mounts` is `true` for every native agent: it runs a native job that asks for
+//!   `local_mounts` (a file system mounted at a directory strictly below its run directory)
+//!   and unmounts everything mounted there when the run ends, before the outputs are
+//!   collected. An agent from before the field ignores it and runs the job with every mount
+//!   denied, so a server sends the field only to a host that reports it. An operator cannot
+//!   set it.
 //! - `mount-provider.<name>` is `true` for each node-local mount provider the agent was
 //!   given (`--mount-provider`), where it reports `layered-rootfs` (a provider's tree is a
 //!   layer or a mount of the job): a crun agent whose kernel has the calls, and a native
@@ -85,7 +101,7 @@
 
 use js_agent_wire::{
     DISPATCH_CAPABILITY, HELD_BEAT_CAPABILITY, Hello, LOAD_ADMISSION_CAPABILITY,
-    PER_JOB_CAPABILITY, START_FENCE_CAPABILITY,
+    PER_JOB_CAPABILITY, SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, RUN_FILES, mount_provider_key};
 
@@ -97,7 +113,8 @@ mod container;
 pub(crate) use container::{ToolkitHook, report, report_fuse, report_host_jobs};
 
 /// Says that the agent takes the job-keyed start and stop, that it fences them (it refuses a
-/// start whose fence it retired and stops its jobs after a silence), and that it beats again
+/// start whose fence it retired and starts nothing after a silence), that it stops its jobs
+/// at the job bound the welcome's silence limit sets (`silence-bound`), that it beats again
 /// at once after a held reply (`held-beat`, the session's), and that it polls the dispatch
 /// route when its welcome says the server serves it (`dispatch-poll`, [`crate::dispatch`]), and
 /// that it admits a job start by the job service's placement, never refusing one for the
@@ -110,6 +127,9 @@ pub(crate) fn report_per_job(hello: &mut Hello) {
     hello
         .capabilities
         .insert(START_FENCE_CAPABILITY.to_owned(), FLAG_SET.to_owned());
+    hello
+        .capabilities
+        .insert(SILENCE_BOUND_CAPABILITY.to_owned(), FLAG_SET.to_owned());
     hello
         .capabilities
         .insert(HELD_BEAT_CAPABILITY.to_owned(), FLAG_SET.to_owned());
@@ -148,13 +168,24 @@ pub(crate) fn report_mount_providers(hello: &mut Hello, providers: &MountProvide
 }
 
 /// The job half of a native agent's hello: `per-job`, `start-fence`, `held-beat`,
-/// `dispatch-poll` and `layered-rootfs`.
+/// `dispatch-poll` and `layered-rootfs`, and what it can give a job beyond a network level and
+/// mounts of host paths: `local-mounts`, and `unix-sockets` when `unix_sockets` says the agent
+/// runs the level `loopback_unix` (its `--native-network` ceiling is `loopback` or above: a
+/// ceiling of `off` leaves a job no network, loopback included, so the level is refused there).
 /// The native runtime takes the job-keyed start (a bundle image with a `run`) and gives a
 /// job mounts of host paths below `/work`; layers are refused at admission.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn report_native_jobs(hello: &mut Hello) {
+pub(crate) fn report_native_jobs(hello: &mut Hello, unix_sockets: bool) {
     report_per_job(hello);
     report_layered(hello, true);
+    hello
+        .capabilities
+        .insert(js_caps::LOCAL_MOUNTS.to_owned(), FLAG_SET.to_owned());
+    if unix_sockets {
+        hello
+            .capabilities
+            .insert(js_caps::UNIX_SOCKETS.to_owned(), FLAG_SET.to_owned());
+    }
 }
 
 /// Says that the agent writes a start's run files, when it has a files root (`run_files`);

@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use js_agent_wire::{
-    GpuDevice, Heartbeat, HeldRun, HeldState, Hello, Isolation, JobSpec, LeaseClock, LeaseMinute,
-    Limits, Mount, NodeLoad, Outcome, Phase, ProtocolRange, RunResult, Taint, ValidationError,
-    Welcome, WireShape,
+    BookedResources, GpuDevice, Heartbeat, HeldRun, HeldState, Hello, Isolation, JobSpec,
+    JobStartSpec, LeaseClock, LeaseMinute, Limits, Mount, NodeLoad, Outcome, Phase, ProtocolRange,
+    RunResult, Taint, ValidationError, Welcome, WireShape,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +27,8 @@ pub fn hello() -> Hello {
         host_id: "mac-01".into(),
         pool: "builders".into(),
         agent_version: "0.1.0".into(),
+        swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 8000,
@@ -44,7 +46,6 @@ pub fn hello() -> Hello {
             model: "A100".into(),
             memory_bytes: 1 << 36,
         }],
-        accepts_host_credential: false,
         labels: map(&[("rack", "r1")]),
         phase: Phase::Serving,
         held: vec![HeldRun {
@@ -80,7 +81,6 @@ pub fn job() -> JobSpec {
         labels: map(&[("team", "infra")]),
         heartbeat_seq: 7,
         files: Vec::new(),
-        valid_for_ms: 10_000,
         bundle: None,
         native: None,
         network: Default::default(),
@@ -88,6 +88,44 @@ pub fn job() -> JobSpec {
         run: None,
         os: None,
         arch: None,
+    }
+}
+
+/// A job start with a pinned image and booked resources, every optional field unset.
+pub fn job_start() -> JobStartSpec {
+    JobStartSpec {
+        egress_class: None,
+        principal: None,
+        job_id: "job-1".into(),
+        allocation_id: "0123456789abcdef0123456789abcdef".into(),
+        image:
+            "ubuntu:24.04@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                .into(),
+        command: vec!["make".into(), "all".into()],
+        run: None,
+        os: None,
+        arch: None,
+        env: BTreeMap::new(),
+        files: Vec::new(),
+        booked: BookedResources {
+            cpu_millis: 2000,
+            memory_bytes: 1 << 30,
+            disk_bytes: None,
+            gpu_indices: vec![0],
+        },
+        wall_ms: 60_000,
+        network: Default::default(),
+        ports: Vec::new(),
+        log_sink: None,
+        kind: Default::default(),
+        isolation: Default::default(),
+        layers: Vec::new(),
+        mounts: Vec::new(),
+        host_ports: Vec::new(),
+        placed_at_ms: None,
+        fuse: false,
+        xcode: None,
+        sizing: None,
     }
 }
 
@@ -144,6 +182,8 @@ pub fn load() -> NodeLoad {
         working_set_bytes: 3 << 30,
         active_file_bytes: 1 << 20,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: vec!["3-4".into()],
         clocks: vec![LeaseClock {
@@ -179,8 +219,8 @@ pub fn welcome() -> Welcome {
         grace_ms: 15_000,
         pool: "builders".into(),
         session: "s3cret-0".into(),
-        host_credential: None,
         dispatch_poll: false,
+        silence_limit_ms: None,
     }
 }
 

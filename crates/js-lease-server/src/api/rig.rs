@@ -95,6 +95,8 @@ impl Rig {
             host_id: "a".into(),
             pool: "builders".into(),
             agent_version: "0.1.0".into(),
+            swap_bytes: None,
+            agent_start_secs: None,
             instance: None,
             shape: WireShape {
                 cpu_millis: 8000,
@@ -110,7 +112,6 @@ impl Rig {
             labels: Default::default(),
             phase: Phase::Serving,
             held: Vec::new(),
-            accepts_host_credential: false,
             identity: None,
         };
         let agents = Agents::over(registry.clone(), &shared_clock, &dir);

@@ -202,6 +202,17 @@ root-owned directory with a file in it, and to `..`, one level down as well; `re
 root delete them and the targets keep their content, owner and mode). A 0700 secrets directory therefore stays 0700, and is bound from
 a path the job's ids can reach.
 
+The modes keep out other users, not another run: every crun run is handed its files as the same
+job ids (the job user's first subordinate id plus the container's user), so a run that could name
+another run's file would own it. What keeps one run's secret from another is that each container
+is bound its own run's directory at `/run/js-files` and nothing else of the files root, the files
+root lies in no mount root, and each container has a pid namespace of its own, so
+`/proc/<pid>/root` reaches no other container's mounts. Proven over a real `crun` by
+`crun_runtime::files::secret_of_job_a_unreadable_by_job_b` (two runs at once; the second reads its
+own secret, lists only its own file, finds neither the first run's directory nor the files root by
+their host paths, and the first run's secret is in nothing it printed). A per-run user is not built
+(see "Residual risk").
+
 Shape differences: B calls `hand_over` itself (it is root). A cannot give files to a subordinate
 id without `CAP_CHOWN`; A hands the directory over through `js-contain`'s give helper (the same
 helper container that gives the lease directories) and removes it through `Oci::remove_dir`,
@@ -380,8 +391,23 @@ run ids are not random. The lease server mints them as `run-<term>-<count>` (`mi
 and are no secret; the root's `0711` mode (no listing) and the job's mount namespace are the only things that
 hide another run's name. A per-job user or a per-job subordinate range would close it and is not part of B.
 
-Besides these: in B the pulls (`js-oci`) would run as root in the daemon; run them as the job user
-(the `image-pull` verb started through the same hook) rather than in the root process.
+Besides these: the pulls (`js-oci`) run as the job user, not in the root process. The image store's
+source in the agent and in `js-agent image-pull` is `JobFetch` (`crates/js-agent/src/image/fetch.rs`):
+for each image it starts the agent's own hidden verb `__image-fetch` with the same `JobDrop`
+(`Oci::job_drop`'s inputs: `OciConfig::job_user` and `id_tool_path`; its steps and environment,
+`JobDrop::in_child` and `JobDrop::environment`, through the agent's one spawner,
+`js_mac_session::disclaim::Program::with_steps`), hands it the request on its
+standard input (the allow-list carries registry credentials, which a command line would show every
+user), and gives it the blobs directory by descriptor for the fetch. The network, the registry's
+answers and every digest check run in that process. The root process then takes the directory back
+before it reads anything in it, opens each layer it was told of without following a link (a regular
+file named `<n>.tar` or `<n>.tar.gz`, in order), gives it back to itself by descriptor, and copies the
+kept config, at most the config limit, to the agent's directory of configs. What stays root is what
+needs root: the stage handed to the subordinate id, the publish, the removals. Tests:
+`the_fetch_of_a_root_pull_runs_as_the_job_user_with_a_clean_environment` (`pull_root`, under sudo)
+reads from the fetch process itself the ids, groups, working directory and environment it was started
+with, and that the root process asked the registry nothing; the unit tests of `tests/image/fetch.rs`
+cover the hand-over, the checks of the names and files, and the verb.
 
 ## 5. Which later pull request takes which option
 
@@ -413,8 +439,8 @@ The owner chose B: take the right-hand column. The left one is the hardening pat
    init-namespace and state-directory duties need nothing new.
 4. **B makes the give and the clean simpler**: root `chown`s and `unlinkat`s directly.
 
-Open items for B (section 4, duty 7): the pull as the job user, and the farm's AppArmor policy (a `crun`
-profile or a sysctl decision before P12a). The keeper and the unpack helper as the job user are done (duty 7); the cgroup hand-over is
+Open item for B (section 4, duty 7): the farm's AppArmor policy (a `crun`
+profile or a sysctl decision before P12a). The keeper, the unpack helper and the pull as the job user are done (duty 7); the cgroup hand-over is
 `CrunRuntime`'s; the `crun` path check is the agent's start check.
 
 **Hardening path (A).** What A would still give is that an agent compromise (it handles the lease
@@ -440,6 +466,7 @@ Proven in CI (the `agent-privilege` job and the `test` job):
 - Duty 6 (read side): `CAP_NET_ADMIN` is the cost of reading the firewall.
 
 - The keeper as the job user (`root_daemon`, under sudo).
+- The pull's registry fetch as the job user, in a process of its own (`pull_root`, under sudo).
 - Option B end to end with a real `crun`, with the AppArmor restriction on: the namespace maps onto the
   job user's subordinate range, the job is unprivileged, `Oci::new`'s search check against a `0711`
   root, and the control that a copy of `crun` is refused (duty 7). The privilege drop of every `crun`

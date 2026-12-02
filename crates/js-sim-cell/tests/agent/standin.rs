@@ -13,6 +13,7 @@ use js_agent_wire::{Heartbeat, Hello};
 use js_sim::{Event, Faults, Node, NodeId, NodeInput, Output, Sim};
 use js_sim_cell::bus::{self, SERVER};
 use js_sim_cell::{AgentNode, AgentSpec, CallId, Ledger, Msg, Route};
+use js_types::HostId;
 use js_types::sched::{Effect, FarmTime, StateMachine};
 use serde_json::{Value, json};
 
@@ -66,6 +67,9 @@ pub struct Script {
     pub hellos: BTreeMap<u64, HelloAnswer>,
     /// The answer to the heartbeat of each number, from 1.
     pub beats: BTreeMap<u64, BeatAnswer>,
+    /// The silence limit, in milliseconds, the welcome to the hello of each number, from 1,
+    /// carries; a welcome to a hello not named here carries none.
+    pub limits: BTreeMap<u64, u64>,
 }
 
 impl Script {
@@ -100,10 +104,10 @@ pub enum Call {
     Beat(Box<Heartbeat>),
 }
 
-/// One call, when it arrived, and the bearer it carried.
+/// One call, when it arrived, and the host certificate it presented.
 pub struct Received {
     pub at: FarmTime,
-    pub bearer: String,
+    pub certificate: Option<HostId>,
     pub call: Call,
 }
 
@@ -168,11 +172,11 @@ impl StandIn {
         self.beats().into_iter().map(|(at, _)| at).collect()
     }
 
-    /// The run ids of the results each heartbeat carried, in order.
+    /// The job ids of the results each heartbeat carried in its `jobs`, in order.
     pub fn results(&self) -> Vec<Vec<String>> {
         let each = |(_, beat): (u64, &Heartbeat)| {
-            let runs = beat.results.iter().map(|result| result.run_id.clone());
-            runs.collect()
+            let held = beat.jobs.iter().filter(|job| job.result.is_some());
+            held.map(|job| job.job_id.clone()).collect()
         };
         self.beats().into_iter().map(each).collect()
     }
@@ -207,15 +211,19 @@ impl StandIn {
 
     fn welcome(&mut self, interval_ms: u64) -> String {
         self.epoch += 1;
-        let welcome = json!({
+        let mut welcome = json!({
             "protocol": 1,
             "epoch": self.epoch,
             "heartbeat_interval_ms": interval_ms,
             "grace_ms": interval_ms * 3,
             "pool": POOL,
             "session": format!("{SESSION_PREFIX}{}", self.epoch),
+            // What a server of the release before this one sent: this release ignores it.
             "host_credential": "standin-credential-the-agent-never-keeps",
         });
+        if let Some(limit) = self.script.limits.get(&self.hellos) {
+            welcome["silence_limit_ms"] = json!(limit);
+        }
         welcome.to_string()
     }
 
@@ -282,7 +290,7 @@ impl StandIn {
         let Msg::Request {
             id,
             route,
-            bearer,
+            certificate,
             body,
         } = msg
         else {
@@ -307,7 +315,7 @@ impl StandIn {
         };
         self.received.push(Received {
             at: now,
-            bearer,
+            certificate,
             call,
         });
     }

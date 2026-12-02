@@ -19,7 +19,9 @@ pub enum Reason {
     /// The flags file now in place cannot be used by the agent: it does not parse as the agent's
     /// flags, or names no usable host id.
     BadConfig,
-    /// The unit could not be stopped, or did not stop in time.
+    /// The unit could not be stopped, or did not stop in time; or a hand-over in place could not
+    /// be asked for (the request could not be written, looked at or removed, or the signal was
+    /// refused) or was not taken in time.
     StopFailed,
     /// The unit could not be started, did not become active in time, or ran and died.
     StartFailed,

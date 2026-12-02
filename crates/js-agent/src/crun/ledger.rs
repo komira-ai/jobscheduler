@@ -29,15 +29,37 @@
 //! writes a whole new file and renames it over, so a reader sees the old sidecar or the new
 //! one.
 //!
+//! # Durability
+//!
+//! No write of the ledger is synced to the disk. A successor after the agent's own end
+//! reads what it wrote from the page cache, whole, and a lease outlives only the agent, never
+//! the host: after the host stopped no supervisor, container or cgroup is left, so no run can
+//! be taken over, and what is on the disk is removed by name. The ledger is on the scratch
+//! file system, where a sync waits for every job's writes to reach the disk (a scratch on a
+//! loop device flushes the whole backing file), and a start that waited on one waited behind
+//! the jobs that ran beside it. What a host that stopped can leave instead:
+//!
+//! - a sidecar that is gone: the lease of this agent's name with no sidecar is removed
+//!   ([`Reason::NoRecord`]);
+//! - a starting sidecar where the running one was written, or a sidecar of a lease that was
+//!   removed: it is not taken over (its container never started, or its places are gone) and
+//!   is removed with what is left of its lease;
+//! - a sidecar of this agent's lease name that is empty, zeroes, or JSON cut short (its name
+//!   reached the disk and its body did not): it is *torn*, and its lease is removed by its
+//!   name, its image's pin with it ([`Read::Torn`]). The ledger never writes such a file in
+//!   place (it publishes a whole one), so only the host's stop makes one.
+//!
 //! # What is left alone
 //!
 //! A file that is not a well-formed sidecar of the name it carries (not a regular file,
 //! too large, not the JSON of an [`Entry`], a lease name that is not the one its agent and
 //! run id give) is [`Left::Malformed`]; a well-formed one of another agent is
 //! [`Left::Foreign`]. Neither is read further, removed, or followed, and both are reported.
+//! A torn sidecar of this agent (see Durability) is not malformed: a sidecar a later form
+//! wrote is whole JSON, which a torn one is not.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -54,6 +76,10 @@ pub(super) const DIR: &str = "oci-labels";
 
 /// What a sidecar's name ends with.
 const SUFFIX: &str = ".json";
+
+/// Why a torn sidecar's lease is removed (see Durability).
+pub(super) const TORN: &str =
+    "its sidecar is empty or cut short: the host stopped before it was written out";
 
 /// The longest sidecar that is read: a lease's labels are far smaller.
 const MAX_BYTES: u64 = 64 * 1024;
@@ -288,12 +314,16 @@ pub(super) enum Read {
     Foreign(Entry),
     /// Not a sidecar.
     Malformed(String),
+    /// A sidecar of this agent's lease name whose body a host's stop lost (see Durability):
+    /// the sidecar of that lease in the state starting, with no labels but the agent's.
+    Torn(Entry),
 }
 
 /// The sidecars found: this agent's, and the files left alone.
 #[derive(Debug, Default)]
 pub(super) struct Survey {
     pub(super) mine: Vec<Entry>,
+    pub(super) torn: Vec<Entry>,
     pub(super) left: Vec<Left>,
 }
 
@@ -423,18 +453,8 @@ impl Ledger {
     ///
     /// # Errors
     /// The name is not a lease's, a sidecar of that name exists (`AlreadyExists`), or the
-    /// write failed. A sidecar that could not be made durable is removed again.
+    /// write failed.
     pub(super) fn record(&self, entry: &Entry) -> io::Result<()> {
-        self.record_synced(entry, Self::sync)
-    }
-
-    /// [`Ledger::record`] with the making of the directory durable given, so that a test
-    /// can fail it.
-    pub(super) fn record_synced(
-        &self,
-        entry: &Entry,
-        sync: fn(&Self) -> io::Result<()>,
-    ) -> io::Result<()> {
         let path = self.path_of(&entry.name)?;
         let tmp = self.dir.join(format!(".{}.tmp", entry.name));
         let body = serde_json::to_vec(entry).map_err(io::Error::other)?;
@@ -446,25 +466,15 @@ impl Ledger {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)
-            .and_then(|mut file| {
-                file.write_all(&body)?;
-                file.sync_all()
-            })
+            .and_then(|mut file| file.write_all(&body))
             // Fails when the sidecar exists: one name is never recorded twice.
             .and_then(|()| fs::hard_link(&tmp, &path));
         let _ = fs::remove_file(&tmp);
-        written?;
-        // A sidecar that is not durable is not kept: the call fails, and the name can be
-        // recorded again.
-        let synced = sync(self);
-        if synced.is_err() {
-            let _ = fs::remove_file(&path);
-        }
-        synced
+        written
     }
 
     /// Replaces the sidecar of `entry.name` with `entry`, whole or not at all: a new file is
-    /// written, made durable and renamed over the old one, and the directory is made durable.
+    /// written and renamed over the old one.
     ///
     /// # Errors
     /// The name is not a lease's, or the write failed (the old sidecar is then as it was).
@@ -478,17 +488,13 @@ impl Ledger {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)
-            .and_then(|mut file| {
-                file.write_all(&body)?;
-                file.sync_all()
-            })
+            .and_then(|mut file| file.write_all(&body))
             .and_then(|()| fs::rename(&tmp, &path));
         // A file that was not renamed over is nobody's.
         if written.is_err() {
             let _ = fs::remove_file(&tmp);
         }
-        written?;
-        self.sync()
+        written
     }
 
     /// Removes the sidecar of `name`; one that is not there is removed already.
@@ -497,16 +503,9 @@ impl Ledger {
     /// The name is not a lease's, or the file could not be removed.
     pub(super) fn forget(&self, name: &str) -> io::Result<()> {
         match fs::remove_file(self.path_of(name)?) {
-            Ok(()) => {}
-            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(why) => return Err(why),
+            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+            _ => Ok(()),
         }
-        self.sync()
-    }
-
-    /// Makes the directory's entries durable.
-    fn sync(&self) -> io::Result<()> {
-        File::open(&self.dir)?.sync_all()
     }
 
     /// Reads the sidecar of the lease `name`; `None` if there is no file of that name.
@@ -518,23 +517,47 @@ impl Ledger {
         if fs::symlink_metadata(&path).is_err() {
             return None;
         }
-        Some(self.classify(self.load(name, &path)))
+        Some(self.load(name, &path))
     }
 
-    /// Whose a sidecar that was read is.
-    fn classify(&self, loaded: Result<Entry, String>) -> Read {
-        match loaded {
+    /// Reads the file `path`, which must be the sidecar of the lease `stem`, and says whose
+    /// it is.
+    fn load(&self, stem: &str, path: &Path) -> Read {
+        let body = match body_of(path) {
+            Ok(body) => body,
+            Err(why) => return Read::Malformed(why),
+        };
+        if let Some(entry) = self.torn(stem, &body) {
+            return Read::Torn(entry);
+        }
+        match Self::parse(stem, &body) {
             Ok(entry) if entry.agent == self.agent => Read::Mine(entry),
             Ok(entry) => Read::Foreign(entry),
             Err(why) => Read::Malformed(why),
         }
     }
 
-    /// Reads the file `path`, which must be the sidecar of the lease `stem`.
-    fn load(&self, stem: &str, path: &Path) -> Result<Entry, String> {
-        let body = body_of(path)?;
+    /// The sidecar in the state starting of the lease `stem`, when `body` is a torn sidecar
+    /// of it (see Durability): `stem` is a lease name this agent gives, and `body`, less the
+    /// zeroes it ends in, is empty or JSON cut short.
+    fn torn(&self, stem: &str, body: &[u8]) -> Option<Entry> {
+        let end = body
+            .iter()
+            .rposition(|byte| *byte != 0)
+            .map_or(0, |at| at + 1);
+        let body = &body[..end];
+        let cut = body.is_empty()
+            || serde_json::from_slice::<serde_json::Value>(body).is_err_and(|why| why.is_eof());
+        let prefix = format!("{NAME_PREFIX}{}-", agent_tag(&self.agent));
+        let run_id = stem.strip_prefix(&prefix).filter(|_| cut)?;
+        container_name(&self.agent, run_id).ok()?;
+        Some(Entry::new(&self.agent, run_id, stem, &BTreeMap::new()))
+    }
+
+    /// The sidecar `body`, which must be of the lease `stem`.
+    fn parse(stem: &str, body: &[u8]) -> Result<Entry, String> {
         let entry: Entry =
-            serde_json::from_slice(&body).map_err(|why| format!("it is not a sidecar: {why}"))?;
+            serde_json::from_slice(body).map_err(|why| format!("it is not a sidecar: {why}"))?;
         if !(OLDEST..=VERSION).contains(&entry.version) {
             return Err(format!("its form is version {}", entry.version));
         }
@@ -601,8 +624,9 @@ impl Ledger {
                 });
                 continue;
             };
-            match self.classify(self.load(stem, &path)) {
+            match self.load(stem, &path) {
                 Read::Mine(entry) => survey.mine.push(entry),
+                Read::Torn(entry) => survey.torn.push(entry),
                 Read::Foreign(entry) => survey.left.push(Left::Foreign {
                     path,
                     agent: entry.agent,
@@ -648,8 +672,16 @@ impl Ledger {
             },
             adopted: Vec::new(),
         };
-        for entry in survey.mine {
-            let reason = match judge(&entry) {
+        let torn = survey
+            .torn
+            .into_iter()
+            .map(|entry| (entry, Err(Reason::Inconsistent(TORN.to_owned()))));
+        let judged = survey.mine.into_iter().map(|entry| {
+            let judged = judge(&entry);
+            (entry, judged)
+        });
+        for (entry, judged) in torn.chain(judged) {
+            let reason = match judged {
                 Ok(kept) => {
                     swept.report.adopted.push(entry.run_id);
                     swept.adopted.push(kept);

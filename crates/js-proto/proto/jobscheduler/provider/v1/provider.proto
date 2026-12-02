@@ -23,6 +23,19 @@
 // - Mount answers once the tree can be opened (its files may still be filling: an open of
 //   one waits for it), or within 30 seconds UNAVAILABLE, and the agent asks again; a tree
 //   that will never be ready is refused FAILED_PRECONDITION.
+// - What the agent makes of a failure of Prepare or Mount: INVALID_ARGUMENT says the
+//   request is wrong in itself (a ref no provider can read, a message it cannot parse) and
+//   fails the start as the job's own fault, never retried (provider-refused);
+//   FAILED_PRECONDITION says the provider cannot serve it in its present state (a source
+//   it does not hold as prepared, one prepared with another ref, a tree it will not make
+//   here) and fails the start as the host's, so the job is placed again on another host
+//   (provider-failed), but for the first Mount of a source answered so: a provider that
+//   restarted holds no source as prepared, so that source is asked from the start again
+//   (Prepare, then Mount) as after an UNAVAILABLE Mount, and only a second
+//   FAILED_PRECONDITION to its Mount fails the start; every other code, and no answer
+//   within the call's bound, is asked again until the agent's wait for the provider ends
+//   (input-unavailable, also the host's). A provider answers INVALID_ARGUMENT only when
+//   every provider would refuse the same request.
 // - Release of a source the provider does not know succeeds, and so does one that arrives
 //   while the source's Prepare is still being answered: the provider ends what the Prepare
 //   began. It answers within 5 seconds.
@@ -70,6 +83,26 @@ message Source {
   // attempt leaves a later attempt's tree in place. A provider that does not read the field
   // takes the two for one source, as before it.
   uint64 attempt = 4;
+  // Whether the client that submitted the job is trusted, as the job service's configuration
+  // says of it (the `trusted` key of the client's table). The service sets it; the job's
+  // request never names it. The agent sends the same class in every call of one attempt of
+  // a source (Prepare, Mount and Release), so a provider can keep what an untrusted job
+  // writes apart from what a trusted one writes. A provider may refuse a Prepare of a
+  // source already prepared with another class, as it refuses another ref. Sweep names no
+  // source and carries none. UNSPECIFIED is what an agent or a job service from before the
+  // field sends: a provider reads it as untrusted. A provider that does not read the field
+  // ignores it.
+  PrincipalClass principal_class = 5;
+}
+
+// Whether the client of a job is trusted.
+enum PrincipalClass {
+  // Not given: read as untrusted.
+  PRINCIPAL_CLASS_UNSPECIFIED = 0;
+  // A client the job service's configuration marks trusted.
+  PRINCIPAL_CLASS_TRUSTED = 1;
+  // Any other client.
+  PRINCIPAL_CLASS_UNTRUSTED = 2;
 }
 
 // How the job will use the tree.

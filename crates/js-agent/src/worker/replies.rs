@@ -4,26 +4,25 @@
 use js_agent_wire::{Command, HeartbeatReply, JobUsage, Taint};
 
 use crate::health::one_line;
-use crate::lifecycle::{Event, JobBooking, Lifecycle};
+use crate::lifecycle::{Event, JobBooking, Lifecycle, StartTimeline};
 
-/// A reply that stops every run and every job `life` holds.
+/// A reply that stops every job `life` holds.
 pub(super) fn stops(life: &Lifecycle) -> HeartbeatReply {
-    let runs = life
-        .held()
-        .into_iter()
-        .map(|run| Command::Stop { run_id: run.run_id });
-    let jobs = life
+    let commands = life
         .held_jobs()
         .into_iter()
-        .map(|job| Command::JobStop { job_id: job.job_id });
-    let commands = runs.chain(jobs).collect();
+        .map(|job| Command::JobStop {
+            job_id: job.job_id,
+            reason: None,
+        })
+        .collect();
     HeartbeatReply {
         commands,
         ..HeartbeatReply::default()
     }
 }
 
-/// `reply` with each `Start` and `JobStart` made an unknown command (so the places of the
+/// `reply` with each `JobStart` made an unknown command (so the places of the
 /// others, which a refusal is logged by, stay), and a line for each.
 pub(super) fn without_starts(mut reply: HeartbeatReply) -> (HeartbeatReply, Vec<String>) {
     let mut lines = Vec::new();
@@ -31,13 +30,6 @@ pub(super) fn without_starts(mut reply: HeartbeatReply) -> (HeartbeatReply, Vec<
         .commands
         .into_iter()
         .map(|command| match command {
-            Command::Start(spec) => {
-                lines.push(format!(
-                    "draining: the start of {} is not taken",
-                    spec.run_id
-                ));
-                Command::Unknown
-            }
             Command::JobStart(spec) => {
                 lines.push(format!(
                     "draining: the start of job {} is not taken",
@@ -51,23 +43,67 @@ pub(super) fn without_starts(mut reply: HeartbeatReply) -> (HeartbeatReply, Vec<
     (reply, lines)
 }
 
-/// One line for each event. The text stays on the host (a finding holds what the engine
-/// said), and no event holds a token, a session secret or a job's labels. The line of a new
-/// taint says what it is in plain words (see [`tainted`]), and the line of a result is one of
-/// `key=value` words (see [`result_line`]); every other event is its debug text.
+/// The lines of the events, in order: one for each event, and for a start a second after its
+/// own. The text stays on the host (a finding holds what the engine said), and no event holds
+/// a token, a session secret or a job's labels. The line of a new taint says what it is in
+/// plain words (see [`tainted`]), and the line of a result is one of `key=value` words (see
+/// [`result_line`]); every other event is its debug text, and a start's is followed by the
+/// line of its step durations (see [`start_line`]).
 pub(super) fn describe(events: &[Event]) -> Vec<String> {
     events
         .iter()
-        .map(|event| match event {
-            Event::Tainted { taint, detail } => tainted(taint, detail.as_deref()),
+        .flat_map(|event| match event {
+            Event::Tainted { taint, detail } => vec![tainted(taint, detail.as_deref())],
             Event::ResultReady {
                 run_id,
                 booked,
                 usage,
-            } => result_line(run_id, booked, usage.as_ref()),
-            other => format!("job: {other:?}"),
+            } => vec![result_line(run_id, booked, usage.as_ref())],
+            Event::Started {
+                run_id, timeline, ..
+            } => vec![format!("job: {event:?}"), start_line(run_id, timeline)],
+            other => vec![format!("job: {other:?}")],
         })
         .collect()
+}
+
+/// The line of a start's step durations, as `key=value` words, `-` for what is not known:
+///
+/// `job: start run=<id> placed_to_received_ms=<ms> <step>_ms=<ms> ... start_ms=<ms>`
+///
+/// `placed_to_received_ms` is from the server's placement of the job to the arrival of the
+/// reply that carried its start ([`StartTimeline::placed_at_ms`] to
+/// [`StartTimeline::received_at_ms`]); it spans the server's clock and the host's, so the skew
+/// between them is in it, and it is negative when the host's clock is that far behind. Each
+/// `<step>_ms` is how long the step took on the host's clock alone: from the step before it
+/// (the arrival for the first) to the step, in the order the steps were done
+/// ([`StartTimeline::steps`]); a clock that stepped back gives 0. `start_ms` is from the
+/// arrival to the last step, the runtime's create (`created`) for a start that got that far.
+/// The run id is an id of the wire's grammar and the steps' names are words of the lifecycle's,
+/// so the line is one line.
+fn start_line(run_id: &str, timeline: &StartTimeline) -> String {
+    let placed_to_received = timeline
+        .placed_at_ms
+        .zip(timeline.received_at_ms)
+        .map(|(placed, received)| (i128::from(received) - i128::from(placed)).to_string());
+    let mut words = vec![
+        format!("run={run_id}"),
+        format!(
+            "placed_to_received_ms={}",
+            placed_to_received.unwrap_or_else(|| "-".to_owned())
+        ),
+    ];
+    let mut before = 0;
+    for (step, at) in &timeline.steps {
+        words.push(format!("{step}_ms={}", at.saturating_sub(before)));
+        before = *at;
+    }
+    let last = timeline.steps.last().map(|(_, at)| at.to_string());
+    words.push(format!(
+        "start_ms={}",
+        last.unwrap_or_else(|| "-".to_owned())
+    ));
+    format!("job: start {}", words.join(" "))
 }
 
 /// The line of a job's result: what it booked, where the booking came from, what its control

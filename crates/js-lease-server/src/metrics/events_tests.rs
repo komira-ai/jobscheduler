@@ -14,7 +14,7 @@ use js_types::HostId;
 use js_types::Monotonic;
 
 use super::*;
-use crate::agent_api::job_rig::{FakeAgent, Rig, clocked_rig, spec, whole_rig};
+use crate::agent_api::job_rig::{FakeAgent, Rig, clocked_rig, spec, spec_once, whole_rig};
 use crate::job_expiry::JobLimits;
 
 /// The meter's clock: each reading is 7 ms after the one before it.
@@ -50,10 +50,15 @@ fn counted(recorder: &Recorder) -> ([u64; 5], u64, u64) {
 }
 
 fn queue(rig: &Rig, id: &str) -> JobId {
+    queue_with(rig, id, spec())
+}
+
+/// The queued job `id` under `spec`.
+fn queue_with(rig: &Rig, id: &str, spec: js_jobs::JobSpec) -> JobId {
     let id = JobId::parse(id).unwrap();
     let new = NewJob {
         id: Some(id.clone()),
-        spec: spec(),
+        spec,
         priority: 0,
         client: None,
     };
@@ -66,7 +71,9 @@ fn queue(rig: &Rig, id: &str) -> JobId {
 /// duration by the meter's clock, and a pass that fails as a failed write, still timed, its
 /// start failures committed before the failure counted. It catches a pass whose start failures
 /// are not counted or counted under the wrong code, a failed pass left uncounted, and the ends
-/// of a failed pass that committed and are never counted.
+/// of a failed pass that committed and are never counted. The placed job asks for one attempt
+/// (`spec_once`), so its start timeout ends it, where the farm would requeue a job with no policy
+/// and count no start failure.
 #[test]
 fn a_job_pass_counts_its_start_failures_its_duration_and_its_failure() {
     let limits = JobLimits {
@@ -77,7 +84,7 @@ fn a_job_pass_counts_its_start_failures_its_duration_and_its_failure() {
     let rig = clocked_rig("metrics_pass", false, limits);
     let recorder = metered(&rig);
     queue(&rig, "waits-too-long");
-    let placed = queue(&rig, "starts-too-late");
+    let placed = queue_with(&rig, "starts-too-late", spec_once());
     let booked = crate::agent_api::job_rig::BOOKED;
     rig.jobs
         .place(&placed, HostId::new("host-a").unwrap(), booked)
@@ -169,11 +176,15 @@ fn remove(rig: &Rig, host: &str) {
     registry.drain(&host).unwrap();
     registry.release_host(&host).unwrap();
     registry.remove(&host).unwrap();
+    // The scaler's removal deletes the host's row too: what the job pass reads absent.
+    let row = rig.jobs.read_node(&host).unwrap().unwrap();
+    assert_eq!(rig.jobs.forget_node(&host, row.version), Ok(true));
 }
 
-/// A running job of `host`'s, as its agent `agent` lists it.
+/// A running job of `host`'s, as its agent `agent` lists it. It asks for one attempt
+/// (`Rig::place_once`), so the loss of its host ends it.
 async fn running(rig: &Rig, agent: &mut FakeAgent, id: &str) -> JobId {
-    let job = rig.place(id, &agent.host);
+    let job = rig.place_once(id, &agent.host);
     let allocation = rig.allocation(&job).allocation_id.to_string();
     agent.hold(id, &allocation, HeldState::Running);
     rig.beat(agent).await.unwrap();
@@ -185,7 +196,9 @@ async fn running(rig: &Rig, agent: &mut FakeAgent, id: &str) -> JobId {
 /// as `agent-refused`; a running job of a host the registry removed, lost by the pass; a
 /// running job the first listing after a new hello does not name, lost by the heartbeat; and
 /// a listing whose commit fails, as a failed write. It catches a start failure or a loss that
-/// one of the two paths makes and does not count.
+/// one of the two paths makes and does not count. Each job asks for one attempt
+/// (`Rig::place_once`), so its refusal or its loss ends it, where the farm would requeue a job
+/// with no retry policy.
 #[tokio::test]
 async fn a_heartbeat_counts_a_refused_start_a_lost_job_and_a_listing_that_does_not_commit() {
     let mut rig = clocked_rig("metrics_beat", true, JobLimits::default());
@@ -193,7 +206,7 @@ async fn a_heartbeat_counts_a_refused_start_a_lost_job_and_a_listing_that_does_n
     rig.register("host-b", true);
     let recorder = metered(&rig);
     let (mut on_a, mut on_b) = (FakeAgent::new("host-a"), FakeAgent::new("host-b"));
-    let refused = rig.place("refused", "host-a");
+    let refused = rig.place_once("refused", "host-a");
     let allocation = rig.allocation(&refused).allocation_id.to_string();
     on_a.hold("refused", &allocation, HeldState::ExitedUnacked);
     on_a.end("refused", Outcome::FailedToStart, None);
@@ -309,5 +322,95 @@ fn a_pass_counts_each_queue_status_it_writes_and_none_when_it_writes_none() {
     assert!(
         text.contains("\njs_queue_status_writes_total 2\n"),
         "{text}"
+    );
+}
+
+/// Asserts that each placement pass is timed under its kind, from its read of the hosts to its
+/// end: the tick's pass under `always`, a heartbeat's under `if-changed` whether it then ran or
+/// was skipped, each 7 ms by the meter's clock. It catches a pass left untimed, one timed under
+/// the other kind, and a skipped pass that is not counted.
+#[test]
+fn each_placement_pass_is_timed_under_its_kind() {
+    let mut rig = clocked_rig("metrics_placement_passes", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    rig.agents.place_jobs();
+    rig.agents.place_jobs_after_beat();
+    rig.agents.place_jobs_after_beat();
+    let text = rendered(&recorder);
+    let name = "js_placement_pass_duration_seconds";
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            line.starts_with(&format!("{name}_sum")) || line.starts_with(&format!("{name}_count"))
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "js_placement_pass_duration_seconds_sum{pass=\"always\"} 0.007",
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_sum{pass=\"if-changed\"} 0.014",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 2",
+        ]
+    );
+}
+
+/// Asserts that a placement pass over a queue of three jobs, one that fits `host-a` and two
+/// that no host can run (64 cores), is timed once and counts the three it examined and the one
+/// it placed under `always`; and that the heartbeat's pass after it, which runs because the
+/// placement wrote, counts the two left examined and none placed under `if-changed`. It
+/// catches a pass whose examined jobs are not counted, counted as the jobs placed, or counted
+/// under the other kind, and a count told more than once for one pass.
+#[test]
+fn a_placement_pass_counts_the_queued_jobs_it_examined_and_placed() {
+    let mut rig = clocked_rig("metrics_pass_jobs", true, JobLimits::default());
+    rig.register("host-a", true);
+    let recorder = metered(&rig);
+    let fits = queue(&rig, "fits");
+    for id in ["huge-1", "huge-2"] {
+        let mut spec = spec();
+        spec.needs =
+            js_jobs::Needs::Shape(js_types::Resources::new(64_000, 1 << 30, 0, None).unwrap());
+        let new = NewJob {
+            id: Some(JobId::parse(id).unwrap()),
+            spec,
+            priority: 0,
+            client: None,
+        };
+        rig.jobs.insert_queued(new).unwrap();
+    }
+    let counts = |recorder: &Recorder| {
+        let text = rendered(recorder);
+        let kept = text.lines().filter(|line| {
+            line.starts_with("js_placement_pass_duration_seconds_count")
+                || line.starts_with("js_placement_pass_jobs_")
+        });
+        kept.map(str::to_owned).collect::<Vec<String>>()
+    };
+    rig.agents.place_jobs();
+    assert_eq!(rig.job(&fits).state, JobState::Placed);
+    assert_eq!(
+        counts(&recorder),
+        [
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 0",
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 3",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 0",
+            "js_placement_pass_jobs_placed_total{pass=\"always\"} 1",
+            "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
+        ]
+    );
+    rig.agents.place_jobs_after_beat();
+    assert_eq!(
+        counts(&recorder),
+        [
+            "js_placement_pass_duration_seconds_count{pass=\"always\"} 1",
+            "js_placement_pass_duration_seconds_count{pass=\"if-changed\"} 1",
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 3",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 2",
+            "js_placement_pass_jobs_placed_total{pass=\"always\"} 1",
+            "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
+        ]
     );
 }

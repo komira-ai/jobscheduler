@@ -38,7 +38,7 @@ fn spec(kind: AgentKind, per_job: Option<&str>) -> AgentSpec {
     AgentSpec {
         host: host(),
         pool: "burst".to_owned(),
-        join_token: "join".to_owned(),
+        certificate: Some(host()),
         capacity: capacity(),
         capabilities: capabilities.into_iter().collect(),
         labels: BTreeMap::new(),
@@ -88,6 +88,8 @@ fn rig(name: &str) -> Rig {
 
 fn start_of(job: &str, allocation: &str) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job.to_owned(),
         allocation_id: allocation.to_owned(),
         image: SIM_RUN_IMAGE.to_owned(),
@@ -122,6 +124,7 @@ fn start_of(job: &str, allocation: &str) -> Command {
 fn stop(job: &str) -> Command {
     Command::JobStop {
         job_id: job.to_owned(),
+        reason: None,
     }
 }
 
@@ -168,7 +171,7 @@ impl Rig {
         let skipped = &noted.unaccounted;
         reply.commands.retain(|command| match command {
             Command::JobStart(spec) => !skipped.contains(&spec.job_id),
-            Command::JobStop { job_id } => !skipped.contains(job_id),
+            Command::JobStop { job_id, .. } => !skipped.contains(job_id),
             _ => true,
         });
         let created = self.real.apply(&reply);
@@ -289,14 +292,12 @@ fn a_start_or_stop_that_names_no_valid_id_is_refused() {
     assert!(!rig.jobs.timer(7, &mut rig.real, &mut rig.io));
 }
 
-/// Asserts that a command that names no job (a cancel of a run) is left alone by the
-/// per-job half: nothing is refused, launched or taken out of the reply.
+/// Asserts that a command that names no job (one this version does not know) is left alone
+/// by the per-job half: nothing is refused, launched or taken out of the reply.
 #[test]
 fn a_command_that_names_no_job_is_left_alone() {
     let mut rig = rig("real-jobs-run-command");
-    let commands = vec![Command::Cancel {
-        run_id: "run-1".to_owned(),
-    }];
+    let commands = vec![Command::Unknown];
     let reply = HeartbeatReply {
         commands,
         ..HeartbeatReply::default()

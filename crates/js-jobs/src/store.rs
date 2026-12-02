@@ -9,6 +9,7 @@ use js_state::{Cond, ResumeToken, ScanRange, Store, StoreTime, Txn, TxnRead, Ver
 use js_types::HostId;
 
 use crate::attempt::AttemptTrail;
+use crate::class::JobClass;
 use crate::codec::{Carried, DecodeError, decode_allocation, decode_job};
 use crate::error::JobStoreError;
 use crate::ids::{AllocationId, ClientName, IdSource, JobId, RandomIds};
@@ -33,9 +34,11 @@ mod held;
 mod host_rows;
 mod hosts;
 mod index;
+mod live;
 mod marks;
 mod nodes;
 mod queue;
+mod sizes;
 mod status;
 mod table_changes;
 mod taints;
@@ -49,6 +52,7 @@ pub use held::{HeldRequeue, RequeuedFor};
 
 pub use index::Backfill;
 pub use queue::queue_order;
+pub use sizes::{SizesHead, SizesPage, SizesWrite, StoredHead};
 pub use table_changes::{MOST_TABLE_CHANGES, TableChanges};
 
 pub use whole::{FailedPrepare, Placement};
@@ -209,14 +213,32 @@ fn sum_booking(
     host: &HostId,
     rows: impl IntoIterator<Item = (String, Vec<u8>)>,
 ) -> Result<HostBooking, JobStoreError> {
-    let mut total = HostBooking::default();
+    booking_of(host, &live_in(host, rows)?)
+}
+
+/// The allocations of `rows` (allocation rows, key and value) that are live on `host`: not
+/// freed, and booked on `host` and not another host.
+fn live_in(
+    host: &HostId,
+    rows: impl IntoIterator<Item = (String, Vec<u8>)>,
+) -> Result<Vec<AllocationRecord>, JobStoreError> {
+    let mut live = Vec::new();
     for (key, value) in rows {
         let allocation = allocation_at(&key, &value)?;
         if allocation.host == *host && allocation.step != AllocationStep::Freed {
-            total = total
-                .plus(&allocation.booked)
-                .ok_or(JobStoreError::BookingOverflow { host: host.clone() })?;
+            live.push(allocation);
         }
+    }
+    Ok(live)
+}
+
+/// What `live`, the live allocations of `host`, book, summed.
+fn booking_of(host: &HostId, live: &[AllocationRecord]) -> Result<HostBooking, JobStoreError> {
+    let mut total = HostBooking::default();
+    for allocation in live {
+        total = total
+            .plus(&allocation.booked)
+            .ok_or(JobStoreError::BookingOverflow { host: host.clone() })?;
     }
     Ok(total)
 }
@@ -225,6 +247,15 @@ fn sum_booking(
 /// rows of the host's on-host entries and the allocation rows this build cannot read, which a
 /// booking cannot be counted without.
 fn booked_in(read: &mut dyn TxnRead, host: &HostId) -> Result<HostBooking, JobStoreError> {
+    sum_booking(host, live_rows_in(read, host)?)
+}
+
+/// The allocation rows (key and value) `read` shows live on `host`: the rows of the host's
+/// on-host entries and the allocation rows this build cannot read.
+fn live_rows_in(
+    read: &mut dyn TxnRead,
+    host: &HostId,
+) -> Result<Vec<(String, Vec<u8>)>, JobStoreError> {
     let mut entries = read.scan_prefix(&keys::on_host_prefix(host))?;
     entries.extend(read.scan_prefix(keys::UNREAD_ALLOCATION)?);
     let rows: BTreeSet<String> = entries
@@ -237,7 +268,7 @@ fn booked_in(read: &mut dyn TxnRead, host: &HostId) -> Result<HostBooking, JobSt
             found.push((key, row.value));
         }
     }
-    sum_booking(host, found)
+    Ok(found)
 }
 
 /// The allocation the row `key` holds.
@@ -391,6 +422,22 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         job: NewJob,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
+        self.insert_queued_classed(job, JobClass::Default, stored)
+    }
+
+    /// [`JobStore::insert_queued_after_get`] for a job of `class`, the class its submitter's
+    /// client is of ([`JobClass`]): a job this call records is of that class, kept in its row
+    /// ([`JobRecord::class`]); a stored job answered is as it was recorded, whatever the class.
+    /// Like the priority, the class is not part of the job a same-id resubmit is compared on.
+    ///
+    /// # Errors
+    /// As [`JobStore::insert_queued`].
+    pub fn insert_queued_classed(
+        &self,
+        job: NewJob,
+        class: JobClass,
+        stored: Option<JobRecord>,
+    ) -> Result<Inserted, JobStoreError> {
         let NewJob {
             id,
             spec,
@@ -398,8 +445,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             client,
         } = job;
         match id {
-            Some(id) => self.insert_with_id(id, spec, priority, client, stored),
-            None => self.insert_minted(&spec, priority, client.as_ref()),
+            Some(id) => self.insert_with_id(id, spec, (priority, class), client, stored),
+            None => self.insert_minted(&spec, (priority, class), client.as_ref()),
         }
     }
 
@@ -414,7 +461,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         &self,
         id: JobId,
         spec: JobSpec,
-        priority: i32,
+        rank: (i32, JobClass),
         client: Option<ClientName>,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
@@ -422,7 +469,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             return held(record, &id, &spec);
         }
         let (record, written) = self.write_stamped(&mut |now| {
-            let record = queued_record(id.clone(), spec.clone(), priority, client.clone(), now);
+            let record = queued_record(id.clone(), spec.clone(), rank, client.clone(), now);
             self.recorded(record)
         })?;
         match written {
@@ -443,14 +490,13 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     fn insert_minted(
         &self,
         spec: &JobSpec,
-        priority: i32,
+        rank: (i32, JobClass),
         client: Option<&ClientName>,
     ) -> Result<Inserted, JobStoreError> {
         for _ in 0..MINT_TRIES {
             let id = JobId::minted(self.ids.mint()?);
             let (record, written) = self.write_stamped(&mut |now| {
-                let record =
-                    queued_record(id.clone(), spec.clone(), priority, client.cloned(), now);
+                let record = queued_record(id.clone(), spec.clone(), rank, client.cloned(), now);
                 self.recorded(record)
             })?;
             if let Ok((_, step)) = written {
@@ -512,6 +558,18 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         expected: JobState,
         next: JobState,
     ) -> Result<JobRecord, JobStoreError> {
+        let (txn, moved) = self.transition_txn(id, expected, next)?;
+        self.commit(id, txn)?;
+        Ok(moved)
+    }
+
+    /// The transaction of [`JobStore::transition`] and the job as it writes it, not committed.
+    pub(super) fn transition_txn(
+        &self,
+        id: &JobId,
+        expected: JobState,
+        next: JobState,
+    ) -> Result<(Txn, JobRecord), JobStoreError> {
         let (job, job_version) = self.job_row(id)?;
         ensure(
             job.state == expected,
@@ -538,8 +596,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             ..job.clone()
         };
         let txn = index::put_job(Txn::new(), Some(&job), &moved, Cond::Version(job_version))?;
-        self.commit(id, self.start_on_move(txn, &job, next, now)?)?;
-        Ok(moved)
+        Ok((self.start_on_move(txn, &job, next, now)?, moved))
     }
 
     /// The requeue after a failed prepare (design section 5.4): a placed whole-host job goes
@@ -828,7 +885,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 fn queued_record(
     id: JobId,
     spec: JobSpec,
-    priority: i32,
+    (priority, class): (i32, JobClass),
     client: Option<ClientName>,
     submitted_at: StoreTime,
 ) -> JobRecord {
@@ -852,10 +909,14 @@ fn queued_record(
         prepare_bars: BTreeMap::new(),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         queue: QueueTrail::default(),
         attempt: AttemptTrail::default(),
         carried: Carried::default(),
         start_failure_detail: None,
+        lost_cause: None,
+        retry_memory_bytes: None,
+        class,
     }
 }
 

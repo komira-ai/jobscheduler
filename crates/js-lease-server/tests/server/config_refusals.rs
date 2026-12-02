@@ -7,6 +7,7 @@ use js_lease_server::{Config, Kinds, OwnerOnlyFiles};
 
 use crate::config_support::{
     PoolText, bare_server, clock, file, load, oauth_file, quoted, refusal, server,
+    server_without_tls,
 };
 use crate::support::Scratch;
 
@@ -20,6 +21,13 @@ fn hosts() -> PoolText {
 fn refused_server(name: &str, extra: &str) -> String {
     let scratch = Scratch::new(name);
     let text = file(&server(&scratch, extra), &[&hosts()]);
+    refusal(&scratch, &text)
+}
+
+/// [`refused_server`] for a table with no TLS keys at all.
+fn refused_plain(name: &str, extra: &str) -> String {
+    let scratch = Scratch::new(name);
+    let text = file(&server_without_tls(&scratch, extra), &[&hosts()]);
     refusal(&scratch, &text)
 }
 
@@ -72,14 +80,14 @@ fn an_unknown_table_or_field_is_refused_with_the_known_ones() {
          require_host_credential, placement, estimate_feed, cpu_slack, pack_limit, \
          backfill_bounds_enforced, backfill_margin, score_balance, \
          score_slack_tolerance_ppm, key_share_percent, cold_cpu_millis, \
-         cold_memory_bytes, cold_memory_bytes_on, cold_cpu_millis_on, placement_curves, curve_hosts, curve_max_wait_seconds, usage_db, \
+         cold_memory_bytes, cold_memory_bytes_on, cold_cpu_millis_on, placement_curves, placement_kind_curves, curve_hosts, memory_curve_hosts, usage_db, \
          usage_off, \
          profile_store_bytes, \
          history_retention_days, alert_webhook_url, alert_webhook_token_file, alert_repeat_after, \
          max_spend_per_day_total, max_spend_per_month_total, max_spend_since_go_total, \
          job_retention, job_feed_retention, job_allocation_retention, job_listen, max_job_wall, \
-         store, allow_sqlite_store, store_unreachable_after, dispatch_lease_secs, \
-         dispatch_recheck_ms, metrics_listen, ready_listen"
+         store, allow_sqlite_store, store_unreachable_after, silence_limit, \
+         dispatch_lease_secs, dispatch_recheck_ms, metrics_listen, ready_listen"
     );
     let elastic = PoolText::elastic(&scratch).set("colour", "\"red\"");
     let text = file(&server(&scratch, ""), &[&elastic]);
@@ -242,11 +250,11 @@ fn tls_files_come_together_and_a_public_listener_needs_them() {
     );
     let clear = "is not a loopback address, so server.tls_cert and server.tls_key are required: a bearer token never crosses a network in clear";
     assert_eq!(
-        refused_server("config_tls_c", "listen = \"0.0.0.0:7300\""),
+        refused_plain("config_tls_c", "listen = \"0.0.0.0:7300\""),
         format!("server.listen: 0.0.0.0:7300 {clear}")
     );
     assert_eq!(
-        refused_server("config_tls_d", "agent_listen = \"10.1.2.3:7301\""),
+        refused_plain("config_tls_d", "agent_listen = \"10.1.2.3:7301\""),
         format!("server.agent_listen: 10.1.2.3:7301 {clear}")
     );
     let with_tls = "listen = \"0.0.0.0:7300\"\ntls_cert = \"/c\"\ntls_key = \"/k\"";

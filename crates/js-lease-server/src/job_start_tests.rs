@@ -17,7 +17,7 @@ use js_types::{
     Arch, ExecMode, HostId, ImageDigestRef, JobNetwork as Level, Os, PortMap, Resources,
 };
 
-use super::{Unsendable, start_of};
+use super::{StartClasses, Unsendable, start_of};
 use crate::agent_api::job_rig::{BOOKED, image, placed, spec, tables};
 use crate::metrics::NoMetrics;
 use crate::per_job::BeatContext;
@@ -76,12 +76,14 @@ fn build_for(
             ceiling,
             host_jobs,
             shape,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
     )
@@ -319,12 +321,14 @@ fn build_layered(
             ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
     )
@@ -506,12 +510,14 @@ fn build_providers(
             ceiling: &allow_list(),
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: true,
             mount_providers: reported,
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
     )
@@ -596,11 +602,13 @@ fn build_xcodes(
             ceiling: &allow_list(),
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: reported,
+            classes: StartClasses::none(),
             polls_dispatch: false,
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -959,5 +967,11 @@ fn the_sizing_names_the_jobs_size_class() {
     assert!(unlabelled.class.unwrap().starts_with("run-"));
 }
 
+#[path = "job_start_native_tests.rs"]
+mod native;
+
 #[path = "job_start_os_tests.rs"]
 mod os;
+
+#[path = "job_start_class_tests.rs"]
+mod class;

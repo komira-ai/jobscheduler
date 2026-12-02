@@ -45,7 +45,7 @@ use crate::status::Status;
 /// The calls of the job service that [`from_server`] builds and serves, in the order of the
 /// service definition; every other call answers `UNIMPLEMENTED` (over the gateway, 501
 /// `unimplemented`). `docs/http-gateway.md` says which calls are served from this list
-/// (`cargo xtask gen-job-surface` writes that text), and a test of this file sends every call
+/// (`cargo xtask gen-gateway-page` writes that text), and a test of this file sends every call
 /// to the service `from_server` builds and fails when one answers otherwise than this list
 /// says.
 pub const SERVED_CALLS: [Rpc; 14] = [
@@ -105,7 +105,7 @@ pub(crate) fn from_server(
         .clone()
         .map(|store| Arc::new(StoreHistory(store)) as Arc<dyn History>);
     let fleet = fleet::Ctx::served(hosts, pools, history).with_job_history(job_history);
-    let api = JobApi::new(jobs, agents.clock.clone());
+    let api = JobApi::new(jobs, agents.clock.clone()).with_meter(agents.meter().clone());
     Some(
         api.with_read(read)
             .with_submit(submit)
@@ -117,12 +117,19 @@ pub(crate) fn from_server(
 /// The router of the job service's port: gRPC and the gateway over `api`, each behind the
 /// bearer layer of `clients`, chosen by the request's content type.
 pub(crate) fn port(api: JobApi, clients: LiveClients) -> Router {
-    let api = Arc::new(api);
+    let api = Arc::new(classed(api, &clients));
     let both = Both {
         grpc: grpc(Arc::clone(&api), clients.clone()),
         gateway: gateway(api, clients),
     };
     Router::new().fallback_service(both)
+}
+
+/// `api`, its submits recording each job of a client in the class `clients` give that client
+/// ([`JobApi::classing`]). A client's class is read at start, as its role is: changing it takes a
+/// restart.
+fn classed(api: JobApi, clients: &LiveClients) -> JobApi {
+    api.classing(clients.now().classes())
 }
 
 /// The two transports of the job service, as one service.

@@ -51,6 +51,15 @@
 //! A give-up of a submitted item sends the job's cancel at each poll until it is answered
 //! 200 or 404, and then reports `Released`.
 //!
+//! # Running a lost job again
+//!
+//! A front made with [`JobFront::rerunning_lost`] runs an item again when its job reads
+//! `JOB_STATE_LOST` (or is unknown, 404), as the build service does: it hears no end for the
+//! item, and submits the same work under a new job id, `sim-job-<n>-run-<k>` for the `k`th run
+//! again ([`RERUN_INFIX`]), at its next poll, and hears the new placement. The item's
+//! give-up time stands, and an item the client asked to cancel ends cancelled at that poll, as
+//! one not yet submitted does. [`item_of_job`] reads the item of any of its job ids.
+//!
 //! # A lost answer
 //!
 //! A front made with a [`LostAnswer`] switch ([`JobFront::losing_answers`]) loses the
@@ -86,6 +95,22 @@ use crate::work::Work;
 /// What the id of an item's job starts with; the item's number follows.
 pub const JOB_PREFIX: &str = "sim-job-";
 
+/// What sits between an item's number and the number of its run in the id of a job the
+/// client runs again: the `k`th run again of item `n` is `sim-job-<n>-run-<k>`.
+pub const RERUN_INFIX: &str = "-run-";
+
+/// The item a job id belongs to: `sim-job-<n>` is item `n`'s job, and so is
+/// `sim-job-<n>-run-<k>`, a run again of it ([`JobFront::rerunning_lost`]); `None` for any
+/// other id.
+#[must_use]
+pub fn item_of_job(job: &str) -> Option<ItemId> {
+    let rest = job.strip_prefix(JOB_PREFIX)?;
+    let number = rest
+        .split_once(RERUN_INFIX)
+        .map_or(rest, |(number, _)| number);
+    number.parse().ok().map(ItemId)
+}
+
 /// What the URL of a job's completion callback starts with; the job's id follows. The
 /// receiver is the cell's own, so nothing is ever sent to it.
 pub(crate) const CALLBACK_URL_PREFIX: &str = "https://receiver.example/sim/";
@@ -112,8 +137,12 @@ enum Stage {
 
 /// One item the front holds.
 struct Item {
-    /// The job's id.
+    /// The id of the item's first job.
+    first: String,
+    /// The id of the item's job now: the first, or the last run again.
     id: String,
+    /// How many times the item was run again.
+    reruns: u32,
     /// The SubmitJob body.
     body: Value,
     gives_up_at: FarmTime,
@@ -137,6 +166,8 @@ struct Poll<'a> {
     heard: Vec<ClientEvent>,
     answers: Vec<Answer>,
     lost: LostAnswer,
+    /// Whether a job read lost is run again under a new id.
+    rerun: bool,
 }
 
 impl Poll<'_> {
@@ -260,9 +291,21 @@ impl Item {
             404 => Some(HowEnded::Lost),
             _ => None,
         };
-        if let Some(how) = how {
-            self.end(how, Stage::Result, poll);
+        match how {
+            Some(HowEnded::Lost) if poll.rerun => self.run_again(),
+            Some(how) => self.end(how, Stage::Result, poll),
+            None => {}
         }
+    }
+
+    /// Ends the job that was lost without a word to the client, and submits the work again
+    /// under a new id at the next poll.
+    fn run_again(&mut self) {
+        self.reruns += 1;
+        self.id = format!("{}{RERUN_INFIX}{}", self.first, self.reruns);
+        self.body["spec"]["jobId"] = json!(self.id);
+        self.placed = false;
+        self.stage = Stage::Submitting;
     }
 
     /// What the job says: `Placed` the first time it names a host, `Started` the first time
@@ -391,6 +434,8 @@ pub struct JobFront {
     due: Option<FarmTime>,
     answers: Vec<Answer>,
     lost: LostAnswer,
+    /// Whether a job read lost is run again under a new id (see the module).
+    rerun: bool,
 }
 
 impl JobFront {
@@ -422,6 +467,18 @@ impl JobFront {
         })
     }
 
+    /// The factory of job fronts that run an item again, under a new job id, when its job
+    /// reads lost (see the module): a client that does what the build service does.
+    #[must_use]
+    pub fn rerunning_lost() -> FrontFactory {
+        FrontFactory::new(|_| {
+            Box::new(JobFront {
+                rerun: true,
+                ..JobFront::new()
+            })
+        })
+    }
+
     /// Polls at `now`, or earlier if a poll is already due.
     fn due_at(&mut self, now: FarmTime) {
         self.due = Some(self.due.map_or(now, |due| due.min(now)));
@@ -433,7 +490,9 @@ impl Front for JobFront {
         let id = format!("{JOB_PREFIX}{}", item.0);
         let held = Item {
             body: submit_body(&id, work),
+            first: id.clone(),
             id,
+            reruns: 0,
             gives_up_at: work.ask(now).gives_up_at,
             stage: Stage::Submitting,
             cancel: false,
@@ -464,6 +523,7 @@ impl Front for JobFront {
             heard: Vec::new(),
             answers: Vec::new(),
             lost: self.lost.clone(),
+            rerun: self.rerun,
         };
         let mut heard = Vec::new();
         let open = self.items.iter_mut();

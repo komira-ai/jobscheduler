@@ -138,7 +138,7 @@ One `js-lease-server` on the node, with the job service on the loopback:
 ```text
 js-lease-server --listen 127.0.0.1:7300 --job-listen 127.0.0.1:7302 --boot initialise \
   --state-file <work>/server/state --token-file <work>/client.token \
-  --agent-token-file <work>/join.token --agent-pool-config <work>/pool.toml
+  --agent-pool-config <work>/pool.toml
 ```
 
 `<work>/pool.toml` is one pool of one machine, whose shape is at most the node's:
@@ -157,9 +157,9 @@ arch = "x86_64"
 ```
 
 The agent's flags file, `/etc/js-agent/flags` ([farm-node-enroll.md](farm-node-enroll.md) says its rules), with the
-join token in `/etc/js-agent/token`. Only the packaged unit (the deb's `js-agent-crun.service`, which passes
+host certificate and key named by `--host-cert` and `--host-key`. Only the packaged unit (the deb's `js-agent-crun.service`, which passes
 `--flags-file /etc/js-agent/flags`) reads it; the unit `crun_host_setup.sh` installs names its own `--server` and
-`--pool` and no flags file, and farm-node-enroll.md (section 4) says how to remove it first:
+`--pool` and no flags file, and farm-node-enroll.md (section 3) says how to remove it first:
 
 ```text
 --server=http://127.0.0.1:7300
@@ -281,7 +281,7 @@ in CI measures it.
 
 | What you see | What it means |
 |---|---|
-| `js job get` shows `job.state: failed-to-start` and `job.start_failure: input-unavailable`, and the agent's refusal reads `the job cannot reach the source of /out: Permission denied (os error 13)` | `fs.owner` is not `sub_uid + 1000:sub_gid + 1000` (section 1) |
+| `js job get` shows `job.state: failed-to-start` and `job.start_failure: input-unavailable`, its detail `input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)`, and the agent's refusal reads `the job cannot reach the source of /out: Permission denied (os error 13)` | `fs.owner` is not `sub_uid + 1000:sub_gid + 1000` (section 1) |
 | The job's write under `/e2e` or `/work` fails `Permission denied` | the same: the tree's directories are not the job's |
 | `job.start_failure: agent-refused`, detail `input-not-allowed` | a host path is under no root, or the read-write mount is under `--mount-root-ro` |
 | `mv: can't rename '/out/result.part': I/O error` or `Device or resource busy` | the upload did not finish within `fs.put.commit_deadline_secs`; the file stays staged, and the same `mv` may be tried again while the job runs |

@@ -18,9 +18,17 @@
 //!    reports them. The kernel caps a cgroup's protection at its ancestors', so the
 //!    unit and its slice need `MemoryMin=` at least as large; [`Delegation`] names
 //!    the nearest ancestor (below the root) whose `memory.min` is lower;
-//! 5. makes `actions/`, under which every lease cgroup is made, and enables the same
+//! 5. writes `supervisor/cpu.weight` = 1000, ten times the
+//!    kernel's default 100 that `actions/` keeps: under contention the daemon gets up to
+//!    ten times the CPU share of all leases together, so a busy node still answers a start
+//!    at once. A unit's `CPUWeight=` could not do this: it weighs the unit against the
+//!    other units of its slice, while the daemon and the leases are both inside the unit.
+//!    The weight is a share, not a reservation: a daemon that wants little CPU takes
+//!    little, and the leases get every cycle it leaves. The lease cgroups' own weights
+//!    (from their bookings) divide `actions/`'s share among them and do not count here;
+//! 6. makes `actions/`, under which every lease cgroup is made, and enables the same
 //!    three in it;
-//! 6. writes `actions/memory.max` when given one (the actions memory limit): the most
+//! 7. writes `actions/memory.max` when given one (the actions memory limit): the most
 //!    memory all leases together may use, so the rest of the node stays for what else
 //!    runs on it.
 //!
@@ -65,6 +73,9 @@ const CONTROLLERS: [&str; 3] = ["cpu", "memory", "pids"];
 const CPU_PERIOD_US: u64 = 100_000;
 /// The leaf the daemon's processes move into.
 pub const SUPERVISOR: &str = "supervisor";
+/// The `cpu.weight` written on [`SUPERVISOR`]: ten times the kernel's default (100), which
+/// [`ACTIONS`] keeps.
+const SUPERVISOR_CPU_WEIGHT: u64 = 1000;
 /// The cgroup every lease cgroup is made under.
 pub const ACTIONS: &str = "actions";
 /// The first pause before the processes are listed and moved again when enabling
@@ -214,8 +225,8 @@ impl CgroupFs for Mount<'_> {
 
 /// Sets up the daemon's delegated cgroup under the cgroup v2 mount `mount`, from the
 /// text of `/proc/self/cgroup` (see the module docs). Writes `supervisor_memory_min`
-/// (bytes) to `supervisor/memory.min`, and `actions/memory.max` when
-/// `actions_memory_max` (bytes) is given.
+/// (bytes) to `supervisor/memory.min`, 1000 to `supervisor/cpu.weight`, and
+/// `actions/memory.max` when `actions_memory_max` (bytes) is given.
 ///
 /// # Errors
 /// The host, the unit or the cgroup does not allow it; the message names the fix.
@@ -415,6 +426,12 @@ pub fn delegate_in(
         &supervisor_memory_min.to_string(),
     )
     .map_err(io_err(fs, "write", &supervisor, "memory.min"))?;
+    fs.write(
+        &supervisor,
+        "cpu.weight",
+        &SUPERVISOR_CPU_WEIGHT.to_string(),
+    )
+    .map_err(io_err(fs, "write", &supervisor, "cpu.weight"))?;
     let memory_min_capped = memory_min_below(fs, root, supervisor_memory_min)?;
 
     let actions = child(root, ACTIONS);

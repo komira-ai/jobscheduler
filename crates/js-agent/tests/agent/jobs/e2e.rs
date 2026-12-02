@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 use super::dispatch::GUARD;
 use super::fake::FakeMachine;
-use super::{private, user};
+use super::{freed, private, user};
 use crate::server::{Agent, Counting, POOL_RUNS_QUICK_TOML, Recorder, Redirect, Server};
 use crate::support::{Ran, Scratch, code, linux_host};
 
@@ -97,10 +97,6 @@ impl Transport for Announced {
             let _ = self.events.send(Poll::Handed);
         }
         Ok(answer)
-    }
-
-    fn adopt_credential(&mut self, secret: &str) -> Result<(), String> {
-        self.inner.adopt_credential(secret)
     }
 }
 
@@ -199,7 +195,7 @@ fn launch<C: js_agent::Connector + Send + 'static>(
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
     let agent = Agent::spawn_polling(
         server.url(),
-        server.join_file(),
+        server.identities(),
         &flags,
         linux_host,
         (connector(address.clone()), Arc::new(dispatch)),
@@ -296,14 +292,16 @@ impl Rig {
     }
 
     /// The signal to an agent started with `--drain-wait 0` that holds one running job: it
-    /// stops the job, sends its killed result, and ends. Returns what it printed.
+    /// stops the job, sends its killed result, and ends once the worker has freed the job
+    /// ([`freed`]: the agent beats again while the job's cleanup goes on). Returns what it
+    /// printed.
     fn drain_now(self) -> Ran {
         self.agent.signal();
         self.agent.next_wait();
         assert!(self.worker.settle());
         self.agent.elapse();
         self.agent.next_wait();
-        assert!(self.worker.settle());
+        freed(&self.worker);
         self.agent.elapse();
         self.agent.finish()
     }
@@ -350,7 +348,11 @@ fn a_job_goes_through_the_agent_and_its_result_comes_back() {
         )
     );
     assert!(
-        rig.worker.snapshot().results.is_empty(),
+        rig.worker
+            .snapshot()
+            .jobs
+            .iter()
+            .all(|j| j.result.is_none()),
         "the ack was taken"
     );
     assert_eq!(rig.machine.world.alive(), 0);
@@ -380,6 +382,7 @@ fn a_cancel_is_delivered_and_the_job_is_stopped() {
     let order: Vec<&String> = log.iter().filter(|call| call.ends_with(&job)).collect();
     let expected = ["create", "stop", "remove"].map(|call| format!("{call} {job}"));
     assert_eq!(order, expected.iter().collect::<Vec<_>>());
+    freed(&rig.worker);
     rig.agent.stop();
 }
 
@@ -472,20 +475,22 @@ fn a_running_job_survives_a_server_restart_and_its_result_arrives() {
     agent.elapse();
     agent.next_wait();
     assert_eq!(server.job_state(&job), "JOB_STATE_SUCCEEDED");
-    // The server's acknowledgement of the result is in the reply to that heartbeat: the
-    // worker takes it before the stop, so the drain finds nothing left to wait for.
-    assert!(worker.settle());
+    // The server's acknowledgement of the result is in the reply to that heartbeat: once the
+    // worker has taken it and freed the job, the drain finds nothing left to wait for.
+    freed(&worker);
     let ran = agent.stop();
     assert!(!ran.err.contains("lost the session"), "{}", ran.err);
 }
 
 /// Asserts what a server that forgot a job does to the agent's work: after the server
-/// restarts without its job store, the agent says hello again at once with the job in its
-/// held list, the server (which has no record of it) answers with a stop, the agent stops the
-/// container and sends no result, and the server lists no job. It catches a stop the agent
-/// does not obey and a result sent for work the server cancelled.
+/// restarts without its job store, the agent says hello again at once and lists the job, the
+/// server (which has no record of it) stops nothing and names the job as unknown to it, and
+/// the container runs on; when the job ends by itself its result goes up, the server answers
+/// it stale, and the server lists no job. It catches a server that stops the work a lost
+/// table forgot (a restart on an empty store would stop every job of the farm) and an agent
+/// that drops a job its server does not know.
 #[test]
-fn a_stop_for_a_job_the_restarted_server_forgot_stops_it_silently() {
+fn a_job_the_restarted_server_forgot_runs_on_and_is_not_stopped() {
     let rig = rig("jobs_e2e_forgot", &[]);
     let job = rig.queued(2000);
     rig.until_running(&job);
@@ -515,19 +520,26 @@ fn a_stop_for_a_job_the_restarted_server_forgot_stops_it_silently() {
     agent.elapse();
     agent.next_wait();
     assert!(worker.settle());
-    assert!(machine.world.log().contains(&format!("stop {job}")));
-    assert_eq!(machine.world.alive(), 0);
-    assert!(
-        worker.snapshot().results.is_empty(),
-        "a stopped job the server forgot sends no result"
+    assert!(!machine.world.log().contains(&format!("stop {job}")));
+    assert_eq!(machine.world.alive(), 1);
+    assert!(worker.snapshot().retired_jobs.is_empty());
+    agent.elapse();
+    agent.next_wait();
+    assert!(worker.settle());
+    assert_eq!(
+        machine.world.alive(),
+        1,
+        "a job the server forgot is not stopped"
     );
 
+    machine.world.exit(&job, 0);
+    assert!(worker.settle());
     agent.elapse();
     agent.next_wait();
     assert_eq!(server.job_get(&format!("/v1/jobs/{job}")).status, 404);
-    // The worker has taken the reply to that heartbeat before the stop, so the drain finds
-    // nothing left to wait for.
-    assert!(worker.settle());
+    // The worker has taken the reply to that heartbeat and freed the job before the stop, so
+    // the drain finds nothing left to wait for.
+    freed(&worker);
     agent.stop();
 }
 
@@ -664,7 +676,7 @@ fn sigterm_lets_the_job_finish_and_reports_it_before_the_agent_leaves() {
             Some("RESULT_REASON_EXIT".into())
         )
     );
-    assert!(rig.worker.settle());
+    freed(&rig.worker);
     rig.agent.elapse();
 
     let Rig {
@@ -681,9 +693,11 @@ fn sigterm_lets_the_job_finish_and_reports_it_before_the_agent_leaves() {
 }
 
 /// Asserts that a job still running when the drain's wait is over is stopped and its killed
-/// result reaches the server before the agent ends (`--drain-wait 0`: no wait). It catches a
-/// drain that leaves a job running when the agent exits, and one that exits before the
-/// result of the job it stopped is acknowledged.
+/// result reaches the server before the agent ends (`--drain-wait 0`: no wait), and that the
+/// server requeues the job as the farm's fault (the result says `host-stop`: the agent's own
+/// stop, which the server's farm requeue runs again on another host), not failed. It catches a
+/// drain that leaves a job running when the agent exits, one that exits before the result of
+/// the job it stopped is acknowledged, and a drain's stop ended as the job's own failure.
 #[test]
 fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     let rig = rig("jobs_e2e_term_now", &["--drain-wait", "0"]);
@@ -695,14 +709,59 @@ fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
-    assert_eq!(rig.view(&run).0, "JOB_STATE_FAILED");
-    assert!(rig.worker.settle());
+    assert_eq!(rig.view(&run).0, "JOB_STATE_QUEUED");
+    freed(&rig.worker);
     rig.agent.elapse();
 
     let Rig { agent, machine, .. } = rig;
     let ran = agent.finish();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
     assert!(machine.world.log().contains(&format!("stop {run}")));
+    assert_eq!(machine.world.alive(), 0);
+}
+
+/// Asserts that a drain goes on beating while the job it stopped is still being cleaned up,
+/// and ends at the first wait after the worker has freed it: with the check after the job
+/// held, the killed result goes up and is acknowledged, yet the worker still lists the job
+/// (with no result) and the agent asks for one more interval; once the check is let go and
+/// the worker holds nothing, letting that wait pass ends the agent with status 0. The order is
+/// forced by the held check, not left to the threads that remove the run's directories and
+/// read the host. It catches a drain that leaves while a job's cleanup is under way, and one
+/// that goes on beating after the worker has freed everything; and it is the order a drain's
+/// test must follow, since the step that takes the acknowledgement does not wait for the
+/// cleanup ([`freed`]).
+#[test]
+fn a_drain_beats_on_while_the_stopped_jobs_cleanup_goes_on() {
+    let rig = rig("jobs_e2e_term_cleanup", &["--drain-wait", "0"]);
+    let run = rig.queued(2000);
+    rig.until_running(&run);
+    rig.machine.world.hold_checks();
+
+    rig.agent.signal();
+    assert_eq!(rig.agent.next_wait(), INTERVAL);
+    assert!(rig.worker.settle());
+    rig.agent.elapse();
+    assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
+    // The server requeues the stopped job (the farm's requeue of a job with no policy).
+    assert_eq!(rig.view(&run).0, "JOB_STATE_QUEUED");
+    rig.machine.world.wait_checking(1);
+    assert!(rig.worker.settle());
+    let held = rig.worker.snapshot();
+    assert_eq!(held.jobs.len(), 1, "{held:?}");
+    assert_eq!(held.jobs[0].result, None, "the result was acknowledged");
+    rig.agent.elapse();
+    assert_eq!(
+        rig.agent.next_wait(),
+        INTERVAL,
+        "the job's cleanup goes on, so the drain beats again"
+    );
+
+    rig.machine.world.release();
+    freed(&rig.worker);
+    rig.agent.elapse();
+    let Rig { agent, machine, .. } = rig;
+    let ran = agent.finish();
+    assert_eq!(ran.status(), code(0), "{}", ran.err);
     assert_eq!(machine.world.alive(), 0);
 }
 
@@ -812,13 +871,18 @@ fn an_update_hands_the_running_jobs_to_the_next_agent_and_each_result_reaches_th
         )
     );
     assert!(
-        rig.worker.snapshot().results.is_empty(),
+        rig.worker
+            .snapshot()
+            .jobs
+            .iter()
+            .all(|j| j.result.is_none()),
         "both acknowledged"
     );
     assert_eq!(
         rig.machine.world.created(),
         [first.as_str(), second.as_str()]
     );
+    freed(&rig.worker);
     let ran = rig.agent.stop();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }

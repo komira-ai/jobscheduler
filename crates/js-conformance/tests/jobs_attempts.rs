@@ -67,12 +67,14 @@ async fn the_attempt_moves_refuse_an_unknown_job_and_a_job_in_no_state_they_star
 }
 
 /// Asserts that a service that retries a nonzero exit by defect still refuses the exit of a
-/// job that is not running, and ends a job that has no policy failed with the exit code
-/// recorded. Catches an exit that is retried without a policy or a state to retry from.
+/// job that is not running, and ends a job whose policy is one attempt failed with the exit code
+/// recorded. The job has an explicit policy of one attempt because a job with no policy has
+/// the farm-fault default of four, which the defect would retry. Catches an exit that is
+/// retried with no attempt left or a state to retry from.
 #[tokio::test]
 async fn a_service_that_retries_an_exit_still_ends_a_job_with_no_attempt_left() {
     let service = ReferenceJobs::broken(Defect::ExitRetries);
-    let (mut harness, mut client) = with_job(service, jobs::spec("bare")).await;
+    let (mut harness, mut client) = with_job(service, retrying("bare", 1)).await;
     assert_eq!(harness.step("bare", Step::Exit(2)), Err(Refused));
     for step in [Step::Place, Step::Start, Step::Run, Step::Exit(2)] {
         assert_eq!(harness.step("bare", step), Ok(()), "{step:?}");

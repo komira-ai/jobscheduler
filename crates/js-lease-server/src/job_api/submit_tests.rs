@@ -26,6 +26,9 @@ use crate::job_api::writes_rig::{
 #[path = "submit_provider_tests.rs"]
 mod provider;
 
+#[path = "submit_native_tests.rs"]
+mod native;
+
 #[path = "submit_xcode_tests.rs"]
 mod xcode;
 
@@ -34,6 +37,9 @@ mod env;
 
 #[path = "submit_key_tests.rs"]
 mod key;
+
+#[path = "submit_id_tests.rs"]
+mod ids;
 
 #[path = "submit_retry_tests.rs"]
 mod retry;
@@ -550,35 +556,6 @@ async fn a_host_isolation_job_is_admitted_only_when_a_host_reports_host_jobs() {
         .unwrap();
     assert_eq!(made.state(), v1::JobState::Queued);
     assert_eq!(rows(&rig.jobs), 3);
-}
-
-/// Asserts the job id's grammar at submit: an empty id is minted (32 hex digits); 64 bytes,
-/// a space, a slash and a non-ASCII letter are refused `INVALID_ARGUMENT` naming
-/// `spec.jobId` over gRPC and 400 over JSON, and no answer repeats the offered id; 63 bytes
-/// are accepted. It catches an id that reaches the store unchecked, and one echoed back.
-#[tokio::test]
-async fn the_id_grammar_is_enforced() {
-    let (_, writes) = over_fake(Fixed::new(true)).await;
-    let minted = writes.submit(Via::Grpc, &wire("")).await.unwrap();
-    assert_eq!(minted.id.len(), 32);
-    assert!(minted.id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    let long = "a".repeat(64);
-    for bad in [long.as_str(), "a b", "a/b", "é"] {
-        let status = writes.submit_grpc(&wire(bad)).await.unwrap_err();
-        assert_eq!(
-            (status.code(), status.message()),
-            (Code::InvalidArgument, "field: spec.jobId"),
-            "{bad:?}"
-        );
-        let (http, body) = writes.submit(Via::Json, &wire(bad)).await.unwrap_err();
-        assert_eq!(http, StatusCode::BAD_REQUEST, "{bad:?}");
-        assert_eq!(body["error"], "invalid-argument", "{bad:?}");
-        assert!(!body.to_string().contains(bad), "{bad:?}: {body}");
-    }
-    assert_eq!(rows(&writes.jobs), 1);
-    let longest = "a".repeat(63);
-    let made = writes.submit(Via::Json, &wire(&longest)).await.unwrap();
-    assert_eq!(made.id, longest);
 }
 
 /// Asserts that an image named by a tag alone is refused `INVALID_ARGUMENT` naming

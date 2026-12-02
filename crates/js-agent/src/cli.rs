@@ -30,8 +30,8 @@ pub use host_id::{FactsError, HostIdFlags, resolve_host_id};
 )]
 pub struct Cli {
     /// The lease server, such as `https://leases.example:7300`. Plain `http://` is
-    /// accepted for a loopback host only: the join token never crosses a network in
-    /// clear.
+    /// accepted for a loopback host only: the host certificate is presented in a TLS
+    /// handshake, which a plain connection has none of.
     #[arg(long, value_name = "URL")]
     pub server: String,
     /// The IP address of the `--server` host, given beside its name (`--server-address=192.0.2.10`;
@@ -50,40 +50,30 @@ pub struct Cli {
     /// name the host's server and pool.
     #[arg(long, value_name = "PATH")]
     pub flags_file: Option<PathBuf>,
-    /// A file holding the pool's join token, or the one-time token minted for this
-    /// instance: a regular file owned by the user running the agent, mode 0600 or 0400.
-    /// The token is sent only in the `Authorization` header. Without `--state-root` a
-    /// one-time token is this host's credential for as long as the host stays registered,
-    /// so the agent leaves the file in place: it reads it again at every start. With a
-    /// state root, the first hello of a host that joins with a one-time token is answered
-    /// with a host credential that replaces the token (the server retires it): the agent
-    /// keeps the credential in the state root and sends it from then on. Required unless
-    /// `--host-cert` and `--host-key` are given, which the agent then presents in place of
-    /// any token (the token file is not read), or `--state-root` holds a usable
-    /// `host-credential` file, which the agent then sends in place of a token; with a
-    /// credential a token file given beside it is read as before.
-    #[arg(long, value_name = "PATH")]
+    /// Accepted and ignored: a host is identified by its certificate (`--host-cert` and
+    /// `--host-key`). Kept so a unit that still passes it starts; the agent warns once and
+    /// never reads the file.
+    #[arg(long, value_name = "PATH", hide = true)]
     pub token_file: Option<PathBuf>,
     /// A PEM file with the host's own client certificate (the leaf first, then the rest of
     /// its chain), which hostkeeper keeps and renews in place. With `--host-key` the agent
-    /// presents it in the TLS handshake as its credential, sends no `Authorization` header,
-    /// and neither reads `--token-file` nor keeps a host credential; both files are read
-    /// again before each request, so a renewed pair is used without a restart. The server
-    /// must be `https://` and started with the CA that signs these certificates
-    /// (`--agent-client-ca`). Both flags or neither.
+    /// presents it in the TLS handshake: it is the only way a host is identified, and the
+    /// agent refuses to start without it. Both files are read again before each request, so
+    /// a renewed pair is used without a restart. The server must be `https://` and started
+    /// with the CA that signs these certificates (`--agent-client-ca`). Required, with
+    /// `--host-key`.
     #[arg(long, value_name = "PATH", requires = "host_key")]
     pub host_cert: Option<PathBuf>,
     /// The PEM private key of `--host-cert`, after following links a regular file owned by
     /// root or by the user running the agent, with no access for others and not writable by
     /// its group (mode 0600, 0400, 0640 or 0440, so that hostkeeper can share it through a
-    /// group the agent's account belongs to). Both flags or neither.
+    /// group the agent's account belongs to). Required, with `--host-cert`.
     #[arg(long, value_name = "PATH", requires = "host_cert")]
     pub host_key: Option<PathBuf>,
-    /// A file holding the instance this machine runs on, as one line `PROVIDER:INSTANCE_ID`
-    /// (`lambdalabs:0920582c...`), read when the agent starts. The hello names the
-    /// instance, which a one-time join token minted for that instance requires: the server
-    /// refuses a hello that names another instance or none. The file is not secret.
-    #[arg(long, value_name = "PATH")]
+    /// Accepted and ignored: a host is identified by its certificate (`--host-cert` and
+    /// `--host-key`). Kept so a unit that still passes it starts; the agent warns once and
+    /// never reads the file.
+    #[arg(long, value_name = "PATH", hide = true)]
     pub instance_file: Option<PathBuf>,
     /// The cloud's signed identity of this machine, sent in the hello (see
     /// [`crate::identity`]).
@@ -134,11 +124,14 @@ pub struct Cli {
     pub mount_roots: Vec<(String, PathBuf)>,
     /// A directory jobs may mount from read-only, as `name=path`; like `--mount-root`, and
     /// it shares its namespace of names, except that a start with a read-write mount from
-    /// it is refused. Unlike `--mount-root`, it may be on the scratch root's file system
-    /// when `--scratch-quota` is given. May be given more than once. The comparison of file
-    /// systems sees the root's own device only: a scratch device mounted below a root (a
-    /// submount that a recursive bind brings along) is not seen, and the operator must
-    /// see to it that there is none.
+    /// it is refused. Unlike `--mount-root`, it may be on the state root's file system, and
+    /// on the scratch root's when `--scratch-quota` is given; on a Mac it may not be there
+    /// yet (a provider's mount point, another daemon's to make): it is then taken at the
+    /// canonical path of its parent, which must be there, and its last name (on Linux the
+    /// crun runtime opens every root at start, so it must be there). May be given more than
+    /// once. The comparison of file systems sees the root's own device only: a scratch
+    /// device mounted below a root (a submount that a recursive bind brings along) is not
+    /// seen, and the operator must see to it that there is none.
     #[arg(long = "mount-root-ro", value_name = "NAME=PATH", value_parser = named_path)]
     pub mount_roots_ro: Vec<(String, PathBuf)>,
     /// The node-local mount providers (`--mount-provider`, `--mount-provider-user`,
@@ -233,18 +226,16 @@ pub struct Cli {
     /// path native runs may not read.
     #[arg(long, value_name = "PATH")]
     pub run_files_root: Option<PathBuf>,
-    /// The directory the agent keeps its taint marker and its host credential in: it must be
+    /// The directory the agent keeps its taint marker and its hold files in: it must be
     /// owned by the user running the agent, with no permission for group or others.
-    /// Required unless `--no-jobs`. Giving it also lets a server issue the host a
-    /// credential at its first hello (a file `host-credential`, mode 0600, which the agent
-    /// writes before it uses it and reads at start; a file that is there and unusable stops
-    /// the agent). A host that a post-job check found unclean is tainted for good:
+    /// Required unless `--no-jobs`. A host that a post-job check found unclean is tainted for good:
     /// the marker survives a restart, and no code of the agent removes it. It may not be,
     /// or lie in, a mount root or the scratch root (a job with a read-write mount could
     /// delete the marker). It must be on a disk of its own: a job that fills a disk the
     /// state root shares makes the marker unwritable. The agent compares the device number
-    /// (`st_dev`) of the state root with that of every mount root and the scratch root and
-    /// refuses to start when one is equal. That is a best-effort guard, not a guarantee: the
+    /// (`st_dev`) of the state root with that of every `--mount-root` and the scratch root
+    /// and refuses to start when one is equal (a `--mount-root-ro` is not compared: a job
+    /// cannot fill it). That is a best-effort guard, not a guarantee: the
     /// engine's data root and the container layers are not compared, and file systems that
     /// share free space under distinct device numbers (btrfs subvolumes, for one) pass it.
     /// The operator provides the separate disk. The taint belongs to this directory, not to
@@ -256,8 +247,9 @@ pub struct Cli {
     /// A loopback socket address (`127.0.0.1:7311`; port 0 takes a free port, which the agent
     /// prints at start) on which the agent answers `GET /healthz`: `200` and `placeable` while
     /// the session holds a welcome and neither the agent nor the lease server holds a taint
-    /// on the host, `503` and `not placeable: <reason>` otherwise, `404` for any other request
-    /// (see [`crate::health`]). It is for the host's own supervisor, which reads it as a
+    /// on the host, `503` and `not placeable: <reason>` otherwise; and `GET /version`: `200`
+    /// and the lines `version <version>` and `started <Unix seconds>` (`started unknown` when
+    /// the clock gave none); `404` for any other request (see [`crate::health`]). It is for the host's own supervisor, which reads it as a
     /// package's `healthUrl`. An address that is not a loopback one, or that cannot be bound,
     /// ends the agent with status 2. Without it the agent binds nothing.
     #[arg(long, value_name = "ADDR")]
@@ -330,17 +322,26 @@ pub struct Cli {
     pub stop_grace: Option<u64>,
     /// How many seconds SIGTERM and SIGINT let the running jobs finish before the agent
     /// stops them. The agent announces that it drains at once, takes no new job, and sends
-    /// the results of the jobs as they end. By default the stop grace; at most 3600. Not with
-    /// `--no-jobs`.
+    /// the results of the jobs as they end. Also the longest a hand-over (a stop the update
+    /// hook asked for, or a refusal for good) waits for a start, stop or check under way before
+    /// it leaves the runs to the next process. A stop the update hook made with a drain bound
+    /// in the state root stops the jobs once that bound has passed, when it is shorter. By
+    /// default the stop grace; at most 3600. Not with `--no-jobs`.
     #[arg(long, value_name = "SECONDS")]
     pub drain_wait: Option<u64>,
-    /// How many seconds the agent goes on running its jobs when it hears nothing from the
-    /// server (no welcome and no accepted heartbeat reply): then it stops every job it
-    /// holds, as a stop from the server would (the stop grace, then the kill), and reports
-    /// each `killed` with the detail `silence-stop`. By default 300; from 1 to 7200; it must
-    /// be above the stop grace plus the server's default grace of 15 seconds, and a welcome
-    /// whose grace plus the stop grace is not below it ends the agent. There is no value
-    /// that turns the stop off. Not with `--no-jobs`.
+    /// How many seconds the agent goes on starting work when it hears nothing from the
+    /// server (any answer the server wrote, whatever its status, is hearing it; a transport
+    /// error or a proxy's empty answer is not): then it starts nothing until it hears the
+    /// server again. Each job that waits to start is not started and is reported
+    /// `failed_to_start` with the detail `silence-stop`, and so is every start that comes
+    /// meanwhile. Running jobs run on until the job bound (the server's silence limit, which
+    /// its welcome carries, less the stop grace less 70 seconds, counted from the last 200
+    /// welcome or heartbeat answer), when every job is stopped together; with no limit in
+    /// the welcome they run to their own limits. A value above the job bound less a second is
+    /// cut to that, never refused. By default 300; from 1 to 7200; it must be above the stop grace
+    /// plus the server's default grace of 15 seconds, and a welcome whose grace plus the stop
+    /// grace is not below it ends the agent. There is no value that turns it off. Not with
+    /// `--no-jobs`.
     #[arg(long, value_name = "SECONDS")]
     pub silence_stop: Option<u64>,
     /// The bundle store: the directory a Mac keeps unpacked toolchain bundles in (`--bundle-*`
@@ -453,6 +454,25 @@ static REMOVED: [(&str, &str); 4] = [
     ),
 ];
 
+/// One warning for each flag the agent accepts and ignores that `cli` gives: `--token-file`
+/// and `--instance-file`, which a unit installed before hosts were identified by their
+/// certificate alone still passes. The files are never opened.
+pub(crate) fn ignored_flags(cli: &Cli) -> Vec<String> {
+    [
+        ("--token-file", &cli.token_file),
+        ("--instance-file", &cli.instance_file),
+    ]
+    .into_iter()
+    .filter(|(_, given)| given.is_some())
+    .map(|(flag, _)| {
+        format!(
+            "{flag} is accepted and ignored: agents are admitted by host certificate only \
+             (--host-cert and --host-key)"
+        )
+    })
+    .collect()
+}
+
 /// The refusal of the first removed flag (see [`REMOVED`]) that `args` gives, the program
 /// name first, as `--flag value` or `--flag=value`; none when it gives none. The words are
 /// read the way clap reads them, so a removed name that is the value of another flag is not
@@ -504,7 +524,7 @@ pub fn removed_flag(args: &[OsString]) -> Option<String> {
 /// The agent's flags as the command line `args` (the program name first) gives them, a
 /// `--flags-file` among them read as the agent reads it: by the user `euid`, with the facts of
 /// a file from `read`. The update hook and the cordon verb read the host's own agent flags
-/// through it, so they find the server, the host and the credential the agent finds.
+/// through it, so they find the server, the host and the certificate the agent finds.
 ///
 /// # Errors
 ///
@@ -701,7 +721,7 @@ mod tests {
     fn the_other_platforms_flags_are_refused_by_name() {
         use clap::CommandFactory as _;
         let command = super::Cli::command();
-        for name in super::OTHER_PLATFORM {
+        for &name in super::OTHER_PLATFORM.iter() {
             let known = command
                 .get_arguments()
                 .any(|arg| arg.get_long() == Some(name));
@@ -735,7 +755,7 @@ mod tests {
         let own = crate::platform::LINUX_ONLY;
         #[cfg(target_os = "macos")]
         let own = crate::platform::MACOS_ONLY;
-        let listed: BTreeSet<&str> = own.into_iter().collect();
+        let listed: BTreeSet<&str> = own.iter().copied().collect();
         assert_eq!(listed.len(), own.len(), "a name is listed twice");
         assert_eq!(known, listed);
         let cli = super::Cli::try_parse_from(["js-agent", "--server", "s", "--pool", "p"]);

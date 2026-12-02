@@ -108,6 +108,92 @@ Every refusal is found before the first write: a dry run shows the same refusals
 A rerun on a host that is set up changes nothing and exits 3, so it is safe to run again after an
 interruption or to check a host.
 
+## Memory kept for the agent
+
+The unit's cgroup holds two children: `supervisor/` (the agent and each container's supervisor)
+and `actions/` (every lease). `--supervisor-memory-min <bytes>` makes the agent write that many
+bytes to `supervisor/memory.min` when it sets its cgroups up, so the kernel does not reclaim the
+agent when the jobs or another process take nearly all of the host's memory. A `MemoryMin=` on
+the unit alone does not do this: under `memory_recursiveprot` the unit's protection is shared out
+among its children by their usage, so it mostly protects the jobs.
+
+The kernel protects `supervisor/` no further than the `memory.min` of the unit and of its slice,
+so set `MemoryMin=` on both to at least the same amount. At start the agent logs
+`js-agent: --supervisor-memory-min: <bytes> bytes kept for the agent (<unit>/supervisor/memory.min)`,
+and when a cgroup above the leaf holds less it warns, naming that cgroup and what it holds. A value
+above the host's memory (`MemTotal` of `/proc/meminfo`) ends the agent with status 2 before it
+registers. Without the flag, or with 0, nothing is kept. The jobs' memory does not change: leases
+still have no `memory.max`.
+
+The units set it, all three together:
+
+| where | setting |
+|---|---|
+| the unit's command line (both units) | `--supervisor-memory-min 536870912` (512 MiB) |
+| the unit (both units) | `MemoryMin=512M` |
+| `jobscheduler.slice` (the .deb's drop-in `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf`) | `MemoryMin=512M` |
+
+512 MiB is the leaf's use with a margin: on three farm nodes running jobs, `supervisor/memory.peak`
+read 207 to 232 MB (about 9 hours after the agent started) and `memory.current` 46 to 51 MB, of
+which the agent's own RSS was about 15 MB; the rest is the containers' crun supervisors. The
+flag is on the unit's command line, so a flags file that names it again makes the agent refuse
+to start; to change it, override `ExecStart=` and `MemoryMin=` in a drop-in of the unit and the
+slice's `MemoryMin=` in a drop-in of the slice. The setup script installs no slice drop-in, so on
+a node it alone set up the agent warns at start that `jobscheduler.slice` keeps less.
+
+## Memory of the jobs together
+
+The same drop-in gives `jobscheduler.slice` `MemoryMax=93%`: the jobs together, with the agent,
+may use 93% of the host's memory, and the other 7% stays for the rest of the host. The value is a
+share because systemd takes no "memory less a reserve"; on a farm node (`MemTotal` 263974932 kB,
+251.7 GiB) the arithmetic is:
+
+| | GiB |
+|---|---|
+| `MemTotal` | 251.7 |
+| `MemoryMax=93%` of `jobscheduler.slice` | 234.1 |
+| left to the rest of the host (7%) | 17.6 |
+| what the scheduler books at most (`memory_schedulable_percent`, default 90%) | 226.6 |
+| room above the bookings before the slice's limit (3%) | 7.6 |
+
+The 17.6 GiB is for what `system.slice` holds that reclaim cannot take back (on three farm nodes
+at most 10.1 GB of anonymous memory and 4.8 GB of active file cache, mostly the storage daemons),
+hostkeeper (peak 0.7 GB), the network daemons, sshd and the kernel's own memory, and it is at
+least 16 GiB for that reason. The limit is above the bookings, so a job within its booking is never
+ended by it; it is in bytes only, with no CPU setting and no `MemoryHigh=`.
+
+When the jobs reach it, the kernel's OOM killer runs inside `jobscheduler.slice`, not for the
+whole host: it ends one job (the lease's `memory.oom.group` takes all its processes), and the
+host's daemons keep their memory. The lease's `memory.events` then counts a kill (`oom_kill`) but
+no OOM of its own (`oom` 0), since the limit that ran out is the slice's, so the agent classifies
+the end as a kill for the node's memory (`OomOutcome::BusyNode`, `end_of` in
+`crates/js-agent/src/crun/spec.rs`), not as the job running out of memory, and the job service
+ends the attempt `HostMemory` and runs the job again on another host with more memory
+(`crates/js-lease-server/src/job_retry.rs`). Without the limit the same overrun is a host-wide
+OOM, which can stall `systemd-networkd` and hostkeeper until the node drops its address and
+leaves the pool. Protecting the host's own daemons (`system.slice`, `systemd-networkd`,
+hostkeeper) is hostkeeper's, not this package's.
+
+systemd reads a unit's drop-ins in the order of their file names, whatever their directory, and a
+later one wins; the package's is named `10-js-agent.conf` so that a host's own sorts after it. To
+change the share on a host, write a drop-in of the slice whose name sorts after `10-js-agent.conf`
+(`/etc/systemd/system/jobscheduler.slice.d/90-memory.conf`) with `[Slice]` and `MemoryMax=`, or
+run `systemctl set-property jobscheduler.slice MemoryMax=<value>`, which writes
+`/etc/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf` (it sorts after the
+package's too) and applies it to the running slice.
+
+## CPU share of the agent
+
+When it sets its cgroups up, the agent also writes `cpu.weight` 1000 to `supervisor/`, and leaves
+`actions/` at the kernel's 100. When the jobs keep every core busy, the kernel then gives the
+agent up to ten times the CPU share of all the jobs together, so a start, a stop or a heartbeat
+does not wait behind them. The weight is a share and reserves nothing: while the agent is idle,
+the jobs get every core. Each lease's own `cpu.weight`, from its booking, only divides the share
+of `actions/` among the jobs. A `CPUWeight=` on the unit would not do this, since the agent and
+the jobs are both inside the unit, and the unit sets none. To see it on a host:
+`cat /sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service/supervisor/cpu.weight` prints 1000.
+The weight is written again at every start of the agent, an in-place update included.
+
 ## When the agent stops or crashes
 
 Each job's container runs under a supervisor process of its own (the agent's binary in a helper
@@ -118,9 +204,20 @@ process, on a stop and after a crash, so the supervisors and the containers outl
 
 - **A plain stop** (`systemctl stop`) drains: the agent lets its jobs run for up to
   `--drain-wait` seconds, stops them within `--stop-grace`, reports, and exits.
+- **An update that cannot hand over** drains under its own bound when the running agent lists
+  `drain-bound` on the `stops:` line of `js-agent --version`: the update hook waits at most 300 s
+  for the host to be idle, then stops the unit with the `drain-bound` file in the state root, and
+  the agent stops the jobs still running once what is left of the 300 s has passed (each
+  `killed` with the detail `host-stop`, which the lease server runs again on another host) or
+  after `--drain-wait` when that is shorter. A stop that finds no such file waits `--drain-wait`.
 - **An update** hands the jobs over instead (see "Agent updates while jobs run" below): the agent
   hands over in place, or exits within seconds, leaving every job running, and the new agent takes
   them over as after a crash.
+- **A refusal for good** (401, a renamed pool, a token past its time: only the answers an
+  operator must resolve) hands the jobs over too: the agent takes no new job, waits up to
+  `--drain-wait` for a start, stop or check under way, and exits 2 leaving every job running;
+  `Restart=always` starts it again and the new process takes them over as after a crash. Any
+  other answer of the server (a 404, a 400, a 5xx) is retried, and the jobs run on.
 - **A crash** leaves the jobs running. When `Restart=always` starts the agent again, it reads its
   ledger and takes over (adopts) each container its record holds, then lists those jobs in its
   first heartbeat. A job that ended while no agent ran is reported with the code and output tail
@@ -128,6 +225,14 @@ process, on a stop and after a crash, so the supervisors and the containers outl
   (`js-agent: warning: crun: removed the lease of job <id>: <reason>`), and the server finds that
   job lost because the agent no longer lists it. Each job taken over is logged too
   (`js-agent: warning: crun: adopted job <id>`).
+- **A restart onto a changed unit** whose cgroup moved (a new `Slice=`, from a package install
+  and a restart with no update hook, for example) leaves the jobs in the old unit's cgroup tree,
+  while systemd starts the new agent in the new one. The new agent takes over each job whose
+  record names a lease cgroup of that earlier tree (a directory under the cgroup mount, named for
+  the lease, in a cgroup named `actions`), and measures, stops and removes it there; a lease it
+  cannot take over is ended and removed in that cgroup too. This does not help on systemd 258
+  or newer when the unit's cgroup stays where it was: there the start is refused while jobs are
+  left, and `crun-start-refused` ends them (see the unit's `ExecStopPost=`).
 - **A job's wall limit** counts the time the job ran with no agent, but only a running agent stops
   a job: one whose limit passed while no agent ran is stopped at the new agent's first step, and
   its result says it timed out.
@@ -180,7 +285,9 @@ update hook's steps; on a crun node they go like this:
    that the old agent had not had acknowledged is kept in the state root and sent by the new
    agent, once. The new agent says hello as the agent process that handed the jobs over (the old
    agent leaves its process id in the state root, the file `handover-process`, and the new one
-   takes it at its start), so the server takes that hello at once: the node stays live in
+   takes it at its start; beside it the old agent leaves its version in `handover-version`, which
+   the new agent names in its start line, `js-agent: starting <version> pid <pid> (handed over
+   from <previous version>)`), so the server takes that hello at once: the node stays live in
    `js host list` through the update and is placed work again from the new agent's first
    heartbeat. Only when no id could be left or taken (an old agent from before the file, a file
    the new agent refuses, which it names in a warning, or one left longer ago than the old
@@ -198,8 +305,23 @@ The update hands over only when all of these hold; otherwise it drains as before
 for no lease, stop):
 
 - the runtime is crun and the unit manager systemd;
-- the new release's unit is the same as the installed one (a changed unit must start from an
-  empty cgroup, which a running job keeps busy);
+- the new release's unit is the same as the installed one, or differs from it only in keys the
+  new agent takes up at its start with the jobs left where they are: `MemoryMin=`, `MemoryLow=`,
+  `MemoryHigh=` and `MemoryMax=` (systemd writes them to the unit's cgroup where it is), and
+  `ExecStart=` when its command line differs only in `--supervisor-memory-min` and its value (the
+  other words the same, in the same order; a line with quotes or backslashes is not split, and
+  counts as another change). Such an update is handed over by stop and start, never in place
+  (the agent that runs its program again in place keeps its old command line, and the unit's new
+  settings wait for a start), so it needs the systemd older than 258 of the last item, and the
+  cutover does not wait for the unit's cgroup to empty, which the jobs it hands over keep busy.
+  Every other change drains: the layout keys `Slice=`, `Delegate=`, `DelegateSubgroup=`,
+  `KillMode=` and `Type=` move the unit's cgroup or change what a stop leaves, so the unit must
+  start from an empty cgroup; the other flags of `ExecStart=` (`--state-root`, `--scratch-root`,
+  `--crun-bin` and the rest) name the roots and the runtime the new agent adopts the jobs from;
+  and any `[Unit]` or `[Install]` key, or a key not listed here, drains because nothing says it is
+  safe. The detail of `prepare` names the keys that differ either way. The unit's new file is
+  loaded at the start: the unit wants `js-agent-crun-gpu.service`, whose `ExecStopPost=` runs
+  `systemctl daemon-reload` before every start of the agent;
 - on a host whose flags file sets `--egress allow-list` or `open`, both the running agent (which
   leaves the wiring in place) and the new release's agent (which adopts it) list
   `egress-handover` on the `stops:` line of `js-agent --version`; a host whose flags file cannot be
@@ -271,6 +393,27 @@ its steps treat the record so:
   its detail, and goes on. Otherwise it fails `state_invalid` with the record kept, and the
   detail names the first thing left (`... its rollback is not complete: <what>; the rollback step
   finishes it`).
+- `prepare` also sets a record aside when the host has left it for the release this update
+  starts from: something other than the record's own steps (a hostkeeper force, which runs no
+  hook, a manual install, another update) took the host to the update's previous release. That
+  holds for a first install whose unit is up, and for an update past its stop that returns the
+  host to another release than this update's previous one. It needs all of these: the update
+  names a previous version and release, the release link is on that release, the unit is
+  active, a record that hands the runs over in place has no request left, and the lease server
+  shows a live session of that version on the runtime the settings give. It moves the record
+  aside as `record.overtaken-<target>-<ms>.json`, says so in its detail, and goes on. A read
+  that fails keeps the record, with the detail above.
+- after a force, hostkeeper sets `updater.after_force = true` in the params of every step of
+  the next update, until the hook has run one of them to its exit. The force chose the release
+  that runs, and the agent it started may not be live (the release can be the one this update
+  replaces), so `prepare` then sets aside the record of an update past its stop on less: the
+  update names a previous version and release, the release link is on that release, and a
+  record that hands the runs over in place has no request left. It reads neither the unit nor
+  the lease server for this, and the record may return the host to this update's previous
+  release or to another one. It moves the record aside as `record.overtaken-<target>-<ms>.json`,
+  its detail begins `set aside the record of <target>, which a force has left`, and it goes on.
+  When one of those three fails, the record is judged as without the key. A first install's
+  record is judged as without the key too: its rollback stops the agent it started.
 - the updater's `rollback` that follows rolls back the update on record, with the record's own
   target, previous version, digest and releases, and its detail begins `the record is of the
   update to <target>, not <ordered>`. It is refused, record kept, when the record returns the

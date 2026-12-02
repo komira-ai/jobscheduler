@@ -89,6 +89,17 @@ pub const NODE: &str = "node/";
 /// the rows whose job's row is gone. No `idx/` space names them.
 pub const ATTEMPT: &str = "attempt/";
 
+/// `sizes/`: the learned job sizes a server keeps (`store::sizes`): its head and its rows. None of
+/// them is a job table, and no `idx/` space names them.
+pub(crate) const SIZES: &str = "sizes/";
+
+/// `sizes/head`: the head of the learned sizes ([`crate::SizesHead`]): the server that writes
+/// them and the job allocations live at its last pass.
+pub(crate) const SIZES_HEAD: &str = "sizes/head";
+
+/// `sizes/row/<name>`: one row of the learned sizes, named and encoded by the placer.
+pub(crate) const SIZES_ROW: &str = "sizes/row/";
+
 /// `meta/cordons/restored`: empty, written once by the first server that carried the cordons an
 /// earlier release kept only in its host bindings into the cordon table
 /// ([`crate::JobStore::restore_cordons`]); with it, no later start writes a cordon back.

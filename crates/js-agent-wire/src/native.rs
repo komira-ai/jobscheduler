@@ -5,8 +5,7 @@
 //! body reads the empty `image` of a native start as `invalid-image` and runs nothing, so a
 //! native job cannot run as a container anywhere. The body is read and checked as before
 //! for this release, by the checks it shares with [`crate::RunSpec`]; a later release removes
-//! it, and a server sends it only to a host that did not report the `one-job` capability
-//! ([`crate::JobSpec::downgrade_for`]). Every enum here decodes only the values this version
+//! it. Every enum here decodes only the values this version
 //! knows: an unknown one is a decode error, which inside a reply reads as
 //! [`crate::Command::Unknown`], so an agent never runs a job whose confinement it cannot
 //! read.
@@ -38,7 +37,8 @@ pub const BUNDLE_ENTRYPOINT_MAX: usize = 64;
 ///
 /// An agent from before [`NetworkLevel::Open`] reads `open` as a value it does not know: the
 /// start fails to decode (inside a reply it reads as [`crate::Command::Unknown`]) and runs
-/// nothing, so it never runs with no network or with a filter it was not asked for.
+/// nothing, so it never runs with no network or with a filter it was not asked for. An agent
+/// from before [`NetworkLevel::LoopbackUnix`] reads `loopback_unix` the same way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkLevel {
@@ -48,6 +48,13 @@ pub enum NetworkLevel {
     Off,
     /// The loopback interface only.
     Loopback,
+    /// The loopback interface, and binding and connecting Unix sockets below the run's own
+    /// directory: no other run's directory, and no path the agent denies reads of. A Mac
+    /// agent admits it under every `--native-network` but `off`, and reports the capability
+    /// `js_caps::UNIX_SOCKETS` when it can. An agent from before the level fails to decode
+    /// the start (inside a reply it reads as [`crate::Command::Unknown`]) and runs nothing,
+    /// so a server sends it only to a host that reports the capability.
+    LoopbackUnix,
     /// The network, limited to the endpoints of the pool's packet filter (`allow-list`).
     On,
     /// The network with no filter (`open`): any address the Mac can reach.
@@ -185,6 +192,17 @@ pub struct NativeSpec {
     /// The most network the job may use. Absent means none.
     #[serde(default)]
     pub network: NetworkLevel,
+    /// Whether the job may mount a file system (an NFS export served from the loopback
+    /// interface, a disk image attached with `hdiutil attach -mountpoint`) at a directory
+    /// strictly below its own run directory, as its own user. A Mac agent then unmounts
+    /// everything mounted below the run directory when the run ends, before the outputs are
+    /// collected. Left out when false, so a body that does not ask is the text it was before
+    /// the field, and absent means false.
+    ///
+    /// An agent from before the field ignores it and runs the job with every mount denied,
+    /// so a server sends it only to a host that reports `js_caps::LOCAL_MOUNTS`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_mounts: bool,
     /// The ports the job declares ([`PortMap`]), bounded and checked as the `ports` of a
     /// container job are (at most [`crate::limits::MAX_PORTS`], each port above zero, no
     /// host port twice; refused `invalid-job` under `native.ports`). Left out when there

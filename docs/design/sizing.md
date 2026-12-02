@@ -90,7 +90,8 @@ The estimator is `js-sizing`: memory is `1.2 x` the high end of the recent peaks
 its runs' mean CPU (CPU time over wall time) rounded up to a quarter core, whatever its runs' five-second peaks (7.11; the
 heavy-tail rule of 7.10, which booked the 90th percentile of the peaks, books no job of the placer). A class with a fresh memory sample of its own books what its own runs ask for
 (`Summaries::peak_memory`: `1.2 x` the nearest-rank 95th percentile of the peaks of its last 32 runs, which is their largest under
-20 runs and the second largest from 20 on, plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, at least the same figure of a run of
+20 runs and the second largest from 20 on, or, when it is higher, the most that runs in two different chunks of 32 of its last 256
+to 288 runs reached (the heavy mode that came back), plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, at least the same figure of a run of
 its last 256 that reached its booking, and its kill floor), from its first run on, whatever their number or spread. The kind's maximum and the client's no longer apply to it, and the
 estimator's own rules for mixed runs (the largest of 32 samples over 4x their median books at least the default) and for fewer than
 `N_MIN` samples no longer hold a job class at the cold size: the placer does not call `Summaries::estimate` for memory. A class with
@@ -119,11 +120,28 @@ success near or above its booking could not raise it.
 for 256 runs: on the same farm a compile target whose runs peaked at 2.2 to 4.3 GiB in an hour booked 15 GiB in all of them, from a
 run of 12.4 GiB two hours before, and its hosts refused jobs for booked memory with under half of their memory in use. The 95th
 percentile of the last 32 runs drops one outlier among 20 or more and forgets a heavy run 32 runs later; a heavy mode that comes back
-(two or more of the last 32) still books. What it no longer holds is safe to leave: the booking is no limit (a run that needs more
+(two or more of the last 32, or runs in two chunks of 32 of the last 256 to 288: the next paragraph) still books. What it no longer holds is safe to leave: the booking is no limit (a run that needs more
 uses what its host has), placement counts a host's measured memory as well as its bookings, a run killed for the node's memory runs
 again elsewhere, and a run that reached its booking or was killed at its own limit raises its class (a held sample counts over the
 last 256 runs, and a kill's floor until it decays). With these rules, a replay of that farm's hour books 14% fewer GiB-seconds,
 and each host's median booked memory is 11 to 22 GiB lower.
+
+**Why a heavy mode that comes back over 256 runs still books.** The last 32 runs see a heavy mode only while it comes back within
+32 runs. A build target's compile actions share one class (the target and the action's tool), and one build of a large Mojo target
+runs hundreds of small compile actions of 2 to 4 GiB before a few large ones of 8 to 14 GiB; many builds run at once, so their
+large actions run together. When they are placed, the last 32 runs are small ones, and every one of them books the small figure
+(5 GiB for a run that peaks at 12 GiB), on every build. On a farm of five hosts of 251 GiB, over one day, 365 runs peaked more
+than 4 GiB above their booking, 233 of them of one such target; nine large compiles of another target at once on one host took
+its used memory 104 GiB past what its jobs booked, to under 5 GiB available. The class
+therefore books the larger of the 95th percentile of its last 32 runs and the second largest of the maxima of the nine chunks of 32
+runs it already keeps (`Summary::returning_max`), the most that runs in two different chunks reached. One outlier reaches one chunk
+and still books nothing 32 runs later (the 12.4 GiB run above); a mode that two chunks reached books for the 256 to 288 runs of the
+span. A replay of four hours of that farm's runs (every Linux run the history sized, each class's own peaks in the order its runs
+ended) books 9.6% more GiB-hours than was booked, and leaves 28% fewer GiB-hours above the bookings; runs more than 4 GiB above
+their booking fall from 121 to 53, and the most a host's running jobs held above their bookings at once (each counted at its
+peak for its whole run) falls by 8 to 34 GiB on each of the five hosts. A mode no earlier run of the class reached (a target whose compile doubled in one change) still books the
+lower figure until its first run ends: no history holds it, and what protects the host then is the unbooked tenth, the measured
+memory placement counts, and a rerun with more memory for a run its host's memory ended.
 
 The cold default is a fixed size, not a share of the hosts. It was 16 GiB, which a farm whose hosts have 88 cores and 251 GiB
 filled at 15 jobs a host while its build jobs peaked at 0.6 to 3.2 GB; it is 4 GiB, above the largest of those peaks, and it books
@@ -172,8 +190,10 @@ its start (`taught`) counts the runs that gave a class a sample, not the jobs it
 
 **What a run teaches.** When a pass sees a job's allocation freed, it reads the job once and gives the estimator one run: an exit 0 is
 a success; any other exit, a wall limit or a failed input a failure, which teaches the memory nothing; a stop for memory is a kill at
-the job's own limit, which raises the class's floor to twice the booking it died at (only an agent that still held a job at its
-booking reports it); the kill is a sample of at least that booking. A success's peak is a measurement whatever its booking: the crun
+the job's own limit, which raises the class's floor to twice the larger of the booking it died at and the most it held (only an
+agent that still held a job at its booking, or a job that set a limit of its own, reports it); the kill is a sample of at least that
+booking. A kill the job service ran again with more memory teaches the same, from the job's attempt history, when the killed
+attempt's allocation is freed ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.3). A success's peak is a measurement whatever its booking: the crun
 runtime writes no `memory.max`, so a peak above the booking is taken as it is, and a run that used more than its booking raises the
 class's next booking at once, with the margin, while it is one of fewer than 20 runs of its class; from the 20th run on it is one
 sample among the last 32, and it raises the booking when a second such run joins it (7.7: one outlier does not hold a class up). But a success whose group's `memory.peak` came within 5% of its booking and stayed
@@ -188,7 +208,13 @@ the estimator takes a run whose swap peak is above 0 as a held sample of its pea
 the same moment, so the most it can have held at once, which errs toward booking more; with its booking as a floor
 when it also reached its booking), kept below the host like any held sample (`js_sizing::Run::swap_peak_bytes`). A run with no
 swap peak reported (an agent from before the field, a kernel that does not count a group's swap, every run recorded before it)
-counts as having swapped nothing. A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
+counts as having swapped nothing.
+A run the kernel ended because its host ran short of memory, not for its own limit, is a held sample of its peak plus its swap peak
+in the same way, whatever its wall time, and sets no floor: what it held until the kill is a lower bound of its need
+(`js_sizing::Outcome::NodePressureKill`, [memory-over-time.md](memory-over-time.md) build step 1b). The job service retries such an
+attempt and keeps what it used up to the kill on the attempt (its peak, its swap peak and its memory series); the placer teaches it
+once, when a pass frees the attempt or when a start reads the job's history, and teaches a job's last such end from its result.
+A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
 group's `memory.peak`, exact whatever the run's length) and no CPU sample: the placer hands the estimator a one-second wall and no CPU time for it. A run's CPU sample is its mean: its CPU time over its wall time, which every run
 reports. The most cores its group used over any five seconds of the run, which the agent measures from the group's `cpu.stat` every
 second and reports beside the CPU time (`cpu_peak`), is reported with the run's usage and is not the sample: the placer does not teach it to the estimator, so it books no class (7.11). A run's sample is a measurement only when its own contention is low and nothing held it: its
@@ -202,22 +228,40 @@ CPU it was booked (every run recorded while the agent wrote the booking as `cpu.
 was given or at what a run that waited used: what it is booked rises with the runs that used more, and falls only on quiet, measured
 runs that used less.
 
-**Where the history lives.** Nowhere new: after its start the server teaches the estimator every ended job its job store still holds
-(seven days by default), in the order they ended, with what each allocation booked; then each pass teaches the jobs it sees freed.
-The start does not wait for it: it reads the live allocations and the runs of the newest freed allocations (at most ten pages of a
+**Where the history lives.** In the state store, beside the job tables, so that a start changes nothing about how jobs are booked
+(`crates/js-sched-placer/src/sizes_stored.rs`). After each pass that changed them the server writes what its passes size from: a row for
+the summary of each key that changed (its stored form, `crates/js-sizing/src/codec.rs`), a row for the profiles of each class that changed
+(`crates/js-sizing/src/stored.rs`), deletions for the keys and classes an eviction dropped, and one head row with the job allocations live
+at that pass and the server that writes them, in one transaction at the head's version (`sizes/head` and `sizes/row/`,
+`crates/js-jobs/src/store/sizes.rs`). None of them is a job table: a pass neither reads them nor reads its tables again for them. A start
+takes the head over at the version it read, so the server before it writes no more (a server started earlier never takes it back), reads
+every row before it listens, a page of a thousand at a time, and holds what they hold as its history and the head's live allocations as
+those of its last pass. Its first pass therefore books every job as the last server's next pass would have, and teaches the jobs freed
+since that server's last write as that pass would have; it reads no ended job, and `/readyz/sizes` answers 200 `nothing to teach` from
+its start. What it reads is bounded by what the history keeps (a row per key and per class: at most 65,536 keys, 4096 more kept for their
+safety state and 16,384 classes), never by the store's history. A row that does not decode leaves its key or class cold and is deleted
+by the next write; a head this build cannot read (a later build's) is taken over and its rows deleted, and the start teaches the
+history as below.
+
+A start that finds no head (the first start of a release that keeps the history, or a store no such server wrote to) teaches the
+estimator every ended job its job store still holds (seven days by default), oldest free first and each page in the order its jobs
+ended, with what each allocation booked; then each pass teaches the jobs it sees freed, and each pass writes what it sizes from, so the
+next start loads it. The start does not wait for it: it reads the live allocations and the runs of the newest freed allocations (at most ten pages of a
 thousand, newest free first, by the index of the frees), so what it reads does not grow with the history, and the server answers ready;
-the ended jobs are read after that, a page of the freed allocations at a time while it serves, each page one scan of the index and
-batched reads of its allocation and job rows (before, one read per job). The runs the passes free meanwhile are held and taught after
-the ended jobs, which are taught in the order they ended, so the history once taught is the one a server that read everything before
-its first pass holds. Until then a job that books nothing is sized from an interim history: the history as the read began (nothing, at
+the ended jobs are read after that, a page of the freed allocations at a time while it serves, oldest free first, each page one scan
+of the index and batched reads of its allocation and job rows (before, one read per job). Each page is taught as it is read, in the
+order its jobs ended, to a copy of the history the teaching keeps apart (no pass sizes from it), and then dropped: a teaching holds one
+page of ended jobs, not the store's whole history (held until the last page before, it came to about 6.9 GiB of a farm's seven days of
+jobs). The runs the passes free meanwhile are held and taught after the ended jobs, which are taught in the order they were freed, so
+the history once taught is the one a server that read everything before its first pass holds, but for a job freed a page or more
+after jobs that ended later, taught where its free came, as a pass that saw it freed teaches it. Until then a job that books nothing is sized from an interim history: the history as the read began (nothing, at
 a start), taught the newest runs the start read, in the order they ended, and each run as a pass frees it (a run learned before any
 host is known once one is), and dropped once the ended jobs are taught. So from the first pass after a start a job books its class's
 recent runs, else its fallback's, else its client's, and the cold size only for a class, a fallback and a client with no run among
-them, not for the minutes a read of seven days of jobs takes. The history itself is still taught only once its whole read ends:
-a server stopped before that (released again minutes later) starts from the newest runs again, never from the history it read.
-Teaching the history page by page as the read goes, and a snapshot of the learned sizes in the state store loaded at the start, are
-not built. A failed read of the newest runs is logged and the interim history keeps those read before it; a failed read of the
-ended jobs is logged and the history is taught the held runs alone. Each job's usage history row now carries what its host reported
+them, not for the minutes a read of seven days of jobs takes. The history the passes size from is still the copy's only once the
+whole read ends: a server stopped before that (released again minutes later) keeps the interim history as its history, and the start
+after it loads that history from the rows its passes wrote, never the copy it read. A failed read of the newest runs is logged and the interim history keeps those read before it; a failed read of the
+ended jobs is logged and the interim history becomes the history, the held runs teaching the profiles. Each job's usage history row now carries what its host reported
 (`used`: the peak memory, and the CPU per second of its run as both the highest and the mean), so `GetUsage` can set what a host
 used beside what it booked, and carries the name of the job's class as it is as its `class` (the history key, else the `size-class`
 label, else `run-` and the 16 hex digits of the class's shape), and that name as its `profile` too when it is a profile key (1 to
@@ -240,12 +284,16 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
 - Every run a job teaches is taught to its own class and to its fallback class (once, when they are the same class). The kind
   therefore learns from every target of the kind, and each target from its own runs, so the target takes over as its runs come.
 - **Booking.** A job whose own class has a fresh memory sample books what its own runs ask for (`1.2 x` the 95th percentile of
-  the peaks of its last 32 runs plus 128 MiB, from the first run on, whatever their number or spread) and its own kill floor. A job
+  the peaks of its last 32 runs, or the heavy mode that came back over its last 256 if higher, plus 128 MiB, from the first run
+  on, whatever their number or spread) and its own kill floor. A job
   whose own class has no run books its fallback class's typical run (`1.2 x` the median peak of the kind's last 32 runs plus
   128 MiB, at least 1 GiB, and the kind's kill floor only while the kind's kills are frequent) and its own kill floor. A fallback class with no fresh
   run (none, idle over 60 days, or one whose runs reach the host) is no fallback: the client's whole history on the job's platform
   stands in its place, and the cold size only when the client has no fresh run either. Its CPU is its own class's learned CPU when
   it has a CPU sample, else the fallback class's, else the client's.
+- The CPU curves follow the same rule. While profiles are kept, each run also teaches its fallback class's profiles. A job whose
+  own class has no curve (no CPU run kept) has its fallback class's curve when that has one: recorded under `--placement-kind-curves shadow`,
+  booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve").
 - The kill floor of the job's own class applies on every path. The fallback's own floor is part of what the fallback asks for
   only while the fallback's kills are frequent: while it is raise-only, after two kill events within 256 of its runs, for 7 days
   after the second. A kill belongs to the key that was killed: one kill of one target, at a booking that is no limit on the farm's

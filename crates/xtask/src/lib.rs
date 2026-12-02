@@ -70,7 +70,9 @@
 //!   compared with the tree, every byte.
 //! - `merge-profiles --dir <dir> --out <file> [--rustc <program>]` ([`merge_profiles`]): one
 //!   indexed coverage profile from the raw ones a coverage shard wrote at the top of `--dir`,
-//!   merged by the toolchain's llvm-profdata from a list file.
+//!   merged by the toolchain's llvm-profdata from a list file; a raw profile cut short is
+//!   left out by name and counted, and a merge llvm-profdata refuses names each profile it
+//!   refuses alone.
 //! - `coverage-shard --plan <file> --shard <k> --of <n> -- <program> <args>...`
 //!   ([`coverage_shard`]): one coverage shard of `ci.yml`: the program run once for the named
 //!   long tests the plan (`.config/coverage-shards.toml`) gives shard `k`, and once for each
@@ -122,9 +124,9 @@
 //!   payload (it has no script), laid down for `pkgbuild`, and the built package read back with
 //!   `pkgutil` and `lsbom` and refused unless it is exactly that.
 //! - `pkg build-macos --version <X.Y.Z>` ([`macpkg::build`]): the package of a stamped checkout
-//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: the three
-//!   programs, their version lines and the cdhash, the plists, the stage, `pkgbuild` and
-//!   `productbuild`, the read-back, and the sums of the package and of the programs.
+//!   built on a Mac in one command, as the `js-agent-macos-pkg` action builds it: `js-agent`
+//!   and its version line, the stage (which renders the two plists) and the plists' lint,
+//!   `pkgbuild` and `productbuild`, the read-back, and the sums of the package and of the program.
 //! - `site-demo [--out <path>] [--bin-dir <dir>] [--port <n>] [--job-port <n>] [--ready-timeout <s>]` ([`site_demo`]):
 //!   records the demonstration on the landing page of jobscheduler.dev, `site/test/demo.transcript`:
 //!   builds the server and the client, starts the server with the job service on and a pool no agent
@@ -132,11 +134,18 @@
 //! - `site-changed --event <name> --base <ref> [--group-base <commit>] --paths <file> --github-output <file>`
 //!   ([`site_changed`]): whether the site steps of the `lint` job run, from the event and the
 //!   files a pull request or a merge group changes against the entries of `site/ci-paths`.
-//! - `gen-job-surface --out <dir> [--descriptor <path>] [--check]` ([`job_surface`]): the job
-//!   commands of `js` and the methods of `js_client::jobs::JobClient`, rendered from the job
-//!   service's descriptor set into the two checked-in files, and the generated blocks of
-//!   `docs/http-gateway.md` (its route table and the paragraph that says which calls the
-//!   server serves); `--check` fails naming a file that is not current (docs/job-surface.md).
+//! - `queue-run --repo <owner/name> --workflow <file> --job <name>... --key-input <path>...
+//!   --before <commit> --attempt <n> --github-output <file>` ([`queue_run`]): whether a push to
+//!   main takes the result of the merge queue's run that passed the same tree, instead of running
+//!   the jobs again.
+//! - `gen-gateway-page --root <dir> [--check]` ([`gateway_page`]): the generated blocks of
+//!   `docs/http-gateway.md` (its route table and the paragraph that says which calls the server
+//!   serves); `--check` fails when the page is not what the verb renders.
+//! - `gen-job-surface --out <dir> [--descriptor <path>]` ([`job_surface`]): the job commands
+//!   of `js`, the methods of `js_client::jobs::JobClient` and the page that says how they are
+//!   generated, rendered from the job service's descriptor set by js-job-surface into a
+//!   directory outside the source tree, to read them. The builds of js-client and js-cli write
+//!   the same files into their own output directories.
 //! - `gen-report [--root <dir>] [--check]` ([`report`]): the generated table of the technical
 //!   report, `docs/report/jobscheduler.html` (the section 8 rows of the design and the scenarios
 //!   of `docs/simulation.md` that cover them); `--check` also fails on a crate, path, test,
@@ -184,6 +193,7 @@ pub mod determinism;
 pub mod doc_refs;
 pub mod farm;
 pub mod fetch;
+pub mod gateway_page;
 pub mod image;
 pub mod job_surface;
 pub mod layering;
@@ -193,6 +203,7 @@ pub mod mac_test_artifact;
 pub mod macpkg;
 pub mod merge_profiles;
 pub mod postgres_for_tests;
+pub mod queue_run;
 pub mod release;
 pub mod report;
 pub mod site_changed;
@@ -261,6 +272,9 @@ pub enum Error {
     /// The site decision could not be written.
     #[error(transparent)]
     SiteChanged(#[from] site_changed::Error),
+    /// The answer of `queue-run` could not be written.
+    #[error(transparent)]
+    QueueRun(#[from] queue_run::Error),
     /// The Postgres server for the tests could not be started.
     #[error(transparent)]
     PostgresForTests(#[from] postgres_for_tests::Error),
@@ -280,9 +294,12 @@ pub enum Error {
     /// The machine image recipes could not be made.
     #[error("image-recipe: {0}")]
     Image(#[from] image::Error),
-    /// The job surface could not be generated, or the checked-in files are not current.
+    /// The gateway page's blocks could not be rendered or written, or are not current.
     #[error(transparent)]
-    JobSurface(#[from] job_surface::GenError),
+    GatewayPage(#[from] gateway_page::Error),
+    /// The job surface could not be generated or written.
+    #[error(transparent)]
+    JobSurface(#[from] job_surface::Error),
     /// The report's generated block could not be written, or the report does not hold to the
     /// tree.
     #[error(transparent)]
@@ -477,6 +494,9 @@ enum Verb {
     /// Whether the site steps of the `lint` job run: always off a pull request, and on one when a
     /// changed file matches `site/ci-paths` (writes `run=true` or `run=false`).
     SiteChanged(site_changed::Args),
+    /// Whether a push to main takes the result of the merge queue's run of the same tree
+    /// (writes `reused=true` and the run's id, or `reused=false`, with the reason).
+    QueueRun(queue_run::Args),
     /// Start a Postgres server for the tests that need one, from an installed Postgres's
     /// programs, and append its URL (`KBF_TEST_POSTGRES_URL`) to the workflow's environment file.
     PostgresForTests(postgres_for_tests::Args),
@@ -486,8 +506,11 @@ enum Verb {
     /// Merge the raw coverage profiles at the top of a directory into one indexed profile,
     /// with the toolchain's llvm-profdata.
     MergeProfiles(merge_profiles::Args),
-    /// Render the job commands of js and the job client's methods from the job service's
-    /// descriptor set, or with `--check` fail when the checked-in files differ.
+    /// Render the generated blocks of the gateway's page, or with `--check` fail when they
+    /// differ from what renders.
+    GenGatewayPage(gateway_page::Args),
+    /// Render the job commands of js, the job client's methods and their page from the job
+    /// service's descriptor set into a directory outside the source tree.
     GenJobSurface(job_surface::Args),
     /// Render the technical report's table of section 8 rows and their scenarios, or with
     /// `--check` fail when it is stale or the report quotes what the tree does not have.
@@ -524,7 +547,7 @@ enum PkgVerb {
     /// Refuse a macOS package that is not exactly the js-agent package (a Mac only).
     #[command(name = "check-macos")]
     Check(macpkg::CheckArgs),
-    /// Build the macOS package of the stamped checkout here, on a Mac: programs, plists, stage,
+    /// Build the macOS package of the stamped checkout here, on a Mac: the program, stage,
     /// `pkgbuild`, `productbuild`, the read-back and the sums.
     #[command(name = "build-macos")]
     Build(macpkg::build::BuildArgs),
@@ -715,9 +738,11 @@ fn run(cli: Cli) -> Result<String, Error> {
             })?)
         }
         Verb::SiteChanged(args) => Ok(site_changed::run(&args)?),
+        Verb::QueueRun(args) => Ok(queue_run::run(&args)?),
         Verb::PostgresForTests(args) => Ok(postgres_for_tests::run(&args)?),
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),
         Verb::MergeProfiles(args) => Ok(merge_profiles::run(&args)?),
+        Verb::GenGatewayPage(args) => Ok(gateway_page::run(&args)?),
         Verb::GenJobSurface(args) => Ok(job_surface::run(&args)?),
         Verb::GenReport(args) => Ok(report::run(&args)?),
         Verb::ImageRecipe(args) => Ok(image::run(&args)?),

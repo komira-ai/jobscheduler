@@ -16,7 +16,9 @@
 //! all (the profile's level is met with the ceiling, `profile::level`). `loopback` is a ceiling
 //! with no job level of its own. A job above the ceiling is refused ([`admit`]), never run with
 //! less. A native body says its level as a [`NetworkLevel`]
-//! (`off`, `on`, `open`; and `loopback`, which [`of_body`] keeps as a level of its own).
+//! (`off`, `on`, `open`; and `loopback` and `loopback_unix`, which [`of_body`] keeps as levels
+//! of their own: the second is loopback plus Unix sockets below the run's own directory, and
+//! the ceiling `loopback` admits it).
 //!
 //! The bundle's `seatbelt.network_max` is not a ceiling: it says what the bundle's tools
 //! need, and it lowers the level the profile gets after the job was admitted
@@ -39,6 +41,9 @@ pub(crate) enum NativeNet {
     /// The sandbox allows loopback only: what a native body that asks `loopback` gets. No job
     /// level maps to it.
     Loopback,
+    /// The sandbox allows loopback and Unix sockets below the run's own directory: what a
+    /// native body that asks `loopback_unix` gets. No job level maps to it.
+    LoopbackUnix,
     /// The sandbox allows the network and the pool's pf anchor limits it (`allow-list`, the
     /// `--native-network on` value).
     OnWithFilter,
@@ -52,6 +57,7 @@ impl NativeNet {
         match self {
             Self::Off => JobNetwork::None.name(),
             Self::Loopback => "loopback",
+            Self::LoopbackUnix => "loopback_unix",
             Self::OnWithFilter => JobNetwork::AllowList.name(),
             Self::Open => JobNetwork::Open.name(),
         }
@@ -61,7 +67,7 @@ impl NativeNet {
     fn least_ceiling(self) -> Ceiling {
         match self {
             Self::Off => Ceiling::Off,
-            Self::Loopback => Ceiling::Loopback,
+            Self::Loopback | Self::LoopbackUnix => Ceiling::Loopback,
             Self::OnWithFilter => Ceiling::On,
             Self::Open => Ceiling::Open,
         }
@@ -77,8 +83,9 @@ pub enum Ceiling {
     /// `none` runs with the network denied.
     #[default]
     Off,
-    /// `loopback`: a job of the level `none`, and a native body that asks for `loopback`, use
-    /// loopback, which every run and every service of the Mac shares.
+    /// `loopback`: a job of the level `none`, and a native body that asks for `loopback` or
+    /// `loopback_unix`, use loopback, which every run and every service of the Mac shares;
+    /// the second also binds and connects Unix sockets below its own run directory.
     Loopback,
     /// `on`: a job may use the network as the pool's pf anchor allows it; the agent needs the
     /// anchor in force (the `--native-pf-*` flags).
@@ -109,14 +116,16 @@ impl Ceiling {
         Self::ALL.into_iter().find(|ceiling| ceiling.name() == text)
     }
 
-    /// The most network the sandbox profile of any run may grant: `on` and `open` both
-    /// allow the network (the profile has no network rule); what tells them apart is the
-    /// packet filter, which only `on` requires.
+    /// The most network the sandbox profile of any run may grant: `loopback` allows loopback
+    /// and Unix sockets below the run's own directory (a run gets the sockets only when its
+    /// start asks for the level `loopback_unix`); `on` and `open` both allow the network (the
+    /// profile has no network rule), and what tells them apart is the packet filter, which
+    /// only `on` requires.
     #[must_use]
     pub fn net(self) -> Net {
         match self {
             Self::Off => Net::Off,
-            Self::Loopback => Net::Loopback,
+            Self::Loopback => Net::LoopbackUnix,
             Self::On | Self::Open => Net::On,
         }
     }
@@ -155,20 +164,24 @@ pub(crate) fn wanted(level: JobNetwork) -> NativeNet {
 }
 
 /// The job level a native body's `network` names: `off` is `none`, `on` is `allow-list` and
-/// `open` is `open`; `loopback` names none.
+/// `open` is `open`; `loopback` and `loopback_unix` name none.
 fn job_level(level: NetworkLevel) -> Option<JobNetwork> {
     match level {
         NetworkLevel::Off => Some(JobNetwork::None),
-        NetworkLevel::Loopback => None,
+        NetworkLevel::Loopback | NetworkLevel::LoopbackUnix => None,
         NetworkLevel::On => Some(JobNetwork::AllowList),
         NetworkLevel::Open => Some(JobNetwork::Open),
     }
 }
 
 /// What a native body that asks `level` gets: the job level it names, mapped by [`wanted`];
-/// `loopback`, which names no job level, is [`NativeNet::Loopback`].
+/// `loopback`, which names no job level, is [`NativeNet::Loopback`], and `loopback_unix`,
+/// which names none either, is [`NativeNet::LoopbackUnix`].
 pub(crate) fn of_body(level: NetworkLevel) -> NativeNet {
-    job_level(level).map_or(NativeNet::Loopback, wanted)
+    match level {
+        NetworkLevel::LoopbackUnix => NativeNet::LoopbackUnix,
+        other => job_level(other).map_or(NativeNet::Loopback, wanted),
+    }
 }
 
 /// `wanted`, when `ceiling` allows it; it is never lowered.
@@ -245,6 +258,7 @@ mod tests {
         assert!(!needs_anchor(NativeNet::Open));
         assert!(!needs_anchor(NativeNet::Off));
         assert!(!needs_anchor(NativeNet::Loopback));
+        assert!(!needs_anchor(NativeNet::LoopbackUnix));
     }
 
     /// Asserts, for every ceiling and every job level, that a level at or under the ceiling
@@ -301,6 +315,7 @@ mod tests {
         }
         for level in JOB_LEVELS {
             assert_ne!(wanted(level), NativeNet::Loopback, "{level}");
+            assert_ne!(wanted(level), NativeNet::LoopbackUnix, "{level}");
         }
     }
 
@@ -329,9 +344,36 @@ mod tests {
         );
     }
 
+    /// Asserts that a native body that asks `loopback_unix` is a level of its own, which every
+    /// ceiling from `loopback` up admits unchanged and the ceiling `off` refuses naming
+    /// `loopback_unix`, never run at plain loopback, and that it needs no pf anchor. Catches a
+    /// body level read as `loopback` (a job that asked for Unix sockets run without them), one
+    /// admitted under `off`, and one that asks for more than the ceiling `loopback` gives.
+    #[test]
+    fn a_loopback_unix_body_is_admitted_from_the_ceiling_loopback_up() {
+        let asked = of_body(NetworkLevel::LoopbackUnix);
+        assert_eq!(asked, NativeNet::LoopbackUnix);
+        assert_ne!(NativeNet::LoopbackUnix, NativeNet::Loopback);
+        assert!(!needs_anchor(NativeNet::LoopbackUnix));
+        for ceiling in [Ceiling::Loopback, Ceiling::On, Ceiling::Open] {
+            assert_eq!(
+                admit(ceiling, NativeNet::LoopbackUnix),
+                Ok(NativeNet::LoopbackUnix),
+                "{ceiling}"
+            );
+        }
+        let refusal = admit(Ceiling::Off, NativeNet::LoopbackUnix).expect_err("above off");
+        assert_eq!(refusal.code, refusal::NETWORK_ABOVE_CEILING);
+        assert_eq!(
+            refusal.detail,
+            "network loopback_unix asked, the agent allows at most off"
+        );
+    }
+
     /// Asserts that every ceiling reads back from the word `--native-network` spells it with,
     /// that any other word is none of them, that the profile's network is denied for `off`,
-    /// loopback for `loopback` and open for both `on` and `open`, and that a hello reports `off`
+    /// loopback with Unix sockets below the run directory for `loopback` and open for both
+    /// `on` and `open`, and that a hello reports `off`
     /// and `loopback` as `none`, `on` as `allow-list` and `open` as `open`, never with a port.
     /// Catches `open` mapped to a profile that denies the network, a ceiling advertised above
     /// what the agent runs, and a Mac that claims ports it does not forward.
@@ -342,7 +384,7 @@ mod tests {
             (
                 Ceiling::Loopback,
                 "loopback",
-                Net::Loopback,
+                Net::LoopbackUnix,
                 JobNetwork::None,
             ),
             (Ceiling::On, "on", Net::On, JobNetwork::AllowList),
@@ -363,7 +405,7 @@ mod tests {
     }
 
     /// Asserts that every level is named in a refusal's text by the word a job or a native
-    /// body uses for it: `none`, `loopback`, `allow-list` and `open`, and that the job levels'
+    /// body uses for it: `none`, `loopback`, `loopback_unix`, `allow-list` and `open`, and that the job levels'
     /// names are those of `JobNetwork`. Catches a refusal that names the agent's flag value
     /// (`on`) where the job asked `allow-list`, which would send an operator to the wrong side.
     #[test]
@@ -371,6 +413,7 @@ mod tests {
         let names = [
             (NativeNet::Off, "none"),
             (NativeNet::Loopback, "loopback"),
+            (NativeNet::LoopbackUnix, "loopback_unix"),
             (NativeNet::OnWithFilter, "allow-list"),
             (NativeNet::Open, "open"),
         ];

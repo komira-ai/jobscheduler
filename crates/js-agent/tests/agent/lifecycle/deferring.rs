@@ -45,6 +45,12 @@ struct Gate {
     /// The clock a removal moves and by how much, as a `crun delete` and the removal of a
     /// lease's directories take on a busy disk.
     remove_takes: Option<(ManualClock, u64)>,
+    /// The batches `stop_all` was asked for: the handles of each, and the grace.
+    batches: Vec<(Vec<String>, Duration)>,
+    /// A file whose text is read each time `stop_all` is called, and the text read then.
+    watched: Option<PathBuf>,
+    /// What the watched file held at each `stop_all`, in order; none when it was not there.
+    watched_at_stop: Vec<Option<String>>,
 }
 
 /// The test's hand on the gate of a [`Deferring`] runtime.
@@ -88,6 +94,23 @@ impl Control {
     /// asks for it.
     pub fn remove_takes(&self, clock: &ManualClock, ms: u64) {
         self.0.borrow_mut().remove_takes = Some((clock.clone(), ms));
+    }
+
+    /// The batches the lifecycle stopped together, in order: the handles of each and the one
+    /// grace for all.
+    pub fn stop_batches(&self) -> Vec<(Vec<String>, Duration)> {
+        self.0.borrow().batches.clone()
+    }
+
+    /// From now on each `stop_all` reads the file `path` as it is at that moment.
+    pub fn watch_at_stop(&self, path: PathBuf) {
+        self.0.borrow_mut().watched = Some(path);
+    }
+
+    /// What the watched file held at each `stop_all`, in order; none for a read that found
+    /// no file.
+    pub fn watched_at_stop(&self) -> Vec<Option<String>> {
+        self.0.borrow().watched_at_stop.clone()
     }
 
     /// How often the lifecycle asked about the removal of the container `id`.
@@ -202,6 +225,20 @@ impl Runtime for Deferring {
     fn stop(&mut self, id: &RunHandle, grace: Duration) -> Result<(), RuntimeError> {
         self.inner.stop(id, grace)
     }
+    /// Notes the batch, and the watched file as it is now, then stops each as the wrapped
+    /// runtime does.
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        let mut gate = self.gate.0.borrow_mut();
+        gate.batches
+            .push((ids.iter().map(|id| id.0.clone()).collect(), grace));
+        let read = gate
+            .watched
+            .as_ref()
+            .map(|path| std::fs::read_to_string(path).ok());
+        gate.watched_at_stop.extend(read);
+        drop(gate);
+        ids.iter().map(|id| self.inner.stop(id, grace)).collect()
+    }
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
         if let Some((clock, ms)) = &self.gate.0.borrow().remove_takes {
             clock.advance(*ms);
@@ -293,6 +330,9 @@ impl Runtime for Deferring {
     }
     fn ends_held(&self, id: &RunHandle) -> bool {
         self.inner.ends_held(id)
+    }
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        self.inner.host_memory_kill(id)
     }
     fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {
         self.inner.cgroup(id)

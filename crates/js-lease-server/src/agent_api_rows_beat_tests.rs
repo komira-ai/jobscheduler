@@ -8,7 +8,7 @@ use js_agent_wire::{Ack, HeldState, Outcome};
 use js_jobs::{AllocationStep, JobState, NewJob};
 
 use super::*;
-use crate::agent_api::job_rig::{self, BOOKED, FakeAgent, placed, rig, spec};
+use crate::agent_api::job_rig::{self, BOOKED, FakeAgent, placed, rig, spec, spec_once};
 
 /// Asserts that of two beats of one host that run at once only one listing commits. The first
 /// beat's listing (the result of one job) is about to commit when a newer beat of the host, on
@@ -56,12 +56,12 @@ async fn a_listing_a_newer_beat_overtook_is_answered_from_the_rows_with_no_acks(
     // second server serves the newer beat of the host to the end.
     let answered = std::sync::Arc::new(Mutex::new(None));
     let newer = beat_body(&session, Some(4), agent.listing(), json!({}));
-    let (agents, who) = (Arc::clone(&second.agents), second.who.clone());
+    let agents = Arc::clone(&second.agents);
     let (store, sink) = (world.store.clone(), answered.clone());
     let runtime = tokio::runtime::Handle::current();
     world.store.before_next(move || {
         store.before_next(move || {
-            let reply = runtime.block_on(post_beat(agents, who, newer));
+            let reply = runtime.block_on(post_beat(agents, "host-a", newer));
             *sink.lock().unwrap() = Some(reply.map_err(|refused| said(&refused)));
         });
     });
@@ -175,14 +175,15 @@ async fn an_agent_with_a_sequence_frees_a_container_at_the_first_beat_that_omits
 /// the host having been silent) the first beat, on the first server, loses the job the host
 /// does not list. It catches a first-listing flag kept in each server's memory, which loses a
 /// running job at every beat that moves to another server and forgives the one a hello made
-/// the first listing for.
+/// the first listing for. The job asks for one attempt (`spec_once`), so its loss ends it where
+/// the farm would requeue a job with no retry policy.
 #[tokio::test]
 async fn the_first_listing_is_the_rows_whichever_server_takes_it() {
     let world = World::new();
     let first = world.server("rows_first_a", Kind::JOBS);
     let second = world.server("rows_first_b", Kind::JOBS);
     let session = first.join("host-a").await;
-    let (record, _) = placed(&world.jobs, "job-1", "host-a", spec(), BOOKED);
+    let (record, _) = placed(&world.jobs, "job-1", "host-a", spec_once(), BOOKED);
     let state = || world.jobs.get_job(&record.id).unwrap().unwrap().state;
     let mut agent = FakeAgent::new("host-a");
     agent.take(
@@ -246,6 +247,7 @@ async fn the_pass_places_on_a_host_whose_row_says_clean_whichever_server_wrote_i
     let queued = queue(&world);
     let state = || world.jobs.get_job(&queued).unwrap().unwrap().state;
     let ghost = HeldJob {
+        memory_bytes: None,
         job_id: "ghost".to_owned(),
         state: HeldState::Running,
         result: None,

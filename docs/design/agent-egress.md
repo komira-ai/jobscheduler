@@ -72,7 +72,10 @@ connection that reached it through a forward; no connection a job opens is DNATe
 accepts nothing a job starts. An `open` job is therefore still refused the metadata
 range, IPv6, a spoofed source, another job's address (the `inbound` rule) and the host. Under
 the ceiling `allow-list` the text has no `openifs` and no `open` rule, and is what it was before
-`open` existed. `ip js_crun_egress_nat` has an empty `prerouting` chain (a NAT hook at
+`open` existed. A configuration with `--egress-target-allow` endpoints adds a third set,
+`targetifs`, and, right after the host list's rules, its own acceptances (`target-dns-<proto>-<n>`
+per resolver and `target-allow-<n>` per target endpoint, below, "The egress class `target`");
+with none the text is unchanged. `ip js_crun_egress_nat` has an empty `prerouting` chain (a NAT hook at
 `dstnat`) for the forwards, and masquerades the pool toward anything outside it. Every rule
 counts and has a comment, so the tests can read that a refusal was the rule's doing.
 `Egress::check` (called before every create of a wired job: `allow-list` or `open`; a `none`
@@ -127,10 +130,12 @@ The agent's flags are a ceiling, and each job asks for a level at or under it (d
 start's `network` is `none` (the default), `allow-list` or `open`, and it may declare `ports`.
 Flags only: `--egress none` (the default), `allow-list` or `open`, with `--egress-allow`,
 `--egress-dns`, `--egress-forward-port`, `--egress-pool`, `--egress-ip`, `--egress-nft`,
-`--egress-nsenter`. `allow-list` needs at least one `--egress-allow`; `open` needs no other flag
+`--egress-nsenter`, and `--egress-target-allow` (below, "The egress class `target`").
+`allow-list` needs at least one `--egress-allow` or `--egress-target-allow`; `open` needs no other flag
 (an `allow-list` job under it gets the list, and with no `--egress-allow` reaches only the
 resolvers); every other flag needs `allow-list` or `open`, and each refusal names its flag.
 `--egress-forward-port` (`PORT` or `LO-HI`, at most 16) lists the host ports a job may declare.
+`--egress-target-allow` is refused with `--egress none`, as every other egress flag is.
 
 Admission compares a start with the ceiling before anything is made (`egress::admit`, which the
 lifecycle calls with the runtime's `network_ceiling` after the mounts and before
@@ -140,7 +145,9 @@ and the ceiling), any declared port on an agent that forwards none (the ceiling 
 `port-above-ceiling`, and a declared port of a `none` job `ports-not-supported` (a forward
 needs a wired namespace). A job is never run with less than it asked for. A Docker or Podman run
 has the ceiling `none`. The hello reports the ceiling as the capability `egress` (`none`,
-`allow-list` or `open`; `NetworkCeiling` in `js-agent-wire` writes and reads it), and
+`allow-list` or `open`; `NetworkCeiling` in `js-agent-wire` writes and reads it), the capability
+`egress-target` (`yes` under the ceiling `allow-list` or `open`: the agent keeps a list for the
+class `target`; absent under `none` and from an agent from before the class), and
 `egress-ports`, the host ports the agent forwards (`--egress-forward-port`, under `allow-list`
 or `open` only). An agent from before the keys reports neither, which
 reads as `none`, and ignores a start's `network` and `ports`, so a server places a job that asks
@@ -187,8 +194,9 @@ addresses only for an `allow-list` job (an `open` job reaches them through its o
 What the kernel holds says which rules exist, not which run they belong to or at what level, so
 the agent keeps one record per wired run in the directory `egress` of its state root
 (`--state-root`; mode 0700): `<run>.json`, the run being the container's name, a JSON object
-`{version, index, level, ports}` with the run's block index, its level (`allow-list` or `open`)
-and its declared ports (host and container). A record is written (to a temporary file, synced,
+`{version, index, level, class, ports}` with the run's block index, its level (`allow-list` or
+`open`), its egress class (`"target"`; the field is left out for a run of no class, so the file
+of such a run is what it was before the class) and its declared ports (host and container). A record is written (to a temporary file, synced,
 renamed, the directory synced, mode 0600) by `Egress::attach` once the wiring and forwards
 stand, and removed by `release` once the wiring is down. A process that ends, or a hand-over,
 removes nothing: the records, like the veth pairs, the set members and the forwards, stay, and
@@ -196,6 +204,49 @@ the kernel's rules keep enforcing throughout. An agent with no state root has no
 hands nothing over. Not in the store, and not handed over: the host-port relay connections
 (`--host-port`) the agent process carries, which end with it and are offered again by the
 next process.
+
+## The egress class `target`
+
+A start may carry an egress class (`JobStartSpec::egress_class`, `js-agent-wire`'s `EgressClass`).
+The class `target` is for a job that reaches the endpoints the agent's operator lists for it and
+no others, whatever the host list holds. The agent's flag `--egress-target-allow
+<IPV4[/24-32]:PORT>` (repeatable, at most 16, default none) lists them; it is read with the same
+parser and checked against the pool as `--egress-allow` is, and it is refused with `--egress
+none`. The ruleset of such a configuration has a third set, `targetifs`, and after the host
+list's rules a `target-dns-<proto>-<n>` acceptance per resolver and a `target-allow-<n>`
+acceptance per target endpoint, each for an interface in `targetifs`; a configuration with no
+target endpoint renders the text it did before.
+
+`Egress::attach_classed(run, pid, (level, class), ports)` (`Egress::attach` is it with no class)
+chooses the set the run's interface goes in:
+
+| Level | Class | Set |
+| --- | --- | --- |
+| `open` | any | `openifs` |
+| `allow-list` | none | `jobifs` (the host list, as before) |
+| `allow-list` | `target` | `targetifs`; none when the agent has no target endpoint |
+| `none` | any | the run is not wired |
+
+A `target` run of an agent with no target endpoint is wired (it has its veth and its address) and
+is in no set, so everything it sends meets `default-reject`: it is never given the host's list
+instead. The ceiling `open` gives the class nothing: the run has the whole of IPv4 either way.
+The lifecycle carries the class to the runtime as the label `jobscheduler.dev/egress-class:
+target` (written by the lifecycle for the class `target` only, kept in the run's sidecar, and reserved to the agent like the other
+labels), which the crun runtime reads when it wires a run and when it adopts one; a run of any
+other class has no label. A port of the runtime that keeps no list of a class refuses a run that
+has one, rather than wire it into the host's list.
+
+The record of a `target` run names its class, so a restarted agent puts the interface back in the
+set of that class (`Egress::adopt`'s start loads the member into the one transaction that loads
+the rules), and the settle takes a kept run out of it. A record is read under the agent's current
+configuration: the set is chosen as at an attach, so a `target` record under an agent with no
+target endpoint puts the interface in no set. The field is additive (the version stays 1, and an
+older agent ignores it); an older agent that starts on the state of a newer one would read a
+`target` record as a run of no class and put its interface in `jobifs`, which is why a host is
+not downgraded while a run of the class stands.
+
+The native macOS runtime reads no egress class: the server never sends one for a native job,
+whose allow-list is the host's packet-filter anchor, which the job's level selects.
 
 ## What is and is not wired
 
@@ -205,8 +256,9 @@ next process.
   create of a wired job (the lifecycle's `check_egress`, never asked for a `none` job; a failure
   is `egress-unchecked` and creates nothing),
   the create, `Oci::start`, `Oci::container_pid` (asked again until `crun` names the pid, until
-  `crun run` ends, or for the init's route wait at most), `Egress::attach` with the job's level
-  (its interface goes in `jobifs` for `allow-list`, `openifs` for `open`), and
+  `crun run` ends, or for the init's route wait at most), `Egress::attach_classed` with the job's level
+  and egress class (its interface goes in `jobifs` for `allow-list`, `targetifs` for the class
+  `target` under `allow-list`, `openifs` for `open`), and
   `Attachment::release` when the runtime reads the run's end or removes the run, whichever
   comes first. A process that ends while a run stands drops its runtime, which leaves each run's
   wiring and its record (`Attachment::leave`) instead of releasing them. The next process adopts

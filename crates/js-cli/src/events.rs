@@ -1,6 +1,7 @@
-//! What a command is given beyond HTTP: the job waiter, the dialer and the signals.
+//! What a command is given beyond HTTP: the job waiter, the dialer, the signals and standard
+//! input.
 
-use std::io;
+use std::io::{self, Read};
 use std::sync::Arc;
 
 use js_client::jobs::{Dialer, TokioWaiter};
@@ -72,16 +73,20 @@ pub struct Services {
     pub(crate) signals: SignalSource,
     /// How the job commands open their connection: TCP unless a test hands in another.
     pub(crate) dialer: Dialer,
+    /// What `--request -` reads the request from: the process's standard input unless a
+    /// test hands in another.
+    pub(crate) stdin: Box<dyn Read + Send>,
 }
 
 impl Services {
-    /// Services over this signal source; the job commands dial TCP and pause on tokio's
-    /// timer.
+    /// Services over this signal source; the job commands dial TCP, pause on tokio's timer
+    /// and read `--request -` from the process's standard input.
     pub fn new(signals: SignalSource) -> Self {
         Self {
             job_waiter: Arc::new(TokioWaiter),
             signals,
             dialer: Dialer::tcp(),
+            stdin: Box::new(io::stdin()),
         }
     }
 
@@ -89,6 +94,12 @@ impl Services {
     #[must_use]
     pub fn with_dialer(self, dialer: Dialer) -> Self {
         Self { dialer, ..self }
+    }
+
+    /// These services with `--request -` reading the request from `stdin`.
+    #[must_use]
+    pub fn with_stdin(self, stdin: Box<dyn Read + Send>) -> Self {
+        Self { stdin, ..self }
     }
 
     /// These services with the job commands' loops pausing on `job_waiter`.

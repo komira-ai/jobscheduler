@@ -135,13 +135,17 @@ impl Waiter for TokioWaiter {
 pub enum Outcome {
     /// It exited with code 0.
     Succeeded,
-    /// It exited with a nonzero code, or was stopped because it passed its memory.
+    /// It exited with a nonzero code, or was stopped because it passed its memory (reason
+    /// `MEMORY`), which includes a job the kernel ended for its host's memory when it held all
+    /// it booked and the booking could not grow. Any other end for its host's memory is run again
+    /// on another host, so the job is not ended by it.
     Failed,
     /// It was stopped at its wall limit: failed, with the result's reason `WALL_LIMIT`.
     TimedOut,
     /// It was cancelled.
     Cancelled,
-    /// Its container is gone and no result exists.
+    /// Its host lost it (read absent, back without it, or silent past the server's limit, which
+    /// the job's `lost_cause` says) and no result exists. The service never runs it again.
     Lost,
     /// It did not get to run.
     FailedToStart,

@@ -12,7 +12,7 @@ use crate::callback::JobCallback;
 use crate::codec::Carried;
 use crate::ids::{AllocationId, ClientName, JobId};
 use crate::queue::QueueTrail;
-use crate::result::JobResult;
+use crate::result::{JobResult, LostCause};
 
 /// What a job needs of the host it runs on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,13 +193,11 @@ impl JobFiles {
     }
 }
 
-/// A job as it was submitted: everything the idempotency check compares (design section
-/// 5.3, step 2). The priority is not here, because a resubmit may change it and still be
-/// the same job.
+/// A job as it was submitted: everything the idempotency check compares (design section 5.3, step
+/// 2). The priority is not here, because a resubmit may change it and still be the same job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobSpec {
-    /// The image, pinned by digest. `None` only for a job whose root is its [`Self::layers`]
-    /// alone.
+    /// The image, pinned by digest. `None` only for a job whose root is its [`Self::layers`] alone.
     pub image: Option<ImageDigestRef>,
     /// The command.
     pub command: Vec<String>,
@@ -349,7 +347,8 @@ pub enum JobState {
     Failed,
     /// The client cancelled it.
     Cancelled,
-    /// Its container is gone and no result exists.
+    /// Its host was read absent, did not list it after a hello, or was silent past the server's
+    /// `silence_limit` ([`JobRecord::lost_cause`]): no result exists.
     Lost,
     /// It did not get to run.
     FailedToStart(StartFailure),
@@ -413,8 +412,7 @@ pub struct JobRecord {
     /// The host it is placed on, once placed.
     pub host: Option<HostId>,
     /// Whether the client asked to cancel it. Kept after the job ends, however it ends; the job
-    /// service's `Job.cancel_requested` shows it only until the end, and on a job that ended
-    /// lost.
+    /// service's `Job.cancel_requested` shows it only until the end, and on a job that ended lost.
     pub cancel_requested: bool,
     /// When the client first asked to cancel it.
     pub cancel_requested_at: Option<StoreTime>,
@@ -424,6 +422,8 @@ pub struct JobRecord {
     /// The agent's code for a start it refused ([`crate::JobEnd::Refused`]), set when the job
     /// ends so; `None` otherwise.
     pub start_failure_detail: Option<String>,
+    /// Why the job was lost, when its end recorded a cause ([`LostCause`]); `None` otherwise.
+    pub lost_cause: Option<LostCause>,
     /// When the job's record may be deleted: set when it ends, to the end plus the store's
     /// retention window, and raised at boot ([`crate::JobStore::raise_deadlines_at_boot`]);
     /// `None` until it ends.
@@ -444,22 +444,26 @@ pub struct JobRecord {
     pub failed_prepares: u32,
     /// The hosts the job is kept off, each with until when: those its failed prepares bar,
     /// written with the count by [`crate::JobStore::fail_prepare_with`], and those that refused
-    /// its start as held or for capacity, written by [`crate::JobStore::requeue_held`]. Kept while the job is
-    /// queued, so the bars survive the deletion of its mark. Empty on a row that never had any.
+    /// its start for a cause of the host, written by [`crate::JobStore::requeue_held`]. Kept while
+    /// the job is queued, so the bars survive the deletion of its mark. Empty on none.
     pub prepare_bars: BTreeMap<HostId, Exclusion>,
-    /// The host of each start of the job that a held host refused (the agent's code
-    /// `host-held`) and that sent the job back to the queue, in order: appended by
-    /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
+    /// The host of each start of the job that a held host refused (`host-held`) and that sent it
+    /// back to the queue, in order: appended by [`crate::JobStore::requeue_held`]. Empty on none.
     pub held_refusals: Vec<HostId>,
-    /// The host of each start of the job that a host refused for capacity (the agent's code
-    /// `no-capacity`) and that sent the job back to the queue, in order: appended by
-    /// [`crate::JobStore::requeue_held`]. Empty on a row that never had one.
+    /// As [`JobRecord::held_refusals`], for a host that refused it for capacity (`no-capacity`).
     pub capacity_refusals: Vec<HostId>,
-    /// Why the job waits, its placement attempts and its newest events
-    /// (`docs/design/queue-status.md`).
+    /// As [`JobRecord::held_refusals`], for a host whose input provider did not mount a source of
+    /// the job within its agent's wait (`input-unavailable: provider-wait`).
+    pub input_refusals: Vec<HostId>,
+    /// Why it waits, its placement attempts and its newest events (`docs/design/queue-status.md`).
     pub queue: QueueTrail,
     /// Its current attempt, the attempts that ended and when the next may be placed.
     pub attempt: AttemptTrail,
+    /// The least memory later attempts book after a kill at its own limit ([`crate::after_kill`]).
+    pub retry_memory_bytes: Option<u64>,
+    /// Its priority class, from its submitter's client ([`crate::JobClass`]); the default on rows
+    /// recorded before classes.
+    pub class: crate::JobClass,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }
@@ -516,8 +520,7 @@ pub enum AllocationStep {
     Booked,
     /// The job ended or a cancel was sent, and the host has not confirmed the container gone.
     Releasing,
-    /// The container is gone (or was never made). The row is kept as history and books
-    /// nothing.
+    /// The container is gone (or was never made). The row is kept as history and books nothing.
     Freed,
 }
 
@@ -564,19 +567,19 @@ pub struct AllocationRecord {
     pub freed_at: Option<StoreTime>,
     /// Why it was freed.
     pub end_reason: Option<EndReason>,
-    /// For a placement that books the whole host: when the agent must have reported the host
-    /// ready (design section 5.4), as [`crate::Placement::prepare_timeout`] after the placement
-    /// and, after a hello, as [`crate::JobStore::restart_prepare`] sets it. `None`: no deadline
-    /// (a share of a host, and a row written before this field).
+    /// For a whole-host placement: when the agent must have reported the host ready (design
+    /// section 5.4), as [`crate::Placement::prepare_timeout`] after the placement and, after a
+    /// hello, as [`crate::JobStore::restart_prepare`] sets it. `None`: no deadline.
     pub prepare_deadline: Option<StoreTime>,
-    /// The placement's wall limit in seconds when it is shorter than the job's own
-    /// ([`JobSpec::wall_limit_secs`]), as [`crate::Placement::wall_limit_secs`] gives it. `None`:
-    /// the job's own.
+    /// The placement's wall limit in seconds when shorter than the job's own, as
+    /// [`crate::Placement::wall_limit_secs`] gives it. `None`: the job's own.
     pub wall_limit_secs: Option<u64>,
-    /// Which history sized the job's booking, as [`crate::Placement::sized_from`] gives it, when
-    /// the history sized it. `None`: the job named both its CPU and its memory, or the row was
-    /// written before the field.
+    /// Which history sized the job's booking ([`crate::Placement::sized_from`]). `None`: the job
+    /// named both its CPU and its memory, or the row predates the field.
     pub sized_from: Option<SizedFrom>,
+    /// What placement predicted of the job and its host ([`crate::Placement::prediction`]).
+    /// `None`: the placer predicted nothing, or the row predates the field.
+    pub prediction: Option<js_types::Prediction>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }
@@ -671,9 +674,8 @@ impl HostBooking {
 /// kinds of js-sched's `Bar`, with its ends on the store's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exclusion {
-    /// A back-off until the instant given (exclusive): the job marks no host under it, and
-    /// takes it when quiet only if no other host could run it. No hold is given up any
-    /// more, so only a caller's bar or an older row sets one.
+    /// A back-off until the instant given (exclusive): the job marks no host under it, and takes
+    /// it when quiet only if no other host could run it (only a caller's bar or an older row).
     Backoff(StoreTime),
     /// A hard exclusion until the instant given (exclusive).
     Until(StoreTime),
@@ -682,10 +684,8 @@ pub enum Exclusion {
 }
 
 /// The mark of a queued whole-host job (design section 5.4): the host it holds while that host
-/// drains, when the mark was made, its deadline, the end of the host's tail when it was made,
-/// and the hosts the job is kept off, each with its end. It is the row `mark/<id>`, one per
-/// job, written with [`crate::JobStore::put_mark`]. The failed-prepare count of a job is not
-/// here: it belongs to the job's row.
+/// drains, and what the fields say. It is the row `mark/<id>`, one per job, written with
+/// [`crate::JobStore::put_mark`]; the failed-prepare count belongs to the job's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkRecord {
     /// The job that holds the mark; the row's key is the job's.
@@ -702,13 +702,15 @@ pub struct MarkRecord {
     pub tail_end: Option<StoreTime>,
     /// The hosts the job may not mark, each with what keeps it off and until when.
     pub exclusions: BTreeMap<HostId, Exclusion>,
+    /// Until when the mark waits for its host's hello, on the store's clock, written once
+    /// ([`crate::JobStore::wait_for_hello`]); `None`: no pass waited (an earlier build's row).
+    pub hello_by: Option<StoreTime>,
     /// Fields a later build wrote, kept for the next write of the row.
     pub(crate) carried: Carried,
 }
 
 impl MarkRecord {
-    /// The mark of `job` on `host`, made at `made`, with its deadline at `deadline`, no tail end
-    /// known and no exclusions.
+    /// The mark of `job` on `host`, made at `made`, due at `deadline`, with nothing else set.
     #[must_use]
     pub fn new(job: JobId, host: HostId, made: StoreTime, deadline: StoreTime) -> MarkRecord {
         MarkRecord {
@@ -718,6 +720,7 @@ impl MarkRecord {
             deadline,
             tail_end: None,
             exclusions: BTreeMap::new(),
+            hello_by: None,
             carried: Carried::default(),
         }
     }
@@ -791,215 +794,5 @@ impl DispatchMessage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ALL_STATES: [JobState; 12] = [
-        JobState::Queued,
-        JobState::Placed,
-        JobState::Starting,
-        JobState::Running,
-        JobState::Succeeded,
-        JobState::Failed,
-        JobState::Cancelled,
-        JobState::Lost,
-        JobState::FailedToStart(StartFailure::NoCapacity),
-        JobState::FailedToStart(StartFailure::StartTimeout),
-        JobState::FailedToStart(StartFailure::ExclusiveNotReady),
-        JobState::FailedToStart(StartFailure::AgentRefused),
-    ];
-
-    // Catches any move the design does not name (out of an ended state, back to queued or
-    // placed, a start failure from the wrong state) and any move it names that is refused:
-    // the whole table of pairs is compared with the list of legal moves.
-    #[test]
-    fn the_legal_moves_are_exactly_the_designs() {
-        use JobState::*;
-        use StartFailure::*;
-        let live = [Queued, Placed, Starting, Running];
-        let mut legal = vec![
-            (Placed, Starting),
-            (Starting, Running),
-            (Running, Succeeded),
-            (Running, Failed),
-            (Queued, FailedToStart(NoCapacity)),
-            (Placed, FailedToStart(StartTimeout)),
-            (Starting, FailedToStart(StartTimeout)),
-            (Placed, FailedToStart(AgentRefused)),
-            (Starting, FailedToStart(AgentRefused)),
-            (Placed, FailedToStart(ExclusiveNotReady)),
-        ];
-        for from in live {
-            legal.push((from, Cancelled));
-            legal.push((from, Lost));
-        }
-        for from in ALL_STATES {
-            for to in ALL_STATES {
-                assert_eq!(
-                    may_move(from, to),
-                    legal.contains(&(from, to)),
-                    "{from:?} -> {to:?}"
-                );
-            }
-        }
-    }
-
-    // Catches files digested twice (a digest replaced by the digest of its own bytes) and a
-    // digest that is not the SHA-256 of the contents: digesting is done once and stays done.
-    #[test]
-    fn files_are_digested_once() {
-        let contents = JobFiles::Contents(BTreeMap::from([("a".to_owned(), b"abc".to_vec())]));
-        let digested = contents.clone().digested();
-        // SHA-256 of "abc", from FIPS 180-2, appendix B.1.
-        let abc = [
-            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
-            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
-            0xf2, 0x00, 0x15, 0xad,
-        ];
-        assert_eq!(
-            digested,
-            JobFiles::Digests(BTreeMap::from([(
-                "a".to_owned(),
-                FileDigest::from_bytes(abc)
-            )]))
-        );
-        assert_eq!(digested.clone().digested(), digested);
-        assert_eq!(contents.contents().map(BTreeMap::len), Some(1));
-        assert_eq!(digested.contents(), None);
-        assert_eq!(digested.names(), ["a"]);
-    }
-
-    // Catches an ended state read as live (it could then move again) or a live one read as
-    // ended (its allocation would be released while it runs).
-    #[test]
-    fn only_the_end_states_are_ended() {
-        let ended: Vec<JobState> = ALL_STATES.into_iter().filter(|s| s.is_ended()).collect();
-        assert_eq!(ended, ALL_STATES[4..].to_vec());
-    }
-
-    // Catches a sum that drops a dimension, counts a whole host as a share, or wraps on
-    // overflow instead of saying so.
-    #[test]
-    fn a_booking_sums_each_dimension_and_refuses_to_overflow() {
-        let shape = Booked::Shape {
-            cpu_millis: 1,
-            memory_bytes: 2,
-            disk_bytes: 3,
-            accelerators: 4,
-        };
-        let sum = HostBooking::default()
-            .plus(&shape)
-            .and_then(|sum| sum.plus(&shape))
-            .and_then(|sum| sum.plus(&Booked::WholeHost));
-        assert_eq!(
-            sum,
-            Some(HostBooking {
-                cpu_millis: 2,
-                memory_bytes: 4,
-                disk_bytes: 6,
-                accelerators: 8,
-                whole_host: true,
-                allocations: 3,
-            })
-        );
-        // Each dimension on its own: the largest sum is answered, one more is refused, with
-        // every other dimension small.
-        let one = |dimension: usize, count: u64| {
-            let mut counts = [1u64; 4];
-            counts[dimension] = count;
-            let [cpu_millis, memory_bytes, disk_bytes, accelerators] = counts;
-            Booked::Shape {
-                cpu_millis,
-                memory_bytes,
-                disk_bytes,
-                accelerators,
-            }
-        };
-        for dimension in 0..4 {
-            let start = HostBooking::default()
-                .plus(&one(dimension, u64::MAX - 1))
-                .expect("one booking fits");
-            let largest = start
-                .plus(&one(dimension, 1))
-                .expect("the largest sum fits");
-            let counts = [
-                largest.cpu_millis,
-                largest.memory_bytes,
-                largest.disk_bytes,
-                largest.accelerators,
-            ];
-            let mut want = [2u64; 4];
-            want[dimension] = u64::MAX;
-            assert_eq!(counts, want, "dimension {dimension}");
-            assert_eq!(
-                largest.plus(&one(dimension, 1)),
-                None,
-                "dimension {dimension}"
-            );
-        }
-        let counted_out = HostBooking {
-            allocations: u64::MAX,
-            ..HostBooking::default()
-        };
-        assert_eq!(counted_out.plus(&Booked::WholeHost), None);
-    }
-
-    /// Asserts the room a host of a capacity has for a booking: a share needs every axis within
-    /// the capacity and no whole-host booking beside it, a whole host needs nothing live on the
-    /// host, and a sum that overflows is no room. It catches an axis left out of the check, a
-    /// whole host booked beside a share, and a wrapped sum read as small.
-    #[test]
-    fn a_capacity_has_room_for_a_booking_only_when_every_axis_fits() {
-        let capacity = Capacity {
-            cpu_millis: 4000,
-            memory_bytes: 8,
-            disk_bytes: 8,
-            accelerators: 2,
-        };
-        let share = |cpu_millis, memory_bytes, disk_bytes, accelerators| Booked::Shape {
-            cpu_millis,
-            memory_bytes,
-            disk_bytes,
-            accelerators,
-        };
-        let held = |cpu_millis, memory_bytes, disk_bytes, accelerators, whole_host| HostBooking {
-            cpu_millis,
-            memory_bytes,
-            disk_bytes,
-            accelerators,
-            whole_host,
-            allocations: 1,
-        };
-        let empty = HostBooking::default();
-        assert!(
-            capacity.has_room(&empty, &share(4000, 8, 8, 2)),
-            "all of it fits an empty host"
-        );
-        assert!(capacity.has_room(&empty, &Booked::WholeHost));
-        let some = held(2000, 4, 4, 1, false);
-        assert!(
-            capacity.has_room(&some, &share(2000, 4, 4, 1)),
-            "the rest fits"
-        );
-        for (axis, over) in [
-            ("cpu", share(2001, 4, 4, 1)),
-            ("memory", share(2000, 5, 4, 1)),
-            ("disk", share(2000, 4, 5, 1)),
-            ("accelerators", share(2000, 4, 4, 2)),
-        ] {
-            assert!(!capacity.has_room(&some, &over), "{axis} is over");
-        }
-        assert!(
-            !capacity.has_room(&some, &Booked::WholeHost),
-            "a whole host beside a share"
-        );
-        assert!(
-            !capacity.has_room(&held(0, 0, 0, 0, true), &share(1, 0, 0, 0)),
-            "a share beside a whole host"
-        );
-        assert!(
-            !capacity.has_room(&held(u64::MAX, 0, 0, 0, false), &share(1, 0, 0, 0)),
-            "a sum that overflows is no room"
-        );
-    }
-}
+#[path = "record_tests.rs"]
+mod tests;

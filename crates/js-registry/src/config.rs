@@ -4,7 +4,7 @@ use js_agent_wire::{
     DEFAULT_GRACE_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, PROTOCOL_MAJOR, ValidationError, Welcome,
     limits,
 };
-use js_caps::{SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT};
+use js_caps::{MEMORY_CAP_BYTES, SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT};
 use js_provider::HostBook;
 use js_types::{
     ACCEL_KEYS, Admission, ExecMode, HostId, MemoryHeadroom, MemoryPercent, OS_VERSION_KEY,
@@ -147,8 +147,8 @@ impl PoolConfig {
             grace_ms,
             pool: self.name.to_string(),
             session: "probe".to_string(),
-            host_credential: None,
             dispatch_poll: false,
+            silence_limit_ms: None,
         };
         probe.validate()?;
         self.heartbeat_interval_ms = heartbeat_interval_ms;
@@ -460,7 +460,10 @@ impl PoolConfig {
 /// The shape a registered host is placed on: the resources it is booked at (`booked`, what
 /// its claim reports: [`PoolConfig::booked_from`]) and the capabilities `booked` names (the
 /// pool's), with its `accelerator.*` capabilities replaced by those of the host's validated
-/// claim, so its real family, variant facts and measured memory are matched. With `by_hello`
+/// claim, so its real family, variant facts and measured memory are matched, and so is its
+/// memory cap ([`MEMORY_CAP_BYTES`], the cap the kernel holds its jobs to together):
+/// the claim's when it reports one, none when it does not, in every pool, so the placer judges
+/// a host's memory by curve only where its agent says the kernel bounds its jobs. With `by_hello`
 /// ([`PoolConfig::placing_by_hello`]) the claim's other capabilities are added where
 /// `booked` does not name them; where both name one, the pool's value stays. The claim's
 /// `os_version` ([`OS_VERSION_KEY`]) replaces the pool's in every pool, as the accelerator
@@ -468,11 +471,11 @@ impl PoolConfig {
 /// (`os_version` is matched as at least), so a host is placed by the version it runs. A host
 /// without a claim keeps the pool's.
 pub(crate) fn placement_shape(booked: &Shape, claim: Option<&Shape>, by_hello: bool) -> Shape {
-    let is_accel = |key: &String| ACCEL_KEYS.contains(&key.as_str());
-    let replaced = |key: &String| is_accel(key) || key == OS_VERSION_KEY;
+    let from_claim = |key: &String| ACCEL_KEYS.contains(&key.as_str()) || key == MEMORY_CAP_BYTES;
+    let replaced = |key: &String| from_claim(key) || key == OS_VERSION_KEY;
     let mut capabilities = booked.capabilities().clone();
     // The claim's `os_version`, when it has one, is written over the pool's below.
-    capabilities.retain(|key, _| !is_accel(key));
+    capabilities.retain(|key, _| !from_claim(key));
     // Read against the pool's capabilities before any of the claim's is added.
     let added: Vec<(String, String)> = claim
         .into_iter()
@@ -523,5 +526,31 @@ mod tests {
         assert_eq!(quota_default(&caps("project", "65536")), None);
         assert_eq!(quota_default(&caps("project", "1")), Some(1 << 30));
         assert_eq!(quota_default(&caps("no", "1")), None);
+    }
+
+    /// Asserts that a host is placed by the memory cap its own claim reports, in a pool that
+    /// does not place by hello and in one that does: the claim's cap replaces one the pool's
+    /// shape names, a claim that reports none drops the pool's, and the pool's other
+    /// capabilities stay. It catches a pool that could vouch for a cap no agent reported, which
+    /// would let the placer lift the flat memory guard on a host whose jobs nothing bounds.
+    #[test]
+    fn a_host_is_placed_by_the_memory_cap_its_claim_reports_and_never_the_pools() {
+        let cap = MEMORY_CAP_BYTES;
+        let resources = Resources::new(4000, 8 << 30, 0, None).unwrap();
+        let shape = |caps: &[(&str, &str)]| {
+            let caps = caps.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+            Shape::new(resources.clone(), caps.collect())
+        };
+        let pool = shape(&[("os", "linux"), (cap, "1")]);
+        for by_hello in [false, true] {
+            let capped = shape(&[(cap, "2")]);
+            let placed = placement_shape(&pool, Some(&capped), by_hello);
+            assert_eq!(placed, shape(&[("os", "linux"), (cap, "2")]), "{by_hello}");
+            let plain = shape(&[]);
+            let placed = placement_shape(&pool, Some(&plain), by_hello);
+            assert_eq!(placed, shape(&[("os", "linux")]), "{by_hello}");
+            let placed = placement_shape(&pool, None, by_hello);
+            assert_eq!(placed, shape(&[("os", "linux")]), "{by_hello}");
+        }
     }
 }

@@ -39,7 +39,7 @@ pub trait SuperviseHost {
     fn drop_to(&self, uid: u32, gid: u32) -> io::Result<()>;
 
     /// Sets the file-size limit to `max_file_bytes` and the process limit to `max_processes`,
-    /// each soft and hard.
+    /// each soft and hard, and a nice below 0 back to 0.
     ///
     /// # Errors
     /// A limit could not be set.

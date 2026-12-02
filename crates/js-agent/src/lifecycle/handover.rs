@@ -63,6 +63,17 @@
 //! handover file's: a file that is a link, of another user or open to group or others, or one
 //! that cannot be read or removed, is not used, and the next process draws an id of its own and
 //! waits out the grace as before. An agent from before the file neither writes nor reads it.
+//!
+//! # The version it leaves
+//!
+//! Beside the process file the same process leaves the version of its program in `VERSION_FILE`
+//! (`handover-version`): the `agent_version` of its hello and a newline, written as the handover
+//! file is (through `VERSION_TEMP_FILE`, mode 0600). It is a file of its own and not a line of
+//! the process file, which the release before it reads for a number on its second line. The next
+//! process takes it at its start (`take_version`, of the process file's form, read once and
+//! removed whether or not it is used) and names the version in the line it prints at its start
+//! (see the crate's `running` module). It is best effort: a file that cannot be written is not an
+//! error, and a start that finds none says the agent before it named no version.
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -86,6 +97,13 @@ pub(crate) const PROCESS_FILE: &str = "handover-process";
 
 /// The temporary file the process file is written through, renamed over [`PROCESS_FILE`].
 pub(crate) const PROCESS_TEMP_FILE: &str = "handover-process.tmp";
+
+/// The name of the file in the state root a process that hands its runs over leaves the version
+/// of its program in, for the next process to name in the line it prints at its start.
+pub(crate) const VERSION_FILE: &str = "handover-version";
+
+/// The temporary file the version file is written through, renamed over [`VERSION_FILE`].
+pub(crate) const VERSION_TEMP_FILE: &str = "handover-version.tmp";
 
 /// The permission bits of group and others a handover file may not carry.
 const FORBIDDEN_MODE: u32 = 0o077;
@@ -118,7 +136,7 @@ pub fn read(root: &Path, owner: u32) -> Handover {
 
 /// Whether `meta`, of a file looked at without following a link, is of the form of the files
 /// the update writes in a state root of the user `owner`; the error says why not.
-fn of_form(meta: &fs::Metadata, owner: u32) -> Result<(), String> {
+pub(super) fn of_form(meta: &fs::Metadata, owner: u32) -> Result<(), String> {
     if !meta.file_type().is_file() {
         return Err("it is not a regular file (a link is not accepted)".to_owned());
     }
@@ -150,22 +168,38 @@ pub fn write(root: &Path) -> io::Result<()> {
 
 /// Leaves the agent process id `id` and the grace of its session in the process file of `root`
 /// for the next process (see the module documentation), written as [`write`] writes the
-/// handover file.
+/// handover file, and then the `version` of this program and the same `id` in the version file
+/// beside it, each on a line of its own (the id ties the version to this process file, so a
+/// process file a release before the version file rewrote is not taken for this one's). The
+/// version file is best effort: when it cannot be written the next process names no version,
+/// and the process file, which is what the hello needs, is not held against it.
 ///
 /// # Errors
 ///
-/// Any step failed. The file is then what it was before, or the new one: never a part of it.
-pub(crate) fn leave_process(root: &Path, id: &str, grace: Duration) -> io::Result<()> {
+/// A step of the process file failed. The file is then what it was before, or the new one:
+/// never a part of it.
+pub(crate) fn leave_process(
+    root: &Path,
+    id: &str,
+    grace: Duration,
+    version: &str,
+) -> io::Result<()> {
     let text = format!("{id}\n{}\n", grace.as_millis());
-    write_through(root, (PROCESS_TEMP_FILE, PROCESS_FILE), &text)
+    write_through(root, (PROCESS_TEMP_FILE, PROCESS_FILE), &text)?;
+    let _ = write_through(
+        root,
+        (VERSION_TEMP_FILE, VERSION_FILE),
+        &format!("{version}\n{id}\n"),
+    );
+    Ok(())
 }
 
-/// What the state root holds of an agent process id the last hand-over left.
+/// What the state root holds of a file the last hand-over left (the process id, the version).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Left {
-    /// There is no process file.
+    /// There is no such file.
     Absent,
-    /// The process file was of its form and read, and is removed.
+    /// The file was of its form and read, and is removed.
     Kept {
         /// Its text, the newline that ends it taken off.
         text: String,
@@ -181,7 +215,25 @@ pub(crate) enum Left {
 /// following a link, read when it is of its form, and removed whatever it held (a link itself,
 /// not what it names), so that it is used once. A file that cannot be removed is not used.
 pub(crate) fn take_process(root: &Path, owner: u32) -> Left {
-    let path = root.join(PROCESS_FILE);
+    take(root, PROCESS_FILE, owner)
+}
+
+/// The agent process id on the first line of the process file of `root`, read and left where it
+/// is (the next process's hello takes the file later); `None` when it cannot be read.
+pub(crate) fn process_id(root: &Path) -> Option<String> {
+    let text = fs::read_to_string(root.join(PROCESS_FILE)).ok()?;
+    text.lines().next().map(str::to_owned)
+}
+
+/// Takes the version file of `root` as [`take_process`] takes the process file.
+pub(crate) fn take_version(root: &Path, owner: u32) -> Left {
+    take(root, VERSION_FILE, owner)
+}
+
+/// Takes the file `name` of `root`, whose files belong to the user `owner`, as
+/// [`take_process`] says.
+fn take(root: &Path, name: &str, owner: u32) -> Left {
+    let path = root.join(name);
     let found = match fs::symlink_metadata(&path) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Left::Absent,
         found => found,
@@ -207,7 +259,7 @@ pub(crate) fn take_process(root: &Path, owner: u32) -> Left {
 /// Writes `text` to the file named `names.1` in `root` through the temporary file `names.0`:
 /// mode 0600 (set again on a temporary file a crash left), synced, renamed, and the directory
 /// synced.
-fn write_through(root: &Path, names: (&str, &str), text: &str) -> io::Result<()> {
+pub(super) fn write_through(root: &Path, names: (&str, &str), text: &str) -> io::Result<()> {
     let (temp, name) = (root.join(names.0), root.join(names.1));
     OpenOptions::new()
         .write(true)
@@ -238,7 +290,7 @@ pub fn remove(root: &Path) -> io::Result<bool> {
 }
 
 /// Syncs the directory `root`, so a rename or a removal in it survives a power cut.
-fn sync(root: &Path) -> io::Result<()> {
+pub(super) fn sync(root: &Path) -> io::Result<()> {
     File::open(root).and_then(|dir| dir.sync_all())
 }
 

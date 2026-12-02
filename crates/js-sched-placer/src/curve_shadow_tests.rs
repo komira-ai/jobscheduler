@@ -10,7 +10,9 @@ use js_jobs::{JobId, JobRecord};
 use js_sched::RefusalKind;
 use js_types::HostId;
 
-use super::super::tests::{NOW_MS, engine_in, live, mode, old_steady, steady, teach_bursts, walk};
+use super::super::tests::{
+    NOW_MS, engine_in, live, mode, old_steady, reading, steady, teach_bursts, walk,
+};
 use super::ShadowRound;
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::Engine;
@@ -238,4 +240,27 @@ fn a_curve_host_the_scheduler_refused_for_another_kind_than_cpu_is_not_the_curve
         engine.judge_in_shadow(&shaped, &ShadowRound::new(&open, &offered, None, &refused));
         assert_eq!(shadow_lines(lines.taken()), expected, "{kind:?}");
     }
+}
+
+/// Asserts that the shadow holds a host to the unread bound as `on` does: under shadow, a host of
+/// 88 cores that reads 2000 m takes 11 of 12 queued jobs of 2000 m in one walk (22 000 m, the
+/// bound), and the 12th, which the flat placement placed nowhere and whose booking the host's
+/// table fits, is logged by no line, since `on` would refuse the host it too. Catches a shadow
+/// that counts a host the unread bound refuses as one the curve rule would place on.
+#[test]
+fn the_shadow_logs_no_host_the_unread_bound_refuses() {
+    let tables = Tables::new();
+    let mut engine = engine_in(mode(Curves::Shadow), CurveSettings::default(), &["a"]);
+    engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
+    engine.heard(&host("a"), Some(&reading(2, 2_000)), at(NOW_MS));
+    let needs = js_jobs::Needs::Shape(js_types::Resources::new(2_000, 1 << 20, 0, None).unwrap());
+    let queued: Vec<JobRecord> = (0..12)
+        .map(|n| tables.submit_with(&format!("new-{n:02}"), needs.clone(), 600))
+        .collect();
+    let (lines, _guard) = capture_targets();
+    let (placed, waiting) = walk(&mut engine, &queued, (&["a"], NOW_MS));
+    assert_eq!((placed.len(), waiting.len()), (11, 1));
+    let refused = engine.take_refused();
+    assert!(refused.latest(&host("a"), RefusalKind::UnreadCpu).is_some());
+    assert_eq!(shadow_lines(lines.taken()), Vec::<String>::new());
 }

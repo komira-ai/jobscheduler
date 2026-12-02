@@ -1,6 +1,12 @@
 //! The curve mode of the replay: classes learn their CPU over a job's age, and the jobs of
-//! a class that passes the four checks book it (`docs/design/placement-profiles-live.md`
-//! sections 2 to 4).
+//! a class that has kept a run book it (`docs/design/placement-profiles-live.md` sections 2
+//! to 4).
+//!
+//! This models the placer's earlier rule, not its present one: a residual carried to every slot,
+//! and a job that books flat charged its flat number at every slot. `js-sched-placer` now charges
+//! such a job by the survival of its class's runs and fades the host's reading into the slots
+//! ahead; the replay does neither. The replay also holds each slot of a curve to a quarter of the
+//! host, as the placer once did; the placer now holds it to the largest host's cores.
 //!
 //! Each class learns as the job service's history does (`sizes_profile.rs` in
 //! `js-sched-placer`): at each successful run's end, the series its host recorded
@@ -10,34 +16,30 @@
 //! success, of a class that exists records an unusable one. A run is clean when the replay
 //! slowed it by less than a tenth of its run ([`clean`]), the bound the job service puts on its
 //! node's CPU pressure. Nothing is taught from a job of the held-out part ([`super::Setup`]). A job of
-//! a class that passes [`Checks`] books [`Curve::of`] the profile, with the flat step (the
-//! `Learned` booking) where a slot has too few runs; every other job books flat.
+//! a class whose profile has kept a run books [`Curve::of`] the profile, with the flat step (the
+//! `Learned` booking) where no run reached a slot; every other job books flat. The
+//! four checks ([`js_sizing::Checks`]) gate nothing, as in the job service.
 //!
 //! [`Rule::Packed`](super::Rule::Packed) places by the curves: a host takes a job when, at
 //! every slot ahead, what its jobs are charged ([`Curve::charge`], their flat booking when
 //! they have no curve) and the job's booking at that slot stay within the arm's limit, with
 //! the host's residual: what its reading shows beyond its jobs' charges now, carried to every
 //! slot. The figure that ranks the hosts leaves the residual out, as the design's pack limit
-//! does. A job that waited [`MAX_WAIT_MS`] at the head of the queue with no host fitting its
-//! curve is tested flat from then on.
+//! does. A job at the head of the queue whose curve fits no host waits there, by its curve,
+//! until one fits: it is never tested flat instead, as the job service never tests it flat.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checks, Clamp, Curve, Profile, RunSeries,
-    SLOT_SECS, SeriesWindow, TAIL_SLOT,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Clamp, Curve, Profile, RunSeries, SLOT_SECS,
+    SeriesWindow, TAIL_SLOT,
 };
 use js_types::CpuSeries;
 
 use super::{Bookings, Host, Running, World};
 use crate::shape;
 use crate::trace::End;
-
-/// How long a job of a curve class waits at the head of the queue with no host fitting its
-/// curve before it is tested with its flat booking, in milliseconds
-/// (`curve_max_wait_seconds`, 30 s by default).
-pub const MAX_WAIT_MS: u64 = 30_000;
 
 /// Milliseconds of one slot of a curve.
 const SLOT_MS: u64 = SLOT_SECS as u64 * 1000;
@@ -105,13 +107,13 @@ impl Learning {
         self.series.push(usable.is_some());
     }
 
-    /// Whether the class passes all four checks.
-    pub(super) fn passes(&self) -> bool {
-        Checks::of(&self.profile, &self.series).pass()
+    /// Whether the class books its curve: its profile has kept a run.
+    pub(super) fn learned(&self) -> bool {
+        self.profile.runs() > 0
     }
 
-    /// The curve of the class with `flat` booked where a slot has too few runs, held to
-    /// `clamp`, as of `now`.
+    /// The curve of the class with `flat` booked where no run reached a slot, held
+    /// to `clamp`, as of `now`.
     fn curve(&mut self, flat: u64, clamp: Clamp, now: u64) -> Rc<Curve> {
         match &self.booked {
             Some((was, curve)) if *was == flat => Rc::clone(curve),
@@ -129,16 +131,6 @@ impl Learning {
 pub(super) struct Curves {
     /// What each class (by trace index) has learned.
     classes: BTreeMap<u32, Learning>,
-    /// When the job at the head of the queue first found no host fitting its curve: the head
-    /// changes only when a job is placed, which clears it.
-    stalled: Option<u64>,
-}
-
-impl Curves {
-    /// A job was placed: nothing waits at the head.
-    pub(super) fn placed(&mut self) {
-        self.stalled = None;
-    }
 }
 
 impl Running {
@@ -215,33 +207,21 @@ impl Host {
 }
 
 impl World<'_> {
-    /// Gives `new`, a job to be placed at `now`, its curve when the arm books curves, its
-    /// class passes the four checks and it has not waited [`MAX_WAIT_MS`] at the head with no
-    /// host fitting it; otherwise it keeps its flat booking.
+    /// Gives `new`, a job to be placed at `now`, its curve when the arm books curves and its
+    /// class has kept a run, however long it has waited at the head; otherwise it keeps its flat
+    /// booking.
     pub(super) fn curved(&mut self, new: &mut Running, now: u64) {
         if self.arm.bookings != Bookings::Curve {
             return;
         }
-        let waited = self
-            .curves
-            .stalled
-            .is_some_and(|since| now.saturating_sub(since) >= MAX_WAIT_MS);
         let most = self.setup.farm.milli / HOST_SHARE / LEAST_MILLI * LEAST_MILLI;
         let clamp = Clamp {
             least_millis: LEAST_MILLI,
             most_millis: most,
         };
         let class = self.curves.classes.get_mut(&self.jobs[new.job].class);
-        if let Some(class) = class.filter(|class| !waited && class.passes()) {
+        if let Some(class) = class.filter(|class| class.learned()) {
             new.curve = Some(class.curve(new.booking.milli, clamp, now));
-        }
-    }
-
-    /// Notes that no host took `new`, the job at the head of the queue at `now`: when it has a
-    /// curve and is the first job to find none, the wait bound starts.
-    pub(super) fn stall(&mut self, new: &Running, now: u64) {
-        if new.curve.is_some() && self.curves.stalled.is_none() {
-            self.curves.stalled = Some(now);
         }
     }
 

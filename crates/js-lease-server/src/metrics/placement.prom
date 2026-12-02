@@ -71,6 +71,22 @@ js_host_cpu_pressure_some_seconds_total{host="host-b"} 0
 # TYPE js_host_actions_oom_events_total counter
 js_host_actions_oom_events_total{host="host-a"} 3
 js_host_actions_oom_events_total{host="host-b"} 0
+# HELP js_host_swap_used_bytes The swap in use on each host, from the host's /proc/meminfo (SwapTotal less SwapFree), in bytes, as of its newest reading. Swap is never room: nothing books it. No series for a host that reported none.
+# TYPE js_host_swap_used_bytes gauge
+js_host_swap_used_bytes{host="host-a"} 2147483648
+js_host_swap_used_bytes{host="host-b"} 0
+# HELP js_host_agent_info The version of the agent program running on each host, from the hello of its session: one series of value 1 for each host, by host and version. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_info gauge
+js_host_agent_info{host="host-a",version="0.1.0"} 1
+js_host_agent_info{host="host-b",version="0.2.0"} 1
+# HELP js_host_agent_start_seconds When the agent program running on each host started, in seconds since the Unix epoch, as its hello reported it. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_start_seconds gauge
+js_host_agent_start_seconds{host="host-a"} 1700000000
+js_host_agent_start_seconds{host="host-b"} 0
+# HELP js_host_agent_rss_bytes The resident memory of the agent program on each host, in bytes (VmRSS of its /proc/self/status), as of its newest reading. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_rss_bytes gauge
+js_host_agent_rss_bytes{host="host-a"} 52428800
+js_host_agent_rss_bytes{host="host-b"} 0
 # HELP js_hosts_kept_empty Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.
 # TYPE js_hosts_kept_empty gauge
 js_hosts_kept_empty 2

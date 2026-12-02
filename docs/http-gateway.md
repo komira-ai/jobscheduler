@@ -18,7 +18,9 @@ and its build fails if an option's path names `agent` as its resource after `/v1
 The lease server has routes of its own under the same resources, with other bodies and
 other authentication: `GET /v1/hosts`, `GET` and `POST /v1/hosts/{target}` (which serves
 `POST /v1/hosts/{id}:cordon` and `:uncordon`), `GET /v1/pools`,
-`POST /v1/pools/{pool}/brake/reset`, `GET /v1/usage/nodes/{id}` and `GET /v1/usage/keys/{key}`.
+`POST /v1/pools/{pool}/brake/reset`, `GET /v1/hosts/{host}/orphans`,
+`POST /v1/hosts/{host}/orphans/{job_id}/end` (`docs/runbooks/orphan-jobs.md`), `GET /v1/usage/nodes/{id}`
+and `GET /v1/usage/keys/{key}`.
 The gateway's router holds `/v1/hosts`, `/v1/pools` and `/v1/usage` and every path below each
 (`/v1/hosts/{*rest}` and so on), so the two routers cannot be merged as they are: axum refuses
 the overlapping routes. The server that mounts the gateway beside those routes has to
@@ -29,11 +31,11 @@ the gateway and the gRPC service together on a port of their own, `--job-listen`
 ## Routes
 
 The table is `js_api_gateway::ROUTES`, in the order of the service definition, which the
-gateway's build reads from the `google.api.http` options. `cargo xtask gen-job-surface --out .`
-writes it between the markers below, and `cargo xtask gen-job-surface --check --out .` (run by
-`cargo test -p xtask --test job_surface`) fails naming this page when it differs.
+gateway's build reads from the `google.api.http` options. `cargo xtask gen-gateway-page --root .`
+writes it between the markers below, and `cargo xtask gen-gateway-page --check --root .` (run by
+`cargo test -p xtask --test gateway_page`) fails naming this page when it differs.
 
-<!-- gen-job-surface routes begin -->
+<!-- gen-gateway-page routes begin -->
 | route | method of `JobService` | success |
 |---|---|---|
 | `POST /v1/jobs` | `SubmitJob` | 201 |
@@ -50,7 +52,7 @@ writes it between the markers below, and `cargo xtask gen-job-surface --check --
 | `GET /v1/pools` | `ListPools` | 200 |
 | `GET /v1/providers` | `ListProviders` | 200 |
 | `GET /v1/usage` | `GetUsage` | 200 |
-<!-- gen-job-surface routes end -->
+<!-- gen-gateway-page routes end -->
 
 A call that succeeds answers its response with the status of the last column: 200, or the
 status the method's `http_success_status` option names. A submit answers 201, also when it is
@@ -92,10 +94,14 @@ when present. The mapping is the generic one of the other calls.
   both in one request. A 400 names it by its JSON name either way, and a map entry's
   parameter by the map field alone (`labels`, not `labels[team]`), since the key is a value
   of the request.
-- A `job_id` (1 to 63 bytes of letters, digits, dot, underscore and dash) is checked before
+- A `job_id` (1 to 100 bytes of letters, digits, dot, underscore and dash) is checked before
   the call, in the path, the body and the query. An empty one in a body or a query is left to
-  the service: an empty job id in a submit asks the service to mint one. Any other path
-  variable, such as a `host_id`, must not be empty; the service judges the rest.
+  the service: an empty job id in a submit asks the service to mint one. The 400 for a bad
+  one in the path names `jobId`; for one in the body or the query it names the field and then
+  why, as the service does: `spec.jobId: has a byte other than a letter, a digit, '.', '_' or
+  '-' at offset 4` (the offset, in bytes from 0, of the first byte outside the alphabet), or
+  `spec.jobId: is 101 bytes, more than 100`; never the value. Any other path variable, such
+  as a `host_id`, must not be empty; the service judges the rest.
 
 ## JSON mapping
 
@@ -130,8 +136,9 @@ request head; the listener in front of it bounds the head, query string included
 
 An answer that is not the call's response is `{"error": "<code>"}`, plus `"field"` (the first
 offending field, by its JSON-name path: `spec.jobId` inside the submitted job,
-`spec.ports[1].hostPort` in a list, a map field without its key) and `"reason"` (a
-fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
+`spec.ports[1].hostPort` in a list, a map field without its key), which for a refusal that
+says why goes on after the path, a colon and a space (`spec.env: invalid-env`, `spec.jobId: is
+101 bytes, more than 100`), and `"reason"` (a fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
 cause.
 
 | answer | status | `error` |
@@ -154,6 +161,7 @@ cause.
 | too many follows open at once | 429 | `too-many-follows` |
 | the log store cannot be read | 503 | `log-store-unavailable` |
 | a fleet call of a client that is no operator (`PERMISSION_DENIED`, `operator-only`) | 403 | `operator-only` |
+| a submit or a cancel of a client of the role `reader` (`PERMISSION_DENIED`, `read-only`) | 403 | `read-only` |
 | an argument the service refuses | 400 | `invalid-argument`, with `field` when the service names one |
 | a method the service does not implement | 501 | `unimplemented` |
 | a store write that failed | 500 | `state-write-failed` |
@@ -168,7 +176,7 @@ message, which the service sets to the code of the table: `NOT_FOUND` with `unkn
 or `expired` (410), `FAILED_PRECONDITION` with `not-finished`, `no-log-sink` or `no-live-logs` (409),
 `OUT_OF_RANGE` with `field: fromOffset` or `field: attempt` (400 `out-of-range`), `RESOURCE_EXHAUSTED` with
 `too-many-follows` (429), `UNAVAILABLE` with `log-store-unavailable`, `store-unavailable` or
-`state-write-failed` (503, the same code), `PERMISSION_DENIED` with `operator-only` (403),
+`state-write-failed` (503, the same code), `PERMISSION_DENIED` with `operator-only` or `read-only` (403),
 `INTERNAL` with `state-write-failed` (500 `state-write-failed`), `UNIMPLEMENTED` (501), and
 `INVALID_ARGUMENT`
 (400, where a message `field: <name>` gives the `field`). Every other status, and a refusal
@@ -191,14 +199,43 @@ request.
 
 ### Clients, roles and token reload
 
-**Roles.** Each client has a role, `client` or `operator`:
+**Roles.** Each client has a role, `client`, `reader` or `operator`:
 
-| call | `client` | `operator` |
-|---|---|---|
-| `SubmitJob` | yes | yes |
-| `GetJob`, `GetResult`, `GetLogs`, `CancelJob` | its own jobs only | every job |
-| `ListJobs` | its own jobs only, whatever the filter | every job |
-| `ListHosts`, `CordonHost`, `UncordonHost`, `ClearHostTaint`, `RetireHost`, `ListPools`, `ListProviders`, `GetUsage` | `PERMISSION_DENIED` `operator-only` (403 `operator-only`) | yes |
+| call | `client` | `reader` | `operator` |
+|---|---|---|---|
+| `SubmitJob` | yes | `PERMISSION_DENIED` `read-only` (403 `read-only`) | yes |
+| `GetJob`, `GetResult`, `GetLogs` | its own jobs only | every job | every job |
+| `CancelJob` | its own jobs only | `PERMISSION_DENIED` `read-only` (403 `read-only`) | every job |
+| `ListJobs` | its own jobs only, whatever the filter | every job | every job |
+| `ListHosts`, `CordonHost`, `UncordonHost`, `ClearHostTaint`, `RetireHost`, `ListPools`, `ListProviders`, `GetUsage` | `PERMISSION_DENIED` `operator-only` (403 `operator-only`) | `PERMISSION_DENIED` `operator-only` (403 `operator-only`) | yes |
+
+A `reader` calls `GetJob`, `GetResult`, `GetLogs` and `ListJobs` on every job, as an operator
+does, and nothing else: it is for a service that follows jobs it did not submit, such as a
+bridge that passes job results on as notifications, and whose token, if it leaks, must not
+let its holder submit, cancel or touch a host. A reader's `SubmitJob` and `CancelJob` are
+refused before any job is read, so the answer is `read-only` whether or not the job exists, and
+nothing is recorded or cancelled. A reader's listing takes the `client` filter like an
+operator's, and a job with no row is `unknown-job` to it as to anyone.
+
+**What a reader is shown.** A reader reads other clients' jobs, so `GetJob` and `ListJobs`
+leave out what a submitter puts a secret in:
+
+- `spec.env`: every variable is listed by name with an empty value. An operator, and the
+  client that submitted the job, see the values.
+- `spec.callback`: the URL is empty (its query string and path can hold a token); the deadline
+  and `callbackStatus` are shown. The signing key is empty for every caller.
+- `spec.files`: every file is named with empty contents, as for every caller.
+
+Every other field of a job is shown as to an operator: the image, the command and its
+arguments, the labels, the resources, the host, the times, the attempts and their outcomes, and
+the client. Put secrets in the environment or in files, never in the arguments or labels.
+
+`GetResult` and `GetLogs` are not scrubbed. A reader reads the result of every job (its exit
+code, its reason, its times, its resource usage and the tails of its standard output and
+standard error) and, with a stream,
+every page of the job's standard output and standard error for each attempt, live or stored,
+byte for byte as the job wrote them. Whatever a job prints, a reader can read; a job that
+prints a secret discloses it to every reader.
 
 A client's own jobs are the ones recorded with its name. A job recorded with no client
 (submitted before clients were named) belongs to no client, so only an operator can read or
@@ -214,27 +251,54 @@ the stored job back. A client retrying an id that another client's job holds get
 [[client]]
 name = "console"
 token_file = "/run/credentials/js/console-token"
-role = "operator"            # optional: "client" (the default) or "operator"
+role = "operator"            # optional: "client" (the default), "reader" or "operator"
 ```
 
 With flags, the entry is `--client-token NAME=PATH` (role `client`) or
-`--client-token NAME:ROLE=PATH`. Any other role is refused at start, naming the entry and never
+`--client-token NAME:ROLE=PATH`, with `ROLE` one of `client`, `reader` and `operator`. Any other role is refused at start, naming the entry and never
 repeating the value. **An entry with no role is a `client`**, the least privilege. So after an
 upgrade, every named client that calls the fleet calls or cancels other clients' jobs (an
 operator's console or admin tooling, for example) must be given `role = "operator"` in the
 deployment's configuration. Clients that only submit and follow their own jobs (CI, a build
 farm) keep the default. The client `default`, whose token is the one in `--token-file`
 (`server.client_token_file`), is always an `operator`. That token already opens the host
-routes, the join-token routes and the brake reset, so a narrower role on the job service would
+routes and the brake reset, so a narrower role on the job service would
 restrict nothing its holder cannot already do.
 
-**Reload.** At every tick the server reads each named client's token file again (the same
-tick that reads the agent join tokens again). The bearer layer reads the set in force on every
+**Issuing a reader token.** An operator gives a service read access to every job by giving it a
+client of its own with the role `reader`; no call of the service issues a token, and no token is
+shared between clients:
+
+1. Make a new random token of at least 32 bytes of printable ASCII (no space or line break),
+   for example 32 random bytes hex-encoded, and write it into a file that only the server's
+   user can read (mode `0600` or `0400`): the same rules as every client's token file. A token
+   another client already has is refused at start.
+2. Add the client to the server's configuration, under a name of its own:
+
+   ```toml
+   [[client]]
+   name = "bridge"
+   token_file = "/run/credentials/js/bridge-token"
+   role = "reader"
+   ```
+
+   or, with flags, `--client-token bridge:reader=/run/credentials/js/bridge-token`.
+3. Restart the server: a new client, like a change of role, is read at start. A restart ends
+   no job. A server of an earlier release refuses `role = "reader"` (and `NAME:reader=PATH`) at
+   start, naming the entry, so add the entry only once every server that reads the
+   configuration runs a release that has the role.
+4. Give the token to the service, which sends it as `Authorization: Bearer <token>`. Its calls
+   log `client="bridge"` and `role="reader"`.
+
+To rotate or revoke the token, write a new one into the same file (see **Reload** below): the
+old one is refused from the first request after the next tick, with no restart. To take the
+reader away, remove its entry and restart.
+
+**Reload.** At every tick the server reads each named client's token file again. The bearer layer reads the set in force on every
 request. So when a token file is rewritten with a new token, the old token is refused (401,
 `UNAUTHENTICATED`) from the first request after the next tick, and the new one is accepted.
 This is how a leaked token is revoked without a restart. A reload is all or nothing. If any
-file cannot be read, holds no valid token, holds another client's token, or holds a join token
-of the agent side, the whole set in force is kept and one warning line names the entry (never
+file cannot be read, holds no valid token, or holds another client's token, the whole set in force is kept and one warning line names the entry (never
 the token). A good set is never replaced by an empty or partial one. A reload that changes a
 token logs one info line. Names, roles and paths come from the configuration and are read once
 at start, like every other key: adding or removing a client, or changing its role, takes a
@@ -247,8 +311,8 @@ along with them.
 - `client` and `role`: the caller, from its token.
 - `target`: the job id, or the host for `CordonHost`, `UncordonHost`, `ClearHostTaint` and `RetireHost`; empty for a listing.
 - `job`: the job alone, as before.
-- `outcome`: `ok`, `denied` (a client's fleet call, or another client's job, logged as
-  `denied` although the answer is `unknown-job`), `not-found`, `refused` (an argument, a
+- `outcome`: `ok`, `denied` (a fleet call of a client or a reader, a reader's submit or
+  cancel, or another client's job, logged as `denied` although the answer is `unknown-job`), `not-found`, `refused` (an argument, a
   conflict or a precondition), or `failed` (the server could not answer).
 - `code`: the gRPC code.
 
@@ -262,12 +326,12 @@ reaches no call and writes no call line. The job record does not take a `cancell
 the line is the record of who cancelled.
 
 Both transports are served on the port of `--job-listen` (off by default). The paragraph
-between the markers below is written by `cargo xtask gen-job-surface` from the server's list
+between the markers below is written by `cargo xtask gen-gateway-page` from the server's list
 of the calls it serves, which a test of the server holds to what its service answers:
 
-<!-- gen-job-surface served begin -->
+<!-- gen-gateway-page served begin -->
 The server serves every call of the service (`js_lease_server::SERVED_CALLS`).
-<!-- gen-job-surface served end -->
+<!-- gen-gateway-page served end -->
 
 A request carries at most 64 KiB over either transport: a larger gateway body is 413
 `request-too-large`, and a larger gRPC message is not decoded (`OUT_OF_RANGE`).
@@ -306,7 +370,9 @@ attempt, or the last that ran, from 1), `attemptHistory` (the attempts that ende
 `droppedAttempts` counting the older ones) and `retryNotBeforeMs` while the job waits out a backoff: it reads `queued` with the queue
 status `WAITING_FOR_RETRY` ([design/job-retry-and-completion-callback.md](design/job-retry-and-completion-callback.md), section 3).
 For a job with a callback it gives `callbackStatus` (`state`, `tries`, `lastTryAtMs`, `lastFailure`, `deliveredAtMs` and
-`deadlineAtMs`; absent for a job with none), as section 5.5 of that page describes. `spec.callback.signingKey` is empty in every
+`deadlineAtMs`; absent for a job with none), as section 5.5 of that page describes. A job that
+ended `LOST` because its host was not heard for the server's `silence_limit` gives `lostCause`
+`LOST_CAUSE_HOST_SILENT`; every other job leaves it out. `spec.callback.signingKey` is empty in every
 answer, `SubmitJob`'s included. `ListJobs` shows each job the same
 way. The host silence is not set yet.
 
@@ -412,7 +478,12 @@ when its page is full, at the end of the table, or after 10,000 rows; so a page 
 at the end of the table, where it carries no `nextPageToken`, or at that bound, where it
 carries one even if it holds few jobs or none. The page token resumes after the last job or
 row the page read; a job submitted between pages appears on a later page if its id sorts
-after the token, and no job is listed twice.
+after the token, and no job is listed twice. A listing whose `states` are all states of a job
+that has not ended (`QUEUED`, `PLACED`, `STARTING`, `RUNNING`) reads the index of the jobs that
+have not ended in place of the table, so its cost grows with those jobs and not with the ended
+jobs kept for their retention window. It lists the same jobs in the same order with tokens of
+the same form (its 10,000-row bound counts index entries, so it cuts a page later than the
+scan), and a job that ends between two pages is on no later page.
 
 ### Serving the submit and cancel calls
 
@@ -475,22 +546,29 @@ answer from what the commit returned; neither holds anything of its own outside 
    mode, propagation and protocol known; a host port and a job port are 1 to 65535, and no job port is given
    twice or is the container port of one of `ports` (each refused naming the entry's field,
    such as `spec.mounts[<i>].target` or `spec.hostPorts[<i>].containerPort`). A job with any
-   of them is refused with host isolation (naming `spec.constraints.isolation`) and with the
-   whole host (naming `spec.needs`), and records
+   of them is refused with host isolation (naming `spec.constraints.isolation`), one with a
+   host port is refused with the whole host (naming `spec.needs`), and each records
    `layered-rootfs=true` among its capabilities, and each provider it names
    `mount-provider.<name>=true`, which admission and placement ask a host for; one with
    layers, or a host port at a job port of its own, records the execution mode
    `container` when it gave none, and is refused with `sandbox-exec` (naming
    `spec.constraints.exec`). Each default is recorded in its explicit form (read-only,
    private, TCP, the job port of a host port), so a resubmit that spells a default either way
-   is the same job. The job id is empty (the service mints one) or 1
-   to 63 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId`. A
+   is the same job. The native options (`spec.native`: `unixSockets`, `localMounts`) are for a
+   job that runs natively on a Mac (an image, and `sandbox-exec`, or no mode and `os` of `macos`,
+   once layers and host ports have decided the mode); any other job that sets either is refused
+   naming `spec.native`. Each option set is recorded as the capability `unix-sockets=true` or
+   `local-mounts=true`, which admission leaves unasked and placement asks a host for, so a
+   resubmit that leaves one out is `job-id-conflict`. The job id is empty (the service mints one) or 1
+   to 100 bytes of letters, digits, `.`, `_` and `-`, else refused naming `spec.jobId` and
+   why (the offset of the first byte outside the alphabet, or the length). A
    refusal never repeats a value of the request. Every check runs before the id is looked
    up, so a retry of a job the ceiling now refuses is refused, not answered.
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the
    priority, compared on the job as recorded; the retry policy and the callback are part of the job, the callback's key
    compared by its SHA-256 digest, so a resubmit with another policy, URL or key is `job-id-conflict`), is answered with that job as it is now, in
-   whatever state, with its own priority, and the same answer as a new job's (OK, 201): a
+   whatever state, with its own priority (a job of a `client` is recorded at priority 0, whatever its request asks: only an
+   `operator` sets one, [design/queue-place.md](design/queue-place.md)), and the same answer as a new job's (OK, 201): a
    retry cannot tell. A different job is `job-id-conflict`. An id is held for as long as its
    job's row is: until the sweep on the server's tick deletes it once its retention window has
    passed (seven days after it ended, by default); after that the id is free. A submit without
@@ -569,13 +647,16 @@ generated paragraph above.
   refuses the new id `pool-full`. The call deletes the row at the version it read, then
   forgets the server's record and deletes the stored binding (in file mode, saves the bindings
   file without it), under the lock a hello takes. It is refused, with nothing written, while
-  the host is live (heard within the grace): `FAILED_PRECONDITION` `host-live`; while a job's
-  allocation on it is live (placed, starting, running, or ending without the host's
-  confirmation): `host-holds-jobs`; and while it is tainted, cordoned or marked for scale-down:
+  the host is live (heard within the grace): `FAILED_PRECONDITION` `host-live`; while it holds
+  a job's work (a job placed, starting or running there, or one asked to cancel whose stop the
+  host has not confirmed): `host-holds-jobs`; and while it is tainted, cordoned or marked for scale-down:
   `host-tainted`, `host-cordoned`, `host-marked`. A hello or beat that lands between the read
   and the delete keeps the row, and the host is then live. `retired` says something of the host
   was deleted; an id with nothing left answers `retired` false and writes nothing, so a repeat
-  is harmless. When a store cannot be read or written the answer is `UNAVAILABLE`
+  is harmless. A job that has ended there without the host confirming its stop (one lost to the
+  host's silence, or whose start timed out) does not keep the host: the call frees its
+  allocation once the row is gone, as the host's absence would. When a store cannot be read or
+  written the answer is `UNAVAILABLE`
   `retire-unsaved`, and the same call again finishes what the first left. Each server keeps its
   own record of a host: with several servers over one store, the call made on each forgets that
   server's record (or it leaves when that server forgets the host as lost). A rename is: drain
@@ -608,8 +689,14 @@ generated paragraph above.
   anonymous and kernel memory, its shared memory and tmpfs pages, and none of the page cache of
   the files it read (on a Mac, the physical footprint of its processes). On Linux
   `used.peak_memory_bytes` is the group's `memory.peak`, which counts that page cache too, so
-  it can be the larger. A client from
-  before the field skips it. A page holds
+  it can be the larger. A job's record also carries `prediction` (what the placer predicted
+  when it placed the job under `--placement-curves shadow` or `on`: the job's CPU and memory
+  with the basis of each, the job's kind's CPU curve (`kindCurveMillis` in the CPU part) when
+  the class has no curve and the kind has one, and the host's CPU and memory over
+  the next 128 seconds),
+  `started_at_ms` (`startedAtMs`, when the attempt started) and `class_name` (`className`),
+  each absent when the job store did not keep it. A client from
+  before the fields skips them. A page holds
   `page_size` records (100 when 0, at most 1000); the filters apply before the page is cut.
   `next_page_token` names the page's last record, its key and which store it came from: the
   next page starts right after it, so no record is read twice or skipped while records are

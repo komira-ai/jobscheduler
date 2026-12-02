@@ -1,9 +1,10 @@
-//! The capability keys a job request can require of a host: `disk-gib`, `exec` and
-//! `os_version`.
+//! The capability keys a job request can require of a host: `disk-gib`, `exec`,
+//! `os_version`, `unix-sockets` and `local-mounts`.
 
 use js_caps::{
-    Consumable, DETECTED_KEYS, DISK_GIB, EXEC, FUSE_JOBS, FUSE_URING, LAYERED_ROOTFS, NodeCaps,
-    OS_VERSION, ReportError, Request, RequestError, Unmet, XCODE,
+    Consumable, DETECTED_KEYS, DISK_GIB, EXEC, FLAG_SET, FUSE_JOBS, FUSE_URING, LAYERED_ROOTFS,
+    LOCAL_MOUNTS, NodeCaps, OS_VERSION, ReportError, Request, RequestError, UNIX_SOCKETS, Unmet,
+    XCODE,
 };
 
 fn req(props: &[(&str, &str)]) -> Result<Request, RequestError> {
@@ -113,12 +114,13 @@ fn a_report_with_a_bad_disk_is_refused() {
     assert!(node(&[("disk-gib", "lots")]).is_err());
 }
 
-/// Asserts that the detected keys are exactly these sixteen, and that a request may name only
-/// `disk-gib`, `exec`, `layered-rootfs`, `fuse-jobs`, `fuse-uring`, `os_version` and `xcode` of
-/// them (the layered root because the server asks for it of a job with layers, mounts or host
-/// ports, the FUSE keys of a job that needs the FUSE device, `os_version` of a job that asks
-/// for a least macOS, `xcode` of a job that names a build): each of the other nine is refused
-/// as an unknown key, naming it. It catches a detected key
+/// Asserts that the detected keys are exactly these, and that a request may name only
+/// `disk-gib`, `exec`, `layered-rootfs`, `fuse-jobs`, `fuse-uring`, `os_version`, `xcode`,
+/// `unix-sockets` and `local-mounts` of them (the layered root because the server asks for it
+/// of a job with layers, mounts or host ports, the FUSE keys of a job that needs the FUSE
+/// device, `os_version` of a job that asks for a least macOS, `xcode` of a job that names a
+/// build, the last two of a native job that asks for Unix sockets or for a mount): each of the
+/// others is refused as an unknown key, naming it. It catches a detected key
 /// added without the agent detecting it, and a host
 /// property a request could ask for though no agent reports it, so that a job naming it
 /// could be placed nowhere.
@@ -130,6 +132,7 @@ fn a_request_names_only_some_detected_keys() {
         "gpu-passthrough",
         "exec",
         "disk-gib",
+        "memory-cap-bytes",
         "run-files",
         "scratch-quota",
         "scratch-default-gib",
@@ -138,11 +141,13 @@ fn a_request_names_only_some_detected_keys() {
         "layered-rootfs",
         "fuse-jobs",
         "fuse-uring",
+        "local-mounts",
+        "unix-sockets",
         "os_version",
         "xcode",
         "full-disk-access",
     ];
-    assert_eq!(DETECTED_KEYS.as_slice(), detected.as_slice());
+    assert_eq!(DETECTED_KEYS, detected.as_slice());
     let nameable = [
         DISK_GIB,
         EXEC,
@@ -151,6 +156,8 @@ fn a_request_names_only_some_detected_keys() {
         FUSE_URING,
         OS_VERSION,
         XCODE,
+        UNIX_SOCKETS,
+        LOCAL_MOUNTS,
     ];
     for key in DETECTED_KEYS.iter().filter(|key| !nameable.contains(key)) {
         let refused = req(&[(key, "true")]);
@@ -164,6 +171,8 @@ fn a_request_names_only_some_detected_keys() {
         (FUSE_URING, "true"),
         (OS_VERSION, "26"),
         (XCODE, "16C5032a"),
+        (UNIX_SOCKETS, "true"),
+        (LOCAL_MOUNTS, "true"),
     ];
     assert!(req(&named).is_ok());
 }
@@ -241,4 +250,80 @@ fn the_retired_tree_key_is_unknown_to_a_request() {
     assert_eq!(refused, Err(RequestError::UnknownKey(retired.to_owned())));
     let said = refused.unwrap_err().to_string();
     assert_eq!(said, r#"unknown capability key "tierstore-trees""#);
+}
+
+/// Asserts that each key carries the name the agent writes, that both are in `DETECTED_KEYS`,
+/// the list the agent refuses an operator's `--capability` against, and that the two are
+/// different keys. Catches a key left out of the list: a flag could then claim Unix sockets
+/// or mounts on a host whose agent ignores them, and a job placed there would run without
+/// what it asked for.
+#[test]
+fn a_flag_cannot_claim_unix_sockets_or_local_mounts() {
+    assert_eq!(UNIX_SOCKETS, "unix-sockets");
+    assert_eq!(LOCAL_MOUNTS, "local-mounts");
+    assert_eq!(FLAG_SET, "true");
+    assert!(DETECTED_KEYS.contains(&UNIX_SOCKETS));
+    assert!(DETECTED_KEYS.contains(&LOCAL_MOUNTS));
+}
+
+/// Asserts that a request naming either key parses and reads back as the same pair, that a
+/// request naming both keeps both, and that a request naming one twice is refused naming it.
+/// Catches a key missing from the exact keys, where a request naming it is refused as an
+/// unknown key and no job that asks for Unix sockets or a mount can be placed at all.
+#[test]
+fn a_request_for_either_key_parses() {
+    let sockets = req(&[(UNIX_SOCKETS, FLAG_SET)]).unwrap();
+    assert_eq!(sockets.exact(UNIX_SOCKETS), Some("true"));
+    assert_eq!(sockets.properties(), [("unix-sockets", "true".to_owned())]);
+    let mounts = req(&[(LOCAL_MOUNTS, FLAG_SET)]).unwrap();
+    assert_eq!(mounts.exact(LOCAL_MOUNTS), Some("true"));
+    assert_eq!(mounts.properties(), [("local-mounts", "true".to_owned())]);
+    let both = req(&[(UNIX_SOCKETS, FLAG_SET), (LOCAL_MOUNTS, FLAG_SET)]).unwrap();
+    assert_eq!(both.exact(UNIX_SOCKETS), Some("true"));
+    assert_eq!(both.exact(LOCAL_MOUNTS), Some("true"));
+    let twice = req(&[(UNIX_SOCKETS, "true"), (UNIX_SOCKETS, "true")]);
+    assert_eq!(twice, Err(RequestError::Repeated("unix-sockets".into())));
+    let twice = req(&[(LOCAL_MOUNTS, "true"), (LOCAL_MOUNTS, "true")]);
+    assert_eq!(twice, Err(RequestError::Repeated("local-mounts".into())));
+}
+
+/// Asserts that a node that reports a key meets a request for it, and that a node that
+/// reports no such key, or another value, does not, the miss named. A node that reports one
+/// of the two does not meet a request for the other. Catches a host that lacks the key
+/// treated as capable of the request, which would start a job on an agent that gives it
+/// neither Unix sockets nor mounts, and a report reader that drops the key.
+#[test]
+fn a_host_without_the_key_is_not_capable_of_a_request_that_names_it() {
+    for (key, text) in [
+        (UNIX_SOCKETS, "unix-sockets=true"),
+        (LOCAL_MOUNTS, "local-mounts=true"),
+    ] {
+        let wanted = req(&[(key, FLAG_SET)]).unwrap();
+        let reporting = node(&[(key, FLAG_SET)]).unwrap();
+        assert!(wanted.matches(&reporting), "{key}");
+        let unmet = [Unmet::Exact { key, want: "true" }];
+        let silent = node(&[]).unwrap();
+        assert!(!wanted.matches(&silent), "{key}");
+        assert_eq!(wanted.unmet(&silent), unmet);
+        assert_eq!(wanted.unmet(&silent)[0].to_string(), text);
+        let other = node(&[(key, "false")]).unwrap();
+        assert_eq!(wanted.unmet(&other), unmet);
+    }
+    let sockets_only = node(&[(UNIX_SOCKETS, FLAG_SET)]).unwrap();
+    let mounts = req(&[(LOCAL_MOUNTS, FLAG_SET)]).unwrap();
+    assert!(!mounts.matches(&sockets_only));
+    let mounts_only = node(&[(LOCAL_MOUNTS, FLAG_SET)]).unwrap();
+    let sockets = req(&[(UNIX_SOCKETS, FLAG_SET)]).unwrap();
+    assert!(!sockets.matches(&mounts_only));
+    assert!(Request::default().matches(&node(&[]).unwrap()));
+}
+
+/// Asserts that a report naming either key twice is refused naming it, as every
+/// single-valued entry is. Catches a report whose second entry silently replaces the first.
+#[test]
+fn a_report_with_either_key_twice_is_refused() {
+    let twice = node(&[(UNIX_SOCKETS, "true"), (UNIX_SOCKETS, "true")]);
+    assert_eq!(twice, Err(ReportError::Repeated("unix-sockets".into())));
+    let twice = node(&[(LOCAL_MOUNTS, "true"), (LOCAL_MOUNTS, "true")]);
+    assert_eq!(twice, Err(ReportError::Repeated("local-mounts".into())));
 }

@@ -201,7 +201,7 @@ fn a_clean_install_from_testing_is_checked_and_adds_the_repository_the_way_a_use
 }
 
 #[test]
-fn a_package_missing_any_of_its_nine_files_is_named() {
+fn a_package_missing_any_of_its_files_is_named() {
     // Catches: a package that installs without the files the units and the setup script need.
     let dir = scratch("apt-files");
     let mut machine = Machine::new(&dir);
@@ -219,6 +219,7 @@ fn a_package_missing_any_of_its_nine_files_is_named() {
             "usr/bin/js-agent",
             "usr/lib/systemd/system/js-agent-crun.service",
             "usr/lib/systemd/system/js-agent-crun-gpu.service",
+            "usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
             "usr/lib/tmpfiles.d/js-agent-crun.conf",
             "usr/lib/sysusers.d/js-agent.conf",
             "usr/lib/systemd/system/js-agent.service",
@@ -380,7 +381,10 @@ fn the_image_is_updated_and_upgraded_before_certificates_and_curl_are_installed(
     // ca-certificates curl` on the digest-pinned ubuntu:24.04 image refused with "you have held
     // broken packages" because the image's packages are older than the archive's: the apt-get
     // calls are `update`, then the upgrade, then the install of the two packages, before the
-    // repository is added, and the second `update` follows the source file.
+    // repository is added, and the second `update` follows the source file. Catches too: the
+    // failure of release 0.1.570's amd64 check, `ca-certificates` with "no installation
+    // candidate" after an `apt-get update` that could not fetch the archive's indexes and exited
+    // 0: each `update` fails on any index it could not fetch (`--error-on=any`).
     let dir = scratch("apt-upgrade-order");
     let machine = Machine::new(&dir);
     check_apt(&machine, &apt(&dir)).expect("checked");
@@ -392,10 +396,10 @@ fn the_image_is_updated_and_upgraded_before_certificates_and_curl_are_installed(
     assert_eq!(
         calls,
         [
-            "apt-get update",
+            "apt-get update --error-on=any",
             "apt-get dist-upgrade -y -o Dpkg::Options::=--force-confold",
             "apt-get install -y --no-install-recommends ca-certificates curl",
-            "apt-get update",
+            "apt-get update --error-on=any",
             "apt-get install -y --no-install-recommends js-agent=1.2.3",
         ]
     );
@@ -544,9 +548,10 @@ fn the_check_says_the_job_user_was_accepted() {
     let said = check_apt(&machine, &apt(&dir)).expect("checked");
     assert_eq!(
         said,
-        [
-            "check-apt: js-agent 1.2.3 installed from the suite testing on amd64; it says \"js-agent 1.2.3\"; its 9 files are there; the agent's start check accepts the job user jsjob and its subordinate ranges; no unit is enabled and nothing runs"
-        ]
+        [format!(
+            "check-apt: js-agent 1.2.3 installed from the suite testing on amd64; it says \"js-agent 1.2.3\"; its {} files are there; the agent's start check accepts the job user jsjob and its subordinate ranges; no unit is enabled and nothing runs",
+            crate::release::deb::FILES.len()
+        )]
     );
 }
 

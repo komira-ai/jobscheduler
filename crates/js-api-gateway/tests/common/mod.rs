@@ -335,6 +335,7 @@ impl JobService for Stub {
                         run_usec: 5_500_000,
                         partial: false,
                     }),
+                    ..UsageRecord::default()
                 }],
                 next_page_token: "usage-page-2".to_owned(),
             },
@@ -452,6 +453,10 @@ pub fn spec() -> JobSpec {
             container_port: Some(7171),
             protocol: js_proto::v1::PortProtocol::Tcp.into(),
         }],
+        native: Some(js_proto::v1::NativeOptions {
+            unix_sockets: true,
+            local_mounts: true,
+        }),
         layers: vec![js_proto::v1::Layer {
             source: Some(js_proto::v1::layer::Source::HostPath(
                 "/srv/trees/sdk".to_owned(),
@@ -539,6 +544,7 @@ pub fn job() -> Job {
             deadline_at_ms: Some(BIG + 9000),
         }),
         dropped_attempts: 1,
+        lost_cause: 0,
     }
 }
 
@@ -593,6 +599,9 @@ pub fn host(id: &str) -> Host {
         cordon_expires_at_ms: Some(BIG),
         taint_reason: "post-job-check-failed".to_owned(),
         agent_version: "0.1.0".to_owned(),
+        orphans: 2,
+        swap_bytes: Some(32 << 30),
+        agent_start_secs: None,
     }
 }
 

@@ -74,7 +74,7 @@ job put back in the queue before a run loses its host and gets a new one, and so
 **A later attempt's prefix.** A job with a retry policy runs again as a new attempt
 ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.8). Attempt `n ≥ 2` gets
 `P = prefix/H/S/job_id/` (`H/S/job_id/` when the prefix is empty), where `H` is that attempt's host and `S` is the 64 lower-case hex
-digits of the SHA-256 of `job_id "/" n`. A job id is at most 63 bytes, so `S` is never a job id: no job's attempt-1 prefix holds another
+digits of the SHA-256 of `job_id "/" n`. A job id that has a log prefix is at most 63 bytes (a longer id has no live logs), so `S` is never such a job id: no job's attempt-1 prefix holds another
 job's later attempt, and two later attempts differ in `S`. The last segment is still the job id, which the agent requires, and the key
 stays under the host's prefix, which the host's credential covers, so no agent changes. The reader builds an earlier attempt's `P` from
 its host and number, taken from `Job.attempt_history` or, once the history dropped it, from the attempt's own row.
@@ -83,7 +83,7 @@ its host and number, taken from `Job.attempt_history` or, once the history dropp
 most 512 bytes. For a configured prefix of 412 to 476 bytes, an attempt after the first runs without live logs, as a job whose id is
 too long does: its start carries no `log_sink`, and the reader answers `no-live-logs` for it. The server logs a warning at start for
 such a prefix and refuses nothing. The job id is the service's (`js-jobs`
-`JobId`: 1 to 63 bytes of `[A-Za-z0-9._-]`). The agent wire checks an id more loosely (up to 128 bytes, `MAX_ID_LEN`) but requires a
+`JobId`: 1 to 100 bytes of `[A-Za-z0-9._-]`; the log layout and the start's sink take 63 at most, so a longer id has no live logs). The agent wire checks an id more loosely (up to 128 bytes, `MAX_ID_LEN`) but requires a
 leading letter or digit, so a job's prefix is built only for an id of 1 to 63 bytes of that alphabet whose first byte is a letter or a
 digit. Such an id never holds `/` and is never `.` or `..`. A job whose id does not qualify runs without live logs (its start carries
 no `log_sink`).
@@ -253,8 +253,8 @@ chunks and markers it put. The record is written before the first put and replac
 
 ### 3.7 The macOS native runtime
 
-A native job has no supervisor and no capture pipe: the agent makes its standard output and error as two files in the run's scratch
-directory (which only the agent can enter) and the helper gives them to the job, which writes them itself
+A native job has no capture pipe: the agent makes its standard output and error as two files in the run's scratch
+directory (which only the agent can enter) and the job's supervisor (`js-agent __supervise-native`) gives them to the job, which writes them itself
 (`js-agent/src/native/logs.rs`). Each file holds the whole stream, up to the run's file-size limit (`--native-max-file-mib`), whether
 or not an agent runs. The uploader of a run whose start carried a sink is the same as `crun`'s (same requests, keys, offsets, chunk
 loop and end), started once the program has started, with two differences:
@@ -266,7 +266,7 @@ loop and end), started once the program has started, with two differences:
   stream's total; a run whose exit was never read is told it at its removal, after its processes were killed. The result never waits for the upload. The progress record is kept in the scratch directory and is stopped and
   removed before the directory is.
 
-**A restart.** The helper keeps a native run's process while no agent runs, and the job keeps writing its files; the next agent
+**A restart.** The job's supervisor keeps a native run's process while no agent runs, and the job keeps writing its files; the next agent
 adopts the run (`js-agent/src/native/adopt.rs`) with its scratch directory. A run whose directory holds a progress record has its
 upload go on from it as 3.5 says: a chunk in flight is put again at the same key, and the bytes written while no agent ran go out as
 ordinary chunks, their first-byte time the resuming poll. Its end is then told as any run's. Without a record it uploads nothing more.

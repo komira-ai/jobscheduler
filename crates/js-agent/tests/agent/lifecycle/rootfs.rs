@@ -327,9 +327,56 @@ fn a_start_waits_for_its_lookups_its_images_and_its_assembly() {
     assert_eq!(created[1].scratch, h.scratch_of("j1"));
 }
 
+/// Asserts that an assembly that answers at once is taken in the step that asked for it: one
+/// that is ready creates the container and starts the job in that step, with the assembly
+/// asked for once; one refused `invalid-mount`, or that failed, ends the start
+/// `failed_to_start` in that step too, with its code (`runtime-failed` for a failed call),
+/// creating nothing and asking for the assembly once. Catches an answer taken a step later,
+/// an assembly asked for twice, and a refusal that lets the container be made.
+#[test]
+fn an_assembly_answered_at_once_starts_or_fails_the_job_in_the_step_that_asked() {
+    let mut h = harness("rootfs-at-once");
+    h.fake.assembly_answers(
+        "refused",
+        FsPrepared::Refused(NativeRefusal {
+            code: refusal::INVALID_MOUNT,
+            why: "not in the mount".to_owned(),
+        }),
+    );
+    h.fake.assembly_answers(
+        "failed",
+        FsPrepared::Failed(RuntimeError::new("a mount failed")),
+    );
+    for job_id in ["ready", "refused", "failed"] {
+        h.apply(vec![job_start(layered(&h, job_id))]);
+    }
+    let events = names(&h.life.step());
+    assert!(events.contains(&"started ready".to_owned()), "{events:?}");
+    assert_eq!(listing(&h, "ready").state, HeldState::Running);
+    for (job_id, detail) in [
+        ("refused", refusal::INVALID_MOUNT),
+        ("failed", "runtime-failed"),
+    ] {
+        let result = listing(&h, job_id).result.expect("ended in that step");
+        assert_eq!(result.outcome, Outcome::FailedToStart, "{job_id}");
+        assert_eq!(result.detail.as_deref(), Some(detail), "{job_id}");
+    }
+    for job_id in ["ready", "refused", "failed"] {
+        assert_eq!(
+            logged(&h, &format!("assemble {job_id}")),
+            [format!("assemble {job_id}")],
+            "asked once"
+        );
+    }
+    let created = h.fake.created();
+    assert_eq!(created.len(), 1, "the ready job alone");
+    assert_eq!(created[0].run_id, "ready");
+}
+
 /// Asserts that a preparation that fails ends the start `failed_to_start`, with the code the
 /// runtime refused it with, or `runtime-failed` for a failed call: a lookup refused
-/// `input-unavailable`, an assembly refused `invalid-mount`, a lookup and an assembly that
+/// `input-unavailable`, with the runtime's reason after the code and the host path in it
+/// replaced, an assembly refused `invalid-mount`, its code alone, a lookup and an assembly that
 /// failed, an image of a layer that could not be had (at the start and while waiting); and
 /// that directories that cannot be made are `scratch-failed`. Catches a job started over
 /// half a file system, and a refusal reported as the host's fault.
@@ -338,7 +385,7 @@ fn a_preparation_that_fails_ends_the_start_with_its_code() {
     let unavailable = || {
         FsPrepared::Refused(NativeRefusal {
             code: refusal::INPUT_UNAVAILABLE,
-            why: "missing".to_owned(),
+            why: "/srv/inputs/k1: No such file or directory (os error 2)".to_owned(),
         })
     };
     let invalid = || {
@@ -385,7 +432,7 @@ fn a_preparation_that_fails_ends_the_start_with_its_code() {
     };
     assert_eq!(
         detail("lookup").as_deref(),
-        Some(refusal::INPUT_UNAVAILABLE)
+        Some("input-unavailable: <path>: No such file or directory (os error 2)")
     );
     assert_eq!(detail("assembly").as_deref(), Some(refusal::INVALID_MOUNT));
     for job_id in [
@@ -427,9 +474,11 @@ fn a_stop_while_preparing_waits_for_the_assembly_and_the_cleanup_discards_it() {
     h.apply(vec![
         js_agent_wire::Command::JobStop {
             job_id: "looking".to_owned(),
+            reason: None,
         },
         js_agent_wire::Command::JobStop {
             job_id: "assembling".to_owned(),
+            reason: None,
         },
     ]);
     h.life.step();

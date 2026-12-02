@@ -36,6 +36,9 @@ sender that lists `16` and `16.0` is read as listing it once.
 | `os_version` | `version` | the product version where it parses to the grammar (macOS: the product version); absent otherwise |
 | `xcode` | `set_text` | the build ids of the Xcode applications installed (`16C5032a`) that can run a job: the `ProductBuildVersion` of each `/Applications/Xcode*.app/Contents/version.plist`, whatever the app's directory is called, kept when that Xcode answers the agent's survey. A build, not a version, because a build names one Xcode exactly. See **Xcode**, below |
 | `sim.ios`, `sim.tvos`, `sim.watchos`, `sim.visionos` | `set_version` | the versions of the available simulator runtimes the ready Xcodes list, one key per platform. See **Xcode**, below |
+| `unix-sockets` | `text` | `true` on a Mac whose agent can run a native job with Unix sockets below its run directory: its `--native-network` ceiling is loopback or above. An operator cannot set it. See **Native options**, below |
+| `local-mounts` | `text` | `true` on a Mac whose agent runs native jobs and can allow one to mount a file system below its own run directory. An operator cannot set it. See **Native options**, below |
+| `memory-cap-bytes` | `text` | the cap the kernel holds a Linux agent and all its jobs to together, in bytes: the lowest `memory.max` of the agent's cgroup and the cgroups above it (the js-agent package's `MemoryMax=93%` on `jobscheduler.slice`); absent with no such limit and on a Mac. The placer judges a host's memory by curve only where it is at or below the host's memory ([memory-over-time.md](memory-over-time.md), section 1); `js host list` lists it. An operator cannot set it and a request cannot name it |
 | `base_images` | `set_text` | the names of the primed VM base images the host holds (5.14) |
 | `vms` | `count` | the most VMs the host runs at once: the agent's flag, lowered to what its probe allows (hosts.md, section 4) |
 | `virt` | `text` | `none`, `nested` or `bare-metal`: how a VM would run on the host; the provider declares it per launch option and the agent's probe bounds it. Absent is unmet |
@@ -70,6 +73,16 @@ keys over when it reads a report. A Mac with no Xcode runs none of these program
 `--capability` flag cannot set a `sim.` key either. The survey runs when the agent starts; the
 host facts `resume` compares list the found builds, not which are ready, so an Xcode whose licence
 is accepted or whose simulator runtimes change while the agent runs is advertised at its next start.
+
+**Native options.** Built in `js-agent` and `js-lease-server`; the two keys ride the legacy `capabilities` map as `unix-sockets=true` and
+`local-mounts=true`, and the scheduler compares each exactly (`js-caps`). A native job (one that runs a bundle under `sandbox-exec`) asks for
+them in the job API's `JobSpec.native` (`unix_sockets`, `local_mounts`), and the submit records each as the same key among the job's
+capabilities, so the job is placed and started only on a host whose hello reports it, waits while none does, and a same-id resubmit that
+differs in either is another job. A job that does not run natively and sets either is refused `field: spec.native`. The start of a job with
+`unix_sockets` and no network carries the run's network level `loopback_unix` (the loopback interface and Unix sockets below the run's own
+directory); one with a network keeps its level. The start of a job with `local_mounts` carries `local_mounts: true`: the profile allows
+`mount` of a file system at a directory strictly below the run's directory, as the run's user, and the agent unmounts everything mounted
+there when the run ends, before its outputs are collected. Neither key can be set with `--capability`.
 
 **Image profiles.** A VM job runs inside a base image, so what it needs (the Xcode, the runtime) is a property of the *image*, not of the
 host. Each primed image carries a profile in its manifest: the same typed map, over the same schema (`os`, `os_version`, `arch`, `xcode`,

@@ -229,8 +229,10 @@ fn no_jobs_refuses_every_native_flag_by_name() {
 
 /// Asserts that a Mac agent's hello reports its `--native-network` as the job level a
 /// server places by: `none` by default (`off`), `none` for `loopback`, `open` for `open`, and
-/// never `egress-ports`. It catches a Mac host that a server would send an `open` job it
-/// refuses, or one that says nothing and is never sent one.
+/// never `egress-ports`; and, beside it, `local-mounts` under every ceiling and `unix-sockets`
+/// under `loopback` and `open` but not by default (`off`). It catches a Mac host that a server
+/// would send an `open` job it refuses, or one that says nothing and is never sent one, and one
+/// that reports Unix sockets under a ceiling that refuses the level.
 #[test]
 fn a_mac_agent_advertises_its_native_network_ceiling() {
     for (n, (given, reported)) in [
@@ -253,6 +255,9 @@ fn a_mac_agent_advertises_its_native_network_ceiling() {
             hello["capabilities"].get("egress-ports").is_none(),
             "{given:?}"
         );
+        assert_eq!(hello["capabilities"]["local-mounts"], "true", "{given:?}");
+        let sockets = hello["capabilities"]["unix-sockets"].as_str();
+        assert_eq!(sockets, given.map(|_| "true"), "{given:?}");
     }
 }
 

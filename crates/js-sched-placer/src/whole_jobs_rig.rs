@@ -31,6 +31,22 @@ pub(crate) fn store(ms: u64) -> StoreTime {
     StoreTime::from_duration(Duration::from_millis(ms))
 }
 
+/// A host of `cpu_millis` and `memory_bytes`, `arch` x86_64, whose agent reports its whole memory
+/// as the memory cap of its jobs (`memory-cap-bytes`): a host the walk may judge by memory curve.
+pub(crate) fn capped_shape(cpu_millis: u64, memory_bytes: u64) -> Shape {
+    let caps = BTreeMap::from([
+        ("arch".to_owned(), "x86_64".to_owned()),
+        (
+            js_caps::MEMORY_CAP_BYTES.to_owned(),
+            memory_bytes.to_string(),
+        ),
+    ]);
+    Shape::new(
+        Resources::new(cpu_millis, memory_bytes, 0, None).unwrap(),
+        caps,
+    )
+}
+
 /// The host `name`.
 pub(crate) fn host(name: &str) -> HostId {
     HostId::new(name).unwrap()
@@ -161,6 +177,12 @@ pub(crate) fn mark(
     mark
 }
 
+/// `mark`, waiting for its host's hello until `by_ms` ([`MarkRecord::hello_by`]).
+pub(crate) fn waiting(mut mark: MarkRecord, by_ms: u64) -> MarkRecord {
+    mark.hello_by = Some(store(by_ms));
+    mark
+}
+
 /// The job tables over the in-memory fake, behind the wrapper that fails or races a commit.
 pub(crate) struct Tables {
     /// The store's clock.
@@ -248,8 +270,8 @@ pub(crate) fn beat(engine: &mut Engine, names: &[&str], now_ms: u64) {
 }
 
 /// A pass of `engine` at `now_ms` over `queued` and `marks`: the hosts `a` and `b` have said
-/// hello and may take a job, the pool has `settings()`, and a mark waits for its host's hello
-/// until 15 s. The hosts are heard from first, as a pass follows their heartbeats.
+/// hello and may take a job, the pool has `settings()`, and the store's clock reads the pass's
+/// time. The hosts are heard from first, as a pass follows their heartbeats.
 pub(crate) fn run(
     engine: &mut Engine,
     (queued, marks): (&[JobRecord], &[MarkRecord]),
@@ -303,7 +325,7 @@ fn pass_of(
         open,
         tainted,
         settings: Some(&settings),
-        claim_by: at(15_000),
+        store_now: Some(store(now_ms)),
     };
     engine.whole_jobs(&input, at(now_ms))
 }

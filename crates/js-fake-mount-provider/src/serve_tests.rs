@@ -15,7 +15,7 @@ use std::time::Duration;
 use hyper_util::rt::TokioIo;
 use js_proto::provider::v1::mount_provider_client::MountProviderClient;
 use js_proto::provider::v1::{
-    MountMode, MountRequest, PrepareRequest, ReleaseRequest, Source, SweepRequest,
+    MountMode, MountRequest, PrepareRequest, PrincipalClass, ReleaseRequest, Source, SweepRequest,
 };
 use js_testkit::dir::TestDir;
 use tokio::net::UnixStream;
@@ -156,6 +156,14 @@ fn source(run: &str) -> Option<Source> {
     Some(source)
 }
 
+/// [`source`] of a client of the principal class `class`.
+fn source_of(run: &str, class: PrincipalClass) -> Option<Source> {
+    source(run).map(|source| Source {
+        principal_class: class.into(),
+        ..source
+    })
+}
+
 /// A Sweep of every source of `host-1`, built as [`source`] is.
 #[allow(clippy::field_reassign_with_default)] // The fields a test sets, whatever the message has.
 fn sweep_all() -> SweepRequest {
@@ -246,6 +254,56 @@ async fn the_provider_answers_on_its_socket() {
             "Mount unavailable",
             "Release ok",
             "Sweep ok"
+        ]
+    );
+    assert_eq!(fake.quit(), ExitCode::SUCCESS);
+}
+
+/// Asserts that a call whose source names a principal class has it listed after its answer on
+/// the control socket, `trusted` or `untrusted`, as its own request named it (the Prepare and
+/// the Mount of one source trusted, the Release of it untrusted), and that a call whose source
+/// names none lists none. Catches a class that the fake drops or lists on another call, and a
+/// line whose old columns change for an agent that names no class.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calls_list_the_principal_class_of_their_source() {
+    let fake = Running::start("jsfmp-principal", &[]);
+    let mut client = fake.client().await;
+    let trusted = |run: &str| source_of(run, PrincipalClass::Trusted);
+    client
+        .prepare(PrepareRequest {
+            source: trusted("js.a"),
+            ..prepare("js.a", "cas/l/1")
+        })
+        .await
+        .expect("prepared");
+    client
+        .mount(MountRequest {
+            source: trusted("js.a"),
+        })
+        .await
+        .expect("mounted");
+    client
+        .prepare(prepare("js.b", "cas/l/1"))
+        .await
+        .expect("prepared with no class");
+    client
+        .release(ReleaseRequest {
+            source: source_of("js.a", PrincipalClass::Untrusted),
+        })
+        .await
+        .expect("released");
+    let calls: Vec<String> = fake
+        .tell("calls")
+        .lines()
+        .map(|line| line.split_once(' ').expect("a time").1.to_owned())
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "Prepare ok trusted",
+            "Mount ok trusted",
+            "Prepare ok",
+            "Release ok untrusted"
         ]
     );
     assert_eq!(fake.quit(), ExitCode::SUCCESS);

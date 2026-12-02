@@ -85,12 +85,17 @@ impl PassMetrics for Quiet {
 }
 
 impl Rig {
-    /// A rig whose engine knows both hosts, with both clocks at 5 s.
+    /// A rig whose engine knows both hosts, of 8 cores, with both clocks at 5 s.
     fn new() -> Self {
+        Self::with_cores(8000)
+    }
+
+    /// A rig whose engine knows both hosts, of `cpu_millis` cores, with both clocks at 5 s.
+    fn with_cores(cpu_millis: u64) -> Self {
         let clock = ManualClock::new(Timestamp::from_millis(0));
         let placer = SchedPlacer::new(Settings::default(), clock.clone());
         let caps = [("arch".to_owned(), "x86_64".to_owned())];
-        let resources = Resources::new(8000, 16 * GIB, 0, None).unwrap();
+        let resources = Resources::new(cpu_millis, 16 * GIB, 0, None).unwrap();
         for name in ["a", "b"] {
             let shape = Shape::new(resources.clone(), caps.clone().into_iter().collect());
             placer.engine().host_up(&host(name), &shape, at(0));
@@ -226,10 +231,12 @@ fn a_host_whose_bookings_fill_its_memory_gets_no_job_that_books_memory() {
 
 /// Asserts that jobs that name no disk book the host's quota default: on a host with 10 GiB of
 /// disk and a default of 3 GiB the pass places three and not a fourth, and the allocation the
-/// store records for each books 3 GiB. Catches a booking of no disk, which lets every job on.
+/// store records for each books 3 GiB. The engine's host has 16 cores, so its unread bound (4000
+/// m) leaves the disk the limit of the four jobs of 1000 m. Catches a booking of no disk, which
+/// lets every job on.
 #[test]
 fn jobs_that_name_no_disk_book_the_quota_default_and_stop_at_the_disk() {
-    let rig = Rig::new();
+    let rig = Rig::with_cores(16_000);
     rig.measure("a", 0);
     for id in ["j1", "j2", "j3", "j4"] {
         rig.tables.share(id);

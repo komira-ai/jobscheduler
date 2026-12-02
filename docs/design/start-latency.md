@@ -65,9 +65,9 @@ before the providers had all answered.
 ## Decisions
 
 - **The ledger's fsyncs stay** (the second part below rewrites the sidecar once a start instead of
-  twice, and makes the create off the worker). The sidecar is written and synced before anything it
-  names is made, and rewritten once it runs. They are what lets a restarted agent adopt or remove
-  what a crashed one made.
+  twice, and makes the create off the worker; the tenth part drops them). The sidecar is written
+  and synced before anything it names is made, and rewritten once it runs. They are what lets a
+  restarted agent adopt or remove what a crashed one made.
 - **The other sync writes stay, for the same reason.** The provider record (written and synced before
   the first `Prepare`, so a restart can release what a provider may hold; the third part below
   writes it right after the first `Prepare`s instead) and the mount list of the assembly, which is
@@ -663,11 +663,425 @@ one worker step between the two calls, with the provider idle meanwhile.
   `Mount` the lifecycle sent would. (Later, komira-ai/jobscheduler#1274: after a `Mount` answered
   unavailable, the source's next ask, once its wait is over, sends its `Prepare` again and the
   `Mount` only once that is taken, so a provider that restarted and lost the source is asked from
-  the start; `lifecycle/machine/providing.rs`.)
+  the start; `lifecycle/machine/providing.rs`. The first `Mount` of a source answered
+  `FAILED_PRECONDITION` is asked from the start the same way before the start fails
+  `provider-failed`, since the provider contract names a source not held as prepared among that
+  code's causes.)
 
 ### What is left
 
 - The farm measurement after this agent ships: `admitted` to `provided` on starts with providers.
+
+## Ninth part: the post-job checks' read off the worker, one step for the orders queued, a budget
+
+### Measured on the farm (before)
+
+js-agent 0.1.530 on five nodes of one pool, the 24 hours to 2026-11-30 00:28Z: 172,351 `Started`
+lines and 172,242 `Cleaned` lines (`journalctl -u js-agent-crun`). The rows are
+`js-start-timeline`'s segments. "Over 100 a minute" is the starts of the node-minutes in which that
+node logged more than 100 `Started` lines: 12,842 starts in 104 node-minutes. Times in ms.
+
+| Segment | p50 | p90 | p99 | over 100 a minute, p50 / p90 |
+|---|---|---|---|---|
+| placement to `running` | 561 | 9,579 | 33,049 | 5,007 / 20,644 |
+| placement to the reply's arrival | 23 | 155 | 4,442 | 75 / 2,080 |
+| arrival to `taken` | 30 | 4,890 | 22,486 | 1,814 / 15,755 |
+| `taken` to `admitted` | 0 | 0 | 1 | 0 / 0 |
+| `admitted` to `provided` | 193 | 757 | 4,079 | 249 / 1,738 |
+| `provided` to `resolved` | 10 | 186 | 3,255 | 30 / 1,355 |
+| `resolved` to `ready` | 9 | 202 | 4,088 | 24 / 1,878 |
+| the runtime's `begin` to `running` | 42 | 515 | 10,843 | 70 / 567 |
+
+Every start had a provider (`provided`), and the lookup itself was 2 ms at the median (`open_ms`).
+
+The `Cleaned` lines' `worker_ms` (the worker's own time on one run's cleanup) was 405 ms at the
+median, 800 ms at p90 and 1,766 ms at p99. Over the five nodes it summed to 85,236 s, about 4.7
+hours of each node's one worker a day.
+
+The wait for the worker follows that time. Each start's `taken` is set against the sum of the
+`worker_ms` of the `Cleaned` lines its node logged in the same minute:
+
+| Cleanup on the worker in the minute | Starts | `taken` p50 | `taken` p90 |
+|---|---|---|---|
+| under 10 s | 48,994 | 4 | 321 |
+| 10 to 30 s | 80,011 | 32 | 2,940 |
+| 30 to 50 s | 36,301 | 734 | 11,839 |
+| 50 s and more | 7,045 | 4,080 | 19,842 |
+
+One of the nodes had 4,341 processes at a load average of 158. A loop reading every process's
+`stat`, `status` and `cgroup` in `/proc`, as the checks read them, took 770 to 786 ms in three runs.
+
+### Why, read in the code
+
+- **The checks read the host on the worker.** After a job's cleanup, `Stage::Checks` asks
+  `CheckHook::poll`. `Integrity::poll_after` read the whole host on the worker's thread and then
+  compared it with the baseline (`integrity/compare.rs`, `observe`). The read covers the process
+  table (three files a process), the mounts, the users, the groups, the modules and the watched
+  directories. That read is most of a run's `worker_ms`. The rest is the owed record's syncs and
+  the quota's calls. This split is inferred: the line does not separate them. While the read ran,
+  the worker took no order, admitted no start and stepped no job, once for every job that ended.
+- **Every order cost a full step.** `work` took one order, applied it, and stepped every job of
+  the host before it took the next. A reply that waited behind `n` orders waited for `n` steps. Each
+  ring of work done off the worker, each reply that only acknowledges, and each start the server
+  sent again while the first copy waited added one more step.
+- **Every step built the other jobs' books for every job.** `Lifecycle::step` asks `clean` of
+  every job. `clean_pass` built the containers, slots and mount directories of all the other jobs
+  before it looked at the job's stage. That is a pass over all jobs for each job in each step, and
+  a running job used none of it.
+
+### What this part changes
+
+- **The checks read the host off the worker** (`integrity/off.rs`, `Integrity::reading_off`).
+  - The agent's checks read the host on a pool of one thread of their own (`js-checks`). The pool
+    makes its view of the host there, from the machine (`Machine::view`), as the worker makes the
+    runtime on its own thread. The thread comes with the cleanup's threads
+    (`Plan::cleanup_threads`, four in the agent). With none (the worker tests that look at a
+    run's cleanup as soon as the worker settled), the checks read on the worker as before.
+  - The first poll for a run (and the first after its settle wait) asks for a reading and answers
+    `Checked::Wait` of no time. The job waits in its checks with its slot booked, and the next
+    step asks again. The thread rings the worker's wake when the reading is in.
+  - The poll after that compares the reading with the baseline on the worker, and so does the
+    second look after a settle wait. Only the read leaves the worker, not the judging.
+  - Every poll while a reading is out adds the containers, slots and mount directories it names
+    to those of the polls before it. The reading is judged against all of them (Decisions below
+    say why).
+  - The other calls of the checks (`run`, `run_restored`, `idle`) read on the caller's thread as
+    before.
+- **The worker takes every waiting order before one step** (`worker/drain.rs`).
+  - When the worker's wait takes an order, it also takes every order waiting behind it, at most
+    `QUEUE` more. It applies them in the order they came and then steps once.
+  - A start waits for the step under way and the applies of the orders before it, however many
+    orders were queued.
+  - A park among them keeps its own step, and what the orders before it did is published before
+    its look, as when each order had its own step. If it parks, it answers the settles taken
+    before it (its step is theirs) and the orders taken after it, as a parked worker answers
+    those of its queue.
+- **The cleanup builds its books only for a job in its cleanup.** `clean` returns at once for a job
+  that is not removing, cleaning its scratch or waiting for its checks. Nothing such a job does
+  changes.
+- **A pool task that loses its answer rings the wake** (`pool.rs`). A task that panics used to
+  ring nobody, so its loss was seen only at the next step. Its ring now comes once its answer's
+  sender is gone, for every pool. This is how a reading whose thread panicked is judged at once.
+
+### The budget
+
+Placement to `running` at the median, segment by segment. The budget adds to 88 ms; the p90 goal
+for the whole is 250 ms.
+
+| Segment | Before, p50 / p90 | Budget, p50 | Goal, p90 | What holds it |
+|---|---|---|---|---|
+| placement to the reply's arrival | 23 / 155 | 20 | 50 | the server's held beat and the host's poll (parts 3 and 5) |
+| arrival to `taken` | 30 / 4,890 | 2 | 20 | this part: no read of the host and one step for the orders queued |
+| `taken` to `admitted` | 0 / 0 | 1 | 5 | the admission |
+| `admitted` to `provided` | 193 / 757 | 20 | 50 | the tier store's `Mount` (below) |
+| `provided` to `resolved` | 10 / 186 | 5 | 20 | one worker step and the lookup (2 ms) |
+| `resolved` to `ready` | 9 / 202 | 5 | 20 | one worker step and the assembly |
+| `ready` to the runtime's `begin` | 0 / 1 | 0 | 1 | the create pool |
+| the runtime's `begin` to `running` | 42 / 515 | 35 | 100 | the create: its sidecar's sync, `begin` to `recorded`, is 13 ms p50 and 402 ms p90 |
+
+Medians do not add, so the budget is a target for each segment and not a prediction of the whole.
+The worker's share (`taken`, and the steps inside `provided` to `ready`) is what this part changes.
+The provider's share, 193 of the 307 ms the medians of the segments add to, is the tier store's.
+
+### The mount provider and the tree list's sidecar
+
+- **The share of starts whose list has a sidecar.** The agent does not see it: the provider's
+  `Mount` answers a path. The tier store counts it.
+  - Read from the five nodes' tier stores for the 20 minutes after their last restart
+    (2026-11-30 00:09Z): 885 of 2,691 trees attached were placed from the plain list
+    (`tierstore_l2_sidecar_fallback_total` against `tierstore_fs_tree_attach_seconds_count`).
+  - So 67% of the lists had a sidecar. Before komira-ai/kbf#2473 was released the share was 0, as
+    that change measured.
+- **The provider segment did not move.** `admitted` to `provided` by hour, the same nodes and
+  lines as above:
+
+  | Hours (UTC) | Starts | p50 | p90 |
+  |---|---|---|---|
+  | 2026-11-29 00:00 to 19:00, before the release | 145,499 | 129 to 313 | 455 to 1,345 |
+  | 2026-11-29 20:00 to 2026-11-30 00:28, after | 26,852 | 155 to 187 | 690 to 814 |
+
+  So reading the sidecar instead of the list is not what holds the `Mount`.
+- **What does hold it, read in the tier store's provider** (its `provider/prepare.rs` and
+  `sources.rs`).
+  - `Mount` waits until `Prepare`'s preparation has placed the tree.
+  - The preparation:
+    1. waits for a turn (`trees.prepare_concurrency`, 8);
+    2. reads the sidecar or the list whole through the node's cache, one upstream request when
+       the cache does not hold it;
+    3. hashes and walks it;
+    4. writes the tree's image;
+    5. creates the tree under the tree store's one lock.
+  - None of this is timed apart on the node: no histogram covers `Prepare` to placed.
+  - The agent's own share between the provider's answer and `resolved` is one worker step and the
+    lookup (`provided` to `resolved`, 10 ms p50). This part bounds that step.
+- **Under 20 ms is the tier store's change.** Asked in komira-ai/tierstore#662:
+  1. a histogram of `Prepare` to placed and of its stages;
+  2. answering `Mount` for a tree the tree store already holds without reading its list again;
+  3. the list's read and check kept off the path of a tree whose list the node's cache holds.
+
+### Decisions
+
+- **The read off the worker, the judging on it.** The baseline, the settle wait's processes and
+  the notes stay with the one `Integrity` on the worker, so no check's state is shared between
+  threads. No public trait gains a `Send` bound. The view of the host is made on the reading
+  thread by the machine, which is `Send + Sync` already. The judging is a comparison in memory,
+  with no system call.
+- **Judged against everything the polls named while the reading was out.**
+  - The worker goes on while the thread reads. A start can make a container whose processes the
+    read sees, and a job can end and its container be removed after the read saw its processes.
+    Judged against the books of the poll that judges alone, either would be a leftover of the run
+    checked.
+  - The lifecycle names a container from the step that begins its create to the step that takes
+    its removal's answer. A removal answers once the container's processes are gone. The checks
+    of the run are polled at every step while it waits in them.
+  - So every container whose processes the read can see is named by one of the polls from the ask
+    to the verdict. One removed before the ask has nothing left to read, and one begun after the
+    ask is named by the poll of the step that begins it.
+  - Taking all those books can only excuse a process of a container that was on the host during
+    the read. It never excuses the checked run's own slot, which stays booked until its checks
+    pass.
+- **One thread.** The lifecycle checks one job at a time (part 7), so one reading is out at a time.
+  A reading for a run whose checks are asked no more (a poll for another run) is forgotten.
+- **No thread, no change.** If `js-checks` cannot be made, the checks read on the worker as before,
+  as the scratch pool falls back (part 4).
+- **A lost reading is a check that could not run**, with the code of an unreadable process table
+  (`processes-unreadable`), and it taints the host as one does. It is never read as a clean host.
+- **At most `QUEUE` orders more before a step.** The drain is bounded by the queue, so a stream of
+  orders never holds the step back. Orders keep their order, and a settle is answered after the
+  step that follows it, as before.
+- **The other reads of the host stay where they are.** The re-check of a taint, a whole-node lease's
+  checks and the checks owed at start run only when no job is on the host, and their callers need
+  the verdict in the same call. `idle`, the baseline before a start into an idle host, is taken
+  only when no other job is on the host: `taken` to `admitted` was 1 ms at p99 above.
+- **The sidecar share is read from the tier store's counters.** Carrying it on the provider's
+  `Mount` answer would be a wire change for a number the tier store already counts.
+
+### Compatibility and failure modes
+
+- No wire, record or configuration format changes. The `Started` and `Cleaned` lines keep their
+  fields.
+- A `Cleaned` line's `worker_ms` no longer holds the checks' read; its `checks` step does.
+- `Integrity::reading_off` is an addition to the library's API. `Checked::Wait` of no time was
+  already a valid answer. A hook written for the trait before builds and behaves as before.
+- A thread that panics during a reading loses it. The check is unchecked and the host tainted, as
+  for an unreadable `/proc`, and the next reading is asked on the same thread.
+- A crash while a reading is out leaves the owed record, as a crash during the read on the worker
+  did. The next start runs the owed check.
+
+### What is left
+
+- **The farm measurement after this agent ships.** Read the same 24 hours of the same nodes with
+  `js-start-timeline`: `received->taken` p50 and p90, overall and over 100 a minute; the `Cleaned`
+  lines' `worker_ms`; and the table of `taken` against the minute's cleanup time.
+- **The tier store's `Mount`.** It is about two thirds of the segments' medians, and the largest
+  segment of the p90 but the worker's.
+  Asked in komira-ai/tierstore#662.
+- **The create's sidecar sync.** `begin` to `recorded` is 13 ms p50, 402 ms p90 and 9.3 s p99,
+  on the node's disk and off the worker (part 2). It is the create's p90. The ledger syncs a start's
+  record four times (`crun/ledger.rs`); one sync for the records of the starts made at once would
+  keep what a restart reads, and is a change of its own.
+- **The dispatch poller's hold.** While the worker's queue is full, the poller holds the answer it
+  has and posts no poll until the worker takes an order (`dispatch/poller.rs`), so placements
+  meanwhile reach the host together in a later answer: the tail of placement to the reply's
+  arrival (p90 155 ms, p99 4.4 s above). This part shortens the time the queue stays full; a
+  poller that polls on while it holds messages would remove the hold.
+- **Checks of several finished jobs in one read.** At about 780 ms a read, one thread checks about
+  1.3 jobs a second. This is inferred from the measured read, not measured. A host that finishes
+  more holds their slots booked in their checks, as the worker held them before. One reading
+  judged for every job waiting in its checks would not.
+
+## Tenth part: no sync of the crun ledger
+
+### Measured on the farm (before)
+
+Five Linux nodes of one pool, the 3 hours to 2026-11-30 20:03Z: 13,104 `Started` lines
+(`journalctl -u js-agent-crun`). The busiest hours
+had 13 to 18 jobs on a node, large compiles among them. Times in ms, p50 / p90 / p99 / maximum.
+
+| Segment | p50 | p90 | p99 | max |
+|---|---|---|---|---|
+| arrival to `taken` | 3 | 219 | 5,026 | 62,936 |
+| the lifecycle's `admitted` to `dirs` | 3 | 23 | 681 | 50,540 |
+| the runtime's `begin` to `recorded` | 9 | 389 | 9,890 | 68,856 |
+| `recorded` to `image` | 0 | 0 | 1 | 8 |
+| `image` to `dirs` | 1 | 1 | 9 | 961 |
+| `dirs` to `cgroup` | 1 | 3 | 6 | 101 |
+| `cgroup` to `bundle` | 5 | 16 | 31 | 647 |
+| `bundle` to `supervised` | 6 | 8 | 14 | 187 |
+| `supervised` to `running` | 7 | 43 | 2,107 | 67,244 |
+
+All of the runtime's tail is the two steps that write the sidecar: `begin` to `recorded` (the
+record, after the start waited for a thread of the create pool) and `supervised` to `running` (the
+network and the rewrite). The slow records come in bursts: on one node 20 creates in flight all
+answered together after 68.9 s; the records slower than 3 s had a median of 8 other creates in
+flight at their `begin`, the fast ones none.
+
+### Why, read on the nodes and in the code
+
+The nodes' scratch file system, where the ledger is (`<scratch>/oci-labels`), is an XFS on a loop
+device without direct I/O, whose backing file is on the root file system. A sync on the XFS ends in
+a flush of the loop device, which writes back the whole backing file: every job's dirty scratch
+pages. `Ledger::record` synced the new file and the directory, `Ledger::rewrite` the same, and
+`Ledger::forget` the directory: four syncs a start, each waiting for whatever the jobs beside it had
+written. The four threads of the create pool waited on them, and the starts after them waited for a
+thread.
+
+The syncs bought nothing a reader needs. A successor after the agent's own end reads the ledger from
+the page cache, where a whole file was published (written aside, then linked or renamed in). A
+lease outlives the agent, never the host: after the host stopped no supervisor, container or cgroup
+is left, so no run can be taken over, and what is on the disk is removed by name.
+
+### What this part changes
+
+- `Ledger::record`, `rewrite` and `forget` sync nothing (`crun/ledger.rs`, its section Durability).
+  A start makes no sync of the ledger.
+- A sidecar of this agent's lease name whose body is empty, zeroes, or JSON cut short (zeroes at the
+  end stripped first) is **torn**: the file a host's stop leaves when the name reached the disk and
+  the body did not. It is read as the sidecar of that lease in the state starting
+  (`Read::Torn`), is not judged, and its lease is removed by its name, the image's pin last, then
+  the sidecar; the report says `its sidecar is empty or cut short`. The orphan removal by run id
+  removes it the same way. It was malformed before, which left the lease, its directories and its
+  image's pin for ever.
+
+### Decisions
+
+- **No group commit.** A sync of several records at once would still wait for every job's writes,
+  and what it would keep (the record across the host's stop) has no reader.
+- **Torn is narrow.** Only this agent's lease names, and only bodies no writer of any form makes
+  (a sidecar of a later form is whole JSON): another agent's file, a file that is not JSON, and
+  whole JSON with anything after it stay malformed and are left alone, as a rolling update needs.
+- **A torn sidecar is removed as `Inconsistent`.** `Reason` gets no new variant (it is the crate's
+  public type); the text names the cause.
+- **A lost record, a lost rewrite and a lost removal need nothing new.** A lease with no sidecar is
+  removed as `NoRecord`; a starting sidecar where the running one was written is removed as one
+  that never ran (its teardown finds the supervisor by the lease directory's record); a sidecar of a
+  lease already removed fails the checks and its teardown finds nothing to remove.
+
+### Compatibility and failure modes
+
+- No wire, record or configuration format changes; the sidecar's form is the same. An agent before
+  this part reads a sidecar this one wrote, and the other way round.
+- A host's stop can now leave a torn sidecar, which this agent removes. An older agent leaves one
+  alone with its lease, as it did a sidecar it could not read.
+- A pin with no sidecar, no lease directory and no mount directory is not removed. Only a host's
+  stop that kept the pin and lost the sidecar written before it makes one; both are on one XFS,
+  whose log keeps the order of the two.
+
+### What is left
+
+- **The worker's queue.** Arrival to `taken` is the time the worker is busy with other work. In the
+  68.9 s stall above the worker logged nothing for about 61 s; one start's `admitted` to `dirs`
+  (the scratch, lease and temporary directories and their project quotas, made on the worker, no
+  sync) took 50.5 s, and a 5 s wait on another node, with no slow record, had starts whose `dirs`
+  took 1.4 to 2.7 s. The worker's own work on the XFS (`make_dirs`, the quota calls) waits for the
+  same flushes, as do its syncs of the state root (the held results, the owed record), which is on
+  the file system of the loop device's backing file. Inferred from the lines, not measured per
+  call: a timing of the worker's calls would say which. Moving `make_dirs` to the create pool, and
+  a writer thread for the held results, are changes of their own.
+- **The loop device.** A loop device with direct I/O (`losetup --direct-io=on`) flushes the device,
+  not the backing file's pages. That is a host setting, not the agent's.
+- **The other syncs on the XFS.** The supervisor's exit record (two syncs at each job's end) and a
+  cold image's `syncfs` still flush the loop device.
+- **The farm measurement after this agent ships.** Read the same 3 hours with `js-start-timeline`.
+
+## Eleventh part: the Mac start's runtime step
+
+### Measured on the Macs (before)
+
+The `Started` lines of the four Macs on js-agent 0.1.562, 2,204 starts over about 25 minutes on
+2026-11-30. Times in ms, p50 / p90 / p99.
+
+| Segment | p50 | p90 | p99 |
+|---|---|---|---|
+| placed to `created` | 281 | 802 | 2,170 |
+| queue (arrival to `taken`) | 6 | 290 | 724 |
+| mount (`dirs` to `provided`) | 50 | 352 | 1,391 |
+| runtime (`ready` to `created`) | 133 | 225 | 268 |
+
+Inside the runtime, as medians of the native runtime's steps (`native/start.rs`): `checked` to
+`bundle-pinned` 17, `bundle-pinned` to `account-lent` 23, `inputs-linked` to `profile-built` 20,
+`supervisor-started` to `job-ready` 60 (p90 165).
+
+### Why, read in the code
+
+The native runtime's start runs on the worker. Four of its waits do work that its reader does not
+need at the start:
+
+- **The lease journal synced each line twice.** `Journal::add` (in `checked` to `bundle-pinned`)
+  and `Journal::started` (after `job-ready`, in no step) each synced the file and its directory.
+  On macOS `File::sync_all` is `F_FULLFSYNC`, a flush of the disk's cache: four flushes a start.
+- **The account ledger flushed the disk's cache for each loan.** `Pool::lend` wrote its `lent`
+  record and synced it with `F_FULLFSYNC`: all of `bundle-pinned` to `account-lent`.
+- **The account's own folders were asked of the system at each start.** `own_folders` ran
+  `getconf DARWIN_USER_TEMP_DIR` and then `getconf DARWIN_USER_CACHE_DIR` as the account, each a
+  fork of the agent and an exec: all of `inputs-linked` to `profile-built`. The answer is the
+  slot's, the same for every account of it, since macOS finds the folder by the uid and the
+  `GeneratedUID` that the slot keeps.
+- **The ready record was looked for every 20 ms.** `Supervised::wait_ready` slept 20 ms between
+  looks, so a job's start was seen up to 20 ms after its supervisor wrote the record (10 ms at the
+  median).
+
+### What this part changes
+
+- A journal's `+` and `=` lines are written with no sync (`native/journal.rs`, its section
+  Durability). A `-` line and a retirement's rewrite stay synced: they come at a run's end.
+- The ledger's records are synced with `F_BARRIERFSYNC` on macOS (`mac_accounts/ledger.rs`, its
+  section The sync); elsewhere with `fsync`, as before.
+- The account's own folders are kept for each slot, by its uid and `GeneratedUID`
+  (`mac_accounts/user_dirs.rs`, `KnownFolders`). A later account of the slot has the kept folders
+  checked again (a directory below `/private/var/folders`, not the root, that the uid owns) and
+  runs no `getconf`. A slot is asked again when a kept folder fails that check. A failed lookup
+  keeps nothing.
+- The ready record is looked for every millisecond (`mac_supervisor/launch.rs`, `PAUSE`).
+
+Inferred from the code, not measured: about 60 to 80 ms of the runtime's 133 ms median. That is
+the journal's four flushes, all but the ordering of the ledger's flush, both `getconf` runs (after
+a slot's first start) and about 10 ms of the wait for the ready record.
+
+### Decisions
+
+- **No sync of the journal at a start.** The crun ledger's reasoning applies (tenth part): a later
+  process of the agent reads the journal from the page cache, and a lease outlives the agent,
+  never the host. After the host stopped, no supervisor is left, so no run is taken back, and the
+  pool's open retires every lent account that no run kept. A `+` line is still written before the
+  loan, so a process that dies between the two leaves a lease to drop.
+- **A barrier, not no sync, for the ledger.** The ledger outlives the host: an account it reads as
+  ready after a reboot is lent to the next job. So a `lent` record must not be lost while anything
+  the job wrote is kept. `F_BARRIERFSYNC` writes the record and orders every later write of the
+  disk after it, so a stop of the host that loses the record loses the job's writes with it. A
+  disk that cannot order writes falls back to a flush. The roll-back of a failed write and the cut
+  of a torn line keep `sync_all`: they are rare and off the start.
+- **Kept folders are checked again, not trusted.** The check is the one `getconf`'s answer had
+  (`user_dirs::checked`: a `canonicalize` and a `stat`, no process). A grant never covers a path
+  that is not the account's own folder now.
+- **A 1 ms pause, not a pipe.** A wake by a pipe would need a descriptor passed to the supervisor
+  and kept from the job. A look is one read of a small file and one `wait4` that does not wait,
+  so a thousand a second for the tens of milliseconds a start waits costs nothing worth the
+  change.
+- **The steps keep their names.** No step is added for the journal's `=` line: with no sync it
+  is one `write`, and a new name would change the runtime's steps in the `Started` line.
+
+### Compatibility and failure modes
+
+- No format changes: the journal's lines, the ledger's records and the supervisor's records are
+  the same. An agent before this part reads what this one wrote, and the other way round.
+- A host's stop can now lose a journal's `+` or `=` line. Its account is retired at the pool's open
+  either way, and its bundle's pins are dropped at the store's open.
+- A host's stop can lose a ledger record only together with everything written after it.
+
+### What is left
+
+- **The supervisor's own start.** `supervisor-started` to `job-ready` less the pause is the exec of
+  the agent's binary, the Seatbelt profile's compile and the job's spawn, timed by no step. A
+  supervisor started while the agent links the inputs, with its spec sent once the profile is
+  built, would take the exec off the path. That is a change of the launch's protocol, a part of its
+  own.
+- **The account's directories and the records' directory** (`folder-made`, the supervisor's
+  `records`): a few `mkdir`s and `chown`s, kept on the start.
+- **The mount tail** (`dirs` to `provided`, p90 352 ms) is the tier store's tree attach on the
+  Mac; its breakdown goes to the tier store's Mac read path.
+- **The measurement after this agent ships.** Read the same lines on the four Macs with
+  `js-start-timeline`.
 
 ## Tests
 
@@ -703,3 +1117,17 @@ store lacks, a listing that ends during the fetch) and the count at the start. T
 one ring for the two, a failed one sent again, a release that forgets its source) and
 `provider/flight_tests.rs`'s cases of the call that follows (marked out with the success, none
 after a refusal, a failure or a replaced call, never over a call of its own, none after a forget).
+The ninth part adds `tests/agent/integrity/off_worker.rs` (a poll answers at once while the reading
+is out and judges once it is in, a container named while the reading was out is not a leftover, a
+leftover at the first reading is read again after the wait, a poll for another run forgets the
+reading out, a reading the thread lost is a check that could not run),
+`tests/agent/jobs/worker_queue.rs` (a start taken while a check reads the host, the orders queued
+behind an order taken before one step) and `pool.rs`'s case of a task that rings once its answer or
+its loss is there. The tenth part adds `crun/ledger_tests.rs` (a sidecar recorded, rewritten and
+forgotten with no sync of its directory, a torn sidecar removed with its lease, a file that is not a
+torn sidecar of this agent left alone) and `tests/crun_stand_in/sweep.rs` (a lease whose sidecar is
+torn removed with its pin at the open and by its run id). The eleventh part adds
+`mac_accounts/user_dirs/tests.rs` (a slot's folders asked once and kept for its next account, a
+kept folder that fails its check asked again, a failed lookup keeping nothing),
+`tests/agent/native/journal.rs`'s case of a start's lines written with no sync and its end synced,
+and `mac_supervisor/launch_tests.rs`'s case of the pause between looks.

@@ -402,7 +402,7 @@ A full example (shapes, a `default` provider, an aws provider, pools with a hier
 kbf's own file that maps its classes to pool selectors are in [design/configuration.md](design/configuration.md). A consumer picks pools
 in its own configuration, never the scheduler's. A pool is `name`, `providers` (the ordered hierarchy; `provider` is shorthand, 5.8),
 `shape`, `class`, `labels`, `max_machines`, `provider_max_machines`, `max_step`, `idle_timeout`, `cooldown`, `boot_timeout`,
-`max_boot_failures`, `max_taints_in_a_row`, `regain_grace`, `swap_window`, `swap_drain_grace`, `scale_down_window`, `scale_down_util`, `max_evictions` (the swap at the cap and scale-down, 5.18), `allow_host_jobs` (default false) and, to admit registering hosts, `join_token_file`.
+`max_boot_failures`, `max_taints_in_a_row`, `regain_grace`, `swap_window`, `swap_drain_grace`, `scale_down_window`, `scale_down_util`, `max_evictions` (the swap at the cap and scale-down, 5.18), `allow_host_jobs` (default false) and, and, accepted but ignored since G3, `join_token_file`.
 
 Rules, enforced when the file loads and refused with the key and the line:
 
@@ -464,7 +464,7 @@ pool, each tick:
 is unservable (8.2). Cold start is paid by the queue (D38). Reuse, caps and taint: 5.10 to 5.12.
 
 **Registration.** Every host registers: a machine says hello, so that nothing needs listing in advance, and a machine an elastic provider
-launched registers itself the same way, with the cloud's signed identity instead of a join token. The rules (identity, admission with the
+launched registers itself the same way, with the cloud's signed identity instead of a certificate (the join token it once used is removed by G3). The rules (identity, admission with the
 tainted-set check, join credentials and the deny file, instance identity, lifecycle, and the `default` provider's source) are in
 [design/registration.md](design/registration.md). Proof of admission travels with the hello in message metadata, never in a log line.
 
@@ -613,12 +613,14 @@ behaviour changes), the lease server's engine also places queued jobs (`crates/j
 after a heartbeat of a host that speaks the per-job messages when something the pass depends on changed since the last pass (the
 job tables' content, the engine's bookings of the hosts, the hosts offered and tainted, the hellos or what pass 2 told; a load
 reading alone, and a commit that changes no row of those tables, are not such changes; `crates/js-sched-placer/src/jobs_seen.rs`),
-it reads the live allocations and the queued jobs (higher priority first, then earlier submit, then job id) from the tables as they
+it reads the live allocations and the queued jobs (higher priority first, then earlier submit less the class's credit, [queue-place.md](design/queue-place.md), then job id) from the tables as they
 stand: after a write of the job store it brings the tables it kept up to date from the store's change feed, taking only the rows that
 changed (`JobStore::table_changes`), and reads them in full only where the feed cannot tell, so no queued job has to be presented
 again. It walks the
-queue in that order and the order is binding (`js_sched::walk_in_order`): a job that fits no host now closes to every job behind it
-each host it could use, so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
+queue in that order with backfill (`js_sched::walk_in_order`, [queue-backfill.md](design/queue-backfill.md)): a job that fits no
+host now holds the host where its CPU curve fits first, at that start (every host it could use, when the walk can tell no start, as
+under `--placement-curves off`), and a job behind it takes any other host it fits now, and the held host only if all it uses ends
+by that start, so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
 placed, its allocation booked) before the host is told; a failed commit books nothing and the job stays queued. The engine counts
 job allocations and lease bookings side by side, so the two never overbook a host, and an allocation is freed only by the host's
 confirmation or the provider's absence (`crates/js-lease-server/src/job_alloc.rs`), which writes its usage history row in the same
@@ -652,7 +654,9 @@ leasing it is level 2 (9.1). In short:
 ### 8.1 Retry policy
 The job API's retry is `JobSpec.retry`, which is not the policy below. It is opt-in: absent means one attempt. The service retries a
 job only after a start failure or a lost host, never after a job's own failure, a cancel, `NO_CAPACITY` or `EXCLUSIVE_NOT_READY`, and a
-job with a `callback` is called once after its final end. It is specified in
+job with a `callback` is called once after its final end. Outside the policy, a job whose memory the service sizes and that is killed at
+its own memory limit runs again with twice the memory while its booking can grow, and an attempt the kernel ended for its host's
+memory is retried at once on another host, whatever the policy says and however often (`HOST_MEMORY` marks the retried attempt; a job whose booking could not grow ends `MEMORY`). It is specified in
 [design/job-retry-and-completion-callback.md](design/job-retry-and-completion-callback.md), which supersedes this section for jobs. The
 rest of this section is the generic scheduling core's policy from the lease design; none of it is in the job API.
 
@@ -785,8 +789,8 @@ drivers, iOS device vocabulary and Xcode properties, the macOS logic that decide
 | `js-agent` | generic half of `crates/kbf-daemon` | the agent of 5.2 and 5.4: session, leases, acks, fence, drain, pressure, hello and registration, start and stop containers with limits, host mounts; facts and probes (5.13); the VM backend (5.14) |
 | `js-contain` | `delegate.rs`, `cgroup.rs`, `cgroup_usage.rs`, `numa.rs`, `subids.rs`, `container.rs`, `keeper.rs`, `remove.rs`, `running.rs` and `oci/*` (with the container init) of `kbf-driver-container` | node-local containment; `js-agent` depends on it. In review, not merged yet (mark it (merged) in the pull request that merges it). The move keeps no REAPI types: a lease's booking is `js_types::Resources`; the cgroup's OOM outcome (`OomOutcome`), the usage counters (`CgroupUsage`) and the node's capacity (`Capacity`) are its own types; `memory_max` is the one function for a lease's memory cap under the build-host policy; `LeasePolicy::TrackedMemory`, the agent's, writes no memory or swap limit (the booking is tracked, not enforced; the booked CPU is a `cpu.weight` share, never a `cpu.max`). The OCI runner takes what it cannot own as plain data or a trait: the registry client (`ImageSource`), the arguments of the helper modes of the host binary (`HelperModes`), the environment scrub and the keeper launcher (`KeeperLauncher`). The helper modes of the host binary live here too: `unpack.rs` (the hostile-tar unpacker of `kbf-image`), `unpack_layers.rs`, `give.rs` (`chown_dirs.rs` of kbf, on this crate's `walk`) and `modes.rs` (`dispatch`, which `js-agent`'s `main` calls first with the default `HelperModes`); the mode names kbf called `__chown-dirs` are `HelperModes::give`, `__give-dirs`. The modules that name the CAS, the output tree or the program lookup (`logs`, `outputs`, `tree`, `program`, `hashing`, `cas`, `credential`, `input_phases`) are not moved. |
 | `js-supervise` | the platform-free core of `js-contain`'s `oci/supervise.rs` | the per-run supervisor's core, shared by its arms (`docs/design/mac-one-program.md` section 4.2, komira-ai/jobscheduler#991): the exit record, the handshake with its ready word, the supervisor's process identity (`/proc` on Linux, `proc_pidinfo` and `KERN_PROCARGS2` on macOS), the handle that reads how a run ended, and the supervise mode's signal mask. It starts no process. `js-contain` keeps the crun arm and re-exports the items it has always offered |
-| `js-mac-session` | `crates/kbf-mac-session` | the Mac node's root helper: a user of its pool per lease (reset between leases, replaced when a reset is not clean), the standing VM user's session, `role-run` of the configured VMM only, image verbs, the whole-machine session switch, and its client; macOS-gated as it is in kbf; the move changed neither its socket protocol nor its files (the pool added the `pool-create` and `pool-status` verbs and the `pool` file since) |
-| `js-mac-provision` | new | the Mac host step that limits a pool's users to named endpoints with a pf anchor keyed on the uid range (app layer): the pure rule renderer, install, check and remove over an injectable `pfctl`, the LaunchDaemon plist, and a `probe` verb; see `crates/js-mac-provision/README.md` |
+| `js-mac-session` | `crates/kbf-mac-session` | moved from kbf as the Mac node's root helper (a user of its pool per lease, the standing VM user's session, image verbs, the whole-machine session switch, and its client). The helper program is retired: what stays is a library crate of two modules, `disclaim` (the start of every program on macOS with its privacy responsibility disclaimed) and `full_disk_access` (the judgement of whether a process holds Full Disk Access); the account work now runs in `js-agent` (`crates/js-agent/src/mac_accounts`, `mac_supervisor`, `mac_sweep`), and the pool, the socket protocol, the client, the VM user's verbs and the image verbs are deleted (`docs/design/mac-one-program.md`, section 13) |
+| `js-mac-provision` | new | the Mac host step that limits a pool's users to named endpoints with a pf anchor keyed on the uid range (app layer): the pure rule renderer, install, check and remove over an injectable `pfctl`, the LaunchDaemon plists, and a `probe` function (a library: the agent's hidden verb `__pf-anchor` runs the install, and the crate has no program); see `crates/js-mac-provision/README.md` |
 | `js-vmm` (binary `js-vmm`) | `crates/kbf-vmm` | the macOS VM helper: `vm-run`, the base-image builder, the probes and gates, the guest sink; moved by renaming only, macOS-only code stays gated; the binary name is pinned by kbf's helper allow-list (kbf-side change follows) |
 | `js-sim` | `crates/kbf-sim*` | invariants and replay |
 

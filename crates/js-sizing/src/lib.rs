@@ -21,8 +21,10 @@
 //! * **Samples.** A success with a non-zero measured peak (zero is not a measurement)
 //!   and a wall time of at least one second, or an own-limit memory kill. A kill is a
 //!   sample of at least its booking, the limit it died at (a host that kills a job for
-//!   memory holds it at its booking). Failed non-OOM runs, lost or
-//!   cancelled runs and node-pressure kills are not samples. A success that reached its
+//!   memory holds it at its booking). Failed non-OOM runs and lost or
+//!   cancelled runs are not samples. A node-pressure kill (its host ran short of memory, not
+//!   its own limit) is a held sample of its peak plus its swap peak, whatever its wall time:
+//!   what it held until the kill is a lower bound of its need, and it sets no floor. A success that reached its
 //!   booking ([`Run::limit_hits`] above zero: the caller judges it) needed at least the
 //!   booking: it is a held sample of `max(peak, booked)`, so its key books a step above the
 //!   booking next, and steps again while its runs keep reaching it. A success that swapped
@@ -49,8 +51,10 @@
 //!   what the high end of a key's recent samples asks for whatever their number or
 //!   dispersion: the nearest-rank 95th percentile of its last 32 samples (the largest under
 //!   20 samples, the second largest from 20 on, so one outlier run does not hold it up), at
-//!   least its largest held sample of the 256 or more runs above and its floor, with the same
-//!   margin; [`Summaries::median_memory`] what its typical recent sample asks for (the median
+//!   least the heavy mode that came back over the 256 or more runs above (the second largest
+//!   of their nine chunk maxima: what runs in two different chunks of 32 reached), its largest
+//!   held sample of those runs and its floor, with the same margin;
+//!   [`Summaries::median_memory`] what its typical recent sample asks for (the median
 //!   of its last 32 samples, the larger middle one for an even count, with the same margin),
 //!   the figure of a key that stands in for another one, which takes the key's floor only
 //!   while the key is raise-only (its kills are frequent: a kill raises the key killed, not
@@ -89,8 +93,9 @@
 //!   expire by idleness: a summary idle over 60 days gives [`Fallback::Stale`] for
 //!   its samples, but [`Summaries::key_floor`] still returns its floor and
 //!   [`Summaries::expire`] keeps the floor and drops only the samples. Keys holding a
-//!   floor live in a separate table the least-recently-seen eviction never touches
-//!   (per-instance quota on the main table); if that table is full the key stays in
+//!   floor live in a separate table the main table's eviction (the keys whose last run is
+//!   the oldest, beyond [`MAX_BYTES`] in all or [`MAX_BYTES_PER_INSTANCE`] for one
+//!   instance) never touches; if that table is full ([`MAX_PINNED_BYTES`]) the key stays in
 //!   the main table and [`Summaries::unpinned`] counts the refusal. Missing, stale or
 //!   undecodable summaries are a [`Fallback`], never a guess. Time is an input and
 //!   never runs backward inside a summary.
@@ -105,7 +110,7 @@
 //!   3. A floor never leaves by idleness (`expire` strips samples only), so the safety
 //!      table fills slowly, over months. [`Summaries::unpinned`] counts the refusals and
 //!      is the signal. An idle horizon for floors (for example 365 days) is a follow-up,
-//!      not done here. The safety table holds at most a quarter of its slots per
+//!      not done here. The safety table holds at most a quarter of its bytes per
 //!      instance.
 //!   4. [`Summaries::insert_encoded`] replaces the in-memory row unconditionally; do not
 //!      load a stored row over a newer in-memory floor.
@@ -152,11 +157,25 @@
 //! mean is above the level, so it can only raise its class. [`series_agrees`] says
 //! whether a recorded CPU series matches the run's exact CPU time within 5%.
 //!
-//! [`Profile::tail_p90`] is the 90th percentile of the runs' peaks after 128 s, which a
-//! memory profile needs: its tail mean is no bound on what a run holds at once. A
-//! [`MemoryCurve`] reads a memory profile into what a job of the class would hold at each slot
-//! of its age, with the margin of the flat memory booking and never above it, once the profile
-//! has scored [`CHECK_RUNS`] runs; nothing books it, and the job service reads it in shadow.
+//! A [`Curve`] reads a CPU profile into what a job of the class books at each slot of its
+//! age, from the class's first kept run: each start slot books the decayed mean of the runs
+//! that reached it. More runs refine it; the [`Checks`] measure the fit and gate nothing.
+//!
+//! [`Profile::tail_p90`] is the load-weighted 90th percentile of the runs' peaks after 128 s (a
+//! memory profile's tail mean is no bound on what a run holds at once); the memory curve does
+//! not read it. A [`MemoryCurve`] reads a memory profile into what a job of the class would hold
+//! at each slot of its age (the 90th percentile by run of what the kept runs held there, as
+//! [`MemoryCurve::ahead`] charges a job at age 0), with the margin of the flat memory booking
+//! and never above it: once the profile has scored [`CHECK_RUNS`] runs for the per-slot shadow
+//! ([`MemoryCurve::of`]), and from its first kept run for the booking
+//! ([`MemoryCurve::from_first_run`]). Its remaining maximum
+//! ([`MemoryCurve::remaining_max`]) is what a job of a given age is charged as still to hold
+//! from then on, the 90th percentile by run of what the kept runs that reached that age still
+//! held: the job service books it on its curve hosts. The six [`MemoryChecks`] (the
+//! profile is scored and shaped, no held-out run missed it, no run's peak passed the maximum it
+//! was booked, at least [`MIN_WHOLE_MEMORY_SERIES`] whole series, and the 95th percentile of the
+//! peaks within [`MAX_SPREAD`] times their median) measure the fit and gate nothing, as the CPU
+//! curve's [`Checks`] do.
 //!
 //! A kept run is its slots (4 bytes each, at most 64), a few counters and its end time:
 //! about 330 bytes. A profile of 64 runs is about 21 KiB, and the self-check
@@ -168,10 +187,12 @@
 mod codec;
 mod curve;
 mod key;
+mod memory_checks;
 mod memory_curve;
 mod profile;
 mod run;
 mod store;
+mod stored;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -181,7 +202,10 @@ pub use curve::{
     age_slot,
 };
 pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
-pub use memory_curve::MemoryCurve;
+pub use memory_checks::{
+    HeldOutWindow, MAX_SPREAD, MIN_WHOLE_MEMORY_SERIES, MemoryChecks, spread_within,
+};
+pub use memory_curve::{HeldOut, MemoryCurve};
 pub use profile::{
     BUCKETS, CHECK_RUNS, CPU_UNIT, Checked, Combine, FIT_PERMILLE, HALF_LIFE_MS, MAX_RUNS,
     MEMORY_UNIT, MIN_RUNS, MIN_SLOT_RUNS, OVERRUN_PERMILLE, Profile, RunSeries, SLOT_SECS,
@@ -189,9 +213,10 @@ pub use profile::{
 };
 pub use run::{Bounds, CpuSample, Discard, Hint, Observed, Outcome, Run};
 pub use store::{
-    CpuCounts, Estimate, Fallback, MAX_KEYS, MAX_KEYS_PER_INSTANCE, MAX_PINNED, STALE_DAYS,
+    CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,
 };
+pub use stored::{StoredClass, StoredMemoryChecks};
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,

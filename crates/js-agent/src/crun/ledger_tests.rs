@@ -391,22 +391,156 @@ fn a_ledger_cannot_open_over_a_file_and_is_private() {
     assert!(why.to_string().contains(DIR), "{why}");
 }
 
-/// Catches a sidecar left behind when its directory could not be made durable (the name
-/// would be refused with `AlreadyExists` until the next start swept it): the call fails,
-/// no sidecar is left, and the same name records again.
+/// Catches a start that waits for the ledger to reach the disk (a sync of the scratch file
+/// system waits for every job's writes on it): with the ledger's directory closed to reading,
+/// which a sync of it needs and a write in it does not, a sidecar is recorded, read back,
+/// rewritten and forgotten all the same. Assumes a non-root user.
 #[test]
-fn a_sidecar_that_cannot_be_made_durable_is_not_kept_and_the_name_records_again() {
-    let dir = TestDir::under(std::env::temp_dir(), "ledger-sync");
+fn a_sidecar_is_recorded_rewritten_and_forgotten_with_no_sync_of_its_directory() {
+    let dir = TestDir::under(std::env::temp_dir(), "ledger-nosync");
     let ledger = ledger(&dir, "agent-a");
     let one = entry("agent-a", "r1");
-    let why = ledger
-        .record_synced(&one, |_| Err(io::Error::other("no sync")))
-        .expect_err("not durable");
-    assert_eq!(why.to_string(), "no sync");
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = fs::Permissions::from_mode;
+    fs::set_permissions(ledger.dir(), mode(0o300)).expect("close the directory");
+    assert!(
+        fs::File::open(ledger.dir()).is_err(),
+        "a sync could open it"
+    );
+    let recorded = ledger.record(&one);
+    let running = one.running(5, Supervisor { pid: 7, start: 9 });
+    let rewritten = ledger.rewrite(&running);
+    let read = ledger.read(&one.name);
+    let forgotten = ledger.forget(&one.name);
+    fs::set_permissions(ledger.dir(), mode(0o700)).expect("open the directory");
+    recorded.expect("recorded");
+    rewritten.expect("rewritten");
+    assert_eq!(read, Some(Read::Mine(running)));
+    forgotten.expect("forgotten");
     assert!(files(&ledger).is_empty(), "{:?}", files(&ledger));
-    assert_eq!(ledger.read(&one.name), None);
-    ledger.record(&one).expect("recorded again");
-    assert_eq!(ledger.read(&one.name), Some(Read::Mine(one)));
+}
+
+/// The sidecar of `agent`'s run `run` as its file holds it.
+fn text_of(agent: &str, run: &str) -> String {
+    serde_json::to_string(&entry(agent, run)).expect("json")
+}
+
+/// Catches a lease whose sidecar a host's stop left torn (its name reached the disk and its
+/// body did not) kept for ever as malformed, with its directory and its image's pin: a
+/// sidecar of this agent's lease name that is empty, zeroes, JSON cut short, or JSON cut short
+/// and then zeroes is read as the sidecar of that lease in the state starting, is not judged,
+/// and is removed with its lease, saying why; a good sidecar beside them is judged and
+/// removed as before.
+#[test]
+fn a_torn_sidecar_of_this_agent_is_removed_with_its_lease_not_left_alone() {
+    let dir = TestDir::under(std::env::temp_dir(), "ledger-torn");
+    let ledger = ledger(&dir, "agent-a");
+    let leases = Leases::new(&dir.path().join("leases"));
+    let good = entry("agent-a", "good");
+    ledger.record(&good).expect("record");
+    leases.make(&good.name);
+    let cut = text_of("agent-a", "r3");
+    let cut = &cut.as_bytes()[..cut.len() / 2];
+    let bodies: [(&str, Vec<u8>); 4] = [
+        ("r1", Vec::new()),
+        ("r2", vec![0; 300]),
+        ("r3", cut.to_vec()),
+        ("r4", [cut, &[0; 40][..]].concat()),
+    ];
+    for (run, body) in &bodies {
+        let torn = entry("agent-a", run);
+        fs::write(file_of(&ledger, &torn), body).expect("write");
+        leases.make(&torn.name);
+        let bare = Entry::new("agent-a", run, &torn.name, &BTreeMap::new());
+        assert_eq!(bare.state, Some(Phase::Starting));
+        assert_eq!(ledger.read(&torn.name), Some(Read::Torn(bare)), "{run}");
+    }
+
+    let mut judged = Vec::new();
+    let swept = ledger.sweep(
+        |entry| {
+            judged.push(entry.run_id.clone());
+            Err::<(), _>(Reason::NeverRan)
+        },
+        |entry| leases.tear_down(entry),
+    );
+    let report = swept.expect("sweep").report;
+    assert_eq!(judged, ["good"], "a torn sidecar is not judged");
+    let mut asked = leases.asked();
+    asked.sort();
+    let mut want: Vec<String> = ["good", "r1", "r2", "r3", "r4"]
+        .iter()
+        .map(|run| entry("agent-a", run).name)
+        .collect();
+    want.sort();
+    assert_eq!(asked, want);
+    let removed: Vec<(&str, &Reason)> = report
+        .removed
+        .iter()
+        .map(|lease| (lease.run_id.as_str(), &lease.reason))
+        .collect();
+    let torn = Reason::Inconsistent(super::ledger::TORN.to_owned());
+    assert_eq!(
+        removed,
+        [
+            ("r1", &torn),
+            ("r2", &torn),
+            ("r3", &torn),
+            ("r4", &torn),
+            ("good", &Reason::NeverRan)
+        ]
+    );
+    let labels = BTreeMap::from([(label::AGENT.to_owned(), "agent-a".to_owned())]);
+    assert_eq!(report.removed[0].labels, labels);
+    assert!(
+        report.failed.is_empty() && report.left.is_empty(),
+        "{report:?}"
+    );
+    assert!(files(&ledger).is_empty(), "{:?}", files(&ledger));
+    assert_eq!(
+        torn.to_string(),
+        "its record does not hold: its sidecar is empty or cut short: the host stopped \
+         before it was written out"
+    );
+}
+
+/// Catches a file that is not a torn sidecar of this agent taken for one, and its lease
+/// removed: an empty sidecar under another agent's lease name, under this agent's prefix
+/// with no run id or with a run id too long for a lease name, a sidecar that is not JSON at
+/// all, and a whole sidecar followed by zeroes are each malformed and left alone, and the
+/// lease beside the first is not touched.
+#[test]
+fn a_file_that_is_not_a_torn_sidecar_of_this_agent_is_left_alone() {
+    let dir = TestDir::under(std::env::temp_dir(), "ledger-not-torn");
+    let ledger = ledger(&dir, "agent-a");
+    let leases = Leases::new(&dir.path().join("leases"));
+    let theirs = entry("agent-b", "r1");
+    leases.make(&theirs.name);
+    let prefix = format!("js-{}-", crate::cli_runtime::agent_tag("agent-a"));
+    let long = format!("{prefix}{}", "x".repeat(200));
+    let whole = [text_of("agent-a", "r5").as_bytes(), &[0; 8][..]].concat();
+    let files_made: [(String, Vec<u8>); 5] = [
+        (theirs.name.clone(), Vec::new()),
+        (prefix, Vec::new()),
+        (long, Vec::new()),
+        (entry("agent-a", "r4").name, b"not json".to_vec()),
+        (entry("agent-a", "r5").name, whole),
+    ];
+    for (name, body) in &files_made {
+        fs::write(ledger.dir().join(format!("{name}.json")), body).expect("write");
+        assert!(
+            matches!(ledger.read(name), Some(Read::Malformed(_))),
+            "{name}: {:?}",
+            ledger.read(name)
+        );
+    }
+    let before = files(&ledger);
+    let report = sweep_all(&ledger, |e| leases.tear_down(e));
+    assert!(leases.asked().is_empty(), "{:?}", leases.asked());
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.left.len(), files_made.len(), "{report:?}");
+    assert_eq!(files(&ledger), before);
+    assert!(dir.path().join("leases").join(&theirs.name).is_dir());
 }
 
 /// Catches temporary files of this agent reported on every start (or left for ever), and
@@ -517,7 +651,7 @@ fn a_version_1_sidecar_is_read_as_this_agents_without_the_new_fields() {
     assert_eq!(read.labels, old.labels);
 }
 
-/// Catches a rewrite that is not whole or not durable (a successor reading the sidecar
+/// Catches a rewrite that is not whole (a successor reading the sidecar
 /// during the start of a run would see half of it): the new sidecar replaces the old at once,
 /// no temporary file is left, a rewrite that cannot be written leaves the old sidecar as it
 /// was, and a name that is not a lease's is refused.

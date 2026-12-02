@@ -1,9 +1,10 @@
 //! The one way the server frees an allocation (design section 6.2).
 //!
 //! An allocation is freed only when the host confirms the job's container is gone
-//! ([`Freed::HostConfirmed`]) or the provider reads the host absent
-//! ([`Freed::ProviderAbsent`]). A host that is only silent frees nothing: unknown is not
-//! absent. Every path that frees is in this module: [`free_allocation`], which records why
+//! ([`Freed::HostConfirmed`]), the provider reads the host absent ([`Freed::ProviderAbsent`]),
+//! or the operator retires the host while the stop of an ended job is unconfirmed
+//! ([`Freed::Retired`]). A host that is only silent frees nothing, even once its jobs are lost
+//! to its silence: unknown is not absent. Every path that frees is in this module: [`free_allocation`], which records why
 //! in the allocation's row from the job's end, [`answer_retired`], which ends a cancelled
 //! job and frees its allocation in the same commit ([`cancel_and_free`] is that end, which a
 //! whole-host job whose host has left `preparing` takes too, [`crate::job_whole`]), and
@@ -27,7 +28,8 @@ use js_jobs::{
 use js_state::{Store, StoreTime};
 use js_types::{CpuSeries, HostId, MemorySeries};
 use js_usage::{
-    AllocationId, Booked as UsageBooked, DrainOutcome, EndedReason, EndedRow, ProfileKey, Used,
+    AllocationId, Booked as UsageBooked, DrainOutcome, EndedReason, EndedRow, JobOutcome,
+    OutcomeReason, OutcomeState, ProfileKey, Used,
 };
 
 use crate::per_job::attempt_over;
@@ -40,6 +42,9 @@ pub(crate) enum Freed {
     HostConfirmed,
     /// The provider read the host absent.
     ProviderAbsent,
+    /// The operator retired the host ([`crate::agents::Agents::retire`]) while the job's stop
+    /// was unconfirmed: recorded as the provider's absence is.
+    Retired,
 }
 
 /// Frees the allocation of the job `id` because `freed` (design section 6.2): booked or
@@ -64,7 +69,7 @@ pub(crate) fn free_allocation<S: Store, I: IdSource>(
 ) -> Result<AllocationRecord, JobStoreError> {
     let job = store.get_job(id)?;
     let reason = match freed {
-        Freed::ProviderAbsent => EndReason::HostAbsent,
+        Freed::ProviderAbsent | Freed::Retired => EndReason::HostAbsent,
         Freed::HostConfirmed => match &job {
             Some(job) if !attempt_over(job) & !job.cancel_requested => {
                 return Err(JobStoreError::NotReleasable { id: id.clone() });
@@ -171,7 +176,9 @@ pub(crate) fn lose_on_absent<S: Store, I: IdSource>(
 /// ([`js_sched_placer::sizes::class_name`]: a full build target's name kept byte for byte),
 /// under that name as its profile when it is a profile key ([`profile_of`]), and with the job's
 /// attempt when it is not the first: the allocation is the job's current attempt's, since the
-/// next attempt is placed only once it is freed.
+/// next attempt is placed only once it is freed. The row also carries when the attempt started
+/// ([`attempt_times`]; none for an attempt that never ran or a job whose row is gone), the
+/// prediction the allocation kept from its placement, and how the attempt ended ([`outcome`]).
 pub(crate) fn history(job: Option<&JobRecord>, freed: &AllocationRecord) -> Vec<Row> {
     let end = freed.freed_at.unwrap_or(freed.created_at);
     let ran = |job: &JobRecord| {
@@ -201,6 +208,11 @@ pub(crate) fn history(job: Option<&JobRecord>, freed: &AllocationRecord) -> Vec<
             .map(|job| job.attempt.number())
             .filter(|number| *number > 1),
         memory_series: job.and_then(memory_series_of),
+        started_ms: job
+            .and_then(|job| attempt_times(job).0)
+            .map(|started| millis(started.as_duration())),
+        prediction: freed.prediction.clone(),
+        end: outcome(job, freed.end_reason),
     };
     let rows = named.map(|id| js_usage::ended_writes(&row(id)).to_vec());
     rows.unwrap_or_default()
@@ -304,6 +316,88 @@ fn ended_reason(reason: Option<EndReason>) -> EndedReason {
     }
 }
 
+/// How the attempt that an allocation freed for `reason` booked for ended, for its usage
+/// history row: a booking freed because its start failed (a whole-host prepare that failed, a
+/// start that timed out or was refused) failed to start, whatever the job does next; otherwise
+/// the end the job's record gives the attempt ([`recorded_end`]); otherwise the end the free's
+/// reason says ([`freed_end`]). `None` when none of these tells (an exit of a job whose row is
+/// gone, a free with no reason).
+///
+/// `job` is the record the caller read before its commit, as every other field of the row is.
+/// A free that also ends the job (lost for an absent host, cancelled) passes it before that end,
+/// so the free's reason tells the end; when another writer ended the job between that read and
+/// the commit, which keeps that writer's end, the row tells the free's reason, as its
+/// `ended_reason` does, not that end.
+fn outcome(job: Option<&JobRecord>, reason: Option<EndReason>) -> Option<JobOutcome> {
+    let freed = reason.and_then(freed_end);
+    let never_ran = freed.filter(|end| end.state == OutcomeState::FailedToStart);
+    never_ran.or_else(|| job.and_then(recorded_end)).or(freed)
+}
+
+/// The end an allocation's free for `reason` says its attempt came to: a failed start, a stop
+/// at the wall limit or for memory, a cancel or a lost host; `None` for an exit, which only the
+/// job's result tells apart (succeeded or failed).
+fn freed_end(reason: EndReason) -> Option<JobOutcome> {
+    let (state, reason) = match reason {
+        EndReason::FailedPrepare | EndReason::StartTimeout | EndReason::Refused => {
+            (OutcomeState::FailedToStart, None)
+        }
+        EndReason::WallLimit => (OutcomeState::Failed, Some(OutcomeReason::WallLimit)),
+        EndReason::Memory => (OutcomeState::Failed, Some(OutcomeReason::Memory)),
+        EndReason::Cancelled => (OutcomeState::Cancelled, Some(OutcomeReason::Cancelled)),
+        EndReason::HostAbsent => (OutcomeState::Lost, None),
+        EndReason::Exited => return None,
+    };
+    Some(JobOutcome { state, reason })
+}
+
+/// How `job`'s current attempt ended, as its record says: the entry its history closed for the
+/// attempt (an attempt a retry followed keeps its end there, not on the job), else the job's
+/// own end and its result's reason. `None` while the attempt has not ended (a job about to be
+/// ended lost or cancelled in the commit that frees its allocation).
+fn recorded_end(job: &JobRecord) -> Option<JobOutcome> {
+    let number = job.attempt.number();
+    let closed = job.attempt.history().last();
+    if let Some(closed) = closed.filter(|attempt| attempt.number == number) {
+        let state = match closed.end.outcome {
+            AttemptOutcome::Succeeded => OutcomeState::Succeeded,
+            AttemptOutcome::Failed => OutcomeState::Failed,
+            AttemptOutcome::HostLost => OutcomeState::Lost,
+            AttemptOutcome::StartFailed => OutcomeState::FailedToStart,
+            AttemptOutcome::Cancelled => OutcomeState::Cancelled,
+        };
+        let reason = closed.end.reason.map(outcome_reason);
+        return Some(JobOutcome { state, reason });
+    }
+    let state = match job.state {
+        JobState::Succeeded => OutcomeState::Succeeded,
+        JobState::Failed => OutcomeState::Failed,
+        JobState::Cancelled => OutcomeState::Cancelled,
+        JobState::Lost => OutcomeState::Lost,
+        JobState::FailedToStart(_) => OutcomeState::FailedToStart,
+        JobState::Queued | JobState::Placed | JobState::Starting | JobState::Running => {
+            return None;
+        }
+    };
+    let reason = job
+        .result
+        .as_ref()
+        .map(|result| outcome_reason(result.reason));
+    Some(JobOutcome { state, reason })
+}
+
+/// The usage history's name of a result's reason.
+fn outcome_reason(reason: ResultReason) -> OutcomeReason {
+    match reason {
+        ResultReason::Exit => OutcomeReason::Exit,
+        ResultReason::WallLimit => OutcomeReason::WallLimit,
+        ResultReason::Memory => OutcomeReason::Memory,
+        ResultReason::Cancelled => OutcomeReason::Cancelled,
+        ResultReason::InputFailed => OutcomeReason::InputFailed,
+        ResultReason::HostMemory => OutcomeReason::HostMemory,
+    }
+}
+
 /// `duration` in whole milliseconds, saturating.
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
@@ -323,7 +417,7 @@ fn reason_of(job: &JobRecord) -> EndReason {
         JobState::Succeeded | JobState::Failed => {
             match job.result.as_ref().map(|result| result.reason) {
                 Some(ResultReason::WallLimit) => EndReason::WallLimit,
-                Some(ResultReason::Memory) => EndReason::Memory,
+                Some(ResultReason::Memory | ResultReason::HostMemory) => EndReason::Memory,
                 Some(ResultReason::Cancelled) => EndReason::Cancelled,
                 Some(ResultReason::Exit | ResultReason::InputFailed) | None => EndReason::Exited,
             }
@@ -342,9 +436,16 @@ fn reason_of(job: &JobRecord) -> EndReason {
 }
 
 /// Why the allocation of an attempt that `end` says ended, and that a retry followed, is
-/// freed: its host lost, its start timed out, or its start refused (a retry follows nothing
-/// else).
+/// freed: a kill at the job's own memory limit (run again with more memory) or for its host's
+/// memory (run again on another host), each for memory, its host lost, its start timed out, or
+/// its start refused (a retry follows nothing else).
 fn retried_reason(end: &AttemptRecord) -> EndReason {
+    if matches!(
+        end.reason,
+        Some(ResultReason::Memory | ResultReason::HostMemory)
+    ) {
+        return EndReason::Memory;
+    }
     match (end.outcome, end.start_failure) {
         (AttemptOutcome::HostLost, _) => EndReason::HostAbsent,
         (_, Some(StartFailure::StartTimeout)) => EndReason::StartTimeout,
@@ -352,6 +453,9 @@ fn retried_reason(end: &AttemptRecord) -> EndReason {
     }
 }
 
+#[cfg(test)]
+#[path = "job_alloc_end_tests.rs"]
+mod end_tests;
 #[cfg(test)]
 #[path = "job_alloc_tests.rs"]
 mod tests;

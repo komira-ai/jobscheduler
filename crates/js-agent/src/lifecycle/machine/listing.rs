@@ -1,7 +1,7 @@
 //! Keeps everything a heartbeat lists within the body the server reads.
 //!
 //! The server reads at most [`limits::HEARTBEAT_BODY_BUDGET`] bytes of a heartbeat and
-//! answers a longer one 413 `body-too-large`, which ends the agent. The body holds an
+//! answers a longer one 413 `body-too-large`, which the agent can only retry. The body holds an
 //! envelope (ids, session, phase, taint, exclusive fields), a load, an entry for each
 //! run or job the agent holds, the results it has not had acknowledged, and the job ids
 //! retired on a stop for a job it did not hold. Each part is bounded here:
@@ -28,7 +28,7 @@
 //! The results' log tails are cut before any result waits (`tails`). An entry is never
 //! left out: the first heartbeat after a hello loses a job it does not name.
 
-use js_agent_wire::{HeldRun, HeldState, limits};
+use js_agent_wire::{HeldJob, HeldState, limits};
 
 use super::Lifecycle;
 use super::job::Job;
@@ -52,23 +52,28 @@ const LIST_ROOM: usize = limits::HEARTBEAT_BODY_BUDGET - limits::MAX_LOAD_BYTES 
 /// lists less one result at its largest, so the oldest result always goes out.
 pub(super) const LISTED_BUDGET: usize = LIST_ROOM - RESULT_RESERVE;
 
-/// The least an entry weighs: one at a one-byte id, `{"run_id":"x","state":"exited_unacked"}`
-/// and its comma.
-const SHORTEST_ENTRY: usize = 40;
+/// The least an entry weighs: one at a one-byte id,
+/// `{"job_id":"x","state":"running","memory_bytes":35184372088832}` and its comma.
+const SHORTEST_ENTRY: usize = 63;
 const _: () = assert!(
     LISTED_BUDGET / SHORTEST_ENTRY <= super::MAX_JOBS,
     "the entries a start is held to stay within the count the wire allows"
 );
 
-/// The most the entry of a run or job held under `id` weighs in a heartbeat, with its
-/// comma: `{"run_id":"…","state":"exited_unacked"}`, the longest state. A job's entry
-/// (`job_id`) without its result is as long.
+/// The most the entry of a job held under `id` weighs in a heartbeat without its result, with
+/// its comma: the longer of `{"job_id":"…","state":"exited_unacked"}`, the longest state, and
+/// `{"job_id":"…","state":"running","memory_bytes":…}` at the most memory a running job lists
+/// ([`limits::MAX_MEMORY_BYTES`]). A run's entry (`run_id`, no memory) is no longer.
 pub(super) fn entry_len(id: &str) -> usize {
-    let entry = HeldRun {
-        run_id: id.to_owned(),
-        state: HeldState::ExitedUnacked,
+    let entry = |state, memory_bytes| HeldJob {
+        job_id: id.to_owned(),
+        state,
+        result: None,
+        memory_bytes,
     };
-    len_of(&entry) + 1
+    let ended = len_of(&entry(HeldState::ExitedUnacked, None));
+    let running = len_of(&entry(HeldState::Running, Some(limits::MAX_MEMORY_BYTES)));
+    ended.max(running) + 1
 }
 
 /// What the entries of `jobs` weigh together, each at its longest state.

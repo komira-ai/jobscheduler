@@ -293,11 +293,11 @@ fn the_queue_is_counted_and_aged_per_platform_and_qos() {
     assert_eq!(queue.avoided_total, 0);
 }
 
-/// Catches a requeued operation aged from its first submission: it waits in the queue
-/// again from the moment its lease was given up, and the age of a silent node's work is
-/// not the time it ran. Catches: `queued_at` not reset on a requeue.
+/// Catches a requeued operation aged from the give-up of its lease, as though it had just
+/// arrived: a silent node's lease is the farm's fault, so the operation keeps the queue time
+/// of its submission at 0 and is 150 s old at 150 s. Catches: `queued_at` reset on a requeue.
 #[test]
-fn a_requeued_operation_waits_from_its_give_up() {
+fn a_requeued_operation_waits_from_its_submission() {
     let mut h = Harness::new();
     h.worker("a", 1);
     h.submit(1, Qos::Ci);
@@ -312,7 +312,7 @@ fn a_requeued_operation_waits_from_its_give_up() {
     h.feed(Event::Tick);
     let queue = h.s.queue_snapshot();
     assert_eq!(queue.depth, 1);
-    assert_eq!(queue.oldest_age, Some(Duration::from_secs(30)));
+    assert_eq!(queue.oldest_age, Some(Duration::from_secs(150)));
 }
 
 /// Catches work no worker can run reported without its reason, grouped wrongly, or

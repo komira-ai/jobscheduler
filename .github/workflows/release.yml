@@ -25,6 +25,9 @@
 # (lint, deny, coverage, the privileged and live jobs) and the rest of the beta stage (the macOS
 # tests and probe) run beside it or after it. Nothing in this file waits for `ci` or reports its
 # result; a failing `ci` run on a commit is that run's own red check, and the fix is the next merge.
+# The one thing read of `ci` is the record of a run that has ended: `queue-run` looks up the
+# merge group's run of the pushed tree, and when it passed `ci`'s `test` and `coverage-shard`
+# the shards of `unit-tests` run no test again (see `queue-run`).
 #
 # A failure of any job of the run on main (the deploy path or the beta stage) runs
 # `release-red`, which opens an issue titled `RELEASE-RED: jobscheduler ...` with the label
@@ -80,7 +83,7 @@
 # `promote-macos` adds the macOS archives (`*-aarch64-apple-darwin.tar.gz`) to the published release
 # when the first four and `publish` succeeded. `beta-macos-isolation` holds nothing back yet: its
 # failure makes the run red and `release-red` reports it, but the macOS archives are added
-# without it, since on a hosted runner the test reaches no verdict (the header of
+# without it, since on a hosted runner the test cannot pass (the header of
 # js-agent-native-isolation.yml says why). `pkg-upload` puts the signed package in the package
 # repository (`pkg/jobscheduler/<version>/`) and maps `js-agent` to `pkg/jobscheduler` in the
 # repository's descriptor (`hostkeeper-repository.json`, which a coordinator reads to find the
@@ -114,14 +117,6 @@
 # .deb against its bundle (one step per architecture) before using them. Every apt job starts
 # with `channels gate`, so without the settings of the two environments it ends green and writes
 # nothing; and each runs only for a push to main, so a pull request's dry run never publishes.
-#
-# The black-box tests on Linux (`blackbox-linux`, after `check-apt` passed): js-blackbox.yml, on a
-# hosted Linux x86_64 runner, installs this release's js-agent .deb from `testing`, starts it under
-# systemd with flags of the farm's shape, starts this release's js-server image as the control host
-# starts it, and runs jobs through them (crates/js-blackbox). It holds `contents: read` alone and no
-# job needs it yet, the gate `blackbox` included: a red test makes the run red and holds back
-# neither `stable`, the control-plane deploy nor `desired`. `release-red` and `release-green` do
-# not count it yet.
 #
 # gamma sets the release as the desired version of the service js-server (the lease server, which
 # the kbf host updater runs; js-agent is a hostkeeper service whose desired version
@@ -246,13 +241,50 @@ jobs:
     with:
       version: ${{ needs.plan.outputs.version }}
 
+  # Whether this push takes the result of the merge queue's run of `ci` on the same tree for the
+  # unit tests (`cargo xtask queue-run`, crates/xtask/src/queue_run.rs; `ci.yml`'s job of the
+  # same name says when): `reused=true` (and the run's id in `run`) only when a run of ci.yml
+  # from a merge group of main has the pushed commit's tree, completed with success, and passed
+  # its jobs `test` and `coverage-shard` in its latest attempt, this run is its first attempt,
+  # and the push changes no file the shards' one cache is keyed on (this file, which pins
+  # nextest). Anything else answers `reused=false`, and `unit-tests` runs every test. It reads
+  # the record of a run that has ended; it waits for nothing. xtask is built in a step of its
+  # own, without the token; the step that holds it (`actions: read`) runs that binary.
+  queue-run:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reused: ${{ steps.lookup.outputs.reused }}
+      run: ${{ steps.lookup.outputs.run }}
+    steps:
+      # The whole history: the files changed since the commit main was at before the push.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo build -p xtask --locked
+      - id: lookup
+        name: Look the pushed tree up among the merge queue's passed runs of ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: target/debug/xtask queue-run --repo "$REPO" --workflow ci.yml --job test --job coverage-shard --key-input .github/workflows/release.yml --before "$BEFORE" --attempt "$ATTEMPT" --github-output "$GITHUB_OUTPUT"
+
   # The unit tests of the deploy path: the workspace's tests, those `ci`'s `test` job runs with
   # `cargo nextest run --workspace`, and with them the four js-sim-cell binaries behind its
   # feature `slow-families` that `test` leaves out (not its `--ignored` live steps, and not the
   # privileged, live and coverage jobs of `ci`, which do not gate the release), under
-  # cargo-nextest in four shards on four runners, beside the build. It starts at the push,
-  # without waiting for `plan`, so it is
-  # not after anything on the clock; `turn`, and so `publish`, needs every shard to pass. Like
+  # cargo-nextest in four shards on four runners, beside the build. It starts once `queue-run`
+  # has answered (a checkout and a build of xtask), without waiting for `plan`, so it is
+  # not after the build on the clock; `turn`, and so `publish`, needs every shard to pass. Like
   # `test` it has a Postgres service (js-state's tests fail without it). It restores no Cargo
   # cache and saves none (its one cache is the pinned nextest tarball): when `ci`'s `test` job
   # saved one, it was built with `RUSTFLAGS=-D warnings`, which this job does not set, so none
@@ -261,7 +293,17 @@ jobs:
   # cache (about 13 GB compressed) and the full build on top of it filled a runner's disk.
   # `ci`'s `test` job now builds the `dev` profile and keeps no Cargo cache. nextest runs no
   # doctests; `ci` does. It holds `contents: read` alone and writes nothing that ships.
+  #
+  # When `queue-run` answered `reused=true` (the merge group's run of `ci` on this tree passed
+  # its `test` and `coverage-shard` jobs, which between them ran every test these shards run,
+  # those of `slow-families` included), each shard says so and skips its two test steps
+  # (`cargo fetch` and nextest); the rest of the job (the checkout, the pinned nextest) runs
+  # as always, and the job passes, so `turn`, `publish` and every job after them see it
+  # succeed: GitHub's implied `success()` is false below a skipped job, so the job itself is
+  # never skipped for a reuse. A `queue-run` that fails holds the release like a failed shard;
+  # a re-run is an attempt other than the first, so it runs every test.
   unit-tests:
+    needs: [queue-run]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -286,6 +328,11 @@ jobs:
       NEXTEST_VERSION: 0.9.146
       NEXTEST_SHA256: 682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428
     steps:
+      - name: The merge queue's run of this tree passed these tests
+        if: ${{ needs.queue-run.outputs.reused == 'true' }}
+        env:
+          RUN: ${{ needs.queue-run.outputs.run }}
+        run: echo "Run $RUN of ci.yml, the merge group's run of this commit's tree, passed its jobs test and coverage-shard; this shard runs no test again."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.COMMIT }}
@@ -308,7 +355,9 @@ jobs:
       # registry, and with the tests split over shards no earlier test in the same job fetches
       # the rest (as in `ci`'s coverage shards).
       - run: cargo fetch --locked
+        if: ${{ needs.queue-run.outputs.reused != 'true' }}
       - name: Run this shard's unit tests
+        if: ${{ needs.queue-run.outputs.reused != 'true' }}
         run: cargo nextest run --workspace --locked --no-fail-fast --features js-sim-cell/slow-families --partition "slice:${{ matrix.shard }}/${{ strategy.job-total }}"
 
   # Takes this run's turn at publishing and deploying (`cargo xtask release turn`,
@@ -413,7 +462,7 @@ jobs:
           # A draft for this version at this commit (tag_name and target_commitish).
           new_draft() {
             gh api "$api/releases" -f tag_name="$TAG" -f target_commitish="$COMMIT" -f name="jobscheduler $VERSION" \
-              -f body="js-lease-server, js, js-agent, js-bundle, js-mdm and the Mac host tools $VERSION, the js-agent .deb packages for amd64 and arm64, and the js-lease-server container images (.oci.tar) for amd64 and arm64, with the bundle of each one's provenance. The macOS archives (aarch64-apple-darwin) are added when the beta stage has passed. Verify the files with SHA256SUMS (sha256sum --check --ignore-missing, until the macOS archives are added) and gh attestation verify; see docs/release.md." \
+              -f body="js-lease-server, js, js-agent, js-bundle and js-mdm $VERSION, the js-agent .deb packages for amd64 and arm64, and the js-lease-server container images (.oci.tar) for amd64 and arm64, with the bundle of each one's provenance. The macOS archives (aarch64-apple-darwin) are added when the beta stage has passed. Verify the files with SHA256SUMS (sha256sum --check --ignore-missing, until the macOS archives are added) and gh attestation verify; see docs/release.md." \
               -F draft=true -F generate_release_notes=true --jq .id
           }
           # `plan` found no tag for this version: one that exists now was made since, and
@@ -1587,23 +1636,6 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: docker run --rm --volume "$PWD/target/debug/xtask:/usr/local/bin/xtask:ro" ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 xtask channels check-apt --arch "$ARCH" --version "$VERSION"
-
-  # BLACK-BOX TESTS ON LINUX (release time only; nothing waits for them yet, not even the gate
-  # `blackbox`). blackbox-linux: once `check-apt`
-  # passed (the release is published and in `testing`), js-blackbox.yml installs the released
-  # js-agent .deb from `testing` on a hosted Linux x86_64 runner, starts it under systemd with
-  # flags of the farm's shape, starts the released js-server image as the control host starts
-  # it, and runs jobs through them, with the server restarted, the agent updated, the server
-  # unreachable and its name not found while they run. No job needs it: a red test makes the run
-  # red and holds back nothing.
-  blackbox-linux:
-    needs: [plan, check-apt]
-    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' && needs.check-apt.result == 'success' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/js-blackbox.yml
-    with:
-      version: ${{ needs.plan.outputs.version }}
 
   # PROMOTION, the apt repository: the same three jobs for the suite `stable`, after `check-apt`
   # succeeded (a failed or skipped check promotes nothing). The read job reads the index of

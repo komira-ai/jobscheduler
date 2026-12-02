@@ -229,18 +229,64 @@ pub const CWD_IN_TREE: &str = "cwd-in-tree";
 /// `--host-port`. Nothing was created. A mistake of the host's
 /// configuration, not of the job or the host's state; an image layer outside every
 /// `--image-allow` entry is [`IMAGE_NOT_ALLOWED`] instead.
+///
+/// The macOS native runtime also gives it at admission for a provider's tree mounted other
+/// than read-only, and, once the provider answered, for a mount that breaks the rules of its
+/// trees root (`--native-trees-root`): a directory that is the root, that resolves out of it,
+/// that is not a tree the provider answered for the start's own run, or that is mounted
+/// read-write or without `no_exec`, and a mount that holds the root. In that second case the
+/// provider has prepared the tree (the agent releases it once the start's directories are
+/// gone; nothing else was created), and the cause need not be the
+/// host's configuration: a provider that answers its trees at a path the agent does not take
+/// as one of the run's has every start that mounts one refused on every Mac.
 pub const INPUT_NOT_ALLOWED: &str = "input-not-allowed";
 /// As the detail of a `failed_to_start` result: a host path of a layer or a mount, or a
 /// mount's `sub_path`, that is missing, is not a directory, cannot be read, or whose lookup
 /// passed its bound; or a
 /// mount's source the job's user cannot reach. The host's state: another host or a later
 /// try may succeed.
+///
+/// The detail is the code, `: ` and the reason, changed as for [`PROVIDER_REFUSED`]. For a
+/// start whose node-local provider did not mount a source within the agent's wait, the reason
+/// is [`PROVIDER_WAIT`], then `: ` and the provider's last reason
+/// (`input-unavailable: provider-wait: connection refused`); for a host path that could not be
+/// looked up or reached, or a provider record that could not be written, it is the agent's
+/// own text (`input-unavailable: <path>: No such file or directory (os error 2)`), which never
+/// starts with [`PROVIDER_WAIT`]. A reader of the code takes the part before the first `:`, as
+/// for every code that carries a reason. An agent from before the reason was carried gives the
+/// code alone.
 pub const INPUT_UNAVAILABLE: &str = "input-unavailable";
+/// The word after [`INPUT_UNAVAILABLE`] in the detail of a start whose node-local provider
+/// did not mount a source before the agent's wait on it ended: the provider was not
+/// reachable, did not answer, or answered that it could not yet, until the wait was over.
+/// The fault is the provider's on that host and not the job's: the lease server sends the
+/// job back to the queue, kept off that host for a while, rather than ending it, a bounded
+/// number of times. An agent before it gave the code alone for this case too.
+pub const PROVIDER_WAIT: &str = "provider-wait";
 /// As the detail of a `failed_to_start` result: the node-local provider of a layer or a
-/// mount refused its ref (it answered `INVALID_ARGUMENT` or `FAILED_PRECONDITION` to
-/// `Prepare` or `Mount`), so the tree will never be made from it. The client's to fix:
-/// another host's provider reads the same ref.
+/// mount refused the request as wrong in itself (it answered `INVALID_ARGUMENT` to `Prepare`
+/// or `Mount`: a ref it cannot read), so the tree will never be made from it. The client's
+/// to fix: another host's provider reads the same ref. No other answer of a provider gives
+/// it (an agent before [`PROVIDER_FAILED`] also gave it for `FAILED_PRECONDITION`).
+///
+/// The detail is the code, then `: ` and the reason the provider gave, so a client that
+/// knows the provider can act on what it said; a reader of the code takes the part before the
+/// first `:`. The agent puts the reason on one line (each run of white space, control and
+/// format characters is one space), replaces each path on the host in it with `<path>`, and
+/// cuts it to at most 256 bytes, at a space, ending in `…` (U+2026). A provider that gave no
+/// reason gives the code alone, as every agent did before the reason was carried.
+/// [`PROVIDER_FAILED`] carries its reason the same way.
 pub const PROVIDER_REFUSED: &str = "provider-refused";
+/// As the detail of a `failed_to_start` result: the node-local provider of a layer or a
+/// mount cannot serve the source in its present state (it answered `FAILED_PRECONDITION` to
+/// `Prepare` or `Mount`: a source it does not hold as prepared, after a restart of it for
+/// one, a source prepared with another ref, a tree it will not make here; a source's `Mount`
+/// so answered is asked from the start once before the start fails). The host's state,
+/// not the job's: another host's provider may serve the same request. The detail is the code,
+/// then `: ` and the provider's reason
+/// (`provider-failed: tree list not supported: missing_sidecar`), changed as for
+/// [`PROVIDER_REFUSED`]; the code alone when the provider gave no reason.
+pub const PROVIDER_FAILED: &str = "provider-failed";
 /// As the detail of a `failed_to_start` result: a start with `layers` on an agent whose
 /// runtime has no root to replace (the macOS native runtime). Nothing was created.
 pub const ROOTFS_UNSUPPORTED_HERE: &str = "rootfs-unsupported-here";
@@ -259,6 +305,14 @@ pub const INPUT_UNREADABLE: &str = "input-unreadable";
 /// As a result's `input_failure` ([`crate::JobResult::input_failure`]): a host port of the
 /// job that the agent could not offer again after it restarted, so it stopped the job.
 pub const HOST_PORT_LOST: &str = "host-port-lost";
+/// As the detail of a `killed` result: the agent stopped the job because it had not heard
+/// from the server for its silence bound (`--silence-stop`). The job did not end for its own
+/// sake: its host lost the server, so the end is the host's (the server ends it as lost).
+pub const SILENCE_STOP: &str = "silence-stop";
+/// As the detail of a `killed` result: the agent stopped the job for its own end and not
+/// because the server asked: a drain past its wait, or a wind-down after the server refused
+/// the agent for good. The end is the host's (the server ends it as lost).
+pub const HOST_STOP: &str = "host-stop";
 /// As the detail of a `failed_to_start` result: a start the agent refused because its host
 /// is held (its hold file is there: the host is being drained for an update, or its update
 /// halted). Nothing was created. It is the host's state and not the run's, and, unlike

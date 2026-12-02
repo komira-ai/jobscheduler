@@ -13,6 +13,7 @@
 //! | `exec` | exact, and a mode name: `container` or `sandbox-exec` |
 //! | `layered-rootfs` | exact: a job with layers, mounts or host ports asks for `true` |
 //! | `fuse-jobs`, `fuse-uring` | exact: a job that needs the FUSE device asks for `true` (`fuse-uring` for FUSE over io_uring) |
+//! | `unix-sockets`, `local-mounts` | exact: a native job that asks for Unix sockets below its run directory, or to mount a file system there, asks for `true` |
 //! | `mount-provider.<name>` | exact: a job with a layer or a mount from the provider `<name>` asks for `true` |
 //! | `xcode` | membership: the node reports a set (its builds, one entry each or one entry joining them with `,`) and the request names one |
 //! | `vm.image` | membership on the digest: the request names `<name>@sha256:<64 hex>`, the node reports one entry in that form per image it holds, and only the `sha256:<hex>` parts are compared |
@@ -111,7 +112,7 @@ impl fmt::Display for Consumable {
 }
 
 /// Keys compared as exact strings.
-const EXACT_KEYS: [&str; 9] = [
+const EXACT_KEYS: [&str; 11] = [
     "os",
     "os_image",
     "cpu.model",
@@ -119,8 +120,10 @@ const EXACT_KEYS: [&str; 9] = [
     "gpu.kind",
     crate::host::EXEC,
     crate::host::LAYERED_ROOTFS,
+    crate::host::LOCAL_MOUNTS,
     crate::host::FUSE_JOBS,
     crate::host::FUSE_URING,
+    crate::host::UNIX_SOCKETS,
 ];
 
 /// Keys a node reports as a set and a request names one member of.

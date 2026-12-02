@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,8 +12,9 @@ use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request as HttpRequest, StatusCode};
 use js_elastic::{Acquired, Reason, Refusal, RefusalCode};
-use js_jobs::{Booked, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
-use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
+use js_jobs::{Booked, JobClass, JobEnd, JobId, JobState, NewJob, Output, StartFailure};
+use js_sched_placer::curves::{CurveView, MemoryShadowView};
+use js_testkit::dir::TestDir;
 use js_types::HostId;
 use tower::ServiceExt;
 
@@ -42,6 +42,8 @@ struct Fixture {
     recorder: Arc<Recorder>,
     /// Every job id.
     ids: Vec<String>,
+    /// The procfs of the server's process ([`super::process_tests::procfs`]).
+    procfs: TestDir,
 }
 
 fn job_id(text: &str) -> JobId {
@@ -74,7 +76,10 @@ fn exited(code: i32) -> JobEnd {
 /// each code, two losses, a failed write, two job passes, a submit's validation of 50 us and
 /// its insert's transaction of 2 ms, three launches of the pool `gpu`,
 /// one of them refused for capacity, and callback tries answered once delivered, twice
-/// abandoned, three times failed and four times refused by the address rule.
+/// abandoned, three times failed and four times refused by the address rule, three requests of
+/// two routes (two heartbeats of 3 ms and 40 ms that sent 31 and 27 statements with 4 and 3
+/// hand-offs, and one `GetJob` of 2 ms that sent 1 with 1) and three placement passes (an
+/// `always` of 20 ms and two `if-changed` of 1 ms and 3 ms).
 async fn fixture(name: &str) -> Fixture {
     let rig = clocked_rig(name, true, JobLimits::default());
     let mut rig = rig;
@@ -118,8 +123,11 @@ async fn fixture(name: &str) -> Fixture {
         .drain(&HostId::new("host-d").unwrap())
         .unwrap();
     let recorder = Arc::new(Recorder::default());
-    recorder.job_placed(Duration::from_secs(1));
-    recorder.job_placed(Duration::from_secs(45));
+    recorder.job_placed_as(Duration::from_secs(1), JobClass::PrCheck);
+    recorder.job_placed_as(Duration::from_secs(45), JobClass::Release);
+    recorder.job_started(Some(Os::Linux), Duration::from_millis(80));
+    recorder.job_started(Some(Os::Linux), Duration::from_secs(3));
+    recorder.job_started(Some(Os::Macos), Duration::from_secs(90));
     for failure in [
         StartFailure::NoCapacity,
         StartFailure::StartTimeout,
@@ -133,6 +141,8 @@ async fn fixture(name: &str) -> Fixture {
     recorder.job_lost();
     (0..3).for_each(|_| recorder.job_retried(RetryOutcome::StartFailed));
     recorder.job_retried(RetryOutcome::HostLost);
+    (0..2).for_each(|_| recorder.job_retried(RetryOutcome::Memory));
+    (0..2).for_each(|_| recorder.job_retried(RetryOutcome::HostMemory));
     (0..2).for_each(|_| recorder.attempts_exhausted());
     recorder.store_write_failed();
     recorder.job_pass_took(Duration::from_millis(3));
@@ -161,9 +171,11 @@ async fn fixture(name: &str) -> Fixture {
     }
     (0..2).for_each(|_| recorder.start_refused(&host_a, "no-capacity"));
     recorder.start_refused(&host_b, "input-not-allowed");
-    (0..2).for_each(|_| recorder.curve_wait_expired());
     recorder.agent_body_too_large(AgentRoute::Hello);
     (0..2).for_each(|_| recorder.agent_body_too_large(AgentRoute::Heartbeat));
+    recorder.unknown_jobs_found(&host_a, 3);
+    recorder.unknown_jobs_found(&host_a, 2);
+    (0..2).for_each(|_| recorder.unknown_listing_guarded(&host_b));
     let answers = [
         CallbackAnswer::Delivered,
         CallbackAnswer::Abandoned,
@@ -180,6 +192,20 @@ async fn fixture(name: &str) -> Fixture {
     recorder.acquire_answered("gpu", &capacity);
     recorder.acquire_answered("gpu", &Acquired::Unknown);
     recorder.acquire_answered("gpu", &Acquired::Unknown);
+    let bill = |statements, hand_offs| Bill {
+        statements,
+        hand_offs,
+    };
+    let beat = "/v1/agent/heartbeat";
+    recorder.request_served(beat, Duration::from_millis(3), bill(31, 4));
+    recorder.request_served("GetJob", Duration::from_millis(2), bill(1, 1));
+    recorder.request_served(beat, Duration::from_millis(40), bill(27, 3));
+    let jobs = |examined, placed| PassJobs { examined, placed };
+    let always = PlacementPass::Always;
+    recorder.placement_pass_took(always, Duration::from_millis(20), jobs(5, 2));
+    let if_changed = PlacementPass::IfChanged;
+    recorder.placement_pass_took(if_changed, Duration::from_millis(1), jobs(0, 0));
+    recorder.placement_pass_took(if_changed, Duration::from_millis(3), jobs(3, 1));
     let mut ids = Vec::new();
     let named = [
         queued, placed_job, starting, cancelled, refused, whole, young,
@@ -190,38 +216,43 @@ async fn fixture(name: &str) -> Fixture {
         shared,
         recorder,
         ids,
+        procfs: super::process_tests::procfs(name),
     }
 }
 
-/// The text of a scrape of `fixture`, reading the job tables two jobs at a time, so the read
-/// crosses pages.
+/// The text of a scrape of `fixture`.
 async fn scraped(fixture: &Fixture) -> String {
-    let page = NonZeroUsize::new(2).unwrap();
-    let mut seen = snapshot(&fixture.shared, page).await.unwrap();
+    let mut seen = snapshot(&fixture.shared).await.unwrap();
     // The placer's own figures are asserted in `telemetry_tests`; here they are fixed, so the
     // text of the placement families is known whatever the rig's scheduler has heard.
     assert!(seen.telemetry.is_some());
     seen.telemetry = Some(super::telemetry_tests::known());
-    render(&seen, &fixture.recorder)
+    let mut text = render(&seen, &fixture.recorder);
+    super::process::write(&mut text, &Process::start(&fixture.procfs).read());
+    text
 }
 
-/// The text a scrape of `fixture` renders with every figure as read, the placer's included:
-/// what the route serves.
+/// The text a scrape of `fixture` renders with every figure as read, the placer's included,
+/// followed by the figures of the process of its procfs: what the route serves before the
+/// server's own work.
 async fn scraped_as_served(fixture: &Fixture) -> String {
-    let page = NonZeroUsize::new(2).unwrap();
-    let seen = snapshot(&fixture.shared, page).await.unwrap();
-    render(&seen, &fixture.recorder)
+    let seen = snapshot(&fixture.shared).await.unwrap();
+    let mut text = render(&seen, &fixture.recorder);
+    super::process::write(&mut text, &Process::start(&fixture.procfs).read());
+    text
 }
 
-/// Asserts the whole text of a scrape of a known state: the jobs by state (the job that
-/// failed to start counted under `failed-to-start`), the older queued job's wait (not the
+/// Asserts the whole text of a scrape of a known state: the jobs that have not ended by state
+/// (the ended ones, succeeded, failed, lost, cancelled and failed to start, are not read), the
+/// older queued job's wait (not the
 /// younger's, which is listed after it), each host's
 /// CPU and memory booked and free (`host-a` with its six allocations, booked past its shape for
 /// CPU, so none free; `host-c` booked whole by a job; `host-b` and `host-d` free), `host-d`'s `draining`
 /// mark, and
 /// every event the recorder was told, histograms cumulative, and the placement families of a
-/// fixed telemetry (the hosts told no load, so no pressure and no OOM series, and `host-b`
-/// the one host kept empty). It catches a family that is
+/// fixed telemetry (the hosts told no load, so no pressure, no OOM and no swap series; the four
+/// hosts are silent past the grace by the scrape, so none is kept empty and none shows an agent
+/// version), and the four process families of the fixture's procfs. It catches a family that is
 /// missing, renamed or out of order, a count read from the wrong place, a booking left out,
 /// and a free figure that is not the shape less what is booked.
 #[tokio::test]
@@ -231,15 +262,30 @@ async fn the_text_of_a_known_state_is_the_golden() {
     assert_eq!(text, include_str!("golden.prom"), "the scrape now:\n{text}");
 }
 
-/// Asserts that the text names none of the fixture's job ids, the client token or the agents'
-/// join token: a scrape shows states, codes, hosts, pools and marks only.
+/// Asserts that a job that ended is counted under no state and leaves the oldest queued wait as
+/// it was: a scrape writes no ended state, and an ended job handed to the count writes nothing.
+/// It catches a count that puts an ended job in a slot of a state that has not ended.
+#[test]
+fn an_ended_job_is_counted_under_no_state() {
+    let mut seen = super::render::JobsSeen::default();
+    seen.count(JobState::Succeeded, Duration::from_secs(9));
+    let failed = JobState::FailedToStart(StartFailure::NoCapacity);
+    seen.count(failed, Duration::from_secs(9));
+    assert_eq!(seen, super::render::JobsSeen::default());
+}
+
+/// Asserts that the text names none of the fixture's job ids or the client token: a scrape
+/// shows states, codes, hosts, pools and marks only.
 #[tokio::test]
 async fn the_text_holds_no_job_id_or_token() {
     let fixture = fixture("no_secrets").await;
     let text = scraped(&fixture).await;
-    let tokens = [String::from_utf8(TOKEN.to_vec()).unwrap(), "j".repeat(40)];
-    for secret in fixture.ids.iter().chain(&tokens) {
-        assert!(!text.contains(secret.as_str()), "{secret} is in:\n{text}");
+    let tokens = [String::from_utf8(TOKEN.to_vec()).unwrap()];
+    for (at, secret) in fixture.ids.iter().chain(&tokens).enumerate() {
+        assert!(
+            !text.contains(secret.as_str()),
+            "secret {at} (the job ids, then the token) is in the scrape"
+        );
     }
 }
 
@@ -308,7 +354,7 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
     let mut rig = crate::agent_api::job_rig::rig("metrics_no_tables", false);
     rig.register("host-a", true);
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     let free = |total| super::render::Split::of(total, 0);
     let host = super::render::HostSeen {
         host: HostId::new("host-a").unwrap(),
@@ -318,6 +364,10 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         live: true,
         cpu_pressure_some_usec: None,
         actions_oom_events: None,
+        host_swap_used_bytes: None,
+        agent_version: Some("0.1.0".to_owned()),
+        agent_start_secs: None,
+        agent_rss_bytes: None,
     };
     let expected = super::render::Snapshot {
         jobs: None,
@@ -391,7 +441,7 @@ fn only_a_capacity_or_quota_refusal_fails_over() {
 fn the_pass_sink_counts_each_refusal_by_host_and_reason() {
     use js_sched_placer::engine::jobs::PassMetrics;
     let recorder = Recorder::default();
-    let sink = PassSink(&recorder);
+    let sink = PassSink::new(&recorder);
     let (a, b) = (HostId::new("a").unwrap(), HostId::new("b").unwrap());
     sink.refused(&a, "cpu");
     sink.refused(&a, "cpu");
@@ -422,39 +472,38 @@ fn a_refusal_is_written_with_its_host_and_reason_labels() {
     assert!(text.contains(line), "{line} is not in:\n{text}");
 }
 
-/// Asserts that the curve wait expiry counter is written at zero before any expiry, as one
-/// line under its HELP and TYPE, and that it reads each expiry the pass sink forwards: three
-/// calls through the sink give 3. Catches a counter written only after its first event, a pass
-/// sink that does not forward the expiry, and one that counts it twice.
-#[test]
-fn the_pass_sink_counts_each_curve_wait_expiry_and_zero_is_written() {
-    use js_sched_placer::engine::jobs::PassMetrics;
-    let recorder = Recorder::default();
-    let seen = super::render::Snapshot {
-        jobs: None,
-        hosts: Vec::new(),
-        curves: None,
-        telemetry: None,
-        memory: None,
-    };
-    let zero = "# TYPE js_curve_wait_expiries_total counter\njs_curve_wait_expiries_total 0\n";
-    assert!(render(&seen, &recorder).contains(zero));
-    let sink = PassSink(&recorder);
-    (0..3).for_each(|_| sink.curve_wait_expired());
-    let three = "\njs_curve_wait_expiries_total 3\n";
-    assert!(render(&seen, &recorder).contains(three));
-}
-
-/// Asserts the two curve families of a scrape that read a view: `js_curve_classes` has its
-/// `curve` line then its `flat` line, each with its own count (3 and 5, so a swap shows), and
-/// `js_host_cpu_booked_peak_millicores` has a line for each host in the view in host order,
-/// with a host id written escaped; both under their HELP and TYPE as gauges. Catches counts
-/// that are swapped, a host left out or given another host's peak, and a label left unescaped.
+/// Asserts the three curve families of a scrape that read a view: `js_curve_classes` has its
+/// `curve` line then its `flat` line, each with its own count (3 and 5, so a swap shows);
+/// `js_curve_class_checks` has a line for each check and one for all four, in label order, each
+/// with its own count; and `js_host_cpu_booked_peak_millicores` has a line for each host in the
+/// view in host order, with a host id written escaped; all under their HELP and TYPE as gauges.
+/// Catches counts that are swapped, a check or a host left out or given another's count, and a
+/// label left unescaped; and `js_memory_curve_class_checks` has the six memory checks and `all`
+/// in label order, each with its own count (9, 8, 6, 5, 4, 3 and 2), so a check
+/// given another's count shows. Catches a memory check left out or swapped.
 #[test]
 fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
     let view = CurveView {
         curve_classes: 3,
         flat_classes: 5,
+        checks: js_sched_placer::curves::ClassChecks {
+            scored: 7,
+            shaped: 2,
+            calibrated: 6,
+            usable: 4,
+            all: 1,
+        },
+        memory_curve_classes: 7,
+        memory_flat_classes: 11,
+        memory_checks: js_sched_placer::curves::MemoryClassChecks {
+            scored: 9,
+            shaped: 8,
+            held_out: 6,
+            exact_peak: 5,
+            series_whole: 4,
+            spread: 3,
+            all: 2,
+        },
         host_peaks: BTreeMap::from([
             (HostId::new("host-b").unwrap(), 0),
             (HostId::new("host-a").unwrap(), 12_250),
@@ -472,6 +521,26 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
         js_curve_classes{state=\"curve\"} 3\n\
         js_curve_classes{state=\"flat\"} 5\n";
     assert!(text.contains(classes), "{text}");
+    let checks = "# TYPE js_curve_class_checks gauge\n\
+        js_curve_class_checks{check=\"all\"} 1\n\
+        js_curve_class_checks{check=\"calibrated\"} 6\n\
+        js_curve_class_checks{check=\"scored\"} 7\n\
+        js_curve_class_checks{check=\"shaped\"} 2\n\
+        js_curve_class_checks{check=\"usable\"} 4\n";
+    assert!(text.contains(checks), "{text}");
+    let memory = "# TYPE js_memory_curve_classes gauge\n\
+        js_memory_curve_classes{state=\"curve\"} 7\n\
+        js_memory_curve_classes{state=\"flat\"} 11\n";
+    assert!(text.contains(memory), "{text}");
+    let memory_checks = "# TYPE js_memory_curve_class_checks gauge\n\
+        js_memory_curve_class_checks{check=\"all\"} 2\n\
+        js_memory_curve_class_checks{check=\"exact_peak\"} 5\n\
+        js_memory_curve_class_checks{check=\"held_out\"} 6\n\
+        js_memory_curve_class_checks{check=\"scored\"} 9\n\
+        js_memory_curve_class_checks{check=\"series_whole\"} 4\n\
+        js_memory_curve_class_checks{check=\"shaped\"} 8\n\
+        js_memory_curve_class_checks{check=\"spread\"} 3\n";
+    assert!(text.contains(memory_checks), "{text}");
     let peaks = "# TYPE js_host_cpu_booked_peak_millicores gauge\n\
         js_host_cpu_booked_peak_millicores{host=\"host-a\"} 12250\n\
         js_host_cpu_booked_peak_millicores{host=\"host-b\"} 0\n";
@@ -510,6 +579,20 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
         text.contains("js_curve_classes{state=\"curve\"} 0\njs_curve_classes{state=\"flat\"} 0\n")
     );
     assert!(
+        text.contains("js_curve_class_checks{check=\"all\"} 0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("js_memory_curve_class_checks{check=\"all\"} 0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "js_memory_curve_classes{state=\"curve\"} 0\njs_memory_curve_classes{state=\"flat\"} 0\n"
+        ),
+        "{text}"
+    );
+    assert!(
         text.contains("# TYPE js_host_cpu_booked_peak_millicores gauge\n"),
         "{text}"
     );
@@ -517,72 +600,6 @@ fn the_curve_families_are_written_only_when_there_is_a_view() {
         !text.contains("js_host_cpu_booked_peak_millicores{"),
         "{text}"
     );
-}
-
-/// Asserts the memory shadow's families of a scrape that read its view: the placements by
-/// verdict (2, 3 and 1, so a swap shows), the milliseconds the sooner ones would have gained,
-/// and for each host in host order its projected memory, its last reading (left out for a host
-/// with none), its comparisons, and those too low and by how much; and that a scrape with no view writes none of them. Catches a verdict given another's count, a
-/// reading written for a host that has none, and a family written while the shadow is off.
-#[test]
-fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_projection() {
-    let seen = HostMemoryShadow {
-        projected_bytes: 3 << 30,
-        measured_bytes: Some(5 << 30),
-        checks: 4,
-        too_low: 1,
-        short_bytes: 1 << 30,
-    };
-    let view = MemoryShadowView {
-        same: 2,
-        sooner: 3,
-        later: 1,
-        sooner_ms: 45_000,
-        hosts: BTreeMap::from([
-            (HostId::new("host-b").unwrap(), HostMemoryShadow::default()),
-            (HostId::new("host-a").unwrap(), seen),
-        ]),
-    };
-    let none = super::render::Snapshot {
-        jobs: None,
-        hosts: Vec::new(),
-        curves: None,
-        telemetry: None,
-        memory: None,
-    };
-    let text = render(&none, &Recorder::default());
-    assert!(!text.contains("js_memory_curve"), "{text}");
-    assert!(!text.contains("js_host_memory_projected_bytes"), "{text}");
-    let seen = super::render::Snapshot {
-        memory: Some(view),
-        ..none
-    };
-    let text = render(&seen, &Recorder::default());
-    let wanted = [
-        "# TYPE js_memory_curve_placements_total counter\n\
-            js_memory_curve_placements_total{verdict=\"same\"} 2\n\
-            js_memory_curve_placements_total{verdict=\"sooner\"} 3\n\
-            js_memory_curve_placements_total{verdict=\"later\"} 1\n",
-        "# TYPE js_memory_curve_sooner_milliseconds_total counter\n\
-            js_memory_curve_sooner_milliseconds_total 45000\n",
-        "# TYPE js_host_memory_projected_bytes gauge\n\
-            js_host_memory_projected_bytes{host=\"host-a\"} 3221225472\n\
-            js_host_memory_projected_bytes{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_measured_bytes gauge\n\
-            js_host_memory_measured_bytes{host=\"host-a\"} 5368709120\n# HELP",
-        "# TYPE js_host_memory_projection_checks_total counter\n\
-            js_host_memory_projection_checks_total{host=\"host-a\"} 4\n\
-            js_host_memory_projection_checks_total{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_projection_low_total counter\n\
-            js_host_memory_projection_low_total{host=\"host-a\"} 1\n\
-            js_host_memory_projection_low_total{host=\"host-b\"} 0\n",
-        "# TYPE js_host_memory_projection_short_bytes_total counter\n\
-            js_host_memory_projection_short_bytes_total{host=\"host-a\"} 1073741824\n\
-            js_host_memory_projection_short_bytes_total{host=\"host-b\"} 0\n",
-    ];
-    for part in wanted {
-        assert!(text.contains(part), "{part}\n{text}");
-    }
 }
 
 /// Asserts that a scrape reads the placer's memory shadow view: over a server whose placer is at
@@ -597,7 +614,7 @@ async fn a_scrape_reads_the_memory_shadow_view_of_a_placer_in_shadow() {
     let mut rig = crate::agent_api::job_rig::rig("metrics_memory_view", false);
     rig.register("host-a", true);
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.memory, None);
     let settings = Settings {
         curves: Curves::Shadow,
@@ -608,7 +625,7 @@ async fn a_scrape_reads_the_memory_shadow_view_of_a_placer_in_shadow() {
     let agents = Arc::try_unwrap(rig.agents).ok().unwrap();
     let agents = Arc::new(agents.with_placer(Arc::new(placer)));
     let shared = Arc::new(Shared::new(parse_token(&TOKEN).unwrap(), agents));
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.memory, Some(MemoryShadowView::default()));
     // Under shadow the curve view carries the class counts (none learned yet) and no host peak.
     assert_eq!(seen.curves, Some(CurveView::default()));
@@ -626,7 +643,7 @@ async fn a_scrape_reads_the_curve_view_of_a_placer_at_on_and_none_otherwise() {
     let mut rig = crate::agent_api::job_rig::rig("metrics_curve_view", false);
     rig.register("host-a", true);
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.curves, None);
     let settings = Settings {
         curves: Curves::On,
@@ -639,7 +656,7 @@ async fn a_scrape_reads_the_curve_view_of_a_placer_at_on_and_none_otherwise() {
     let agents = Arc::try_unwrap(rig.agents).ok().unwrap();
     let agents = Arc::new(agents.with_placer(Arc::new(placer)));
     let shared = Arc::new(Shared::new(parse_token(&TOKEN).unwrap(), agents));
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.curves, expected);
 }
 
@@ -679,6 +696,7 @@ async fn get_metrics_at_on_answers_the_curve_classes_and_each_curve_hosts_peak()
         rig,
         recorder: Arc::new(Recorder::default()),
         ids: Vec::new(),
+        procfs: super::process_tests::procfs("curves_route"),
     };
     let (status, _, body) = answer(&fixture, from(Some("10.0.0.9:4000"), "/metrics")).await;
     assert_eq!(status, StatusCode::OK);
@@ -706,8 +724,11 @@ async fn get_metrics_at_on_answers_the_curve_classes_and_each_curve_hosts_peak()
 
 /// Asserts that an agent's refusal code is a label of its own only when it is 1 to 64 characters
 /// of `a-z`, `0-9` and `-` (a code with a digit among them), and is counted as `other` otherwise (a capital, a space, a quote,
-/// no characters, 65 characters), and that with no refusal counted the family is only its HELP
-/// and TYPE lines. Catches a label value the agent's text chooses without bound.
+/// no characters, 65 characters, nothing before a colon); that a detail with text after its
+/// code (a provider's reason) is counted under the code, as the code alone is; and that with
+/// no refusal counted the family is only its HELP and TYPE lines. Catches a label value the
+/// agent's text chooses without bound, and a provider's refusals with a reason counted as
+/// `other`.
 #[test]
 fn a_refusal_code_outside_the_label_rule_is_counted_as_other() {
     let seen = super::render::Snapshot {
@@ -733,18 +754,22 @@ fn a_refusal_code_outside_the_label_rule_is_counted_as_other() {
         "",
         &longest,
         &too_long,
+        "provider-refused: tree list not supported: missing_sidecar",
+        "provider-refused",
+        ": no code",
     ] {
         recorder.start_refused(&host, code);
     }
     let expected = BTreeMap::from([
         (("h".to_owned(), "no-capacity".to_owned()), 1),
         (("h".to_owned(), "tree-v2".to_owned()), 1),
-        (("h".to_owned(), "other".to_owned()), 5),
+        (("h".to_owned(), "provider-refused".to_owned()), 2),
+        (("h".to_owned(), "other".to_owned()), 6),
         (("h".to_owned(), longest), 1),
     ]);
     assert_eq!(recorder.start_refusals(), expected);
     let text = render(&seen, &recorder);
-    let line = "\njs_agent_start_refusals_total{host=\"h\",code=\"other\"} 5\n";
+    let line = "\njs_agent_start_refusals_total{host=\"h\",code=\"other\"} 6\n";
     assert!(text.contains(line), "{line} is not in:\n{text}");
 }
 
@@ -782,20 +807,6 @@ fn the_off_meter_times_nothing() {
     assert_eq!((done, took), (7, Duration::ZERO));
 }
 
-/// Asserts that a sink with no counter of its own for the curve wait expiry (the sink of a
-/// server without `--metrics-listen`) takes the event and counts nothing, and the recorder
-/// beside it, told through the same trait object, counts it once. Catches an expiry that
-/// panics where no one counts it, and a recorder that is not reached through the trait.
-#[test]
-fn a_sink_without_a_counter_takes_a_curve_wait_expiry_and_the_recorder_counts_it() {
-    let recorder = Recorder::default();
-    let sinks: [&dyn MetricsSink; 2] = [&NoMetrics, &recorder];
-    for sink in sinks {
-        sink.curve_wait_expired();
-    }
-    assert_eq!(recorder.curve_wait_expiries.load(Ordering::Relaxed), 1);
-}
-
 /// A request for `path` from `peer`, as the listener hands it on.
 fn from(peer: Option<&str>, path: &str) -> HttpRequest<Body> {
     let mut request = HttpRequest::get(path).body(Body::empty()).unwrap();
@@ -815,7 +826,12 @@ const WRITES: &str = "# HELP js_queue_status_writes_total Queue statuses of jobs
 
 /// The status, the content type and the body of the metrics router's answer to `request`.
 async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, String, String) {
-    let app = router(Arc::clone(&fixture.shared), Arc::clone(&fixture.recorder));
+    let process = Process::start(&fixture.procfs);
+    let app = router(
+        Arc::clone(&fixture.shared),
+        Arc::clone(&fixture.recorder),
+        process,
+    );
     let reply = app.oneshot(request).await.unwrap();
     let kind = reply.headers().get("content-type");
     let kind = kind
@@ -827,11 +843,13 @@ async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, S
 }
 
 /// Asserts who the route answers: a private peer (v4 or v6) gets 200 with the text format's
-/// content type and the scrape, followed by the server's own work (the blocking tasks and the
+/// content type and the scrape, followed by the figures of the process the router was given
+/// (those of the fixture's procfs), then by the server's own work (the blocking tasks and the
 /// queue status writes, and no store families, as this server has no Postgres store); a
 /// public peer, a request whose peer is unknown and another path get the answer of an
 /// unknown route. It catches metrics served to the internet
-/// from a wildcard listener, and a route that leaves out the server's work.
+/// from a wildcard listener, and a route that leaves out the server's work or the process's
+/// figures.
 #[tokio::test]
 async fn only_a_private_peer_is_answered_and_only_on_metrics() {
     let fixture = fixture("route").await;
@@ -899,8 +917,14 @@ async fn a_failed_read_of_the_job_tables_answers_503() {
         .with_ansi(false)
         .finish();
     let _scope = tracing::subscriber::set_default(subscriber);
-    // The jobs fit in one page of the server's size, so the second read is the allocations'.
-    for reads in [0, 1] {
+    // Each read the scrape makes (the jobs, the callbacks, the hosts' rows and their orphans,
+    // the allocations), failed in turn, answers the same.
+    fixture.rig.store.take_reads();
+    let (status, _, _) = answer(&fixture, from(Some("127.0.0.1:1"), "/metrics")).await;
+    assert_eq!(status, StatusCode::OK);
+    let total = fixture.rig.store.take_reads().len();
+    assert!(total >= 3, "the scrape read {total} times");
+    for reads in 0..total {
         fixture.rig.store.fail_read_after(reads);
         let (status, _, body) = answer(&fixture, from(Some("127.0.0.1:1"), "/metrics")).await;
         let expected = (
@@ -911,7 +935,7 @@ async fn a_failed_read_of_the_job_tables_answers_503() {
     }
     let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), total, "{text}");
     for line in lines {
         assert!(
             line.contains("a scrape could not read the job tables"),

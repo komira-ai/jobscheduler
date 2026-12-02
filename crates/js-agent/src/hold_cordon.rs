@@ -1,6 +1,6 @@
 //! The cordon of a held host: while the state root holds the hold file (see
-//! [`crate::lifecycle::hold`]), the agent keeps its host cordoned through the lease
-//! server's own-host route (`POST /v1/hosts/{id}:cordon`, see [`crate::own_host`]).
+//! [`crate::lifecycle::hold`]) and it has not lapsed, the agent keeps its host cordoned through
+//! the lease server's own-host route (`POST /v1/hosts/{id}:cordon`, see [`crate::own_host`]).
 //!
 //! A cordon is a lease of at most [`MAX_CORDON_SECS`] that lapses unless it is renewed, and
 //! the step that drained the host (an update's drain) is not there to renew it after a
@@ -21,27 +21,25 @@
 //!   of the drain, of an operator or of `js-agent cordon` is kept in force, not left to
 //!   lapse as another holder's would be. The step that puts the host back removes the hold
 //!   file and lifts the cordon.
-//! - **It lifts nothing.** When the hold file is gone the agent stops renewing, and says
-//!   so once; a cordon it renewed lapses at its end unless the step that removed the file
-//!   lifted it.
+//! - **It lifts nothing.** When the hold file is gone, or has lapsed, the agent stops renewing,
+//!   and says so once (which of the two); a cordon it renewed lapses at its end unless the step
+//!   that removed the file lifted it. A hold that lapsed ends within one lease of its expiry,
+//!   without any step to remove the file.
 //!
 //! The keeper runs on the loop's thread, between two exchanges with the server (see
 //! `drive_holding`); each request is bounded as one exchange is ([`RequestLimit::DEFAULT`]),
 //! and goes to the same server. Time is read from the clock it is given, so a test moves it
 //! by hand. Every line it has to say is returned to the loop, which logs it.
 //!
-//! The credential is the one the agent registered with: its host certificate, otherwise the
-//! host credential in the state root (the own-host routes refuse the shared pool token),
-//! otherwise the token file ([`login`]).
+//! The credential is the one the agent registered with: its host certificate.
 //!
 //! [`RequestLimit::DEFAULT`]: crate::own_host::RequestLimit::DEFAULT
 
 use std::path::Path;
 use std::time::Duration;
 
-use crate::credential::CredentialFile;
 use crate::lifecycle::Clock;
-use crate::lifecycle::hold;
+use crate::lifecycle::hold::{self, Hold};
 use crate::lifecycle::taint::StateRoot;
 use crate::login::Login;
 use crate::own_host::{Cordoned, HttpLease, Lease, LeaseError, MAX_CORDON_SECS, RequestLimit};
@@ -65,9 +63,9 @@ const RENEW_MS: u64 = HOLD_LEASE_SECS * 1000 / 3;
 /// [`HOLD_RETRY`] in milliseconds.
 const RETRY_MS: u64 = RETRY_SECS * 1000;
 
-/// Connects to the lease server's own-host routes as this host, with the state root at the
-/// path given; the error is the text a person is told.
-pub type Connect<'a> = dyn Fn(&Path) -> Result<Box<dyn Lease>, String> + 'a;
+/// Connects to the lease server's own-host routes as this host; the error is the text a
+/// person is told.
+pub type Connect<'a> = dyn Fn() -> Result<Box<dyn Lease>, String> + 'a;
 
 /// What the keeper reads and asks.
 pub struct Seams<'a> {
@@ -88,8 +86,7 @@ pub struct Seams<'a> {
 pub struct Keeper<'a> {
     seams: Seams<'a>,
     /// The connection, once made; dropped after a request that failed for another reason
-    /// than an unknown host, so the next one connects again (with the credential the state
-    /// root holds by then).
+    /// than an unknown host, so the next one connects again.
     lease: Option<Box<dyn Lease>>,
     /// A hello of this process has been accepted: the server knows the host.
     heard: bool,
@@ -128,14 +125,20 @@ impl<'a> Keeper<'a> {
             self.heard = true;
             self.due_ms = None;
         }
-        let found = hold::read(self.seams.state, self.seams.owner);
+        let found = hold::read_now(self.seams.state, self.seams.owner);
         let mut lines = Vec::new();
         let Some(why) = found.why() else {
             if std::mem::replace(&mut self.holding, false) {
-                lines.push(
-                    "hold: the hold file is gone: the cordon of this host is no longer renewed"
-                        .to_owned(),
-                );
+                lines.push(match found {
+                    Hold::Lapsed(at) => format!(
+                        "hold: the hold file lapsed at {at} (expires_unix): the cordon of this \
+                         host is no longer renewed"
+                    ),
+                    _ => {
+                        "hold: the hold file is gone: the cordon of this host is no longer renewed"
+                            .to_owned()
+                    }
+                });
             }
             (self.due_ms, self.placed, self.told) = (None, false, None);
             return lines;
@@ -189,12 +192,12 @@ impl<'a> Keeper<'a> {
     fn cordon(&mut self) -> Result<Cordoned, String> {
         let lease = match self.lease.take() {
             Some(lease) => lease,
-            None => (self.seams.connect)(self.seams.state.path())?,
+            None => (self.seams.connect)()?,
         };
         let answer = lease.cordon(HOLD_LEASE_SECS);
         let named = answer.and_then(|cordoned| match cordoned.host.id == self.seams.host {
             true => Ok(cordoned),
-            false => Err(LeaseError::Unreachable(format!(
+            false => Err(LeaseError::Unusable(format!(
                 "the reply names host {:?}",
                 cordoned.host.id
             ))),
@@ -206,41 +209,21 @@ impl<'a> Keeper<'a> {
     }
 }
 
-/// The credential the keeper presents, chosen from what the agent registered with
-/// (`registered`): the host certificate when the agent presents one; otherwise the host
-/// credential the state root at `root` holds, when it holds one that can be read; otherwise
-/// what the agent registered with (its token file).
-#[must_use]
-pub fn login(registered: &Login, root: &Path) -> Login {
-    if matches!(registered, Login::HostCertificate(_)) {
-        return registered.clone();
-    }
-    let file = CredentialFile::in_dir(root);
-    match file.load() {
-        Ok(Some(_)) => Login::Token(file.path()),
-        _ => registered.clone(),
-    }
-}
-
 /// The daemon's [`Connect`]: the own-host routes of `server` (trusting `ca_cert`) as `host`,
-/// with the credential [`login`] chooses from what the agent registered with
-/// (`registered`) and the state root at `root`, each call bounded by
+/// with the login the agent registered with (`registered`), each call bounded by
 /// [`RequestLimit::DEFAULT`]. The error is what `js-client` says of the flag or file it
 /// could not use.
 ///
 /// # Errors
 ///
-/// The text of the client's error: an unusable server address, credential file or
-/// certificate.
+/// The text of the client's error: an unusable server address or certificate.
 pub fn connect_http(
     server: &str,
     registered: &Login,
     ca_cert: Option<&Path>,
     host: &str,
-    root: &Path,
 ) -> Result<Box<dyn Lease>, String> {
-    let chosen = login(registered, root);
-    HttpLease::connect(server, &chosen, ca_cert, host, RequestLimit::DEFAULT)
+    HttpLease::connect(server, registered, ca_cert, host, RequestLimit::DEFAULT)
         .map(|lease| Box::new(lease) as Box<dyn Lease>)
         .map_err(|why| why.to_string())
 }

@@ -23,7 +23,7 @@ use js_types::ManualClock;
 use nix::sys::resource::{UsageWho, getrusage};
 use serde_json::{Value, json};
 
-use super::listen_tests::{JOIN, database, other_server, post, queued};
+use super::listen_tests::{database, other_server, post, queued};
 use super::{Running, start};
 use crate::clock::SharedClock;
 use crate::config::{Cli, Config};
@@ -46,9 +46,10 @@ const SETTLING: usize = 2;
 /// The heartbeats each host sends.
 const BEATS: u64 = 3;
 
-/// The hosts' pool: ten hosts of 8 cores and 16 GiB, each with room for a few of the queued
-/// jobs, so the queue stays deep.
-const POOL: &str = "name = \"farm\"\nclass = \"build-host\"\nmax_machines = 10\n[shape]\ncpu_millis = 8000\nmemory_bytes = 17179869184\n[capabilities]\narch = \"x86_64\"\nisa = \"x86-64-v3\"\n";
+/// The hosts' pool: ten hosts of 8 cores and 16 GiB, all of it bookable
+/// (`memory_schedulable_percent = 100`, so the cold booking of 16 GiB fits a host), each with room
+/// for a few of the queued jobs, so the queue stays deep.
+const POOL: &str = "name = \"farm\"\nclass = \"build-host\"\nmax_machines = 10\nmemory_schedulable_percent = 100\n[shape]\ncpu_millis = 8000\nmemory_bytes = 17179869184\n[capabilities]\narch = \"x86_64\"\nisa = \"x86-64-v3\"\n";
 
 /// A server over the database of `url` with the farm's flags, its agent routes on a port of
 /// their own and its ticks stepped by the handle returned; its job store reads `store_clock`.
@@ -86,10 +87,6 @@ async fn farm_server(
             "--token-file",
             write("token", "test-token-0123456789-abcdefghijkl", 0o600),
         ),
-        (
-            "--agent-token-file",
-            write("agent-tokens", &format!("{JOIN}\n"), 0o600),
-        ),
         ("--agent-pool-config", write("agent-pool.toml", POOL, 0o644)),
         ("--store", write("store", &format!("{url}\n"), 0o600)),
     ];
@@ -109,7 +106,7 @@ async fn farm_server(
 
 /// The hello of the host `n` of the pool, at the agent routes `agents`, as a per-job host; its
 /// welcome.
-async fn hello(agents: SocketAddr, n: usize) -> Value {
+async fn hello(agents: &axum::Router, n: usize) -> Value {
     let host_id = format!("farm-{n}");
     let hello = json!({
         "host_id": host_id,
@@ -126,7 +123,7 @@ async fn hello(agents: SocketAddr, n: usize) -> Value {
 
 /// The host `n`, welcomed `welcome`, sends [`BEATS`] heartbeats to `agents`, each as soon as the
 /// last was answered, listing nothing.
-async fn beats(agents: SocketAddr, n: usize, welcome: Value) {
+async fn beats(agents: axum::Router, n: usize, welcome: Value) {
     let host_id = format!("farm-{n}");
     for seq in 1..=BEATS {
         let beat = json!({
@@ -136,7 +133,7 @@ async fn beats(agents: SocketAddr, n: usize, welcome: Value) {
             "phase": "serving",
             "seq": seq,
         });
-        let (status, reply): (u16, Value) = post(agents, "/v1/agent/heartbeat", &beat).await;
+        let (status, reply): (u16, Value) = post(&agents, "/v1/agent/heartbeat", &beat).await;
         assert_eq!(status, 200, "{reply}");
     }
 }
@@ -204,6 +201,9 @@ async fn cost(running: &Running, window: impl std::future::Future<Output = ()>) 
 /// thread for any of them, and `/metrics` says so: each call runs on the thread of the pool for
 /// blocking calls that makes it. Catches as well a tick whose statements grow with the queue:
 /// once the queue's statuses stand, a tick sends fewer statements than there are queued jobs.
+/// And catches a request not counted under its route, or counted twice: `/metrics` counts each
+/// hello and each heartbeat once by route, each billed some of the statements its window sent
+/// and never more (the rest are the placement passes their pokes ran).
 #[test]
 fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
     let (_database, url) = database();
@@ -221,18 +221,18 @@ fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
         .unwrap();
     runtime.block_on(async {
         let (running, ticks, _dir) = farm_server(&url, Arc::clone(&store_clock)).await;
-        let agents = running.agent_addr().unwrap();
+        let agents = crate::api::agent_router(&running.shared);
         let mut welcomes = Vec::new();
         let hellos = cost(&running, async {
             for n in 1..=HOSTS {
-                welcomes.push(hello(agents, n).await);
+                welcomes.push(hello(&agents, n).await);
             }
         })
         .await;
         let beaten = cost(&running, async {
             let mut hosts = tokio::task::JoinSet::new();
             for (n, welcome) in (1..=HOSTS).zip(welcomes) {
-                let _ = hosts.spawn(beats(agents, n, welcome));
+                let _ = hosts.spawn(beats(agents.clone(), n, welcome));
             }
             hosts.join_all().await;
         })
@@ -265,6 +265,31 @@ fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
             "served: js_store_statements_total {statements}, js_store_call_threads_total \
              {threads}, js_queue_status_writes_total {writes}"
         );
+        let route =
+            |family: &str, route: &str| served(&text, &format!("{family}{{route=\"{route}\"}}"));
+        let (hello_route, beat_route) = ("/v1/agent/hello", "/v1/agent/heartbeat");
+        let billed = |route_name: &str| {
+            (
+                route("js_requests_total", route_name),
+                route("js_request_statements_total", route_name),
+                route("js_request_blocking_tasks_total", route_name),
+            )
+        };
+        let (hellos_counted, hello_statements, hello_tasks) = billed(hello_route);
+        let (beats_counted, beat_statements, beat_tasks) = billed(beat_route);
+        eprintln!(
+            "by route: {hellos_counted} hellos, {hello_statements} statements, {hello_tasks} \
+             blocking tasks; {beats_counted} heartbeats, {beat_statements} statements, \
+             {beat_tasks} blocking tasks"
+        );
+        // Each request is counted once under its route. What a window cost the store holds the
+        // requests' own statements and the passes their pokes ran, so a route is billed some of
+        // its window's statements and never more.
+        assert_eq!(hellos_counted, u64::try_from(HOSTS).unwrap());
+        assert_eq!(beats_counted, beats_sent);
+        assert!(hello_statements > 0 && hello_statements <= hellos.statements);
+        assert!(beat_statements > 0 && beat_statements <= beaten.statements);
+        assert!(hello_tasks > 0 && beat_tasks > 0);
         assert!(hellos.statements > 0 && beaten.statements > 0);
         let windows = [&hellos, &beaten].into_iter().chain(&stepped);
         assert_eq!(windows.map(|cost| cost.threads).sum::<u64>(), 0);

@@ -29,7 +29,7 @@ The facts below are from kbf at commit `89af8f2ef` and describe the coordinator 
 | Part | Updated by | How |
 |---|---|---|
 | kbf frontends with the embedded jobscheduler libraries | kbf's update coordinator, service `kbf` | The libraries are a git dependency at one revision, raised by a pull request of its own in kbf (`Cargo.toml`). The embedded server version is whatever kbf pins. |
-| js-lease-server | jobscheduler's release; on a host with the generic updater, its update hook (`js-lease-server update-hook`, [lease-server-update.md](../lease-server-update.md)), which restarts it in place | Deployed. It holds no run: jobs are in the job store, and an older agent's heartbeat is answered with a cancel for each run it holds. The server never opens a lease file; one left by an earlier release is ignored and stays as it was, and a rollback to a lease-era release reads it as it was left. |
+| js-lease-server | jobscheduler's release; on a host with the generic updater, its update hook (`js-lease-server update-hook`, [lease-server-update.md](../lease-server-update.md)), which restarts it in place | Deployed. It holds no run: jobs are in the job store, and an older agent is admitted and given no work: the runs and results it lists are read and not answered. The server never opens a lease file; one left by an earlier release is ignored and stays as it was, and a rollback to a lease-era release reads it as it was left. |
 | `js-agent` | kbf's update coordinator, service `js-agent`, `after = ["kbf"]` | A service defined in the coordinator's services file. The agent ships from jobscheduler's release; until the signer decision below it is republished under kbf's signer. |
 | Action images and `kbf-task` | the job (action image), kbf (`kbf-task`) | Action images are digest-pinned and pre-pulled; `kbf-task` is mounted from the `kbf-tools` agent root. The frontend names the image digest and the tools version in each run, and both are on every host before frontend N places work. |
 | Tierstore front | kbf's release workflow | A tarball and example unit, not started at install and not managed by the host updater. Its presigned-PUT verifier is rolled before the frontend that mints for it. |
@@ -65,7 +65,9 @@ one shared Postgres, a run spec and the action image and `kbf-tools` version it 
 2. **Then `js-agent`**, ordered `after = ["kbf"]`, so no agent is updated until every kbf host runs its desired version. Never two services on
    one host at once (kbf#1825). Per host: the updater installs on trial; on a `crun` host the running agent hands its jobs over (it exits
    within seconds, leaving them running, and the new agent adopts them; docs/runbooks/crun-host-setup.md), and any other host is cordoned
-   and drained until it holds no run (bounded by a cap, because the agent's own SIGTERM stops jobs after `--drain-wait`); the helper
+   and drained until it holds no run (bounded by a cap, because the agent's own SIGTERM stops jobs after `--drain-wait`; when the running
+   agent lists `drain-bound` on its `stops:` line the drain lasts at most 300 s, after which the agent's stop ends the runs still running,
+   `killed` with `host-stop`, and the lease server runs them again elsewhere: `update_hook/step/bounded.rs`); the helper
    switches, the agent says `Hello`, the ready check passes, the helper confirms or reverts, and a cordon placed is lifted.
 3. **Action images and `kbf-tools`** are staged before the frontend that names them places work. Rollback of the executor path is the flag: `--executor kbf-daemon` (the default) needs no package change.
 

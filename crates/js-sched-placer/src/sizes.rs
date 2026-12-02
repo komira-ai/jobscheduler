@@ -23,10 +23,13 @@
 //!
 //! - **Learned.** A class with a fresh memory sample of its own books what its own runs ask
 //!   for ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of the peaks of
-//!   its last 32 runs (their largest under 20 runs, the second largest from 20 on) plus 128 MiB,
-//!   at least 1 GiB, never below a run that reached its booking nor a memory kill's floor of
-//!   its own), from its first run on, whatever their number or spread: neither its kind's
-//!   largest peak, one outlier of its own, nor the cold size holds it above what it uses.
+//!   its last 32 runs (their largest under 20 runs, the second largest from 20 on), or the
+//!   heavy mode that came back over its last 256 to 288 runs (what runs in two different chunks
+//!   of 32 reached) if higher, plus 128 MiB, at least 1 GiB, never below a run that reached its
+//!   booking nor a memory kill's floor of its own), from its first run on, whatever their
+//!   number or spread: neither its kind's largest peak, one outlier of its own, nor the cold
+//!   size holds it above what it uses, and a target's few large compile actions, which run
+//!   after its many small ones, book what they used on the builds before.
 //! - **Fallback.** A job may name a second class in its label [`SIZE_FALLBACK_LABEL`] (a build
 //!   farm names the kind of step, where its `size-class` names the target). A class with no
 //!   run of its own books what its fallback's typical run asks for
@@ -62,12 +65,11 @@
 //!   (`docs/design/sizing.md`, 7.11): the pack limit spreads a burst of its jobs.
 //!
 //! [`JobSizes::sized_from`] says which of these sized a job, and each placement of a job the
-//! history sized is logged with it.
-//!
-//! A dimension the job names is booked as named, and the history never changes it. The size is
-//! decided at each pass, not stored on the job: the job's own needs stay as submitted, so a
-//! retried submit with the same id is still the same job, and a queued job is booked by the
-//! history as it stands when it is placed. Its allocation records what it was booked.
+//! history sized is logged with it. A dimension the job names is booked as named, and the history
+//! never changes it; a memory the history sizes is at least what a kill at the job's own limit
+//! asked for (the module `retried`). The size is decided at each pass, not stored on the job: its
+//! needs stay as submitted, so a retried submit with the same id is still the same job, and a
+//! queued job is booked by the history as it stands when it is placed, as its allocation records.
 //!
 //! The memory booking is what placement counts, not a limit (a contained job has no
 //! `memory.max`): a job that needs more runs on what its host has, and its run raises its
@@ -80,23 +82,26 @@
 //! The estimator learns from a job when its allocation is freed: [`JobSizes::freed`] names
 //! the jobs whose live allocations are gone since the last pass, and
 //! [`JobSizes::observe`] feeds each one that ended with a result, with what its allocation
-//! booked. After a server's start, [`JobSizes::observe`] is fed every ended job the job store
-//! still holds, in the order they ended, and then the runs the passes freed meanwhile, which
-//! were held for it ([`Teaching`]): the job records are the history, and nothing else is
-//! stored. Until then a job is sized from an interim history ([`Teaching`]): the runs of the
-//! newest freed allocations the start read, and the runs the passes freed since (the cold size
-//! only for a class, a fallback and a client with no run among them), which the teaching then
-//! drops. A run is taught to the job's class and, when the job names one, to its fallback class
+//! booked. What the passes size from is kept in the store after each pass (`stored`), and a
+//! server's start loads it before it listens, so its first pass sizes every job as the last
+//! server did ([`SchedPlacer::load_sizes`]). A start with nothing kept to load feeds
+//! [`JobSizes::observe`] every ended job the job store still holds, oldest free first and each
+//! page in the order its jobs ended, and then the runs the passes freed meanwhile, which were
+//! held for it ([`Teaching`]). Until then a job is sized from an interim history ([`Teaching`]):
+//! the runs of the newest freed allocations the start read, and the runs the passes freed since
+//! (the cold size only for a class, a fallback and a client with no run among them), which the
+//! teaching then drops, or keeps as the history when its read did not end. A run is taught to the job's class and, when the job names one, to its fallback class
 //! (once, when the two are one class), and, unless it is a memory kill, to its client's whole
 //! history on its platform ([`JobSizes::client_key_of`]).
 //!
 //! A run is one sample of [`js_sizing::Run`]:
 //!
-//! - its outcome is its result's: an exit with code 0 is a success, any other exit, a wall
-//!   limit or a failed input a failure (which teaches the memory nothing), a cancel a cancel,
-//!   and a stop for memory (an agent from before the booking stopped being a limit, which held
-//!   a job at its booking) a kill at its booking, which raises the class's floor to twice the
-//!   booking it died at;
+//! - its outcome is its result's, or that of an attempt the job service ran again for memory:
+//!   an exit with code 0 is a success, any other exit, a wall limit or a failed input a failure
+//!   (which teaches the memory nothing), a cancel a cancel, a kill at the job's own memory limit a
+//!   kill, which raises its class's floor to [`js_jobs::after_kill`] of its booking, and a stop for
+//!   its host's memory a held sample of its peak plus its swap peak (`sizes_kill`, which also
+//!   teaches the attempts the job service retried for it);
 //! - its peak memory is the peak of the non-file memory series its host reported in the job's
 //!   result (`memory_series`: what the job held that the kernel cannot drop, sampled about once
 //!   a second, so no page cache of the files it read), and, for a run with no whole series, the
@@ -151,14 +156,17 @@
 //! its class's profile predicted it and is counted by the status of its check
 //! ([`JobSizes::curve_checks`]). The sizes above are the same in all three modes: a
 //! profile never changes what a job books, which is what its allocation records and its agent
-//! weighs. Under [`Curves::On`] the placer reads a class's profile once the class passes its
-//! four checks ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
+//! weighs. Under [`Curves::On`] the placer reads a class's profile once the class has kept a
+//! CPU run ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
 //! hosts by the class's CPU over the job's age, not by its sized number alone
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
-//! the job (`Engine::judge_in_shadow`), and places by the sized number.
+//! the job (`Engine::judge_in_shadow`), and places by the sized number. A job whose class has
+//! no curve has its kind's curve when the kind has one (`sizes_kind.rs`, under
+//! `--placement-kind-curves`): recorded with its placement under `shadow`, read as its class's
+//! would be under `on`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use js_jobs::{
@@ -176,16 +184,28 @@ use tracing::{info, warn};
 
 use crate::place::SchedPlacer;
 use crate::telemetry::{CurveChecks, RunFit};
+use kill::Kills;
+use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
+pub use kind::KindCurves;
 pub use profile::Curves;
+pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
 
 #[cfg(test)]
 #[path = "sizes_curve_rig.rs"]
 pub(crate) mod curve_rig;
+#[path = "sizes_kill.rs"]
+mod kill;
+#[path = "sizes_kind.rs"]
+mod kind;
 #[path = "sizes_profile.rs"]
 mod profile;
+#[path = "sizes_retried.rs"]
+mod retried;
+#[path = "sizes_stored.rs"]
+mod stored;
 #[path = "sizes_teach.rs"]
 mod teach;
 
@@ -213,10 +233,11 @@ const AT_LIMIT_PERCENT: u64 = 95;
 /// A run throttled in at least one period in this many was held at its CPU ceiling (5%).
 const HELD_PERIODS: u64 = 20;
 
-/// A class books at most this share of the most cores a host has (one quarter, 22 of 88
-/// cores): no class's history books a host's CPU alone, and a job that waits for that much
-/// room (the walk holds a host for the first job that waits on it) leaves at most a quarter of
-/// the host unbooked meanwhile.
+/// A class's flat number is at most this share of the most cores a host has (one quarter, 22 of
+/// 88 cores): no class's history books a host's CPU alone by its flat number, and a job that
+/// waits for that much room (the walk holds a host for the first job that waits on it) leaves at
+/// most a quarter of the host unbooked meanwhile. A class's CPU curve is not held to it
+/// (`JobSizes::curve_of`): it books what its runs used, up to the largest host's cores.
 const HOST_CPU_SHARE: u64 = 4;
 /// What a class with no estimate books ([`JobSizes::sized`]): the server's `cold_cpu_millis`
 /// and `cold_memory_bytes`, by default ([`ColdSize::default`]) 22 cores and 4 GiB. A CPU above a
@@ -328,57 +349,17 @@ pub struct JobSizes {
     /// otherwise, when a freed job is taught at once.
     held: Option<Held>,
     /// The CPU and memory profiles learned in shadow and on, a pair for each class; `None` with
-    /// [`Curves::Off`]. Nothing the sizes book reads them; [`JobSizes::curve_of`] reads them,
-    /// for the placer to book by under [`Curves::On`] and to judge by under [`Curves::Shadow`].
+    /// [`Curves::Off`]. The sizes book nothing by them; the placer books and judges by them
+    /// ([`JobSizes::curve_of`], [`JobSizes::memory_charge_of`]) under `on` and `shadow`.
     profiles: Option<profile::Profiles>,
+    /// Whether a class with no curve falls back to its kind's ([`KindCurves`]).
+    kind_curves: KindCurves,
+    /// What the store holds of these sizes and what changed since they were last written.
+    stored: stored::Stored,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).
     fit: RunFit,
-}
-
-/// The freed jobs a teaching of the ended jobs holds until it is taught ([`Teaching`]).
-#[derive(Debug, Default)]
-struct Held {
-    /// Each job a pass freed, with what it booked, in the order the passes freed them: taught
-    /// after the ended jobs.
-    runs: Vec<(JobRecord, Booked)>,
-    /// Every job [`JobSizes::freed`] named since the teaching began, its run held or not yet:
-    /// the passes teach them, so the teaching leaves them out of the ended jobs it read.
-    named: BTreeSet<JobId>,
-    /// What the passes size from until the teaching is taught: the history as it stood when the
-    /// teaching began, taught the runs of the newest freed allocations the begin read and each
-    /// held run as a pass frees it. Dropped once the teaching is taught, which teaches the ended
-    /// jobs and the held runs to the history, so it never changes the history that is kept.
-    interim: Summaries,
-    /// The runs the interim history is taught once bounds are known, in the order they came:
-    /// those learned before any host was known.
-    pending: Vec<(Key, Run, Day)>,
-}
-
-impl Held {
-    /// Holds the run of `job`, freed booked as `booked`, and teaches it to the interim history
-    /// ([`Held::learn`]).
-    fn hold(&mut self, job: JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        self.learn(&job, booked, bounds);
-        self.runs.push((job, booked));
-    }
-
-    /// Teaches the interim history the run of `job`, booked as `booked`, to the keys
-    /// [`JobSizes::observe`] teaches it to, in the same order: at once against `bounds`, or,
-    /// while no bounds are known, once they are ([`JobSizes::set_bounds`]), as the history
-    /// holds such a run. A job that teaches the history nothing teaches it nothing.
-    fn learn(&mut self, job: &JobRecord, booked: Booked, bounds: Option<Bounds>) {
-        let Some((run, day, _)) = run_of(job, booked) else {
-            return;
-        };
-        for key in keys_of_run(job, &run) {
-            match bounds {
-                Some(bounds) => {
-                    let _ = self.interim.observe(&key, &run, day, &bounds);
-                }
-                None => self.pending.push((key, run, day)),
-            }
-        }
-    }
+    /// How far over its cores each host's readings showed it, which a run's CPU is learned by.
+    squeezes: profile::demand::Squeezes,
 }
 
 impl JobSizes {
@@ -464,10 +445,12 @@ impl JobSizes {
         self.bounds = Some(bounds);
         for (key, run, day) in std::mem::take(&mut self.pending) {
             let _ = self.summaries.observe(&key, &run, day, &bounds);
+            self.stored.summary_changed(&key);
         }
         if let Some(held) = &mut self.held {
             for (key, run, day) in std::mem::take(&mut held.pending) {
                 let _ = held.interim.observe(&key, &run, day, &bounds);
+                self.stored.summary_changed(&key);
             }
         }
     }
@@ -484,7 +467,7 @@ impl JobSizes {
         if (cpu != 0) & (memory != 0) {
             return job.clone();
         }
-        let (sized_cpu, sized_memory, _) = self.size_of(job, day, bounds);
+        let (sized_cpu, sized_memory) = self.floored(job, day, bounds);
         let cpu = if cpu == 0 { sized_cpu } else { cpu };
         let memory = if memory == 0 { sized_memory } else { memory };
         let mut sized = job.clone();
@@ -514,7 +497,8 @@ impl JobSizes {
     /// The memory: a class with a fresh memory sample of its own (a class idle over
     /// [`js_sizing::STALE_DAYS`] has none) books what its own runs ask for
     /// ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of their last 32
-    /// peaks plus 128 MiB, at least 1 GiB, and its kill floor), from its first run on, whatever
+    /// peaks, or the heavy mode that came back over their last 256 if higher, plus 128 MiB, at
+    /// least 1 GiB, and its kill floor), from its first run on, whatever
     /// their number or spread. Any other class books what its fallback's typical run asks for
     /// ([`js_sizing::Summaries::median_memory`], of the fallback class, else of the client's
     /// whole history; the cold memory when the client has none; the fallback's kill floor only
@@ -630,7 +614,8 @@ impl JobSizes {
     /// [`JobSizes::observe`], which also logs the check of the run against its class's profile
     /// when `log` is set (a run freed while serving, not one read from the history).
     fn observe_logged(&mut self, job: &JobRecord, booked: Booked, log: bool) -> bool {
-        let Some((run, day, booked_cpu_millis)) = run_of(job, booked) else {
+        self.teach_kills(job, booked, Kills::of(log), log);
+        let Some((run, day, booked_cpu_millis)) = retried::run_or_kill_of(job, booked) else {
             return false;
         };
         if log {
@@ -666,7 +651,12 @@ impl JobSizes {
     /// while a teaching of the ended jobs is begun and not taught ([`Teaching`]).
     fn freed_run(&mut self, job: JobRecord, booked: Booked) {
         match &mut self.held {
-            Some(held) => held.hold(job, booked, self.bounds),
+            Some(held) => {
+                let taught = held.hold(job, booked, self.bounds);
+                taught
+                    .iter()
+                    .for_each(|key| self.stored.summary_changed(key));
+            }
             None => {
                 let _ = self.observe_logged(&job, booked, true);
             }
@@ -745,6 +735,7 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
         ResultReason::Exit if result.exit_code == Some(0) => Outcome::Success,
         ResultReason::Exit | ResultReason::WallLimit | ResultReason::InputFailed => Outcome::Failed,
         ResultReason::Memory => Outcome::OwnLimitKill,
+        ResultReason::HostMemory => Outcome::NodePressureKill,
         ResultReason::Cancelled => Outcome::Cancelled,
     };
     let killed = outcome == Outcome::OwnLimitKill;
@@ -768,7 +759,7 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
         // A run's peak is a measurement whatever its booking, unless the run reached its
         // booking (below); a kill keeps its booking, which its floor is raised from.
         booked_memory_bytes: memory_bytes,
-        raised_memory_bytes: killed.then(|| memory_bytes.saturating_mul(2)),
+        raised_memory_bytes: killed.then(|| retried::raised(result, memory_bytes)),
         limit_hits: u64::from(
             result
                 .usage

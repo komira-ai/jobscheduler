@@ -13,6 +13,8 @@ const IMAGE: &str =
 /// A job start with its required fields only.
 fn bare_start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "alloc-1".into(),
         image: IMAGE.into(),

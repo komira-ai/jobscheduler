@@ -129,7 +129,7 @@ fn the_table_adds_up_each_class_of_enough_lines() {
          memory: learned 1, no-series 1, not-a-success 2, partial 1\n\
          \n\
          | class | lines | CPU scored | CPU mean error % | CPU peak error % | CPU curve/flat % \
-         | CPU shaped | CPU peak over % | CPU series usable % | CPU curve \
+         | CPU shaped | CPU peak over % | CPU series usable % | CPU checks hold \
          | CPU error removed (core-s) | memory scored | memory mean error % \
          | memory peak error % | memory curve/flat % | memory shaped |\n\
          |---|--:|--:|--:|--:|--:|---|--:|--:|---|--:|--:|--:|--:|--:|---|\n\
@@ -161,7 +161,7 @@ fn hidden_classes_are_numbered_most_lines_first() {
         rows,
         [
             "| class | lines | CPU scored | CPU mean error % | CPU peak error % | CPU curve/flat % \
-             | CPU shaped | CPU peak over % | CPU series usable % | CPU curve \
+             | CPU shaped | CPU peak over % | CPU series usable % | CPU checks hold \
              | CPU error removed (core-s) | memory scored | memory mean error % \
              | memory peak error % | memory curve/flat % | memory shaped |",
             "| class 1 | 3 | 0 | - | - | - | - | - | 0.0 | no | 0.0 | 0 | - | - | - | - |",
@@ -356,7 +356,7 @@ fn a_peak_over_a_quarter_above_the_prediction_is_the_only_overrun() {
 }
 
 /// Asserts the whole row of a class of 16 scored, usable and shaped lines at the edge of check
-/// 3: three overruns keep `CPU curve` at `yes`, four turn it to `no`.
+/// 3: three overruns keep `CPU checks hold` at `yes`, four turn it to `no`.
 #[test]
 fn three_overruns_of_sixteen_keep_the_curve_and_four_take_it() {
     for (overruns, over, peak_error, curve) in [(3, "18.7", "4.4", "yes"), (4, "25.0", "5.9", "no")]
@@ -376,7 +376,7 @@ fn three_overruns_of_sixteen_keep_the_curve_and_four_take_it() {
 }
 
 /// Asserts the edge of check 4 as a count: of 16 lines, 12 usable (a mix of `learned` and
-/// `not-learned`) keep `CPU curve` at `yes` and 11 turn it to `no`, the usable share reading
+/// `not-learned`) keep `CPU checks hold` at `yes` and 11 turn it to `no`, the usable share reading
 /// 75.0 and 68.7; a class of 12 lines, all usable, is `yes` and one of 11 `no`.
 #[test]
 fn twelve_usable_series_of_sixteen_keep_the_curve_and_eleven_take_it() {
@@ -440,7 +440,7 @@ fn a_seventeenth_line_drops_the_oldest_from_both_windows() {
 }
 
 /// Asserts a class books its curve only while the server's shaped reading holds at the last
-/// line that gives one: a last line that says `false` turns `CPU curve` to `no` whatever the
+/// line that gives one: a last line that says `false` turns `CPU checks hold` to `no` whatever the
 /// overruns and series, and a last line that gives no reading keeps what the line before said.
 #[test]
 fn a_curve_needs_the_servers_shaped_reading_at_the_last_line_that_gives_one() {

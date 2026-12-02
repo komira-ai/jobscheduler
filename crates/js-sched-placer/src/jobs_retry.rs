@@ -26,23 +26,28 @@
 //! ([`js_jobs::JobRecord::prepare_bars`], among them the 15-minute bar of the host of the
 //! attempt its retry ended, which the walk honours as any other). The bar is the pass's own:
 //! the row is not written.
+//!
+//! The jobs are offered in the queue's order at the pass's time ([`js_jobs::queue_order_at`]):
+//! the tables keep them in [`js_jobs::queue_order`], which is that order while no job is older
+//! than [`js_jobs::MAX_AGE`]; a queue holding an older job is ordered again at the pass, since past
+//! that age the class decides among jobs that have all waited it (Slurm's `PriorityMaxAge`).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use js_jobs::{AllocationRecord, Exclusion, JobId, JobRecord};
+use js_jobs::{AllocationRecord, Exclusion, JobId, JobRecord, MAX_AGE, queue_order_at};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
-use super::whole_jobs::farm_of;
+use super::whole_jobs::{farm_of, store_of};
 use crate::room::OpenHost;
 
-/// The jobs of `queued`, in their order, that a pass at `now` may place, over `live` (every
-/// live allocation) and `open` (the hosts that may take a job now): each whose backoff has
-/// ended and whose previous allocation is freed, with each host that held an earlier attempt
-/// and does not report `start-fence` barred for life (see the module docs). `queued` itself,
-/// unchanged and not copied, when it holds no job that is held back or barred so: a job never
-/// retried is neither.
+/// The jobs of `queued`, in the queue's order at `now` ([`js_jobs::queue_order_at`]), that a pass
+/// at `now` may place, over `live` (every live allocation) and `open` (the hosts that may take a
+/// job now): each whose backoff has ended and whose previous allocation is freed, with each host
+/// that held an earlier attempt and does not report `start-fence` barred for life (see the module
+/// docs). `queued` itself, unchanged and not copied, when it holds no job that is held back or
+/// barred so, nor one older than [`MAX_AGE`]: a job never retried is neither of the first two.
 pub(super) fn placeable<'a>(
     queued: &'a [JobRecord],
     live: &[AllocationRecord],
@@ -59,8 +64,10 @@ pub(super) fn placeable<'a>(
         let hosts = job.attempt.hosts().iter();
         hosts.filter(|&host| !fenced(host)).cloned().collect()
     };
+    let at = store_of(now);
+    let aged = |job: &JobRecord| at.since(job.submitted_at) > MAX_AGE;
     let changed = |job: &JobRecord| waiting(job) | !unfenced(job).is_empty();
-    if !queued.iter().any(changed) {
+    if !queued.iter().any(|job| changed(job) | aged(job)) {
         return Cow::Borrowed(queued);
     }
     let ready = queued.iter().filter(|job| !waiting(job)).map(|job| {
@@ -70,7 +77,9 @@ pub(super) fn placeable<'a>(
         }
         job
     });
-    Cow::Owned(ready.collect())
+    let mut ready: Vec<JobRecord> = ready.collect();
+    ready.sort_by(|a, b| queue_order_at(a, b, at));
+    Cow::Owned(ready)
 }
 
 #[cfg(test)]

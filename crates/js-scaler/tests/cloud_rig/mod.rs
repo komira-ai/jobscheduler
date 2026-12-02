@@ -18,7 +18,7 @@ use js_elastic::{
 };
 use js_elastic_fake::{Billing, ElasticFake, FakeClock};
 use js_scaler::{
-    AcquirePlan, AcquireResult, Action, HostFacts, Mark, Millis, Phase, Records, ReleaseResult,
+    AcquirePlan, AcquireResult, Action, HostFacts, HostMark, Millis, Phase, Records, ReleaseResult,
     Settings, State,
 };
 
@@ -85,7 +85,7 @@ pub struct Sim {
     /// What is on disk: the records of the last `Save` that ran.
     pub saved: Records,
     /// The registry's marks by host name.
-    pub marks: BTreeMap<String, Mark>,
+    pub marks: BTreeMap<String, HostMark>,
     /// How many requests wait this tick.
     pub waiting: usize,
     /// How many ticks the registry's view is incomplete for after a restart.
@@ -96,8 +96,8 @@ pub struct Sim {
     pub window_at_acquire: Vec<u64>,
     /// The names of the machines released, in the order the calls were made.
     pub released: Vec<String>,
-    /// Whether the agent of a machine that only an orphan record knows never says hello: its
-    /// token was minted by a scaler whose records are lost.
+    /// Whether the agent of a machine that only an orphan record knows never says hello: it was
+    /// launched by a scaler whose records are lost.
     pub silent_orphans: bool,
     /// Every answer the cloud gave an acquire, in order.
     pub answers: Vec<Acquired>,
@@ -201,7 +201,7 @@ impl Sim {
             offer: plan.offer.clone(),
             lifetime: plan.lifetime,
             labels: Vec::new(),
-            payload: BootPayload::new(format!("token-of-{}", plan.name)),
+            payload: BootPayload::new(format!("payload-of-{}", plan.name)),
         });
         if answer == Acquired::Unknown {
             let landed = self.fake.launched() > before;
@@ -285,19 +285,19 @@ impl Sim {
                     });
                 }
                 Action::Drain(name) => {
-                    self.marks.insert(name, Mark::Draining);
+                    self.marks.insert(name, HostMark::Draining);
                 }
                 Action::Retire(name) => {
-                    self.marks.insert(name, Mark::Draining);
+                    self.marks.insert(name, HostMark::Draining);
                 }
                 Action::Undrain(name) => {
                     self.marks.remove(&name);
                 }
                 Action::ReleaseHost(name) => {
                     let quiet =
-                        [None, Some(Mark::Draining)].contains(&self.marks.get(&name).copied());
+                        [None, Some(HostMark::Draining)].contains(&self.marks.get(&name).copied());
                     if quiet {
-                        self.marks.insert(name, Mark::Releasing);
+                        self.marks.insert(name, HostMark::Releasing);
                     }
                 }
                 Action::Release { host, id } => {
@@ -308,7 +308,7 @@ impl Sim {
                 Action::RemoveHost(name) => {
                     self.marks.remove(&name);
                 }
-                Action::Mint { .. } | Action::Revoke(_) | Action::ForgetNetwork(_) => {}
+                Action::ForgetNetwork(_) => {}
             }
         }
         self.clock.advance(TICK);

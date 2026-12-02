@@ -1,8 +1,12 @@
-//! The lease port of the hook on a machine ([`MachineLease`]) when the transport fails or the
-//! server answers what is not a reading: the request limit it is given and its range, a server
-//! that is down, one that stalls before the head, in the middle of the body or in the TLS
-//! handshake, a call answered after a timeout on the same port, the answers that are and are not
-//! the typed unknown host, and an older server's reading. The steps that loop on the server run
+//! The lease port of the hook on a machine ([`MachineLease`], and the own-host client it is made
+//! of) when the transport fails or the server answers what is not a reading: the request limit it
+//! is given and its range, a server that is down, one that stalls before the head, in the middle
+//! of the body or in the TLS handshake, a call answered after a timeout on the same port, the
+//! answers that are and are not the typed unknown host, an older server's reading, and a server that drops the
+//! connection while it restarts. The
+//! servers that answer wrongly are plain-HTTP stubs, which the host certificate cannot be
+//! presented to: the client over a bearer reads them, and the port itself meets the stubs that
+//! stall in the TLS handshake and the address nothing listens on. The steps that loop on the server run
 //! over the fakes' clock: their bound is the step's, and no test waits for it or measures it.
 
 use std::net::TcpStream;
@@ -14,11 +18,14 @@ use js_agent::own_host::{
 };
 use js_agent::update_hook::{Class, Outcome, POLL_SECS, Reason, step};
 
-use super::lease_port::{all_unreachable, cut_over, lease, reach, short, unreachable, with_lease};
+use super::lease_port::{
+    all_unreachable, all_unusable, cut_over, lease, plain_lease, reach, reach_server, short,
+    unreachable, with_lease,
+};
 use super::lease_stub::{Reply, Stub, closed};
 use super::step_rig::Rig;
 use crate::cordon::http::enrol;
-use crate::jobs::private;
+use crate::host_certs::self_signed;
 use crate::support::Scratch;
 
 /// A host reading of every field, as a current server sends it.
@@ -45,7 +52,7 @@ fn reading() -> HostReading {
     }
 }
 
-/// A token file with a token in it: the stub servers take any bearer.
+/// A token file with a token in it: the plain stub servers take any bearer.
 fn token(files: &Scratch) -> std::path::PathBuf {
     files.write("token", "token-0123456789abcdef", 0o600)
 }
@@ -64,7 +71,7 @@ fn timed_out(url: &str) -> String {
 fn the_limit_the_port_is_given_is_the_one_every_call_is_held_to() {
     let enrolled = enrol("hook_lease_limit_live");
     let url = enrolled.server.url();
-    let params = reach(&url, Some(enrolled.state.clone()), None);
+    let params = reach_server(&enrolled.server);
     let instant = RequestLimit::new(Duration::from_nanos(1)).unwrap();
     for text in all_unreachable(&lease(&params, instant)) {
         assert_eq!(text, timed_out(&url));
@@ -108,7 +115,7 @@ fn a_request_limit_of_zero_or_past_the_maximum_is_refused_by_name() {
     let files = Scratch::new("hook-lease-limit-range");
     let stub = Stub::start(&[Reply::Answer(200, READING)]);
     let longest = RequestLimit::new(MAX_REQUEST_LIMIT).unwrap();
-    let port = lease(&reach(&stub.url, None, Some(token(&files))), longest);
+    let port = plain_lease(&stub.url, &token(&files), longest);
     assert_eq!(port.host().unwrap(), reading());
     assert_eq!(stub.stop(), 1);
 }
@@ -123,7 +130,7 @@ fn a_request_limit_of_zero_or_past_the_maximum_is_refused_by_name() {
 fn a_stall_at_any_point_of_a_call_is_a_timeout_and_the_same_port_is_answered_after_it() {
     let files = Scratch::new("hook-lease-stalls");
     let stub = Stub::start(&[Reply::Silent, Reply::Partial, Reply::Answer(200, READING)]);
-    let port = lease(&reach(&stub.url, None, Some(token(&files))), short());
+    let port = plain_lease(&stub.url, &token(&files), short());
     assert_eq!(unreachable(port.host()), timed_out(&stub.url), "no head");
     assert_eq!(
         unreachable(port.host()),
@@ -138,7 +145,8 @@ fn a_stall_at_any_point_of_a_call_is_a_timeout_and_the_same_port_is_answered_aft
     assert_eq!(stub.stop(), 3);
 
     let tls = Stub::start(&[Reply::Silent]);
-    let port = lease(&reach(&tls.https_url(), None, Some(token(&files))), short());
+    let identity = self_signed(&files, "mac-1");
+    let port = lease(&reach(&tls.https_url(), Some(identity), None), short());
     for text in all_unreachable(&port) {
         assert_eq!(text, timed_out(&tls.https_url()));
     }
@@ -147,21 +155,24 @@ fn a_stall_at_any_point_of_a_call_is_a_timeout_and_the_same_port_is_answered_aft
 
 /// Asserts that a server nothing listens on and one that takes the connection and never
 /// answers both end each call of the port as an unreachable lease, the second as a timeout;
-/// that `prepare` over either refuses with `lease_unreachable`, class environment, and writes no
-/// record; and that `verify` over either looks once per poll and ends at its own bound on the
-/// fakes' clock: 30 s of bound is three pauses and four looks. The silent server counts every
-/// connection, so the three calls, the one look of `prepare` and the four of `verify` each
-/// reached it. It catches a port with no request limit (a step would hang on a silent server
-/// past the updater's timeout), a failure taken as an answer, and a step whose wait is not
-/// bounded by its clock.
+/// that `prepare` over either defers (75) with `lease_unreachable`, class environment, and
+/// writes no record; and that `verify` over either looks once per poll and ends at its own bound
+/// on the fakes' clock: 30 s of bound is three pauses and four looks, and it fails (it runs
+/// after the stop, so it has no deferral). The silent server counts every connection, so the
+/// three calls, the one look of `prepare` and the four of `verify` each reached it. It catches a
+/// port with no request limit (a step would hang on a silent server past the updater's timeout),
+/// a failure taken as an answer, and a step whose wait is not bounded by its clock.
 #[test]
 fn a_server_that_is_down_or_silent_is_a_bounded_unreachable_lease_and_the_steps_end_on_it() {
     let bound = 3 * POLL_SECS;
     let (_held, down) = closed();
+    let down = down.replacen("http://", "https://", 1);
     let silent = Stub::start(&[Reply::Silent]);
+    let silent_url = silent.https_url();
     let files = Scratch::new("hook-lease-port-down");
-    for (url, timeout) in [(down.as_str(), false), (silent.url.as_str(), true)] {
-        let port = lease(&reach(url, None, Some(token(&files))), short());
+    let identity = self_signed(&files, "mac-1");
+    for (url, timeout) in [(down.as_str(), false), (silent_url.as_str(), true)] {
+        let port = lease(&reach(url, Some(identity.clone()), None), short());
         for text in all_unreachable(&port) {
             assert!(
                 text.starts_with(&format!("cannot talk to {url}: ")),
@@ -172,7 +183,7 @@ fn a_server_that_is_down_or_silent_is_a_bounded_unreachable_lease_and_the_steps_
 
         let rig = Rig::new("hook-lease-port-down-prepare");
         let done = with_lease(&rig, &port, step::prepare);
-        assert_eq!(done.outcome, Outcome::Failure, "{done:?}");
+        assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");
         assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
         assert_eq!(done.report.class, Class::Environment);
         assert!(rig.record().is_none(), "nothing was written");
@@ -198,37 +209,6 @@ fn a_server_that_is_down_or_silent_is_a_bounded_unreachable_lease_and_the_steps_
     assert_eq!(silent.stop(), 3 + 1 + 4);
 }
 
-/// Asserts that a 403 `host-credential-required` to a call made with the token file, the state
-/// root holding no host credential, is told with its cause on each of the three calls (the
-/// server's code first, then that this host enrolled with the shared pool token and is to be
-/// enrolled again with a join token), and that the same refusal to a call made with the state
-/// root's host credential keeps the bare code: the cause is not the pool token there. It
-/// catches a refusal that leaves the operator with a bare `lease_unreachable`, or that blames
-/// the pool token of a host that has a credential.
-#[test]
-fn a_host_credential_required_to_the_token_file_names_the_pool_token_as_the_cause() {
-    let files = Scratch::new("hook-lease-pool-token");
-    let body = r#"{"error":"host-credential-required"}"#;
-    let named = LeaseError::Refused(
-        "host-credential-required: no host credential in the state root: this host enrolled with the shared pool token; re-enroll with a join token (docs/runbooks/farm-node-enroll.md)".to_owned(),
-    );
-    let stub = Stub::start(&[Reply::Answer(403, body)]);
-    let port = lease(&reach(&stub.url, None, Some(token(&files))), short());
-    assert_eq!(port.host().unwrap_err(), named);
-    assert_eq!(port.cordon(60).unwrap_err(), named);
-    assert_eq!(port.uncordon().unwrap_err(), named);
-    assert_eq!(stub.stop(), 3);
-    let state = private(&files, "state");
-    files.write("state/host-credential", &"a".repeat(64), 0o600);
-    let stub = Stub::start(&[Reply::Answer(403, body)]);
-    let port = lease(&reach(&stub.url, Some(state), None), short());
-    let bare = LeaseError::Refused("host-credential-required".to_owned());
-    assert_eq!(port.host().unwrap_err(), bare);
-    assert_eq!(port.cordon(60).unwrap_err(), bare);
-    assert_eq!(port.uncordon().unwrap_err(), bare);
-    assert_eq!(stub.stop(), 3);
-}
-
 /// Asserts how each refusal is told on each of the three calls: only a 409 whose code is
 /// `unknown-host` is the typed `UnknownHost`; another 409 code and `unknown-host` under another
 /// status are refusals by their code; a code that is not a string, an empty body and a body
@@ -248,18 +228,129 @@ fn only_a_409_unknown_host_is_the_unknown_host_and_every_other_refusal_keeps_its
         (500, "not json", refused("http-500")),
     ] {
         let stub = Stub::start(&[Reply::Answer(status, body)]);
-        let port = lease(&reach(&stub.url, None, Some(token(&files))), short());
+        let port = plain_lease(&stub.url, &token(&files), short());
         assert_eq!(port.host().unwrap_err(), want, "{status} {body}");
         assert_eq!(port.cordon(60).unwrap_err(), want, "{status} {body}");
         assert_eq!(port.uncordon().unwrap_err(), want, "{status} {body}");
         assert_eq!(stub.stop(), 3);
     }
     let stub = Stub::start(&[Reply::Answer(200, r#"{"error":"unknown-host"}"#)]);
-    let port = lease(&reach(&stub.url, None, Some(token(&files))), short());
-    for text in all_unreachable(&port) {
+    let port = plain_lease(&stub.url, &token(&files), short());
+    for text in all_unusable(&port) {
         assert!(text.starts_with("the answer is not understood: "), "{text}");
     }
     assert_eq!(stub.stop(), 3);
+}
+
+/// A reading that is also the reply to a cordon: the host, idle and live, not cordoned before.
+const CORDONABLE: &str = r#"{"id":"mac-1","state":"live","epoch":3,"session_started_ms":5000,"leases":0,"releasing":false,"agent_version":"1.4.0","runtime":"crun","already_cordoned":false}"#;
+
+/// What a deferral on a server that dropped the connection says after the client's words.
+const NO_ANSWER: &str = ": the lease server did not answer (it may be restarting); nothing was \
+     stopped, and the step can run again once it answers";
+
+/// Asserts the deferral of a `prepare` over a server that drops the connection, as the job
+/// service's server does while it restarts: exit 75, `lease_unreachable`, class environment, the
+/// params' retry, reversible, and a detail that is the client's words and then [`NO_ANSWER`].
+fn deferred_on(done: &js_agent::update_hook::Done, rig: &Rig, url: &str) {
+    assert_eq!(done.outcome, Outcome::Deferred, "{done:?}");
+    assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
+    assert_eq!(done.report.class, Class::Environment);
+    assert_eq!(
+        done.report.retry_after_secs,
+        Some(rig.params.defer_retry_secs)
+    );
+    assert!(done.report.reversible);
+    let detail = done.report.detail.as_deref().unwrap_or_default();
+    assert!(
+        detail.starts_with(&format!("cannot talk to {url}: ")),
+        "{detail}"
+    );
+    assert!(detail.ends_with(NO_ANSWER), "{detail}");
+}
+
+/// Asserts that a server that reads the request and closes the connection without answering is
+/// an unreachable lease on each of the three calls; that `prepare` over it defers with nothing
+/// recorded, both when the first reading is dropped and when the cordon is (the record then
+/// holds the cordon marked before the ask, unconfirmed); and that a rerun over the same port,
+/// once the server answers, places the cordon, confirms it and succeeds. The server counts each
+/// connection: one dropped reading, then the reading, the cordon and the wait's reading; then a
+/// reading answered, a dropped cordon, and the cordon and the wait's reading of the rerun. It
+/// catches an update that fails, and needs a person to retry it, when the job service's server
+/// restarts in the same release as the agent.
+#[test]
+fn a_server_that_drops_the_connection_defers_prepare_and_the_rerun_succeeds_once_it_answers() {
+    let files = Scratch::new("hook-lease-dropped");
+    let dropping = Stub::start(&[Reply::Dropped]);
+    let port = plain_lease(&dropping.url, &token(&files), short());
+    for text in all_unreachable(&port) {
+        assert!(
+            text.starts_with(&format!("cannot talk to {}: ", dropping.url)),
+            "{text}"
+        );
+    }
+    assert_eq!(dropping.stop(), 3);
+
+    let stub = Stub::start(&[Reply::Dropped, Reply::Answer(200, CORDONABLE)]);
+    let port = plain_lease(&stub.url, &token(&files), short());
+    let rig = Rig::new("hook-lease-dropped-reading");
+    deferred_on(&with_lease(&rig, &port, step::prepare), &rig, &stub.url);
+    assert!(rig.record().is_none(), "nothing was written");
+    let done = with_lease(&rig, &port, step::prepare);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    let cordon = rig.record().unwrap().cordon;
+    assert!(cordon.placed && !cordon.provisional, "{cordon:?}");
+    assert_eq!(stub.stop(), 4);
+
+    let stub = Stub::start(&[
+        Reply::Answer(200, CORDONABLE),
+        Reply::Dropped,
+        Reply::Answer(200, CORDONABLE),
+    ]);
+    let port = plain_lease(&stub.url, &token(&files), short());
+    let rig = Rig::new("hook-lease-dropped-cordon");
+    deferred_on(&with_lease(&rig, &port, step::prepare), &rig, &stub.url);
+    let cordon = rig.record().unwrap().cordon;
+    assert!(cordon.placed && cordon.provisional, "{cordon:?}");
+    let done = with_lease(&rig, &port, step::prepare);
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    let cordon = rig.record().unwrap().cordon;
+    assert!(cordon.placed && !cordon.provisional, "{cordon:?}");
+    assert_eq!(stub.stop(), 2 + 3);
+}
+
+/// Asserts that a server that answers `prepare`'s reading with a refusal fails the step (exit 1,
+/// `lease_unreachable`, class environment, the refusal's code in the detail) and writes no
+/// record, for a refused credential, a host the server does not know and a server error: a
+/// server that answered is not restarting, and retrying would not change its answer. It catches
+/// a deferral that would retry a live server's refusal for ever.
+#[test]
+fn a_server_that_answers_prepare_with_a_refusal_fails_it() {
+    let files = Scratch::new("hook-lease-refused-prepare");
+    for (status, body, detail) in [
+        (
+            403,
+            r#"{"error":"certificate-host-mismatch"}"#,
+            "refused: certificate-host-mismatch",
+        ),
+        (
+            409,
+            r#"{"error":"unknown-host"}"#,
+            "unknown host (409 unknown-host): the lease server has not heard this host say hello since it started",
+        ),
+        (500, "", "refused: http-500"),
+    ] {
+        let stub = Stub::start(&[Reply::Answer(status, body)]);
+        let port = plain_lease(&stub.url, &token(&files), short());
+        let rig = Rig::new("hook-lease-refused-prepare");
+        let done = with_lease(&rig, &port, step::prepare);
+        assert_eq!(done.outcome, Outcome::Failure, "{done:?}");
+        assert_eq!(done.report.reason, Some(Reason::LeaseUnreachable));
+        assert_eq!(done.report.class, Class::Environment);
+        assert_eq!(done.report.detail.as_deref(), Some(detail));
+        assert!(rig.record().is_none(), "nothing was written");
+        assert_eq!(stub.stop(), 1);
+    }
 }
 
 /// Asserts that a reading from a server that sends only the fields every server has sent (a
@@ -270,7 +361,7 @@ fn only_a_409_unknown_host_is_the_unknown_host_and_every_other_refusal_keeps_its
 fn an_older_servers_reading_of_an_awaiting_host_is_read_with_its_absent_fields() {
     let files = Scratch::new("hook-lease-older");
     let stub = Stub::start(&[Reply::Answer(200, OLDER)]);
-    let port = lease(&reach(&stub.url, None, Some(token(&files))), short());
+    let port = plain_lease(&stub.url, &token(&files), short());
     assert_eq!(
         port.host().unwrap(),
         HostReading {

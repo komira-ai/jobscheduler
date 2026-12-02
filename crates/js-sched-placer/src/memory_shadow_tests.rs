@@ -97,6 +97,7 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         flat_millis: 1_000,
         memory_bytes: SHORT_FLAT,
         key: None,
+        kind: None,
         memory_key: Some(JobSizes::key_of(class)),
         started_ms: Some(NOW_MS - age_ms),
     };
@@ -265,6 +266,7 @@ fn a_job_that_exceeds_its_profile_is_recorded_as_a_projection_too_low_and_carrie
         checks: 2,
         too_low: 1,
         short_bytes: 6 * GIB - margined(2048),
+        ..HostMemoryShadow::default()
     };
     assert_eq!(seen, expected);
     assert_eq!(

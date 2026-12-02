@@ -5,9 +5,14 @@
 # one check its ruleset requires is `all-passed`, which needs every other job here: a merge
 # group runs this whole workflow on the commit main would move to, and `all-passed` fails
 # unless every job it needs passed (a skipped or cancelled job fails it too, so nothing reaches
-# main untested). No job is kept off a merge group, and no step either but the Cargo cache
-# saves (main's alone); crates/xtask/tests/merge_queue holds the trigger, the job conditions,
-# the concurrency key and the bases read here to that.
+# main untested). No job is kept off a merge group but `queue-run` (a push's alone, whose answer
+# is empty elsewhere, so every other job runs), and no step either but the Cargo cache saves
+# (main's alone); crates/xtask/tests/merge_queue holds the trigger, the job conditions, the
+# concurrency key and the bases read here to that.
+#
+# A push to main does not test again a tree its merge group's run already passed: `queue-run`
+# looks the tree up, and when it answers `reused=true` every other job is skipped and
+# `all-passed` lets those skips pass (see `queue-run` and `all-passed` below, and docs/ci.md).
 #
 # The Cargo cache (registry, git checkouts and target) is keyed on the runner, the job,
 # Cargo.lock and rust-toolchain.toml. Every job restores it except `deny`, `test` and the
@@ -88,6 +93,52 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # Whether this push to main takes the result of the merge queue's run of the same tree instead
+  # of running every job again (`cargo xtask queue-run`, crates/xtask/src/queue_run.rs). The
+  # queue squash-merges a pull request onto exactly the tree its merge group tested, so the push
+  # that follows would test that tree a second time. The answer is `reused=true` (and the run's
+  # id in `run`) only when a run of this workflow from a merge group of main has the pushed
+  # commit's tree, completed with success, and passed every job below in its latest attempt;
+  # this run is its first attempt (a re-run runs everything); and the push changes none of the
+  # files the jobs' caches are keyed on (Cargo.lock, rust-toolchain.toml and this file, which
+  # pins the tools), since only a push to main saves those caches. Every other job then is
+  # skipped, and the lookup's step names the run and the tree it reused. Anything else (a
+  # direct push, another tree, a run that failed, a job missing from it, a record that cannot
+  # be read) answers `reused=false`, and every job runs as before. It runs on a push alone: a
+  # pull request and a merge group skip it, its answer is empty there, and every job runs. xtask
+  # is built in a step of its own, without the token; the step that holds it (`actions: read`,
+  # to read the runs and their jobs) runs that binary and builds nothing. A record it cannot
+  # read is `reused=false`, not a failure; the job fails only when its checkout, toolchain or
+  # build does, and then every other job still runs (`!cancelled()`) while `all-passed` shows
+  # the failure. A cache entry of an unchanged key that GitHub evicted is saved again only by a
+  # push that runs its job: a re-run of the push's run, which is never reused, saves it.
+  queue-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ github.event_name == 'push' }}
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reused: ${{ steps.lookup.outputs.reused }}
+      run: ${{ steps.lookup.outputs.run }}
+    steps:
+      # The whole history: the files changed since the commit main was at before the push.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo build -p xtask --locked
+      - id: lookup
+        name: Look the pushed tree up among the merge queue's passed runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: target/debug/xtask queue-run --repo "$REPO" --workflow ci.yml --job lint --job test --job state-postgres --job live-podman --job agent-privilege --job crun-rootless --job crun-root --job agent-egress --job deny --job coverage-shard --job coverage --job all-passed --key-input Cargo.lock --key-input rust-toolchain.toml --key-input .github/workflows/ci.yml --before "$BEFORE" --attempt "$ATTEMPT" --github-output "$GITHUB_OUTPUT"
+
   # Lint also carries the site steps: it is the shorter job (it runs no tests, so the Rust
   # tests in `test` are not delayed), and the decision is made in a step of the job itself,
   # with the history the diff needs, rather than waiting on the `changes` job, which would
@@ -97,6 +148,8 @@ jobs:
     # The macOS clippy below is a second clippy of the workspace; a cold one takes about as long
     # as the first.
     timeout-minutes: 45
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     env:
@@ -230,6 +283,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     strategy:
@@ -335,6 +390,8 @@ jobs:
   state-postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     services:
@@ -386,6 +443,8 @@ jobs:
   live-podman:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     env:
@@ -449,6 +508,8 @@ jobs:
   agent-privilege:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     env:
@@ -517,7 +578,8 @@ jobs:
       - name: Run js-contain's Oci under a root daemon, as the job user, with the AppArmor restriction on
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-contain --test root_daemon --locked -- --ignored --nocapture --test-threads=1 --skip counter_run
       # `js-agent image-pull` as root: the image from an in-process registry, unpacked by the
-      # agent's own binary in a helper container run as the job user, published read-only.
+      # agent's own binary in a helper container run as the job user, published read-only;
+      # and the registry fetch in a process of its own, run as the job user.
       - name: Run js-agent image-pull as root against the real crun
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-agent --test pull_root --locked -- --ignored --nocapture --test-threads=1
       # The counter-run of the copy control: with the restriction off the same copy of crun
@@ -564,6 +626,8 @@ jobs:
   crun-rootless:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     steps:
@@ -596,6 +660,8 @@ jobs:
   crun-root:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     steps:
@@ -637,6 +703,8 @@ jobs:
   agent-egress:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     steps:
@@ -699,6 +767,8 @@ jobs:
   deny:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     env:
@@ -766,6 +836,8 @@ jobs:
   coverage-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    needs: queue-run
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     strategy:
@@ -849,10 +921,31 @@ jobs:
       # under one name, and keeps the `.profraw` ending so that `coverage` can hand it to
       # `cargo llvm-cov report` beside the other shards' profiles: llvm-profdata, which merges
       # them there, reads raw and indexed profiles alike, by their content. It is written
-      # even when a test failed, so the report still shows what ran.
+      # even when a test failed, so the report still shows what ran. A raw profile cut short
+      # (a process killed as it wrote its profile) is left out of it by name, counted, and
+      # copied into `<out>.left-out`; when llvm-profdata refuses the merge, the step's error
+      # names each profile it refuses alone.
       - name: Merge this shard's profiles into one
+        id: merge
         if: ${{ !cancelled() }}
         run: cargo "+$COVERAGE_TOOLCHAIN" xtask merge-profiles --dir target/llvm-cov-target --out "target/jobscheduler-shard-${{ matrix.shard }}.profraw"
+      # The raw profiles the merge left out as cut short, kept a week so each can be read;
+      # nothing is uploaded when none was. The attempt's number keeps a re-run's apart.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-left-out-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: target/jobscheduler-shard-${{ matrix.shard }}.profraw.left-out
+          if-no-files-found: ignore
+          retention-days: 7
+      # When the merge fails, every raw profile it was given, kept a week so the one
+      # llvm-profdata refuses can be read.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() && steps.merge.outcome == 'failure' }}
+        with:
+          name: coverage-raw-profiles-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: target/llvm-cov-target/*.profraw
+          retention-days: 7
       # Kept a day: `coverage`, later in this run, is its only reader.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
@@ -869,10 +962,10 @@ jobs:
   # the shards' profiles beside them, and reports as one run of every test would.
   # A shard whose profile is missing fails its download step by name.
   coverage:
-    needs: coverage-shard
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: [queue-run, coverage-shard]
+    if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     env:
@@ -1024,10 +1117,14 @@ jobs:
   # The one check main's ruleset requires, for a pull request and for a merge group alike: it
   # needs every other job of this workflow and passes only when each of them passed. It runs
   # whatever they did (`always()`), so a failed, cancelled or skipped job is a red check here,
-  # never a missing one, and a skipped job cannot count as a passed required check. It checks
-  # out nothing and runs no repository code.
+  # never a missing one, and a skipped job cannot count as a passed required check. The one
+  # skip it lets pass is the one `queue-run` asked for: on a push whose tree a merge group's
+  # run already passed (`reused=true`) every job but `queue-run` is skipped, and that is this
+  # check's pass on the push. `queue-run` itself is skipped on every pull request and merge
+  # group, so its own skip is not read; its failure is. It checks out nothing and runs no
+  # repository code.
   all-passed:
-    needs: [lint, test, state-postgres, live-podman, agent-privilege, crun-rootless, crun-root, agent-egress, deny, coverage-shard, coverage]
+    needs: [queue-run, lint, test, state-postgres, live-podman, agent-privilege, crun-rootless, crun-root, agent-egress, deny, coverage-shard, coverage]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1035,5 +1132,5 @@ jobs:
     steps:
       # The run's graph names the job that did not pass.
       - name: A job this check needs did not pass
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || (needs.queue-run.outputs.reused != 'true' && (needs.lint.result == 'skipped' || needs.test.result == 'skipped' || needs.state-postgres.result == 'skipped' || needs.live-podman.result == 'skipped' || needs.agent-privilege.result == 'skipped' || needs.crun-rootless.result == 'skipped' || needs.crun-root.result == 'skipped' || needs.agent-egress.result == 'skipped' || needs.deny.result == 'skipped' || needs.coverage-shard.result == 'skipped' || needs.coverage.result == 'skipped')) }}
         run: exit 1

@@ -88,8 +88,9 @@ pub enum Bookings {
         /// The quantile, in thousandths; `None` for the weighted mean.
         quantile_permille: Option<u64>,
     },
-    /// [`Bookings::Learned`], and a job of a class that passes the four checks of
-    /// `js_sizing::Checks` books its CPU curve over its age instead: each class learns, at
+    /// [`Bookings::Learned`], and a job of a class that has kept a run books its CPU curve over
+    /// its age instead (`js_sizing::Curve::of`, whatever the four checks of `js_sizing::Checks`
+    /// say): each class learns, at
     /// each successful run's end, the CPU series its host recorded ([`Job::cpu_series`]), as
     /// the job service learns it. A job's `booking` stays its flat step; the curve books
     /// beside it ([`Rule::Packed`] places by it, and the outcome's `booked` integrates it). See
@@ -261,7 +262,7 @@ struct Running {
     job: usize,
     /// What it booked.
     booking: Booking,
-    /// The curve it books beside its flat `booking`, when its class passes the checks.
+    /// The curve it books beside its flat `booking`, when its class has kept a run.
     curve: Option<Rc<Curve>>,
     /// Its class's variance of CPU, in millicores squared.
     var: u64,
@@ -690,7 +691,6 @@ impl<'a> World<'a> {
             let alone = best.is_none() && self.stuck(&new, limit);
             self.outcome.alone += usize::from(alone);
             let Some((_, at)) = best.or(alone.then_some((ALONE, 0))) else {
-                self.stall(&new, now);
                 return;
             };
             self.queue.pop_front();
@@ -724,7 +724,6 @@ impl<'a> World<'a> {
         self.outcome.waits.push(wait);
         self.outcome.waited[new.job] = wait;
         self.outcome.curved[new.job] = new.curve.is_some();
-        self.curves.placed();
         let host = &mut self.hosts[at];
         host.bytes += new.booking.bytes;
         host.runs.push(new);

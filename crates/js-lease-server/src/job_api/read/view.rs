@@ -26,6 +26,8 @@
 //! - A layer or a mount from a provider shows its provider's name and its ref as recorded; the
 //!   `mount-provider.<name>` capabilities a submit records beside them have no field and are not
 //!   shown.
+//! - The `unix-sockets` and `local-mounts` capabilities a submit records for a native job are
+//!   shown as its `native` options, which are absent when the job holds neither.
 //! - A job without an image (a root of layers alone) shows an empty image.
 //! - The record keeps every mode, propagation and protocol of a job's mounts and host ports
 //!   in its explicit form, and every host port's job port, as a submit recorded them: they are
@@ -33,6 +35,8 @@
 //!   `layered-rootfs` capability a submit records beside them has no field and is not shown.
 //! - The record keeps the agent's code of a start it refused: it is the job's
 //!   `start_failure_detail`, empty for every other job.
+//! - The record keeps why a job was lost when its end recorded a cause (a host silent past the
+//!   server's `silence_limit`): it is the job's `lost_cause`, unspecified for every other job.
 //! - The record keeps a job's retry policy, which its spec shows as given.
 //! - The record keeps a job's attempts (`docs/design/job-retry-and-completion-callback.md`,
 //!   section 3.7): the job and its result show its current attempt (from 1, also for a row
@@ -48,11 +52,11 @@
 use std::time::Duration;
 
 use js_agent_wire::{HostPort, JobMount, Layer, MountMode, MountSource, PortProtocol, Propagation};
-use js_caps::XCODE;
+use js_caps::{LOCAL_MOUNTS, UNIX_SOCKETS, XCODE};
 use js_jobs::{
     Attempt, AttemptOutcome, CallbackState, CallbackStatus, Isolation, JobCallback, JobEvent,
-    JobRecord, JobResult, JobSpec, JobState, Needs, NetworkPolicy, ResourceUsage, ResultReason,
-    StartFailure,
+    JobRecord, JobResult, JobSpec, JobState, LostCause, Needs, NetworkPolicy, ResourceUsage,
+    ResultReason, StartFailure,
 };
 use js_proto::v1;
 use js_state::StoreTime;
@@ -166,6 +170,7 @@ fn reason(reason: ResultReason) -> v1::ResultReason {
         ResultReason::Memory => v1::ResultReason::Memory,
         ResultReason::Cancelled => v1::ResultReason::Cancelled,
         ResultReason::InputFailed => v1::ResultReason::InputFailed,
+        ResultReason::HostMemory => v1::ResultReason::HostMemory,
     }
 }
 
@@ -218,6 +223,16 @@ fn needs(needs: &Needs) -> v1::Needs {
 /// The capability `key` of `spec`, when it holds one.
 fn capability(spec: &JobSpec, key: &str) -> Option<String> {
     spec.constraints.capabilities.get(key).cloned()
+}
+
+/// The native options the `unix-sockets` and `local-mounts` capabilities of `spec` state;
+/// `None` when it holds neither.
+fn native(spec: &JobSpec) -> Option<v1::NativeOptions> {
+    let options = v1::NativeOptions {
+        unix_sockets: capability(spec, UNIX_SOCKETS).is_some(),
+        local_mounts: capability(spec, LOCAL_MOUNTS).is_some(),
+    };
+    (options.unix_sockets | options.local_mounts).then_some(options)
 }
 
 /// The accelerator the `accelerator.*` capabilities of `spec` state; `None` when they state
@@ -346,6 +361,7 @@ fn spec(id: &str, spec: &JobSpec, priority: i32) -> v1::JobSpec {
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect(),
         host_ports: spec.host_ports.iter().map(host_port).collect(),
+        native: native(spec),
         layers: spec.layers.iter().map(layer).collect(),
         mounts: spec.mounts.iter().map(mount).collect(),
         history_key: spec
@@ -437,6 +453,15 @@ pub(crate) fn job(job: &JobRecord) -> v1::Job {
             .map(millis),
         callback_status: None,
         dropped_attempts: job.attempt.dropped(),
+        lost_cause: lost_cause(job.lost_cause).into(),
+    }
+}
+
+/// The cause the job service shows for `cause`, a lost job's; unspecified for none.
+fn lost_cause(cause: Option<LostCause>) -> v1::LostCause {
+    match cause {
+        Some(LostCause::HostSilent) => v1::LostCause::HostSilent,
+        None => v1::LostCause::Unspecified,
     }
 }
 

@@ -116,9 +116,10 @@ struct Operation {
     /// Its leases lost ([`RequeueReason::is_loss`]), counted toward the cap
     /// ([`Scheduler::with_loss_requeues`]).
     losses: u32,
-    /// When it last entered the queue: its submission, or the give-up of its lease, unless
-    /// put back keeping it ([`Scheduler::unplace_keeping_queued_at`]) or restored
-    /// ([`Scheduler::restore_whole`]); [`Scheduler::queue_snapshot`] ages the queue from it.
+    /// When it entered the queue: its submission, kept through every give-up of a lease (each
+    /// one the farm's fault, [`RequeueReason`]), or the moment a lease was put back without
+    /// keeping it ([`Scheduler::unplace`]), unless restored ([`Scheduler::restore_whole`]);
+    /// [`Scheduler::queue_snapshot`] ages the queue from it.
     queued_at: FarmTime,
     /// While its memory is one a key floor raised: what it booked before and the raise
     /// ([`Scheduler::reclamp_key_floor`] undoes the raise when no live worker is large
@@ -528,7 +529,10 @@ impl Scheduler {
         op.gave_up = false;
     }
 
-    /// Releases `operation`'s holding and puts it back in the queue, recording why.
+    /// Releases `operation`'s holding and puts it back in the queue, recording why. It keeps its
+    /// place: the queue is ordered by urgency and then by operation id, which a requeue keeps,
+    /// and its queue time stays its submission, since every give-up is the farm's fault, not
+    /// the work's (a lost lease, a rerun after a kill for memory, a `Start` that never ran).
     fn requeue(&mut self, id: OperationId, reason: RequeueReason) {
         let given_up = self.ops[&id]
             .state
@@ -550,7 +554,6 @@ impl Scheduler {
         // Only an operation that holds a lease is requeued, so every call is a give-up.
         op.losses += u32::from(reason.is_loss());
         op.state = OpState::Queued;
-        op.queued_at = self.now;
         self.queue.insert((Reverse(op.request.qos.clone()), id));
     }
 
@@ -678,6 +681,7 @@ impl Scheduler {
                 not_whole: key_raised,
                 only: self.backfill.only(id),
                 judged: self.backfill.judged(id),
+                memory_judged: self.backfill.memory_judged(id),
                 cost,
                 profile: profile.clone(),
                 lease,
@@ -822,6 +826,7 @@ impl Scheduler {
                     not_whole: key_raised,
                     only: self.backfill.only(id),
                     judged: self.backfill.judged(id),
+                    memory_judged: self.backfill.memory_judged(id),
                     cost,
                     profile,
                     lease,

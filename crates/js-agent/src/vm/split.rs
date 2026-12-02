@@ -2,6 +2,7 @@
 //! VM kind ([`label::KIND`]) goes to the [`VmRuntime`]; every other run, and every
 //! question about the host, goes to the runtime the agent had without VMs.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -84,6 +85,23 @@ impl Runtime for WithVms {
 
     fn stop(&mut self, id: &RunHandle, grace: Duration) -> Result<(), RuntimeError> {
         self.owner(id).stop(id, grace)
+    }
+
+    /// The other runtime's runs together, in one call of its own; the VM ones one after the
+    /// other, as a host runs one VM at a time.
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        let others: Vec<RunHandle> = ids
+            .iter()
+            .filter(|id| !self.vms.holds(id))
+            .cloned()
+            .collect();
+        let mut stopped = self.other.stop_all(&others, grace).into_iter();
+        ids.iter()
+            .map(|id| match self.vms.holds(id) {
+                true => self.vms.stop(id, grace),
+                false => stopped.next().unwrap_or(Ok(())),
+            })
+            .collect()
     }
 
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
@@ -219,6 +237,16 @@ impl Runtime for WithVms {
         self.other.mounts_of(run_id)
     }
 
+    /// The other runtime's: the mount roots are its, and a VM run mounts none.
+    fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
+        self.other.gone_roots(now_ms)
+    }
+
+    /// The other runtime's: the mount roots are its, and a VM run mounts none.
+    fn served_roots(&self) -> Vec<String> {
+        self.other.served_roots()
+    }
+
     /// The other runtime's: a VM run has no input of the host, and the other runtime
     /// holds none of it.
     fn input_failure(&self, id: &RunHandle) -> Option<String> {
@@ -228,6 +256,12 @@ impl Runtime for WithVms {
     /// The other runtime's: a VM's end is never held.
     fn ends_held(&self, id: &RunHandle) -> bool {
         self.other.ends_held(id)
+    }
+
+    /// The other runtime's: a VM tells no kill for its host's memory, and the other runtime
+    /// holds none of its runs.
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        self.other.host_memory_kill(id)
     }
 
     fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {

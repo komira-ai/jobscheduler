@@ -73,13 +73,15 @@ struct Held {
     placed: bool,
 }
 
-/// One answered call: when it came (milliseconds from the fake's start), its method, and its
-/// answer (`ok`, `unavailable`, `invalid` or `precondition`).
+/// One answered call: when it came (milliseconds from the fake's start), its method, its
+/// answer (`ok`, `unavailable`, `invalid` or `precondition`) and the principal class its source
+/// named (`trusted` or `untrusted`; none for a call with no source, or a source naming none).
 #[derive(Debug, PartialEq, Eq)]
 struct Call {
     at_ms: u64,
     method: &'static str,
     answer: &'static str,
+    principal: Option<&'static str>,
 }
 
 /// The fake's state.
@@ -154,8 +156,22 @@ impl Store {
             at_ms,
             method,
             answer: answer_label,
+            principal: None,
         });
         answer
+    }
+
+    /// How many calls are recorded.
+    pub(crate) fn recorded(&self) -> usize {
+        self.calls.len()
+    }
+
+    /// Notes `principal` on every call recorded after the first `from`: the one call a request
+    /// just made, or none when it is waiting.
+    pub(crate) fn note(&mut self, from: usize, principal: Option<&'static str>) {
+        for call in self.calls.iter_mut().skip(from) {
+            call.principal = principal;
+        }
     }
 
     /// The placements alive.
@@ -273,11 +289,16 @@ impl Store {
         self.record(at_ms, "Sweep", answer)
     }
 
-    /// Every call answered, one line each: `<at_ms> <method> <answer>`, in the order answered.
+    /// Every call answered, one line each: `<at_ms> <method> <answer>`, then ` <principal>` for
+    /// a call whose source named a principal class, in the order answered.
     pub(crate) fn calls(&self) -> String {
         let mut text = String::new();
         for call in &self.calls {
-            let _ = writeln!(text, "{} {} {}", call.at_ms, call.method, call.answer);
+            let _ = write!(text, "{} {} {}", call.at_ms, call.method, call.answer);
+            if let Some(principal) = call.principal {
+                let _ = write!(text, " {principal}");
+            }
+            text.push('\n');
         }
         text
     }
@@ -386,6 +407,32 @@ mod tests {
         assert_eq!(
             store.calls(),
             "0 Prepare ok\n0 Prepare ok\n0 Mount ok\n1 Mount unavailable\n2 Mount ok\n3 Mount ok\n4 Mount unavailable\n"
+        );
+    }
+
+    /// Asserts the principal class noted on the call a request just made is listed after its
+    /// answer, that a call with none noted lists none, and that a request that records no
+    /// call (a stalled `Mount`) notes none on an earlier one. Catches a class noted on a call
+    /// of another request, and a line whose columns move when a class is given.
+    #[test]
+    fn a_principal_noted_on_a_call_is_listed_after_its_answer() {
+        let mut store = Store::new(2, RefuseAt::Mount);
+        let before = store.recorded();
+        assert_eq!(store.prepare(1, key("js.a", 0), "cas/l/1"), Ok(()));
+        store.note(before, Some("trusted"));
+        let before = store.recorded();
+        assert_eq!(store.prepare(2, key("js.b", 0), "cas/l/1"), Ok(()));
+        store.note(before, None);
+        store.set_mode(Mode::Stalled);
+        let before = store.recorded();
+        assert_eq!(store.mount(3, &key("js.b", 0), false), Ok(Mounted::Wait));
+        store.note(before, Some("untrusted"));
+        let before = store.recorded();
+        assert_eq!(store.release(4, &key("js.a", 0)), Ok(()));
+        store.note(before, Some("untrusted"));
+        assert_eq!(
+            store.calls(),
+            "1 Prepare ok trusted\n2 Prepare ok\n4 Release ok untrusted\n"
         );
     }
 

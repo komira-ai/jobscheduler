@@ -1,13 +1,13 @@
 # The shape of the control host's js-server command line: the arguments its stack gives the
-# js-lease-server image, one a line, in the same order, with the same kinds of value. The
-# control host runs the image as uid and gid 65532, with a read-only root file system, every
-# capability dropped, a tmpfs at /tmp, its secrets under /run/secrets and its configuration files
-# under /etc/js-lease-server; the black-box test starts the container the same way. What
-# differs is the network: the control host listens on all addresses of an overlay network behind
-# a proxy, and the test listens on this host's loopback (Docker's host network), on ports it
-# picks (the placeholders). The store is the other difference: a Postgres database there, and
-# here a SQLite file in the state directory, which the store file names; the one line marked as
-# the test's own below lets the server take it.
+# js-lease-server image, one a line, in the same order, with the same kinds of value. What differs
+# is where things are: the control host listens on all addresses of an overlay network behind a
+# proxy and keeps its secrets under /run/secrets, its configuration files under
+# /etc/js-lease-server and its state under /var/lib/js-lease-server, while the black-box driver
+# runs this repository's js-lease-server on the job's loopback, on ports it picks, with those
+# three directories in its own scratch directory (the placeholders). The store is the other
+# difference: a Postgres database there, and here a SQLite file in the state directory, which the
+# store file names; the line marked as the test's own below lets the server take it. The last
+# lines, also the test's own, add the pool the agent joins.
 #
 # When the control host's command line gains, loses or changes an argument, change this file in
 # the same way.
@@ -20,29 +20,33 @@
 --metrics-listen
 127.0.0.1:{metrics_port}
 --tls-cert
-/etc/js-lease-server/tls.pem
+{etc}/tls.pem
 --tls-key
-/run/secrets/tls.key
+{secrets}/tls.key
 --state-file
-/var/lib/js-lease-server/leases.toml
+{state}/leases.toml
 --boot
 resume
 --token-file
-/run/secrets/token
+{secrets}/token
 --agent-pool-config
-/etc/js-lease-server/pool.toml
+{etc}/pool.toml
 --agent-pool-config
-/etc/js-lease-server/pool-mac-build.toml
+{etc}/pool-mac-build.toml
 --agent-token-file
-/run/secrets/join-tokens
+{secrets}/join-tokens
 --agent-client-ca
-/etc/js-lease-server/agent-client-ca.pem
+{etc}/agent-client-ca.pem
 --store
-/run/secrets/store.url
+{secrets}/store.url
 # The test's own: the store is a SQLite file, the fake of the control host's Postgres database.
 --allow-sqlite-store
+# The test's own: the pool the agent joins. The farm's job cannot give the agent its runtime (no
+# root), and an agent that runs no job reports none of the farm pools' capabilities.
+--agent-pool-config
+{etc}/pool-no-jobs.toml
 --client-token
-kbf=/run/secrets/kbf-client-token
+kbf={secrets}/kbf-client-token
 --cold-cpu-millis
 4000
 --cold-memory-bytes

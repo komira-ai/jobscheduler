@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
-use js_caps::FULL_DISK_ACCESS;
-use js_jobs::{HOST_JOB_TAINT, ScaleMark};
+use js_caps::{FULL_DISK_ACCESS, MEMORY_CAP_BYTES};
+use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, MemoryHeadroom, Shape};
@@ -96,6 +96,14 @@ pub(crate) struct HostEntry {
     pub(crate) labels: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) agent_version: Option<String>,
+    /// The host's swap size in bytes, as the hello of its session reported it; not written for
+    /// a host whose agent reported none. Swap is never room: nothing books it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) swap_bytes: Option<u64>,
+    /// When the agent program of the host's session started, in whole seconds since the Unix
+    /// epoch, as its hello reported it; not written for a host whose agent reported none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) agent_start_secs: Option<u64>,
     /// Set for a registered host: it has work to finish, so it takes no new work yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     releasing: Option<bool>,
@@ -124,6 +132,11 @@ pub(crate) struct HostEntry {
     /// lifts it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) cordon: Option<CordonListed>,
+    /// How many jobs the host lists that the job store holds no record of (its orphans,
+    /// [`crate::orphans`]): while it lists one the host takes no new job. Not written when
+    /// it is 0.
+    #[serde(skip_serializing_if = "no_orphans")]
+    pub(crate) orphans: u32,
     /// Set for a registered host whose latest heartbeat carried a load: the reading of
     /// its actions control group.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,6 +149,14 @@ pub(crate) struct HostEntry {
     /// as of the same load. `/metrics` reads it; the body does not list it.
     #[serde(skip)]
     pub(crate) actions_oom_events: Option<u64>,
+    /// The host's swap in use, in bytes, as of the same load. `/metrics` reads it; the body
+    /// does not list it.
+    #[serde(skip)]
+    pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the same load. `/metrics` reads
+    /// it; the body does not list it.
+    #[serde(skip)]
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// The cordon of a listed host: when it lapses, and who holds it when a holder placed or took
@@ -271,18 +292,22 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// and the agent's own answer of whether it holds Full Disk Access ([`FULL_DISK_ACCESS`], as its
 /// last hello reported it) where that shape does not name it, so that an operator reads in the
 /// listing which Macs lack the grant in a pool that places by its own shape too. The answer
-/// places nothing (a request cannot name it), so only the listing carries it.
+/// places nothing (a request cannot name it), so only the listing carries it. The memory cap on
+/// the host's jobs ([`MEMORY_CAP_BYTES`]) is listed as the host is placed by it: the one its last
+/// hello reported, or none, whatever the pool's shape names, so an operator reads which hosts the
+/// placer may judge by memory curve.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
     let mut listed = host.shape.capabilities().clone();
-    let reported = host
-        .claim
-        .as_ref()
-        .and_then(|claim| claim.capabilities().get(FULL_DISK_ACCESS));
+    let claimed = host.claim.as_ref().map(Shape::capabilities);
+    let reported = claimed.and_then(|claim| claim.get(FULL_DISK_ACCESS));
     if let Some(state) = reported {
         listed
             .entry(FULL_DISK_ACCESS.to_owned())
             .or_insert_with(|| state.clone());
     }
+    listed.remove(MEMORY_CAP_BYTES);
+    let cap = claimed.and_then(|claim| claim.get(MEMORY_CAP_BYTES));
+    listed.extend(cap.map(|cap| (MEMORY_CAP_BYTES.to_owned(), cap.clone())));
     listed
 }
 
@@ -304,6 +329,8 @@ impl HostEntry {
             capabilities,
             labels: host.labels,
             agent_version: host.agent_version,
+            swap_bytes: host.swap_bytes,
+            agent_start_secs: host.agent_start_secs,
             releasing: Some(host.releasing),
             taint: host.taint,
             mark: host.mark,
@@ -313,9 +340,12 @@ impl HostEntry {
                 expires_at_ms: at.millis(),
                 holder: host.cordon_holder.map(|holder| holder.to_string()),
             }),
+            orphans: 0,
             load: host.load.map(|load| LoadView::of(load, host.load_seconds)),
             cpu_pressure_some_usec: pressure,
             actions_oom_events: host.actions_oom_events,
+            host_swap_used_bytes: host.host_swap_used_bytes,
+            agent_rss_bytes: host.agent_rss_bytes,
         }
     }
 }
@@ -325,8 +355,8 @@ impl HostEntry {
     /// from when it was last heard (live, or lost past the longest grace), the phase it
     /// announced, the shape it is placed on, the capabilities of its claim (the booked shape's
     /// without one), its labels, the mark of its `hostmark/<host>` row and the taint of its
-    /// `taint/<host>` row, and the agent version its hello gave. Its session, cordon and load
-    /// are the registry's of the server that took its hello, and are not listed.
+    /// `taint/<host>` row, and the agent version, swap size and start time its hello gave. Its session,
+    /// cordon and load are the registry's of the server that took its hello, and are not listed.
     fn by_row(seen: Seen) -> Self {
         let record = seen.row.record;
         let state = match seen.lost {
@@ -338,6 +368,7 @@ impl HostEntry {
             ScaleMark::Releasing => HostMark::Releasing,
         });
         let memory = MemoryHeadroom::full(seen.placed.resources().memory_bytes());
+        let orphans = orphans_of(&record);
         let claimed = record.claim.as_ref().unwrap_or(&seen.placed);
         Self {
             id: record.host,
@@ -350,6 +381,8 @@ impl HostEntry {
             capabilities: claimed.capabilities().clone(),
             labels: record.labels,
             agent_version: record.agent_version,
+            swap_bytes: record.swap_bytes,
+            agent_start_secs: record.agent_start_secs,
             releasing: Some(mark == Some(HostMark::Releasing)),
             taint: seen.taint.map(|taint| Taint {
                 reason: HOST_JOB_TAINT.to_owned(),
@@ -360,11 +393,24 @@ impl HostEntry {
             reserved_for: None,
             drain_deadline_ms: None,
             cordon: None,
+            orphans,
             load: None,
             cpu_pressure_some_usec: None,
             actions_oom_events: None,
+            host_swap_used_bytes: None,
+            agent_rss_bytes: None,
         }
     }
+}
+
+/// How many orphans the row `record` holds, saturated at `u32::MAX`.
+fn orphans_of(record: &NodeRecord) -> u32 {
+    u32::try_from(record.state.orphans.len()).unwrap_or(u32::MAX)
+}
+
+/// Whether `count` of orphans is 0: the body leaves the field out then.
+fn no_orphans(count: &u32) -> bool {
+    *count == 0
 }
 
 impl HostList {
@@ -378,11 +424,23 @@ impl HostList {
     /// host in both is listed once, as the registry that holds it sees it.
     pub(crate) fn with_rows(registered: Vec<HostView>, rows: Vec<Seen>) -> Self {
         let held: BTreeSet<HostId> = registered.iter().map(|host| host.id.clone()).collect();
+        // A host's orphans are its row's, whichever server holds its session.
+        let orphans: BTreeMap<HostId, u32> = rows
+            .iter()
+            .map(|seen| (seen.host().clone(), orphans_of(&seen.row.record)))
+            .collect();
         let by_row = rows
             .into_iter()
             .filter(|seen| !held.contains(seen.host()))
             .map(HostEntry::by_row);
-        let mut hosts: Vec<HostEntry> = registered.into_iter().map(HostEntry::registered).collect();
+        let registered = registered.into_iter().map(|host| {
+            let count = orphans.get(&host.id).copied().unwrap_or(0);
+            HostEntry {
+                orphans: count,
+                ..HostEntry::registered(host)
+            }
+        });
+        let mut hosts: Vec<HostEntry> = registered.collect();
         hosts.extend(by_row);
         hosts.sort_by(|a, b| a.id.cmp(&b.id));
         Self { hosts }
@@ -464,6 +522,10 @@ mod tests {
             load: None,
             load_seconds: Default::default(),
             actions_oom_events: None,
+            host_swap_used_bytes: None,
+            agent_rss_bytes: None,
+            swap_bytes: None,
+            agent_start_secs: None,
         }
     }
 
@@ -514,10 +576,12 @@ mod tests {
         }
     }
 
-    /// Asserts that a registered host with a load carries its CPU pressure time and its OOM
-    /// count for `/metrics` (4.5 s of pressure, 3 events), that one with none carries neither,
-    /// and that the body lists neither key either way. It catches a figure read from the wrong
-    /// field, one kept for a host with no load, and a key that leaks into `GET /v1/hosts`.
+    /// Asserts that a registered host with a load carries its CPU pressure time, its OOM count,
+    /// its swap in use and its agent's memory for `/metrics` (4.5 s of pressure, 3 events, 7 MiB
+    /// of swap, 9 MiB of agent), that one with none carries none of them, and that the body
+    /// lists none of their keys either way.
+    /// It catches a figure read from the wrong field, one kept for a host with no load, and a key
+    /// that leaks into `GET /v1/hosts`.
     #[test]
     fn a_host_with_a_load_carries_its_pressure_and_oom_count_for_the_metrics_only() {
         let mut loaded = view(None);
@@ -526,6 +590,8 @@ mod tests {
             ..NodeLoad::default()
         });
         loaded.actions_oom_events = Some(3);
+        loaded.host_swap_used_bytes = Some(7 << 20);
+        loaded.agent_rss_bytes = Some(9 << 20);
         let mut hosts = HostList::of(vec![loaded, view(None)]).hosts;
         let plain = hosts.pop().unwrap();
         let loaded = hosts.pop().unwrap();
@@ -533,9 +599,15 @@ mod tests {
         assert_eq!(loaded.actions_oom_events, Some(3));
         assert_eq!(plain.cpu_pressure_some_usec, None);
         assert_eq!(plain.actions_oom_events, None);
+        assert_eq!(loaded.host_swap_used_bytes, Some(7 << 20));
+        assert_eq!(plain.host_swap_used_bytes, None);
+        assert_eq!(loaded.agent_rss_bytes, Some(9 << 20));
+        assert_eq!(plain.agent_rss_bytes, None);
         let body = serde_json::to_string(&loaded).unwrap();
         assert!(!body.contains("cpu_pressure_some_usec"), "{body}");
         assert!(!body.contains("actions_oom_events"), "{body}");
+        assert!(!body.contains("swap_used"), "{body}");
+        assert!(!body.contains("agent_rss"), "{body}");
     }
 
     /// Asserts that a host that books scratch disk lists it as `shape.disk_bytes`, that a
@@ -612,6 +684,41 @@ mod tests {
         let granted = caps(&[("full-disk-access", "granted")]);
         naming.shape = Shape::new(resources.clone(), granted.clone());
         assert_eq!(listed(naming), granted);
+    }
+
+    /// Asserts the memory cap a registered host is listed with, each map in full: none for a host
+    /// with no claim and for one whose claim reports none, though the pool's shape names one; the
+    /// claim's for a host whose agent reported one (`251658240000`), in place of the pool's; and
+    /// the pool's other capabilities kept. It catches a listing that never shows which hosts
+    /// report a cap, and one that shows a cap the placer does not judge the host by.
+    #[test]
+    fn a_registered_host_lists_the_memory_cap_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |pool: &[(&str, &str)], claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(pool));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let plain = [("arch", "x86_64")];
+        let naming = [("arch", "x86_64"), ("memory-cap-bytes", "1")];
+        let capped = [("memory-cap-bytes", "251658240000"), ("os", "linux")];
+        assert_eq!(listed(host(&plain, None)), caps(&plain));
+        assert_eq!(listed(host(&naming, None)), caps(&plain));
+        assert_eq!(
+            listed(host(&naming, Some(&[("os", "linux")]))),
+            caps(&plain)
+        );
+        let expected = caps(&[("arch", "x86_64"), ("memory-cap-bytes", "251658240000")]);
+        assert_eq!(listed(host(&plain, Some(&capped))), expected);
+        assert_eq!(listed(host(&naming, Some(&capped))), expected);
     }
 
     /// Asserts that the listing is the registry's hosts alone, in id order: hosts viewed `b`

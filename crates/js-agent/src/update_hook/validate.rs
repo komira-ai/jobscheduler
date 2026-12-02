@@ -6,10 +6,11 @@
 //! was not what it should be). A record that fails one is not acted on: the step exits 1 with
 //! the reason `state_invalid` and changes nothing. The exceptions are for a record of another
 //! target that keeps these rules under the params it was written under: `prepare` moves it
-//! aside, not used, when it never took the host or its rollback is complete in effect, and
-//! `rollback` rolls it back with those params when it returns the host to the previous release
-//! the params name (see `step::supersede`). Where the record and the system disagree
-//! about what was done, the system is believed; that is a step's decision and not a rule here.
+//! aside, not used, when it never took the host, its rollback is complete in effect, or the
+//! host has left it for the release the order starts from, and `rollback` rolls it back with
+//! those params when it returns the host to the previous release the params name (see
+//! `step::supersede`). Where the record and the system disagree about what was done, the
+//! system is believed; that is a step's decision and not a rule here.
 
 use std::ffi::OsStr;
 use std::path::Path;

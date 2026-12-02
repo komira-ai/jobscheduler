@@ -275,7 +275,9 @@ fn each_kind_has_its_name() {
             "predicted-memory",
             "booked-memory",
             "cold-cap",
-            "cpu-curve"
+            "cpu-curve",
+            "unread-cpu",
+            "memory-curve"
         ]
     );
 }
