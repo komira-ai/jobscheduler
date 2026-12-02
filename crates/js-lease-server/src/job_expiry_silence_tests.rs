@@ -14,12 +14,12 @@ fn limit_of(rig: &ClientsRig, lines: &str) -> Result<Duration, String> {
         .map_err(|refused| format!("{refused}"))
 }
 
-// Catches a default other than ten minutes, a flag-started server or a file without the key
+// Catches a default other than 30 minutes, a flag-started server or a file without the key
 // that reads another, a key the file sets that does not reach the job pass, and a pool's limits
 // read in place of the server's.
 #[test]
-fn the_silence_limit_is_ten_minutes_unless_the_file_sets_it() {
-    assert_eq!(DEFAULT_SILENCE_LIMIT, Duration::from_secs(10 * 60));
+fn the_silence_limit_is_30_minutes_unless_the_file_sets_it() {
+    assert_eq!(DEFAULT_SILENCE_LIMIT, Duration::from_secs(30 * 60));
     assert_eq!(JobLimits::DEFAULT.silence_limit, DEFAULT_SILENCE_LIMIT);
     let rig = ClientsRig::new("silence_limit_set");
     let flags = rig.config_of_flags(&[]).unwrap();
@@ -32,6 +32,31 @@ fn the_silence_limit_is_ten_minutes_unless_the_file_sets_it() {
     let unset = file("").agents.job_limits;
     let pool = unset.with_silence_limit(Duration::from_secs(45 * 60));
     assert_eq!(set, pool, "a pool's limits moved with the server's key");
+}
+
+// Catches a limit outside what an agent accepts in its welcome, 10 minutes to 7 days, read as
+// the file's: each bound is allowed exactly, and one second beyond either is refused naming the
+// key.
+#[test]
+fn a_silence_limit_outside_ten_minutes_to_seven_days_is_refused_naming_the_key() {
+    let rig = ClientsRig::new("silence_limit_range");
+    let (min, max) = (10 * 60, 7 * 24 * 3600);
+    for secs in [min, min + 1, max - 1, max] {
+        let line = format!("silence_limit = \"{secs}s\"");
+        assert_eq!(
+            limit_of(&rig, &line),
+            Ok(Duration::from_secs(secs)),
+            "{line}"
+        );
+    }
+    for secs in [1, min - 1, max + 1] {
+        let line = format!("silence_limit = \"{secs}s\"");
+        let refused = limit_of(&rig, &line).unwrap_err();
+        assert!(
+            refused.contains("server.silence_limit: must be from 10m to 7d"),
+            "{line}: {refused}"
+        );
+    }
 }
 
 // Catches a server embedded in a simulation that cannot move the limit, or that moves another

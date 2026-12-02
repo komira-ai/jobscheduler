@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use js_agent_wire::{HeldState, PER_JOB_CAPABILITY, RETRY_AFTER_CAP};
+use js_agent_wire::{HeldState, PER_JOB_CAPABILITY, RETRY_AFTER_CAP, SILENCE_BOUND_CAPABILITY};
 use js_conformance::agent::Defect;
 use js_sim::{Event, Node, NodeId, NodeInput, Sim};
 use js_sim_cell::bus::{SERVER, agent_name};
@@ -194,6 +194,23 @@ fn a_hello_is_resent_until_welcomed_and_heartbeats_follow_on_the_interval() {
             (1, "standin-session-1")
         );
     }
+}
+
+/// The hello of a fake agent reports no `silence-bound` capability, even one that speaks the
+/// per-job messages: the fake stops no job for the server's silence, so a server must not end
+/// its jobs for it. Catches a fake agent that claims a bound it does not keep.
+#[test]
+fn a_fake_agents_hello_reports_no_silence_bound() {
+    let (sim, _) = run(job_spec(), Script::plain(), 1_000);
+    let server = stand_in(&sim);
+    let hellos = server.hellos();
+    assert_eq!(hellos.len(), 1);
+    assert!(hellos[0].capabilities.contains_key(PER_JOB_CAPABILITY));
+    assert!(
+        !hellos[0]
+            .capabilities
+            .contains_key(SILENCE_BOUND_CAPABILITY)
+    );
 }
 
 /// A 429 with a `Retry-After` is followed by one hello exactly that wait later, and none

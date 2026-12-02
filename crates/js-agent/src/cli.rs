@@ -329,8 +329,11 @@ pub struct Cli {
     /// error or a proxy's empty answer is not): then it starts nothing until it hears the
     /// server again. Each job that waits to start is not started and is reported
     /// `failed_to_start` with the detail `silence-stop`, and so is every start that comes
-    /// meanwhile. Running jobs run on to their own limits and their results are reported once
-    /// the server answers. By default 300; from 1 to 7200; it must be above the stop grace
+    /// meanwhile. Running jobs run on until the job bound (the server's silence limit, which
+    /// its welcome carries, less the stop grace less 70 seconds, counted from the last 200
+    /// welcome or heartbeat answer), when every job is stopped together; with no limit in
+    /// the welcome they run to their own limits. A value above the job bound less a second is
+    /// cut to that, never refused. By default 300; from 1 to 7200; it must be above the stop grace
     /// plus the server's default grace of 15 seconds, and a welcome whose grace plus the stop
     /// grace is not below it ends the agent. There is no value that turns it off. Not with
     /// `--no-jobs`.

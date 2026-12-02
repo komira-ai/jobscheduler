@@ -74,6 +74,7 @@ pub(crate) fn write_row(jobs: &ServerJobs, row: &Row<'_>, phase: Phase) {
         agent_version: None,
         swap_bytes: None,
         agent_start_secs: None,
+        silence_limit_ms: None,
     };
     jobs.hello_node(&HostId::new(row.host).unwrap(), &hello)
         .unwrap();

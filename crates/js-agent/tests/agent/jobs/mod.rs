@@ -73,6 +73,8 @@ mod refused;
 mod session;
 #[cfg(target_os = "linux")]
 mod silence;
+#[cfg(target_os = "linux")]
+mod silence_bound;
 mod system;
 #[cfg(target_os = "linux")]
 mod taint_health;

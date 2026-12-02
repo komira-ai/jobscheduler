@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
-use js_agent_wire::{HeldState, Outcome, PER_JOB_CAPABILITY};
+use js_agent_wire::{HeldState, Outcome, PER_JOB_CAPABILITY, SILENCE_BOUND_CAPABILITY};
 use js_sim::Sim;
 use js_sim_cell::{AgentKind, AgentSpec, Counter, Ledger, SIM_RUN_IMAGE};
 use js_testkit::dir::TestDir;
@@ -401,4 +401,114 @@ fn a_real_agent_takes_a_job_stop_for_a_job_it_does_not_hold() {
     assert!(launches(&ledger).is_empty());
     assert_eq!(count(&sim, Counter::ReplyInvalid), 0);
     assert_eq!(stand_in(&sim).beat_times(), [1_015, 2_025, 3_035]);
+}
+
+/// The heartbeat interval of the silence tests, and the limit their welcome carries: ten
+/// minutes, the least a server sets. With the lifecycle's stop grace of one second the agent
+/// stops its jobs 529 s after it last heard the server (the limit less the grace and 70 s).
+const SILENT_INTERVAL: u64 = 30_000;
+const SILENT_LIMIT_MS: u64 = 600_000;
+
+/// A start of [`JOB0`] that outlasts the silence tests, with a wall limit that does too.
+fn long_start() -> Value {
+    let mut body = start(JOB0, 100_000_000);
+    body["wall_ms"] = json!(7_200_000);
+    body
+}
+
+/// A script whose first heartbeat starts [`JOB0`] and whose heartbeats from the third on are
+/// answered 503 `state-write-failed`, a refusal with a JSON body: the server is there and
+/// the beat is not applied.
+fn refused_from_the_third_beat() -> Script {
+    let mut script = Script::plain().commands(1, json!([long_start()]));
+    for n in 3..=60 {
+        let refused = BeatAnswer::Refuse {
+            status: 503,
+            code: "state-write-failed",
+        };
+        script = script.beat(n, refused);
+    }
+    script
+}
+
+/// The real agent's hello reports the capability `silence-bound`, though the spec it was
+/// built from does not name it. Catches a real agent that does not tell the server it stops
+/// its jobs for silence, which a server then never ends the jobs of its host for.
+#[test]
+fn a_real_agent_reports_the_silence_bound_capability() {
+    let dir = root("real-agent-silence-capability");
+    let (sim, _) = run(&dir, Script::plain(), 100);
+    let hellos = stand_in(&sim).hellos();
+    assert_eq!(hellos.len(), 1);
+    assert_eq!(
+        hellos[0]
+            .capabilities
+            .get(SILENCE_BOUND_CAPABILITY)
+            .map(String::as_str),
+        Some("true")
+    );
+    assert!(
+        !spec(&dir)
+            .capabilities
+            .contains_key(SILENCE_BOUND_CAPABILITY)
+    );
+}
+
+/// The welcome carries a silence limit of ten minutes and the agent runs a job that ends
+/// by itself in a day. The last 200 heartbeat answer is the second (read at 60 030); every
+/// later heartbeat is answered 503 with a JSON body, which does not restart the count.
+/// The agent still runs the job at 580 000, before its bound (60 030 plus 529 s), and has
+/// stopped it by 640 000: its result is `killed` with the detail `silence-stop`, listed in
+/// a heartbeat after the bound. Catches a 503 that restarts the count (the job would run
+/// until 1 100 s), a real node that never hands the lifecycle the welcome's limit, and one
+/// that never stamps a 200 answer.
+#[test]
+fn a_real_agent_stops_its_job_a_margin_before_the_limit_counted_from_the_last_200() {
+    let dir = root("real-agent-silence-stop");
+    let mut script = refused_from_the_third_beat();
+    script.limits.insert(1, SILENT_LIMIT_MS);
+    let (mut sim, _) = cell(spec(&dir), script, Duration::from_millis(SILENT_INTERVAL));
+    sim.run_until(ms(580_000));
+    let truth = agent(&sim).truth().expect("the agent runs");
+    let running: Vec<String> = truth.jobs.keys().map(ToString::to_string).collect();
+    assert_eq!(running, [JOB0]);
+    sim.run_until(ms(640_000));
+    let truth = agent(&sim).truth().expect("the agent runs");
+    assert!(truth.jobs.is_empty());
+    let beats = stand_in(&sim).beats();
+    let results: Vec<(u64, Outcome, Option<String>)> = beats
+        .iter()
+        .flat_map(|(at, beat)| beat.jobs.iter().map(move |job| (*at, job)))
+        .filter_map(|(at, job)| job.result.as_ref().map(|result| (at, result)))
+        .map(|(at, result)| (at, result.outcome, result.detail.clone()))
+        .collect();
+    let (at, outcome, detail) = results.first().expect("a result was listed").clone();
+    assert!(at > 589_030, "the result came at {at}, before the bound");
+    assert_eq!(outcome, Outcome::Killed);
+    assert_eq!(detail.as_deref(), Some("silence-stop"));
+}
+
+/// The first welcome carries the limit; the second heartbeat is answered 409 `unknown-host`,
+/// so the agent says hello again at once and the second welcome carries none, which clears
+/// the limit. Every later heartbeat is answered 503. The agent still runs the job at
+/// 1 300 000, more than twice the bound after it last heard the server. Catches a welcome
+/// without a limit that leaves the earlier one in force, which would stop a job for a
+/// server that no longer promises to end it.
+#[test]
+fn a_welcome_without_a_limit_clears_the_limit_and_the_real_agent_stops_no_job() {
+    let dir = root("real-agent-silence-cleared");
+    let mut script = refused_from_the_third_beat().beat(
+        2,
+        BeatAnswer::Refuse {
+            status: 409,
+            code: "unknown-host",
+        },
+    );
+    script.limits.insert(1, SILENT_LIMIT_MS);
+    let (mut sim, _) = cell(spec(&dir), script, Duration::from_millis(SILENT_INTERVAL));
+    sim.run_until(ms(1_300_000));
+    assert_eq!(stand_in(&sim).hello_times().len(), 2);
+    let truth = agent(&sim).truth().expect("the agent runs");
+    let running: Vec<String> = truth.jobs.keys().map(ToString::to_string).collect();
+    assert_eq!(running, [JOB0]);
 }

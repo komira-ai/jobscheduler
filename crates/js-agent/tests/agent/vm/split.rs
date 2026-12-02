@@ -165,6 +165,35 @@ fn a_removal_is_asked_of_the_runtime_that_holds_the_run() {
     assert_eq!(gate.removal_asks(&in_vm.0), 0);
 }
 
+/// Asserts that a batch stop hands the other runtime the containers it holds in one call, in
+/// the order given and with the one grace, stops the VM run itself, and answers for every id
+/// in the order the ids came, a VM run between two containers among them. Catches a router
+/// that stops the containers one by one (each would wait its own grace), one that sends a VM
+/// run's id to the other runtime, and answers that come in another order than the ids.
+#[test]
+fn a_batch_stop_is_one_call_to_the_other_runtime_for_its_containers() {
+    let driver = Arc::new(FakeDriver::new().answering(ExecEnd::Exited(2), "vm out", ""));
+    let fake = FakeRuntime::new(&Log::default(), &ManualClock::default());
+    let (other, gate) = Deferring::around(fake.clone());
+    let mut with = WithVms::new(VmRuntime::new(driver.clone()), Box::new(other));
+    let in_vm = with.create_and_start(&spec("run-vm", &["make"])).unwrap();
+    let mut first = spec("run-first", &["make"]);
+    first.labels.remove(label::KIND);
+    let first = with.create_and_start(&first).unwrap();
+    let mut second = spec("run-second", &["make"]);
+    second.labels.remove(label::KIND);
+    let second = with.create_and_start(&second).unwrap();
+    assert_eq!(ended(&mut with, &driver, &in_vm), super::runtime_exit(2));
+
+    let ids = [first.clone(), in_vm, second.clone()];
+    assert_eq!(with.stop_all(&ids, GRACE), [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(
+        gate.stop_batches(),
+        [(vec![first.0.clone(), second.0.clone()], GRACE)]
+    );
+    assert_eq!(fake.stops().len(), 2);
+}
+
 /// Asserts that the create of a VM run is begun by the VM runtime, which answers at once
 /// with its handle, and the create of a run of another kind by the other runtime, so that a
 /// create the other runtime holds pending is answered pending by the router's `poll_create`

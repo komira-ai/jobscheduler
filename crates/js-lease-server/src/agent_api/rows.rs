@@ -55,6 +55,7 @@ use js_types::HostId;
 use tracing::warn;
 
 use super::{Refused, STATE_WRITE_FAILED};
+use crate::admit::reports_silence_bound;
 use crate::agents::{Agents, taints};
 use crate::job_store::ServerJobs;
 use crate::util::blocking;
@@ -233,6 +234,11 @@ pub(crate) fn record_hello(
         return Ok(());
     };
     let own = agents.registry.own_host(host);
+    // The limit is promised only to an agent that reports it counts the silence itself, and the
+    // row and the welcome carry the same number ([`crate::job_loss::lose_silent`] reads the row).
+    let silence_limit_ms = reports_silence_bound(&hello.capabilities)
+        .then(|| u64::try_from(agents.job_limits.silence_limit.as_millis()).unwrap_or(u64::MAX));
+    welcome.silence_limit_ms = silence_limit_ms;
     let row = NodeHello {
         session: Some(SessionDigest::new(session_digest(&welcome.session))),
         pool: hello.pool.clone(),
@@ -244,6 +250,7 @@ pub(crate) fn record_hello(
         agent_version: Some(hello.agent_version.clone()),
         swap_bytes: hello.swap_bytes,
         agent_start_secs: hello.agent_start_secs,
+        silence_limit_ms,
     };
     let cap = agents.registry.pool_cap(&hello.pool).unwrap_or(usize::MAX);
     // The registry admitted the hello into its pool, so it serves the pool and has its grace.

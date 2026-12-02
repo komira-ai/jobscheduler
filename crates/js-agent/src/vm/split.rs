@@ -86,6 +86,23 @@ impl Runtime for WithVms {
         self.owner(id).stop(id, grace)
     }
 
+    /// The other runtime's runs together, in one call of its own; the VM ones one after the
+    /// other, as a host runs one VM at a time.
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        let others: Vec<RunHandle> = ids
+            .iter()
+            .filter(|id| !self.vms.holds(id))
+            .cloned()
+            .collect();
+        let mut stopped = self.other.stop_all(&others, grace).into_iter();
+        ids.iter()
+            .map(|id| match self.vms.holds(id) {
+                true => self.vms.stop(id, grace),
+                false => stopped.next().unwrap_or(Ok(())),
+            })
+            .collect()
+    }
+
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
         self.owner(id).remove(id)
     }
