@@ -1,5 +1,7 @@
 //! The placer the registry tells of its hosts.
 
+use std::collections::BTreeMap;
+
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Shape};
 
@@ -7,7 +9,8 @@ use js_types::{HostId, Shape};
 ///
 /// The registry keeps the admission of hosts, their sessions, taints, cordons and marks; the
 /// placer keeps the picture of the hosts that placing jobs needs. The registry tells it when a
-/// host says hello ([`Placer::host_up`]), when a heartbeat is accepted ([`Placer::heard`]) and
+/// host says hello ([`Placer::host_up`]), when a heartbeat is accepted ([`Placer::heard`],
+/// [`Placer::jobs_memory`]) and
 /// when a host is forgotten or given back ([`Placer::host_gone`]), always under the
 /// registry's own lock; and it asks which hosts the placer holds work on
 /// ([`Placer::holds_work_on`]), so that such a host is not forgotten for being silent. Every
@@ -31,6 +34,18 @@ pub trait Placer: Send + Sync {
     /// registry's lock. The default does nothing.
     fn heard(&self, host: &HostId, load: Option<&NodeLoad>) {
         let _ = (host, load);
+    }
+
+    /// The registry accepted a heartbeat of `host` that is not a late one (its sequence
+    /// number is newer than the newest the registry took in the session, or it has none):
+    /// `memory` is what each job the beat lists as running holds now, in bytes, by job id, as
+    /// the agent reported it ([`js_agent_wire::HeldJob::memory_bytes`]); a running job the
+    /// agent reported no memory of (an agent from before the field, a runtime that records no
+    /// memory) is not in it, and a beat that lists none such gives an empty map. Told after
+    /// [`Placer::heard`] for the same beat, under the registry's lock. The default does
+    /// nothing.
+    fn jobs_memory(&self, host: &HostId, memory: &BTreeMap<String, u64>) {
+        let _ = (host, memory);
     }
 
     /// `host` is no longer listed: it was lost past the pool's retention holding no work of
@@ -60,8 +75,6 @@ impl Placer for Plain {}
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use js_types::Resources;
 
     use super::*;
@@ -78,6 +91,7 @@ mod tests {
         let placer = Plain;
         placer.host_up(&host, &shape);
         placer.heard(&host, None);
+        placer.jobs_memory(&host, &BTreeMap::from([("job-1".to_owned(), 1 << 30)]));
         placer.host_gone(&host);
         assert!(!placer.holds_work_on(&host));
     }

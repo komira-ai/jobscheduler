@@ -218,6 +218,7 @@ pub fn welcome() -> Welcome {
         pool: "builders".into(),
         session: "s3cret-0".into(),
         dispatch_poll: false,
+        silence_limit_ms: None,
     }
 }
 

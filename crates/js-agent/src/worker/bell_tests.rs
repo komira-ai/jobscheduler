@@ -10,6 +10,7 @@ use crate::worker::LeaseAnswers;
 
 fn job(id: &str, state: HeldState) -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: id.to_owned(),
         state,
         result: None,

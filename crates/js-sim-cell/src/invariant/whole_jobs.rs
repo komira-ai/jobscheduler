@@ -17,7 +17,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::{Found, Invariant};
-use crate::jobs::JOB_PREFIX;
+use crate::jobs::item_of_job;
 use crate::jobs::read::state_name;
 use crate::observe::{ItemId, Observations};
 use crate::text;
@@ -38,8 +38,7 @@ pub(super) struct Indices {
 
 /// The item whose job the job front submits as `job`.
 fn item_of(job: &JobId) -> Option<ItemId> {
-    let number = job.as_str().strip_prefix(JOB_PREFIX)?;
-    number.parse().ok().map(ItemId)
+    item_of_job(job.as_str())
 }
 
 impl Indices {

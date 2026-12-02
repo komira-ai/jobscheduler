@@ -204,6 +204,12 @@ process, on a stop and after a crash, so the supervisors and the containers outl
 
 - **A plain stop** (`systemctl stop`) drains: the agent lets its jobs run for up to
   `--drain-wait` seconds, stops them within `--stop-grace`, reports, and exits.
+- **An update that cannot hand over** drains under its own bound when the running agent lists
+  `drain-bound` on the `stops:` line of `js-agent --version`: the update hook waits at most 300 s
+  for the host to be idle, then stops the unit with the `drain-bound` file in the state root, and
+  the agent stops the jobs still running once what is left of the 300 s has passed (each
+  `killed` with the detail `host-stop`, which the lease server runs again on another host) or
+  after `--drain-wait` when that is shorter. A stop that finds no such file waits `--drain-wait`.
 - **An update** hands the jobs over instead (see "Agent updates while jobs run" below): the agent
   hands over in place, or exits within seconds, leaving every job running, and the new agent takes
   them over as after a crash.

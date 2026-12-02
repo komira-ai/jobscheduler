@@ -335,12 +335,15 @@ no job is placed, moved, throttled or killed by it, and the start path is unchan
 - **A host's projection:** 65 slots (64 of 2 s, then from 128 s on), `P(k) = sum_j M_j(k) + R`. A running job is
   projected at each slot ahead as the memory charge charges it (`MemoryCurve::ahead` at its age, each slot the
   larger of the row there and at the next while the job is partway into a slot of its age); and its flat booking
-  throughout when its class has no curve here, or when it named its memory. `R` is what the host's last reading (at
+  throughout when its class has no curve here, or when it named its memory. At every slot it is at least what its
+  agent last reported it holds (a report at most 15 s old, from its own host), never above its flat booking, as the
+  memory charge takes it. `R` is what the host's last reading (at
   most 15 s old) showed beyond `sum_j M_j(0)`, carried to every slot: a job above its profile, or anything else on
   the host, counts against every slot.
 - **The fit rule, with its margin:** a queued job fits a host by curve when `P(k) + B(k)` is within the memory the
-  room holds the host to at every slot, `B` being its own curve's booking (the row of a job at age 0), and the room
-  has space for it on every other axis. The scheduler's load test is not run for it.
+  room holds the host to at every slot, `B` being its own curve's booking (the row of a job at age 0), at its tail
+  slot at least what the live job of its class in its tail that holds the most reports holding (never above its
+  flat booking), as the memory charge takes it, and the room has space for it on every other axis. The scheduler's load test is not run for it.
 - **Per decision:** a job placed nowhere while its curve fitted a host the flat memory booking refused starts a
   time; its placement then counts `sooner`, and logs `placement curves: a job's memory curve would have placed it
   sooner` with `job`, `class`, `host`, `sooner_ms`. A placement whose curve does not fit the chosen host counts

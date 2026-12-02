@@ -1,8 +1,10 @@
 //! The memory shadow against the memory charge under `--placement-curves on`: both charge a job of
 //! a class by one rule (`docs/design/memory-over-time.md`, sections 2, 3 and 5), so on host `a`
 //! (88 cores and 256 GiB, held to a room each test names, read at the walk's time) the shadow's
-//! projection of the host is its charge at every slot, the shadow fits a host the jobs the charge
-//! places, and a placement the charge admits and the shadow refuses is counted apart.
+//! projection of the host is its charge at every slot (a job that reports holding more than its
+//! row, and a queued job of a class whose running jobs in their tail report more, included), the
+//! shadow fits a host the jobs the charge places, and a placement the charge admits and the
+//! shadow refuses is counted apart.
 //!
 //! The class `sdk` is the shape the two last disagreed on: 64 runs, two holding 1 GiB for 64 s
 //! and then 10 GiB until their 904th second (8 s a point), eighteen holding 1 GiB for a minute
@@ -29,7 +31,7 @@ use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
-use crate::sizes::curve_rig::{memory_run_every, queued_of, run_booking};
+use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
 use crate::sizes::{Curves, JobSizes};
 
 const MIB: u64 = 1 << 20;
@@ -82,7 +84,7 @@ fn world(curves: Curves, class: &str, runs: &[(u32, Vec<u32>)]) -> (Engine, Tabl
     let tables = Tables::new();
     for (n, (every, points)) in runs.iter().enumerate() {
         let id = format!("{class}-{n:02}");
-        let job = memory_run_every(&tables, (&id, class), (*every, points));
+        let job = memory_run_at(&tables, (&id, class), (*every, points));
         assert!(engine.sizes().observe(&job, run_booking()), "{}", job.id);
     }
     (engine, tables)
@@ -261,4 +263,76 @@ fn a_job_the_charge_admits_and_the_shadow_refuses_is_counted_apart() {
         counts.push((view.later, view.on_admitted_shadow_refused));
     }
     assert_eq!(counts, [(1, 1), (1, 0)]);
+}
+
+/// Host `a`'s agent reports at 1 s before the walk that each named job of it holds `bytes`.
+fn report(engine: &mut Engine, names: &[&str], bytes: u64) {
+    let memory = names
+        .iter()
+        .map(|name| ((*name).to_owned(), bytes))
+        .collect();
+    engine.jobs_memory_heard(&host("a"), &memory, at(NOW_MS - 1_000));
+}
+
+/// Asserts that, with three jobs of `sdk` on host `a` (0, 1.4 s and 30 s old) the middle one of
+/// which reports holding 3686 MiB (more than its row at its young slots, less than its row at
+/// the tail and than its flat booking of 3840 MiB), and a reading of 40 GiB, the shadow projects
+/// the host at every slot as its charge is, the reporting job at least 3686 MiB at every slot
+/// ahead in both. Catches a shadow that projects a job that reports more than its row at its row,
+/// which carries the excess once in its residual and charges the slots ahead the row again.
+#[test]
+fn a_job_that_reports_more_than_its_row_is_projected_by_both_at_what_it_holds() {
+    let runs = sdk_runs();
+    let flat = flat_of("sdk", &runs);
+    assert_eq!(flat, 3_840 * MIB);
+    let (mut engine, tables) = world(Curves::On, "sdk", &runs);
+    let model = queued_of(&tables, "model", "sdk");
+    for (name, age_ms) in [("run-00", 0), ("run-01", 1_400), ("run-02", 30_000)] {
+        running(&mut engine, name, (&model, flat), age_ms);
+    }
+    report(&mut engine, &["run-01"], 3_686 * MIB);
+    hear(&mut engine, 40 * GIB);
+    engine.set_room(Room::of(&open(256 * GIB), &[]));
+    let (decided, _) = engine.walk_jobs(&[], &open(256 * GIB), at(NOW_MS));
+    assert!(decided.is_empty());
+    let charge = &engine.remaining.charges[&host("a")];
+    let table = &engine.memory.tables[&host("a")];
+    for (slot, held) in table.held.iter().enumerate() {
+        assert_eq!(held + table.residual, charge.held_at(slot), "slot {slot}");
+        assert!(*held >= 3_686 * MIB, "slot {slot}: {held}");
+    }
+}
+
+/// Asserts that, with a job of `sdk` 200 s old (in its tail) on host `a` that reports holding
+/// 8 GiB, a queued job of `sdk` is charged its flat booking of 3840 MiB at its tail slot by the
+/// memory charge (the report held to the flat booking; its row there is 3 GiB with the margin,
+/// 3814.4 MiB) and booked the same by the shadow: the job is placed, counted `same`, and after
+/// the walk the shadow's projection of the host is its charge at every slot, two flat bookings
+/// at the tail. Catches a shadow that books a queued job at its class's row at its tail when the
+/// class's running jobs report holding more there.
+#[test]
+fn a_class_whose_tail_job_reports_more_books_its_next_job_at_that_in_both() {
+    let runs = sdk_runs();
+    let flat = flat_of("sdk", &runs);
+    let (mut engine, tables) = world(Curves::On, "sdk", &runs);
+    let model = queued_of(&tables, "model", "sdk");
+    running(&mut engine, "run-00", (&model, flat), 200_000);
+    report(&mut engine, &["run-00"], 8 * GIB);
+    let queued = queued_of(&tables, "new-00", "sdk");
+    let key = JobSizes::key_of(&queued);
+    hear(&mut engine, 10 * GIB);
+    engine.set_room(Room::of(&open(256 * GIB), &[]));
+    let (decided, _) = engine.walk_jobs(&[queued], &open(256 * GIB), at(NOW_MS));
+    assert_eq!(decided.len(), 1);
+    let age0 = engine.age0_charge(Some(&key), flat, at(NOW_MS));
+    assert!(age0[TAIL_SLOT - 1] < flat);
+    assert_eq!(age0[TAIL_SLOT], flat);
+    let view = engine.memory_shadow_view().unwrap();
+    assert_eq!((view.same, view.later), (1, 0));
+    let charge = &engine.remaining.charges[&host("a")];
+    let table = &engine.memory.tables[&host("a")];
+    for (slot, held) in table.held.iter().enumerate() {
+        assert_eq!(held + table.residual, charge.held_at(slot), "slot {slot}");
+    }
+    assert_eq!(table.held[TAIL_SLOT], 2 * flat);
 }

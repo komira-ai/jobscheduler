@@ -119,6 +119,7 @@ fn beat_under(
         limits,
     };
     let listing = [HeldJob {
+        memory_bytes: None,
         job_id: allocation.job.to_string(),
         state: HeldState::ExitedUnacked,
         result: Some(listed),

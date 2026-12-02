@@ -36,7 +36,8 @@
 //! whichever holds the host's session. The field is absent while the host is heard, for a job
 //! with no host or one that has ended, and without a source. It is read at each call and drops
 //! the moment the host is heard again. Only the job pass turns silence into a change of the job's
-//! state, once the host has been silent for the server's `silence_limit` ([`crate::job_loss`]):
+//! state, once the host has been silent for the limit its welcome carried, the server's `silence_limit`
+//! at its last hello, to an agent that reports `silence-bound` ([`crate::job_loss`]):
 //! the job then ends lost, and shows its `lost_cause` instead.
 //!
 //! # Callback status

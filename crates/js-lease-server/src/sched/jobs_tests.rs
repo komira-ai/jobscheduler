@@ -436,6 +436,7 @@ fn a_crash_between_placement_and_the_host_call_resolves_by_observation() {
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let holds = [HeldJob {
+        memory_bytes: None,
         job_id: "job-a".to_owned(),
         state: HeldState::Starting,
         result: None,
@@ -523,6 +524,7 @@ fn only_absent_frees_an_allocation() {
                     limits: crate::job_expiry::JobLimits::DEFAULT,
                 };
                 let holds = [HeldJob {
+                    memory_bytes: None,
                     job_id: "job-a".to_owned(),
                     state: HeldState::ExitedUnacked,
                     result: None,

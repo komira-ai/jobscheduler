@@ -14,16 +14,20 @@
 //! ([`js_sizing::MemoryCurve::ahead`]), each slot the larger of the row there and at the next
 //! while the job is partway into a slot of its age ([`super::memory_room::held_ahead`]), as the
 //! memory charge holds it; its flat memory booking when its class has no memory curve or it
-//! named its memory. `R` is the residual, what the host's last reading (when it is at most
-//! [`FRESH_MS`] old) showed beyond `M(0)`, carried to every slot. A queued job would fit the host
-//! by its curve when, at every slot, `P(k) + B(k)` is within the host's memory capacity, `B`
-//! being its own curve's booking, the row a job of its class is charged at age 0
+//! named its memory; and at every slot at least what its agent last reported it holds by a fresh
+//! report from the host, never above its flat booking ([`super::memory_room::held_at_least`]).
+//! `R` is the residual, what the host's last reading (when it is at most [`FRESH_MS`] old)
+//! showed beyond `M(0)`, carried to every slot. A queued job would fit the host by its curve
+//! when, at every slot, `P(k) + B(k)` is within the host's memory capacity, `B` being its own
+//! curve's booking, the row a job of its class is charged at age 0
 //! ([`js_sizing::MemoryCurve::booking`]; its flat memory booking at every slot when it has
-//! none), and the room has space for it on every other axis. The scheduler's load test is not
-//! run for it. Where its class has a curve here, the shadow charges a job what the memory charge
-//! charges it ([`super::memory_room`]); it reads a class's curve only once its profile has scored
-//! sixteen runs and its held-out check passes ([`crate::sizes::JobSizes::memory_curve_of`]), and
-//! builds its own table from its readings, so it stays a check on the memory charge.
+//! none), at its tail slot at least what the live job of its class in its tail that holds the
+//! most holds now ([`Engine::tail_at_least_held`]), and the room has space for it on every other
+//! axis. The scheduler's load test is not run for it. Where its class has a curve here, the
+//! shadow charges a job what the memory charge charges it ([`super::memory_room`]); it reads a
+//! class's curve only once its profile has scored sixteen runs and its held-out check passes
+//! ([`crate::sizes::JobSizes::memory_curve_of`]), and builds its own table from its readings, so
+//! it stays a check on the memory charge.
 //!
 //! Each placement is then one of three: `sooner`, when at an earlier walk the job was placed
 //! nowhere while its curve fitted a host the flat memory booking refused; `later`, when its curve
@@ -58,7 +62,7 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
-use super::memory_room::held_ahead;
+use super::memory_room::{held_ahead, held_at_least};
 use crate::curves::MemoryShadowView;
 use crate::sizes::{Curves, JobSizes, class_name};
 
@@ -133,7 +137,8 @@ pub(super) struct MemoryShadow {
 /// How a round's job would fare by its memory curve, judged before the round places it.
 pub(super) struct Judged {
     /// What it would book at each slot, and add to its host's projection once placed: its
-    /// curve's booking (the row a job of its class is charged at age 0), or its flat booking.
+    /// curve's booking (the row a job of its class is charged at age 0), or its flat booking,
+    /// at its tail slot at least what its class's live jobs in their tail hold now.
     booking: Vec<u64>,
     /// Whether its curve fits a host the flat memory booking refuses.
     refused_fits: bool,
@@ -228,19 +233,22 @@ impl Engine {
 
     /// The table of `host`, which can book `limit`, as the walk at `now` finds it.
     fn memory_table_of(&mut self, host: &HostId, limit: u64, now: FarmTime) -> MemoryTable {
-        let here = self.book.live.values().filter(|held| held.host == *host);
-        let jobs: Vec<(Option<Key>, u64, u64)> = here
-            .map(|held| {
+        let here = self.book.live.iter().filter(|(_, held)| held.host == *host);
+        let jobs: Vec<(Option<Key>, u64, u64, Option<u64>)> = here
+            .map(|(job, held)| {
                 let age = held
                     .started_ms
                     .map_or(0, |at| now.as_millis().saturating_sub(at));
-                (held.memory_key.clone(), held.memory_bytes, age)
+                let now_held = self.held_now(job, host, now);
+                (held.memory_key.clone(), held.memory_bytes, age, now_held)
             })
             .collect();
         let mut held = vec![0; CURVE_SLOTS];
-        for (key, flat, age) in jobs {
+        for (key, flat, age, now_held) in jobs {
             let curve = key.and_then(|key| self.memory_curve(&key, flat, now));
-            add(&mut held, &charges_of(curve.as_ref(), age, flat));
+            let mut charges = charges_of(curve.as_ref(), age, flat);
+            held_at_least(&mut charges, now_held, flat);
+            add(&mut held, &charges);
         }
         let fresh = self
             .memory
@@ -290,7 +298,8 @@ impl Engine {
             .as_ref()
             .and_then(|key| self.memory_curve(key, flat, now));
         let age0 = self.age0_charge(key.as_ref(), flat, now);
-        let booking = booking_of(curve.as_ref(), flat);
+        let mut booking = booking_of(curve.as_ref(), flat);
+        self.tail_at_least_held(&mut booking, key.as_ref(), flat, now);
         let hosts = room.iter().filter(|host| capable.contains(host));
         let hosts = hosts.filter(|host| !self.port_held_on(host, &walker.host_ports));
         let refused: Vec<&HostId> = hosts

@@ -1,7 +1,8 @@
 //! The placer side of the registry: the housekeeping every locking call runs, the tick, and
 //! what the placer is told of the hosts ([`crate::Placer::host_up`],
-//! [`crate::Placer::heard`], [`crate::Placer::host_gone`]).
+//! [`crate::Placer::heard`], [`crate::Placer::jobs_memory`], [`crate::Placer::host_gone`]).
 
+use std::collections::BTreeMap;
 use std::sync::{MutexGuard, PoisonError};
 
 use js_types::Timestamp;
@@ -61,5 +62,11 @@ impl Registry {
     /// the reading it brought ([`crate::Placer::heard`]).
     pub(super) fn tell_heard(&self, host: &HostId, reading: Option<&NodeLoad>) {
         self.placer().heard(host, reading);
+    }
+
+    /// Tells the placer what each running job of an accepted heartbeat of `host` that is not
+    /// late holds now ([`crate::Placer::jobs_memory`]).
+    pub(super) fn tell_jobs_memory(&self, host: &HostId, memory: &BTreeMap<String, u64>) {
+        self.placer().jobs_memory(host, memory);
     }
 }
