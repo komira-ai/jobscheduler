@@ -162,7 +162,7 @@ fn the_class_books_47_gib_flat_and_is_charged_under_10_gib_by_its_curve() {
     let (_, booked) = walk(&mut engine, &["a"], (&[probe], 1));
     assert_eq!(booked.iter().map(memory_of).collect::<Vec<_>>(), [FLAT]);
     assert_eq!(HOST / FLAT, 5);
-    assert!(10 * CURVE + GIB <= HOST);
+    const { assert!(10 * CURVE + GIB <= HOST) };
 }
 
 /// Asserts the case of a pool of two hosts under curves `on`, one whose agent reports a memory
