@@ -90,8 +90,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
     makes sure of it.
 - **A job has no memory limit of its own.** Since komira-ai/jobscheduler#1027 the agent's leases (`TrackedMemory`)
   get no `memory.max`, `memory.high` or `memory.swap.max` (`crates/js-contain/src/cgroup.rs:313-315`). They get
-  `memory.oom.group`, so a kernel kill takes the whole job (`cgroup.rs:306`). The only memory bound is the booking
-  test against `memory_schedulable_percent` (rule B14). A job above its booking runs on, and its class books higher
+  `memory.oom.group`, so a kernel kill takes the whole job (`cgroup.rs:306`). The only memory bound placement applies
+  is the booking test against `memory_schedulable_percent` (rule B14); the kernel's one bound is the host backstop of
+  section 3, step 5, on all the jobs together. A job above its booking runs on, and its class books higher
   next time. A kill at a job's own limit (`OomOutcome::OwnLimit`, the agent's `out-of-memory`) therefore comes only
   from a lease an agent of an earlier release made with its booking as `memory.max` and this one adopted, or from a
   limit the job put on a cgroup of its own (`crates/js-agent/src/crun/spec.rs`, `exit_of`). The service used to end
@@ -457,9 +458,18 @@ From the first defence to the last.
      projected" lines. If that is above 16 GiB, the cushion grows to match. If it is above 32 GiB, the step stops.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
-5. **The kernel.** If all of these fail, the kernel ends a job, as it can on a flat host today. The job is retried on
-   another host and its class is taught (build step 1). One such end on a named host means the lead turns memory
-   curves off (section 6).
+5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today.
+   The job is retried on another host and its class is taught (build step 1). One such end on a named host means the
+   lead turns memory curves off (section 6).
+   - The js-agent package gives `jobscheduler.slice` `MemoryMax=93%` (`packaging/js-agent/deb/jobscheduler-slice.conf`),
+     the one host-level backstop B14 allows. It is a cap on all the jobs together, above the 90% that is booked, so
+     the kernel's OOM runs inside the slice and never for the whole host. A job it ends has no OOM of its own in its
+     lease, so the agent reports it `BusyNode` and the job service retries it as a host-memory end.
+   - Why: on 2026-12-01 at 21:32Z a farm node's jobs slice reached 250 GB of a 251 GiB host with no swap. The host
+     thrashed, `systemd-networkd` put the link in `Failed`, and the node lost its address and left the pool for
+     five hours. With the backstop the same overrun is an OOM inside the jobs' slice.
+   - Placement still books by `memory_schedulable_percent` and the curves. The backstop is not a booking input.
+     The figures and the reserve arithmetic are in `docs/runbooks/crun-host-setup.md`.
 
 **No per-job limit.** Each job keeps today's limit, which is none. A `memory.max` at the charge would turn a wrong
 estimate into a kill. A `memory.high` would throttle. B14 forbids both.
@@ -699,7 +709,10 @@ The minimum, in the repository's simulator and unit tests:
 
 ## 8. Considered and not chosen
 - **A per-job limit, `memory.high`, or evicting or moving a job when a host runs short.** Each kills, throttles or
-  moves a running job on an estimate. B14 forbids a memory limit beyond `memory_schedulable_percent`.
+  moves a running job on an estimate. B14 forbids a per-job, per-lease or per-pod memory limit. It allows one
+  host-level backstop, the `MemoryMax=` of `jobscheduler.slice` (section 3, step 5): that limit is on all the jobs
+  together, above the booked share, and turns a host-wide OOM, which stalled a node's network daemon until the node
+  left the pool, into an OOM inside the jobs' slice.
 - **One remaining-peak number per job** (the first build of section 2). It charged a job its late peak from its
   first second: five compiles that will each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host
   while holding far less. The per-slot charge replaced it.
