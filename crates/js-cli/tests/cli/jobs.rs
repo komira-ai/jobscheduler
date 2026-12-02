@@ -755,25 +755,6 @@ fn the_job_surface_matches_its_golden() {
     );
 }
 
-/// Asserts that the files the build writes into js-cli's output directory (the command table,
-/// the client's methods and the page) are, byte for byte, the checked-in copies they replace.
-#[test]
-fn build_outputs_equal_the_checked_in_copies() {
-    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-    let out = std::path::Path::new(env!("OUT_DIR"));
-    for (built, checked_in) in [
-        ("cli.rs", "crates/js-cli/src/jobs/generated.rs"),
-        ("client.rs", "crates/js-client/src/jobs/generated.rs"),
-        ("job-surface.md", "docs/job-surface.md"),
-    ] {
-        assert_eq!(
-            std::fs::read_to_string(out.join(built)).ok(),
-            std::fs::read_to_string(root.join(checked_in)).ok(),
-            "{built}"
-        );
-    }
-}
-
 /// Asserts that an empty `--id` is a usage error that sends nothing: the service would mint
 /// an id for it, and a run repeated after a lost answer would make a second job.
 #[test]

@@ -23,7 +23,7 @@
 //! How a call becomes a command and a field a flag is in the module docs of `cli` (private)
 //! and, for users, in the crate docs of js-cli.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use prost::Message as _;
 use prost_types::FileDescriptorSet;
@@ -162,10 +162,16 @@ pub fn generate(descriptor: &[u8]) -> Result<Generated, GenError> {
 ///
 /// # Errors
 ///
-/// The errors of [`generate`] (nothing is written then), and [`GenError::Write`] for the
-/// directory or a file that cannot be written.
+/// [`GenError::SourceTree`] for an `out` inside the source tree under `root` (see
+/// [`OUTPUT_DIRS`]), the errors of [`generate`] (nothing is written then), and
+/// [`GenError::Write`] for the directory or a file that cannot be written.
 pub fn write(descriptor: &[u8], out: &Path, root: &Path) -> Result<Vec<PathBuf>, GenError> {
-    let _ = root;
+    if inside_source_tree(out, root) {
+        return Err(GenError::SourceTree {
+            out: out.to_path_buf(),
+            root: root.to_path_buf(),
+        });
+    }
     let generated = generate(descriptor)?;
     std::fs::create_dir_all(out).map_err(failed(out))?;
     let files = [
@@ -188,4 +194,34 @@ fn failed(path: &Path) -> impl FnOnce(std::io::Error) -> GenError + '_ {
         path: path.to_path_buf(),
         source,
     }
+}
+
+/// Whether `out` is inside the source tree under `root`: `root` itself or a directory below
+/// it, unless the first part below `root` is one of [`OUTPUT_DIRS`]. Both are made absolute
+/// from the working directory and read without their `.` and `..` parts, by their text (a
+/// link is not followed).
+fn inside_source_tree(out: &Path, root: &Path) -> bool {
+    match lexical(out).strip_prefix(lexical(root)) {
+        Ok(below) => !below
+            .components()
+            .next()
+            .is_some_and(|first| OUTPUT_DIRS.iter().any(|dir| first.as_os_str() == *dir)),
+        Err(_) => false,
+    }
+}
+
+/// `path` made absolute from the working directory, each `..` taking away the part before it
+/// (the parts of an absolute path hold no `.`).
+fn lexical(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(Path::new(".").join(path)).unwrap_or_default();
+    let mut clean = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::ParentDir => {
+                clean.pop();
+            }
+            other => clean.push(other),
+        }
+    }
+    clean
 }
