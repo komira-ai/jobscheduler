@@ -805,8 +805,8 @@ pub struct HeldJob {
     /// runtime's polls of its container: on Linux the non-file memory of its control group,
     /// `memory.current - (file - shmem)`; on a Mac the physical footprint of its processes),
     /// the most it held in the series' last span, a MiB a point. Sent only while the job is
-    /// [`HeldState::Running`] and its runtime records its memory, so the agent reads nothing
-    /// more for it. Telemetry, not checked: a value that is not a `u64` reads as absent and
+    /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new
+    /// sample for it. Telemetry, not checked: a value that is not a `u64` reads as absent and
     /// never fails the heartbeat around it. Absent from an agent from before the field, and a
     /// server from before it ignores it.
     #[serde(
