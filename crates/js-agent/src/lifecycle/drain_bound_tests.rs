@@ -71,7 +71,7 @@ fn only_decimal_digits_are_a_bound() {
     let DrainBound::Refused(why) = put(&[0xff, b'\n']) else {
         panic!("text that is not UTF-8 is read as a bound");
     };
-    assert!(why.starts_with("it cannot be read: "), "{why}");
+    assert!(why.starts_with("it cannot be read: "));
 }
 
 /// Proves a file that breaks the form of the files the update writes is no request, and says
@@ -122,7 +122,7 @@ fn a_root_that_cannot_be_looked_in_is_no_request_and_writing_there_fails() {
     let DrainBound::Refused(why) = read(&root, me()) else {
         panic!("a root that is a file is read as a request or as none");
     };
-    assert!(why.starts_with("it cannot be looked at: "), "{why}");
+    assert!(why.starts_with("it cannot be looked at: "));
     assert!(write(&root, 300).is_err());
     assert!(remove(&root).is_err());
 }
