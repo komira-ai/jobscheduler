@@ -245,7 +245,8 @@ older agent ignores it); an older agent that starts on the state of a newer one 
 `target` record as a run of no class and put its interface in `jobifs`, which is why a host is
 not downgraded while a run of the class stands.
 
-The native macOS runtime has no egress firewall and ignores the class, as it does the level.
+The native macOS runtime reads no egress class: the server never sends one for a native job,
+whose allow-list is the host's packet-filter anchor, which the job's level selects.
 
 ## What is and is not wired
 

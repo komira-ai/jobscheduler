@@ -152,4 +152,6 @@ returns the same result to every caller that reads it. The same id with a differ
 refused `job-id-conflict`. A job whose id is over 63 bytes has no live logs: the log store's
 object layout takes ids of at most 63 bytes (its attempt segment is 64 hex digits and must
 never be a job id), so the server builds the job no log sink and `GetLogs` answers
-`no-live-logs`; the job itself runs and ends as any other.
+`no-live-logs`; the job itself runs and ends as any other. A server released before ids over
+63 bytes reads a stored job whose id is longer as no job (its rows do not decode there), so a
+server is rolled back past this only once no such job is kept.

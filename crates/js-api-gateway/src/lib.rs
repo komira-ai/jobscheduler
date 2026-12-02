@@ -104,8 +104,10 @@
 //! An answer that is not the call's response is an [`Answer`]: the status and
 //! `{"error": "<code>"}`, plus `"field"` (the first offending field, by its JSON-name path:
 //! `spec.jobId` inside the submitted job, `spec.ports[1].hostPort` in a list; a field the
-//! request does not have as it was written; a map field without its key) and `"reason"` (a
-//! fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says
+//! request does not have as it was written; a map field without its key), which for a
+//! refusal that says why goes on after the path, a colon and a space (`spec.env:
+//! invalid-env`, `spec.jobId: is 101 bytes, more than 100`), and `"reason"` (a fixed text)
+//! on a 400. Neither ever repeats a value of the request, and a 500 never says
 //! its cause; a response that cannot be written is a 500 `internal` too.
 //!
 //! | answer | status | code |

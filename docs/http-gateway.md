@@ -136,8 +136,9 @@ request head; the listener in front of it bounds the head, query string included
 
 An answer that is not the call's response is `{"error": "<code>"}`, plus `"field"` (the first
 offending field, by its JSON-name path: `spec.jobId` inside the submitted job,
-`spec.ports[1].hostPort` in a list, a map field without its key) and `"reason"` (a
-fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
+`spec.ports[1].hostPort` in a list, a map field without its key), which for a refusal that
+says why goes on after the path, a colon and a space (`spec.env: invalid-env`, `spec.jobId: is
+101 bytes, more than 100`), and `"reason"` (a fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says its
 cause.
 
 | answer | status | `error` |
