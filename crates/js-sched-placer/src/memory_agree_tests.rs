@@ -168,7 +168,12 @@ fn the_shadow_projects_a_host_as_its_charge_at_every_slot() {
     let (mut engine, tables) = world(Curves::On, "sdk", &runs);
     let model = queued_of(&tables, "model", "sdk");
     for n in 0..15 {
-        running(&mut engine, &format!("run-{n:02}"), (&model, flat), n * 1_400);
+        running(
+            &mut engine,
+            &format!("run-{n:02}"),
+            (&model, flat),
+            n * 1_400,
+        );
     }
     hear(&mut engine, 200 * GIB);
     engine.set_room(Room::of(&open(256 * GIB), &[]));

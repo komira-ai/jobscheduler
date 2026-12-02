@@ -88,7 +88,10 @@ fn held_at(run: &[u32], slot: usize) -> Option<u64> {
 fn row_of(runs: &[Vec<u32>], own: usize, flat: u64) -> Vec<u64> {
     let reached: Vec<&Vec<u32>> = runs.iter().filter(|run| run.len() > 2 * own).collect();
     let at = |slot: usize| {
-        let held: Vec<u64> = reached.iter().filter_map(|run| held_at(run, slot)).collect();
+        let held: Vec<u64> = reached
+            .iter()
+            .filter_map(|run| held_at(run, slot))
+            .collect();
         if held.is_empty() {
             return 0;
         }
