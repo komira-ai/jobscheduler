@@ -205,8 +205,8 @@ impl Runtime for WithVms {
         self.other.resolve_fs(run_id, image, fs, now_ms)
     }
 
-    fn assemble_fs(&mut self, run_id: &str, now_ms: u64) -> FsPrepared {
-        self.other.assemble_fs(run_id, now_ms)
+    fn assemble_fs(&mut self, run_id: &str, slot: u32, now_ms: u64) -> FsPrepared {
+        self.other.assemble_fs(run_id, slot, now_ms)
     }
 
     /// The other runtime's, for every run: a VM run's file system is never prepared, and

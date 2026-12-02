@@ -368,17 +368,25 @@ under B-as-built `crun` runs as the non-root job user, and the restriction does 
   installs, or, as a last resort and a decision for the owner, relaxing the sysctl, which weakens every
   process on the node.
 
-**Residual risk: one identity for all jobs.** Every job runs as the same host user with the same
-subordinate id range. Two host uids are involved. The files `hand_over` gives away (the run directory and
-its files) are owned by the **job user's own uid** (`OciConfig::job_user`), and the container's processes
-run as **`sub_uid + 1000`** of the job user's range (container id 1000, the `ACTION_ID`), a different host
-uid that exists in no password file. Both are the same for every job, so `hand_over` and the `0500`
-mode protect a run's files from other host users, but not from another concurrent job that escapes its mount
-namespace: that job has the same host uids. What bounds the damage then is the path a job would have to guess:
-run ids are not random. The lease server mints them as `run-<term>-<count>` (`mint_run_id`,
-`crates/js-lease-server/src/agents.rs`), a boot counter and a count that only grows, so they are guessable
-and are no secret; the root's `0711` mode (no listing) and the job's mount namespace are the only things that
-hide another run's name. A per-job user or a per-job subordinate range would close it and is not part of B.
+**Residual risk: one identity for all jobs (closed: one host user per slot).** Two host uids are involved. The
+job user's own uid (`OciConfig::job_user`) runs `crun` and owns each lease's directory, and is the same for every
+job. The job itself runs as a host uid of its own: every container maps container ids 0 to 65535 onto the job
+user's subordinate range, and runs its job as container id `1000 + slot` (`ActionUser`,
+`crates/js-contain/src/container.rs`), so the job of slot `s` is host uid `sub_uid + 1000 + s` (and gid
+`sub_gid + 1000 + s`; `Oci::container_ids`). A node's slots are 0 to 4095, so the ids stay below the range's
+`nobody` (65534) and no two slots' ids meet; the hosts' subordinate ranges are unchanged (65536 ids). A job holds no
+`CAP_SETUID` in its namespace (no capability at all, or `CAP_SYS_ADMIN` alone for a job given the FUSE device) and
+runs with no-new-privileges (a set-id program gives it nothing), so it cannot become another slot's id. The files `hand_over` gives away (the run directory, `0500`, and its files, `0400`), the run's scratch
+directory and the writable directories of its lease are given to the run's own host uid, so the job of another run
+that escapes its mount namespace is not their owner: it cannot open them, whatever their mode (the directory is
+`0500` and its owner's alone). The runtime refuses a start whose slot's user another run holds (a run it holds, an
+adopted one among them, or a create or removal under way); a run an earlier release started ran as slot 0's id,
+which its bundle names, and holds that id until it is removed. **CI** (`agent-egress`, real `crun`, in
+`crates/js-agent/tests/egress/per_run_uid.rs`): `two_runs_at_once_run_as_two_host_uids_of_their_slots`,
+`a_job_cannot_open_the_secret_file_of_another_run_bound_into_it`,
+`a_secret_file_widened_to_0444_is_still_refused_to_another_run`. What stays: run ids are guessable
+(`run-<term>-<count>`, `mint_run_id`, `crates/js-lease-server/src/agents.rs`), and the job user's own uid, which
+every `crun` runs as, is still one for all jobs; an escape to it is an escape to `crun`'s account, not a job's.
 
 Besides these: the pulls (`js-oci`) run as the job user, not in the root process. The image store's
 source in the agent and in `js-agent image-pull` is `JobFetch` (`crates/js-agent/src/image/fetch.rs`):

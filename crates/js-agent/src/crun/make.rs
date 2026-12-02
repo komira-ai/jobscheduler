@@ -2,6 +2,7 @@
 //! the container's spec, and the lease's directories, hand-overs, cgroup and bundle, each
 //! step marked done ([`Marks`]).
 
+use js_contain::ActionUser;
 use js_contain::cgroup::{JOB_OWNED_FILES, LeaseCgroup, LeasePolicy};
 use js_contain::container::ContainerSpec;
 use js_contain::oci::image::PinnedImage;
@@ -59,13 +60,13 @@ impl Maker {
     /// The pinned image (`given`, parsed as `image`; none for a root of layers alone, whose
     /// digest is empty), the container spec with `args`, what the run's assembly made and
     /// what its GPUs give it, and the resources of the lease `name`, whose sidecar is
-    /// recorded.
+    /// recorded, for a job that runs as `user`.
     pub(super) fn make_recorded(
         &self,
         spec: &RunSpec,
         (given, image): (&str, &PinnedImage),
         (args, assembled): (&[String], Option<&Assembled>),
-        (name, gpu): (&str, gpu::Wiring),
+        (name, user, gpu): (&str, ActionUser, gpu::Wiring),
         marks: &mut Marks,
     ) -> Result<(ContainerSpec, LeaseDirs, LeaseCgroup), Fault> {
         let config = match image.digest.is_empty() {
@@ -79,10 +80,16 @@ impl Maker {
         let lease = self.oci.lease_dirs(name);
         let tmp = tmp_dir_of(&self.oci, name);
         let mut container = match spec.isolation {
-            js_agent_wire::Isolation::Contained => {
-                container_spec(name, spec, image, (&lease, Some(&tmp)), cgroup.name())
+            js_agent_wire::Isolation::Contained => container_spec(
+                name,
+                spec,
+                image,
+                (&lease, Some(&tmp)),
+                (cgroup.name(), user),
+            ),
+            js_agent_wire::Isolation::Host => {
+                host_spec(name, spec, image, &lease, (cgroup.name(), user))
             }
-            js_agent_wire::Isolation::Host => host_spec(name, spec, image, &lease, cgroup.name()),
         };
         if let Some(made) = assembled {
             CrunRuntime::give(&mut container, made);
@@ -166,7 +173,9 @@ impl Maker {
                 ((own, own), dirs, JobNetwork::None)
             }
             false => {
-                let ids = (self.oci.job_ids(), self.oci.container_ids());
+                // The job's own host ids are its slot's: what it is given (its directories,
+                // its scratch, its files) no job of another slot can open.
+                let ids = (self.oci.job_ids(), self.oci.container_ids(container.user));
                 (ids, lease.to_make(), spec.network)
             }
         };

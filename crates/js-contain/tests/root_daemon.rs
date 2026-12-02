@@ -254,6 +254,7 @@ async fn run_container(label: &str, runtime: &Path) -> Run {
         mounts: Vec::new(),
         devices: Vec::new(),
         fuse: false,
+        user: js_contain::ActionUser::default(),
         mounted_root: None,
         listen_ports: Vec::new(),
     };

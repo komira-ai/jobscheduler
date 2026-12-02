@@ -194,7 +194,7 @@ fn prepare(runtime: &mut CrunRuntime, spec: &RunSpec, fs: &JobFs) -> FsPrepared 
     std::fs::create_dir_all(&lease).expect("the lease directory");
     let tmp = runtime.tmp_dir(&run).expect("beside the runs");
     std::fs::create_dir_all(&tmp).expect("the job's temporary directory");
-    settled(|| runtime.assemble_fs(&run, 5000))
+    settled(|| runtime.assemble_fs(&run, spec.slot, 5000))
 }
 
 /// The pins of the lease `name` in the node's store.
@@ -525,7 +525,7 @@ fn a_runtime_refuses_what_it_cannot_give() {
     let refused = |answer: FsPrepared| matches!(answer, FsPrepared::Failed(_));
     assert!(refused(plain.resolve_fs("r1", "", &fs, 5000)));
     assert!(!plain.ends_held(&RunHandle("r1".to_owned())));
-    assert!(refused(plain.assemble_fs("r1", 5000)));
+    assert!(refused(plain.assemble_fs("r1", 0, 5000)));
     assert_eq!(plain.discard_fs("r1"), Ok(()));
     assert_eq!(plain.mounts_of("r1"), None);
     assert!(plain.check_layer_image(&node.image()).is_err());
@@ -781,7 +781,7 @@ fn the_lookups_and_the_assembly_ring_the_wake_when_they_answer() {
     std::fs::create_dir_all(&lease).expect("the lease directory");
     let tmp = runtime.tmp_dir(&run).expect("beside the runs");
     std::fs::create_dir_all(&tmp).expect("the job's temporary directory");
-    let assembled = rung_until(&mut || runtime.assemble_fs(&run, 5000));
+    let assembled = rung_until(&mut || runtime.assemble_fs(&run, spec.slot, 5000));
     assert_eq!(assembled, FsPrepared::Ready);
     runtime.discard_fs(&run).expect("discarded");
 }

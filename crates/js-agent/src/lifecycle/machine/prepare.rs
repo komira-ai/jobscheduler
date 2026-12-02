@@ -335,7 +335,7 @@ impl Lifecycle {
                 // ready at once): the start is created, or fails, now, and waits for neither
                 // the next order nor the step interval; only an assembly under way waits.
                 self.mark(&spec.run_id, "resolved");
-                match fs_ready(self.runtime.assemble_fs(&spec.run_id, now)) {
+                match fs_ready(self.runtime.assemble_fs(&spec.run_id, slot, now)) {
                     Ok(true) => {
                         let start = (spec, given, mounts, Some(scratch));
                         self.begin_waiting(index, start, (slot, booked), events);
@@ -504,7 +504,9 @@ fn scratch_failure(why: std::io::Error) -> Failure {
 /// A step of a start that is to end: at once, unless its assembly is under way.
 fn ending(runtime: &mut dyn Runtime, waiting: &Waiting, now: u64) -> Next {
     let assembling = matches!(waiting.phase, Phase::Assembling(_));
-    match assembling && runtime.assemble_fs(&waiting.spec.run_id, now) == FsPrepared::Pending {
+    match assembling
+        && runtime.assemble_fs(&waiting.spec.run_id, waiting.slot, now) == FsPrepared::Pending
+    {
         true => Next::Wait,
         false => Next::End,
     }
@@ -560,7 +562,7 @@ fn step(runtime: &mut dyn Runtime, waiting: &mut Waiting, now: u64) -> Next {
             &waiting.given.fs.without_providers(),
             now,
         ),
-        Phase::Assembling(_) => runtime.assemble_fs(run_id, now),
+        Phase::Assembling(_) => runtime.assemble_fs(run_id, waiting.slot, now),
     };
     let tickets = match (asked, fs_ready(fs)) {
         (Err(why), _) => return Next::Fail(runtime_failure(&why)),

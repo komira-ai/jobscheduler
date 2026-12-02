@@ -151,7 +151,8 @@ pub struct RunSpec {
     /// `/run/js-files`; none for a run without files.
     pub files: Option<PathBuf>,
     /// The slot the run holds: its container user and the owner of its scratch directory are
-    /// the slot's ids ([`Settings::slot_ids`](crate::cli_runtime::Settings::slot_ids)).
+    /// the slot's ids ([`Settings::slot_ids`](crate::cli_runtime::Settings::slot_ids); in the
+    /// crun runtime, the host ids of the slot's container user, `js_contain::ActionUser`).
     pub slot: u32,
     /// Container or host. The backend decides what a host job gets; the lifecycle only
     /// carries the field.
@@ -822,10 +823,11 @@ pub trait Runtime {
     /// Begins, or follows, the assembly of the file system of the run `run_id` whose host
     /// paths [`Runtime::resolve_fs`] found and whose images are here, once the lifecycle has
     /// made the run's directories ([`Runtime::lease_dir`] among them), asked as
-    /// [`Runtime::resolve_fs`] is. What it made is found by [`Runtime::create_and_start`],
-    /// and removed by [`Runtime::discard_fs`] when the run is never made. The default has
-    /// nothing to assemble.
-    fn assemble_fs(&mut self, _run_id: &str, _now_ms: u64) -> FsPrepared {
+    /// [`Runtime::resolve_fs`] is. `slot` is the run's slot ([`RunSpec::slot`]): what the
+    /// assembly makes the job's own is given to the slot's container user. What it made is
+    /// found by [`Runtime::create_and_start`], and removed by [`Runtime::discard_fs`] when the
+    /// run is never made. The default has nothing to assemble.
+    fn assemble_fs(&mut self, _run_id: &str, _slot: u32, _now_ms: u64) -> FsPrepared {
         FsPrepared::Ready
     }
 

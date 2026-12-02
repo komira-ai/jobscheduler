@@ -48,7 +48,10 @@
 //! **Ids:** inside the container, id 0 is the first subordinate id of the daemon user
 //! ([`DaemonIds`]), the daemon user itself is not mapped, so
 //! the inodes it owns (the cache's files, the shared trees) are `nobody`'s to the
-//! job. The node needs one range of at least 65,536 subordinate ids in
+//! job. The job runs as its slot's id, `1000 + slot`
+//! ([`ActionUser`](crate::container::ActionUser)), in the one mapping every slot shares, so
+//! two jobs that run at once are two host users ([`Oci::container_ids`]) while the image's
+//! tree reads the same to both. The node needs one range of at least 65,536 subordinate ids in
 //! `/etc/subuid` and `/etc/subgid`, and every directory from `/` down to the scratch
 //! directory must be searchable by others (the container's ids are not the daemon
 //! user's): [`Oci::new`] checks both.
@@ -102,6 +105,8 @@ mod pin_tests;
 mod rootfs_spec_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod user_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -237,7 +242,8 @@ pub enum Mapping {
     /// ([`DaemonIds::setup_mappings`]): the namespace in which the daemon user's files
     /// are given to the job's ids and back.
     Setup,
-    /// A job's: id 0 is the first subordinate id ([`DaemonIds::action_mappings`]).
+    /// A job's: id 0 is the first subordinate id ([`DaemonIds::action_mappings`]), and
+    /// the job is its slot's id in it.
     Action,
 }
 
@@ -249,7 +255,8 @@ impl DaemonIds {
     pub const ACTION_SIZE: u32 = 65_536;
 
     /// A job's namespace: ids `0..65536` to the subordinate range, the daemon user
-    /// unmapped.
+    /// unmapped. The same for every slot: a slot's job is one id of it
+    /// ([`ActionUser`](crate::container::ActionUser)).
     pub fn action_mappings(&self) -> Mappings {
         (
             vec![range(0, self.sub_uid, Self::ACTION_SIZE)],

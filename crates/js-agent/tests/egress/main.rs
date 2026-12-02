@@ -39,6 +39,7 @@ mod ipv6;
 mod lifecycle;
 mod modes;
 mod open;
+mod per_run_uid;
 mod premise;
 #[path = "../runtime_host/mod.rs"]
 mod runtime_host;

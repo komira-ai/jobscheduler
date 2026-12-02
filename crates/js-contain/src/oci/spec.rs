@@ -19,7 +19,7 @@ use super::devices;
 use super::hardening::{
     FUSE_CAPABILITY, MASKED_PATHS, READONLY_PATHS, SeccompError, capability, fuse_seccomp, seccomp,
 };
-use crate::container::{ACTION_ID, ContainerLimits, ContainerSpec, HostMount, Isolation};
+use crate::container::{ContainerLimits, ContainerSpec, HostMount, Isolation};
 use crate::cpu_ceiling::cpu_max;
 use crate::subids::DaemonIds;
 
@@ -360,7 +360,7 @@ pub(crate) fn environment(env: &[(String, String)]) -> Vec<String> {
 /// | Isolation                                | `config.json`                                     |
 /// |------------------------------------------|---------------------------------------------------|
 /// | no network                               | a new network namespace, nothing configured (crun brings `lo` up) |
-/// | no id of the daemon user, not root       | `uidMappings`/`gidMappings` container `0..65536` to the daemon user's first subordinate range; `process.user` 1000:1000 |
+/// | no id of the daemon user, not root, an id of its own | `uidMappings`/`gidMappings` container `0..65536` to the daemon user's first subordinate range; `process.user` its slot's id ([`ActionUser`](crate::container::ActionUser)), `1000 + slot` for both |
 /// | only the Command's environment           | `process.env` is the Command's variables only      |
 /// | the Command's argv and directory         | `process.args`, `process.cwd`                      |
 /// | the lease cgroup, `memory.oom.group=1`   | `cgroupsPath` a child of the lease cgroup, `unified` `memory.oom.group`       |
@@ -432,7 +432,10 @@ pub(crate) fn action_config(
         ProcessBuilder::default()
             .terminal(false)
             .user(built(
-                UserBuilder::default().uid(ACTION_ID).gid(ACTION_ID).build(),
+                UserBuilder::default()
+                    .uid(spec.user.id())
+                    .gid(spec.user.id())
+                    .build(),
             ))
             .args(init_argv(
                 placement.init_dest,
@@ -529,8 +532,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::container::SharedMount;
     use crate::container::tests::spec;
+    use crate::container::{ActionUser, SharedMount};
 
     fn ids() -> DaemonIds {
         DaemonIds {
@@ -720,6 +723,24 @@ mod tests {
             assert_eq!(maps[0]["containerID"], 0);
             assert_eq!(maps[0]["hostID"], host);
             assert!(maps[0]["size"].as_u64().expect("size") > 1000, "{key}");
+        }
+    }
+
+    /// Catches the job of a slot running as slot 0's id (two jobs at once would be one user
+    /// to each other) or as an id its namespace does not map: the job of slot 4095, the
+    /// last, is uid and gid 5095, inside the one mapping every slot shares, which is the
+    /// same as slot 0's.
+    #[test]
+    fn the_job_of_a_slot_runs_as_its_slots_id_in_the_shared_mapping() {
+        let mut job = spec();
+        job.user = ActionUser::of_slot(4095).expect("the last slot");
+        let config = config_of(&job);
+        assert_eq!(config["process"]["user"], json!({"uid": 5095, "gid": 5095}));
+        let first = config_of(&spec());
+        for key in ["uidMappings", "gidMappings"] {
+            assert_eq!(config["linux"][key], first["linux"][key], "{key}");
+            let size = config["linux"][key][0]["size"].as_u64().expect("size");
+            assert!(size > 5095, "{key}");
         }
     }
 

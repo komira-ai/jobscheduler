@@ -421,8 +421,9 @@ capability at the agent's next start; the unit orders the agent after `tierstore
 this design adds no re-probe (TI7).
 
 The probe also compares `fs.owner` with the host uid the job's action runs as: the job user's first subordinate id plus
-`ACTION_ID` (1000, `crates/js-contain/src/container.rs:12`; the sum is `Oci::container_ids`,
-`crates/js-contain/src/oci/lease.rs`). A mismatch is a deployment mistake that would make every copy-up fail inside the
+`ACTION_ID` (1000, `crates/js-contain/src/container.rs`; the sum is `Oci::container_ids`,
+`crates/js-contain/src/oci/lease.rs`), slot 0's: the job of slot `s` runs as that plus `s` (`ActionUser`), so one
+`fs.owner` fits the writes of one slot's jobs. A mismatch is a deployment mistake that would make every copy-up fail inside the
 container (overlayfs cannot copy up a file whose owner is not mapped in the container's user namespace), so the
 capability is not reported and the warning names both ids. The check runs once, at start, as B20 asks.
 

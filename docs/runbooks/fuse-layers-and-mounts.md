@@ -26,11 +26,19 @@ Examples use `jsjob` as the job user, `e2e` as the pool, and `<work>`, a directo
 `sub_gid` are the first ids of the job user's subordinate ranges.** On this node that is
 `fs.owner = "<sub_uid + 1000>:<sub_gid + 1000>"` in `tierstore fs`'s `[fs]` table.
 
+**Those are the ids of slot 0's jobs only.** Each slot's job runs as a host user of its own: the job of slot `s` is
+`sub_uid + 1000 + s` (`ActionUser`, `crates/js-contain/src/container.rs`), so a job of another slot is not `fs.owner`.
+It reads a tree (its directories are 0755 and its files 0644), but it cannot write over one (a layered root over a tree,
+a copy-on-write mount) or into a put directory (0700): the assembly's check refuses a source it cannot search as
+`input-unavailable`, and a write over a tree's directory fails `EACCES`. One `fs.owner` serves the writes of one slot
+until `tierstore fs` presents each caller its own ids or the agent's id-mapped mounts (build item 14 of `job-rootfs.md`)
+are built.
+
 Why, in the order a job meets it:
 
-- A job runs as id 1000 of its own user namespace, which the agent maps to the job user's subordinate range (id 0 to
-  `sub_uid`, id 1000 to `sub_uid + 1000`; `Oci::container_ids`, `crates/js-contain/src/oci/lease.rs`). The job user's
-  own uid is not mapped in that namespace.
+- A job runs as id `1000 + slot` of its own user namespace, which the agent maps to the job user's subordinate range
+  (id 0 to `sub_uid`, id 1000 to `sub_uid + 1000`, slot 0's; `Oci::container_ids`, `crates/js-contain/src/oci/lease.rs`).
+  The job user's own uid is not mapped in that namespace.
 - `tierstore fs` presents every file and directory of a tree, and every directory and file of its put directory, as
   owned by `fs.owner`, and it mounts with `default_permissions`, so the kernel checks those modes against the caller's
   host ids. A tree's directories are 0755 and its files 0644 (0755 when executable); a put directory is 0700.

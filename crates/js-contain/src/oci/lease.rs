@@ -12,7 +12,7 @@ use super::logs::{self, Capture, Launch};
 use super::words::{crun_words, init_words};
 use super::{JobError, Mapping, Oci, at, helper, init, mounts, spec};
 use crate::container::{
-    CONTAINER_OWNER, ContainerSpec, Dirs, Ended, Isolation, own_nproc_hard_limit,
+    ActionUser, ContainerSpec, DAEMON_OWNER, Dirs, Ended, Isolation, own_nproc_hard_limit,
 };
 use crate::running::Running;
 
@@ -64,8 +64,8 @@ async fn open_dir(path: &Path) -> Result<(), JobError> {
 pub enum Owner {
     /// The job user: the account `crun` runs as, which writes the lease's state and log.
     Job,
-    /// The job's own id in the container ([`Oci::container_ids`]), which the job writes
-    /// as.
+    /// The job's own id in the container ([`Oci::container_ids`] of its slot), which the
+    /// job writes as.
     Container,
 }
 
@@ -124,24 +124,21 @@ impl Oci {
         (self.ids.uid, self.ids.gid)
     }
 
-    /// The host uid and gid a job runs as: its id in the container ([`ACTION_ID`]) is
-    /// that of the job user's subordinate range. The owner of what the job writes
-    /// ([`Owner::Container`]).
-    ///
-    /// [`ACTION_ID`]: crate::container::ACTION_ID
-    pub fn container_ids(&self) -> (u32, u32) {
-        (
-            self.ids.sub_uid + crate::container::ACTION_ID,
-            self.ids.sub_gid + crate::container::ACTION_ID,
-        )
+    /// The host uid and gid the job of `user` runs as: its id in the container
+    /// ([`ActionUser::id`], `ACTION_ID` plus its slot) is that id of the job user's
+    /// subordinate range, `sub_uid + ACTION_ID + slot`. The owner of what the job writes
+    /// ([`Owner::Container`]); the jobs of two slots are two host users.
+    pub fn container_ids(&self, user: ActionUser) -> (u32, u32) {
+        (self.ids.sub_uid + user.id(), self.ids.sub_gid + user.id())
     }
 
     /// The directories of `dirs` to hand over and the `rw` directory among them.
     async fn hand_over(&self, owner: &str, dirs: &Dirs<'_>) -> Result<(), JobError> {
         let rw = dirs.lease.join(spec::WRITABLE_DIR);
         // The directories are the daemon's to make and open until they are given to the
-        // container; given back, they are the container's ids' until the clean.
-        if owner == CONTAINER_OWNER {
+        // container (any slot's owner); given back, they are the container's ids' until the
+        // clean.
+        if owner != DAEMON_OWNER {
             open_dir(dirs.lease).await?;
             open_dir(&rw).await?;
             for (name, _) in spec::WRITABLE {
@@ -277,7 +274,10 @@ impl Oci {
     }
 
     /// One helper container runs this daemon's give mode ([`helper::HelperModes`]) over the directories
-    /// (the lease's `rw` directory, which holds the job's home directory, among them).
+    /// (the lease's `rw` directory, which holds the job's home directory, among them), to
+    /// `owner` in the setup namespace: the job's ([`ActionUser::setup_owner`] of its slot;
+    /// [`CONTAINER_OWNER`](crate::container::CONTAINER_OWNER) for slot 0) before its
+    /// container runs, the daemon's ([`DAEMON_OWNER`]) after.
     ///
     /// # Errors
     /// The helper could not be made or failed, in `crun`'s words.
@@ -380,6 +380,18 @@ impl Oci {
             log: log_path(&spec.dir),
             init: init::report_path(&spec.dir),
         }
+    }
+
+    /// The user the bundle in the lease directory `dir` runs its job as: the uid of its
+    /// `process.user`, when that is a slot's ([`ActionUser::of_id`]). None when the bundle
+    /// cannot be read, is not JSON, or names another uid (a host container's root). For a
+    /// run an earlier process started, whose user was never recorded but in its bundle: a
+    /// release that ran every job as slot 0's id wrote that id there, whatever its slot.
+    pub fn bundle_user(&self, dir: &Path) -> Option<ActionUser> {
+        let bytes = std::fs::read(dir.join("bundle/config.json")).ok()?;
+        let config: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        let uid = config["process"]["user"]["uid"].as_u64()?;
+        ActionUser::of_id(u32::try_from(uid).ok()?)
     }
 
     /// Reads back the mounts of the started container of `spec` and compares them with its

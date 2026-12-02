@@ -617,7 +617,7 @@ unless a safe wrapper exists by then.
 `crun` runs as the job user and binds the sources of the mounts itself, in the job's user namespace, where the job user's
 own ids are not mapped and the job's are: `<mounts>` and every directory below it are mode 0711, owned by root, so any
 id passes them. For each mount source, at assembly, the agent checks with `faccessat` under the job's own ids (the host
-ids `sub_uid + 1000`, `Oci::container_ids`) that the clone's root can be searched; a source the job cannot reach is
+ids, those of its slot's container user, `sub_uid + 1000 + slot`, `Oci::container_ids`) that the clone's root can be searched; a source the job cannot reach is
 `input-unavailable` at the start, rather than a `crun` error or a mount the job cannot use. The job user's ids would be
 the wrong test: a source of mode 0700 owned by the job's identity, as a provider presents a writable tree (LR5), is one
 `crun` binds and the job uses, and the job user cannot search it. Layers need no such check, since the agent mounts
@@ -697,8 +697,9 @@ What the job sees through a lower, compared with a tree in its scratch (the over
 lower fails `EXDEV` (`redirect_dir=off`; GNU `mv` then copies), renaming a file works. Writing over a lower directory
 needs the job to have write permission on it as the lower presents it: a host path whose files are owned by an id the
 job's mapping does not hold reads as owned by 65534, which the job cannot write into. A provider of trees a job will
-write over presents them owned by the job's container identity (the host uid `sub_uid + 1000`, `Oci::container_ids`;
-for `tierstore fs`, its `fs.owner`, as `docs/runbooks/fuse-layers-and-mounts.md` says);
+write over presents them owned by the job's container identity (the host uid of its slot's container user,
+`sub_uid + 1000 + slot`, `Oci::container_ids`; for `tierstore fs`, its `fs.owner`, which names one slot's,
+as `docs/runbooks/fuse-layers-and-mounts.md` says);
 the agent does not change ownership (decision LR5), until the designed `id_mapping` option of 2.4 is built.
 
 ### 4.5 Host ports

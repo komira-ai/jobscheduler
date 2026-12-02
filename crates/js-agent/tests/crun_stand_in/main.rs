@@ -44,3 +44,4 @@ mod s3_compat;
 mod series;
 mod stop;
 mod sweep;
+mod users;
