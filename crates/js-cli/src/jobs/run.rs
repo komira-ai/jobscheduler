@@ -64,7 +64,7 @@ pub(crate) fn run(
     render: Render,
     out: &mut dyn Write,
     err: &mut dyn Write,
-    services: Services,
+    mut services: Services,
 ) -> Result<u8, Failure> {
     let submit = super::surface()
         .iter()
@@ -73,7 +73,7 @@ pub(crate) fn run(
             "the job command table has no submit".to_owned(),
         ))?;
     let connection = Connection::of(globals, &services.dialer)?;
-    let (encoded, key) = request(submit, args, render, err)?;
+    let (encoded, key) = request(submit, args, render, err, &mut *services.stdin)?;
     let sent: SubmitJobRequest = decode(&encoded)?;
     let job = sent.spec.clone().unwrap_or_default().job_id;
     let (signaller, signals) = unbounded_channel();

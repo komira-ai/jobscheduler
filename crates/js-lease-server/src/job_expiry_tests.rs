@@ -8,6 +8,7 @@ use js_jobs::{
     Placement, Retention, StartFailure,
 };
 use js_state::{ManualClock, Store, StoreError, StoreTime};
+use js_types::RetryPolicy;
 
 use super::{JobLimits, deadline, due, expire};
 use crate::agent_api::job_rig::{BOOKED, spec, tables_on};
@@ -37,10 +38,15 @@ fn tables() -> (
 }
 
 fn queue(jobs: &ServerJobs, text: &str) -> JobId {
+    queue_under(jobs, text, None)
+}
+
+/// The job `text`, queued, under the retry policy `retry`.
+fn queue_under(jobs: &ServerJobs, text: &str, retry: Option<RetryPolicy>) -> JobId {
     let id = JobId::parse(text).unwrap();
     let new = NewJob {
         id: Some(id.clone()),
-        spec: spec(),
+        spec: JobSpec { retry, ..spec() },
         priority: 0,
         client: None,
     };
@@ -142,13 +148,19 @@ fn each_deadline_counts_from_its_stored_instant_and_is_held_to_the_floor() {
     );
 }
 
-// Catches an expiry that ends a job at the wrong limit, frees or leaves booked the allocation
-// of a start that timed out, or ends a job that is not out of time.
+// A job that asks for one attempt (the opt-out of the farm's requeue) is the one whose start
+// timeout ends it here. Catches an expiry that ends a job at the wrong limit, frees or leaves
+// booked the allocation of a start that timed out, or ends a job that is not out of time.
 #[test]
 fn expire_ends_the_jobs_out_of_time_and_releases_their_allocations() {
     let (clock, _, jobs) = tables();
     let queued = queue(&jobs, "job-q");
-    let placed = queue(&jobs, "job-p");
+    let one = RetryPolicy {
+        max_attempts: 1,
+        initial_backoff: None,
+        max_backoff: None,
+    };
+    let placed = queue_under(&jobs, "job-p", Some(one));
     jobs.place(&placed, host(), BOOKED).unwrap();
     clock.advance(LIMITS.start_timeout);
     let fresh = queue(&jobs, "job-fresh");
@@ -169,6 +181,41 @@ fn expire_ends_the_jobs_out_of_time_and_releases_their_allocations() {
 
 fn jobs_now(clock: &ManualClock) -> StoreTime {
     js_state::Clock::now(clock)
+}
+
+// Catches a start timeout that ends a job with no retry policy: the farm requeues it as the same
+// job, at once, and its allocation is released, and no end is returned or counted; and a job that
+// timed out on its fourth attempt, which ends failed to start.
+#[test]
+fn a_start_that_times_out_for_a_job_with_no_policy_is_requeued_until_its_fourth_attempt() {
+    let (clock, _, jobs) = tables();
+    let id = queue(&jobs, "job-p");
+    for round in 1..=js_jobs::FARM_REQUEUES {
+        let on = js_types::HostId::new(&format!("host-{round}")).unwrap();
+        jobs.place(&id, on, BOOKED).unwrap();
+        clock.advance(LIMITS.start_timeout + SECOND);
+        let ended = expire(&jobs, LIMITS, jobs_now(&clock), &NoMetrics).unwrap();
+        assert_eq!(ended, Vec::new(), "round {round}");
+        let job = record(&jobs, &id);
+        assert_eq!(job.state, JobState::Queued, "round {round}");
+        assert_eq!(
+            job.attempt.history().len(),
+            usize::try_from(round).unwrap(),
+            "round {round}"
+        );
+        let allocation = jobs.get_allocation(&id).unwrap().unwrap();
+        assert_eq!(allocation.step, js_jobs::AllocationStep::Releasing);
+        jobs.free(&id, js_jobs::EndReason::Exited).unwrap();
+    }
+    jobs.place(&id, js_types::HostId::new("host-last").unwrap(), BOOKED)
+        .unwrap();
+    clock.advance(LIMITS.start_timeout + SECOND);
+    let ended = expire(&jobs, LIMITS, jobs_now(&clock), &NoMetrics).unwrap();
+    assert_eq!(ended, [(id.clone(), StartFailure::StartTimeout)]);
+    assert_eq!(
+        record(&jobs, &id).state,
+        JobState::FailedToStart(StartFailure::StartTimeout)
+    );
 }
 
 // Catches a pass that fails, or ends a job anyway, when a heartbeat moved the job between the

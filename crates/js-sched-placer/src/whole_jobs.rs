@@ -515,7 +515,7 @@ pub(super) fn farm_of(at: StoreTime) -> FarmTime {
 }
 
 /// `at` on the store's clock.
-fn store_of(at: FarmTime) -> StoreTime {
+pub(super) fn store_of(at: FarmTime) -> StoreTime {
     StoreTime::from_duration(Duration::from_millis(at.as_millis()))
 }
 

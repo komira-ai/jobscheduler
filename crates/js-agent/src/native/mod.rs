@@ -324,6 +324,9 @@ pub struct NativeRuntime {
     unmounter: Unmounter,
     /// The removals under way off the lifecycle's worker (`native/removing.rs`).
     removals: removing::Removals,
+    /// The name of the trees root among the mount roots (`--native-trees-root`), under which
+    /// every provider serves ([`NativeRuntime::with_trees_name`]).
+    trees_name: Option<String>,
 }
 
 /// Finds an account's own per-user temporary and cache folders (its uid's, below
@@ -451,7 +454,20 @@ impl NativeRuntime {
             start_of: Arc::new(crate::mac_supervisor::macos::start_of),
             unmounter,
             removals,
+            trees_name: None,
         })
+    }
+
+    /// The same runtime with `name` as the name of the trees root among the mount roots
+    /// (`--native-trees-root`; the root itself is the one `config.mount_roots` marks): every
+    /// provider serves beneath it ([`Runtime::served_roots`]), and it is gone while no file
+    /// system is mounted on it ([`Runtime::gone_roots`]).
+    #[must_use]
+    pub fn with_trees_name(self, name: Option<String>) -> Self {
+        Self {
+            trees_name: name,
+            ..self
+        }
     }
 
     /// The account the last removal retired and what its retirement showed (the processes it
@@ -798,6 +814,23 @@ impl Runtime for NativeRuntime {
 
     fn check_job_fs(&self, fs: &JobFs, host_ports: &[HostPort]) -> Result<(), NativeRefusal> {
         mounts::check(fs, host_ports)
+    }
+
+    /// The trees root while no file system is mounted on it, as the table of mounts says
+    /// ([`crate::native_fs::trees_unmounted`]): it is read at every step, and never the root
+    /// itself, which a provider's file system that hangs would hang.
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        let root = self.config.mount_roots.iter().find(|root| root.trees);
+        let gone = self.trees_name.as_ref().zip(root).and_then(|(name, root)| {
+            let table = crate::mac_accounts::macos::mounted();
+            crate::native_fs::trees_unmounted(&root.path, table).map(|why| (name.clone(), why))
+        });
+        gone.into_iter().collect()
+    }
+
+    /// The trees root: every provider of a Mac serves beneath it.
+    fn served_roots(&self) -> Vec<String> {
+        self.trees_name.iter().cloned().collect()
     }
 
     fn resolve_fs(&mut self, run_id: &str, _image: &str, fs: &JobFs, _now_ms: u64) -> FsPrepared {

@@ -9,6 +9,7 @@ use js_state::{Cond, ResumeToken, ScanRange, Store, StoreTime, Txn, TxnRead, Ver
 use js_types::HostId;
 
 use crate::attempt::AttemptTrail;
+use crate::class::JobClass;
 use crate::codec::{Carried, DecodeError, decode_allocation, decode_job};
 use crate::error::JobStoreError;
 use crate::ids::{AllocationId, ClientName, IdSource, JobId, RandomIds};
@@ -421,6 +422,22 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         job: NewJob,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
+        self.insert_queued_classed(job, JobClass::Default, stored)
+    }
+
+    /// [`JobStore::insert_queued_after_get`] for a job of `class`, the class its submitter's
+    /// client is of ([`JobClass`]): a job this call records is of that class, kept in its row
+    /// ([`JobRecord::class`]); a stored job answered is as it was recorded, whatever the class.
+    /// Like the priority, the class is not part of the job a same-id resubmit is compared on.
+    ///
+    /// # Errors
+    /// As [`JobStore::insert_queued`].
+    pub fn insert_queued_classed(
+        &self,
+        job: NewJob,
+        class: JobClass,
+        stored: Option<JobRecord>,
+    ) -> Result<Inserted, JobStoreError> {
         let NewJob {
             id,
             spec,
@@ -428,8 +445,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             client,
         } = job;
         match id {
-            Some(id) => self.insert_with_id(id, spec, priority, client, stored),
-            None => self.insert_minted(&spec, priority, client.as_ref()),
+            Some(id) => self.insert_with_id(id, spec, (priority, class), client, stored),
+            None => self.insert_minted(&spec, (priority, class), client.as_ref()),
         }
     }
 
@@ -444,7 +461,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         &self,
         id: JobId,
         spec: JobSpec,
-        priority: i32,
+        rank: (i32, JobClass),
         client: Option<ClientName>,
         stored: Option<JobRecord>,
     ) -> Result<Inserted, JobStoreError> {
@@ -452,7 +469,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             return held(record, &id, &spec);
         }
         let (record, written) = self.write_stamped(&mut |now| {
-            let record = queued_record(id.clone(), spec.clone(), priority, client.clone(), now);
+            let record = queued_record(id.clone(), spec.clone(), rank, client.clone(), now);
             self.recorded(record)
         })?;
         match written {
@@ -473,14 +490,13 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     fn insert_minted(
         &self,
         spec: &JobSpec,
-        priority: i32,
+        rank: (i32, JobClass),
         client: Option<&ClientName>,
     ) -> Result<Inserted, JobStoreError> {
         for _ in 0..MINT_TRIES {
             let id = JobId::minted(self.ids.mint()?);
             let (record, written) = self.write_stamped(&mut |now| {
-                let record =
-                    queued_record(id.clone(), spec.clone(), priority, client.cloned(), now);
+                let record = queued_record(id.clone(), spec.clone(), rank, client.cloned(), now);
                 self.recorded(record)
             })?;
             if let Ok((_, step)) = written {
@@ -869,7 +885,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
 fn queued_record(
     id: JobId,
     spec: JobSpec,
-    priority: i32,
+    (priority, class): (i32, JobClass),
     client: Option<ClientName>,
     submitted_at: StoreTime,
 ) -> JobRecord {
@@ -900,6 +916,7 @@ fn queued_record(
         start_failure_detail: None,
         lost_cause: None,
         retry_memory_bytes: None,
+        class,
     }
 }
 

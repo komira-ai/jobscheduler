@@ -228,6 +228,12 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         help,
         &recorder.queue_wait,
     );
+    let help = "How long each placed job of the class release waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let release = &recorder.class_waits.release;
+    histogram(&mut out, "js_queue_wait_release_seconds", help, release);
+    let help = "How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let pr_check = &recorder.class_waits.pr_check;
+    histogram(&mut out, "js_queue_wait_pr_check_seconds", help, pr_check);
     super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";
@@ -574,7 +580,7 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     let name = "js_memory_curve_classes";
-    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their remaining maximum on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
+    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their memory curve at their age on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
     family(out, name, "gauge", help);
     let _ = writeln!(
         out,

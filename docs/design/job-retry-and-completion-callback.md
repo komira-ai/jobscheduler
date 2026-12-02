@@ -24,7 +24,10 @@ The API owner decided each question below. The rest of the page is written to th
   final state: succeeded, failed with no retry left, or cancelled. A job never gets one per attempt (section 6).
 1. **The service retries: yes, opt-in.** Section 2.2 of the design used to list "being a workflow engine" as a non-goal and say that
    "retry policy and result interpretation belong to the client". This pull request changes that line to: result interpretation belongs
-   to the client, and the service retries only as a job's retry policy asks, which is never by default.
+   to the client, and the service retries only as a job's retry policy asks, which is never by default. Amended by
+   [queue-place.md](queue-place.md), section 4: a job with no policy is requeued after a farm fault (a start failure of the
+   host's cause, a lost host) as Slurm requeues a batch job on a node failure, at once and at most 3 times (`FARM_REQUEUES`), and a
+   policy with `max_attempts = 1` asks for none.
 2. **SubmitJob's promise stays.** "A retry after a lost answer never runs the work twice" remains true of the submit. `RetryPolicy`'s
    comment says that each attempt runs the work again. It also names the one case where two attempts can overlap: a `static` host an
    operator removed while it was still running the job (section 3.6).
@@ -78,8 +81,9 @@ After:
 What does not change:
 
 - A job without `retry` runs once, exactly as today, except after a kill at its own memory limit while the service sizes its memory,
-  or a kill for its host's memory. Only a job whose submitter set `retry` can go from a run back to `QUEUED` for a start failure or a
-  lost host; an attempt killed at its own memory limit goes back to `QUEUED` with a larger booking whatever the policy, while the
+  or a kill for its host's memory, and (amended by [queue-place.md](queue-place.md), section 4) after a start failure of the
+  host's cause or a lost host, which requeue it at once, at most 3 times. Only a job whose submitter set `retry` goes back to
+  `QUEUED` for a start failure or a lost host as its own policy says; an attempt killed at its own memory limit goes back to `QUEUED` with a larger booking whatever the policy, while the
   booking can grow, and an attempt the kernel ended for its host's memory goes back to `QUEUED` whatever the policy, however often
   (decision 3, section 3.3). A job without `callback` is never called back.
 - Polling keeps working and still says the truth: a job that will be retried is live, and a job that has ended has its final state.
@@ -485,6 +489,10 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
 - **v1: no policy.** kbf owns its budgets (the memory ladder, `FARM_RERUNS`, `NOT_STARTED_RERUNS`, `LOSS_REQUEUES`). Each rerun gets a
   new job id and a fresh upload key. A service-side retry under the same job id would reuse the upload key of an attempt that may have
   uploaded part of its output before its host was lost, and it would count a fault that kbf also counts. kbf therefore sets no `retry`.
+  Amended by [queue-place.md](queue-place.md), section 4: the service now requeues a job with no policy after a farm fault, at most 3
+  times, under the same job id, so such a job's later attempt writes its outputs into the same put directory, as a run again for
+  memory already does (below). Until kbf drops `LOSS_REQUEUES` and `NOT_STARTED_RERUNS` and allows that overwrite, it sets
+  `retry` with `max_attempts = 1` to keep its own budgets.
 - **Later, if kbf wants it:** one policy covers both `NOT_STARTED_RERUNS` and `LOSS_REQUEUES`, because a start failure and a lost host
   are exactly what the service retries. kbf would then drop both budgets in the same change, and give each job an upload key that a
   later attempt may overwrite.
@@ -801,7 +809,7 @@ The tests follow the repository's rules:
 
 | Rule | Test | Task |
 | --- | --- | --- |
-| No policy: one attempt, ended as today | `js-jobs` `job_without_a_policy_ends_after_one_attempt` | C |
+| No policy: an exit ends the job after one attempt, and a farm fault requeues it at most 3 times ([queue-place.md](queue-place.md), section 4) | `js-jobs` `job_that_exits_ends_after_one_attempt`, `a_lost_job_without_a_policy_is_requeued_in_place_three_times` | C |
 | Each row of the table in 3.3 | `js-types` `retry::each_outcome_is_classed_as_the_table_says` (one case per row) | B |
 | Exit, wall limit, memory and input failure never retry, with attempts left | `js-types` `retry::a_jobs_own_failure_never_retries` | B |
 | A kill at its own memory limit: run again at once whatever the policy, outside `max_attempts`, with twice what it held, until the booking stops growing; a named memory, a kill below the booking and a cancel end the job | `js-jobs` `memory_retry::tests::*`, `a_retry_for_memory_needs_no_policy_keeps_its_host_and_raises_the_booking`, `a_retry_for_memory_is_refused_unless_its_booking_grows`, `a_retry_for_memory_leaves_the_policy_its_whole_budget`; `js-lease-server` `job_retry::tests::memory::*`, `memory_retry_tests::*` | memory-over-time 1d |

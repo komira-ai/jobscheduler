@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use js_agent_wire::{HostPort, JobMount, Layer, MountMode, MountSource, PortProtocol, Propagation};
 use js_elastic::RefusalCode;
 use js_jobs::{
     Booked, Isolation, JobId, JobRecord, JobSpec, JobState, JobStoreError, Needs, NewJob,
@@ -928,69 +927,8 @@ fn a_job_that_needs_a_mount_provider_is_placed_only_on_a_host_that_reports_it() 
     assert_eq!(read(&rig, &id).state, JobState::Queued);
 }
 
-/// An edit of a job spec.
-type Edit = fn(&mut JobSpec);
-
-/// The layer, mount and host port a whole-host job may name.
-fn rootfs_fields() -> [(&'static str, Edit); 3] {
-    [
-        ("layers", |spec| {
-            spec.layers = vec![Layer::HostPath {
-                path: "/srv/layer".to_owned(),
-            }];
-        }),
-        ("mounts", |spec| {
-            spec.mounts = vec![JobMount {
-                source: MountSource::HostPath {
-                    path: "/srv/data".to_owned(),
-                },
-                target: "/data".to_owned(),
-                mode: MountMode::default(),
-                sub_path: None,
-                no_exec: false,
-                propagation: Propagation::default(),
-            }];
-        }),
-        ("host ports", |spec| {
-            spec.host_ports = vec![HostPort {
-                host_port: 8080,
-                container_port: None,
-                protocol: PortProtocol::Tcp,
-            }];
-        }),
-    ]
-}
-
-/// Catches: a whole-host job with layers, mounts or host ports marked or committed by the
-/// whole-host pass, which does not hold a job to hosts that report `layered-rootfs`. On quiet
-/// hosts each such job `w` stays queued with no mark and nothing is placed, while the same job
-/// without the field is committed on `a`.
-#[test]
-fn a_whole_host_job_with_layers_mounts_or_host_ports_stays_queued() {
-    for (name, change) in rootfs_fields() {
-        let rig = Rig::quiet();
-        let mut spec = spec_of(Needs::WholeHost, 600);
-        change(&mut spec);
-        let new = NewJob {
-            id: Some(JobId::parse("w").unwrap()),
-            spec,
-            priority: 0,
-            client: None,
-        };
-        let w = rig.tables.jobs.insert_queued(new).unwrap().record;
-        rig.at(1_000);
-        let recorder = Recorder::default();
-        assert!(rig.go(&recorder).is_empty(), "{name}");
-        assert_eq!(read(&rig, &w.id).state, JobState::Queued, "{name}");
-        assert_eq!(rig.tables.jobs.get_mark(&w.id).unwrap(), None, "{name}");
-        assert!(recorder.started.lock().unwrap().is_empty(), "{name}");
-    }
-    let rig = Rig::quiet();
-    let w = rig.tables.whole("w");
-    rig.at(1_000);
-    assert_eq!(rig.go(&Recorder::default()), std::slice::from_ref(&w.id));
-    assert_eq!(read(&rig, &w.id).host, Some(host("a")));
-}
+#[path = "jobs_whole_inputs_tests.rs"]
+mod whole_inputs;
 
 #[path = "jobs_xcode_tests.rs"]
 mod xcode;

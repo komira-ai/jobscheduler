@@ -28,7 +28,9 @@
 //!    when the spec says `new_session: false`, as tests do: only root may);
 //! 4. `drop`: drops to the slot uid, with the slot gid its only group, and checks that root
 //!    cannot be regained (skipped when the verb does not run as root, as in tests);
-//! 5. `limits`: sets the file-size and process limits, each soft and hard;
+//! 5. `limits`: sets the file-size and process limits, each soft and hard, and puts a nice
+//!    below 0 (the agent's -10, which the supervisor inherited) back at 0, so the job runs
+//!    behind the agent and not beside it;
 //! 6. `profile`: applies the Seatbelt profile with its parameters;
 //! 7. `spawn`: starts the job's program in a process group of its own, keeping the
 //!    responsibility, with the verb's own environment, working directory and standard streams;

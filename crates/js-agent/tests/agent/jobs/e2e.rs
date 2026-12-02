@@ -694,10 +694,10 @@ fn sigterm_lets_the_job_finish_and_reports_it_before_the_agent_leaves() {
 
 /// Asserts that a job still running when the drain's wait is over is stopped and its killed
 /// result reaches the server before the agent ends (`--drain-wait 0`: no wait), and that the
-/// server ends the job lost (the result says `host-stop`: the agent's own stop, which a
-/// retry policy retries on another host), not failed. It catches a drain that leaves a job
-/// running when the agent exits, one that exits before the result of the job it stopped is
-/// acknowledged, and a drain's stop ended as the job's own failure.
+/// server requeues the job as the farm's fault (the result says `host-stop`: the agent's own
+/// stop, which the server's farm requeue runs again on another host), not failed. It catches a
+/// drain that leaves a job running when the agent exits, one that exits before the result of
+/// the job it stopped is acknowledged, and a drain's stop ended as the job's own failure.
 #[test]
 fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     let rig = rig("jobs_e2e_term_now", &["--drain-wait", "0"]);
@@ -709,7 +709,7 @@ fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
-    assert_eq!(rig.view(&run).0, "JOB_STATE_LOST");
+    assert_eq!(rig.view(&run).0, "JOB_STATE_QUEUED");
     freed(&rig.worker);
     rig.agent.elapse();
 
@@ -742,7 +742,8 @@ fn a_drain_beats_on_while_the_stopped_jobs_cleanup_goes_on() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
-    assert_eq!(rig.view(&run).0, "JOB_STATE_LOST");
+    // The server requeues the stopped job (the farm's requeue of a job with no policy).
+    assert_eq!(rig.view(&run).0, "JOB_STATE_QUEUED");
     rig.machine.world.wait_checking(1);
     assert!(rig.worker.settle());
     let held = rig.worker.snapshot();

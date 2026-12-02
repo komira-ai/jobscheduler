@@ -24,6 +24,7 @@ use crate::result::{JobResult, JobTiming, LogLengths, ResourceUsage, ResultReaso
 use crate::rows;
 use crate::suite::{digest, full_spec};
 use attempt::{attempt_trail, retry_policy};
+use queue::queue_trail;
 
 /// The same generated cases on every run.
 fn config(seed: u64) -> ProptestConfig {
@@ -428,6 +429,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
             attempt_trail(),
             proptest::option::of(Just(crate::result::LostCause::HostSilent)),
             proptest::option::of(any::<u64>()),
+            prop::sample::select(crate::JOB_CLASSES.to_vec()),
         ),
     )
         .prop_map(
@@ -436,7 +438,7 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 (placed_at, started_at, ended_at, host, cancel_requested, cancel_requested_at),
                 (result, retention_ends, deadline_floor, client, start_failure_detail),
                 (failed_prepares, prepare_bars, held_refusals, capacity_refusals, input_refusals),
-                (queue, attempt, lost_cause, retry_memory_bytes),
+                (queue, attempt, lost_cause, retry_memory_bytes, class),
             )| JobRecord {
                 id: JobId::parse(&id).expect("an id"),
                 spec,
@@ -463,66 +465,10 @@ fn job() -> impl Strategy<Value = JobRecord> {
                 start_failure_detail,
                 lost_cause,
                 retry_memory_bytes,
+                class,
                 attempt,
             },
         )
-}
-
-fn queue_code() -> impl Strategy<Value = js_types::QueueCode> {
-    use js_types::QueueCode as C;
-    prop_oneof![
-        Just(C::Unspecified),
-        Just(C::WaitingForCapacity),
-        Just(C::WaitingForWholeHost),
-        Just(C::QuotaBackoff),
-        Just(C::FailingOver),
-        Just(C::Placed),
-        Just(C::WaitingForMachine),
-        Just(C::WaitingForRetry),
-    ]
-}
-
-fn event_kind() -> impl Strategy<Value = js_types::JobEventKind> {
-    use js_types::JobEventKind as K;
-    prop_oneof![
-        Just(K::Unspecified),
-        Just(K::WaitingForCapacity),
-        Just(K::WaitingForWholeHost),
-        Just(K::QuotaBackoff),
-        Just(K::FailingOver),
-        Just(K::Placed),
-        Just(K::Requeued),
-        Just(K::WaitingForMachine),
-        Just(K::RetryScheduled),
-    ]
-}
-
-fn job_event() -> impl Strategy<Value = crate::JobEvent> {
-    (
-        store_time(),
-        event_kind(),
-        ".{0,12}",
-        proptest::option::of(host_id()),
-    )
-        .prop_map(|(at, kind, detail, host)| crate::JobEvent {
-            at,
-            kind,
-            detail,
-            host,
-        })
-}
-
-/// A queue trail a row could hold: any code, detail and time, a few more events than the bound.
-fn queue_trail() -> impl Strategy<Value = crate::QueueTrail> {
-    (
-        (queue_code(), ".{0,12}", proptest::option::of(store_time())),
-        any::<u32>(),
-        vec(job_event(), 0..crate::MAX_JOB_EVENTS + 3),
-        any::<u32>(),
-    )
-        .prop_map(|(status, attempts, events, dropped)| {
-            crate::QueueTrail::of_row(status, attempts, events, dropped)
-        })
 }
 
 fn booked() -> impl Strategy<Value = Booked> {
@@ -998,3 +944,6 @@ fn the_fixtures_the_generators_share_read_back() {
 
 #[path = "codec_props_attempt.rs"]
 mod attempt;
+
+#[path = "codec_props_queue.rs"]
+mod queue;

@@ -1,8 +1,9 @@
 //! The scratch root's own APFS volume on a Mac, [`SCRATCH_VOLUME`], in the container of the
 //! Data volume ([`DATA_VOLUME`]): how it is found and how it is mounted on the scratch root's
 //! parent.
-//! The update hook's host setup (`prepare` on a Mac) makes the volume and mounts it; the agent's
-//! own start mounts it again ([`mount_at_start`]), because nothing else does after a boot.
+//! The update hook's host setup (`prepare` on a Mac) and the agent's own start ([`mount_at_start`])
+//! each find the volume or make it ([`find_or_make`]) and mount it, so that a Mac whose hook has
+//! not run (a first install, a rebuilt Mac) or which has booted since has a working agent.
 //!
 //! Nothing names the volume in the file system table: since macOS 26.6 the system's sandbox lets
 //! only a process with Full Disk Access (a privacy grant of TCC, which root does not imply)
@@ -14,6 +15,8 @@
 //! Every command is `diskutil` ([`DISKUTIL`]) with a `-plist` form where one is read, run
 //! through a [`CommandRunner`], so a test answers as a Mac does.
 
+use std::fs::{self, DirBuilder, Permissions};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
 use plist::{Dictionary, Value};
@@ -29,6 +32,15 @@ pub const DATA_VOLUME: &str = "/System/Volumes/Data";
 
 /// The name of the scratch root's own APFS volume.
 pub const SCRATCH_VOLUME: &str = "js-agent-scratch";
+
+/// The mode of the scratch volume's mount point: search only for others, so that a lease user
+/// can walk down through it to the bundle store beside the scratch root and cannot list it.
+pub const MOUNT_POINT_MODE: u32 = 0o711;
+
+/// The scratch volume's quota, in tenths of its container's free space when it is made: a
+/// ceiling on what jobs write there, so that the rest of that space stays for the system and the
+/// state root unless they fill it themselves.
+pub const QUOTA_TENTHS: u64 = 9;
 
 /// The scratch volume as `diskutil apfs list` shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +92,9 @@ pub enum VolumeError {
     /// The container is listed without its free space.
     #[error("{DISKUTIL} shows the container {0} with no CapacityFree")]
     NoFree(String),
+    /// The container still lists no scratch volume after `diskutil apfs addVolume` made one.
+    #[error("{DISKUTIL} does not list {SCRATCH_VOLUME} in {0} after it made it")]
+    Unlisted(String),
 }
 
 /// Runs `diskutil` with `args`: what it printed.
@@ -200,18 +215,75 @@ pub fn mount_on(
     Ok(())
 }
 
+/// The scratch volume of the Data volume's container: found there, or made there when the
+/// container holds none, with a quota of [`QUOTA_TENTHS`] tenths of the container's free space
+/// (`diskutil apfs addVolume ... -nomount`, so the volume is made unmounted) and read back from
+/// the container. `point` is called before the make: the hook's kill point.
+///
+/// # Errors
+///
+/// A [`VolumeError`] naming the command or the answer at fault, or [`VolumeError::Unlisted`]
+/// when the container lists no scratch volume after the make.
+pub fn find_or_make(runner: &dyn CommandRunner, point: &dyn Fn()) -> Result<Volume, VolumeError> {
+    let found = find(runner)?;
+    let Some(volume) = found.volume else {
+        let quota = format!("{}G", found.free / 10 * QUOTA_TENTHS / 1_000_000_000);
+        let container = found.reference.as_str();
+        let add: [&str; 8] = [
+            "apfs",
+            "addVolume",
+            container,
+            "APFS",
+            SCRATCH_VOLUME,
+            "-quota",
+            &quota,
+            "-nomount",
+        ];
+        point();
+        diskutil(runner, &add)?;
+        return listed(runner, container).and_then(|made| {
+            made.volume
+                .ok_or_else(|| VolumeError::Unlisted(container.to_owned()))
+        });
+    };
+    Ok(volume)
+}
+
+/// Makes `dir` with mode `mode` (whatever the umask), and each missing directory above it with
+/// mode 0755; a `dir` that is there is left as it is. The text names the directory and starts
+/// with `--scratch-root:`.
+fn make_dir(dir: &Path, mode: u32) -> Result<(), String> {
+    let made = if dir.is_dir() {
+        Ok(())
+    } else {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir.parent().unwrap_or(dir))
+            .and_then(|()| DirBuilder::new().mode(mode).create(dir))
+            .and_then(|()| fs::set_permissions(dir, Permissions::from_mode(mode)))
+    };
+    made.map_err(|why| format!("--scratch-root: {} cannot be made: {why}", dir.display()))
+}
+
 /// The scratch volume mounted at the agent's start on the parent of `scratch` (the scratch
 /// volume's mount point, which is the volume's root: the scratch root is a directory on the
 /// volume, so that the bundle store can be another, beside it), while the mount point is on the
 /// file system of the state root `state`: what a boot leaves undone, since nothing names the
-/// volume in the file system table. A mount point on a file system of its own already, or one
-/// that cannot be looked at, is left to the agent's check of its file systems, which follows.
-/// The volume must be there: the update hook's `prepare` makes it, and this makes nothing.
+/// volume in the file system table, and what a first install or a rebuilt Mac has never had.
+/// The state root (mode 0700), the mount point (mode [`MOUNT_POINT_MODE`]) and each missing
+/// directory above them (mode 0755) are made when they are not there; one that is there is left
+/// as it is, for the agent's check of its owner and mode. A mount point on the state root's file
+/// system gets the volume, which is made in the Data volume's container when the container holds
+/// none ([`find_or_make`]), and mounts it. A mount point on a file system of its own already, or
+/// one that cannot be looked at, is left to the agent's check of its file systems, which
+/// follows. Last the scratch root (mode 0700) is made when it is not there, so that it lies on
+/// the volume.
 ///
 /// # Errors
 ///
-/// The text, which starts with `--scratch-root:`, names the command or the answer at fault, or
-/// says that the Data volume's container holds no scratch volume.
+/// The text, which starts with `--scratch-root:`, names the directory that cannot be made, or
+/// the command or the answer at fault.
 pub fn mount_at_start(
     runner: &dyn CommandRunner,
     files: &dyn FileReader,
@@ -219,23 +291,16 @@ pub fn mount_at_start(
     scratch: &Path,
 ) -> Result<(), String> {
     let mount = scratch.parent().unwrap_or(scratch);
+    make_dir(state, 0o700)?;
+    make_dir(mount, MOUNT_POINT_MODE)?;
     let shared = matches!(
         (files.device(state), files.device(mount)),
         (Ok(own), Ok(found)) if own == found
     );
-    if !shared {
-        return Ok(());
+    if shared {
+        find_or_make(runner, &|| {})
+            .and_then(|volume| mount_on(runner, &|| {}, &volume, mount))
+            .map_err(|why| format!("--scratch-root: {why}"))?;
     }
-    let flagged = |why: VolumeError| format!("--scratch-root: {why}");
-    let container = find(runner).map_err(flagged)?;
-    let Some(volume) = container.volume else {
-        return Err(format!(
-            "--scratch-root: {}, the directory above it, is on the file system of the \
-             --state-root and {DISKUTIL} lists no {SCRATCH_VOLUME} in {}, the Data volume's \
-             container: the update hook's prepare makes it",
-            mount.display(),
-            container.reference
-        ));
-    };
-    mount_on(runner, &|| {}, &volume, mount).map_err(flagged)
+    make_dir(scratch, 0o700)
 }

@@ -298,6 +298,7 @@ control and its files back:
 | `/usr/bin/js-agent` | 0755 | the release binary, byte for byte |
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=93%` on the jobs together and `MemoryMin=512M` for the agent |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -556,7 +557,10 @@ The two maintenance steps. `drain` writes the hold file in the agent's state roo
 host on the lease server and returns once the host is idle (no lease, no running job, not
 releasing, no mark). It has no bound unless the run gives a deadline; once the deadline passes
 with the host not idle it puts the host back and exits 75 with the reason `drain_deadline`. A host
-that is idle succeeds whatever the deadline. `resume` removes the hold file and lifts the cordon,
+that is idle succeeds whatever the deadline. The hold file carries its own end (`expires_unix`,
+six hours after `drain` last wrote it; a waiting `drain` writes it again at least hourly): an
+agent that finds it past its expiry treats the host as not held, so a run that is forced or
+abandoned between the two steps gives the host back by itself. `resume` removes the hold file and lifts the cordon,
 unless the host was cordoned before `drain`; when the host's facts changed since `drain` and the
 host is idle it restarts the agent first. `resume` on a host that has no hold file changes
 nothing and does not call the lease server.

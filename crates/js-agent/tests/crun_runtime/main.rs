@@ -22,6 +22,7 @@
 mod adopt;
 mod escape;
 mod escape_xfs;
+mod files;
 mod fuse;
 mod gpu;
 mod host;

@@ -24,10 +24,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use js_state::StoreTime;
-use js_types::{HostId, JobEventKind, MemorySeries, QueueCode, QueueNote};
+use js_types::{HostId, JobEventKind, MemorySeries, QueueCode, QueueNote, RetryPolicy};
 
 use crate::codec::Carried;
-use crate::record::{Exclusion, JobRecord, JobState, StartFailure};
+use crate::record::{Exclusion, JobRecord, JobSpec, JobState, StartFailure};
 use crate::result::{JobEnd, Output, ResultReason};
 
 /// The most ended attempts a job's record keeps: appending past it drops the oldest, which
@@ -39,6 +39,27 @@ pub const MAX_ATTEMPT_HISTORY: usize = 256;
 /// retries, from the retry: a retry follows a fault of the host, so the next attempt tries
 /// another host first, and a pool with one capable host can still retry once the bar lapses.
 pub const RETRY_HOST_BAR: Duration = Duration::from_secs(15 * 60);
+
+/// How many times the server requeues a job the farm lost, for a job whose submitter set no
+/// retry policy (`docs/design/queue-place.md`, section 4): Slurm's requeue of a batch job on a
+/// node failure, bounded as its `MaxBatchRequeue` bounds it. A lost host and a start failure of
+/// the host's cause requeue the same job, at once, until it has run `1 + FARM_REQUEUES`
+/// attempts; the next such end ends it. A job with a policy is requeued as its policy says.
+pub const FARM_REQUEUES: u32 = 3;
+
+impl JobSpec {
+    /// The policy a farm fault of the job is requeued under: its own retry policy when its
+    /// submitter set one, else [`FARM_REQUEUES`] requeues with no wait. A start failure of the
+    /// host's cause and a lost host retry under either; a job's own failure under neither.
+    #[must_use]
+    pub fn requeue_policy(&self) -> RetryPolicy {
+        self.retry.unwrap_or(RetryPolicy {
+            max_attempts: 1 + FARM_REQUEUES,
+            initial_backoff: Some(Duration::ZERO),
+            max_backoff: Some(Duration::ZERO),
+        })
+    }
+}
 
 /// `bars` with `host` kept off the job until `until`, the bar of a retry: a bar the host already
 /// has that keeps it off at least as long (for life, or until `until` or later) stays, and any

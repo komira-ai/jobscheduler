@@ -6,7 +6,7 @@ use js_jobs::{JobEnd, JobState, StartFailure};
 
 use super::end_of;
 use super::tests::{Failures, ended, listed_end};
-use crate::agent_api::job_rig::{BOOKED, placed, result, spec, tables};
+use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, tables};
 
 /// The detail of an `input-unavailable` refusal from an agent that sends its reason.
 const WITH_REASON: &str =
@@ -50,7 +50,9 @@ fn a_reason_after_the_input_unavailable_code_keeps_the_failure_the_hosts_input()
 fn a_refused_start_with_its_reason_is_stored_whole_and_counted_as_the_inputs() {
     let detail = "input-unavailable: <path>: No such file or directory (os error 2)";
     let (_store, jobs) = tables();
-    let (job, allocation) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+    // One attempt: a job with no policy would be requeued by the farm's requeue after a refusal of
+    // the host's input, and this test reads how the job ends.
+    let (job, allocation) = placed(&jobs, "job-a", "host-a", spec_once(), BOOKED);
     let allocation = allocation.allocation_id.to_string();
     let mut refusal = result("job-a", &allocation, Outcome::FailedToStart, None);
     refusal.detail = Some(detail.to_owned());

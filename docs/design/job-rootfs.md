@@ -878,7 +878,13 @@ The profile of a run with mounts (reads stay open, `ReadModel::Open`), whichever
   that overlaps a mount root at start.
 - Built. **Trees.** `--native-trees-root` names the one mount point below which the provider serves every run's trees
   (tierstore's NFS mount of the Mac). The agent does not start unless it is absolute, resolves to a `--mount-root-ro`
-  that no `--mount-root` names, no other mount root lies above or below it, and a `--mount-provider` is given (`crates/js-agent/src/native_fs.rs`, `trees_root`). A
+  that no `--mount-root` names, no other mount root lies above or below it, and a `--mount-provider` is given (`crates/js-agent/src/native_fs.rs`, `trees_root`).
+  It starts whether or not the provider's file system is mounted there, and whether or not the directory is there yet
+  (its parent must be: it is taken at its parent's canonical path and its last name). While the table of mounts lists no
+  file system on it (`trees_unmounted`, read at every step, never the root itself) every provider is down (one
+  `provider-down` finding when that begins, one `provider-serves` when it ends) and a start that names one fails
+  `input-unavailable` at its admission, nothing asked of the provider; the next start after the mount appears is served,
+  with no restart. A
   mount whose directory is below it, as named or once resolved, is a tree of the run; the set is refused at the lookup
   (`input-not-allowed`, naming the path) when a tree is the root itself, resolves outside it (`..`, a link), is
   `READ_WRITE` or lacks `no_exec`, is not a tree the provider answered for this run (`<root>/mount-provider/<provider>/<run>/<index>`, or `<root>/mount-provider/<provider>/<run>/a<attempt>/<index>` for a source whose calls named attempt 1 or more, as the agent's do; the run the hex of `js.<run id>`: a job cannot name another run's tree as a host path, and a path below a tree is no tree), or a mount's directory holds the root (`tree_rules`). With a trees root every run's profile carries the root's rules, with no tree when the run mounts none. A tree gets no `GR_i`: the
@@ -1057,6 +1063,7 @@ and the host's input is to blame), or the job's own result stands.
 | A host path's lookup passes 60 s | preparing | start fails `input-unavailable` |
 | A mount provider refuses a source's ref (`INVALID_ARGUMENT` to `Prepare` or `Mount`), or cannot serve the source in its present state (`FAILED_PRECONDITION`; a source's first `Mount` so answered is asked from the start once first, `Prepare` and then `Mount`, as a provider that restarted holds no source) | preparing | start fails `provider-refused` (the job's fault, not retried) or `provider-failed` (the host's, retried on another host); public `AGENT_REFUSED`, detail the code, `: ` and the provider's reason (`provider-failed: tree list not supported: missing_sidecar`), or the code alone when the provider gave none. The reason is put on one line, each path on the host in it is replaced with `<path>`, and it is cut to at most 256 bytes at a space, ending in `…`. A reader of the code takes the part before the first `:`. The agent's `start-failed` finding keeps the reason as the provider gave it |
 | An image layer's pull fails | preparing | as an image's pull fails today |
+| A Mac's trees root (`--native-trees-root`) has no file system mounted on it (tierstore's mount is absent, or its directory is not there yet) | admission | the agent still starts and its host stays live; every provider is down (one `provider-down` finding when it begins, one `provider-serves` when it ends), and a start that names one fails `input-unavailable` at once with `the provider <name> is down (the mount root <root>: <path> is not mounted)`, nothing asked of the provider; the next start after the mount appears is served, with no restart of the agent |
 | An overlay or clone mount fails (the kernel refuses a lower, the upper's volume is not local) | preparing | start fails with the existing runtime failure code; it is the host's configuration |
 | A read of a lazy lower fails while the job runs (`EIO`) | the job | the job's own result: the agent cannot tell one file's failed read from the job's |
 | The job did not succeed, and after it ended a host path of its layers or mounts no longer answers its lookup (`ENOTCONN`, `EIO`, `ESTALE`, or no answer within 5 s) | after exit | `FAILED`, reason `INPUT_FAILED`, `input_failure: input-unreadable`, exit code kept |

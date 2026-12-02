@@ -44,9 +44,10 @@ root helper has no third daemon: the update's cutover booted `js-agent.session` 
 plist, so a restart does not start it.
 
 The agent's start
-(`crates/js-agent/src/platform/macos.rs`, `crates/js-agent/src/native/mod.rs`) mounts the scratch
-volume `js-agent-scratch` on `/var/db/js-agent/scratch` (no `/etc/fstab` line names it, so every
-boot needs this mount), takes back the native runs whose supervisors outlived it (none after a
+(`crates/js-agent/src/platform/macos.rs`, `crates/js-agent/src/native/mod.rs`) makes the state
+root, `/var/db/js-agent/scratch` and the scratch volume `js-agent-scratch` when any is missing,
+mounts the volume on `/var/db/js-agent/scratch` (no `/etc/fstab` line names it, so every boot
+needs this mount) and makes the scratch root on it, takes back the native runs whose supervisors outlived it (none after a
 restart of the Mac), opens its account pool (which retires every account a job that is over left),
 and, with `--native-network=on`, checks that the pool's anchor is in force. An agent that starts
 before the pf job has loaded the anchor ends with the reason in
@@ -85,9 +86,11 @@ retry policy says.
   boot reset (the setting `autoLoginUser` and `/etc/kcpassword`); nothing in this release does, so
   keep auto-login off on a Mac of the pool. A user who is logged in at the console does no harm.
 - **The host setup.** The update hook's `prepare` makes the state root
-  `/var/db/js-agent/state` and the volume `js-agent-scratch` (see the design's host setup). A
-  restart keeps both. Without one of them the agent ends at every start, and
-  launchd starts it again every 30 seconds until the next `prepare` makes what is missing.
+  `/var/db/js-agent/state` and the volume `js-agent-scratch` (see the design's host setup), and
+  the agent's start makes whichever of them is missing too, so a first install, a rebuilt Mac or
+  a forced install with no hook run starts as an updated one does. A restart keeps both. A start
+  that cannot make them ends naming the directory or the `diskutil` command at fault, and
+  launchd starts it again every 30 seconds.
 - **The daemons allowed to run in the background.** macOS lists each of the package's daemons
   under System Settings, General, Login Items & Extensions, "Allow in the Background". An item
   switched off there is not started at boot, whatever its plist says. See
@@ -169,7 +172,12 @@ so the run drains the agent before the update and puts it back after:
 
 A step that fails halts the host in the run: `resume` does not run, and the Mac stays held and
 cordoned. Put it back in hostkeeper (its maintenance page, "A halted host": Retry or Put back,
-which runs `resume`), not by removing the hold file by hand.
+which runs `resume`), not by removing the hold file by hand. A run that never comes back to
+`resume` (forced, abandoned or reset) does not hold the Mac for ever: `drain` writes the hold
+with an expiry (`expires_unix`, six hours after it last wrote it, and it writes it again at least
+hourly while it waits), and once that has passed the agent treats the hold as gone, runs jobs
+again and stops renewing its cordon, which lapses within an hour. The file stays until a
+`resume` removes it.
 
 What an update can change, and what puts it right:
 

@@ -1,6 +1,6 @@
 //! The cordon of a held host: while the state root holds the hold file (see
-//! [`crate::lifecycle::hold`]), the agent keeps its host cordoned through the lease
-//! server's own-host route (`POST /v1/hosts/{id}:cordon`, see [`crate::own_host`]).
+//! [`crate::lifecycle::hold`]) and it has not lapsed, the agent keeps its host cordoned through
+//! the lease server's own-host route (`POST /v1/hosts/{id}:cordon`, see [`crate::own_host`]).
 //!
 //! A cordon is a lease of at most [`MAX_CORDON_SECS`] that lapses unless it is renewed, and
 //! the step that drained the host (an update's drain) is not there to renew it after a
@@ -21,9 +21,10 @@
 //!   of the drain, of an operator or of `js-agent cordon` is kept in force, not left to
 //!   lapse as another holder's would be. The step that puts the host back removes the hold
 //!   file and lifts the cordon.
-//! - **It lifts nothing.** When the hold file is gone the agent stops renewing, and says
-//!   so once; a cordon it renewed lapses at its end unless the step that removed the file
-//!   lifted it.
+//! - **It lifts nothing.** When the hold file is gone, or has lapsed, the agent stops renewing,
+//!   and says so once (which of the two); a cordon it renewed lapses at its end unless the step
+//!   that removed the file lifted it. A hold that lapsed ends within one lease of its expiry,
+//!   without any step to remove the file.
 //!
 //! The keeper runs on the loop's thread, between two exchanges with the server (see
 //! `drive_holding`); each request is bounded as one exchange is ([`RequestLimit::DEFAULT`]),
@@ -38,7 +39,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::lifecycle::Clock;
-use crate::lifecycle::hold;
+use crate::lifecycle::hold::{self, Hold};
 use crate::lifecycle::taint::StateRoot;
 use crate::login::Login;
 use crate::own_host::{Cordoned, HttpLease, Lease, LeaseError, MAX_CORDON_SECS, RequestLimit};
@@ -124,14 +125,20 @@ impl<'a> Keeper<'a> {
             self.heard = true;
             self.due_ms = None;
         }
-        let found = hold::read(self.seams.state, self.seams.owner);
+        let found = hold::read_now(self.seams.state, self.seams.owner);
         let mut lines = Vec::new();
         let Some(why) = found.why() else {
             if std::mem::replace(&mut self.holding, false) {
-                lines.push(
-                    "hold: the hold file is gone: the cordon of this host is no longer renewed"
-                        .to_owned(),
-                );
+                lines.push(match found {
+                    Hold::Lapsed(at) => format!(
+                        "hold: the hold file lapsed at {at} (expires_unix): the cordon of this \
+                         host is no longer renewed"
+                    ),
+                    _ => {
+                        "hold: the hold file is gone: the cordon of this host is no longer renewed"
+                            .to_owned()
+                    }
+                });
             }
             (self.due_ms, self.placed, self.told) = (None, false, None);
             return lines;

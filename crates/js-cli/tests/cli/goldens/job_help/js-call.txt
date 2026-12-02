@@ -1,0 +1,26 @@
+Makes one call of the job service, named in full, with its request in proto3 JSON, and prints the answer in proto3 JSON. The request is one JSON object, read from the file --request names, or from standard input when it is `-`, and sent as read (no id is drawn for it). Each answer is printed on stdout as one JSON object on one line, with or without --json, and nothing else is printed there; --json makes a failure a JSON object on stderr. A name the job service does not have, or a request that is not JSON or not the call's request message, is exit 2; any other failure exits as a job command's (1, 3, 4, or 9 when the request was sent and no answer was read).
+
+Usage: js call [OPTIONS] --request <PATH> <METHOD>
+
+Arguments:
+  <METHOD>
+          The call, by its full name: PACKAGE.SERVICE/METHOD, such as jobscheduler.v1.JobService/GetJob
+
+Options:
+      --server <URL>
+          The server, such as `https://jobs.example:7300`. Plain `http://` is accepted for a loopback host only: the bearer token never crosses a network in clear. Required
+
+      --token-file <PATH>
+          A file holding the bearer token: a regular file owned by you, mode 0600 or 0400. Required
+
+      --ca-cert <PATH>
+          A PEM file with the certificate to trust for `https://` (the server's, or the authority that issued it); only those certificates are trusted then. Optional: without it an `https://` server is verified against the public roots bundled in the binary, never the platform's store, because the places it is found can be redirected by the environment
+
+      --json
+          Print machine output (one JSON object per line) instead of text; errors too
+
+      --request <PATH>
+          The request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`, and sent as read. Required
+
+  -h, --help
+          Print help (see a summary with '-h')

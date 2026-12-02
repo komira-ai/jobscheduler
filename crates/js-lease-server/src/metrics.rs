@@ -86,6 +86,7 @@
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
+mod class;
 mod placement;
 mod process;
 mod render;
@@ -103,7 +104,7 @@ use std::time::Duration;
 
 use js_callback::{CallbackAnswer, FailureClass};
 use js_elastic::{Acquired, Refusal, RefusalCode};
-use js_jobs::StartFailure;
+use js_jobs::{JobClass, StartFailure};
 use js_sched_placer::engine::TablesFrom;
 use js_sched_placer::engine::jobs_oldest::OldestQueued;
 use js_state::{Clock, StoreTime};
@@ -120,6 +121,11 @@ pub(crate) use scrape::router;
 pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A queued job was placed, `waited` after it was submitted.
     fn job_placed(&self, waited: Duration);
+    /// [`MetricsSink::job_placed`] for a job of `class` ([`js_jobs::JobRecord::class`]); by
+    /// default the class is not counted.
+    fn job_placed_as(&self, waited: Duration, _class: JobClass) {
+        self.job_placed(waited);
+    }
     /// A job failed to start, for `failure`.
     fn start_failed(&self, failure: StartFailure);
     /// A job was lost.
@@ -330,6 +336,10 @@ impl<'a> PassSink<'a> {
 impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
     fn job_placed(&self, waited: Duration) {
         self.sink.job_placed(waited);
+    }
+
+    fn job_placed_as(&self, waited: Duration, class: JobClass) {
+        self.sink.job_placed_as(waited, class);
     }
 
     fn store_write_failed(&self) {
@@ -692,6 +702,8 @@ fn fails_over(answer: &Acquired) -> bool {
 pub(crate) struct Recorder {
     placed: AtomicU64,
     queue_wait: Histogram,
+    /// The queue waits of the placed jobs of each class, parts of `queue_wait`.
+    class_waits: class::ClassWaits,
     /// How long each job took from its placement to running, by its host's `os`
     /// ([`start::START_OS`]).
     job_start: [Histogram; start::START_OS.len()],
@@ -725,6 +737,7 @@ impl Default for Recorder {
         Self {
             placed: AtomicU64::new(0),
             queue_wait: Histogram::new(QUEUE_WAIT),
+            class_waits: class::ClassWaits::default(),
             job_start: start::histograms(),
             start_failures: Default::default(),
             lost: AtomicU64::new(0),
@@ -752,6 +765,11 @@ impl MetricsSink for Recorder {
     fn job_placed(&self, waited: Duration) {
         self.placed.fetch_add(1, Ordering::Relaxed);
         self.queue_wait.observe(waited);
+    }
+
+    fn job_placed_as(&self, waited: Duration, class: JobClass) {
+        self.job_placed(waited);
+        self.class_waits.observe(waited, class);
     }
 
     fn job_started(&self, os: Option<Os>, took: Duration) {

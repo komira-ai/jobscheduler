@@ -42,6 +42,7 @@ use crate::record::{
 
 mod attempt_fields;
 pub(crate) mod callback_fields;
+mod class_fields;
 pub(crate) mod dispatch_fields;
 mod file_fields;
 pub(crate) mod host_fields;
@@ -73,7 +74,8 @@ pub(crate) const FORMAT: u8 = 1;
 /// history key 66 in `key_fields`, the callback 68 in `callback_fields`, the retry policy 67 and
 /// the attempts 69 to 73 in `attempt_fields`, the usage's CPU tags 60 to 62, the series 64 and 65
 /// and the usage's swap peak 74 in `result_fields`, the lost cause 75 in `lost_fields`, the
-/// memory after a kill at the job's own limit 77 in `memory_retry_fields`).
+/// memory after a kill at the job's own limit 77 in `memory_retry_fields`, the class 81 in
+/// `class_fields`).
 pub(crate) mod job_tag {
     /// The job's id (text).
     pub const ID: u16 = 1;
@@ -411,6 +413,7 @@ pub(crate) fn encode_job(job: &JobRecord) -> Result<Vec<u8>, JobStoreError> {
     queue_fields::put_job(&mut row, &job.queue);
     attempt_fields::put_job(&mut row, &job.attempt)?;
     memory_retry_fields::put_job(&mut row, job.retry_memory_bytes);
+    class_fields::put_job(&mut row, job.class);
     let format = rootfs_fields::format_of(job.spec.image.as_ref());
     row.finish_as(format, &job.carried)
 }
@@ -931,6 +934,7 @@ pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
         queue: queue_fields::take_job(&mut fields)?,
         attempt: attempt_fields::take_job(&mut fields)?,
         retry_memory_bytes: memory_retry_fields::take_job(&mut fields),
+        class: class_fields::take_job(&mut fields),
         carried: fields.carried(),
     })
 }

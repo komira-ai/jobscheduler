@@ -11,11 +11,14 @@ use std::io;
 use std::time::Duration;
 
 use js_lease_server::Limits;
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
 
 use crate::agents_support::{agent_args, job_host_args};
-use crate::jobs_support::{job_agent, job_state, left_the_queue, per_job_hello, submit};
+use crate::jobs_support::{
+    JobBody, job_agent, job_state, left_the_queue, per_job_hello, submit_body,
+};
 use crate::support::{
     Duplex, Harness, Scratch, config, connect_for, guard, parse_reply, request, until,
 };
@@ -267,7 +270,11 @@ async fn a_stalled_request_cannot_hold_up_a_stop() {
     // the test moves the clock.
     let h = Harness::over_on_one_clock(scratch, config).await;
     job_agent(&h, &per_job_hello("host-1")).await;
-    assert_eq!(submit(&h, "job-q").await.status, 201);
+    // One attempt: a job with no policy would be requeued by the farm's requeue when its start
+    // times out, and the test reads the end the stop wrote.
+    let mut body = JobBody::new("job-q").needs(1500, 1 << 30).json();
+    body["spec"]["retry"] = json!({ "maxAttempts": 1 });
+    assert_eq!(submit_body(&h, &body).await.status, 201);
     let placed = left_the_queue(&h, "job-q").await;
     assert_eq!(placed["state"], "JOB_STATE_PLACED", "{placed}");
     // Past the pool's start timeout (15 minutes) and the deadline floor of the boot (two

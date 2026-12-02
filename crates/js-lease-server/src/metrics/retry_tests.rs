@@ -244,12 +244,12 @@ async fn the_last_attempts_end_counts_the_end_and_the_exhausted_attempts_once() 
 }
 
 /// Asserts that an end that never retries counts no exhausted attempt: a job with no retry policy
-/// whose start is refused for a cause of the host, a job with a policy whose start is refused
-/// for a cause of the job (`invalid-job`) and one that exits non-zero, and a job with a policy
-/// whose cancel was asked for and whose host is then lost. The start refusals are counted as
-/// start failures, the lost job as lost, and no retry or exhausted attempt is counted for any.
-/// Catches an exhausted attempt counted for a job that had no policy, for an end that does not
-/// retry, and for a loss that a cancel kept from retrying.
+/// whose start is refused for a cause of the job (`invalid-job`), a job with a policy whose start
+/// is refused for the same cause and one that exits non-zero, and a job with a policy whose cancel
+/// was asked for and whose host is then lost. The start refusals are counted as start failures,
+/// the lost job as lost, and no retry or exhausted attempt is counted for any. Catches an
+/// exhausted attempt counted for a job that had no policy, for an end that does not retry, and
+/// for a loss that a cancel kept from retrying.
 #[tokio::test]
 async fn an_end_that_retries_nothing_counts_no_exhausted_attempts() {
     let (mut rig, mut a, _b) = hosts("no_retry");
@@ -257,7 +257,7 @@ async fn an_end_that_retries_nothing_counts_no_exhausted_attempts() {
 
     let plain = start(&rig, "job-plain", "host-a", spec());
     walk(&rig, &mut a, &plain, false).await;
-    refuse(&rig, &mut a, &plain, HOST_REFUSAL).await;
+    refuse(&rig, &mut a, &plain, "invalid-job").await;
     let refused = JobState::FailedToStart(StartFailure::AgentRefused);
     assert_eq!(rig.job(&plain).state, refused);
     assert_eq!(counted(&recorder), ([0, 0], 0, [0, 0, 0, 1, 0], 0));
@@ -282,4 +282,32 @@ async fn an_end_that_retries_nothing_counts_no_exhausted_attempts() {
     hello_again(&mut rig, "host-a").await;
     assert_eq!(rig.job(&cancelled).state, JobState::Lost);
     assert_eq!(counted(&recorder), ([0, 0], 0, [0, 0, 0, 2, 0], 1));
+}
+
+/// Asserts that a job with no retry policy that the farm loses (its host read absent) is counted
+/// as a `host-lost` retry each time it is requeued, up to [`js_jobs::FARM_REQUEUES`] times, with
+/// no lost job and no exhausted attempt; and that its next loss ends it, counted as one lost job
+/// and one exhausted attempt. Catches a requeue of a job with no policy that is not counted as a
+/// retry, one counted as the end of a job, and an end that does not count its attempts run out.
+#[tokio::test]
+async fn a_job_with_no_policy_counts_each_requeue_as_a_retry_and_its_last_loss_as_exhausted() {
+    let mut rig = clocked_rig("metrics_retry_default", true, JobLimits::DEFAULT);
+    rig.register("host-a", true);
+    let mut a = FakeAgent::new("host-a");
+    let recorder = metered(&rig);
+    let id = start(&rig, "job-bare", "host-a", spec());
+    walk(&rig, &mut a, &id, true).await;
+    remove(&rig, "host-a");
+    for round in 1..=js_jobs::FARM_REQUEUES {
+        rig.tick();
+        assert_eq!(rig.job(&id).state, JobState::Queued, "round {round}");
+        let retries = u64::from(round);
+        assert_eq!(counted(&recorder), ([0, retries], 0, [0; 5], 0));
+        let host = HostId::new("host-a").unwrap();
+        rig.jobs.place(&id, host, BOOKED).unwrap();
+    }
+    rig.tick();
+    assert_eq!(rig.job(&id).state, JobState::Lost);
+    let retries = u64::from(js_jobs::FARM_REQUEUES);
+    assert_eq!(counted(&recorder), ([0, retries], 1, [0; 5], 1));
 }

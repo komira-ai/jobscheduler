@@ -20,8 +20,13 @@ use js_types::sched::{
 const GIB: u64 = 1 << 30;
 
 fn request() -> Request {
+    request_of(7)
+}
+
+/// The request of the work numbered `n`: another `n`, other work.
+fn request_of(n: u8) -> Request {
     Request {
-        key: crate::digest::work_key("main", Digest::new(DigestFunction::Sha256, [7; 32], 7)),
+        key: crate::digest::work_key("main", Digest::new(DigestFunction::Sha256, [n; 32], 7)),
         qos: Qos::Ci,
         kind: js_types::sched::LeaseKind::Action,
         resources: Resources::new(1_000, GIB),
@@ -249,4 +254,58 @@ fn a_requeued_operation_is_dropped_after_the_retention_and_its_record_kept() {
     assert!(feed(&mut s, later, report(&again)).is_empty());
     assert_eq!(s.operations(), 0, "brought back by a late report");
     assert!(s.take_requeues().is_empty());
+}
+
+/// Catches a lease given up for the farm's fault sending its operation behind younger work of
+/// the same urgency, or aging it from the give-up as though it had just arrived: for a lease
+/// lost across a reconnect, one of a replaced process and one whose `Start` never ran, the
+/// operation is queued ahead of one submitted at 5 s while it ran, the queue's oldest age at
+/// the give-up counts from its submission at 0 (not from the younger one's 5 s), and the next
+/// grant on the node's one slot is its own.
+#[test]
+fn a_lease_given_up_for_the_farm_s_fault_keeps_its_place_and_its_age() {
+    // Each gives the lease up as `reason` says, by inputs whose last is at the time returned.
+    type GiveUp = fn(&mut Scheduler) -> Duration;
+    let lose: [(RequeueReason, GiveUp); 3] = [
+        (RequeueReason::Reconnected, |s| {
+            up(s, Duration::from_secs(10), "one");
+            heartbeat(s, Duration::from_secs(11));
+            Duration::from_secs(11)
+        }),
+        (RequeueReason::Replaced, |s| {
+            up(s, Duration::from_secs(6), "two");
+            heartbeat(s, Duration::from_secs(6) + HANDOVER_GRACE);
+            Duration::from_secs(6) + HANDOVER_GRACE
+        }),
+        (RequeueReason::NotStarted, |s| {
+            heartbeat(s, LEASE_GRACE);
+            LEASE_GRACE
+        }),
+    ];
+    for (reason, lose) in lose {
+        let (mut s, first) = running(Scheduler::new(1).recording_requeues());
+        let younger = Event::Submit {
+            waiter: WaiterId(2),
+            request: request_of(8),
+        };
+        assert!(feed(&mut s, Duration::from_secs(5), younger).is_empty());
+        let younger = s.queued().next().expect("the younger operation waits");
+        let given_up_at = lose(&mut s);
+        expect_one(&mut s, &first, reason);
+        assert_eq!(
+            s.queued().collect::<Vec<_>>(),
+            [first.operation, younger],
+            "{reason:?}: queued ahead of younger work"
+        );
+        assert_eq!(
+            s.queue_snapshot().oldest_age,
+            Some(given_up_at),
+            "{reason:?}: aged from its submission"
+        );
+        let effects = feed(&mut s, given_up_at, Event::Tick);
+        let [Effect::Commit(ControlRecord::Lease(again))] = effects.as_slice() else {
+            panic!("{reason:?}: {effects:?}");
+        };
+        assert_eq!(again.operation, first.operation, "{reason:?}");
+    }
 }

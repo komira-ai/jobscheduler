@@ -38,7 +38,7 @@
 --pack-limit default=none required=false
 --placement default=none required=false values=registry|js-sched
 --placement-curves default=off required=false
---placement-kind-curves default=shadow required=false
+--placement-kind-curves default=on required=false
 --profile-store-bytes default=268435456 required=false
 --read-timeout default=30s required=false
 --ready-listen default=none required=false

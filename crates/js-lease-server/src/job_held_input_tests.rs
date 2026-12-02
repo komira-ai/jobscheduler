@@ -157,7 +157,9 @@ fn an_input_that_is_not_there_still_fails_the_job_at_once() {
     for (detail, failure) in cases {
         let (_store, jobs) = tables();
         let failures = Failures::default();
-        let (refused_job, booking) = placed(&jobs, "absent", "host-a", spec(), BOOKED);
+        // One attempt: a job with no policy would be requeued by the farm's requeue after a refusal of
+        // the host's cause, and this test reads how the job ends.
+        let (refused_job, booking) = placed(&jobs, "absent", "host-a", spec_once(), BOOKED);
         assert_eq!(refused(&jobs, &booking, detail, &failures), Ack::Accepted);
         let ended = job(&jobs, &refused_job.id);
         assert_eq!(
@@ -190,7 +192,9 @@ fn an_input_that_is_not_there_still_fails_the_job_at_once() {
 fn the_refusal_after_the_last_input_requeue_ends_the_job_naming_every_host() {
     let (_store, jobs) = tables();
     let failures = Failures::default();
-    let (waited, mut booking) = placed(&jobs, "waited", "host-a", spec(), BOOKED);
+    // One attempt: a job with no policy would be requeued by the farm's requeue after a refusal of
+    // the host's cause, and this test reads how the job ends.
+    let (waited, mut booking) = placed(&jobs, "waited", "host-a", spec_once(), BOOKED);
     for next in ["host-b", "host-c", "host-d"] {
         booking = refused_then_placed(&jobs, &booking, WAITED, next, &failures);
     }
@@ -221,7 +225,9 @@ fn input_refusals_are_counted_apart_from_held_and_capacity_ones() {
     let failures = Failures::default();
 
     let (_store, jobs) = tables();
-    let (used_up, mut booking) = placed(&jobs, "others-used", "host-a", spec(), BOOKED);
+    // One attempt: a job with no policy would be requeued by the farm's requeue after a refusal of
+    // the host's cause, and this test reads how the job ends.
+    let (used_up, mut booking) = placed(&jobs, "others-used", "host-a", spec_once(), BOOKED);
     for _ in 0..MAX_CAPACITY_REQUEUES {
         booking = refused_then_placed(&jobs, &booking, "no-capacity", "host-a", &failures);
     }
@@ -245,7 +251,9 @@ fn input_refusals_are_counted_apart_from_held_and_capacity_ones() {
     );
 
     let (_store, jobs) = tables();
-    let (inputs_used, mut booking) = placed(&jobs, "inputs-used", "host-a", spec(), BOOKED);
+    // One attempt: a job with no policy would be requeued by the farm's requeue after a refusal of
+    // the host's cause, and this test reads how the job ends.
+    let (inputs_used, mut booking) = placed(&jobs, "inputs-used", "host-a", spec_once(), BOOKED);
     for next in ["host-b", "host-c", "host-d"] {
         booking = refused_then_placed(&jobs, &booking, WAITED, next, &failures);
     }

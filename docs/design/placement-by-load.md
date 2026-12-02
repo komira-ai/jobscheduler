@@ -276,8 +276,8 @@ and not part of shipping; the off switch keeps the flat rule one setting away.
 The job service's live path does not use these lease curves for memory. Its memory shadow
 ([placement-profiles-live.md](placement-profiles-live.md) section 2) projects a job per 2 s slot of its class's
 profile, not by the remaining maximum, and books nothing. On its memory curve hosts (every curve host unless `--memory-curve-hosts` narrows them), the job service
-books memory by its own remaining maximum per 2 s slot ([memory-over-time.md](memory-over-time.md)), not by these lease
-curves.
+books memory by each job's memory curve at its own age, per 2 s slot ([memory-over-time.md](memory-over-time.md),
+section 2), not by these lease curves.
 
 ## Starvation
 A host marked for a whole-node request (reserved or draining for a whole-machine, exclusive or VM lease) is excluded **before** the load predicate and before scoring: its load falls as it drains, which would otherwise let the predicate pass it for work that refills it, so the whole-node request would miss its deadline. The existing mark is the gate; the predicate never sees such a host.
@@ -306,7 +306,7 @@ Servable means eligible, not placeable now: the request is servable whenever any
   broken reader on any node with turnover; a node running only leases longer than the span is unchecked and says so, and an agent that lies in both
   places is out of scope.
 - **Scheduler restart or new leader.** Recovered leases count their persisted cost (never recomputed from the current estimator) as uncovered; the first heartbeat
-  after re-registration has no previous reading, so the worker is in fallback for it and measured from the second (about `2W`). After a restart every worker reads as never-measured until its next accepted reading, so recovered leases are charged at the 1000 m fallback floor until the second heartbeat. Never booked-only.
+  after re-registration has no previous reading, so the worker is in fallback for it and measured from the second (about `2W`). After a restart every worker reads as never-measured until its next accepted reading, so recovered leases are charged at the 1000 m fallback floor until that first reading; from it on each is charged its persisted cost until the second reading measures the worker. Never booked-only.
 - **Lease end** removes its cost at the result; a short action therefore costs its prediction for its whole life, which is why the sub-core floor matters.
 
 ## Plumbing

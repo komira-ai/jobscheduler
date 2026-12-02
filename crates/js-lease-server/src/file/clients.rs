@@ -6,21 +6,30 @@
 //! name = "ci"                                   # 1 to 40 letters, digits, '.', '_', '-'
 //! token_file = "/run/credentials/js/ci-token"   # owner-only, one token as --token-file's
 //! role = "operator"                             # optional: "client" (the default) or "operator"
+//! class = "release"                             # optional: "default" (the default), "pr-check" or "release"
 //! ```
 //!
 //! They are `--client-token NAME[:ROLE]=PATH` in the file, and the client of
 //! `server.client_token_file` is the one named `default`, an operator. A refusal names the
 //! table by its name when the name is valid, else by its number, and never repeats the token,
-//! a name that is not valid, or a role that is not one.
+//! a name that is not valid, or a role or class that is not one.
+//!
+//! The `class` is the priority class the server records on every job the client submits
+//! ([`js_jobs::JobClass`], `docs/design/queue-place.md`): a submit cannot name a class, so a
+//! client gets a higher place only from the configuration's operator, as Slurm gives a user a QOS
+//! only by its association.
 
-use js_jobs::ClientName;
+use js_jobs::{ClientName, JobClass};
 
 use super::{Load, Section, Server};
 use crate::config::{Clients, Entry, Role, Taken, Token, token_at};
 use crate::error::StartupError;
 
 /// The fields of a `[[client]]` table.
-const CLIENT_KEYS: &[&str] = &["name", "token_file", "role"];
+const CLIENT_KEYS: &[&str] = &["name", "token_file", "role", "class"];
+
+/// What the `class` of a `[[client]]` table must be.
+const CLASS_MUST: &str = "must be \"default\", \"pr-check\" or \"release\"";
 
 /// What the `name` of a `[[client]]` table must be.
 const NAME_MUST: &str = "must be 1 to 40 bytes of letters, digits, '.', '_' and '-'";
@@ -64,16 +73,21 @@ pub(super) fn read(
             None => Role::Client,
             Some(text) => Role::parse(&text).ok_or_else(|| s.fail("role", Role::MUST))?,
         };
+        let class = match s.string("class")? {
+            None => JobClass::Default,
+            Some(text) => JobClass::parse(&text).ok_or_else(|| s.fail("class", CLASS_MUST))?,
+        };
         let token = token_at(&path, |path| ld.files.read(path))
             .map_err(|reason| s.fail("token_file", &reason))?;
         let entry = Entry {
             place: format!("[[client]] {:?}", name.as_str()),
-            name,
+            name: name.clone(),
             role,
             file: path,
         };
         let refused = |taken: Taken| s.fail(taken.key(), &taken.to_string());
         clients.add(entry, &token).map_err(refused)?;
+        clients.classify(name, class);
     }
     Ok(clients)
 }

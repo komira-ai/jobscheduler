@@ -105,8 +105,9 @@ fn roots(name: &str) -> Roots {
 /// Asserts that `--native-trees-root` is taken only as an absolute path, with a
 /// `--mount-provider`, that resolves to a `--mount-root-ro` no `--mount-root` also names; the
 /// path taken is the canonical one (through a link), and no flag is no trees root. Each
-/// refusal names the flag, by exact equality: a relative path, no provider, a path that is
-/// not there, a directory that is no root, a writable root, and a path that is both. Catches
+/// refusal names the flag, by exact equality: a relative path, no provider, a path whose
+/// parent is not there, a file, a directory that is no root (one not there yet included), a
+/// writable root, and a path that is both. Catches
 /// an agent that treats a writable root, or a directory outside every root, as the trees
 /// root whose reads it opens to every run's trees.
 #[test]
@@ -131,12 +132,31 @@ fn the_trees_root_is_one_read_only_mount_root_beside_a_provider() {
                 .to_owned()
         )
     );
-    let gone = r.loose.join("gone");
+    let gone = r.loose.join("gone/deeper");
     assert_eq!(
         check(&gone, true),
         Err(format!(
             "--native-trees-root: {}: No such file or directory (os error 2)",
             gone.display()
+        ))
+    );
+    let file = r.loose.join("file");
+    fs::write(&file, b"").unwrap();
+    assert_eq!(
+        check(&file, true),
+        Err(format!(
+            "--native-trees-root: {}: not a directory",
+            file.display()
+        ))
+    );
+    // Not there yet, beneath a directory that is: taken where it will be, and then refused
+    // as no root of the agent's.
+    let missing = r.loose.join("missing");
+    assert_eq!(
+        check(&missing, true),
+        Err(format!(
+            "--native-trees-root: {} is no --mount-root-ro",
+            missing.display()
         ))
     );
     assert_eq!(
@@ -156,6 +176,99 @@ fn the_trees_root_is_one_read_only_mount_root_beside_a_provider() {
             ))
         );
     }
+}
+
+/// Asserts that a `--mount-root-ro` and a `--native-trees-root` that are not there yet (the
+/// provider makes its mount point, and may not have) are taken where they will be, where the
+/// runtime looks roots up per start: the canonical path of the parent, which is there, and the
+/// last name; that where the runtime opens every root at start the same root is refused; and
+/// that the trees root's name is that root's. Each other case is refused as before, by exact equality: a
+/// `--mount-root` that is not there, a `--mount-root-ro` whose parent is not there or is a
+/// file, one that is a dangling link, and one whose path ends in `..`. Catches an agent that exits at start,
+/// and is restarted in a loop, because another daemon has not made its mount point yet.
+#[test]
+fn a_read_only_root_not_there_yet_is_taken_where_it_will_be() {
+    let dir = TestDir::under(std::env::temp_dir(), "native-fs-trees-missing");
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let link = base.join("via");
+    symlink(&base, &link).unwrap();
+    let named = |name: &str, path: &Path| (name.to_owned(), path.to_path_buf());
+    let roots = MountRoots::of_flags(&[], &[named("trees", &link.join("fs"))], true).unwrap();
+    assert_eq!(
+        MountRoots::with_read_only(&[], &[named("trees", &link.join("fs"))]).unwrap_err(),
+        "--mount-root-ro trees: not an existing directory",
+        "not waited for where the runtime opens every root at start"
+    );
+    let trees = base.join("fs");
+    assert_eq!(
+        roots.named().collect::<Vec<_>>(),
+        [("trees", trees.as_path())]
+    );
+    assert_eq!(
+        trees_root(Some(&link.join("fs")), &roots, true),
+        Ok(Some(trees.clone()))
+    );
+    assert_eq!(trees_name(&roots, &trees), Some("trees".to_owned()));
+    assert_eq!(trees_name(&roots, &base), None);
+
+    let refused = |rw: &[(String, PathBuf)], ro: &[(String, PathBuf)]| {
+        MountRoots::of_flags(rw, ro, true).unwrap_err()
+    };
+    assert_eq!(
+        refused(&[named("data", &base.join("data"))], &[]),
+        "--mount-root data: not an existing directory"
+    );
+    assert_eq!(
+        refused(&[], &[named("t", &base.join("no/fs"))]),
+        "--mount-root-ro t: not an existing directory"
+    );
+    let dangling = base.join("dangling");
+    symlink(base.join("nowhere"), &dangling).unwrap();
+    assert_eq!(
+        refused(&[], &[named("t", &dangling)]),
+        "--mount-root-ro t: not an existing directory"
+    );
+    assert_eq!(
+        refused(&[], &[named("t", &base.join("no/.."))]),
+        "--mount-root-ro t: not an existing directory"
+    );
+    fs::write(base.join("file"), b"").unwrap();
+    assert_eq!(
+        refused(&[], &[named("t", &base.join("file/fs"))]),
+        "--mount-root-ro t: not an existing directory"
+    );
+}
+
+/// Asserts what the table of mounts says of the trees root, by exact equality: nothing while a
+/// file system is mounted on it; that it is not mounted while none is (with mounts above and
+/// below it listed); and that the table could not be read, with the system's reason. Catches
+/// a trees root taken as mounted because a mount lies beneath or above it, and a table that
+/// cannot be read taken as a mount.
+#[test]
+fn the_trees_root_serves_only_while_a_file_system_is_mounted_on_it() {
+    let root = Path::new("/private/var/tierstore/fs");
+    let table = |points: &[&str]| -> io::Result<Vec<PathBuf>> {
+        Ok(points.iter().map(|point| PathBuf::from(*point)).collect())
+    };
+    assert_eq!(
+        trees_unmounted(root, table(&["/", "/private/var/tierstore/fs"])),
+        None
+    );
+    assert_eq!(
+        trees_unmounted(
+            root,
+            table(&["/", "/private/var/tierstore", "/private/var/tierstore/fs/x"])
+        ),
+        Some("/private/var/tierstore/fs is not mounted".to_owned())
+    );
+    assert_eq!(
+        trees_unmounted(root, Err(io::Error::other("denied"))),
+        Some(
+            "the table of mounts, which says whether /private/var/tierstore/fs is mounted, \
+             cannot be read: denied"
+                .to_owned()
+        )
+    );
 }
 
 /// Asserts that a trees root with another mount root above it, or one below it, is refused

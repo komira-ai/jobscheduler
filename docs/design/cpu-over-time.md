@@ -78,7 +78,8 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
 6. A job fits a host if, at every slot, that sum plus the job's own profile stays at or under cores x slack (slack
    default 1.1, the existing setting). With all-flat profiles this is today's rule.
 7. A job that does not fit stays queued and is retried on the existing triggers (heartbeat change, submit, 5-second
-   tick). As running jobs age past their bursts, hosts open up. Queue order stays binding.
+   tick). As running jobs age past their bursts, hosts open up. The queue keeps its order with backfill
+   ([queue-backfill.md](queue-backfill.md)): the first job that waits holds the host where it fits first.
 8. The measured host CPU enters as a correction that fades in 10 s, so a wrong prediction is noticed within one
    heartbeat. Nothing is ever killed, throttled or moved because an estimate was wrong: a host that turns out
    overcommitted runs overcommitted until its jobs finish (the owner's ruling; heavy overcommit is an accepted
@@ -272,7 +273,7 @@ teaches the class: a run slowed by contention may only raise it, as today.
   records per placement whether a booking that followed them would have placed the job sooner or not at all, and per
   host how the projection compared with the next reading. It books nothing ([placement-profiles-live.md](placement-profiles-live.md)
   section 2, "Memory over time, in shadow", which also has what the recorded peaks say). Booking memory by each job's
-  remaining maximum, on the memory curve hosts (every curve host unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
+  memory curve at its own age, slot by slot, on the memory curve hosts (every curve host unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
 
 ## 5. The placement rule
 
@@ -314,8 +315,9 @@ accepts. What corrects is the next placement:
   measured busy above the expectations enters `B_h` for 10 s; the profile learns it when the run ends.
 - **A class whose curve misfits:** the self-check turns it flat within about 16 runs.
 - **No oscillation, no starvation** (argued, not shown): only the next job is held; an empty host fits any job;
-  queue order binds. (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
-  queue order and by holding each slot to the host's cores: placement-profiles-live.md section 4.) In the replay every
+  the job that waits holds the host where it fits first, and a job behind it uses that host only if it ends by then
+  (queue-backfill.md). (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
+  that hold and by holding each slot to the host's cores: placement-profiles-live.md section 4.) In the replay every
   arm finishes every job.
 
 ## 8. Unknowns that change the design

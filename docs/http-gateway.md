@@ -482,8 +482,8 @@ answer from what the commit returned; neither holds anything of its own outside 
    mode, propagation and protocol known; a host port and a job port are 1 to 65535, and no job port is given
    twice or is the container port of one of `ports` (each refused naming the entry's field,
    such as `spec.mounts[<i>].target` or `spec.hostPorts[<i>].containerPort`). A job with any
-   of them is refused with host isolation (naming `spec.constraints.isolation`) and with the
-   whole host (naming `spec.needs`), and records
+   of them is refused with host isolation (naming `spec.constraints.isolation`), one with a
+   host port is refused with the whole host (naming `spec.needs`), and each records
    `layered-rootfs=true` among its capabilities, and each provider it names
    `mount-provider.<name>=true`, which admission and placement ask a host for; one with
    layers, or a host port at a job port of its own, records the execution mode
@@ -502,7 +502,8 @@ answer from what the commit returned; neither holds anything of its own outside 
 2. **Idempotency.** A job id the tables hold, with the same job (every field but the
    priority, compared on the job as recorded; the retry policy and the callback are part of the job, the callback's key
    compared by its SHA-256 digest, so a resubmit with another policy, URL or key is `job-id-conflict`), is answered with that job as it is now, in
-   whatever state, with its own priority, and the same answer as a new job's (OK, 201): a
+   whatever state, with its own priority (a job of a `client` is recorded at priority 0, whatever its request asks: only an
+   `operator` sets one, [design/queue-place.md](design/queue-place.md)), and the same answer as a new job's (OK, 201): a
    retry cannot tell. A different job is `job-id-conflict`. An id is held for as long as its
    job's row is: until the sweep on the server's tick deletes it once its retention window has
    passed (seven days after it ended, by default); after that the id is free. A submit without

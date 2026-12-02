@@ -7,6 +7,7 @@ mod curve;
 mod life;
 mod median;
 mod memory;
+mod memory_ahead;
 mod memory_curve;
 mod memory_first_run;
 mod memory_mixed;

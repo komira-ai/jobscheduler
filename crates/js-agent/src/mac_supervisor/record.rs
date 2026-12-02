@@ -41,7 +41,7 @@ pub enum Step {
     AuditSession,
     /// Dropping to the slot user.
     Drop,
-    /// Setting the file-size and process limits.
+    /// Setting the file-size and process limits, and the nice the job starts at.
     Limits,
     /// Applying the Seatbelt profile.
     Profile,

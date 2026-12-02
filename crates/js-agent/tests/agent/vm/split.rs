@@ -45,6 +45,28 @@ fn the_leases_left_alone_are_the_other_runtimes() {
     assert_eq!(with.unread_leases(), leases);
 }
 
+/// Asserts that the mount roots that cannot serve, and the roots the providers serve beneath,
+/// are the router's other runtime's: a VM run mounts no root. Catches a Mac with VMs whose
+/// router answers with the trait's defaults (none), so that its providers are never down while
+/// the trees root is not mounted and their starts wait out the provider wait.
+#[test]
+fn the_roots_gone_and_served_are_the_other_runtimes() {
+    let (mut with, fake) = split(&Arc::new(FakeDriver::new()));
+    fake.give_layers();
+    assert!(with.gone_roots(0).is_empty());
+    assert!(with.served_roots().is_empty());
+    fake.roots_gone(&[("trees", "not mounted")]);
+    fake.serves_beneath(&["trees"]);
+    let gone = with.gone_roots(0);
+    assert_eq!(
+        gone.iter()
+            .map(|(root, why)| (root.as_str(), why.as_str()))
+            .collect::<Vec<_>>(),
+        [("trees", "not mounted")]
+    );
+    assert_eq!(with.served_roots(), ["trees"]);
+}
+
 /// Asserts that a run with the VM kind is made by the VM runtime and one without it by the
 /// other runtime, and that each later call about a run (poll, tail, log report, control
 /// group, where its container is, stop, removal, what the removal committed) goes to the

@@ -274,8 +274,8 @@ fn the_verb_writes_both_files_from_a_descriptor() {
 /// Asserts that a call added to the definition, and nothing else, becomes a command: the
 /// table of the test definition's first two calls and of all three, each built into commands
 /// by js-cli's interpreter, give the same commands for the first two calls, and the third
-/// command with exactly one flag per leaf of its request. It catches a call that needs
-/// hand-written code and a new call that reorders or alters another command.
+/// command with `--request` and exactly one flag per leaf of its request. It catches a call
+/// that needs hand-written code and a new call that reorders or alters another command.
 #[test]
 fn a_new_rpc_appears_as_a_subcommand() {
     let before = tree(&rendered(2).cli);
@@ -302,6 +302,7 @@ fn a_new_rpc_appears_as_a_subcommand() {
     assert_eq!(
         after["thing shape"].0,
         [
+            "request",
             "thing-id required",
             "size.width",
             "size.height",

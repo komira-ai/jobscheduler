@@ -10,7 +10,15 @@
 //! - its labels agree with its fields (run, lease, agent, wall-time limit, booking, slot);
 //! - the lease's directory, cgroup and exit record are the ones this runtime would name for
 //!   it, its scratch directory is the run's own (beside the runs when the leases are), and
-//!   the directories are directories, not links;
+//!   the directories are directories, not links. The cgroup may also be a lease cgroup of an
+//!   earlier layout of the unit: a directory under the cgroup mount, named for the lease, in
+//!   a cgroup that is named like the one the leases' cgroups are made in (`actions`) but is
+//!   not that one. A restart onto a unit whose `Slice=` (or another setting that moves the
+//!   unit's cgroup) changed has its runs left in the old tree (`KillMode=process`), while
+//!   systemd starts the new agent in the new one, so a run left by the earlier agent records
+//!   a cgroup this agent would not name. Such a run is adopted in the cgroup it is in, and
+//!   measured, stopped and removed there; a lease that is torn down has that cgroup ended
+//!   and removed. Any other cgroup is refused;
 //! - and either the supervisor left an exit record that can be read (the run ended while no
 //!   agent ran, and is reported from the record), or the supervisor named by the sidecar is
 //!   the live process it was and, when `crun state` names the container's init, that
@@ -69,7 +77,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use js_agent_wire::HostPort;
 use js_contain::cgroup::LeaseCgroup;
@@ -371,8 +379,8 @@ impl CrunRuntime {
         }
         let fields = fields_of(entry).map_err(Reason::Inconsistent)?;
         agree(entry, &fields).map_err(Reason::Inconsistent)?;
-        self.places(entry, &fields).map_err(Reason::Inconsistent)?;
-        let run = self.adopted(entry, &fields)?;
+        let cgroup = self.places(entry, &fields).map_err(Reason::Inconsistent)?;
+        let run = self.adopted(entry, &fields, cgroup)?;
         Ok((entry.name.clone(), run))
     }
 
@@ -382,10 +390,15 @@ impl CrunRuntime {
     ///
     /// # Errors
     /// The record cannot be read, or the run cannot stand (`standing`).
-    fn adopted(&self, entry: &Entry, fields: &Fields<'_>) -> Result<Run, Reason> {
+    fn adopted(
+        &self,
+        entry: &Entry,
+        fields: &Fields<'_>,
+        cgroup: LeaseCgroup,
+    ) -> Result<Run, Reason> {
         let host_ports = net::recorded_host_ports(&entry.labels).map_err(Reason::Inconsistent)?;
         let network = net::recorded_network(&entry.labels).map_err(Reason::Inconsistent)?;
-        let mut run = self.run_of(entry, fields, host_ports, network.clone());
+        let mut run = self.run_of(entry, fields, cgroup, host_ports, network.clone());
         // The supervisor is looked at before the record: one that is gone has written its
         // record already, so a record not there then is one that never will be.
         let alive = fields.supervisor.id().alive();
@@ -454,16 +467,44 @@ impl CrunRuntime {
         }
     }
 
+    /// The cgroup of the lease `name` that the sidecar records as `recorded`: the one this
+    /// runtime names for the lease, or a lease cgroup of an earlier layout of the unit (see
+    /// the module documentation): a directory, not a link, below the cgroup mount, whose
+    /// last part is `name` and whose parent is named like the cgroup the leases' cgroups are
+    /// made in. `None` for any other path.
+    fn lease_cgroup(&self, name: &str, recorded: &Path) -> Option<LeaseCgroup> {
+        let derived = LeaseCgroup::at(&self.cgroups.mount, &self.cgroups.actions, name);
+        if recorded == derived.dir() {
+            return Some(derived);
+        }
+        let relative = recorded.strip_prefix(&self.cgroups.mount).ok()?;
+        let parent = relative.parent()?;
+        let plain = relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        let fits = relative.file_name() == Some(OsStr::new(name))
+            && parent.file_name() == Path::new(&self.cgroups.actions).file_name();
+        (plain && fits && is_dir(recorded)).then(|| {
+            let parent = format!("/{}", parent.to_string_lossy());
+            LeaseCgroup::at(&self.cgroups.mount, &parent, name)
+        })
+    }
+
     /// Whether the paths `fields` records are the ones this runtime names for the lease of
-    /// `entry`, and are directories.
-    fn places(&self, entry: &Entry, fields: &Fields<'_>) -> Result<(), String> {
+    /// `entry` (its cgroup may be one of an earlier layout), and are directories. Returns the
+    /// cgroup the lease is in.
+    ///
+    /// # Errors
+    /// The first path that is not, or is gone or is a link.
+    fn places(&self, entry: &Entry, fields: &Fields<'_>) -> Result<LeaseCgroup, String> {
         let lease = self.oci.lease_dirs(&entry.name);
-        let cgroup = LeaseCgroup::at(&self.cgroups.mount, &self.cgroups.actions, &entry.name);
+        let Some(cgroup) = self.lease_cgroup(&entry.name, fields.cgroup) else {
+            return Err("the cgroup is not the one this agent makes".to_owned());
+        };
         let beside = self.leases_beside.then_some(lease.dir.parent()).flatten();
         let scratch = scratch_fits(fields.scratch, &entry.run_id, beside);
         let wrong = first_wrong(&[
             ("lease directory", fields.lease_dir == lease.dir),
-            ("cgroup", fields.cgroup == cgroup.dir()),
             (
                 "exit record",
                 fields.exit_record == exit_record_path(&lease.dir),
@@ -475,26 +516,26 @@ impl CrunRuntime {
         }
         let gone = first_wrong(&[
             ("lease directory", is_dir(fields.lease_dir)),
-            ("cgroup", is_dir(fields.cgroup)),
+            ("cgroup", is_dir(cgroup.dir())),
             ("scratch directory", is_dir(fields.scratch)),
         ]);
-        gone.map_or(Ok(()), |what| {
+        gone.map_or(Ok(cgroup), |what| {
             Err(format!("the {what} is gone or is a link"))
         })
     }
 
-    /// The run of the lease `entry` records, not started or ended: the container, the
-    /// lease's directories and cgroup, and the labels, as a start by this process makes
-    /// them. The OOM account starts at the parent's count now.
+    /// The run of the lease `entry` records, in its `cgroup`, not started or ended: the
+    /// container, the lease's directories and cgroup, and the labels, as a start by this
+    /// process makes them. The OOM account starts at the parent's count now.
     fn run_of(
         &self,
         entry: &Entry,
         fields: &Fields<'_>,
+        cgroup: LeaseCgroup,
         host_ports: Vec<HostPort>,
         network: Option<(JobNetwork, Vec<PortMap>)>,
     ) -> Run {
         let lease = self.oci.lease_dirs(&entry.name);
-        let cgroup = LeaseCgroup::at(&self.cgroups.mount, &self.cgroups.actions, &entry.name);
         Run {
             spec: adopted_spec(&entry.name, fields.image_digest, &lease, cgroup.name()),
             labels: entry.labels.clone(),
@@ -593,7 +634,7 @@ impl CrunRuntime {
             if self.ledger.read(&name).is_some() {
                 continue;
             }
-            match self.tear_down_named(&name) {
+            match self.tear_down_named(&name, None) {
                 Ok(()) => report.removed.push(Removed {
                     run_id,
                     name,
@@ -663,17 +704,28 @@ impl CrunRuntime {
     /// Removes everything the lease of `entry` made, the supervisor it names first (with its
     /// `crun run`, by force, unless it has written its exit record and is exiting) and then
     /// everything the lease made.
+    ///
+    /// The cgroup that is ended and removed is the one the sidecar records when that is a lease
+    /// cgroup of an earlier layout of the unit (`lease_cgroup`), else the one this runtime
+    /// names.
     pub(super) fn tear_down(&self, entry: &Entry) -> Result<(), String> {
         if let Some(supervisor) = &entry.supervisor {
             end_supervisor(supervisor.id(), &self.oci.lease_dirs(&entry.name).dir);
         }
-        self.tear_down_named(&entry.name)
+        let recorded = entry
+            .cgroup
+            .as_deref()
+            .and_then(|dir| self.lease_cgroup(&entry.name, dir));
+        self.tear_down_named(&entry.name, recorded)
     }
 
-    /// Removes everything the lease `name` made: its supervisor, what still runs in its cgroup,
-    /// the container's state, the cgroup and the directories. What is not there is skipped.
-    fn tear_down_named(&self, name: &str) -> Result<(), String> {
-        let cgroup = LeaseCgroup::at(&self.cgroups.mount, &self.cgroups.actions, name);
+    /// Removes everything the lease `name` made: its supervisor, what still runs in its cgroup
+    /// (`recorded`, the cgroup of an earlier layout the sidecar records, else the one this
+    /// runtime names), the container's state, the cgroup and the directories. What is not
+    /// there is skipped.
+    fn tear_down_named(&self, name: &str, recorded: Option<LeaseCgroup>) -> Result<(), String> {
+        let cgroup = recorded
+            .unwrap_or_else(|| LeaseCgroup::at(&self.cgroups.mount, &self.cgroups.actions, name));
         let lease = self.oci.lease_dirs(name);
         // The supervisor the lease's directory names, for a lease whose sidecar is gone: ended
         // first, or it would write the container's end into the directory being removed (one

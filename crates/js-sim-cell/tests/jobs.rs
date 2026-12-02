@@ -179,7 +179,10 @@ fn a_resubmitted_job_id_after_a_lost_answer_is_one_job() {
 /// that requeues a placed job on silence (`allocations`, `job-state`), frees the
 /// allocation of a silent host (`allocation-step` while cut off,
 /// `freed-only-when-confirmed`), never ends the job (`job-state`), or never frees the
-/// allocation once the host confirms (`allocation-step` at the end).
+/// allocation once the host confirms (`allocation-step` at the end). The job sets one
+/// attempt (`retry(1)`, the opt-out of the server's default requeue): a start timeout is a
+/// start failure of the host's cause, which a job with no policy would be requeued for, and
+/// this scenario is about the end it comes to.
 #[test]
 fn a_silent_host_never_requeues_a_placed_job_and_start_timeout_ends_it() {
     let timeout = JobState::FailedToStart(StartFailure::StartTimeout);
@@ -190,7 +193,7 @@ fn a_silent_host_never_requeues_a_placed_job_and_start_timeout_ends_it() {
         .scratch(env!("CARGO_TARGET_TMPDIR"))
         .server(spec)
         .hosts("burst", 1)
-        .work(1, Work::run_for(SILENT_RUN))
+        .work(1, Work::run_for(SILENT_RUN).retry(1))
         .at(
             SILENT_CUT_AT,
             partition_agents(agents(0..1), SILENT_CUT_FOR),

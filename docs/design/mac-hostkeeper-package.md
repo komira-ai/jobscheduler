@@ -95,7 +95,7 @@ as owner), any script, and another identifier or version.
   `/Library/Application Support/js-agent/bin/js-agent --flags-file /etc/js-agent/flags
   --state-root /var/db/js-agent/state --scratch-root /var/db/js-agent/scratch/runs`
   (the account pool's flags, `--native-accounts` and `--native-account-range`, are in the flags file); it runs as root, with `RunAtLoad` false, `ThrottleInterval`
-  30, `ExitTimeOut` 120, 65536 open files soft and hard (`SoftResourceLimits` and `HardResourceLimits`, `NumberOfFiles`), and its logs in `.../js-agent/log/js-agent.log` and `js-agent.err.log`. `KeepAlive` is
+  30, `ExitTimeOut` 120, 65536 open files soft and hard (`SoftResourceLimits` and `HardResourceLimits`, `NumberOfFiles`), nice -10 (`Nice`; a native job's supervisor and a VM job's `js-vmm lease` put themselves back at 0 before the job starts, so the jobs run at 0), and its logs in `.../js-agent/log/js-agent.log` and `js-agent.err.log`. `KeepAlive` is
   conditional on the flags file `/etc/js-agent/flags` (`PathState`), not on a token: a Mac joins by hostkeeper's
   host certificate alone, which the flags file names (`--host-cert`, `--host-key`). It names no `--server` and no `--pool`: a host's own values (the
   lease server and its CA, the pool, `--native-network` and its pf flags) are in `/etc/js-agent/flags` and
@@ -221,9 +221,10 @@ install and on every update (`crates/js-agent/src/update_hook/step/host_setup.rs
   grant, which root does not imply) write `/etc/fstab`, and answers any other process with `EPERM`; hostkeeper's
   daemon has no such grant and a Mac without device management has no way to give it one. So the agent mounts the
   volume itself, at each start, before it opens either root (`crates/js-agent/src/lifecycle/scratch_volume.rs`,
-  `mount_at_start`): while the scratch root's parent is on the state root's file system (as after every boot), it finds
-  `js-agent-scratch` in the Data volume's container and mounts it as above, and a start that cannot ends with the
-  reason and is started again by launchd. A boot thus needs nothing that macOS refuses, and `verify` sees the mount:
+  `mount_at_start`): it makes the state root and the mount point when they are missing, and while the scratch root's
+  parent is on the state root's file system (as after every boot, or on a Mac no hook has set up), it finds
+  `js-agent-scratch` in the Data volume's container, or makes it there with the quota above, mounts it as above and
+  makes the scratch root on it; a start that cannot ends with the reason and is started again by launchd. A boot thus needs nothing that macOS refuses, and `verify` sees the mount:
   an agent whose roots share a file system refuses to start, so it says no hello. An earlier release's copy of the
   table beside it (`/etc/fstab.js-agent`) is removed by the setup.
 
@@ -313,8 +314,9 @@ job's `constraints.os_version` (`26`: macOS 26 or newer) is compared with it as 
   hostkeeper runs the hook's `rollback` (a first install) and retries later. A system call of the setup that macOS
   refuses (`EPERM`) fails `prepare` instead (`host_setup_refused`, exit 1), naming the path and the error, and is not
   retried as if it could pass. `cutover` never starts an agent whose roots share a device.
-- A path or user of the Mac's neighbours that the flags file names is not there: tierstore's mount (a
-  `--mount-root-ro`, the `--native-trees-root`), the directory of its provider socket or its account
+- A path or user of the Mac's neighbours that the flags file names is not there: the parent of tierstore's mount
+  point (a `--mount-root-ro`, the `--native-trees-root`; the mount point itself, and the mount on it, may be absent:
+  the agent then starts with its providers down), the directory of its provider socket or its account
   (`--mount-provider`, `--mount-provider-user`), or its put directory or account (`--native-put-root`,
   `--native-put-user`). Before `prepare` does anything else it runs the agent's own start checks of those flags on
   the host's flags file, and defers `host_setup_missing` (exit 75) naming the flag, with nothing read or written:

@@ -80,7 +80,8 @@ pub enum Defect {
     /// start although its retry policy leaves attempts.
     NoRetryOnStartFailure,
     /// A job whose process exits with a nonzero code is retried as a lost host is, while its
-    /// retry policy leaves attempts, instead of ending failed.
+    /// retry policy (or the default one of a job with none) leaves attempts, instead of ending
+    /// failed.
     ExitRetries,
     /// A job whose cancel was asked for while an attempt held a host is retried when that
     /// host is lost, as if no cancel had been asked for, instead of ending lost.

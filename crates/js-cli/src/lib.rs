@@ -1,7 +1,8 @@
 //! `js`: the command-line client of `js-lease-server`. It makes the calls
 //! of the job service (`jobscheduler.v1.JobService`), one command per call, with three
 //! commands written by hand that loop over several calls: `job wait`, `job follow` and
-//! `job run` (see "Job commands" below).
+//! `job run` (see "Job commands" below); and `js call`, which makes any call of the service
+//! with its whole request in proto3 JSON and prints the answer in proto3 JSON.
 //!
 //! The library is the program: [`run_with`] takes the arguments, the streams to print
 //! to and the [`Services`] (the signal source, and the job commands' waiter and dialer),
@@ -39,6 +40,7 @@
 //! js usage [--from-ms N] [--to-ms N] [--host-id ID] [--job-id ID] ...
 //! js job wait --job-id ID         js job follow --job-id ID [--stream stdout|stderr]
 //! js job run <the flags of job submit>
+//! js call PACKAGE.SERVICE/METHOD --request PATH|-
 //! ```
 //!
 //! These commands are not written here: `cargo xtask gen-job-surface` generates their table
@@ -116,6 +118,40 @@
 //!   pause), and `js` goes on waiting for the end the job reaches; a second ends `js` at once with 128 plus its number,
 //!   saying the job may still be running.
 //!
+//! ## `js call` and `--request`
+//!
+//! `js call jobscheduler.v1.JobService/GetJob --request PATH` makes the call named in full
+//! (`PACKAGE.SERVICE/METHOD`, as the definition names it) with its whole request: one JSON
+//! object in proto3 JSON (a field by its JSON name, `jobId`, or its proto name, `job_id`; an
+//! enum value by its full name; a 64-bit integer as a string or a number), read from the file
+//! `PATH`, or from standard input when `PATH` is `-`. It connects as every job command does
+//! (`--server`, `--token-file`, `--ca-cert`) and prints each answer on stdout in proto3 JSON,
+//! one object on one line, with or without `--json`, and nothing else there; `--json` makes
+//! a failure a JSON object on stderr as for every command. The request is sent as read: no id
+//! is drawn for it, so a `SubmitJob` without `spec.jobId` lets the service mint one.
+//!
+//! ```text
+//! $ echo '{"jobId": "j-1"}' | js call jobscheduler.v1.JobService/GetJob --request - --json ...
+//! {"job":{"id":"j-1","state":"JOB_STATE_RUNNING", ...}}
+//! ```
+//!
+//! A name that is not a call of the job service (`GetJob` alone, `/jobscheduler.v1...`, a
+//! call another service of the descriptor set has), a request that cannot be read, is not one
+//! JSON value, or is not the call's request message (a field it does not have, a value of the
+//! wrong type) is exit 2 and nothing is sent. Any other failure exits as a job command's: 1
+//! (not sent, or the server failed), 3 (refused), 4 (`INVALID_ARGUMENT`), and 9 when the
+//! request was sent and no answer was read (`unconfirmed`: the call may have taken effect).
+//!
+//! Every generated command, and `job run`, takes `--request PATH` too, in place of its own
+//! flags: the same JSON, read the same way, is the request (`js job get --request -` reads a
+//! `GetJobRequest`), and a required flag is not required with it. No other flag of the
+//! command may be given with it, but for `--id` of `job submit` and `job run`, whose value
+//! replaces the request's `spec.jobId`; when neither gives an id (or the request's is empty)
+//! `js` draws one and prints it first, as without `--request`, so the command a lost answer
+//! names (`... --id <id>`) can be run with the same file (with `--request -`, with the same
+//! request on standard input again). The answer prints as the command's
+//! does (text, or JSON with `--json`).
+//!
 //! Text the server sends in an error or a reason is printed without its control
 //! characters.
 //!
@@ -125,8 +161,8 @@
 //! |---|---|
 //! | 0 | the command succeeded; for `job wait` and `job run`, the job succeeded |
 //! | 1 | the server or the network failed, or the token was refused (401); a job command whose request was not sent (`not-sent`) |
-//! | 2 | a flag or a file it names is wrong, including what clap refuses |
-//! | 3 | refused: a job command's definite refusal other than `INVALID_ARGUMENT` (`no-capable-host`, an unknown job) |
+//! | 2 | a flag or a file it names is wrong, including what clap refuses; for `js call`, a name that is not a call of the job service, or a request that is not the call's request in JSON |
+//! | 3 | refused: a job command's (or `js call`'s) definite refusal other than `INVALID_ARGUMENT` (`no-capable-host`, an unknown job) |
 //! | 4 | the request itself was refused: a job command answered `INVALID_ARGUMENT` |
 //! //! //! | 9 | a job command sent its request and read no answer, so the call may have taken effect (`unconfirmed`); for `job submit` and `job run` the job may exist and the same command with the same `--id` is safe to run again |
 //! | 10 | `job wait`, `job run`: the job failed (a nonzero exit code, or stopped for its memory) |

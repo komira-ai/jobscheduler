@@ -17,7 +17,7 @@ use tower::ServiceExt;
 
 use super::super::tests::{call, connect, methods, send_all, value};
 use super::super::{gateway, grpc};
-use super::{SERVED_CALLS, from_server, logs, port};
+use super::{SERVED_CALLS, classed, from_server, logs, port};
 use crate::agent_api::job_rig::{spec, tables};
 use crate::agents::Agents;
 use crate::api::Shared;
@@ -391,4 +391,26 @@ async fn posted(state: &Arc<Shared>, body: &str) -> (StatusCode, serde_json::Val
     let status = response.status();
     let body = to_bytes(response.into_body(), 1 << 16).await.unwrap();
     (status, serde_json::from_slice(&body).unwrap())
+}
+
+/// Asserts that the service the port serves records each client's jobs in the class the
+/// configuration gives that client: its submit context is the server's with the clients'
+/// classes, and differs from the one without them. Catches a port that serves the service
+/// without the classes, so that every job would be recorded in the default class.
+#[test]
+fn the_port_serves_the_service_with_the_clients_classes() {
+    let dir = scratch("classes");
+    let (_, jobs) = tables();
+    let state = state(&dir, Some(Arc::new(jobs)));
+    let api = from_server(&state, WALL, logs::Ctx::default()).expect("a job store");
+    let release = js_jobs::ClientName::parse("release").expect("a client name");
+    let classes = std::collections::BTreeMap::from([(release.clone(), js_jobs::JobClass::Release)]);
+    let mut clients = crate::config::Clients::only(&token(), "--token-file");
+    clients.classify(release, js_jobs::JobClass::Release);
+    let clients = crate::config::LiveClients::new(clients);
+    let plain = api.submit.clone();
+    let wants = plain.clone().classing(classes);
+    let got = classed(api, &clients).submit;
+    assert_eq!(got, wants);
+    assert_ne!(got, plain, "the classes were not given");
 }

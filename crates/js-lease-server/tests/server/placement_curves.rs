@@ -379,12 +379,13 @@ fn refused_kind(given: &str) -> String {
     format!("placement_kind_curves must be off, shadow or on; got {given:?}")
 }
 
-/// Asserts the flag's parse: absent it is `shadow`, and `off`, `shadow` and `on` are read as
-/// given. Catches a default other than `shadow` and a flag that is not read.
+/// Asserts the flag's parse: absent it is `on` (a job whose class has no curve books its kind's),
+/// and `off`, `shadow` and `on` are read as given. Catches a default other than `on` and a flag
+/// that is not read.
 #[test]
-fn the_kind_flag_is_read_and_defaults_to_shadow() {
+fn the_kind_flag_is_read_and_defaults_to_on() {
     let none = flag_settings("kind_flag_none", &[]).unwrap();
-    assert_eq!(none.kinds, KindCurves::Shadow);
+    assert_eq!(none.kinds, KindCurves::On);
     for (given, mode) in [
         ("off", KindCurves::Off),
         ("shadow", KindCurves::Shadow),
@@ -420,12 +421,13 @@ fn the_kind_flag_refuses_any_other_value_and_a_start_with_no_pool() {
     );
 }
 
-/// Asserts the file's key: absent it is `shadow`; `"off"`, `"shadow"` and `"on"` are read as
-/// given, in every curve mode, and the hosts beside it are kept. Catches a key that is not read.
+/// Asserts the file's key: absent it is `on`; `"off"`, `"shadow"` and `"on"` are read as given,
+/// in every curve mode, and the hosts beside it are kept. Catches a key that is not read and a
+/// default other than `on`.
 #[test]
-fn the_kind_key_is_read_from_the_file_and_defaults_to_shadow() {
+fn the_kind_key_is_read_from_the_file_and_defaults_to_on() {
     let absent = curve_settings("kind_key_absent", "").unwrap();
-    assert_eq!(absent.kinds, KindCurves::Shadow);
+    assert_eq!(absent.kinds, KindCurves::On);
     for (given, mode) in [
         ("off", KindCurves::Off),
         ("shadow", KindCurves::Shadow),

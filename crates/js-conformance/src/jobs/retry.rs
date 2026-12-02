@@ -32,6 +32,16 @@ fn retrying(id: &str, max_attempts: u32) -> JobSpec {
 /// so the deadline the job shows is the job's end plus it.
 const CALLBACK_DEADLINE_SECONDS: u32 = 20;
 
+/// [`spec`] with a policy of one attempt: the submitter's opt-out of the farm-fault requeue a
+/// job with no policy gets, so a lost host or a failed start ends the job.
+fn single_attempt(id: &str) -> JobSpec {
+    retrying(id, 1)
+}
+
+/// How many times the service requeues a job with no policy that the farm loses, before the
+/// next such end ends it: the job runs `1 + FARM_REQUEUES` attempts.
+const FARM_REQUEUES: u32 = 3;
+
 /// [`retrying`] with a completion callback: an https receiver and a 32-byte key.
 fn calling(id: &str, max_attempts: u32) -> JobSpec {
     calling_until(id, max_attempts, None)
@@ -100,8 +110,9 @@ fn lose_and_wait<H: JobHarness>(harness: &mut H, notes: &mut Notes, id: &str) {
     harness.advance(Duration::from_secs(MAX_WAIT));
 }
 
-/// The host loss rows: a retried loss, one that runs out of attempts, and one without a
-/// policy.
+/// The host loss rows: a retried loss, one that runs out of attempts, one with a policy of one
+/// attempt, and one without a policy, which the service requeues at once until the job has run
+/// `1 + FARM_REQUEUES` attempts.
 pub(super) async fn on_host_loss<H: JobHarness>(harness: &mut H, notes: &mut Notes) {
     let mut client = harness.client();
 
@@ -224,23 +235,62 @@ pub(super) async fn on_host_loss<H: JobHarness>(harness: &mut H, notes: &mut Not
         "a job that ended is not lost again",
     );
 
+    submitted(
+        &mut client,
+        notes,
+        "SubmitJob",
+        single_attempt("lost-single"),
+    )
+    .await;
+    drive(harness, notes, "lost-single", &TO_RUNNING);
+    drive(harness, notes, "lost-single", &[Step::HostLost]);
+    let job = read(&mut client, notes, "lost-single").await;
+    notes.expect(
+        state_is(&job, JobState::Lost) & (attempt_of(&job) == 1),
+        "a job with a policy of one attempt ends lost on its only attempt",
+    );
+    let single = vec![(1, AttemptOutcome::HostLost, false)];
+    notes.expect(
+        history(&job) == single,
+        &format!("its attempt is not retried: {:?}", history(&job)),
+    );
+
     submitted(&mut client, notes, "SubmitJob", spec("lost-bare")).await;
+    for lost in 1..=FARM_REQUEUES {
+        drive(harness, notes, "lost-bare", &TO_RUNNING);
+        drive(harness, notes, "lost-bare", &[Step::HostLost]);
+        let job = read(&mut client, notes, "lost-bare").await;
+        notes.expect(
+            state_is(&job, JobState::Queued) & (attempt_of(&job) == lost),
+            &format!("a job without a policy whose host is lost is queued again, loss {lost}"),
+        );
+        notes.expect(
+            wait_ms(&job).unwrap_or(0) == 0,
+            "the requeue of a job without a policy waits no time",
+        );
+    }
     drive(harness, notes, "lost-bare", &TO_RUNNING);
     drive(harness, notes, "lost-bare", &[Step::HostLost]);
     let job = read(&mut client, notes, "lost-bare").await;
     notes.expect(
-        state_is(&job, JobState::Lost) & (attempt_of(&job) == 1),
-        "a job without a policy ends lost on its only attempt",
+        state_is(&job, JobState::Lost) & (attempt_of(&job) == 1 + FARM_REQUEUES),
+        "a job without a policy ends lost on its fourth attempt",
     );
-    let bare = vec![(1, AttemptOutcome::HostLost, false)];
+    let bare = vec![
+        (1, AttemptOutcome::HostLost, true),
+        (2, AttemptOutcome::HostLost, true),
+        (3, AttemptOutcome::HostLost, true),
+        (4, AttemptOutcome::HostLost, false),
+    ];
     notes.expect(
         history(&job) == bare,
-        &format!("its attempt is not retried: {:?}", history(&job)),
+        &format!("each attempt but the last is retried: {:?}", history(&job)),
     );
 }
 
-/// The start failure rows: a retried start that timed out, one that runs out of attempts, a
-/// job without a policy, and a job whose start cannot fail any more.
+/// The start failure rows: a retried start that timed out, one that runs out of attempts, a job
+/// with a policy of one attempt, a job without a policy, which the service requeues at once
+/// until it has run `1 + FARM_REQUEUES` attempts, and a job whose start cannot fail any more.
 pub(super) async fn on_start_failure<H: JobHarness>(harness: &mut H, notes: &mut Notes) {
     let mut client = harness.client();
 
@@ -304,7 +354,41 @@ pub(super) async fn on_start_failure<H: JobHarness>(harness: &mut H, notes: &mut
         "the result names the state and the last attempt",
     );
 
+    submitted(
+        &mut client,
+        notes,
+        "SubmitJob",
+        single_attempt("slow-single"),
+    )
+    .await;
+    drive(
+        harness,
+        notes,
+        "slow-single",
+        &[Step::Place, Step::StartFailed],
+    );
+    let job = read(&mut client, notes, "slow-single").await;
+    notes.expect(
+        state_is(&job, JobState::FailedToStart) & (attempt_of(&job) == 1),
+        "a job with a policy of one attempt ends failed to start on its only attempt",
+    );
+    let single = vec![(1, AttemptOutcome::StartFailed, false)];
+    notes.expect(history(&job) == single, "its attempt is not retried");
+
     submitted(&mut client, notes, "SubmitJob", spec("slow-bare")).await;
+    for failed in 1..=FARM_REQUEUES {
+        drive(
+            harness,
+            notes,
+            "slow-bare",
+            &[Step::Place, Step::StartFailed],
+        );
+        let job = read(&mut client, notes, "slow-bare").await;
+        notes.expect(
+            state_is(&job, JobState::Queued) & (attempt_of(&job) == failed),
+            &format!("a job without a policy whose start failed is queued again, failure {failed}"),
+        );
+    }
     drive(
         harness,
         notes,
@@ -313,11 +397,19 @@ pub(super) async fn on_start_failure<H: JobHarness>(harness: &mut H, notes: &mut
     );
     let job = read(&mut client, notes, "slow-bare").await;
     notes.expect(
-        state_is(&job, JobState::FailedToStart) & (attempt_of(&job) == 1),
-        "a job without a policy ends failed to start on its only attempt",
+        state_is(&job, JobState::FailedToStart) & (attempt_of(&job) == 1 + FARM_REQUEUES),
+        "a job without a policy ends failed to start on its fourth attempt",
     );
-    let bare = vec![(1, AttemptOutcome::StartFailed, false)];
-    notes.expect(history(&job) == bare, "its attempt is not retried");
+    let bare = vec![
+        (1, AttemptOutcome::StartFailed, true),
+        (2, AttemptOutcome::StartFailed, true),
+        (3, AttemptOutcome::StartFailed, true),
+        (4, AttemptOutcome::StartFailed, false),
+    ];
+    notes.expect(
+        history(&job) == bare,
+        "each attempt but the last is retried",
+    );
 
     submitted(&mut client, notes, "SubmitJob", retrying("slow-running", 2)).await;
     drive(harness, notes, "slow-running", &TO_RUNNING);

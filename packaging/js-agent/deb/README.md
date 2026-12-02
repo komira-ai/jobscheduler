@@ -16,6 +16,7 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `js-agent` (the release binary) | `/usr/bin/js-agent` | static, byte for byte what the release builds |
 | `js-agent-crun.service` | `/usr/lib/systemd/system/js-agent-crun.service` | the agent, run with crun; the one unit hostkeeper starts, stops and enables |
 | `js-agent-crun-gpu.service` | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | the oneshot that writes the GPU drop-in; pulled in by the agent's unit |
+| `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMax=93%` on the jobs together, `MemoryMin=512M` for the agent (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | the directories of the unit; the package's one tmpfiles.d file |
 | `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges) |
 | `../js-agent.service` | `/usr/lib/systemd/system/js-agent.service` | the agent run through Docker or Podman, for a host that installs the package by hand; hostkeeper does not start it |
@@ -190,7 +191,9 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   update-hook drain|resume --params <file>` around a hostkeeper run that needs the host quiet.
   `drain` writes the hold file in the agent's state root, cordons the host and returns once it is
   idle; it has no bound unless the run gives a deadline, past which it puts the host back and
-  exits 75 (`drain_deadline`). `resume` restarts the agent when the host's facts changed, removes
+  exits 75 (`drain_deadline`). The hold lapses six hours after `drain` last wrote it (its
+  `expires_unix` line), so a run that never reaches `resume` gives the host back by itself.
+  `resume` restarts the agent when the host's facts changed, removes
   the hold file and lifts the cordon; without a `drain` before it, it changes nothing. A
   hostkeeper coordinator older than komira-ai/hostkeeper#468 refuses a manifest with these fields,
   so that hostkeeper release is deployed first.

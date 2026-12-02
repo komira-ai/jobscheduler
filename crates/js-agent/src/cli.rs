@@ -124,11 +124,14 @@ pub struct Cli {
     pub mount_roots: Vec<(String, PathBuf)>,
     /// A directory jobs may mount from read-only, as `name=path`; like `--mount-root`, and
     /// it shares its namespace of names, except that a start with a read-write mount from
-    /// it is refused. Unlike `--mount-root`, it may be on the scratch root's file system
-    /// when `--scratch-quota` is given. May be given more than once. The comparison of file
-    /// systems sees the root's own device only: a scratch device mounted below a root (a
-    /// submount that a recursive bind brings along) is not seen, and the operator must
-    /// see to it that there is none.
+    /// it is refused. Unlike `--mount-root`, it may be on the state root's file system, and
+    /// on the scratch root's when `--scratch-quota` is given; on a Mac it may not be there
+    /// yet (a provider's mount point, another daemon's to make): it is then taken at the
+    /// canonical path of its parent, which must be there, and its last name (on Linux the
+    /// crun runtime opens every root at start, so it must be there). May be given more than
+    /// once. The comparison of file systems sees the root's own device only: a scratch
+    /// device mounted below a root (a submount that a recursive bind brings along) is not
+    /// seen, and the operator must see to it that there is none.
     #[arg(long = "mount-root-ro", value_name = "NAME=PATH", value_parser = named_path)]
     pub mount_roots_ro: Vec<(String, PathBuf)>,
     /// The node-local mount providers (`--mount-provider`, `--mount-provider-user`,
@@ -230,8 +233,9 @@ pub struct Cli {
     /// or lie in, a mount root or the scratch root (a job with a read-write mount could
     /// delete the marker). It must be on a disk of its own: a job that fills a disk the
     /// state root shares makes the marker unwritable. The agent compares the device number
-    /// (`st_dev`) of the state root with that of every mount root and the scratch root and
-    /// refuses to start when one is equal. That is a best-effort guard, not a guarantee: the
+    /// (`st_dev`) of the state root with that of every `--mount-root` and the scratch root
+    /// and refuses to start when one is equal (a `--mount-root-ro` is not compared: a job
+    /// cannot fill it). That is a best-effort guard, not a guarantee: the
     /// engine's data root and the container layers are not compared, and file systems that
     /// share free space under distinct device numbers (btrfs subvolumes, for one) pass it.
     /// The operator provides the separate disk. The taint belongs to this directory, not to

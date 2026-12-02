@@ -13,13 +13,11 @@
 //! ([`Room::fits_without_memory`]), the memory a host can book ([`Room::memory_capacity`]) and
 //! whether its flat bookings refuse a job ([`Room::booked_memory_refusal`]).
 //!
-//! A host whose memory the walk judges by its jobs' remaining maximum
-//! (`docs/design/memory-over-time.md`, section 5) is held to a memory capacity of
-//! `(schedulable memory + F).saturating_sub(H)` instead ([`Room::judge_memory`]): `F` the flat
-//! bookings its line held when judged, `H` its memory charge. Its line's sum of flat bookings,
-//! with the walk's placements added at their flat booking, is held to that capacity, which is the
-//! store's own test of the same capacity ([`Room::capacity`]): `H` plus the walk's placements plus
-//! the new booking within the schedulable memory.
+//! A host whose memory the walk judges by its jobs' memory charge at each slot ahead
+//! (`docs/design/memory-over-time.md`, section 5) is held to every axis but its memory
+//! ([`Room::judge_memory`]), as a host booked by CPU curve is held to every axis but its CPU: the
+//! engine judges its memory slot by slot (`crate::engine`'s `memory_room`), and the store is
+//! handed its capacity with the memory lifted ([`Room::capacity`]).
 //!
 //! Each placement also carries the live allocations of its host the pass decided on
 //! (`Pictured`), and the store refuses it when the host holds another: another server placed
@@ -101,28 +99,19 @@ struct Line {
     quota_disk_bytes: Option<u64>,
     /// What its live allocations book, and what the pass's placements on it have added.
     booking: HostBooking,
-    /// When the walk judges the host's memory by its jobs' remaining maximum: its memory charge
-    /// and the flat memory its line booked when it was judged.
-    judged: Option<Judged>,
-}
-
-/// A host whose memory the walk judges by its jobs' remaining maximum.
-#[derive(Debug, Clone, Copy)]
-struct Judged {
-    /// `H`: the host's memory charge, in bytes.
-    charge: u64,
-    /// `F`: the flat memory its line booked when judged, in bytes.
-    flat: u64,
+    /// Whether the walk judges the host's memory itself, slot by slot.
+    judged: bool,
 }
 
 impl Line {
     /// The capacity the line holds a placement to: its own, with the memory of a judged host
-    /// `(capacity + F).saturating_sub(H)`.
+    /// lifted (the walk judges it).
     fn held_to(&self) -> Capacity {
-        let memory_bytes = self.judged.map_or(self.capacity.memory_bytes, |judged| {
-            let room = self.capacity.memory_bytes.saturating_add(judged.flat);
-            room.saturating_sub(judged.charge)
-        });
+        let memory_bytes = if self.judged {
+            u64::MAX
+        } else {
+            self.capacity.memory_bytes
+        };
         Capacity {
             memory_bytes,
             ..self.capacity
@@ -148,7 +137,7 @@ impl Room {
                     capacity: offer.capacity?,
                     quota_disk_bytes: offer.quota_disk_bytes,
                     booking: HostBooking::default(),
-                    judged: None,
+                    judged: false,
                 };
                 Some((host.clone(), line))
             })
@@ -187,22 +176,19 @@ impl Room {
         })
     }
 
-    /// Holds `host`'s memory to its jobs' remaining maximum for the rest of the pass: `charge`
-    /// is the host's memory charge `H`, and the flat memory its line books now is `F`. From
-    /// here its memory capacity is `(capacity + F).saturating_sub(H)` ([`Room::fits`],
-    /// [`Room::capacity`]), and a host it fills by memory is refused as
-    /// [`RefusalKind::MemoryCurve`]. A host with no capacity is not judged; a second call
-    /// replaces the first.
-    pub(crate) fn judge_memory(&mut self, host: &HostId, charge: u64) {
+    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it slot by slot
+    /// by its jobs' memory charges: from here no memory test of this ledger is made on it
+    /// ([`Room::fits`], [`Room::capacity`], [`Room::memory_refusal`]). A host with no capacity
+    /// is not judged.
+    pub(crate) fn judge_memory(&mut self, host: &HostId) {
         if let Some(line) = self.lines.get_mut(host) {
-            let flat = line.booking.memory_bytes;
-            line.judged = Some(Judged { charge, flat });
+            line.judged = true;
         }
     }
 
     /// The capacity the store holds a placement on `host` to, as this ledger holds it: the
-    /// host's own, with the memory of a host the walk judges by remaining maximum
-    /// ([`Room::judge_memory`]); `None` for a host with no capacity.
+    /// host's own, with the memory of a host the walk judges lifted ([`Room::judge_memory`]);
+    /// `None` for a host with no capacity.
     pub(crate) fn capacity(&self, host: &HostId) -> Option<Capacity> {
         self.lines.get(host).map(Line::held_to)
     }
@@ -240,23 +226,15 @@ impl Room {
     }
 
     /// Why `host` has no room for `booked` by memory, as this ledger holds it: the booked-memory
-    /// refusal of [`Room::booked_memory_refusal`], or, on a host whose memory the walk judges
-    /// ([`Room::judge_memory`]), a [`RefusalKind::MemoryCurve`] refusal of `H` with the walk's
-    /// placements on it (at their flat booking), the memory `booked` adds and the host's own
-    /// schedulable memory. `None` when the host has no capacity, `booked` is a whole host or its
-    /// memory fits.
+    /// refusal of [`Room::booked_memory_refusal`]. `None` when the host has no capacity,
+    /// `booked` is a whole host, its memory fits, or the walk judges its memory
+    /// ([`Room::judge_memory`]), which refuses it itself.
     pub(crate) fn memory_refusal(&self, host: &HostId, booked: Booked) -> Option<Refusal> {
         let line = self.lines.get(host)?;
-        let Some(judged) = line.judged else {
-            return self.booked_memory_refusal(host, booked);
-        };
-        let Booked::Shape { memory_bytes, .. } = booked else {
+        if line.judged {
             return None;
-        };
-        let placed = line.booking.memory_bytes.saturating_sub(judged.flat);
-        let counted = judged.charge.saturating_add(placed);
-        let limit = line.capacity.memory_bytes;
-        over(RefusalKind::MemoryCurve, counted, memory_bytes, limit)
+        }
+        self.booked_memory_refusal(host, booked)
     }
 
     /// Whether a host of the ledger has room on its booked CPU for a job that needs `needs`, by
