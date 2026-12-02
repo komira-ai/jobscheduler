@@ -16,7 +16,7 @@ use crate::map;
 /// The most CPU, in thousandths of a host's cores, that the jobs no reading covers yet may be
 /// charged together on a host charged by measurement. A job placed or started since the newest
 /// reading uses CPU no reading shows, and it is charged its prediction (its flat or
-/// survival-weighted number), below what it uses once it ramps: without a bound one walk
+/// curve number), below what it uses once it ramps: without a bound one walk
 /// placed every queued job a low reading left room for, and the host read far above its cores
 /// once they ramped. A quarter is the share of a host the score gives one key.
 pub(super) const UNREAD_CPU_PERMILLE: u64 = 250;

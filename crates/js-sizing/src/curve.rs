@@ -165,10 +165,9 @@ impl Curve {
     }
 
     /// The curve of a class that books one flat number, `flat_millis` at every slot, with the
-    /// reach of `profile`'s slots: a running job of the class is then charged its flat number
-    /// weighted by the share of the class's runs that lasted to each slot ahead
-    /// ([`Curve::charge`]), so a job near the end of its class's runs is charged less ahead
-    /// than one that just started, where a flat charge held it at every slot for as long as it
+    /// reach of `profile`'s slots: a running job of the class is then charged its flat number at
+    /// each slot ahead some run of the class reached, and nothing from the slot every run had
+    /// ended by ([`Curve::charge`]), where a flat charge held it at every slot for as long as it
     /// ran. A job booked flat still books `flat_millis` at every slot when it is placed.
     pub fn level(profile: &Profile, flat_millis: u64) -> Self {
         let mut reach: Vec<usize> = (0..START_SLOTS).map(|s| profile.slot_runs(s)).collect();
@@ -198,10 +197,12 @@ impl Curve {
     /// What a running job of this curve, `age_ms` old, is charged `k` slots ahead
     /// (`k == TAIL_SLOT` and more mean from 128 s on). A job in the tail books the tail. A
     /// job whose own slot no kept run reached has outlived the recorded runs and books
-    /// `flat_millis` throughout. Otherwise the booking of the slot it will be in is weighted by
-    /// survival, the share of the runs that reached the job's slot that also reached that one,
-    /// since the others had ended by then, from the first such run; a slot no run reached
-    /// charges 0. Products are rounded up.
+    /// `flat_millis` throughout. Otherwise it is charged the booking of the slot it will be in,
+    /// the mean of the runs still running there: a job charged at that slot is one still
+    /// running, so a run that had ended is not counted as using nothing (weighting by the share
+    /// of runs that lasted charged a young job of a class of mostly short runs a sliver of its
+    /// long runs' use, and many such jobs fitted a host and ran together). A slot no run reached
+    /// charges 0: every run had ended by then, and so will the job.
     pub fn charge(&self, age_ms: u64, k: usize, flat_millis: u64) -> u64 {
         let i = age_slot(age_ms);
         if i == TAIL_SLOT {
@@ -212,7 +213,9 @@ impl Curve {
             return flat_millis;
         }
         let slot = i.saturating_add(k).min(TAIL_SLOT);
-        let product = u128::from(self.booking(slot)) * self.reach(slot) as u128;
-        u64::try_from(product.div_ceil(own as u128)).unwrap_or(u64::MAX)
+        if self.reach(slot) == 0 {
+            return 0;
+        }
+        self.booking(slot)
     }
 }
