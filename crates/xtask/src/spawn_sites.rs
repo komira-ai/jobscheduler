@@ -69,7 +69,7 @@
 //! declaration whose file is missing, a `#[path]` attribute on an inline module, inside
 //! an inline module or with a value that is not a string literal, a `#[cfg_attr(..)]`
 //! that may set a module's `path` (the file would depend on the target), an `include!`
-//! (the check follows none of these), a crate with no root, a spawner that no module
+//! (the check follows none of these, but for [`out_dir_include`]'s), a crate with no root, a spawner that no module
 //! declares and a keeper the walk does not reach are errors, never a part of the tree
 //! skipped in silence.
 
@@ -917,13 +917,33 @@ impl<'ast> Visit<'ast> for Visitor<'_, '_> {
             .last()
             .is_some_and(|last| last.ident == "include")
         {
-            self.fail(Error::Include {
-                path: self.file.clone(),
-            });
+            match out_dir_include(&mac.tokens) {
+                Some(generated) => visit::visit_file(self, &generated),
+                None => self.fail(Error::Include {
+                    path: self.file.clone(),
+                }),
+            }
         }
         let mut found = Vec::new();
         words(mac.tokens.clone(), &[], &mut found);
         self.look(&found);
         visit::visit_macro(self, mac);
     }
+}
+
+/// The code of an `include!` of `tokens` that the check follows: `concat!(env!("OUT_DIR"),
+/// "/client.rs")` and `.../cli.rs`, the job client's methods and the job command table that
+/// the builds of js-client and js-cli write into `OUT_DIR` with js-job-surface. The check
+/// renders the same text from the same descriptor set (js-proto's) and reads it as part of
+/// the including file, so the code the build includes is not skipped. `None` for every other
+/// `include!`, which stays an error.
+fn out_dir_include(tokens: &TokenStream) -> Option<syn::File> {
+    let spelled: String = tokens.to_string().split_whitespace().collect();
+    let generated = js_job_surface::generate(js_proto::FILE_DESCRIPTOR_SET).ok()?;
+    let text = match spelled.as_str() {
+        r#"concat!(env!("OUT_DIR"),"/client.rs")"# => generated.client,
+        r#"concat!(env!("OUT_DIR"),"/cli.rs")"# => generated.cli,
+        _ => return None,
+    };
+    syn::parse_file(&text).ok()
 }
