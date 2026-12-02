@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use js_agent::update_hook::params::KEYS;
 use js_agent::update_hook::{
-    ConnectParams, MIN_CORDON_LEASE_SECS, POLL_SECS, Params, ParamsError, RELEASE_LINK_KEY,
-    STATE_ROOT_KEY, Settings, TOKEN_FILE_KEY, Timeouts,
+    AFTER_FORCE_KEY, ConnectParams, MIN_CORDON_LEASE_SECS, POLL_SECS, Params, ParamsError,
+    RELEASE_LINK_KEY, STATE_ROOT_KEY, Settings, TOKEN_FILE_KEY, Timeouts,
 };
 use js_testkit::dir::TestDir;
 
@@ -119,6 +119,7 @@ fn the_manifest_keys_and_the_reserved_release_keys_are_read() {
             previous_version: Some("1.3.2".to_owned()),
             state_root: PathBuf::from("/var/lib/js-agent/state"),
             scratch_root: None,
+            after_force: false,
         }
     );
 }
@@ -199,6 +200,37 @@ fn the_promotion_ceiling_is_read_when_quoted() {
         Params::parse(&text).unwrap().promotion_ceiling_secs,
         Some(3600)
     );
+}
+
+/// `updater.after_force`, which hostkeeper sets on the steps of the next update after a force,
+/// is read as the boolean it is, and as `false` when it is absent (every update with no force
+/// before it, and every updater that does not know the key). Any other value is refused naming
+/// the key, the key bare (a table) as every other reserved key.
+///
+/// Catches a hook that ignores the key, reads an absent key as a force, or takes a string
+/// `"true"` for one.
+#[test]
+fn after_force_is_read_as_a_boolean_and_false_when_absent() {
+    assert_eq!(AFTER_FORCE_KEY, "updater.after_force");
+    assert!(!Params::parse(&good()).unwrap().after_force);
+    for (value, read) in [("true", true), ("false", false)] {
+        let text = format!("{}\"updater.after_force\" = {value}\n", good());
+        assert_eq!(Params::parse(&text).unwrap().after_force, read, "{value}");
+    }
+    for value in ["\"true\"", "1", "0.5"] {
+        let text = format!("{}\"updater.after_force\" = {value}\n", good());
+        let refused = refused(&text);
+        assert!(
+            matches!(&refused, ParamsError::NotBoolean(key) if key == AFTER_FORCE_KEY),
+            "{value}: {refused:?}"
+        );
+        assert_eq!(
+            refused.to_string(),
+            "params key \"updater.after_force\" must be true or false"
+        );
+    }
+    let bare = format!("{}updater.after_force = true\n", good());
+    assert!(matches!(refused(&bare), ParamsError::NotScalar(key) if key == "updater"));
 }
 
 #[test]

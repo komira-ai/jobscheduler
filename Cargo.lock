@@ -4245,6 +4245,7 @@ dependencies = [
  "js-oci",
  "js-proto",
  "js-testkit",
+ "js-types",
  "js-update-hook",
  "lzma-rs",
  "md-5",

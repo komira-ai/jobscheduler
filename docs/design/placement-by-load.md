@@ -306,7 +306,7 @@ Servable means eligible, not placeable now: the request is servable whenever any
   broken reader on any node with turnover; a node running only leases longer than the span is unchecked and says so, and an agent that lies in both
   places is out of scope.
 - **Scheduler restart or new leader.** Recovered leases count their persisted cost (never recomputed from the current estimator) as uncovered; the first heartbeat
-  after re-registration has no previous reading, so the worker is in fallback for it and measured from the second (about `2W`). After a restart every worker reads as never-measured until its next accepted reading, so recovered leases are charged at the 1000 m fallback floor until the second heartbeat. Never booked-only.
+  after re-registration has no previous reading, so the worker is in fallback for it and measured from the second (about `2W`). After a restart every worker reads as never-measured until its next accepted reading, so recovered leases are charged at the 1000 m fallback floor until that first reading; from it on each is charged its persisted cost until the second reading measures the worker. Never booked-only.
 - **Lease end** removes its cost at the result; a short action therefore costs its prediction for its whole life, which is why the sub-core floor matters.
 
 ## Plumbing

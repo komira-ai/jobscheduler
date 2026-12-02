@@ -47,6 +47,7 @@ fn params_for(record: &Record) -> Params {
         previous_version: record.update.previous.clone(),
         state_root: PathBuf::from("/var/lib/js-agent/state"),
         scratch_root: None,
+        after_force: false,
     }
 }
 
