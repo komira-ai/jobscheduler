@@ -213,7 +213,9 @@ whether it was placed as backfill. A request queued again after its lease was gi
    time.
 7. **A whole-host job (the job path).** A job that needs the whole host takes these steps without a lease, in the job store
    (`js-lease-server`, `job_whole`; `js-sched-placer`, `engine::whole_jobs`; with the pool's whole-node
-   settings). It waits as a queued job, with no presentation and no wait list: its row is its place in the queue. The engine marks a
+   settings). It may carry layers and mounts as any job does, and is marked and committed only on a host that reports
+   what they need (`layered-rootfs`, each `mount-provider.<name>`, `exec=container` for a layer); it may name no host
+   port ([whole-host-benchmarks.md](whole-host-benchmarks.md), section 2). It waits as a queued job, with no presentation and no wait list: its row is its place in the queue. The engine marks a
    host for it as in section 4, and the mark is a row of the job store, `mark/<job id>`, written when the mark is made or moved or its
    deadline, tail or exclusions change, and left alone while unchanged. The mark is deleted in the commit that places the job, in the
    commit that cancels it while it is queued, and in the commit that ends it at its maximum queue wait. When the host is quiet one
@@ -379,6 +381,8 @@ the host with `Start` and `Stop`; the scheduler never sees an action.
   time) loses the run: the platform fault is recorded (8.1) and the scheduler tells the consumer the lease is gone. **The consumer repeats
   the measurement**, in a new whole-node lease it requests itself. The scheduler cannot rerun an action (it never sees one, 9.1) and does
   not try; it keeps no partial result. The consumer discards the partial measurement and never uses it.
+- **Benchmarks through the job path.** A Buck2 benchmark target that asks for a whole host, the job that carries its
+  tree and results, and the record of how quiet the host was are in [whole-host-benchmarks.md](whole-host-benchmarks.md).
 - **Measurement is the consumer's.** Noise, CPU frequency and other tenants' traces are measured by the consumer, in its readiness hook
   during `preparing` (section 5, item 5) and in its own harness during the run. The scheduler's readiness is only that the host is quiet in
   its table and its checks; it asserts nothing about the environment's fitness for a measurement.

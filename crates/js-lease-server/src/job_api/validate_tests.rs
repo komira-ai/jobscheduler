@@ -657,32 +657,6 @@ fn host_isolation_is_refused_with_any_rootfs_field() {
     assert_eq!(plain.spec.constraints.isolation, Isolation::Host);
 }
 
-/// Asserts that a whole-host job is refused naming `spec.needs` with layers, with mounts and
-/// with host ports, each alone, and accepted without them. It catches a job the whole-host
-/// pass never places (it does not hold a job to the hosts that report `layered-rootfs`) taken
-/// and left queued until it expires.
-#[test]
-fn a_whole_host_job_is_refused_with_any_rootfs_field() {
-    let whole = Some(v1::Needs {
-        whole_host: true,
-        ..v1::Needs::default()
-    });
-    let changes: Vec<Change> = vec![
-        Box::new(|spec| spec.layers = host_layers(1)),
-        Box::new(|spec| spec.mounts = one_mount()),
-        Box::new(|spec| spec.host_ports = one_host_port(80, None)),
-    ];
-    for change in changes {
-        let refused = fault(|spec| {
-            change(spec);
-            spec.needs = whole.clone();
-        });
-        assert_eq!(refused, Fault::Field("spec.needs"));
-    }
-    let plain = valid(|spec| spec.needs = whole.clone());
-    assert_eq!(plain.spec.needs, Needs::WholeHost);
-}
-
 /// Asserts that sandbox-exec is refused naming `spec.constraints.exec` with layers and with
 /// a host port whose job port differs from its host port (given), and accepted with a host
 /// port at its own number (given or absent) and with mounts alone. It catches a job asking
@@ -940,10 +914,10 @@ fn a_job_naming_providers_records_a_capability_for_each_distinct_one() {
 }
 
 /// Asserts that a provider mount alone, with no layer, records its provider's capability and
-/// leaves `exec` unspecified (a mount needs no container of its own), and that a provider
-/// source is refused with a whole-host need (`spec.needs`) and with host isolation
-/// (`spec.constraints.isolation`), as any layer or mount is. Catches a provider job that the
-/// whole-host pass or a host-isolated run would take without its tree.
+/// leaves `exec` unspecified (a mount needs no container of its own), that a provider source
+/// with a whole-host need records the same capability, and that one is refused with host
+/// isolation (`spec.constraints.isolation`), as any layer or mount is. Catches a whole-host
+/// job placed on a host without its provider, and a host-isolated run taken without its tree.
 #[test]
 fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
     let alone = valid(|spec| spec.mounts = vec![provider_mount("tierstore", "k", "/in")]);
@@ -965,7 +939,9 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
             needs: whole.clone(),
             ..spec.clone()
         };
-        assert_eq!(checked(&wholly).unwrap_err(), Fault::Field("spec.needs"));
+        let wholly = checked(&wholly).unwrap();
+        assert_eq!(wholly.spec.needs, Needs::WholeHost);
+        assert_eq!(wholly.wanted.mount_providers, ["tierstore"]);
         let hosted = v1::JobSpec {
             constraints: host.clone(),
             ..spec
@@ -974,3 +950,6 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
         assert_eq!(refused, Fault::Field("spec.constraints.isolation"));
     }
 }
+
+#[path = "validate_whole_tests.rs"]
+mod whole;

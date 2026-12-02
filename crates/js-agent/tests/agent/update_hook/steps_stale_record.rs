@@ -25,14 +25,14 @@ use super::step_rig::{Rig, Spy, UNIT, as_root, line};
 const TAKES: &str = "js-agent 1.4.0\nruntimes: docker crun\nstops: drain handover\n";
 
 /// The detail of a `prepare` that hands the runs over by stopping and starting the unit.
-const HANDOVER_NOTE: &str =
+pub(super) const HANDOVER_NOTE: &str =
     "the cutover hands the running jobs over to the new agent: no cordon and no drain";
 
 /// The target of the record left on the host.
-const LEFT: &str = "1.4.0";
+pub(super) const LEFT: &str = "1.4.0";
 
 /// The target of the next order: a release after the one on record.
-const NEXT: &str = "1.5.0";
+pub(super) const NEXT: &str = "1.5.0";
 
 /// A spy whose agents take the handover.
 fn spy(rig: &Rig) -> Spy<'_> {
@@ -44,7 +44,7 @@ fn spy(rig: &Rig) -> Spy<'_> {
 /// The host as the earlier update to 1.4.0 left it: its record with the rollback's start
 /// issued and refused, and the previous agent (1.3.0) running again on the previous release,
 /// a session of its own on the lease server.
-fn left_by_a_refused_rollback(name: &str) -> Rig {
+pub(super) fn left_by_a_refused_rollback(name: &str) -> Rig {
     let rig = Rig::new(name);
     rig.world.seed_unit(UNIT, "active", "running");
     rig.set_leases(2);
@@ -98,7 +98,7 @@ fn assert_left_marks(record: &Record) {
 }
 
 /// The params of the order of [`NEXT`], with its own staged release, whose agent is there.
-fn next_order(rig: &Rig) -> Params {
+pub(super) fn next_order(rig: &Rig) -> Params {
     let staged = rig.tmp.path().join("releases").join(NEXT);
     fs::create_dir_all(staged.join("bin")).unwrap();
     fs::create_dir_all(staged.join("units")).unwrap();
@@ -118,13 +118,13 @@ fn next_order(rig: &Rig) -> Params {
 }
 
 /// A spy whose agents take the handover and whose staged agent is of [`NEXT`].
-fn next_spy(rig: &Rig) -> Spy<'_> {
+pub(super) fn next_spy(rig: &Rig) -> Spy<'_> {
     let spy = Spy::new(rig);
     *spy.version.borrow_mut() = Ok(TAKES.replace(LEFT, NEXT));
     spy
 }
 
-fn prepare(spy: &Spy<'_>, rig: &Rig, params: &Params) -> Done {
+pub(super) fn prepare(spy: &Spy<'_>, rig: &Rig, params: &Params) -> Done {
     step::prepare(&spy.env(rig, &as_root), params)
 }
 
@@ -133,7 +133,7 @@ fn rollback(spy: &Spy<'_>, rig: &Rig, params: &Params) -> Done {
 }
 
 /// The names in the state directory, sorted, without the lock.
-fn state_files(rig: &Rig) -> Vec<String> {
+pub(super) fn state_files(rig: &Rig) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(rig.state_dir())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -144,14 +144,14 @@ fn state_files(rig: &Rig) -> Vec<String> {
 }
 
 /// The detail of a refusal of the record of [`LEFT`] that is kept, saying why.
-fn kept(why: &str) -> String {
+pub(super) fn kept(why: &str) -> String {
     format!(
         "the record is not valid: target of the record is not what the params table says; the record is kept: {why}"
     )
 }
 
 /// What a `prepare` of [`NEXT`] says of a record of [`LEFT`] whose rollback is not complete.
-fn not_complete(what: &str) -> String {
+pub(super) fn not_complete(what: &str) -> String {
     kept(&format!(
         "the update to {LEFT} has stopped the previous agent and its rollback is not complete: {what}; the rollback step finishes it"
     ))
@@ -166,7 +166,7 @@ fn on_record() -> String {
 
 /// Asserts that `done` refused the record with `detail`, made no act, and left the state
 /// directory as it was: the record's bytes, and no other file.
-fn refused_as_is(rig: &Rig, spy: &Spy<'_>, done: &Done, before: &[u8], detail: &str) {
+pub(super) fn refused_as_is(rig: &Rig, spy: &Spy<'_>, done: &Done, before: &[u8], detail: &str) {
     assert_eq!(done.outcome, Outcome::Failure, "{done:?}");
     assert_eq!(done.report.reason, Some(Reason::StateInvalid), "{done:?}");
     assert_eq!(done.report.detail.as_deref(), Some(detail));
@@ -665,13 +665,13 @@ fn a_session_with_no_version_from_before_the_rollback_is_no_proof() {
 
 /// The release a hookless force brought: 1.3.5, a third release that neither the record nor the
 /// order's staged release is.
-const THIRD: &str = "1.3.5";
+pub(super) const THIRD: &str = "1.3.5";
 
 /// The order of [`NEXT`] on a host that something other than the record took to [`THIRD`]
 /// (hostkeeper's force without the hook): the third release is laid out, the release link is on
 /// it, its agent has said hello to the lease server, and the order names it as the previous
 /// release.
-fn from_third_release(rig: &Rig) -> Params {
+pub(super) fn from_third_release(rig: &Rig) -> Params {
     let third = rig.tmp.path().join("releases").join(THIRD);
     let old = rig.params.previous_release.clone().unwrap();
     fs::create_dir_all(third.join("bin")).unwrap();
