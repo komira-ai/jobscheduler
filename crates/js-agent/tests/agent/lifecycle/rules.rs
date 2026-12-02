@@ -500,15 +500,14 @@ fn refused_starts_cannot_outgrow_the_wire_limits() {
     assert_eq!(super::held(&h.life).len(), HELD_SHORT);
     let carried = super::results(&h.life).len();
     assert!(carried > 0 && carried < HELD_SHORT, "{carried}");
-    spec.run_id = "extra".to_owned();
-    spec.lease_id = "lease-extra".to_owned();
-    assert_eq!(names(&h.start(spec.clone())), ["skipped extra Full"]);
+    // `ex` weighs as `x0` does (64 bytes): it fits the room the acknowledgement of `x0`
+    // leaves (66 bytes), and not the 2 bytes left before it.
+    spec.run_id = "ex".to_owned();
+    spec.lease_id = "lease-ex".to_owned();
+    assert_eq!(names(&h.start(spec.clone())), ["skipped ex Full"]);
     assert_eq!(super::held(&h.life).len(), HELD_SHORT);
     h.ack("x0", "ACCEPTED");
-    assert_eq!(
-        names(&h.start(spec)),
-        ["refused extra host-jobs-not-allowed"]
-    );
+    assert_eq!(names(&h.start(spec)), ["refused ex host-jobs-not-allowed"]);
     assert_eq!(super::held(&h.life).len(), HELD_SHORT);
 }
 
