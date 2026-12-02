@@ -251,6 +251,74 @@ fn a_second_mount_root_on_the_state_roots_device_is_refused() {
     assert_eq!(sent, 0);
 }
 
+/// Asserts that a `--mount-root-ro` on the state root's device does not stop the agent: a job
+/// cannot write a read-only root, so it cannot fill the state root's file system through it.
+/// A provider's mount point that is not mounted yet is such a root (its directory is then on
+/// the volume beneath it), and the agent must start without the mount. Catches the agent
+/// exiting 2 at start, and crash-looping under its supervisor, while another daemon's mount is
+/// absent.
+#[test]
+fn a_read_only_mount_root_on_the_state_roots_file_system_does_not_stop_the_agent() {
+    let dir = Scratch::new("reach-ro-root");
+    let (state, trees) = (private(&dir, "state"), private(&dir, "trees"));
+    let state_s = state.display().to_string();
+    let mount = format!("trees={}", trees.display());
+    let mut host = linux_host();
+    host.files = host
+        .files
+        .with_device_under(&fs::canonicalize(&state).unwrap(), 7)
+        .with_device_under(&fs::canonicalize(&trees).unwrap(), 7);
+    let flags = ["--state-root", &state_s, "--mount-root-ro", &mount];
+    let (status, err, _) = start_on(&host, &flags);
+    assert_eq!(status, code(0), "{err}");
+    assert!(!err.contains("--state-root: on the same file system"), "{err}");
+}
+
+/// Asserts that a `--mount-root` (read-write) on the state root's device still stops the agent
+/// with status 2 before anything is sent, naming the root, beside a `--mount-root-ro` on the
+/// same device that alone would not. Catches a fix for read-only roots that drops the guard of
+/// the roots a job can fill.
+#[test]
+fn a_read_write_mount_root_on_the_state_roots_file_system_still_stops_the_agent() {
+    let dir = Scratch::new("reach-rw-root");
+    let (state, trees, data) = (
+        private(&dir, "state"),
+        private(&dir, "trees"),
+        private(&dir, "data"),
+    );
+    let state_s = state.display().to_string();
+    let (ro, rw) = (
+        format!("trees={}", trees.display()),
+        format!("data={}", data.display()),
+    );
+    let data_c = fs::canonicalize(&data).unwrap();
+    let mut host = linux_host();
+    host.files = host
+        .files
+        .with_device_under(&fs::canonicalize(&state).unwrap(), 7)
+        .with_device_under(&fs::canonicalize(&trees).unwrap(), 7)
+        .with_device_under(&data_c, 7);
+    let flags = [
+        "--state-root",
+        &state_s,
+        "--mount-root-ro",
+        &ro,
+        "--mount-root",
+        &rw,
+    ];
+    let (status, err, sent) = start_on(&host, &flags);
+    assert_eq!(status, code(2), "{err}");
+    assert!(
+        err.contains(&format!(
+            "--state-root: on the same file system as the --mount-root {}: a job could fill it \
+             and the taint marker could not be written",
+            data_c.display()
+        )),
+        "{err}"
+    );
+    assert_eq!(sent, 0);
+}
+
 /// Asserts that an agent with containers and no `--watch-dir` says so when it starts and
 /// names the directories worth watching, and that one with a `--watch-dir`, and one with no
 /// containers, say nothing of the kind. It catches an agent that checks two files and lets
