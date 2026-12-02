@@ -31,11 +31,11 @@ the gateway and the gRPC service together on a port of their own, `--job-listen`
 ## Routes
 
 The table is `js_api_gateway::ROUTES`, in the order of the service definition, which the
-gateway's build reads from the `google.api.http` options. `cargo xtask gen-job-surface --out .`
-writes it between the markers below, and `cargo xtask gen-job-surface --check --out .` (run by
-`cargo test -p xtask --test job_surface`) fails naming this page when it differs.
+gateway's build reads from the `google.api.http` options. `cargo xtask gen-gateway-page --root .`
+writes it between the markers below, and `cargo xtask gen-gateway-page --check --root .` (run by
+`cargo test -p xtask --test gateway_page`) fails naming this page when it differs.
 
-<!-- gen-job-surface routes begin -->
+<!-- gen-gateway-page routes begin -->
 | route | method of `JobService` | success |
 |---|---|---|
 | `POST /v1/jobs` | `SubmitJob` | 201 |
@@ -52,7 +52,7 @@ writes it between the markers below, and `cargo xtask gen-job-surface --check --
 | `GET /v1/pools` | `ListPools` | 200 |
 | `GET /v1/providers` | `ListProviders` | 200 |
 | `GET /v1/usage` | `GetUsage` | 200 |
-<!-- gen-job-surface routes end -->
+<!-- gen-gateway-page routes end -->
 
 A call that succeeds answers its response with the status of the last column: 200, or the
 status the method's `http_success_status` option names. A submit answers 201, also when it is
@@ -267,12 +267,12 @@ reaches no call and writes no call line. The job record does not take a `cancell
 the line is the record of who cancelled.
 
 Both transports are served on the port of `--job-listen` (off by default). The paragraph
-between the markers below is written by `cargo xtask gen-job-surface` from the server's list
+between the markers below is written by `cargo xtask gen-gateway-page` from the server's list
 of the calls it serves, which a test of the server holds to what its service answers:
 
-<!-- gen-job-surface served begin -->
+<!-- gen-gateway-page served begin -->
 The server serves every call of the service (`js_lease_server::SERVED_CALLS`).
-<!-- gen-job-surface served end -->
+<!-- gen-gateway-page served end -->
 
 A request carries at most 64 KiB over either transport: a larger gateway body is 413
 `request-too-large`, and a larger gRPC message is not decoded (`OUT_OF_RANGE`).

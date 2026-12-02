@@ -5,15 +5,18 @@ The job service is one protobuf `service`, `jobscheduler.v1.JobService`, in
 generated from it, so a call added to the definition appears in both with no hand-written
 code:
 
-- `crates/js-client/src/jobs/generated.rs`: one method of `js_client::jobs::JobClient` per
-  call, taking and returning the messages of `js-proto`.
-- `crates/js-cli/src/jobs/generated.rs`: `SURFACE`, the table of the `js` job commands (the
-  words of each command, one flag per request field, the call), and `dispatch`, which sends a
-  request through the client.
+- `client.rs`: one method of `js_client::jobs::JobClient` per call, taking and returning the
+  messages of `js-proto`.
+- `cli.rs`: `SURFACE`, the table of the `js` job commands (the words of each command, one flag
+  per request field, the call), and `dispatch`, which sends a request through the client.
 
-Both are rendered by `cargo xtask gen-job-surface` (`crates/xtask/src/job_surface`) from the
-descriptor set js-proto builds, and both are checked in: a build needs no protobuf compiler,
-and the generated code is reviewed with the change that makes it. The hand-written parts are
+Both are rendered by js-job-surface (`crates/js-job-surface`) from the descriptor set js-proto
+builds, when js-client and js-cli are built: the build script of each (`build.rs`) writes them,
+and this page as `job-surface.md`, into the build's output directory (`OUT_DIR`), and the crate
+includes its file from there. Neither is in the source tree, so neither can fall behind the
+definition. To read them, `cargo xtask gen-job-surface --out target/job-surface` writes the
+same three files into a directory outside the source tree; js-job-surface refuses an output
+directory inside it (but below `target` or `buck-out`). The hand-written parts are
 the connection and the classification of failures in js-client (`jobs/mod.rs`, `jobs/wire.rs`,
 `jobs/error.rs`), its reading of a submit's answer for a retry policy or callback the server
 dropped (`jobs/dropped.rs`: `dropped_policies`), and the interpreter in js-cli (`jobs/mod.rs`, `jobs/text.rs`), which builds
@@ -53,7 +56,7 @@ flags (`js job get --request -`); only `--id` of `job submit` and `job run` may 
 replaces the request's id, so after a lost answer the same command with the `--id` it names
 sends the same job again (with `--request -`, pipe the same request in again). The flag is added by the interpreter (`src/jobs/call.rs` of
 js-cli) to each command it builds from the table, so neither the generated files nor
-`cargo xtask gen-job-surface` change for it, and a call added to the definition takes
+the generator change for it, and a call added to the definition takes
 `--request` and is a name `js call` accepts with no hand-written code. The rules in full are in
 the crate docs of js-cli ("`js call` and `--request`").
 
@@ -62,28 +65,33 @@ the crate docs of js-cli ("`js call` and `--request`").
 1. Add the `rpc` and its messages to the `.proto` files, under the evolution rule in the
    header of `service.proto`, with a comment on the call and on every field: the comments
    become the client's documentation and the commands' help.
-2. Render the files again from the repository root:
+2. Build js-cli: its build renders the command and the client's method. To read what it
+   renders:
 
    ```text
-   cargo xtask gen-job-surface --out .
+   cargo xtask gen-job-surface --out target/job-surface
    ```
 
 3. Move the goldens the change moves (the help texts under
    `crates/js-cli/tests/cli/goldens/job_help/` and `job_surface.json`), and add the call's
    server side. When the server starts serving a call, add it to
    `js_lease_server::SERVED_CALLS` (`crates/js-lease-server/src/job_api/wiring.rs`, whose test
-   fails when the list and what the server serves differ) and render the files again.
+   fails when the list and what the server serves differ) and render the gateway's page again
+   (`cargo xtask gen-gateway-page --root .`).
 
-The same verb writes two blocks of `docs/http-gateway.md`, each between its marker lines
-(`<!-- gen-job-surface routes begin -->` and `... end -->`, and the same for `served`): the
+`cargo xtask gen-gateway-page` writes two blocks of `docs/http-gateway.md`, each between its
+marker lines (`<!-- gen-gateway-page routes begin -->` and `... end -->`, and the same for
+`served`): the
 route table, from `js_api_gateway::ROUTES` (which the gateway's build reads from the
 `google.api.http` options), and the paragraph that says which calls the server serves, from
 `SERVED_CALLS`. The rest of the page is hand-written.
 
-`cargo test -p xtask --test job_surface` runs `cargo xtask gen-job-surface --check --out .`,
-which fails naming each checked-in file that is not what the definition renders (the page
-too, when a block differs or its markers are missing), so a definition changed without
-step 2 is red in CI.
+`cargo test -p xtask --test gateway_page` runs `cargo xtask gen-gateway-page --check --root .`,
+which fails when a block of the page is not what the routes and the served calls render or
+its markers are missing, so a change to either without rendering the page again is red in CI.
+`cargo test -p xtask --test generated_files` fails when a generated file is checked in (a file
+that carries a marker generators write, outside the exclusions it lists, each with its reason)
+or when a file this generator renders is in the tree again.
 
 `cargo test -p xtask --test doc_refs` checks the other direction for the operator docs: every
 `js` command, with its flags, in `docs/runbooks/*.md`, and every `/v1/` route there and in

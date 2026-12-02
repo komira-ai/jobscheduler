@@ -1282,7 +1282,8 @@ One subject per pull request, in this order; each names its tests from section 1
    with the rules of 2.5, `same_job_as` with the defaults of 2.5, the read view, the inserted constraints
    (`exec=container` for a job port of its own among them), `start_of` and `RootfsNotReported`, the start failure
    detail and `end_of`; the regenerated client and CLI surface and their goldens (`cargo xtask gen-job-surface`),
-   `docs/job-surface.md`. Nothing reaches an agent that does not report the key, and none does yet. *Changed by this
+   the job-surface page (since moved to `crates/js-job-surface/src/page.md`, which the build writes as
+   `job-surface.md`). Nothing reaches an agent that does not report the key, and none does yet. *Changed by this
    amendment:* the shapes of `Mount` and `HostPort`, their validation and their comparison. The designed additions of
    2.4 are not in it.
 4. **Mounts in `js-contain`**: the resolver's system calls (`openat2`, `open_tree`, `move_mount`, `mount_setattr`), the
