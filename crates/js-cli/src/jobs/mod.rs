@@ -16,7 +16,12 @@
 //! (`follow.rs`) and `job run` (`run.rs`). [`tree`] adds them to the generated groups and
 //! [`chosen`] finds them; the loops themselves are `js_client::jobs`'s, and these files only
 //! read the flags, print, and map the outcome to the exit status.
+//!
+//! `js call` (`call.rs`) makes one call named in full with its whole request in proto3 JSON,
+//! and every generated command, and `job run`, also takes that request with `--request` in
+//! place of its flags.
 
+mod call;
 mod follow;
 mod run;
 mod text;
@@ -26,7 +31,7 @@ pub(crate) use text::lines as text_lines;
 
 mod generated;
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::builder::{PossibleValuesParser, TypedValueParser, ValueParser};
@@ -39,7 +44,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::Services;
 use crate::cli::parse_duration;
-use crate::failure::{Failure, exit};
+use crate::failure::Failure;
 use crate::render::Render;
 
 /// The generated table: one command per call of the job service, in the order the
@@ -160,7 +165,8 @@ pub fn commands(surface: &'static [Command]) -> Vec<clap::Command> {
 }
 
 /// The job command groups of `js`: those [`commands`] builds from the generated table, with
-/// the hand-written `job wait`, `job follow` and `job run` added to the `job` group.
+/// the hand-written `job wait`, `job follow` and `job run` added to the `job` group, and then
+/// `call`.
 pub(crate) fn tree() -> Vec<clap::Command> {
     let groups = commands(surface()).into_iter();
     groups
@@ -168,6 +174,7 @@ pub(crate) fn tree() -> Vec<clap::Command> {
             "job" => group.subcommands(hand_written()),
             _ => group,
         })
+        .chain([call::command()])
         .collect()
 }
 
@@ -206,6 +213,7 @@ fn with_flags(target: clap::Command, command: &'static Command) -> clap::Command
     target
         .about(summary.trim_end().to_owned())
         .long_about(command.doc)
+        .arg(call::request_arg(command))
         .args(command.flags.iter().map(arg))
         .groups(oneofs(command))
 }
@@ -365,6 +373,8 @@ pub(crate) enum Chosen<'a> {
     Follow(&'a ArgMatches),
     /// `job run`.
     Run(&'a ArgMatches),
+    /// `call`.
+    Call(&'a ArgMatches),
 }
 
 /// The job command of `matches` (the parsed command line), if it names one.
@@ -374,6 +384,7 @@ pub(crate) fn chosen(matches: &ArgMatches) -> Option<Chosen<'_>> {
         ["job", "wait"] => Some(Chosen::Wait(own)),
         ["job", "follow"] => Some(Chosen::Follow(own)),
         ["job", "run"] => Some(Chosen::Run(own)),
+        ["call"] => Some(Chosen::Call(own)),
         _ => surface()
             .iter()
             .find(|command| command.path == words.as_slice())
@@ -388,15 +399,16 @@ pub(crate) fn execute(
     render: Render,
     out: &mut dyn Write,
     err: &mut dyn Write,
-    services: Services,
+    mut services: Services,
 ) -> Result<u8, Failure> {
     match chosen {
         Chosen::Generated(command, own) => {
-            run(command, globals, own, render, out, err, &services.dialer)
+            run(command, globals, own, render, out, err, &mut services)
         }
         Chosen::Wait(own) => wait::run(globals, own, render, out, &services),
         Chosen::Follow(own) => follow::run(globals, own, render, out, err, &services),
         Chosen::Run(own) => run::run(globals, own, render, out, err, services),
+        Chosen::Call(own) => call::run(globals, own, out, &mut services),
     }
 }
 
@@ -422,19 +434,11 @@ pub(crate) fn run(
     render: Render,
     out: &mut dyn Write,
     err: &mut dyn Write,
-    dialer: &Dialer,
+    services: &mut Services,
 ) -> Result<u8, Failure> {
-    let connection = Connection::of(globals, dialer)?;
-    let (encoded, key) = request(command, args, render, err)?;
-    let pool = pool()?;
-    let response = message(&pool, command.response)?;
-    let mut sink = |answer: &[u8]| print(&response, answer, render, out);
-    let sent = runtime()?.block_on(async {
-        let mut client = connection.client().await?;
-        generated::dispatch(&mut client, command.rpc, &encoded, &mut sink).await
-    });
-    sent.map_err(|failure| unanswered(failure, command, key.as_ref()))?;
-    Ok(exit::OK)
+    let connection = Connection::of(globals, &services.dialer)?;
+    let (encoded, key) = request(command, args, render, err, &mut *services.stdin)?;
+    call::send(&connection, command, &encoded, key.as_ref(), render, out)
 }
 
 /// A command's retry key: its flag and the value sent.
@@ -490,28 +494,30 @@ pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, Failure> {
         .ok_or(Failure::Server("cannot start the client".to_owned()))
 }
 
-/// The encoded request of `command` that the flags of `args` build, and its retry key. A
-/// retry key not given is drawn and printed on `err` first: nothing is sent unless it was
-/// printed.
+/// The encoded request of `command` that the flags of `args` build (or the whole request of
+/// `--request`, read from a file or `stdin`), and its retry key. A retry key not given is
+/// drawn and printed on `err` first: nothing is sent unless it was printed.
 pub(crate) fn request(
     command: &'static Command,
     args: &ArgMatches,
     render: Render,
     err: &mut dyn Write,
+    stdin: &mut dyn Read,
 ) -> Result<(Vec<u8>, Option<Key>), Failure> {
     let pool = pool()?;
     let request = message(&pool, command.request)?;
+    // `--request` is the whole request; of the command's flags only the retry key's may join
+    // it, and is encoded after it, so its value replaces the request's.
+    let whole = call::given(&request, args, stdin)?;
     let mut values = Vec::new();
     for flag in command.flags {
         values.extend(given(flag, args)?.map(|value| (flag, value)));
     }
-    let key = retry_key(command, args)?;
-    let drawn = key
-        .as_ref()
-        .filter(|(flag, _)| args.get_one::<Json>(flag.name).is_none());
+    let (key, drawn) = retry_key(command, args, whole.as_ref())?;
+    let drawn = key.as_ref().filter(|_| drawn);
     // A drawn id is encoded as the value of its flag, after the flags given.
     values.extend(drawn.map(|(flag, id)| (*flag, Json::from(id.as_str()))));
-    let mut encoded = Vec::new();
+    let mut encoded = whole.map(|whole| whole.encode_to_vec()).unwrap_or_default();
     for (flag, value) in values {
         encoded.extend(field(&request, flag, value)?);
     }
@@ -568,9 +574,13 @@ fn field(request: &MessageDescriptor, flag: &Flag, value: Json) -> Result<Vec<u8
     Ok(message.encode_to_vec())
 }
 
-/// The command's retry key and its value: the one given, or 128 random bits in
-/// hexadecimal.
-fn retry_key(command: &'static Command, args: &ArgMatches) -> Result<Option<Key>, Failure> {
+/// The command's retry key and its value: the one given (by its flag, or in the `whole`
+/// request), or 128 random bits in hexadecimal; and whether it was drawn.
+fn retry_key(
+    command: &'static Command,
+    args: &ArgMatches,
+    whole: Option<&DynamicMessage>,
+) -> Result<(Option<Key>, bool), Failure> {
     let flag = command
         .retry_key
         .and_then(|key| command.flags.iter().find(|flag| flag.field == key));
@@ -578,16 +588,21 @@ fn retry_key(command: &'static Command, args: &ArgMatches) -> Result<Option<Key>
         .and_then(|flag| args.get_one::<Json>(flag.name))
         .and_then(Json::as_str)
         .map(str::to_owned);
+    // In a whole request an empty id is no id: proto3 JSON does not tell the two apart.
+    let in_whole = flag
+        .zip(whole)
+        .and_then(|(flag, whole)| call::text_at(whole, flag.field));
+    let given = given.or(in_whole.filter(|id| !id.is_empty()));
     match (flag, given) {
-        (None, _) => Ok(None),
+        (None, _) => Ok((None, false)),
         // An empty id would let the service choose one, and a run repeated after a lost answer
         // would then make a second job.
         (Some(flag), Some(id)) if id.is_empty() => Err(Failure::flag(
             &format!("--{}", flag.name),
             "must not be empty: leave the flag out to have js draw an id",
         )),
-        (Some(flag), Some(id)) => Ok(Some((flag, id))),
-        (Some(flag), None) => fresh_id(draw()).map(|id| Some((flag, id))),
+        (Some(flag), Some(id)) => Ok((Some((flag, id)), false)),
+        (Some(flag), None) => fresh_id(draw()).map(|id| (Some((flag, id)), true)),
     }
 }
 
@@ -673,6 +688,7 @@ pub(crate) fn decode<T: prost::Message + Default>(request: &[u8]) -> Result<T, F
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::failure::exit;
 
     /// Asserts every kind's value in proto3 JSON and its refusal, including the kinds the
     /// job service's table has no flag of today (64-bit signed, floats, an enum as a map

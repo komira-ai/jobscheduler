@@ -29,6 +29,34 @@ read their flags, print, and map the job's end to the exit status. `job run` tak
 flags of `job submit` from the table, so a field added to `SubmitJobRequest` is a flag of
 both. Their help is held to goldens beside the generated commands'.
 
+## `js call` and `--request`
+
+`js call PACKAGE.SERVICE/METHOD --request PATH` makes one call of the job service named in
+full, with its whole request as one JSON object in proto3 JSON, read from the file `PATH` or
+from standard input when `PATH` is `-`, and prints each answer on stdout as one JSON object on
+one line and nothing else:
+
+```text
+echo '{"jobId": "j-1"}' \
+  | js --server https://jobs.example:7300 --token-file js.token --json \
+      call jobscheduler.v1.JobService/GetJob --request -
+```
+
+It connects with the same global flags, client and token as every other `js` command, and
+exits as they do: 2 when the name is not a call of the service or the request is not the
+call's request message in JSON (nothing is sent), 1, 3 or 4 as a job command's failures, and 9
+when the request was sent and no answer was read (`unconfirmed`). The request is sent as read;
+`js call` draws no id.
+
+Every generated command, and `js job run`, also takes `--request PATH` in place of its own
+flags (`js job get --request -`); only `--id` of `job submit` and `job run` may join it, and
+replaces the request's id, so after a lost answer the same command with the `--id` it names
+sends the same job again (with `--request -`, pipe the same request in again). The flag is added by the interpreter (`src/jobs/call.rs` of
+js-cli) to each command it builds from the table, so neither the generated files nor
+`cargo xtask gen-job-surface` change for it, and a call added to the definition takes
+`--request` and is a name `js call` accepts with no hand-written code. The rules in full are in
+the crate docs of js-cli ("`js call` and `--request`").
+
 ## Adding a call
 
 1. Add the `rpc` and its messages to the `.proto` files, under the evolution rule in the
