@@ -4,7 +4,10 @@ use js_agent_wire::{
     DEFAULT_GRACE_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, PROTOCOL_MAJOR, ValidationError, Welcome,
     limits,
 };
-use js_caps::{MEMORY_CAP_BYTES, SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT};
+use js_caps::{
+    LOCAL_MOUNTS, MEMORY_CAP_BYTES, SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT,
+    UNIX_SOCKETS,
+};
 use js_provider::HostBook;
 use js_types::{
     ACCEL_KEYS, Admission, ExecMode, HostId, MemoryHeadroom, MemoryPercent, OS_VERSION_KEY,
@@ -430,7 +433,9 @@ impl PoolConfig {
     /// book lists, and its
     /// `accelerator.*` capabilities are those of the claim, which a hello validated, and
     /// not the pool's, so placement sees the host's real family, variant facts and
-    /// measured memory; in a pool that places by hello ([`Self::placing_by_hello`]) the
+    /// measured memory, and so are its `os_version` and the keys only its agent knows
+    /// ([`REPORTED_KEYS`]: its memory cap, Unix sockets and mounts); in a pool that places by
+    /// hello ([`Self::placing_by_hello`]) the
     /// claim's other capabilities the pool's shape does not name are added too. A host
     /// already listed and free is listed again with that shape.
     pub(crate) fn list_claimed(&self, book: &mut HostBook, host: HostId, claim: Option<&Shape>) {
@@ -457,13 +462,24 @@ impl PoolConfig {
         self.lost_retention_ms
     }
 }
+
+/// The capabilities a registered host is placed by as its claim reports them in every pool, the
+/// pool's own value of each dropped ([`placement_shape`]): its memory cap
+/// ([`MEMORY_CAP_BYTES`]), and the Unix sockets ([`UNIX_SOCKETS`]) and mounts ([`LOCAL_MOUNTS`])
+/// its agent gives a native job, which only the agent knows it can give.
+const REPORTED_KEYS: [&str; 3] = [MEMORY_CAP_BYTES, UNIX_SOCKETS, LOCAL_MOUNTS];
+
 /// The shape a registered host is placed on: the resources it is booked at (`booked`, what
 /// its claim reports: [`PoolConfig::booked_from`]) and the capabilities `booked` names (the
 /// pool's), with its `accelerator.*` capabilities replaced by those of the host's validated
 /// claim, so its real family, variant facts and measured memory are matched, and so is its
 /// memory cap ([`MEMORY_CAP_BYTES`], the cap the kernel holds its jobs to together):
 /// the claim's when it reports one, none when it does not, in every pool, so the placer judges
-/// a host's memory by curve only where its agent says the kernel bounds its jobs. With `by_hello`
+/// a host's memory by curve only where its agent says the kernel bounds its jobs. The same holds
+/// for what a native job may ask of the host beyond its network level ([`REPORTED_KEYS`]: Unix
+/// sockets and mounts below its run directory): the claim's, whatever the pool's shape names,
+/// so a joined pool's Mac takes a job that asks for them when its agent reported it can give
+/// them, and never when it did not. With `by_hello`
 /// ([`PoolConfig::placing_by_hello`]) the claim's other capabilities are added where
 /// `booked` does not name them; where both name one, the pool's value stays. The claim's
 /// `os_version` ([`OS_VERSION_KEY`]) replaces the pool's in every pool, as the accelerator
@@ -471,7 +487,10 @@ impl PoolConfig {
 /// (`os_version` is matched as at least), so a host is placed by the version it runs. A host
 /// without a claim keeps the pool's.
 pub(crate) fn placement_shape(booked: &Shape, claim: Option<&Shape>, by_hello: bool) -> Shape {
-    let from_claim = |key: &String| ACCEL_KEYS.contains(&key.as_str()) || key == MEMORY_CAP_BYTES;
+    let from_claim = |key: &String| {
+        let key = key.as_str();
+        ACCEL_KEYS.contains(&key) || REPORTED_KEYS.contains(&key)
+    };
     let replaced = |key: &String| from_claim(key) || key == OS_VERSION_KEY;
     let mut capabilities = booked.capabilities().clone();
     // The claim's `os_version`, when it has one, is written over the pool's below.
