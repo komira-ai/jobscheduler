@@ -45,4 +45,3 @@ mod series;
 mod shared_user;
 mod stop;
 mod sweep;
-mod users;

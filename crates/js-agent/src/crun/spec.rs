@@ -4,12 +4,12 @@
 use std::path::Path;
 
 use js_agent_wire::{CpuThrottle, HostPort, JobUsage, LogTail};
+use js_contain::Isolation;
 use js_contain::cgroup::{LeaseCgroup, OomOutcome};
 use js_contain::cgroup_usage::NumaSample;
 use js_contain::container::{ContainerLimits, ContainerSpec, Ended, HostMount};
 use js_contain::oci::image::PinnedImage;
 use js_contain::oci::{LeaseDirs, LogTail as Captured, StreamTail};
-use js_contain::{ActionUser, Isolation};
 
 use super::dirs::TMP_PLACES;
 use crate::cli_runtime::{DEFAULT_PIDS, FILES_TARGET, SCRATCH_TARGET, text_of};
@@ -56,9 +56,8 @@ pub(super) fn pinned(image: &str) -> Result<PinnedImage, String> {
     })
 }
 
-/// The container of `run` named `name` over `image`, with its directories, the cgroup
-/// `cgroup_parent`, and its job run as `user` (its slot's). The program and environment are
-/// empty here: the image's config gives
+/// The container of `run` named `name` over `image`, with its directories and the cgroup
+/// `cgroup_parent`. The program and environment are empty here: the image's config gives
 /// them ([`ImageConfig::apply`](crate::image::ImageConfig::apply)), and the job's
 /// environment goes over the image's after that ([`job_env`]). The container is given the FUSE
 /// device when the run asks for it ([`RunSpec::fuse`]).
@@ -73,7 +72,7 @@ pub(super) fn container_spec(
     run: &RunSpec,
     image: &PinnedImage,
     (lease, tmp): (&LeaseDirs, Option<&Path>),
-    (cgroup_parent, user): (&str, ActionUser),
+    cgroup_parent: &str,
 ) -> ContainerSpec {
     let bind = |target: &str, source: &Path, read_only: bool| HostMount {
         target: target.to_owned(),
@@ -130,7 +129,6 @@ pub(super) fn container_spec(
         // A run's GPUs are given after the image's config ([`super::gpu::Wiring::apply`]).
         devices: Vec::new(),
         fuse: run.fuse,
-        user,
         mounted_root: None,
         // The job's init waits for the listener of each of its host ports.
         listen_ports: run.host_ports.iter().map(HostPort::job_port).collect(),
@@ -147,13 +145,13 @@ pub(super) fn host_spec(
     run: &RunSpec,
     image: &PinnedImage,
     lease: &LeaseDirs,
-    (cgroup_parent, user): (&str, ActionUser),
+    cgroup_parent: &str,
 ) -> ContainerSpec {
     ContainerSpec {
         isolation: Isolation::Host,
         exec_root: run.scratch.to_string_lossy().into_owned(),
         mounts: Vec::new(),
-        ..container_spec(name, run, image, (lease, None), (cgroup_parent, user))
+        ..container_spec(name, run, image, (lease, None), cgroup_parent)
     }
 }
 
@@ -192,8 +190,7 @@ pub(super) fn bare(args: &[String], container: &mut ContainerSpec) {
 
 /// The container of an adopted run, rebuilt from what its sidecar records: what a stop, an
 /// end, the pid ask and the image collection read of it (its name, directory, image digest
-/// and cgroup), and the user its job runs as, which a start of another run checks is not
-/// its own. The bundle exists already and the container is never made again, so the rest
+/// and cgroup). The bundle exists already and the container is never made again, so the rest
 /// is empty, and the isolation, which only the bundle and the start read, is left contained:
 /// the calls by the lease's name follow the owner of its directory
 /// ([`Oci::lease_user`](js_contain::Oci::lease_user)), a host lease's being the agent's.
@@ -201,7 +198,7 @@ pub(super) fn adopted_spec(
     name: &str,
     image_digest: &str,
     lease: &LeaseDirs,
-    (cgroup_parent, user): (&str, ActionUser),
+    cgroup_parent: &str,
 ) -> ContainerSpec {
     ContainerSpec {
         name: name.to_owned(),
@@ -222,7 +219,6 @@ pub(super) fn adopted_spec(
         mounts: Vec::new(),
         devices: Vec::new(),
         fuse: false,
-        user,
         mounted_root: None,
         listen_ports: Vec::new(),
     }

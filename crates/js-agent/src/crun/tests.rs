@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use js_agent_wire::{HostPort, JobUsage, PortProtocol};
-use js_contain::ActionUser;
 use js_contain::cgroup::{LeaseCgroup, OomOutcome};
 use js_contain::container::{ContainerLimits, Ended, HostMount};
 use js_contain::oci::image::PinnedImage;
@@ -21,11 +20,6 @@ use super::spec::{
 use crate::cli_runtime::DEFAULT_PIDS;
 use crate::image::ImageConfig;
 use crate::lifecycle::{Body, Exit, ResolvedMount, RunSpec};
-
-/// The user of the slot [`run`] holds.
-fn user() -> ActionUser {
-    ActionUser::of_slot(3).expect("slot 3")
-}
 
 fn digest() -> String {
     format!("sha256:{}", "ab".repeat(32))
@@ -135,7 +129,7 @@ fn a_job_env_goes_over_the_image_env_once_applied() {
         &run(None, None),
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/js", user()),
+        "/js",
     );
     config.apply(&[], &mut spec).expect("applied");
     let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
@@ -176,14 +170,13 @@ fn a_run_becomes_the_container_it_asked_for() {
         &run(Some(77), Some(PathBuf::from("/run/files/r1"))),
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/js/actions/js-x-r1", user()),
+        "/js/actions/js-x-r1",
     );
     assert_eq!(spec.name, "js-x-r1");
     assert_eq!(spec.image, image.reference);
     assert_eq!(spec.image_digest, digest());
     assert_eq!(spec.dir, PathBuf::from("/s/js-x-r1"));
     assert_eq!(spec.cgroup_parent, "/js/actions/js-x-r1");
-    assert_eq!(spec.user, user());
     assert_eq!(spec.exec_root, EXEC_ROOT);
     assert_eq!(spec.input_root, PathBuf::from("/s/js-x-r1/root"));
     assert_eq!(spec.upper, PathBuf::from("/s/js-x-r1/upper"));
@@ -227,7 +220,7 @@ fn a_run_becomes_the_container_it_asked_for() {
         &run(None, None),
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/c", user()),
+        "/c",
     );
     assert_eq!(
         plain.limits,
@@ -260,7 +253,7 @@ fn a_run_becomes_the_container_it_asked_for() {
         &ported,
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/c", user()),
+        "/c",
     );
     assert_eq!(
         ported.listen_ports,
@@ -741,23 +734,17 @@ fn a_run_that_names_no_process_limit_gets_room_for_a_build_sized_to_the_node() {
         &run(None, None),
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/c", user()),
+        "/c",
     );
     assert_eq!(plain.limits.pids, 32_768);
-    let host = host_spec(
-        "js-x-r1",
-        &run(None, None),
-        &image,
-        &lease(),
-        ("/c", user()),
-    );
+    let host = host_spec("js-x-r1", &run(None, None), &image, &lease(), "/c");
     assert_eq!(host.limits, plain.limits);
     let named = container_spec(
         "js-x-r1",
         &run(Some(512), None),
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/c", user()),
+        "/c",
     );
     assert_eq!(named.limits.pids, 512);
 }
@@ -818,7 +805,7 @@ fn a_contained_jobs_tmpdir_is_its_tmp_over_the_images() {
         &run(None, None),
         &image,
         (&lease(), Some(Path::new(TMP))),
-        ("/c", user()),
+        "/c",
     );
     spec.env = vec![pair("PATH", "/bin"), pair("TMPDIR", "/image/tmp")];
     super::spec::tmp_env(&mut spec);

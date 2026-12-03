@@ -32,7 +32,6 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use js_contain::ActionUser;
 use js_contain::oci::Oci;
 use tokio::runtime::Runtime as TokioRuntime;
 
@@ -47,11 +46,10 @@ use crate::pool::{Pending, Poll, Pool, THREADS};
 /// failure and the run, for the worker to keep.
 type Answer = Result<(), (RuntimeError, Box<Run>)>;
 
-/// The removals under way: by lease name, the answer to come and the container user of the
-/// run being taken apart, which its processes may still run as until the removal answers.
+/// The removals under way: by lease name, the answer to come.
 pub(super) struct Removals {
     pool: Pool,
-    under_way: BTreeMap<String, (Pending<Answer>, ActionUser)>,
+    under_way: BTreeMap<String, Pending<Answer>>,
 }
 
 impl Removals {
@@ -74,12 +72,6 @@ impl Removals {
     /// Whether a removal of the lease `name` is under way.
     pub(super) fn holds(&self, name: &str) -> bool {
         self.under_way.contains_key(name)
-    }
-
-    /// The lease of a removal under way whose run held the container user `user`, if one is.
-    pub(super) fn holding(&self, user: ActionUser) -> Option<&str> {
-        let mut held = self.under_way.iter().filter(|(_, (_, of))| *of == user);
-        held.next().map(|(name, _)| name.as_str())
     }
 }
 
@@ -138,11 +130,10 @@ impl CrunRuntime {
     /// failed, and the removal is forgotten. A handle this process does not hold is removed
     /// on the caller's thread, as [`CrunRuntime::remove_now`] does.
     pub(super) fn remove_off_worker(&mut self, id: &RunHandle) -> Removal {
-        if let Some((pending, user)) = self.removals.under_way.remove(&id.0) {
+        if let Some(pending) = self.removals.under_way.remove(&id.0) {
             return match pending.poll(0) {
                 Poll::Waiting => {
-                    let held = (pending, user);
-                    self.removals.under_way.insert(id.0.clone(), held);
+                    self.removals.under_way.insert(id.0.clone(), pending);
                     Removal::Pending
                 }
                 Poll::Answered(answer) => Removal::Done(answer.map_err(|(why, run)| {
@@ -160,13 +151,12 @@ impl CrunRuntime {
         let Some(run) = self.runs.remove(&id.0) else {
             return Removal::Done(self.remove_now(id));
         };
-        let (remover, name, user) = (self.remover(), id.0.clone(), run.spec.user);
+        let (remover, name) = (self.remover(), id.0.clone());
         let pending = self
             .removals
             .pool
             .run(u64::MAX, move || remover.remove(&name, Box::new(run)));
-        let held = (pending, user);
-        self.removals.under_way.insert(id.0.clone(), held);
+        self.removals.under_way.insert(id.0.clone(), pending);
         Removal::Pending
     }
 }

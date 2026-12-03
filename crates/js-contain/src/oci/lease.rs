@@ -12,7 +12,7 @@ use super::logs::{self, Capture, Launch};
 use super::words::{crun_words, init_words};
 use super::{JobError, Mapping, Oci, at, helper, init, mounts, spec};
 use crate::container::{
-    ActionUser, CONTAINER_OWNER, ContainerSpec, Dirs, Ended, Isolation, own_nproc_hard_limit,
+    CONTAINER_OWNER, ContainerSpec, Dirs, Ended, Isolation, own_nproc_hard_limit,
 };
 use crate::running::Running;
 
@@ -64,8 +64,8 @@ async fn open_dir(path: &Path) -> Result<(), JobError> {
 pub enum Owner {
     /// The job user: the account `crun` runs as, which writes the lease's state and log.
     Job,
-    /// The job's own id in the container ([`Oci::container_ids`] of its slot), which the
-    /// job writes as.
+    /// The job's own id in the container ([`Oci::container_ids`]), which the job writes
+    /// as.
     Container,
 }
 
@@ -124,12 +124,16 @@ impl Oci {
         (self.ids.uid, self.ids.gid)
     }
 
-    /// The host uid and gid the job of `user` runs as: its id in the container
-    /// ([`ActionUser::id`], `ACTION_ID` plus its slot) is that id of the job user's
-    /// subordinate range, `sub_uid + ACTION_ID + slot`. The owner of what the job writes
-    /// ([`Owner::Container`]); the jobs of two slots are two host users.
-    pub fn container_ids(&self, user: ActionUser) -> (u32, u32) {
-        (self.ids.sub_uid + user.id(), self.ids.sub_gid + user.id())
+    /// The host uid and gid a job runs as: its id in the container ([`ACTION_ID`]) is
+    /// that of the job user's subordinate range. The owner of what the job writes
+    /// ([`Owner::Container`]).
+    ///
+    /// [`ACTION_ID`]: crate::container::ACTION_ID
+    pub fn container_ids(&self) -> (u32, u32) {
+        (
+            self.ids.sub_uid + crate::container::ACTION_ID,
+            self.ids.sub_gid + crate::container::ACTION_ID,
+        )
     }
 
     /// The directories of `dirs` to hand over and the `rw` directory among them.
@@ -273,9 +277,7 @@ impl Oci {
     }
 
     /// One helper container runs this daemon's give mode ([`helper::HelperModes`]) over the directories
-    /// (the lease's `rw` directory, which holds the job's home directory, among them), to
-    /// `owner` in the setup namespace: the job's of slot 0 ([`CONTAINER_OWNER`]) before its
-    /// container runs, the daemon's ([`DAEMON_OWNER`](crate::container::DAEMON_OWNER)) after.
+    /// (the lease's `rw` directory, which holds the job's home directory, among them).
     ///
     /// # Errors
     /// The helper could not be made or failed, in `crun`'s words.

@@ -237,9 +237,6 @@ pub struct Node {
     pub uid: u32,
     pub gid: u32,
     pub digest: String,
-    /// The slot of each run id [`Node::spec`] was asked for, in the order asked: a run's
-    /// container user is its slot's, and runs that stand at once hold users of their own.
-    slots: std::sync::Mutex<BTreeMap<String, u32>>,
 }
 
 /// A test that ends with a run still standing (passed or failed) leaves no process: the node,
@@ -352,7 +349,6 @@ impl Node {
             uid,
             gid,
             digest,
-            slots: std::sync::Mutex::default(),
         }
     }
 
@@ -390,12 +386,6 @@ impl Node {
         }
     }
 
-    /// The settings of a runtime on this node as an agent started with no flag of the job's
-    /// container user opens it, with the agent's cgroup `root`.
-    pub fn settings_by_default(&self, root: &str) -> CrunSettings {
-        self.settings(root)
-    }
-
     /// The hooks: nothing is given away, the clock reads 5000, the monotonic clock stands still
     /// (so a run's CPU has no peak: no time passes), the waits are as given, and the `/proc` of
     /// the node is [`elsewhere`]'s. A supervisor a removal ends by force is waited for until it
@@ -420,14 +410,6 @@ impl Node {
         self.open_with(Self::hooks(LONG, LONG), Arc::new(NoImages))
     }
 
-    /// A runtime on this node whose waits are long, opened from
-    /// [`Node::settings_by_default`].
-    pub fn open_by_default(&self) -> CrunRuntime {
-        let settings = self.settings_by_default("/root");
-        let hooks = Self::hooks(LONG, LONG);
-        CrunRuntime::open_with(settings, Arc::new(NoImages), hooks).expect("opens")
-    }
-
     /// A runtime whose wait after a kill is spent at once.
     pub fn open_impatient(&self) -> CrunRuntime {
         self.open_with(Self::hooks(Duration::ZERO, LONG), Arc::new(NoImages))
@@ -443,15 +425,10 @@ impl Node {
         format!("registry.example/job:1@{}", self.digest)
     }
 
-    /// A run `run_id` of the image, with the argument `--go`, in the slot of its own the
-    /// node gives the run id (the same each time it is asked).
+    /// A run `run_id` of the image, with the argument `--go`.
     pub fn spec(&self, run_id: &str) -> RunSpec {
         let scratch = self.dir.join("runs").join(run_id);
         std::fs::create_dir_all(&scratch).expect("scratch");
-        let mut slots = self.slots.lock().expect("slots");
-        let next = u32::try_from(slots.len()).expect("a slot");
-        let slot = *slots.entry(run_id.to_owned()).or_insert(next);
-        drop(slots);
         RunSpec {
             run_id: run_id.to_owned(),
             body: Body::Container {
@@ -466,7 +443,7 @@ impl Node {
             mounts: Vec::new(),
             scratch,
             files: None,
-            slot,
+            slot: 0,
             isolation: js_agent_wire::Isolation::Contained,
             fuse: false,
             bundle: None,

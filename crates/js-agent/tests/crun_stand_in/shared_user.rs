@@ -1,76 +1,79 @@
-//! The container user of a run's job on a runtime opened as the agent opens it by default:
-//! every slot's job runs as container id 1000, the host ids `sub_uid + 1000` and
-//! `sub_gid + 1000`, which are the `fs.owner` of `tierstore fs`, so a job of any slot can
-//! search and write into a put directory. A start is not refused for another run's user: every
-//! slot shares the one id.
+//! The container user of a run's job: the job of every slot runs as container id 1000, the
+//! host ids `sub_uid + 1000` and `sub_gid + 1000`, which are the `fs.owner` of `tierstore fs`,
+//! so a job of any slot can write where that one user may. A start is not refused for another
+//! run's user: every slot shares the one id, and jobs are kept apart by their mounts. An agent
+//! that follows a release which ran the job of slot `s` as `1000 + s` adopts and removes the
+//! runs that release left. (That a put directory only id 1000 can search is mounted for a job
+//! of slot 3 is the layered runtime's test.)
 
-use std::sync::{Arc, Mutex};
+use js_agent::crun::CrunRuntime;
+use js_agent::lifecycle::{RunHandle, RunSpec, Runtime as _, label};
+use serde_json::{Value, json};
 
-use js_agent::lifecycle::{FsPrepared, JobFs, Runtime as _};
-use js_agent_wire::{JobMount, MountMode, MountSource, Propagation};
-use serde_json::json;
-
-use crate::layered::{self, Calls, Noted, Paths};
 use crate::node::{Node, SUB_GID, SUB_UID, given};
-use crate::users::{bundle_of, ended_and_removed, in_slot, job_in_slot};
 
-/// Slot 0's host ids: the ids of every job of a runtime opened by default.
+/// The host ids of every job: container id 1000's in the job user's ranges.
 const SHARED: (u32, u32) = (SUB_UID + 1000, SUB_GID + 1000);
 
-/// The layers of [`layered::job_fs`] and a read-write mount of the directory `data/put` at
-/// `/out`, as a kbf job binds its put directory of `tierstore fs`.
-fn put_fs(node: &Node) -> JobFs {
-    let put = node.dir.join("data/put");
-    std::fs::create_dir_all(&put).expect("the put directory");
-    JobFs {
-        layers: layered::job_fs(node).layers,
-        mounts: vec![JobMount {
-            source: MountSource::HostPath {
-                path: put.display().to_string(),
-            },
-            target: "/out".to_owned(),
-            mode: MountMode::ReadWrite,
-            sub_path: None,
-            no_exec: false,
-            propagation: Propagation::Private,
-        }],
+/// The run `run_id` of `node` in the slot `slot`.
+fn in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
+    RunSpec {
+        slot,
+        ..node.spec(run_id)
     }
 }
 
-/// The reads of host paths whose searches pass for slot 0's host ids alone, as a put
-/// directory (`0700`, owned by `fs.owner`) answers them, and the record of the ids each
-/// search and handover named.
-fn searchable_by_slot_0() -> (Paths, Arc<Mutex<Vec<Noted>>>) {
-    let mut paths = Paths::default();
-    paths.searchable_only_by = Some(SHARED);
-    let ids = Arc::clone(&paths.ids);
-    (paths, ids)
+/// The job `run_id` of `node` in the slot `slot`, booked so that a restart adopts it.
+fn job_in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
+    let mut spec = node.job(run_id, 600_000);
+    spec.slot = slot;
+    spec.labels.insert(label::SLOT.to_owned(), slot.to_string());
+    spec
 }
 
-/// The ids the calls `call` (`search` or `give`) of `ids` named, in order.
-fn named(ids: &Mutex<Vec<Noted>>, call: &str) -> Vec<(u32, u32)> {
-    let ids = ids.lock().expect("ids");
-    let made = ids.iter().filter(|(made, _)| *made == call);
-    made.map(|(_, as_ids)| *as_ids).collect()
+/// The bundle of the lease `name`, as JSON.
+fn bundle_of(node: &Node, name: &str) -> Value {
+    let path = node.lease_of(name).join("bundle/config.json");
+    let text = std::fs::read_to_string(&path).expect("the bundle");
+    serde_json::from_str(&text).expect("json")
 }
 
-/// Proves that on a runtime opened by default the job of slot 3 runs as container id 1000
-/// (the bundle's `process.user`) and is given its overlay directories, its home, its `/tmp`
-/// and its scratch directory as host ids `sub_uid + 1000` and `sub_gid + 1000`, nothing as
-/// slot 3's own; and that a start in slot 0 is made while that run stands, as id 1000 too.
-/// Catches a slot's job run as `1000 + slot` by default (it cannot write into a put directory
-/// of `tierstore fs`, whose owner is slot 0's ids), and the hold of a slot's user left on when
-/// every slot shares one id (every start beside a running job would be refused, and a node
-/// would run one job at a time).
+/// The container user of the bundle of the lease `name`.
+fn user_of(node: &Node, name: &str) -> Value {
+    bundle_of(node, name)["process"]["user"].clone()
+}
+
+/// Sets the container user of the bundle of the lease `name` to `id`, as a release that ran
+/// the job of slot `s` as `1000 + s` wrote it.
+fn as_a_release_of_slot_users_wrote_it(node: &Node, name: &str, id: u32) {
+    let mut config = bundle_of(node, name);
+    config["process"]["user"] = json!({"uid": id, "gid": id});
+    let path = node.lease_of(name).join("bundle/config.json");
+    let text = serde_json::to_string(&config).expect("json");
+    std::fs::write(&path, text).expect("the bundle");
+}
+
+/// Waits for the run `id` to end and removes it.
+fn ended_and_removed(runtime: &mut CrunRuntime, id: &RunHandle) {
+    runtime.wait_ended(id);
+    runtime.remove(id).expect("removed");
+}
+
+/// Proves that the job of slot 3 runs as container id 1000 (the bundle's `process.user`) and
+/// is given its overlay directories, its home, its `/tmp` and its scratch directory as host
+/// ids `sub_uid + 1000` and `sub_gid + 1000`, nothing as `sub_uid + 1003`; and that a start in
+/// slot 0 is made while that run stands, as id 1000 too. Catches a slot's job run as
+/// `1000 + slot` (it cannot write into a put directory of `tierstore fs`, whose owner is
+/// container id 1000's ids), and a start refused while another run holds the user it would
+/// run as when every slot shares one id (a node would run one job at a time).
 #[test]
-fn by_default_the_job_of_slot_3_runs_as_id_1000_beside_a_job_of_slot_0() {
+fn the_job_of_slot_3_runs_as_id_1000_beside_a_job_of_slot_0() {
     let node = Node::new("shared-slots");
-    let mut runtime = node.open_by_default();
+    let mut runtime = node.open();
     let before = given(&node.dir).len();
     let spec = in_slot(&node, "s1-exit", 3);
     let three = runtime.create_and_start(&spec).expect("started");
-    let user = bundle_of(&node, &three.0)["process"]["user"].clone();
-    assert_eq!(user, json!({"uid": 1000, "gid": 1000}));
+    assert_eq!(user_of(&node, &three.0), json!({"uid": 1000, "gid": 1000}));
     let lease = node.lease_of(&three.0);
     let tmp = lease.with_file_name(format!(".tmp-{}", three.0));
     let given_here = given(&node.dir)[before..].to_vec();
@@ -100,55 +103,20 @@ fn by_default_the_job_of_slot_3_runs_as_id_1000_beside_a_job_of_slot_0() {
     let zero = runtime
         .create_and_start(&in_slot(&node, "s2-exit", 0))
         .expect("slot 0 starts beside slot 3");
-    let user = bundle_of(&node, &zero.0)["process"]["user"].clone();
-    assert_eq!(user, json!({"uid": 1000, "gid": 1000}));
+    assert_eq!(user_of(&node, &zero.0), json!({"uid": 1000, "gid": 1000}));
     ended_and_removed(&mut runtime, &three);
     ended_and_removed(&mut runtime, &zero);
 }
 
-/// Proves that on a runtime opened by default a run of slot 3 whose mount at `/out` is a put
-/// directory only `sub_uid + 1000` can search (as `tierstore fs` presents it to every caller
-/// but its `fs.owner`) is assembled: its source is searched as `sub_uid + 1000` and
-/// `sub_gid + 1000` and as no other ids, the root's writable layer is given to them, and the
-/// run is made, its job as id 1000, with `/out` bound. Catches the start refused
-/// `input-unavailable` ("the job cannot reach the source of /out: Permission denied"), as
-/// every kbf job outside slot 0 was while each slot's job ran as an id of its own.
-#[test]
-fn by_default_a_put_directory_only_slot_0s_ids_can_search_is_mounted_for_slot_3() {
-    let node = Node::new("shared-put");
-    let calls = Arc::new(Calls::default());
-    let (paths, ids) = searchable_by_slot_0();
-    let base = node.settings_by_default("/root");
-    let mut runtime = layered::open(layered::settings_over(base, &node, &calls, paths));
-    let spec = in_slot(&node, "s1-exit", 3);
-    let prepared = layered::prepare(&mut runtime, &spec, &put_fs(&node));
-    assert_eq!(prepared, FsPrepared::Ready);
-    assert_eq!(named(&ids, "search"), [SHARED]);
-    let given = named(&ids, "give");
-    assert!(
-        given.contains(&SHARED),
-        "the root's writable layer: {given:?}"
-    );
-    let id = runtime.create_and_start(&spec).expect("started");
-    let config = layered::bundle(&node, &id);
-    assert_eq!(config["process"]["user"], json!({"uid": 1000, "gid": 1000}));
-    let bound = config["mounts"].as_array().expect("mounts");
-    assert!(
-        bound.iter().any(|mount| mount["destination"] == "/out"),
-        "{config}"
-    );
-    ended_and_removed(&mut runtime, &id);
-}
-
-/// Proves that an agent opened by default over the runs of one that gave each slot's job an
-/// id of its own (a release before the default: slot 3's job as 1003, slot 5's as 1005)
+/// Proves that an agent over the runs of a release that ran the job of slot `s` as
+/// `1000 + s` (slot 3's job as 1003, slot 5's as 1005, as that release wrote their bundles)
 /// adopts both, leaves their bundles as they were, makes starts in slot 0 and in slot 7
 /// beside them (each as id 1000, which neither adopted run runs as), and removes the adopted
 /// runs, their leases and their sidecars. Catches an upgraded agent that refuses a start
 /// beside a run it adopted, runs a new job as an adopted run's id, or cannot take an adopted
 /// run apart.
 #[test]
-fn by_default_the_runs_of_an_agent_that_gave_each_slot_its_own_id_are_adopted_and_removed() {
+fn the_runs_of_a_release_that_gave_each_slot_its_own_id_are_adopted_and_removed() {
     let node = Node::new("shared-upgrade");
     let mut earlier = node.open();
     let three = earlier
@@ -160,13 +128,15 @@ fn by_default_the_runs_of_an_agent_that_gave_each_slot_its_own_id_are_adopted_an
     earlier.wait_ended(&three);
     earlier.wait_ended(&five);
     drop(earlier);
+    as_a_release_of_slot_users_wrote_it(&node, &three.0, 1003);
+    as_a_release_of_slot_users_wrote_it(&node, &five.0, 1005);
 
-    let mut runtime = node.open_by_default();
+    let mut runtime = node.open();
     let adopted = runtime.list_labelled().expect("lists");
     assert_eq!(adopted.len(), 2, "both runs are adopted: {adopted:?}");
     for (id, uid) in [(&three, 1003), (&five, 1005)] {
-        let user = bundle_of(&node, &id.0)["process"]["user"].clone();
-        assert_eq!(user, json!({"uid": uid, "gid": uid}), "{}", id.0);
+        let user = json!({"uid": uid, "gid": uid});
+        assert_eq!(user_of(&node, &id.0), user, "{}", id.0);
     }
     let zero = runtime
         .create_and_start(&in_slot(&node, "s3-exit", 0))
@@ -175,8 +145,8 @@ fn by_default_the_runs_of_an_agent_that_gave_each_slot_its_own_id_are_adopted_an
         .create_and_start(&in_slot(&node, "s4-exit", 7))
         .expect("slot 7 starts beside the adopted runs");
     for id in [&zero, &seven] {
-        let user = bundle_of(&node, &id.0)["process"]["user"].clone();
-        assert_eq!(user, json!({"uid": 1000, "gid": 1000}), "{}", id.0);
+        let user = json!({"uid": 1000, "gid": 1000});
+        assert_eq!(user_of(&node, &id.0), user, "{}", id.0);
     }
     for id in [&three, &five] {
         runtime.remove(id).expect("an adopted run is removed");
