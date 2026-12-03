@@ -30,7 +30,21 @@
 #                         (Ubuntu 24.04 ships 255); the setup script refuses an older one. The name
 #                         is the one js-contain's delegate step already treats as the agent's leaf,
 #                         so it derives the unit cgroup, and <unit>/actions below it, from it
-#   Slice=                the node's job load is one slice, which an operator can cap
+#   Slice=                the node's job load is one slice, jobscheduler.slice. The .deb installs
+#                         a drop-in for it (packaging/js-agent/deb/jobscheduler-slice.conf) with
+#                         MemoryMax=85% and MemoryMin=512M; the setup script installs none, so on
+#                         a node it alone set up the agent warns at start that the slice keeps less
+#                         than --supervisor-memory-min
+#   MemoryMin=512M and --supervisor-memory-min 536870912
+#                         the kernel keeps 512 MiB for the agent's leaf <unit>/supervisor (the agent
+#                         and each container's crun supervisor, never a job; on farm nodes the
+#                         leaf peaked at about 230 MB, the agent's own RSS about 15 MB): the agent
+#                         writes the flag's bytes to the leaf's memory.min at start, and the
+#                         kernel protects the leaf no further than the memory.min of the unit and
+#                         of its slice, so the unit's MemoryMin= is the same and the slice's no
+#                         less. Protection from reclaim, not a limit: the unit has no MemoryMax=
+#                         and no MemoryHigh=, and the agent none of its own. The flag is on this
+#                         line, so a flags file that names it again makes the agent refuse to start
 #   StateDirectory=       with StateDirectoryMode=0711 makes /var/lib/js-agent searchable by
 #                         others: the job's ids walk down through it to the scratch root
 #                         (0711, see the tmpfiles file); the state root below stays 0700
@@ -83,6 +97,14 @@
 #   (no ExecStartPre=)    the agent makes its state root (mode 0700) and its scratch root (mode
 #                         0711) itself at start when they are missing, the leaf only; the
 #                         tmpfiles file is applied at boot and by the setup script
+#   (no CPUWeight=)       the agent outweighs its jobs inside the unit, not here: at start it
+#                         writes cpu.weight 1000 on <unit>/supervisor, its own leaf, while
+#                         <unit>/actions, which holds every lease cgroup, keeps the kernel's
+#                         100, so under contention the agent gets up to ten times the CPU share
+#                         of all jobs together and takes a start at once. CPUWeight= would weigh
+#                         the unit against the other units of jobscheduler.slice, and the agent
+#                         and the jobs are both inside it. No IOWeight= either: the agent's
+#                         state is on the root disk, the jobs write to the scratch disk
 #   ExecStopPost=/opt/js-agent/link/current/js-agent crun-start-refused --result ${SERVICE_RESULT}
 #                         systemd 258 or newer clones the first process of a start into the
 #                         unit's own cgroup and moves it to <unit>/supervisor only after, and the
@@ -105,7 +127,9 @@
 # Like js-agent.service, the unit runs as root with no sandboxing (the agent reads /proc/1/ns and
 # owns the state and scratch roots); add none of the Protect*, Private*, Restrict* or
 # Capability* settings. Set this host's --server and --pool with `systemctl edit`, clearing
-# ExecStart= first, or give them to the setup script, which writes them in.
+# ExecStart= first, or give them to the setup script, which writes them in. A host is
+# identified by its certificate alone, and this unit names no certificate path: set --host-cert
+# and --host-key the same way (the agent refuses to start without them, naming both flags).
 [Unit]
 Description=jobscheduler agent (crun runtime)
 Documentation=https://github.com/komira-ai/jobscheduler
@@ -122,9 +146,10 @@ Delegate=yes
 DelegateSubgroup=supervisor
 StateDirectory=js-agent
 StateDirectoryMode=0711
-ExecStart=/opt/js-agent/link/current/js-agent --server SET-THE-SERVER-WITH-SYSTEMCTL-EDIT --token-file /etc/js-agent/token --pool default --drain-wait 3600 --stop-grace 120 --crun-bin /usr/bin/crun --job-user jsjob --state-root /var/lib/js-agent/state --scratch-root /var/lib/js-agent/scratch/runs
+ExecStart=/opt/js-agent/link/current/js-agent --server SET-THE-SERVER-WITH-SYSTEMCTL-EDIT --pool default --drain-wait 3600 --stop-grace 120 --crun-bin /usr/bin/crun --job-user jsjob --state-root /var/lib/js-agent/state --scratch-root /var/lib/js-agent/scratch/runs --supervisor-memory-min 536870912
 ExecStopPost=/opt/js-agent/link/current/js-agent crun-start-refused --result ${SERVICE_RESULT}
 KillMode=process
+MemoryMin=512M
 TimeoutStopSec=3900
 Restart=always
 RestartSec=30

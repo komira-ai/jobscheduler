@@ -17,10 +17,15 @@
 //! The scheduler is given no learned curves: each allocation is charged what it books (its flat
 //! number, in every mode), and each host by its load readings when it has fresh ones. Under
 //! `--placement-curves on` the engine itself tests a job against a curve host slot by slot
-//! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
+//! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
+//! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
+//! (`unread`). Under `shadow` and `on` the
 //! engine also projects each host's memory by its jobs' memory curves and records where a
 //! booking that followed them would have placed a job differently (`memory_shadow`); that
-//! projection places nothing.
+//! projection places nothing. Under `on`, on the hosts `--memory-curve-hosts` names whose agents
+//! report a memory cap on their jobs (`memory-cap-bytes`) at or below the host's memory, the
+//! engine tests a job's memory against the host's memory charge by its jobs' remaining maximum
+//! (`memory_room`) and the scheduler makes no memory test of that host.
 //!
 //! The leases a reading covers are the engine's own: the job allocations it held on the host at
 //! the previous reading the scheduler accepted and holds still, which ran through the whole
@@ -54,17 +59,25 @@ use crate::telemetry::{HostLoad, Telemetry};
 mod curve_room;
 #[path = "jobs.rs"]
 pub mod jobs;
+#[path = "jobs_backfill.rs"]
+mod jobs_backfill;
+#[path = "jobs_oldest.rs"]
+pub mod jobs_oldest;
 #[path = "jobs_retry.rs"]
 mod jobs_retry;
 #[path = "jobs_seen.rs"]
 pub(crate) mod jobs_seen;
 #[path = "jobs_walker.rs"]
 mod jobs_walker;
+#[path = "memory_room.rs"]
+mod memory_room;
 #[path = "memory_shadow.rs"]
 mod memory_shadow;
 pub use jobs_seen::TablesFrom;
 #[path = "refusals.rs"]
 pub mod refusals;
+#[path = "unread.rs"]
+mod unread;
 #[path = "whole.rs"]
 pub mod whole;
 #[path = "whole_jobs.rs"]
@@ -96,7 +109,7 @@ pub struct Settings {
     /// Whether the history learns a CPU and a memory profile for each class, and whether the
     /// curve hosts book by them (`--placement-curves`); off by default. Placement is the same
     /// with [`Curves::Off`] and [`Curves::Shadow`]; with [`Curves::On`] a job of a class that
-    /// passes its checks is placed on a curve host by its CPU over time, not by its flat number
+    /// has kept a run is placed on a curve host by its CPU over time, not by its flat number
     /// ([`CurveSettings`]).
     pub curves: Curves,
 }
@@ -135,9 +148,13 @@ pub struct Engine {
     /// The tainted hosts the engine cordoned in the scheduler ([`Engine::sync_taints`]).
     tainted: BTreeSet<HostId>,
     /// The job leases the engine held on each host when the scheduler last accepted a load
-    /// reading of it: the leases the next reading can cover. A host whose reading the
-    /// scheduler dropped has none.
-    at_reading: BTreeMap<HostId, BTreeSet<SchedLeaseId>>,
+    /// reading of it, and when that was: the leases the next reading can cover, and when its
+    /// window opened. A host whose reading the scheduler dropped has none.
+    at_reading: BTreeMap<HostId, (FarmTime, BTreeSet<SchedLeaseId>)>,
+    /// When the window of each host's newest accepted reading opened, for a reading that covers
+    /// leases: a job that started after it ran only part of the window, so the reading holds
+    /// only part of its use ([`Engine::window_opened`]).
+    window_from: BTreeMap<HostId, FarmTime>,
     /// The history the jobs that book nothing are sized from ([`crate::sizes`]).
     sizes: JobSizes,
     /// Why hosts refused the queued jobs the walks offered them, until a pass announces it
@@ -155,12 +172,15 @@ pub struct Engine {
     /// The CPU slack of the load settings, in thousandths: a curve host holds its booked CPU at
     /// every slot to its cores times one plus this ([`curve_room`]).
     cpu_slack_permille: u32,
-    /// What the curve mode keeps beside the scheduler: the live jobs it charges, the waits of
-    /// the jobs whose curve fits no host and the tables of the curve hosts ([`curve_room`]).
+    /// What the curve mode keeps beside the scheduler: the live jobs it charges and the tables of
+    /// the curve hosts ([`curve_room`]).
     book: curve_room::CurveBook,
     /// What the memory shadow keeps under `shadow` and `on`: each host's projected memory, the
     /// queued jobs its curve fitted sooner and its counts (`memory_shadow`).
     memory: memory_shadow::MemoryShadow,
+    /// What the remaining maximum keeps for the walk under way under `shadow` and `on`: each
+    /// host's memory charge and the hosts whose memory the walk judges by it (`memory_room`).
+    remaining: memory_room::RemainingBook,
     /// How many placement rounds the walks over the queued jobs ran, for the tests that
     /// count them ([`jobs`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -185,6 +205,7 @@ impl Engine {
             whole_settings: None,
             tainted: BTreeSet::new(),
             at_reading: BTreeMap::new(),
+            window_from: BTreeMap::new(),
             sizes: JobSizes::with_cold(settings.cold).with_curves(settings.curves),
             refused: refusals::Book::default(),
             whole_seq: 0,
@@ -194,15 +215,17 @@ impl Engine {
             cpu_slack_permille: settings.load.normalised().s_cpu_permille,
             book: curve_room::CurveBook::default(),
             memory: memory_shadow::MemoryShadow::default(),
+            remaining: memory_room::RemainingBook::default(),
             #[cfg(any(test, feature = "test-support"))]
             job_rounds: 0,
         }
     }
 
     /// The same engine, booking by curve under [`Curves::On`] as `curve` says: on the hosts it
-    /// names, with its wait bound.
+    /// names, falling back to a kind's curve as its kind mode says.
     #[must_use]
     pub fn with_curve_settings(mut self, curve: CurveSettings) -> Self {
+        self.sizes = std::mem::take(&mut self.sizes).with_kind_curves(curve.kinds);
         self.curve = curve;
         self
     }
@@ -307,7 +330,9 @@ impl Engine {
         // cordoned again by the next pass.
         self.tainted.remove(host);
         self.at_reading.remove(host);
+        self.window_from.remove(host);
         self.hosts.remove(host);
+        self.sizes.host_forgotten(host);
     }
 
     /// Feeds `event` at `now`, or at the last time fed if that is later. A whole-host job it
@@ -362,6 +387,11 @@ impl Engine {
         now: FarmTime,
     ) -> bool {
         self.memory_heard(host, load, now);
+        if let Some(load) = load {
+            let cores = self.sched.capacity(&map::worker(host));
+            let cores = cores.map_or(0, |capacity| capacity.cpu_millis);
+            self.sizes.host_read(host, load, cores, now);
+        }
         let before = (self.sched.leases_held(), self.sched.queued_len());
         let jobs: BTreeSet<SchedLeaseId> = self.job_leases_on(host).collect();
         let running = jobs
@@ -369,9 +399,12 @@ impl Engine {
             .copied()
             .chain(self.pending_on(&map::worker(host)))
             .collect();
-        let covered = self.at_reading.get(host).map_or_else(Vec::new, |earlier| {
-            earlier.intersection(&jobs).copied().collect()
-        });
+        let covered = self
+            .at_reading
+            .get(host)
+            .map_or_else(Vec::new, |(_, earlier)| {
+                earlier.intersection(&jobs).copied().collect()
+            });
         let translated = load.map(|load| NodeLoad {
             covered,
             lease_clocks: Vec::new(),
@@ -388,12 +421,26 @@ impl Engine {
         let after = (self.sched.leases_held(), self.sched.queued_len());
         if load.is_some() {
             if self.sched.load_counters().readings_accepted > accepted {
-                self.at_reading.insert(host.clone(), jobs);
+                let earlier = self.at_reading.insert(host.clone(), (now, jobs));
+                // The reading just accepted covers the leases held at the one before it, so its
+                // window opened then; after a first or dropped reading it covers nothing.
+                self.window_from.remove(host);
+                if let Some((from, _)) = earlier {
+                    self.window_from.insert(host.clone(), from);
+                }
             } else {
                 self.at_reading.remove(host);
+                self.window_from.remove(host);
             }
         }
         !effects.is_empty() | (before != after)
+    }
+
+    /// When the window of the newest accepted reading of `host` opened, in milliseconds of farm
+    /// time, when that reading covers leases: the reading holds the use of a job that started
+    /// by then.
+    pub(crate) fn window_opened(&self, host: &HostId) -> Option<u64> {
+        self.window_from.get(host).map(|from| from.as_millis())
     }
 
     /// Lets go of what `placed` holds in the scheduler: its booking and its operation.
@@ -422,6 +469,24 @@ impl Engine {
         self.sched.set_cost(operation, charge);
         self.sched.place_only_on(operation, only);
         self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// Places `operation`, submitted by [`Engine::place_one`] at `now` and placed nowhere, again
+    /// at `now`, held to `only` now: the lease the scheduler granted and the worker it is on.
+    pub(crate) fn place_again(
+        &mut self,
+        operation: OperationId,
+        only: BTreeSet<js_types::sched::WorkerId>,
+        now: FarmTime,
+    ) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
+        self.sched.place_only_on(operation, only);
+        self.feed(now, Event::Tick);
+        self.leased(operation)
+    }
+
+    /// The lease `operation` holds and the worker it is on, once the scheduler granted one.
+    fn leased(&self, operation: OperationId) -> Option<(SchedLeaseId, js_types::sched::WorkerId)> {
         match self.sched.state(operation) {
             Some(OpState::Leased { lease, worker, .. }) => Some((*lease, worker.clone())),
             _ => None,
@@ -798,6 +863,7 @@ mod tests {
         assert_eq!(engine.load_of("b").unwrap().uncovered_cpu_millis, 0);
         engine.heard(&b, Some(&measured(2, 6000, 0)), at(15_000));
         assert!(!engine.at_reading.contains_key(&b));
+        assert!(!engine.window_from.contains_key(&b));
         engine.heard(&b, Some(&measured(7, 4000, 0)), at(20_000));
         assert_eq!(engine.load_of("b").unwrap().uncovered_cpu_millis, 2000);
         engine.heard(&b, Some(&measured(8, 6000, 0)), at(25_000));
@@ -810,18 +876,22 @@ mod tests {
     fn a_released_job_leaves_the_covered_set_and_a_forgotten_host_its_record() {
         let (mut engine, b) = holding(2, 1000, 64 * MIB);
         engine.heard(&b, Some(&measured(1, 0, 0)), at(5_000));
-        assert_eq!(engine.at_reading.get(&b).map(BTreeSet::len), Some(2));
+        let held = engine.at_reading.get(&b).map(|(_, held)| held.len());
+        assert_eq!(held, Some(2));
+        assert_eq!(engine.window_opened(&b), None);
         let gone = engine.jobs.keys().next().cloned().unwrap();
         let lease = engine.job_leases_on(&b).next().unwrap();
         engine.jobs.remove(&gone).unwrap();
         engine.sched.unplace(lease).unwrap();
         engine.heard(&b, Some(&measured(2, 1000, 0)), at(10_000));
+        assert_eq!(engine.window_opened(&b), Some(5_000));
         let view = engine.load_of("b").unwrap();
         assert_eq!(view.predicted_cpu_millis, 1000);
         assert_eq!(view.uncovered_cpu_millis, 0);
         engine.jobs.clear();
         engine.host_gone(&b);
         assert!(engine.at_reading.is_empty());
+        assert!(engine.window_from.is_empty());
     }
 
     /// A job's CPU time, handed over as its result reports it, reaches the scheduler's

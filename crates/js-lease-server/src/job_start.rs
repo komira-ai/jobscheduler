@@ -7,21 +7,37 @@
 //! dispatch poll ends at once a job whose start breaks a rule of the wire
 //! ([`Unsendable::Invalid`], `crate::agent_api::dispatch`). Nothing here
 //! guesses a value the records do not hold: a GPU device index, a network level the host's
-//! agent does not report it can give, a job id or a file the wire's grammar refuses.
+//! agent does not report it can give, an egress class the host's agent does not report it
+//! keeps, a job id or a file the wire's grammar refuses.
+//!
+//! A start carries two classes ([`StartClasses`]). The principal class is on every start:
+//! trusted when the job's client is one the configuration marks `trusted`
+//! (`[[client]] trusted = true`), else untrusted, which is also what a job with no recorded
+//! client, or whose client the configuration no longer names, is. It is read from the
+//! configuration in force when the start is built, not from the job's row, so a client's trust
+//! changed by a reload reaches the jobs not yet started. The egress class `target` is on a
+//! start of a job of the class `target` that runs in a container at the network level
+//! `allow-list`; a native (Mac) job never has it, its allow-list being the host's packet filter,
+//! and neither does a job at another level, which reaches what its level gives.
 //!
 //! An allocation that books the whole host books what the registry books for the host: its
 //! CPU, memory and disk ([`BeatContext::shape`]). The wall limit is the allocation's own when
 //! it records one (a job backfilled on a marked host is cut to the time left in the tail),
 //! else the job's.
 
+use std::collections::BTreeSet;
+
 use js_agent_wire::{
-    BUNDLE_PROGRAM_PREFIX, BookedFrom, BookedResources, Isolation, JobStartSpec, NetworkLevel,
-    RunFile, RunSpec, StartSizing,
+    BUNDLE_PROGRAM_PREFIX, BookedFrom, BookedResources, EgressClass, Isolation, JobStartSpec,
+    NetworkLevel, PrincipalClass, RunFile, RunSpec, StartSizing,
 };
-use js_caps::{XCODE, is_mount_provider_key};
-use js_jobs::{AllocationRecord, Booked, JobRecord, JobSpec, Needs, NetworkPolicy, SizedFrom};
+use js_caps::{LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, is_mount_provider_key};
+use js_jobs::{
+    AllocationRecord, Booked, ClientName, JobClass, JobRecord, JobSpec, Needs, NetworkPolicy,
+    SizedFrom,
+};
 use js_sched_placer::sizes::class_name;
-use js_types::{Arch, ExecMode, Os, PortMap, Resources};
+use js_types::{Arch, ExecMode, JobNetwork as Level, Os, PortMap, Resources};
 
 use crate::job_api::read::view::millis;
 use crate::per_job::BeatContext;
@@ -71,6 +87,16 @@ pub(crate) enum Unsendable {
     /// it is never sent such a job. It names the build.
     #[error("the job requires Xcode {0} and the host does not report it")]
     XcodeNotReported(String),
+    /// The job is of the class `target`, runs in a container at the network level `allow-list`,
+    /// and the host's hello did not report `egress-target=yes`
+    /// ([`js_agent_wire::EGRESS_TARGET_CAPABILITY`]); an agent from before the class would
+    /// ignore the egress class and give the job the host's own allow-list, so the start is
+    /// never sent to it (it fails closed). Like every unsendable start it is not sent: the job
+    /// waits as placed and the start timeout ends it.
+    #[error(
+        "the job is of the class target at allow-list and the host does not report egress-target"
+    )]
+    EgressTargetNotReported,
     /// The wall limit in milliseconds overflows.
     #[error("the wall limit overflows")]
     WallLimit,
@@ -96,6 +122,32 @@ fn isolation_of(job: &JobRecord) -> Isolation {
 /// The network level a job's policy asks for, as the placer reads it.
 pub(crate) use js_sched_placer::engine::jobs::job_network;
 
+/// What a start reads, beside the host's other reports, to set the two classes it carries
+/// ([`BeatContext::classes`]).
+#[derive(Clone, Copy)]
+pub(crate) struct StartClasses<'a> {
+    /// Whether the host's agent reported `egress-target=yes`
+    /// ([`js_agent_wire::EGRESS_TARGET_CAPABILITY`]); a start of the egress class `target` is
+    /// built only for one that did.
+    pub(crate) egress_target: bool,
+    /// The clients the configuration in force marks trusted ([`crate::config::Clients::trusted`]):
+    /// a job whose recorded client is one of them is sent as trusted, any other as untrusted.
+    pub(crate) trusted: &'a BTreeSet<ClientName>,
+}
+
+impl StartClasses<'_> {
+    /// No egress class reported and no client trusted, for a test whose starts do not look at
+    /// either.
+    #[cfg(test)]
+    pub(crate) fn none() -> StartClasses<'static> {
+        static NO_CLIENTS: BTreeSet<ClientName> = BTreeSet::new();
+        StartClasses {
+            egress_target: false,
+            trusted: &NO_CLIENTS,
+        }
+    }
+}
+
 /// The start of the job `job` for its allocation `allocation`, to the host of `context`
 /// (whose agent reports the ceiling `context` holds), and the one place a start is built: the
 /// image (empty for a job of layers alone), the command then its arguments, the environment,
@@ -117,6 +169,12 @@ pub(crate) use js_sched_placer::engine::jobs::job_network;
 /// capability `xcode`) is sent only to a host whose agent listed that build
 /// ([`BeatContext::xcodes`]), and its start carries it as `xcode`.
 ///
+/// Every start carries the principal class of the job's client ([`PrincipalClass`]), and a start
+/// of a job of the class `target` that runs in a container at the network level `allow-list`
+/// carries the egress class `target` ([`EgressClass`]); it is sent only to a host whose agent
+/// reported `egress-target=yes` ([`StartClasses::egress_target`]), else it is
+/// [`Unsendable::EgressTargetNotReported`].
+///
 /// A start for a job that books a share carries its sizing ([`StartSizing`]): its size class and
 /// which history gave its CPU and its memory, for the agent's journal.
 ///
@@ -129,10 +187,12 @@ pub(crate) use js_sched_placer::engine::jobs::job_network;
 /// `sandbox-exec` (as an older client does). Its start has `command` empty (the wire requires
 /// it beside a `run`) and a `run` with no files, no environment of its own (the job's
 /// environment stays in `env`, which the agent lays over the bundle's), no inputs and no
-/// outputs, the network level mapped from the job's ([`run_network`]) and the program of
-/// [`bundle_program`]. Every other job (one that names `container`, one of another or no
-/// operating system that names no mode, or one with no image) is built as a container job,
-/// with the command then its arguments in `command` and no `run`.
+/// outputs, the network level mapped from the job's ([`run_network`], or `loopback_unix` for a
+/// job with no network that holds the capability `unix-sockets`), `local_mounts` when the job
+/// holds the capability `local-mounts`, and the program of [`bundle_program`]. Every other job
+/// (one that names `container`, one of another or no operating system that names no mode, or
+/// one with no image) is built as a container job, with the command then its arguments in
+/// `command` and no `run`.
 ///
 /// Every start, native or container, carries the job's operating system and architecture
 /// (`os`, `arch`) when its constraints name a known system and architecture, so that an agent
@@ -231,16 +291,35 @@ pub(crate) fn start_of(
         .arch
         .as_deref()
         .and_then(|arch| arch.parse::<Arch>().ok());
-    let (command, run) = match &spec.image {
-        Some(image) if runs_natively(spec.constraints.exec, os) => {
-            (Vec::new(), Some(run_of(spec, image.name())))
-        }
-        _ => (
+    let native_image = spec
+        .image
+        .as_ref()
+        .filter(|_| runs_natively(spec.constraints.exec, os));
+    let (command, run) = match native_image {
+        Some(image) => (Vec::new(), Some(run_of(spec, image.name()))),
+        None => (
             spec.command.iter().chain(&spec.args).cloned().collect(),
             None,
         ),
     };
+    let egress_class = match (job.class, network, native_image) {
+        (JobClass::Target, Level::AllowList, None) => Some(EgressClass::Target),
+        _ => None,
+    };
+    if egress_class.is_some() & !context.classes.egress_target {
+        return Err(Unsendable::EgressTargetNotReported);
+    }
+    let trusted = job
+        .client
+        .as_ref()
+        .is_some_and(|client| context.classes.trusted.contains(client));
+    let principal = match trusted {
+        true => PrincipalClass::Trusted,
+        false => PrincipalClass::Untrusted,
+    };
     let mut start = JobStartSpec {
+        egress_class,
+        principal: Some(principal),
         job_id: job.id.to_string(),
         allocation_id: allocation.allocation_id.to_string(),
         image: spec
@@ -313,7 +392,7 @@ fn sizing_of(job: &JobRecord, allocation: &AllocationRecord) -> Option<StartSizi
 /// it), `container` never, and a job that names no mode when its system is macOS. The mode a
 /// job names is honoured over its system, so a macOS job that names `container` (or that the
 /// submit gave `container` for its layers or a remapped host port) stays a container job.
-fn runs_natively(exec: Option<ExecMode>, os: Option<Os>) -> bool {
+pub(crate) fn runs_natively(exec: Option<ExecMode>, os: Option<Os>) -> bool {
     match exec {
         Some(ExecMode::SandboxExec) => true,
         Some(ExecMode::Container) => false,
@@ -333,8 +412,19 @@ fn run_network(policy: NetworkPolicy) -> NetworkLevel {
 
 /// The run of a native job of the image named `image_name`: the program of [`bundle_program`], then the rest of the job's
 /// command, then its arguments; nothing else (the job's environment stays in the start's `env`).
+///
+/// Its network is the job's ([`run_network`]), except that a job whose network is none and
+/// that holds the capability `unix-sockets` ([`UNIX_SOCKETS`]) runs at `loopback_unix`, the
+/// loopback interface and Unix sockets below its run directory; a job at another level keeps
+/// its level, which already allows them. Its `local_mounts` is whether the job holds the
+/// capability `local-mounts` ([`LOCAL_MOUNTS`]).
 fn run_of(spec: &JobSpec, image_name: &str) -> RunSpec {
     let (program, rest) = bundle_program(spec, image_name);
+    let unix_sockets = spec.constraints.capabilities.contains_key(UNIX_SOCKETS);
+    let network = match spec.network {
+        NetworkPolicy::None if unix_sockets => NetworkLevel::LoopbackUnix,
+        policy => run_network(policy),
+    };
     RunSpec {
         program,
         args: rest.iter().chain(&spec.args).cloned().collect(),
@@ -342,7 +432,8 @@ fn run_of(spec: &JobSpec, image_name: &str) -> RunSpec {
         cwd: String::new(),
         inputs: Vec::new(),
         outputs: Vec::new(),
-        network: run_network(spec.network),
+        network,
+        local_mounts: spec.constraints.capabilities.contains_key(LOCAL_MOUNTS),
     }
 }
 

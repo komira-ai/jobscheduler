@@ -10,6 +10,7 @@ mod lifecycle;
 mod mapped;
 mod modules;
 mod noise;
+mod off_worker;
 mod overlap;
 mod poll;
 mod proc;

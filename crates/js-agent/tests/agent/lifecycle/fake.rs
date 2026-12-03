@@ -28,6 +28,7 @@ mod outputs;
 mod timeline;
 pub use checks::ScriptedChecks;
 pub use clock::{ManualClock, NoUnixClock, UNIX_ORIGIN_MS};
+use fs::FsScript;
 
 /// The agent label of every container the fake makes.
 const AGENT: &str = "fake-host";
@@ -133,6 +134,9 @@ struct State {
     lost: BTreeMap<String, String>,
     /// The runs whose end the runtime holds once they exit ([`FakeRuntime::hold_end`]).
     held_ends: Vec<String>,
+    /// The runs the runtime says its host's memory killed (`host_memory_kill`), by run id
+    /// ([`FakeRuntime::kill_for_host_memory`]).
+    host_memory: Vec<String>,
     /// How the runtime answers a native body: `None` runs none, as the trait's default.
     native: Option<NativeScript>,
     /// What `check_image` refuses a start named by its image with; none: it runs them, as the
@@ -153,27 +157,6 @@ struct NativeScript {
     image_runs: bool,
     /// What `check_native` refuses with; none: it accepts the body.
     refusal: Option<(&'static str, String)>,
-}
-
-/// What the fake answers of a job's file system.
-#[derive(Default)]
-struct FsScript {
-    /// What `resolve_fs` answers for a run; ready when not named.
-    resolved: BTreeMap<String, FsPrepared>,
-    /// What `assemble_fs` answers for a run; ready when not named.
-    assembled: BTreeMap<String, FsPrepared>,
-    /// The images of a layer `check_layer_image` refuses.
-    refused_images: Vec<String>,
-    /// What `check_job_fs` refuses with; none: it accepts.
-    job_fs_refusal: Option<(&'static str, String)>,
-    /// What `check_job_fs` was asked: the layers, mounts and host ports of each call.
-    job_fs_checks: Vec<(usize, usize, usize)>,
-    /// The runs whose sources did not answer after they ended (`input_failure`).
-    unreadable: Vec<String>,
-    /// The directory the runs' mounts are under (`mounts_of`).
-    mounts: Option<PathBuf>,
-    /// The host paths below which the runtime takes a mount source itself (`owns_host_path`).
-    owned: Option<PathBuf>,
 }
 
 /// Where a scripted pull stands.
@@ -223,10 +206,10 @@ impl FakeRuntime {
         });
     }
 
-    /// From now on `check_image` refuses every start named by its image with `code` and `why`,
-    /// as the Mac runtime does without a bundle store.
-    pub fn refuse_images(&self, code: &'static str, why: &str) {
-        self.state.borrow_mut().image_refusal = Some((code, why.to_owned()));
+    /// From now on `check_image` refuses every start named by its image with the code and why
+    /// of `refusal`, as a Mac does without a bundle store or while it fetches one; `None`: none.
+    pub fn refuse_images(&self, refusal: Option<(&'static str, &str)>) {
+        self.state.borrow_mut().image_refusal = refusal.map(|(code, why)| (code, why.to_owned()));
     }
 
     /// From now on `check_native` refuses every body with `code` and `why`; the runtime runs
@@ -539,6 +522,12 @@ impl FakeRuntime {
         );
     }
 
+    /// The runtime says the kernel's OOM killer ended the run `run_id` for its host's memory
+    /// (`host_memory_kill`), whatever ends its container.
+    pub fn kill_for_host_memory(&self, run_id: &str) {
+        self.state.borrow_mut().host_memory.push(run_id.to_owned());
+    }
+
     fn set_exit(&self, run_id: &str, exit: Exit) {
         let mut state = self.state.borrow_mut();
         let found = state.containers.values_mut().find(|c| c.run_id == run_id);
@@ -658,17 +647,7 @@ impl Runtime for FakeRuntime {
     }
 
     fn resolve_fs(&mut self, run_id: &str, image: &str, fs: &JobFs, _now_ms: u64) -> FsPrepared {
-        self.log.borrow_mut().push(format!(
-            "resolve {run_id} ({} layers, {} mounts, image {image:?})",
-            fs.layers.len(),
-            fs.mounts.len()
-        ));
-        self.state
-            .borrow_mut()
-            .looked_up
-            .insert(run_id.to_owned(), fs.clone());
-        let answer = self.script().resolved.get(run_id).cloned();
-        answer.unwrap_or(FsPrepared::Ready)
+        self.resolved(run_id, image, fs)
     }
 
     fn assemble_fs(&mut self, run_id: &str, _now_ms: u64) -> FsPrepared {
@@ -693,11 +672,28 @@ impl Runtime for FakeRuntime {
         Some(state.fs.as_ref()?.mounts.as_ref()?.join(run_id))
     }
 
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        self.roots_gone_now()
+    }
+
+    fn served_roots(&self) -> Vec<String> {
+        self.roots_served()
+    }
+
     fn input_failure(&self, id: &RunHandle) -> Option<String> {
         let state = self.state.borrow();
         let run = &state.containers.get(&id.0)?.run_id;
         let gone = state.fs.as_ref()?.unreadable.contains(run);
         gone.then(|| js_agent_wire::refusal::INPUT_UNREADABLE.to_owned())
+    }
+
+    fn host_memory_kill(&self, id: &RunHandle) -> bool {
+        let state = self.state.borrow();
+        let run = state
+            .containers
+            .get(&id.0)
+            .map(|container| &container.run_id);
+        run.is_some_and(|run| state.host_memory.contains(run))
     }
 
     fn host_ports(&self) -> Vec<PortRange> {

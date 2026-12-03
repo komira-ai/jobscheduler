@@ -144,7 +144,8 @@ fn a_start_refused_bundle_pending_sends_the_job_back_to_the_queue_and_counts_no_
 /// refusal, while the next held refusal still ends it naming the hosts that refused it as held.
 /// Catches a bound on bundle-pending requeues (a fetch longer than a few bars failing the job), a
 /// bundle-pending refusal counted against the held or the capacity bound, and one that lifts
-/// those bounds.
+/// those bounds. The job that is ended asks for one attempt ([`spec_once`]), so the ending refusal
+/// is not followed by the farm's requeue.
 #[test]
 fn bundle_pending_refusals_are_not_counted_against_any_bound() {
     let failures = Failures::default();
@@ -162,7 +163,7 @@ fn bundle_pending_refusals_are_not_counted_against_any_bound() {
     );
 
     let (_store, jobs) = tables();
-    let (used_up, mut booking) = placed(&jobs, "bounds-used", "host-a", spec(), BOOKED);
+    let (used_up, mut booking) = placed(&jobs, "bounds-used", "host-a", spec_once(), BOOKED);
     for _ in 0..MAX_CAPACITY_REQUEUES {
         booking = refused_then_placed(&jobs, &booking, "no-capacity", "host-a", &failures);
     }
@@ -216,13 +217,15 @@ fn a_bundle_pending_refusal_of_a_cancelled_job_ends_it_as_before() {
 /// still ends the job at once, failed to start as the agent's refusal with the agent's code as
 /// its detail, told once as a start failure and as a refused start: it is not requeued and bars
 /// no host. Catches a requeue that takes in every bundle refusal (a job that cannot run kept
-/// waiting until its queue wait ends), and a code lost from the detail.
+/// waiting until its queue wait ends), and a code lost from the detail. The job asks for one
+/// attempt ([`spec_once`]): most of these codes are the host's cause, which the farm requeues for
+/// a job with no retry policy.
 #[test]
 fn a_start_refused_for_a_hard_bundle_reason_still_fails_the_job() {
     for code in HARD_BUNDLE_CODES {
         let (_store, jobs) = tables();
         let failures = Failures::default();
-        let (refused_job, booking) = placed(&jobs, code, "host-a", spec(), BOOKED);
+        let (refused_job, booking) = placed(&jobs, code, "host-a", spec_once(), BOOKED);
         assert_eq!(refused(&jobs, &booking, code, &failures), Ack::Accepted);
         let ended = job(&jobs, &refused_job.id);
         assert_eq!(

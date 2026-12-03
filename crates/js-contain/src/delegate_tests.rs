@@ -10,7 +10,8 @@
 //!   moving a process that has ended is ESRCH;
 //! - `memory.max` and `memory.min` exist only where the parent enables `memory`, and
 //!   not at the root;
-//!   `cpu.max` only where the parent enables `cpu`, and not at the root;
+//!   `cpu.max` and `cpu.weight` only where the parent enables `cpu`, and not at the
+//!   root;
 //!   `cpuset.cpus.effective` only where the parent enables `cpuset`, and at the root;
 //! - making a cgroup in one this process may not write is EACCES.
 
@@ -118,7 +119,9 @@ impl Fake {
             "memory.max" | "memory.min" => {
                 cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "memory")
             }
-            "cpu.max" => cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "cpu"),
+            "cpu.max" | "cpu.weight" => {
+                cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "cpu")
+            }
             "cpuset.cpus.effective" => {
                 cgroup == "/" || self.controllers(cgroup).iter().any(|c| c == "cpuset")
             }
@@ -180,6 +183,7 @@ impl CgroupFs for Fake {
                     "memory.max" => "max\n".into(),
                     "memory.min" => "0\n".into(),
                     "cpu.max" => "max 100000\n".into(),
+                    "cpu.weight" => "100\n".into(),
                     _ => String::new(),
                 }))
             }
@@ -327,6 +331,7 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             format!("{SUPERVISOR_CG}/cgroup.procs <- 42"),
             format!("{UNIT}/cgroup.subtree_control <- +cpu +memory +pids"),
             format!("{SUPERVISOR_CG}/memory.min <- 268435456"),
+            format!("{SUPERVISOR_CG}/cpu.weight <- 1000"),
             format!("mkdir {ACTIONS_CG}"),
             format!("{ACTIONS_CG}/cgroup.subtree_control <- +cpu +memory +pids"),
             format!("{ACTIONS_CG}/memory.max <- 3221225472"),
@@ -342,6 +347,58 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
     assert_eq!(
         fake.read(SUPERVISOR_CG, "memory.min").expect("memory.min"),
         "268435456"
+    );
+}
+
+/// Catches a daemon that weighs no more than the leases under contention: `supervisor/`
+/// gets `cpu.weight` 1000 and `actions/`, its sibling, keeps the kernel's 100, so the
+/// daemon's share is ten times that of all leases together; a lease's own weight from its
+/// booking stays inside `actions/`. A second start from the leaf (an in-place update runs
+/// the program again in the same process) writes the weight again, so a weight the
+/// operator or an earlier release left is set back. A write the daemon may not make stops
+/// the start, naming the file, as `memory.min`'s does.
+#[test]
+fn the_daemons_leaf_outweighs_all_the_leases_ten_to_one() {
+    let fake = Fake::host(UNIT, "cpu memory pids", &[41]);
+    delegate_in(&fake, SELF, 0, None).expect("delegated");
+    assert_eq!(
+        fake.read(SUPERVISOR_CG, "cpu.weight").expect("shown"),
+        "1000"
+    );
+    assert_eq!(fake.read(ACTIONS_CG, "cpu.weight").expect("shown"), "100\n");
+    assert!(
+        !fake
+            .log()
+            .iter()
+            .any(|l| l.starts_with(&format!("{ACTIONS_CG}/cpu.weight"))),
+        "{:?}",
+        fake.log()
+    );
+
+    fake.set(SUPERVISOR_CG, "cpu.weight", "100\n");
+    let again = format!("0::{SUPERVISOR_CG}\n");
+    delegate_in(&fake, &again, 0, None).expect("second");
+    assert_eq!(
+        fake.read(SUPERVISOR_CG, "cpu.weight").expect("shown"),
+        "1000"
+    );
+
+    let mut denied = Fake::host(UNIT, "cpu memory pids", &[41]);
+    denied.denied = vec![format!("{SUPERVISOR_CG}/cpu.weight")];
+    let err = delegate_in(&denied, SELF, 0, None)
+        .expect_err("denied")
+        .to_string();
+    assert_eq!(
+        err,
+        format!(
+            "write /sys/fs/cgroup{SUPERVISOR_CG}/cpu.weight: permission denied (the daemon's \
+             user may not write its cgroup: run it in a systemd unit with Delegate=yes and \
+             User= set to that user)"
+        )
+    );
+    assert!(
+        !denied.exists(ACTIONS_CG),
+        "the start stopped at the weight"
     );
 }
 

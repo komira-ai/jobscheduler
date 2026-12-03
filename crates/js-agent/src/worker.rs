@@ -9,37 +9,42 @@
 //! - **Replies go in through a bounded queue** ([`QUEUE`] orders). [`Worker::try_deliver`]
 //!   never waits: when the worker is busy and the queue is full the reply is dropped and
 //!   the caller says so. Nothing is lost for good: the server resends a start until the
-//!   run (or job) is listed, a stop until it leaves the held list (or the job listing, or
-//!   its id is in `retired_jobs`), a cancel for as long as the host
-//!   lists the run, the acknowledgement of every result the heartbeat still carries and
+//!   job is listed, a stop until it leaves the job listing (or its id is in
+//!   `retired_jobs`), the acknowledgement of every result the heartbeat still carries and
 //!   the acknowledgement of every heartbeat that carries the taint. The dispatch poller
 //!   does not drop what the queue refused: it holds the messages and hands them over again
 //!   when the worker takes an order and so makes room (module `delivery`).
-//! - **State comes out as a snapshot.** After every order and every step the worker
-//!   publishes the held runs, the results not yet acknowledged, the jobs a job start began
-//!   and the retired job ids, the taint to report and whether the host is tainted at all
+//! - **State comes out as a snapshot.** After every step (the orders it took before) the worker
+//!   publishes the jobs a job start began (with their results until acknowledged) and the
+//!   retired job ids, the taint to report and whether the host is tainted at all
 //!   ([`Snapshot`]); [`Worker::snapshot`] copies it under a lock that is held only to swap it,
 //!   never across a runtime call.
-//! - **The worker steps by itself.** It calls [`Lifecycle::step`] after each order and
+//! - **The worker steps by itself.** It calls [`Lifecycle::step`] once after the orders it
+//!   takes (every order that waits in the queue when it takes one, module `drain`) and
 //!   whenever it has had none for the step interval of its [`Plan`], so a container that
 //!   exited is found whether or not the server said anything; and at once when work its
 //!   lifecycle handed off the worker (an image's pull, a lookup or an assembly of a job's
 //!   file system, a provider's call, a container's create, a finished job's container
-//!   removal or the removal of its directories) is done, so a start or a cleanup that waits
-//!   on it is not held to the interval (the lifecycle's [`Wake`], module `nudge`). With
-//!   threads for the cleanup ([`Plan::cleanup_threads`]), a reply in the queue does not wait
-//!   for those removals.
+//!   removal or the removal of its directories, the post-job checks' reading of the host) is
+//!   done, so a start or a cleanup that waits on it is not held to the interval (the
+//!   lifecycle's [`Wake`], module `nudge`). With threads for the cleanup
+//!   ([`Plan::cleanup_threads`]), a reply in the queue does not wait for those removals.
 //! - **The session says when it heard the server.** [`Worker::heard`] stamps a [`Contact`]
-//!   on the lifecycle's clock without waiting, at every welcome and every accepted reply,
-//!   whether or not the queue had room for it; the lifecycle reads it at every step and
-//!   stops every job once the server has been silent for the plan's bound
-//!   ([`Lifecycle::stop_on_silence`]). The session refuses a welcome whose grace that
-//!   bound does not outlast ([`Worker::check_grace`]).
+//!   on the lifecycle's clock without waiting, at every answer the server wrote (a body that
+//!   is a JSON object, whatever its status), whether or not the queue had room for it; the
+//!   lifecycle reads it at every step and, once the server has been silent for the plan's
+//!   bound, stops starting work ([`Lifecycle::stop_on_silence`]). [`Worker::applied`] stamps
+//!   a second one at a 200 welcome or heartbeat answer alone, from which the lifecycle stops
+//!   its jobs at the job bound the welcome's silence limit sets
+//!   ([`Lifecycle::stop_jobs_on_silence`], [`Worker::set_silence_limit`], module `limit`).
+//!   The session refuses a welcome whose grace the bound does not outlast
+//!   ([`Worker::check_grace`]) and one whose limit leaves no job bound.
 //! - **The runtime is made on the worker thread**, by the [`Machine`] of the plan, so it
 //!   needs no `Send` bound. The lifecycle is built (and the containers the previous
-//!   process left are adopted) before [`Worker::start`] returns, so the first hello can
-//!   list them.
-//! - **The worker samples the usage** of the leases that run, once per heartbeat interval,
+//!   process left are adopted) before [`Worker::start`] returns, so the first heartbeat lists
+//!   the jobs taken over.
+//! - **The worker samples the usage** of the node, once per heartbeat interval (no lease is
+//!   sampled, because no run is held, so the load carries no lease minutes),
 //!   when `--actions-cgroup` is given on Linux, and always on a Mac (the host's own counters):
 //!   after a step it calls [`Collector::step`], which takes the per-second sample when
 //!   `--host-second-samples` is on and says whether a window has passed; if so, the worker
@@ -50,12 +55,12 @@
 //!   restore order without waiting and reads the last answer the worker published, which
 //!   is tagged with the lease it is about. An answer for another lease is never handed
 //!   back; the worker drops its answers when its lifecycle follows a different lease. The
-//!   hook runs here, once for each grant (and again after an agent restart that holds no run
-//!   of the lease, which prepares it afresh; a lease taken over with a run held runs none).
+//!   hook runs here, once for each grant (and again after an agent restart that holds no job
+//!   of the lease, which prepares it afresh; a lease taken over with a job held runs none).
 //!   Because the hook runs on the worker's thread it holds the worker for as long as it
 //!   runs, up to its bound (twice `prepare_timeout`): no reply is applied meanwhile, so
-//!   starts, stops and acknowledgements wait in the queue (a start's validity counts from
-//!   its arrival and may pass), and replies beyond the queue are dropped and sent again.
+//!   starts, stops and acknowledgements wait in the queue, and replies beyond the queue are
+//!   dropped and sent again.
 //!   Heartbeats go on. The watchdog allows the worker that long for the hook, only while the
 //!   hook runs: its limit grows by the bound when the hook is about to start, and when the hook
 //!   returns it is the order's plain limit moved later by the time the hook really took
@@ -75,11 +80,16 @@
 //!
 //! The thread is never joined, so a worker that is stuck cannot keep the process from
 //! ending. An agent that ends for a reason other than a stop request must still not leave a
-//! container with nobody to enforce its wall limit:
+//! container with nobody to enforce its wall limit. After a refusal for good the agent parks
+//! the worker ([`Worker::park`]) and leaves the runs to its next process, which the
+//! supervisor starts and which adopts them and enforces their limits (see `crate::run`).
+//! Only a session with no state root to hand over in, which no next process can take the
+//! runs from, stops them, and so does every agent after the worker's end:
 //!
-//! - After a refusal for good the worker is alive: [`Worker::wind_down`] closes it, asks it
-//!   to stop every run and waits until none is running or the worker has ended, for at
-//!   most the stop grace plus [`WIND_DOWN_MARGIN`] (and never past the [`Rescue`] bound).
+//! - After a refusal for good in such a session the worker is alive: [`Worker::wind_down`]
+//!   closes it, asks it to stop every run and waits until none is running or the worker has
+//!   ended, for at most the stop grace plus [`WIND_DOWN_MARGIN`] (and never past the
+//!   [`Rescue`] bound).
 //!   What is still running then is stopped by the [`Rescue`] below. The results of the
 //!   stopped runs are not sent: the server no longer takes them, and they may be lost.
 //! - After the worker's end the worker cannot be asked. [`Worker::rescue`] closes the
@@ -104,21 +114,23 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use js_agent_wire::{HeartbeatReply, HeldJob, HeldRun, HeldState, RunResult, Taint};
+use js_agent_wire::{HeartbeatReply, HeldJob, HeldState, Taint};
 
 use crate::cli_runtime::CALL_LIMIT;
 use crate::facts::Platform;
 
-use crate::lifecycle::{Config, Contact, Lifecycle, MountProviders, Status, Wake, fits_grace};
+use crate::lifecycle::{Config, Contact, Lifecycle, MountProviders, Status, Wake};
 use crate::readiness::{HookWindow, WorkerHook};
 
 mod bell;
 mod delivery;
+mod drain;
+mod limit;
 mod nudge;
 mod park;
 mod quiesce;
@@ -198,13 +210,15 @@ pub struct Plan {
     /// The readiness hook the worker runs for a whole-node lease whose host it found quiet;
     /// none when the operator gave no `--readiness-hook`.
     pub readiness: Option<WorkerHook>,
-    /// How long the server may be silent before every job is stopped (`--silence-stop`);
-    /// none for a worker that never stops a job for silence, which the agent never builds.
+    /// How long the server may be silent before the agent stops starting work
+    /// (`--silence-stop`); none for a worker that never does, which the agent never builds.
     pub silence_stop: Option<Duration>,
     /// The VM backend (`--vm-driver`, `--vm-store`); none when it is off.
     pub vm: Option<VmSettings>,
     /// The threads that remove each finished run's directories off the worker
-    /// ([`Lifecycle::with_cleanup_threads`]); 0 removes them on the worker, for a test that
+    /// ([`Lifecycle::with_cleanup_threads`]), beside which the post-job checks read the host on
+    /// a thread of their own (`Integrity::reading_off`); 0 removes them and reads the host on
+    /// the worker, for a test that
     /// looks at a run's cleanup as soon as the worker settled.
     pub cleanup_threads: usize,
 }
@@ -369,10 +383,6 @@ impl Rescue {
 /// What the next heartbeat carries of the jobs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    /// Every run the agent holds.
-    pub held: Vec<HeldRun>,
-    /// The results the server has not acknowledged.
-    pub results: Vec<RunResult>,
     /// The taint to report, until the server acknowledges it.
     pub taint: Option<Taint>,
     /// The taint to report cleared, until the server acknowledges that.
@@ -390,15 +400,13 @@ pub struct Snapshot {
     pub jobs: Vec<HeldJob>,
     /// The job ids retired on a stop for a job the agent did not hold, until acknowledged.
     pub retired_jobs: Vec<String>,
-    /// The ids among `held` and `jobs` whose checks found the taint: they leave with it alone.
+    /// The ids among `jobs` whose checks found the taint: they leave with it alone.
     pub blocked: Vec<String>,
 }
 
 impl Snapshot {
     fn of(life: &Lifecycle) -> Self {
         Self {
-            held: life.held(),
-            results: life.results(),
             taint: life.pending_taint(),
             taint_cleared: life.pending_taint_clear(),
             tainted: Some(life.is_tainted()),
@@ -409,23 +417,14 @@ impl Snapshot {
         }
     }
 
-    /// Whether a run, or a job a job start began, is in the running state.
+    /// Whether a job a job start began is in the running state.
     pub fn running(&self) -> bool {
-        let run = self.held.iter().map(|run| run.state);
-        let job = self.jobs.iter().map(|job| job.state);
-        run.chain(job).any(|state| state == HeldState::Running)
+        self.jobs.iter().any(|job| job.state == HeldState::Running)
     }
 
     /// Whether the agent holds nothing and owes nothing.
     pub fn is_empty(&self) -> bool {
-        [
-            self.held.is_empty(),
-            self.results.is_empty(),
-            self.jobs.is_empty(),
-            self.retired_jobs.is_empty(),
-        ]
-        .into_iter()
-        .all(|empty| empty)
+        self.jobs.is_empty() && self.retired_jobs.is_empty()
     }
 }
 
@@ -468,7 +467,7 @@ struct Published {
 struct Shared {
     published: Mutex<Published>,
     changed: Condvar,
-    /// The agent takes no new job: a `Start` is not acted on.
+    /// The agent takes no new job: a job start is not acted on.
     closed: AtomicBool,
     /// Stop every run the agent holds, once.
     stop_all: AtomicBool,
@@ -494,6 +493,8 @@ struct Shared {
     busy_until: AtomicU64,
     /// Rung when what the worker publishes holds news for the server (module `bell`).
     bell: std::sync::OnceLock<Wake>,
+    /// The silence limit of the last welcome, until the worker takes it (module `limit`).
+    limit: limit::Told,
 }
 
 /// Marks the worker as ended when the thread leaves, however it leaves. It is dropped
@@ -580,7 +581,12 @@ pub struct Worker {
     rescue: Rescue,
     /// When the server was last heard, which the lifecycle reads.
     contact: Contact,
-    /// The silence bound and the stop grace, when the lifecycle stops jobs for silence.
+    /// When the server last applied a welcome or a heartbeat of this host, which the lifecycle
+    /// reads for the job bound.
+    applied: Contact,
+    /// The silence bound and the stop grace, when the lifecycle watches for a silence (it
+    /// then ends the jobs that wait to start, refuses new starts and stops its jobs at the
+    /// job bound).
     silence: Option<(Duration, Duration)>,
 }
 
@@ -603,8 +609,8 @@ impl Worker {
         let hook = plan.readiness.take();
         let (own, step_every, thread_clock) = (shared.clone(), plan.step_every, clock.clone());
         let stop_grace = plan.config.stop_grace;
-        let contact = Contact::default();
-        let (bound, thread_contact) = (plan.silence_stop, contact.clone());
+        let (contact, applied) = (Contact::default(), Contact::default());
+        let (bound, thread_contact) = (plan.silence_stop, (contact.clone(), applied.clone()));
         let rescue = Rescue::new(
             plan.machine.clone(),
             plan.backend.clone(),
@@ -621,6 +627,9 @@ impl Worker {
         // the agent stops the containers it still holds itself (see the module) and a
         // container that is still there is adopted by the next process.
         thread::spawn(move || {
+            // Made before the end mark, the queue is dropped after it, and the orders it took
+            // and has not done after its receiver (module `drain`).
+            let mut queue = drain::Queue::new(inbox);
             let _ending = Ending(&own);
             match build(plan, thread_clock.clone(), wake) {
                 Err(why) => {
@@ -628,12 +637,13 @@ impl Worker {
                 }
                 Ok((mut life, usage, lines)) => {
                     if let Some(bound) = bound {
-                        life.stop_on_silence(bound, thread_contact);
+                        life.stop_on_silence(bound, thread_contact.0);
+                        life.stop_jobs_on_silence(thread_contact.1);
                     }
                     own.publish(Snapshot::of(&life), &LeaseAnswers::default(), lines);
                     let _ = ready.send(Ok(()));
                     let seams = (step_every, stop_grace);
-                    work(life, usage, hook, (&inbox, &own, &thread_clock), seams);
+                    work(life, usage, hook, (&mut queue, &own, &thread_clock), seams);
                 }
             }
         });
@@ -646,6 +656,7 @@ impl Worker {
             clock,
             rescue,
             contact,
+            applied,
             silence: bound.map(|bound| (bound, stop_grace)),
         })
     }
@@ -690,33 +701,12 @@ impl Worker {
             clock,
             rescue,
             contact: Contact::default(),
+            applied: Contact::default(),
             silence: None,
         }
     }
 
-    /// Says that the server was heard now, on the lifecycle's clock: a welcome, or a
-    /// heartbeat reply the session accepted, whether or not [`Worker::try_deliver`] found
-    /// room for it. The silence after which the lifecycle stops every job counts from the
-    /// last of these. It never waits.
-    pub fn heard(&self) {
-        self.contact.heard(self.clock.now_ms());
-    }
-
-    /// Whether the silence bound outlasts the grace a welcome names (`grace_ms`) plus the
-    /// stop grace; always for a worker that stops no job for silence.
-    ///
-    /// # Errors
-    ///
-    /// The text names `--silence-stop` and the numbers: a bound the server's own grace
-    /// could trip.
-    pub fn check_grace(&self, grace_ms: u64) -> Result<(), String> {
-        self.silence.map_or(Ok(()), |(bound, stop_grace)| {
-            fits_grace(bound, grace_ms, stop_grace)
-        })
-    }
-
-    /// From now on a `Start` or `JobStart` is not acted on. Stops, cancels, job stops and
-    /// acknowledgements still are.
+    /// From now on a `JobStart` is not acted on. Job stops and acknowledgements still are.
     pub fn close(&self) {
         self.handle.shared.closed.store(true, Ordering::SeqCst);
         let _ = self.handle.orders.try_send(Order::Nudge);
@@ -729,11 +719,11 @@ impl Worker {
         let _ = self.handle.orders.try_send(Order::Nudge);
     }
 
-    /// The end after a refusal for good: closes the worker, asks it to stop every run and
-    /// waits until none is running or the worker has ended, for at most the stop grace and
-    /// [`WIND_DOWN_MARGIN`] (and the [`Rescue`] bound, when that is shorter); a worker that
-    /// ended, or runs that still run then, are stopped by [`Worker::rescue`]. The lines say
-    /// what could not be stopped.
+    /// The end after a refusal for good with no state root to hand over in: closes the
+    /// worker, asks it to stop every run and waits until none is running or the worker has
+    /// ended, for at most the stop grace and [`WIND_DOWN_MARGIN`] (and the [`Rescue`] bound,
+    /// when that is shorter); a worker that ended, or runs that still run then, are stopped
+    /// by [`Worker::rescue`]. The lines say what could not be stopped.
     pub fn wind_down(&self) -> Vec<String> {
         self.close();
         self.stop_all();
@@ -827,7 +817,10 @@ fn build(plan: Plan, clock: SharedClock, wake: Wake) -> Result<Built, String> {
     // At start only: the rescue at the agent's end builds its runtime by `machine.runtime`
     // alone, so a firewall that has gone never keeps it from stopping the containers.
     runtime.check_egress().map_err(|why| why.to_string())?;
-    let (checks, actions) = crate::platform::checks(&backend, &*machine, watch, settle)?;
+    // The checks read the host off the worker when the cleanup runs off it.
+    let reading = (cleanup_threads > 0).then(|| wake.clone());
+    let waits = (settle, reading);
+    let (checks, actions) = crate::platform::checks(&backend, &machine, watch, waits)?;
     let (life, events) = Lifecycle::adopt(config, runtime, checks, Box::new(clock))
         .map_err(|why| format!("cannot list the containers of an earlier run: {why}"))?;
     let life = life
@@ -862,7 +855,7 @@ fn work(
     mut life: Lifecycle,
     mut usage: Option<Collector>,
     hook: Option<WorkerHook>,
-    (inbox, shared, clock): (&Receiver<Order>, &Shared, &SharedClock),
+    (queue, shared, clock): (&mut drain::Queue, &Shared, &SharedClock),
     (step_every, stop_grace): (Duration, Duration),
 ) {
     let mut answers = LeaseAnswers::default();
@@ -881,74 +874,92 @@ fn work(
     };
     loop {
         let mut lines = Vec::new();
-        let mut settle = None;
-        let order = inbox.recv_timeout(step_every);
-        shared.took(order.is_ok());
+        let first = match queue.inbox.recv_timeout(step_every) {
+            Ok(order) => Some(order),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        // Every order waiting behind the first is taken with it, before the one step below
+        // (module `drain`).
+        queue.take(first, shared);
         // The step below sees all that was done before it: a ring from now on nudges again.
         shared.nudge_queued.store(false, Ordering::SeqCst);
-        let asked = order.as_ref().map_or(0, |order| match order {
-            Order::Reply { reply, .. } => reply.commands.len().saturating_mul(CALLS_PER_START),
-            _ => 0,
-        });
-        // A run or job held may cost three calls (a stop, then an inspect, the read of its
-        // log and a remove).
-        let held = life.held().len().saturating_add(life.held_jobs().len());
+        let asked = queue
+            .orders
+            .iter()
+            .map(drain::calls)
+            .fold(0, usize::saturating_add);
+        // A job held may cost three calls (a stop, then an inspect, the read of its log and a
+        // remove).
+        let held = life.held_jobs().len();
         let calls = held.saturating_mul(3).saturating_add(asked);
         let bound = stall_bound(stop_grace, calls);
         let bound = u64::try_from(bound.as_millis()).unwrap_or(u64::MAX);
         let due = clock.now_ms().saturating_add(bound).saturating_add(1);
         shared.busy_until.store(due, Ordering::SeqCst);
         plain.set(due);
-        match order {
-            Ok(Order::Reply {
-                reply,
-                received_ms,
-                whole,
-            }) => {
-                let closed = shared.closed.load(Ordering::SeqCst);
-                let (reply, skipped) = match closed {
-                    true => without_starts(*reply),
-                    false => (*reply, Vec::new()),
-                };
-                lines.extend(skipped);
-                let events = match whole {
-                    true => life.apply_at(&reply, received_ms),
-                    false => life.apply_commands_at(&reply, received_ms),
-                };
-                lines.extend(describe(&events));
-            }
-            Ok(Order::Settle(done)) => settle = Some(done),
-            Ok(Order::Park(done)) => {
-                if park::park(&life, shared, &done, inbox) {
-                    return;
+        while let Some(order) = queue.orders.pop_front() {
+            match order {
+                Order::Reply {
+                    reply,
+                    received_ms,
+                    whole,
+                } => {
+                    let closed = shared.closed.load(Ordering::SeqCst);
+                    let (reply, skipped) = match closed {
+                        true => without_starts(*reply),
+                        false => (*reply, Vec::new()),
+                    };
+                    lines.extend(skipped);
+                    let events = match whole {
+                        true => life.apply_at(&reply, received_ms),
+                        false => life.apply_commands_at(&reply, received_ms),
+                    };
+                    lines.extend(describe(&events));
                 }
+                Order::Settle(done) => queue.settled.push(done),
+                Order::Park(done) => {
+                    // A park follows a step: a process that adopted runs and is refused at its
+                    // first hello parks within the first wait, and its step stops a run past its
+                    // wall limit, which then holds the park until it is stopped.
+                    lines.extend(describe(&life.step()));
+                    // What the orders before it did is published before the look, as it was
+                    // when each order had its own step.
+                    let said = std::mem::take(&mut lines);
+                    shared.publish_news(&mut told, (Snapshot::of(&life), &answers, said));
+                    if park::park(&life, shared, &done, queue) {
+                        return;
+                    }
+                }
+                Order::Prepare => {
+                    shared.prepare_queued.store(false, Ordering::SeqCst);
+                    // A second order whose lease the first took does nothing.
+                    let asked = take_asked(&shared.asked_prepare);
+                    let mut events = Vec::new();
+                    asked.into_iter().for_each(|lease| {
+                        answers.prepare(&mut life, hook.as_ref(), lease, &mut events, &watch);
+                    });
+                    lines.extend(describe(&events));
+                }
+                Order::Restore => {
+                    shared.restore_queued.store(false, Ordering::SeqCst);
+                    // A second order whose lease the first took does nothing.
+                    let asked = take_asked(&shared.asked_restore);
+                    let mut events = Vec::new();
+                    asked.into_iter().for_each(|lease| {
+                        answers.restore(&mut life, lease, &mut events);
+                    });
+                    lines.extend(describe(&events));
+                }
+                Order::Nudge => {}
             }
-            Ok(Order::Prepare) => {
-                shared.prepare_queued.store(false, Ordering::SeqCst);
-                // A second order whose lease the first took does nothing.
-                let asked = take_asked(&shared.asked_prepare);
-                let mut events = Vec::new();
-                asked.into_iter().for_each(|lease| {
-                    answers.prepare(&mut life, hook.as_ref(), lease, &mut events, &watch);
-                });
-                lines.extend(describe(&events));
-            }
-            Ok(Order::Restore) => {
-                shared.restore_queued.store(false, Ordering::SeqCst);
-                // A second order whose lease the first took does nothing.
-                let asked = take_asked(&shared.asked_restore);
-                let mut events = Vec::new();
-                asked.into_iter().for_each(|lease| {
-                    answers.restore(&mut life, lease, &mut events);
-                });
-                lines.extend(describe(&events));
-            }
-            Ok(Order::Nudge) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
         }
         if shared.stop_all.swap(false, Ordering::SeqCst) {
+            // The agent's own stop, not the server's: each result says so (`host-stop`).
+            lines.extend(describe(&life.stop_for_host()));
             lines.extend(describe(&life.apply(&stops(&life))));
         }
+        shared.limit.apply(&mut life);
         lines.extend(describe(&life.step()));
         answers.follow(life.exclusive());
         let sampled = usage
@@ -956,13 +967,14 @@ fn work(
             .and_then(|collector| collector.step().then_some(collector))
             .map(|collector| {
                 let mut said = life.find_cgroups();
-                said.extend(collector.run(&life.running()));
+                // No run is held, so no lease is sampled: the load carries the node alone.
+                said.extend(collector.run(&[]));
                 said
             });
         lines.extend(sampled.into_iter().flatten());
         shared.publish_news(&mut told, (Snapshot::of(&life), &answers, lines));
         shared.busy_until.store(0, Ordering::SeqCst);
-        settle.iter().for_each(|done| {
+        queue.settled.drain(..).for_each(|done| {
             let _ = done.send(());
         });
     }

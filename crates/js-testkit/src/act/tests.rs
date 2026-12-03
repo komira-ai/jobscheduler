@@ -4,6 +4,32 @@ fn args(text: &str) -> Vec<String> {
     text.split(' ').map(str::to_owned).collect()
 }
 
+/// Catches `nice` with a value taken for the print, a nice below 0 refused or read without
+/// its sign, `exec` given the words after its program for another step, and a nice that is not
+/// a number, a second value, or an `exec` without a program accepted.
+#[test]
+fn nice_and_exec_parse() {
+    let exec = args("/bin/x a -1");
+    let all = args("nice ; nice 5 ; nice -10 ; exec /bin/x a -1");
+    assert_eq!(
+        parse(&all).expect("parses"),
+        [
+            Step::Nice(None),
+            Step::Nice(Some(5)),
+            Step::Nice(Some(-10)),
+            Step::Exec(&exec),
+        ]
+    );
+    for bad in ["nice low", "nice 5 6", "exec"] {
+        let words = args(bad);
+        let got = parse(&words);
+        assert!(
+            matches!(got, Err(Error::Usage(_))),
+            "{bad:?} was not refused: {got:?}"
+        );
+    }
+}
+
 /// Catches a step taken for the wrong verb, its arguments misread (a `chmod` mode
 /// read as decimal, or above 7777; a `spawn-child`'s `;;` not turned into the `;`
 /// its child splits at, or its `--pid` taken for a step), and a malformed step

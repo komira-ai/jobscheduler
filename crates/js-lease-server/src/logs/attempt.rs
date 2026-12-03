@@ -6,7 +6,8 @@
 //! without retries, and every log written before attempts, reads as before. Attempt `n ≥ 2` gets
 //! `prefix/H/S/job_id/`, where `H` is the host's segment of that attempt's host
 //! ([`js_logmint::host_prefix`]) and `S` is [`attempt_segment`]: the 64 lower-case hex digits of
-//! SHA-256 of `job_id "/" n`. A job id is at most 63 bytes, so `S` is never a job id and no
+//! SHA-256 of `job_id "/" n`. A job id that has a log prefix is at most 63 bytes (a longer id, up
+//! to the 100 a job may have, has no live logs), so `S` is never such a job id and no
 //! job's attempt-1 prefix holds another job's later attempt; two later attempts differ in `S`.
 //! The last segment is still the job id, as the agent's check of a start requires, and the key
 //! stays under the host's prefix, which the host's credential covers, so no agent changes.
@@ -27,7 +28,8 @@ use js_logmint::{LogPrefix, host_prefix};
 use js_logstore::JobPrefix;
 use sha2::{Digest as _, Sha256};
 
-/// The length of an attempt's segment `S`: 64 hex digits, one more than the longest job id.
+/// The length of an attempt's segment `S`: 64 hex digits, one more than the longest job id
+/// that has a log prefix.
 pub(crate) const ATTEMPT_SEGMENT_LEN: usize = 64;
 
 /// The longest configured log prefix under which every attempt of a job has live logs: the

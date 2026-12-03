@@ -29,9 +29,8 @@
 //!    commit. A unit that is down is left so; one that is stopping is waited for. A unit that is
 //!    up, starting or waiting to restart (the agent was refused and exits, and the manager
 //!    starts it again) is stopped once the host can hold no work: the lease server knows no
-//!    such host (`unknown-host`), or does not take the hook's credential as the host's (one of
-//!    `cordon::CREDENTIAL_CODES`: an agent that was never welcomed holds no host credential,
-//!    and the hook then presents the join token), or it shows the host and the host holds no
+//!    such host (`unknown-host`), or does not take the hook's certificate as the host's (one of
+//!    `cordon::CREDENTIAL_CODES`), or it shows the host and the host holds no
 //!    lease under a cordon of this update's, kept as in item 5 and within the drain bound
 //!    (`drain_bound`, class environment, nothing stopped, after it). A server that does not
 //!    answer, or refuses for another reason, is waited for as in `read_host` and ends the step
@@ -56,9 +55,10 @@
 //! 6. stop (`rb.stop_begun` first, then, on a handover, the handover file as `cutover` writes
 //!    it, the stop and a wait for the unit to be down, and the file removed), the mark
 //!    that the link is on the previous release (`rb.link_restored`, first), the start
-//!    (`rb.start_issued` first, and before it, with a `helper_unit` in the params, the helper
-//!    booted out and bootstrapped from the previous release's tree and started, as `cutover`
-//!    does for the staged one) and the wait for the previous agent's hello, and then
+//!    (`rb.start_issued` first, and before it, on a launchd host whose previous release's tree
+//!    carries the retired root helper's plist, the helper booted out and bootstrapped from that
+//!    tree and started, see `helper`, and then, with a `pf_unit` whose plist that tree carries,
+//!    the pf job booted out and bootstrapped from it, see `pf`) and the wait for the previous agent's hello, and then
 //!    `rb.hello_ok`, after it;
 //!    An update that hands the runs over in place (the record's `in_place`, see `prepare`)
 //!    does not stop the new agent when it runs: the record gets `rb.stop_begun` and
@@ -151,8 +151,8 @@ use super::cutover::{
 };
 use super::prepare::{place, refuse_host, refuse_host_in, refuse_taint, renew};
 use super::supersede::{for_rollback, noted};
-use super::{Env, failure, lease_failure, open_unchecked, save, state_failure, success};
-use super::{helper, in_place};
+use super::{Env, OnLease, failure, lease_failure, open_unchecked, save, state_failure, success};
+use super::{helper, in_place, pf};
 use crate::cordon::CREDENTIAL_CODES;
 
 /// Runs `rollback`.
@@ -230,7 +230,7 @@ fn no_work(error: &LeaseError) -> bool {
     match error {
         LeaseError::UnknownHost => true,
         LeaseError::Refused(code) => CREDENTIAL_CODES.contains(&code.as_str()),
-        LeaseError::Unreachable(_) => false,
+        LeaseError::Unreachable(_) | LeaseError::Unusable(_) => false,
     }
 }
 
@@ -340,10 +340,12 @@ fn restore(
         mark_act(env, params, held, record, set_link_restored)?;
     }
     refuse_host_in(env, record.handover)?;
-    // The helper of the previous release runs before its agent starts; a rerun that finds the
-    // start issued has done this already.
+    // The helper of a previous release that still had one runs before its agent starts, and then
+    // the previous release's pf job replaces the staged one; a rerun that finds the start issued
+    // has done this already.
     if !record.rb.start_issued {
-        helper::replace(env, held, record, params, previous)?;
+        helper::restore(env, held, record, params, previous)?;
+        pf::restore(env, params, previous)?;
     }
     refuse_host_in(env, record.handover)?;
     if !record.rb.start_issued {
@@ -486,11 +488,11 @@ fn keep_out(
 ) -> Result<(), Done> {
     if host.cordon.is_some() {
         if ours(record, env.ports.clock.now_ms()) {
-            renew(env, held, record, params)?;
+            renew(env, held, record, params, OnLease::Fail)?;
         }
         return Ok(());
     }
-    place(env, held, record, params, false)
+    place(env, held, record, params, false, OnLease::Fail)
 }
 
 /// Waits up to the drain bound for the host to hold no lease, keeping the cordon up, and marks

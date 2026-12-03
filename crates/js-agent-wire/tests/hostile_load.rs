@@ -351,6 +351,7 @@ fn a_heartbeat_with_log_fields_stays_inside_the_totals_the_existing_test_fixes()
         stderr_dropped: u64::MAX,
     };
     let listing = |i: usize, logs: Option<LogReport>| HeldJob {
+        memory_bytes: None,
         job_id: wide(i),
         state: HeldState::ExitedUnacked,
         result: Some(JobResult {
@@ -365,6 +366,7 @@ fn a_heartbeat_with_log_fields_stays_inside_the_totals_the_existing_test_fixes()
             usage: None,
             cpu_series: None,
             memory_series: None,
+            host_memory: false,
         }),
     };
     let len = |beat: &Heartbeat| serde_json::to_string(beat).unwrap().len();
@@ -408,6 +410,8 @@ fn beat_at_every_cap() -> (NodeLoad, Heartbeat) {
         working_set_bytes: MAX_MEMORY_BYTES,
         active_file_bytes: MAX_MEMORY_BYTES,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: (0..MAX_LOAD_LEASES as u64).map(worst_id).collect(),
         clocks: (0..MAX_LOAD_LEASES as u64)

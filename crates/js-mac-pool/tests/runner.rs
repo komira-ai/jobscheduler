@@ -471,6 +471,98 @@ fn the_name_resolver_is_reachable_under_on_only() {
     }
 }
 
+/// Unix-socket one-liners that print the errno of a failure on stderr, as [`CONNECT`] does,
+/// so a sandbox refusal (`EPERM`) is told apart from any other error. The bind unlinks its
+/// path first, so every try of a run binds afresh.
+const UNIX_BIND: &str = r#"use IO::Socket::UNIX; unlink $ARGV[0]; exit 0 if IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1); print STDERR ($!+0); exit 1"#;
+const UNIX_PEER: &str = r#"use IO::Socket::UNIX; exit 0 if IO::Socket::UNIX->new(Peer => $ARGV[0]); print STDERR ($!+0); exit 1"#;
+
+/// Asserts, under `sandbox-exec`, that at `LoopbackUnix` (and at `Remote`, which includes it)
+/// a run binds a unix socket below its run directory and connects to one there, while it is
+/// refused `EPERM` to bind or connect one outside the run directory, and that at `Loopback`
+/// it is refused both inside the run directory too. The controls bind and connect without the
+/// sandbox in both places. Catches a unix-socket rule that names no place or the wrong one, and
+/// a level that gives sockets it was not given.
+#[test]
+fn loopback_unix_binds_and_connects_below_the_run_directory_only() {
+    let scene = Scene::new("us", "run");
+    let (inside, beyond) = (scene.run.join("s"), scene.outside.join("s"));
+    let _listeners = [
+        UnixListener::bind(scene.run.join("l")).expect("bind"),
+        UnixListener::bind(scene.outside.join("l")).expect("bind"),
+    ];
+    let bind = |at: &Path| perl(UNIX_BIND, &[os(at)]);
+    let peer = |name: &str, dir: &Path| perl(UNIX_PEER, &[os(&dir.join(name))]);
+    for dir in [&scene.run, &scene.outside] {
+        let bound = control("/usr/bin/perl", &bind(&dir.join("c")));
+        assert!(bound.status.success(), "bind: {}", describe(&bound));
+        // The bind's process has exited, so nothing listens on `c` any more (a connect there
+        // is refused, ECONNREFUSED): the control connects to the listener the test holds.
+        let met = control("/usr/bin/perl", &peer("l", dir));
+        assert!(met.status.success(), "connect: {}", describe(&met));
+        std::fs::remove_file(dir.join("c")).expect("the control's socket");
+    }
+    for net in [
+        Net::LoopbackUnix,
+        Net::Remote(Ports::new(&[443]).expect("ports")),
+    ] {
+        assert!(
+            allowed(&scene, &net, &bind(&inside)),
+            "{net:?} binds inside"
+        );
+        assert!(
+            allowed(&scene, &net, &peer("l", &scene.run)),
+            "{net:?} connects inside"
+        );
+        assert!(
+            refused(&scene, &net, &bind(&beyond)),
+            "{net:?} binds outside"
+        );
+        assert!(
+            refused(&scene, &net, &peer("l", &scene.outside)),
+            "{net:?} connects outside"
+        );
+    }
+    let in_bind = bind(&inside);
+    assert!(
+        refused(&scene, &Net::Loopback, &in_bind),
+        "Loopback binds inside"
+    );
+    let in_peer = peer("l", &scene.run);
+    assert!(
+        refused(&scene, &Net::Loopback, &in_peer),
+        "Loopback connects inside"
+    );
+}
+
+/// Asserts, under `sandbox-exec`, that at `LoopbackUnix` a read-denied directory below the run
+/// directory keeps both its sockets unreachable: a run is refused `EPERM` to connect to a
+/// socket there and to bind one there, while it still binds beside it in the run directory.
+/// Catches the run directory's socket rules placed after the read denies' own.
+#[test]
+fn a_read_denied_directory_below_the_run_directory_keeps_its_sockets_closed() {
+    let scene = Scene::new("usd", "run");
+    let denied = scene.run.join("denied");
+    std::fs::create_dir_all(&denied).expect("denied directory");
+    let _listener = UnixListener::bind(denied.join("l")).expect("bind");
+    let connect = perl(UNIX_PEER, &[os(&denied.join("l"))]);
+    let free = control("/usr/bin/perl", &connect);
+    assert!(
+        free.status.success(),
+        "control connect: {}",
+        describe(&free)
+    );
+    let policy = scene.policy_denying(Net::LoopbackUnix, &[&denied]);
+    let beside = perl(UNIX_BIND, &[os(&scene.run.join("s"))]);
+    assert!(allowed_under(&scene, &policy, &beside), "bind beside it");
+    assert!(
+        refused_under(&scene, &policy, &connect),
+        "connect inside it"
+    );
+    let bind = perl(UNIX_BIND, &[os(&denied.join("b"))]);
+    assert!(refused_under(&scene, &policy, &bind), "bind inside it");
+}
+
 #[test]
 fn a_unix_socket_in_a_read_denied_directory_is_refused_under_on() {
     let scene = Scene::new("unix", "run");

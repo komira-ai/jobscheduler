@@ -31,17 +31,18 @@
 //!
 //! - 200: the work went through. A welcome or a heartbeat reply that does not decode or
 //!   validate is treated as a failed exchange, not trusted.
-//! - Fatal: 401, every 4xx but 408, 409 and 429, and every 403 but `session-mismatch` and
-//!   `pool-full`. The same message will be refused again however long the agent waits,
-//!   so the session ends with the status and the server's code ([`Fatal`]) and the
-//!   program exits 2. These are the refusals that name something only the operator can
-//!   change: the token (401), the pool (`unknown-pool`), the shape the pool accepts
-//!   (`shape-not-accepted`; the refusal names the condition under `reason`, and the
-//!   agent prints it), the host contract of an execution mode (`host-contract`,
-//!   `execution-mismatch`; the refusal names the capability at fault), the credential the host id was admitted with (`host-bound`),
-//!   the pool's static host list (`host-listed`), and a message the server cannot read or
-//!   serve (`invalid-hello`, `invalid-heartbeat`, `unsupported-protocol`,
-//!   `body-too-large`). The operator fixes the cause and restarts the agent.
+//! - Fatal: only the answers that name something an operator must change: 401 (no host
+//!   certificate the server verified), the 403 refusals of the pool, of the host's admission
+//!   and of a host certificate that names another host, and 400
+//!   `unsupported-protocol` (the `verdict` module lists them and says why each is the
+//!   operator's). The same message will be refused again however long the agent waits, so
+//!   the session ends with the status and the server's code ([`Fatal`]) and the program exits
+//!   2; an agent that runs jobs leaves them to its next process (see [`crate::drive`]).
+//! - Every other 4xx is retried like a 5xx (below), and the session is kept: 404, 413
+//!   `body-too-large`, 422, a 400 `invalid-hello` or `invalid-heartbeat`, a 403 with any other
+//!   code. A server rolled back, misrouted or half deployed answers them for a while; the
+//!   agent checks every message against the wire's rules before it sends it, so a server that
+//!   refuses one as unreadable disagrees about the wire, which a deploy settles.
 //! - 409 to a heartbeat (`stale-epoch`, `unknown-host`, `host-lost`), and 403
 //!   `session-mismatch` to one: the server no longer holds this session. A server of this
 //!   release serves any beat on any instance from its store, so these come only from an older
@@ -49,11 +50,11 @@
 //!   accepted: a heartbeat refused straight after a hello backs off like any failure, so
 //!   a server that welcomes and then refuses is not asked in a loop.
 //! - 403 `pool-full` to a hello, 409 to a hello (`host-live`: the old session of this
-//!   host id is still within its grace), 408, 429, 5xx, anything unexpected, and a server
-//!   that cannot be reached: wait ([`Backoff`]: doubling, capped, jittered, at least the
-//!   `Retry-After` the server gave, up to a bound) and try the same message again. A pool
-//!   is full until a host leaves it, so a full pool is a condition that passes, and the
-//!   agent joins when it does.
+//!   host id is still within its grace), 408, 429, 5xx, every 4xx that is not fatal, anything
+//!   unexpected, and a server that cannot be reached: wait ([`Backoff`]: doubling, capped,
+//!   jittered, at least the `Retry-After` the server gave, up to a bound) and try the same
+//!   message again. A pool is full until a host leaves it, so a full pool is a condition that
+//!   passes, and the agent joins when it does.
 //!
 //! The run of failures ends with an accepted heartbeat, and with a welcome, so the first
 //! heartbeat that fails after a long outage of the hello waits the shortest time and not
@@ -65,30 +66,17 @@
 //! dispatch [`Cell`], of every dispatch poll, and into nothing else: it is in no log line, no
 //! [`Note`] and no `Debug` output.
 //!
-//! # The host credential
-//!
-//! A session given a [`CredentialStore`] ([`Session::with_credential_store`]) keeps the host
-//! credential a welcome may carry. The server issues one only to a hello that says the agent
-//! keeps it (the agent says so when it has a state root), and retires the one-time token in
-//! the same step, so the credential is written to the store first and only then made the
-//! bearer of every later call ([`Transport::adopt_credential`]). A write that fails does not
-//! stop the session: the credential serves this process, and the note says that a restart
-//! could not register the host again ([`CredentialState::Unsaved`]). A welcome without a
-//! credential changes nothing, so an agent that meets an older server, or a pool's shared
-//! token, goes on with the token it has. A session with no store ignores a credential it is
-//! sent.
-//!
 //! # Jobs
 //!
 //! A session given a [`Worker`] ([`Session::with_jobs`]) carries what the worker holds. It
 //! never calls the container runtime and never waits for the worker:
 //!
-//! - Every heartbeat carries the worker's published [`Snapshot`]: the held runs, the
-//!   results not yet acknowledged, the jobs a job start began (with their results) and the
-//!   retired job ids, the taint to report, and whether the host is tainted at all (`tainted`,
-//!   which the server reads as the agent's word that it holds none when it is false). Every
-//!   hello carries the held runs as its held list, so a server that restarted learns what the
-//!   agent still runs. A new epoch keeps the worker and everything it holds.
+//! - Every heartbeat carries the worker's published [`Snapshot`]: the jobs a job start began
+//!   (with their results) and the retired job ids, the taint to report, and whether the host
+//!   is tainted at all (`tainted`, which the server reads as the agent's word that it holds
+//!   none when it is false). The heartbeat's `held` and `results` lists, and the hello's
+//!   `held` list, are always empty: they are fields an older server reads, and this agent
+//!   holds no run keyed by a lease. A new epoch keeps the worker and everything it holds.
 //! - Every accepted reply that says anything (a command, an acknowledgement of a result or
 //!   a retired job id, a `taint_ack`) is handed to the worker, which checks it as a whole
 //!   and acts on each command in order; a command it refuses is logged by its place in the
@@ -113,13 +101,21 @@
 //!   heartbeat it answers carried the cleared taint, for the same reason: the acknowledgement
 //!   of a taint report that was in flight when the agent began to clear it must not end the
 //!   taint before the server has heard of the clear.
-//! - Every welcome and every reply the session accepts (decoded, after a success) is
-//!   contact: the session stamps it on the worker's clock ([`Worker::heard`]) before it
-//!   hands the reply over, so a reply the worker had no room for counts too. The worker's
-//!   lifecycle stops every job once the server has not been heard for the silence bound.
-//!   A welcome whose grace plus the stop grace the bound does not outlast ends the session
-//!   with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]): such a bound
-//!   could stop the jobs of a host the server still counts as present.
+//! - Every answer of the server to a hello or a heartbeat whose body is a JSON object is
+//!   contact, whatever its status: a welcome, a reply, and a refusal such as a 503 with its
+//!   `error` code all prove the server is there. The session stamps it on the worker's clock
+//!   ([`Worker::heard`]) before it reads the answer, so a reply the worker had no room for
+//!   counts too. An answer with an empty or non-JSON body (a proxy's, in front of a server
+//!   that is down) and an answer that never came (a transport error, a reply later than the
+//!   transport's limit) are not. Once the server has not been heard for the silence bound
+//!   the worker's lifecycle stops starting work (it ends the jobs that wait to start and
+//!   refuses new starts). Its jobs it stops at the job bound, which counts from a second
+//!   stamp ([`Worker::applied`]) made at a 200 welcome or a 200 heartbeat answer only, the
+//!   answers the server counts its silence limit from; a 503 or a 409 does not move it. The
+//!   limit comes in the welcome ([`Worker::set_silence_limit`]); a welcome without it clears
+//!   it. A welcome whose grace plus the stop grace the bound does not outlast ends the
+//!   session with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]), and one
+//!   whose limit leaves no job bound beside the stop grace ends it naming `--stop-grace`.
 //! - A worker that has ended ends the session with [`Step::Failed`]. So does one that is
 //!   found gone without having said so (a reply that finds nobody to read the queue), and
 //!   one that has been inside a single order or step for longer than its calls can take
@@ -170,10 +166,10 @@
 //! A session given an [`Outbox`] ([`Session::with_usage`]) tells it the heartbeat interval
 //! when it registers (the window the worker samples at) and puts what it holds in the next
 //! heartbeat as `load`. It never reads a cgroup file. The outbox is told how the beat went:
-//! 2xx is delivered; a transport error, a conflict, 408, 429, 5xx and a message that was
-//! never sent are failed (the minutes ride on a later beat, once); any other 4xx, which the
-//! session also ends on, is refused (the minutes are dropped: the same bytes would be refused
-//! again for ever). A transport error is also what a beat the server processed but whose
+//! 2xx is delivered; a transport error, a conflict, every answer the session retries and a
+//! message that was never sent are failed (the minutes ride on a later beat, once); a fatal
+//! answer, which the session ends on, is refused (the minutes are dropped: no later beat of
+//! this process carries them). A transport error is also what a beat the server processed but whose
 //! reply was lost looks like, so delivery is at least once: the minutes are sent again and
 //! the server dedupes by (lease, minute). The draining beat of [`Session::drain`] carries the load too, so the last
 //! minutes of leases that just ended are not left behind.
@@ -183,19 +179,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::refusal;
-use js_agent_wire::{
-    Heartbeat, HeartbeatReply, Hello, HostCredential, NodeLoad, Phase, ValidationError, Welcome,
-};
+use js_agent_wire::{Heartbeat, HeartbeatReply, Hello, NodeLoad, Phase, ValidationError, Welcome};
 use js_caps::DISK_GIB;
 use serde_json::Value;
 
 use crate::backoff::{Backoff, Jitter};
-use crate::credential::CredentialStore;
 use crate::disk::DiskGauge;
 use crate::dispatch::Cell;
 use crate::exclusive::{Fields, Hold, PREPARE_TIMEOUT, Quiesce};
 use crate::health::Health;
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound::{self, DrainBound};
 use crate::lifecycle::handover::{self, Handover};
 use crate::logs::HostGrant;
 use crate::refused_body::{code_of, field_of, reason_of, supported_of};
@@ -211,9 +205,11 @@ const BUSY_CAP: Duration = Duration::from_secs(60);
 mod fatal;
 mod note;
 mod reason;
+mod verdict;
 pub use fatal::Fatal;
 pub use note::Note;
-pub use reason::{CredentialState, Reason};
+pub use reason::Reason;
+use verdict::{Verdict, verdict};
 
 /// The route of the hello.
 pub const HELLO_PATH: &str = "/v1/agent/hello";
@@ -248,7 +244,8 @@ pub enum Step {
     /// The agent ends: the server refused the host for good.
     Fatal(Fatal),
     /// The agent ends: the job worker is gone, so the jobs would run unsupervised; or the
-    /// silence bound is too short for the grace the welcome named.
+    /// silence bound is too short for the grace the welcome named, or the stop grace too long
+    /// for its silence limit.
     Failed(String),
 }
 
@@ -269,29 +266,6 @@ pub struct Drain {
 struct Jobs<'a> {
     worker: &'a Worker,
     drain: Drain,
-}
-
-/// How an answer's status and code read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Verdict {
-    /// The message went through.
-    Done,
-    /// The server and the agent disagree about the session.
-    Conflict,
-    /// Try again later.
-    Retry,
-    /// Do not try again.
-    Fatal,
-}
-
-fn verdict(status: u16, code: &str) -> Verdict {
-    match (status, code) {
-        (200, _) => Verdict::Done,
-        (403, refusal::SESSION_MISMATCH) | (409, _) => Verdict::Conflict,
-        (403, refusal::POOL_FULL) | (408 | 429, _) => Verdict::Retry,
-        (400..=499, _) => Verdict::Fatal,
-        _ => Verdict::Retry,
-    }
 }
 
 /// Tells the outbox how the heartbeat that carried its load went (see the module
@@ -338,8 +312,6 @@ pub struct Session<'a> {
     hold: Option<Hold<'a>>,
     jobs: Option<Jobs<'a>>,
     usage: Option<Arc<Outbox>>,
-    /// Where the host credential of a welcome is kept, when the agent has a place for it.
-    store: Option<&'a dyn CredentialStore>,
     /// The last heartbeat sent carried the taint: only an answer to it can acknowledge it.
     carried: bool,
     /// The last heartbeat sent carried the cleared taint: only an answer to it can acknowledge
@@ -388,7 +360,6 @@ impl<'a> Session<'a> {
             hold: None,
             jobs: None,
             usage: None,
-            store: None,
             carried: false,
             carried_clear: false,
             worker_gone: false,
@@ -423,6 +394,21 @@ impl<'a> Session<'a> {
         self.handover.as_ref().map_or(Handover::Absent, read)
     }
 
+    /// What the state root says of an update's drain bound now (see
+    /// [`crate::lifecycle::drain_bound`]), in the state root the session looks in for a
+    /// handover; absent for a session given none.
+    pub fn drain_bound(&self) -> DrainBound {
+        let owner = rustix::process::geteuid().as_raw();
+        let read = |root: &&Path| drain_bound::read(root, owner);
+        self.handover.as_ref().map_or(DrainBound::Absent, read)
+    }
+
+    /// Whether the next process of the agent can adopt the runs of this session: it was given
+    /// the state root to hand over in ([`Session::with_handover`]).
+    pub(crate) fn adoptable(&self) -> bool {
+        self.handover.is_some()
+    }
+
     /// Leaves this session's agent process id and its grace in the state root it looks in for a
     /// handover, for the next process to say hello as (see [`crate::lifecycle::handover`]);
     /// nothing for a session given no state root or no id, or that holds no session.
@@ -435,7 +421,7 @@ impl<'a> Session<'a> {
         let left = self.handover.zip(self.hello.agent_process.as_deref());
         let left = left.zip(grace);
         left.map_or(Ok(()), |((root, id), grace)| {
-            handover::leave_process(root, id, grace)
+            handover::leave_process(root, id, grace, &self.hello.agent_version)
         })
     }
 
@@ -511,16 +497,6 @@ impl<'a> Session<'a> {
     pub fn with_disk(self, gauge: &'a dyn DiskGauge) -> Self {
         Self {
             disk: Some(gauge),
-            ..self
-        }
-    }
-
-    /// The same session keeping the host credential a welcome carries in `store` (see the
-    /// module documentation).
-    #[must_use]
-    pub fn with_credential_store(self, store: &'a dyn CredentialStore) -> Self {
-        Self {
-            store: Some(store),
             ..self
         }
     }
@@ -609,15 +585,16 @@ impl<'a> Session<'a> {
         self.jobs.as_ref().map(|jobs| jobs.drain)
     }
 
-    /// Whether the worker holds a run or a result the server has not acknowledged.
+    /// Whether the worker holds a job, a result or a retired job id the server has not
+    /// acknowledged.
     pub fn jobs_left(&self) -> bool {
         self.jobs
             .iter()
             .any(|jobs| !jobs.worker.snapshot().is_empty())
     }
 
-    /// Whether a drain still waits: the worker holds something a wait can see end, a run or
-    /// job that is not `Blocked` ([`Snapshot::blocked`]), a result or a retired job id.
+    /// Whether a drain still waits: the worker holds something a wait can see end, a job that
+    /// is not `Blocked` ([`Snapshot::blocked`]), a job's result or a retired job id.
     pub fn drain_left(&self) -> bool {
         self.jobs
             .iter()
@@ -629,9 +606,10 @@ impl<'a> Session<'a> {
         self.jobs.iter().for_each(|jobs| jobs.worker.stop_all());
     }
 
-    /// The end after a refusal for good: stops the runs through the worker, and what it
-    /// cannot stop without it, bounded (see [`Worker::wind_down`]). The lines say what
-    /// could not be stopped; none for a session with no worker.
+    /// The end after a refusal for good of a session whose jobs no next process can adopt
+    /// (one given no state root, [`Session::with_handover`]): stops the runs through the
+    /// worker, and what it cannot stop without it, bounded (see [`Worker::wind_down`]). The
+    /// lines say what could not be stopped; none for a session with no worker.
     pub fn wind_down_jobs(&self) -> Vec<String> {
         let down = self.jobs.iter().flat_map(|jobs| jobs.worker.wind_down());
         down.collect()
@@ -665,14 +643,10 @@ impl<'a> Session<'a> {
     }
 
     fn hello_message(&self) -> Result<Value, ValidationError> {
-        let mut hello = self.hello.clone();
-        let held = self.jobs.as_ref().map(|jobs| jobs.worker.snapshot().held);
-        if let Some(held) = held {
-            hello.held = held;
-        }
+        let hello = &self.hello;
         hello
             .validate()
-            .map(|()| serde_json::to_value(&hello).unwrap_or_default())
+            .map(|()| serde_json::to_value(hello).unwrap_or_default())
     }
 
     /// Sends a heartbeat carrying the outbox's load, and tells the outbox how it went.
@@ -713,8 +687,8 @@ impl<'a> Session<'a> {
             epoch: live.epoch,
             session: live.secret.0.clone(),
             phase,
-            held: jobs.held,
-            results: jobs.results,
+            held: Vec::new(),
+            results: Vec::new(),
             taint: jobs.taint,
             taint_cleared: jobs.taint_cleared,
             tainted: jobs.tainted,
@@ -754,6 +728,7 @@ impl<'a> Session<'a> {
     }
 
     fn after_hello(&mut self, answer: &Answer) -> Step {
+        self.heard_in(answer);
         let code = code_of(&answer.body);
         match verdict(answer.status, &code) {
             Verdict::Done => match welcome(&answer.body) {
@@ -764,30 +739,18 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Keeps the credential a welcome carried: written to the store first, then made the
-    /// bearer of every later call. The credential is sent nowhere else and printed nowhere.
-    fn keep_credential(&mut self, credential: Option<&HostCredential>) -> CredentialState {
-        let (Some(credential), Some(store)) = (credential, self.store) else {
-            return CredentialState::None;
-        };
-        let saved = store.save(credential).is_ok();
-        match (self.transport.adopt_credential(credential.expose()), saved) {
-            (Err(_), _) => CredentialState::Refused,
-            (Ok(()), true) => CredentialState::Saved,
-            (Ok(()), false) => CredentialState::Unsaved,
-        }
-    }
-
     fn registered(&mut self, welcome: &Welcome) -> Step {
-        if let Some(jobs) = &self.jobs {
-            if let Err(why) = jobs.worker.check_grace(welcome.grace_ms) {
-                return Step::Failed(why);
-            }
-            jobs.worker.heard();
+        let limit = welcome.silence_limit_ms.map(Duration::from_millis);
+        let checked = |jobs: &Jobs<'_>| {
+            jobs.worker.applied();
+            jobs.worker.check_grace(welcome.grace_ms)?;
+            jobs.worker.set_silence_limit(limit)
+        };
+        if let Some(Err(why)) = self.jobs.as_ref().map(checked) {
+            return Step::Failed(why);
         }
-        let credential = self.keep_credential(welcome.host_credential.as_ref());
         if let Some(cell) = self.dispatch {
-            cell.publish(&self.hello.host_id, welcome, credential);
+            cell.publish(&self.hello.host_id, welcome);
         }
         let interval = Duration::from_millis(welcome.heartbeat_interval_ms);
         self.live = Some(Live {
@@ -815,7 +778,6 @@ impl<'a> Session<'a> {
             note: Some(Note::Registered {
                 epoch: welcome.epoch,
                 interval,
-                credential,
             }),
         }
     }
@@ -833,6 +795,7 @@ impl<'a> Session<'a> {
     }
 
     fn after_beat(&mut self, live: Live, answer: &Answer) -> Step {
+        self.heard_in(answer);
         let code = code_of(&answer.body);
         let verdict = verdict(answer.status, &code);
         let interval = live.interval;
@@ -840,6 +803,7 @@ impl<'a> Session<'a> {
         self.live = kept.then_some(live);
         match verdict {
             Verdict::Done => {
+                self.jobs.iter().for_each(|jobs| jobs.worker.applied());
                 self.told = self.saying.or(self.told);
                 self.beat_done(&answer.body, interval)
             }
@@ -854,7 +818,6 @@ impl<'a> Session<'a> {
                 self.proven = true;
                 self.lost_young = false;
                 self.backoff.reset();
-                self.jobs.iter().for_each(|jobs| jobs.worker.heard());
                 // `None` when the lease id the reply names is not acceptable: the agent
                 // then changes nothing.
                 let lease = reply
@@ -896,6 +859,16 @@ impl<'a> Session<'a> {
                 }
             }
             Err(_) => self.retry("heartbeat", Reason::Unusable(refusal::INVALID_REPLY), None),
+        }
+    }
+
+    /// Stamps contact for the silence bound when `answer` is the server's own: its body is a
+    /// JSON object, whatever the status (a welcome, a reply, a refusal with its `error` code).
+    /// A body that is empty or not JSON (what a proxy in front of a server that is down
+    /// answers) is not contact, and nor is an answer that never came.
+    fn heard_in(&self, answer: &Answer) {
+        if answer.body.is_object() {
+            self.jobs.iter().for_each(|jobs| jobs.worker.heard());
         }
     }
 

@@ -27,6 +27,11 @@ pub struct NodeSession {
     pub agent_process: Option<String>,
     /// The agent version of the hello, when the row keeps one.
     pub agent_version: Option<String>,
+    /// The swap size of the hello, in bytes, when the row keeps one.
+    pub swap_bytes: Option<u64>,
+    /// The agent start time of the hello, in whole seconds since the Unix epoch, when the row
+    /// keeps one.
+    pub agent_start_secs: Option<u64>,
     /// How long before now the row was last heard, by the store's clock.
     pub silent_for: Duration,
     /// The binding the row keeps, used when the registry holds none for the host.
@@ -109,6 +114,8 @@ impl Registry {
                 heard: Some(heard),
                 seated: None,
                 agent_version: node.agent_version,
+                swap_bytes: node.swap_bytes,
+                agent_start_secs: node.agent_start_secs,
                 labels: node.labels,
                 held: BTreeSet::new(),
                 beats: 0,

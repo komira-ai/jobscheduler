@@ -5,7 +5,8 @@
 //! - `js-lookups`: the lookups of a job's host paths (`crun`'s file systems);
 //! - `js-paths`: the mounts of an assembly and the check of a job's sources after it ended;
 //! - `js-create`: the make and start of a lease (`crun`'s creates);
-//! - `js-remove`: the removal of a lease once its job ended (`crun`'s removals);
+//! - `js-remove`: the removal of a lease once its job ended (`crun`'s removals, and the
+//!   native runtime's on a Mac, `native/removing.rs`);
 //! - `js-scratch`: the removal of a finished run's scratch directory and the directories
 //!   beside it (the lifecycle's own, [`Lifecycle::with_cleanup_threads`]).
 //!
@@ -18,7 +19,11 @@
 //! unmounted.
 //!
 //! A task that answered rings the pool's [`Wake`] ([`Pool::set_wake`]), so the lifecycle's
-//! worker asks for the answer at once instead of at its next step.
+//! worker asks for the answer at once instead of at its next step; so does a task that lost
+//! its answer by a panic, whose loss the worker then hears at once.
+//!
+//! A task logs to the tracing dispatcher of the thread that asked for it ([`Pool::run`]), not
+//! to the pool thread's own default.
 //!
 //! [`Lifecycle::with_cleanup_threads`]: crate::lifecycle::Lifecycle::with_cleanup_threads
 
@@ -77,16 +82,31 @@ impl Pool {
     ) -> Pending<T> {
         let (answer, answered) = mpsc::channel();
         let wake = self.wake.clone();
+        // The task logs where its caller does: to the caller's own subscriber when it has one
+        // (a test's capture), and not to the default of a pool thread, which has none.
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
         // A queue no thread takes from any more drops the task, and its answer with it:
         // the caller hears that it is lost.
         let _ = self.work.send(Box::new(move || {
-            let _ = answer.send(task());
-            wake.wake();
+            // Made before the answer's sender is taken, so it is dropped after it, whether the
+            // task answers or panics: the caller its ring wakes finds the answer or its loss.
+            let _ring = Ring(wake);
+            let answer = answer;
+            let _ = answer.send(tracing::dispatcher::with_default(&dispatch, task));
         }));
         Pending {
             answered,
             deadline_ms,
         }
+    }
+}
+
+/// Rings its wake when it is dropped: at the end of a task, or in its unwinding.
+struct Ring(Wake);
+
+impl Drop for Ring {
+    fn drop(&mut self) {
+        self.0.wake();
     }
 }
 
@@ -141,5 +161,108 @@ fn unanswered(missing: &TryRecvError, now_ms: u64, deadline_ms: u64) -> Option<&
         TryRecvError::Empty if now_ms < deadline_ms => None,
         TryRecvError::Empty => Some("did not answer in time"),
         TryRecvError::Disconnected => Some("ended without an answer"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asserts that a thread of the pool runs every task queued before its pool was dropped,
+    /// in order and past one that panics, and then returns because the queue is closed. `serve`
+    /// runs on the test's thread, so its loop has ended when the assertion runs; the pool's own
+    /// threads end only once their pool is dropped, which nothing waits for. Catches a thread
+    /// that stops at a task that panics, one that drops the tasks left in the queue, and one
+    /// that does not return once its pool is gone.
+    #[test]
+    fn a_thread_runs_the_queue_out_and_returns_once_the_pool_is_gone() {
+        let (work, queue) = mpsc::channel::<Task>();
+        let (ran_to, ran) = mpsc::channel();
+        let first = ran_to.clone();
+        work.send(Box::new(move || first.send(1).expect("sends")))
+            .expect("queues");
+        work.send(Box::new(|| panic!("a task that panics")))
+            .expect("queues");
+        work.send(Box::new(move || ran_to.send(2).expect("sends")))
+            .expect("queues");
+        drop(work);
+        serve(&Mutex::new(queue));
+        assert_eq!(ran.try_iter().collect::<Vec<i32>>(), [1, 2]);
+    }
+
+    /// Asserts that a task rings the pool's wake once it is done, after its answer is in when
+    /// it answers and after its answer is lost when it panics, so that the poll the ring
+    /// brings finds the one or the other; the wait for each ring is a hang guard, not a time
+    /// the test expects. Catches a panic that rings nobody (its loss heard only at the next
+    /// step) and a ring that comes before the answer or its loss is there to find.
+    #[test]
+    fn a_task_rings_once_its_answer_or_its_loss_is_there() {
+        let guard = std::time::Duration::from_secs(120);
+        let (rang, rings) = mpsc::channel();
+        let mut pool = Pool::named(1, "js-test").expect("a pool");
+        pool.set_wake(Wake::new(move || {
+            let _ = rang.send(());
+        }));
+        let answered = pool.run(u64::MAX, || 7);
+        rings.recv_timeout(guard).expect("the task rang");
+        assert_eq!(answered.poll(0), Poll::Answered(7));
+        let lost = pool.run(u64::MAX, || -> u32 { panic!("a task that panics") });
+        rings
+            .recv_timeout(guard)
+            .expect("the task that panicked rang");
+        assert_eq!(lost.poll(0), Poll::Unanswered("ended without an answer"));
+    }
+
+    /// A writer that keeps what is written; clones share one buffer.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Asserts that what a task logs on a thread of the pool reaches the subscriber of the
+    /// thread that asked for it, and that a task the same pool thread runs next for a thread
+    /// with no subscriber of its own does not reach it, though that subscriber is still live;
+    /// the wait for each ring is a hang guard, not a time the test expects. Catches a pool
+    /// whose threads log to their own default, which drops every line of a removal off the
+    /// worker that a capture of the caller's thread (the Mac runtime's tests of what a run
+    /// logs) waits for, and one that keeps an earlier caller's subscriber for a later caller.
+    #[test]
+    fn a_task_logs_to_the_subscriber_of_the_thread_that_asked_for_it() {
+        let guard = std::time::Duration::from_secs(120);
+        let (rang, rings) = mpsc::channel();
+        let mut pool = Pool::named(1, "js-test").expect("a pool");
+        pool.set_wake(Wake::new(move || {
+            let _ = rang.send(());
+        }));
+        let lines = Lines::default();
+        let capture = crate::test_tracing::capture(lines.clone(), tracing::Level::INFO);
+        let heard = pool.run(u64::MAX, || tracing::info!("from the pool's thread"));
+        rings.recv_timeout(guard).expect("the first task rang");
+        assert_eq!(heard.poll(0), Poll::Answered(()));
+        let unheard = std::thread::scope(|scope| {
+            scope
+                .spawn(|| pool.run(u64::MAX, || tracing::info!("from a caller with none")))
+                .join()
+                .expect("the caller with no subscriber")
+        });
+        rings.recv_timeout(guard).expect("the second task rang");
+        assert_eq!(unheard.poll(0), Poll::Answered(()));
+        drop(capture);
+        assert!(io::Write::flush(&mut lines.clone()).is_ok());
+        let logged = String::from_utf8(lines.0.lock().expect("lock").clone()).expect("utf-8");
+        assert!(logged.contains("from the pool's thread"), "{logged}");
+        assert!(!logged.contains("from a caller with none"), "{logged}");
     }
 }

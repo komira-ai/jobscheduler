@@ -19,12 +19,12 @@
 //! `docs/runbooks/absent-rows.md` says when to use it.
 //!
 //! The route is behind the client token, like the brake reset of a pool
-//! ([`crate::brake_api`]), and served only by a server that holds the job tables. Its answers:
+//! ([`crate::brake_api`]) and the end of an orphan ([`crate::orphan_api`]). Its answers:
 //!
 //! - 200 `{host, lost}`: the jobs of the host that were lost, in id order (a job retried is not
 //!   listed: it is queued for its next attempt);
-//! - 400 `bad-request`: the host is no host id;
 //! - 401: no client token;
+//! - 404 `unknown-host`: a server without the job service, or a name that is no host id;
 //! - 404 `nothing-held`: the host has no row and holds no live allocation, so there is nothing
 //!   to settle (a host settled before, or a name that is no host's);
 //! - 409 `host-present`: the host has a `node/` row; it is not absent, and nothing is written;
@@ -53,14 +53,12 @@ use crate::job_loss::{self, Settlement};
 use crate::job_store::ServerJobs;
 use crate::wire::ApiError;
 
-/// The route, behind the client token, over the job tables `jobs` and the meter of `agents`.
-pub(crate) fn router(shared: Arc<Shared>, agents: Arc<Agents>, jobs: Arc<ServerJobs>) -> Router {
+/// The route, behind the client token, over the job tables and the meter of `agents`.
+pub(crate) fn router(shared: Arc<Shared>, agents: Arc<Agents>) -> Router {
     Router::new()
-        // `{target}`, the name the agent side's `/v1/hosts/{target}` gives the same segment:
-        // the merged router refuses two names for one segment.
-        .route("/v1/hosts/{target}/absent/settle", post(settle))
+        .route("/v1/hosts/{host}/absent/settle", post(settle))
         .layer(from_fn_with_state(shared, authenticate))
-        .with_state((agents, jobs))
+        .with_state(agents)
 }
 
 /// The 200 body.
@@ -71,10 +69,12 @@ struct Settled {
 }
 
 async fn settle(
-    State((agents, jobs)): State<(Arc<Agents>, Arc<ServerJobs>)>,
+    State(agents): State<Arc<Agents>>,
     Path(host): Path<String>,
 ) -> Result<Response, ApiError> {
-    let host = HostId::new(&host).map_err(ApiError::bad_request)?;
+    let unknown = || ApiError::coded(StatusCode::NOT_FOUND, "unknown-host");
+    let jobs: Arc<ServerJobs> = agents.jobs.clone().ok_or_else(unknown)?;
+    let host = HostId::new(&host).map_err(|_| unknown())?;
     let asked = host.clone();
     let settled = crate::util::blocking(move || {
         job_loss::settle_absent(&jobs, &asked, agents.meter().sink())

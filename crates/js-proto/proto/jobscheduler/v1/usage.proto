@@ -20,6 +20,41 @@ enum WholeHostOutcome {
   WHOLE_HOST_OUTCOME_DRAINED = 2;
 }
 
+// How the placer ran its placement curves when it placed a job (`--placement-curves`).
+enum PredictionMode {
+  // A reader met a value it does not know.
+  PREDICTION_MODE_UNSPECIFIED = 0;
+  // Shadow: the placer computed the curves and recorded what they would have decided; the
+  // job was placed on its flat numbers.
+  PREDICTION_MODE_SHADOW = 1;
+  // On: the placer placed the job on its curves where they held.
+  PREDICTION_MODE_ON = 2;
+}
+
+// What a prediction of a job's CPU or memory rests on.
+enum PredictionBasis {
+  // A reader met a value it does not know.
+  PREDICTION_BASIS_UNSPECIFIED = 0;
+  // The job's class has a profile curve, and it is the prediction.
+  PREDICTION_BASIS_CURVE = 1;
+  // The job named its own number, so the flat number is the prediction.
+  PREDICTION_BASIS_NAMED = 2;
+  // The job's class has no profile, so the flat number is the prediction.
+  PREDICTION_BASIS_NO_PROFILE = 3;
+  // The class has a CPU profile but no curve to book, so the flat number is the prediction;
+  // CpuPrediction.failed_checks names the checks that failed. A class books its curve from
+  // its first CPU run kept, so a profile with none; a server of a release before booked a
+  // curve only while all four checks held. Memory never has this basis.
+  PREDICTION_BASIS_GATED = 4;
+  // The memory of the job's class was not scored, so the flat number is the prediction.
+  // CPU never has this basis.
+  PREDICTION_BASIS_UNSCORED = 5;
+  // One of the last scored runs of the job's class held more memory than it was charged (its
+  // host's memory ended it), so the class has no memory curve until that run leaves the window
+  // and the flat number is the prediction. CPU never has this basis.
+  PREDICTION_BASIS_HELD_OUT = 6;
+}
+
 // One ended booking: a job's resources on one host, from placement until the host
 // confirmed the job's container gone or its provider said the host is absent.
 message UsageRecord {
@@ -32,10 +67,16 @@ message UsageRecord {
   // How long the job ran, from running to its end, in milliseconds. 0 for a job that did
   // not run.
   uint64 run_ms = 4;
-  // The job's state when the booking ended: its ended state, or queued for a booking freed
-  // by a failed whole-host prepare.
+  // How the attempt the booking was for ended: succeeded, failed, cancelled, lost, or failed
+  // to start (a booking freed by a failed whole-host prepare, a start that timed out or was
+  // refused, whether or not the job is queued again). A lease whose time to live ran out is lost.
+  // Never queued, placed, starting or running.
+  // Unspecified only for a booking given back whose record does not say how it ended: a
+  // lease's, one recorded by a server from before the attempt's end was kept with the booking,
+  // or one whose job the server no longer held when the booking was freed.
   JobState end_state = 5;
-  // How the job ended, as its result says. Unspecified for a job without a result.
+  // How the attempt ended, as its result says. Unspecified for an attempt without a result
+  // (lost, or failed to start), and wherever end_state is.
   ResultReason ended_reason = 6;
   // When the booking ended, in milliseconds since the Unix epoch. A usage window selects
   // records by it.
@@ -63,6 +104,16 @@ message UsageRecord {
   // --memory-series), or the series it sent was not well formed. A reader from before the
   // field skips it as unknown.
   MemorySeries memory_series = 25;
+  // What the placer predicted for the job and its host when it placed the job. Absent: the
+  // placer ran no placement curves then (--placement-curves off), or the booking is from
+  // before the field.
+  PlacementPrediction prediction = 26;
+  // When the attempt the booking was for started, in milliseconds since the Unix epoch.
+  // Absent: the attempt had not started, or the booking is from before the field.
+  optional uint64 started_at_ms = 27;
+  // The name of the class the job was sized as. Absent: the booking had no job, or is from
+  // before the field.
+  optional string class_name = 28;
 }
 
 // A job's CPU over its run: at most 128 points, each the mean CPU of the job over
@@ -85,10 +136,11 @@ message CpuSeries {
 
 // A job's non-file memory over its run: at most 128 points, each the most the job held over
 // granularity_secs seconds of its run, in order from its start. Non-file memory is what the
-// job's control group held that the kernel cannot drop to make room: its anonymous and kernel
-// memory, its shared memory and its tmpfs pages (memory.current less the file pages that are
-// not shared memory, from memory.stat), and none of the page cache of the files it read, which
-// the kernel can drop. On a Mac it is the physical footprint of the job's processes together.
+// job's control group held that the kernel cannot drop to make room: its anonymous memory, the
+// kernel memory the kernel cannot free, its shared memory and its tmpfs pages (memory.current
+// less the file pages that are not shared memory and less slab_reclaimable, from memory.stat),
+// and none of the page cache of the files it read or of its reclaimable slab, which the kernel
+// can drop (an agent of an earlier release counts the reclaimable slab as held). On a Mac it is the physical footprint of the job's processes together.
 // The agent samples it about once a second. A run starts at one second a point; each time it
 // outlasts its points, neighbouring points are combined in pairs by their maximum and the
 // granularity doubles, so the largest point is the most any sample saw. The last point covers
@@ -104,4 +156,68 @@ message MemorySeries {
   // The series misses the start of the run: the agent adopted the run after a restart of
   // its own and began to record it then.
   bool partial = 4;
+}
+
+// What the placer predicted when it placed one job: the job's own CPU and memory, and the
+// host's CPU and memory over the next 128 seconds as the placer saw them. Kept so a booking
+// can be laid against what the job and its host then did.
+message PlacementPrediction {
+  // When the placer placed the job, in milliseconds since the Unix epoch.
+  uint64 at_ms = 1;
+  // How the placer ran its placement curves.
+  PredictionMode mode = 2;
+  // The job's CPU.
+  CpuPrediction cpu = 3;
+  // The job's memory.
+  MemoryPrediction memory = 4;
+  // The host's CPU over the next 128 seconds. Absent: the placer had no projection of it.
+  HostProjection host_cpu = 5;
+  // The host's memory over the next 128 seconds. Absent: the placer had no projection of it.
+  HostProjection host_memory = 6;
+}
+
+// What the placer predicted of a job's CPU.
+message CpuPrediction {
+  // The job's flat CPU, in millicores: its own number, or its class's.
+  uint64 flat_millis = 1;
+  // What the prediction rests on.
+  PredictionBasis basis = 2;
+  // The job's CPU curve, in millicores: 65 values, the CPU the job is predicted to use at
+  // each second from 0 to 128 in steps of two. Only with the basis CURVE.
+  repeated uint64 curve_millis = 3;
+  // The checks the class's curve failed: scored, shaped, calibrated or usable. Only with the
+  // basis GATED.
+  repeated string failed_checks = 4;
+  // The job's host judged its CPU by its curve, not its flat number: under the on mode, on a
+  // host the settings name for curves.
+  bool judged_by_curve = 5;
+  // The curve of the job's kind, in millicores: 65 values, as for curve_millis. Set when the
+  // class has no curve and the kind has one (for a server of a release before: no passing
+  // curve, and the kind's passed). It booked the job when the basis is
+  // CURVE (the kind curves mode on); with any other basis it is recorded and booked nothing.
+  // Empty when there is none.
+  repeated uint64 kind_curve_millis = 6;
+}
+
+// What the placer predicted of a job's memory.
+message MemoryPrediction {
+  // The job's flat memory, in MiB (1,048,576 bytes) rounded up.
+  uint64 flat_mib = 1;
+  // What the prediction rests on.
+  PredictionBasis basis = 2;
+  // The job's memory curve, in MiB rounded up: 65 values, as for CpuPrediction.curve_millis.
+  // Only with the basis CURVE.
+  repeated uint64 curve_mib = 3;
+}
+
+// A host's booked CPU or memory over the next 128 seconds as the placer saw it when it placed
+// a job, with the limit the placer held it to.
+message HostProjection {
+  // What the host's other bookings were charged at each second from 0 to 128 in steps of
+  // two: 65 values, in millicores for CPU and in MiB rounded up for memory.
+  repeated uint64 charged = 1;
+  // What was left of the host beyond the charges, in the same unit.
+  uint64 residual = 2;
+  // The most the placer let the host's bookings reach, in the same unit.
+  uint64 limit = 3;
 }

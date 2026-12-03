@@ -8,6 +8,8 @@ use crate::location::{Authority, Location, path_ok};
 use crate::text::{clip, escape};
 use crate::{Credentials, Error};
 
+mod form;
+
 /// Why an address is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -142,7 +144,12 @@ const LOOPBACK_LITERALS: [IpAddr; 2] = [
 ];
 
 /// One registry, and the namespace of it, that a pin may name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Serde writes and reads it as its entry, its flags and its credentials (the module
+/// `form`): for handing the entry to another process that pulls under it, over a pipe.
+/// The credentials are in that form in the clear.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(into = "form::AllowForm", try_from = "form::AllowForm")]
 pub struct Allow {
     authority: Authority,
     prefix: String,

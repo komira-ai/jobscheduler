@@ -11,14 +11,16 @@
 //!   refusal of a source address that does not route back through the interface it came in
 //!   on (`fib saddr . iif oif missing`: a job's own address and nothing else), the refusal of
 //!   `169.254.0.0/16`, one acceptance per resolver (UDP and TCP, port 53) and per
-//!   endpoint (a new TCP connection) for an interface in the set `jobifs`, under the ceiling
-//!   `open` one acceptance of IPv4 to any address for an interface in the set `openifs`, and
-//!   the refusal of everything else from an interface named `jsv*`. After the metadata refusal
-//!   it accepts the replies a job sends on a connection that reached it through a declared
-//!   port's forward (`forward-reply`: `ct direction reply ct status dnat`; no connection a job
-//!   opens is DNATed, so this accepts nothing a job starts). The `input` chain refuses every
-//!   packet a job sends to the host itself. Every rule counts and carries a comment, so a
-//!   refusal can be told to be the rule's doing.
+//!   endpoint (a new TCP connection) for an interface in the set `jobifs`, when the
+//!   configuration has `--egress-target-allow` entries one acceptance per resolver (commented
+//!   `target-dns-<proto>-<n>`) and per target endpoint (`target-allow-<n>`) for an interface in
+//!   the set `targetifs`, under the ceiling `open` one acceptance of IPv4 to any address for an
+//!   interface in the set `openifs`, and the refusal of everything else from an interface named
+//!   `jsv*`. After the metadata refusal it accepts the replies a job sends on a connection
+//!   that reached it through a declared port's forward (`forward-reply`: `ct direction reply
+//!   ct status dnat`; no connection a job opens is DNATed, so this accepts nothing a job
+//!   starts). The `input` chain refuses every packet a job sends to the host itself. Every
+//!   rule counts and carries a comment, so a refusal can be told to be the rule's doing.
 //! - `ip js_crun_egress_nat`: the chain `prerouting` (a NAT hook at priority `dstnat`), empty
 //!   here, which holds the DNAT rules of the declared ports while their jobs run, and the
 //!   masquerade of the pool's addresses toward anything outside the pool, so that an endpoint
@@ -30,12 +32,15 @@
 //! it. They are added and removed with their jobs, so they are not in the text below.
 //!
 //! The set `jobifs` holds the names of the interfaces of the `allow-list` runs that are wired
-//! now, and `openifs` (rendered under the ceiling `open` only) those of the `open` runs; the
-//! only rules that accept a new connection match one of the sets, so an interface named
-//! `jsv*` that the agent did not register reaches nothing. Every refusal comes before the
-//! `open` acceptance, so an `open` job still cannot reach the metadata range, send IPv6 or a
-//! spoofed source, reach another job (`inbound`) or the host (`input`). Under the ceiling
-//! `allow-list` the text is what it was before `open` existed.
+//! now (those of no class), `targetifs` (rendered only when the configuration has target
+//! endpoints) those of the `allow-list` runs of the class `target`, and `openifs` (rendered
+//! under the ceiling `open` only) those of the `open` runs; the only rules that accept a new
+//! connection match one of the sets, so an interface named `jsv*` that the agent did not
+//! register reaches nothing, and neither does a class `target` run when there are no target
+//! endpoints (it is in no set). Every refusal comes before the `open` acceptance, so an
+//! `open` job still cannot reach the metadata range, send IPv6 or a spoofed source, reach
+//! another job (`inbound`) or the host (`input`). Under the ceiling `allow-list`, with no
+//! target endpoint, the text is what it was before `open` and the class `target` existed.
 //!
 //! Every rule sits in the host's initial network namespace, which a job cannot reach: the
 //! job's own namespace has its end of a veth pair and no firewall at all.
@@ -44,6 +49,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use super::allow::Allow;
 use super::config::{Config, Mode};
 
 /// The table of the filter rules.
@@ -57,6 +63,10 @@ pub const IFACE_SET: &str = "jobifs";
 
 /// The set of the wired interfaces of `open` runs; only the ceiling `open` has it.
 pub const OPEN_SET: &str = "openifs";
+
+/// The set of the wired interfaces of the `allow-list` runs of the class `target`; only a
+/// configuration with `--egress-target-allow` entries has it.
+pub const TARGET_SET: &str = "targetifs";
 
 /// The name every host end of a run's veth pair starts with (the rules match `jsv*`).
 pub const IF_PREFIX: &str = "jsv";
@@ -76,10 +86,14 @@ pub fn render(config: &Config) -> String {
          add table ip {NAT_TABLE}\ndelete table ip {NAT_TABLE}\n"
     );
     let open = config.mode() == Mode::Open;
+    let target = !config.target_allow().is_empty();
     let _ = write!(
         out,
         "table inet {TABLE} {{\n\tset {IFACE_SET} {{\n\t\ttype ifname\n\t}}\n"
     );
+    if target {
+        let _ = writeln!(out, "\tset {TARGET_SET} {{\n\t\ttype ifname\n\t}}");
+    }
     if open {
         let _ = writeln!(out, "\tset {OPEN_SET} {{\n\t\ttype ifname\n\t}}");
     }
@@ -103,15 +117,15 @@ pub fn render(config: &Config) -> String {
         }
     }
     for (n, allow) in config.allow().iter().enumerate() {
-        let net = match allow.prefix_len() {
-            32 => allow.addr().to_string(),
-            len => format!("{}/{len}", allow.addr()),
-        };
         let _ = writeln!(
             out,
-            "\t\tiifname @{IFACE_SET} ip daddr {net} tcp dport {} counter accept comment \"allow-{n}\"",
+            "\t\tiifname @{IFACE_SET} ip daddr {} tcp dport {} counter accept comment \"allow-{n}\"",
+            net_of(allow),
             allow.port()
         );
+    }
+    if target {
+        target_rules(&mut out, config);
     }
     if open {
         let _ = writeln!(
@@ -141,9 +155,39 @@ pub fn render(config: &Config) -> String {
     out
 }
 
+/// The rules of the set `targetifs` (see [`TARGET_SET`]), appended to `out`: one acceptance
+/// per resolver (UDP and TCP, port 53) and one per target endpoint (a new TCP connection).
+fn target_rules(out: &mut String, config: &Config) {
+    for (n, server) in config.dns().iter().enumerate() {
+        for proto in ["udp", "tcp"] {
+            let _ = writeln!(
+                out,
+                "\t\tiifname @{TARGET_SET} ip daddr {server} {proto} dport 53 counter accept comment \"target-dns-{proto}-{n}\""
+            );
+        }
+    }
+    for (n, allow) in config.target_allow().iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "\t\tiifname @{TARGET_SET} ip daddr {} tcp dport {} counter accept comment \"target-allow-{n}\"",
+            net_of(allow),
+            allow.port()
+        );
+    }
+}
+
+/// `allow`'s address, with its prefix length unless it is a single address.
+fn net_of(allow: &Allow) -> String {
+    match allow.prefix_len() {
+        32 => allow.addr().to_string(),
+        len => format!("{}/{len}", allow.addr()),
+    }
+}
+
 /// What `nft -j list table ...` printed, reduced to what must not change: the structure of
 /// the tables, chains and rules. Handles, the version line, the packet and byte counts and
-/// the members of the sets `jobifs` and `openifs` (they change with every run) are left out.
+/// the members of the sets `jobifs`, `targetifs` and `openifs` (they change with every run) are
+/// left out.
 ///
 /// # Errors
 ///
@@ -306,6 +350,82 @@ mod tests {
         assert_eq!(text, ALLOW_LIST_TEXT);
         assert!(!text.contains(OPEN_SET));
         assert!(!text.contains(crate::egress::forward::PREFIX));
+    }
+
+    /// The set the target endpoints of [`target_endpoints_have_a_set_and_rules_of_their_own`]
+    /// add to the allow-list of [`config`].
+    #[cfg(target_os = "linux")]
+    const TARGET_SET_TEXT: &str = "\tset targetifs {\n\t\ttype ifname\n\t}\n";
+
+    /// The rules those target endpoints and the resolver add, after the host list's.
+    #[cfg(target_os = "linux")]
+    const TARGET_RULES: &str = "\
+        \t\tiifname @targetifs ip daddr 192.0.2.53 udp dport 53 counter accept comment \"target-dns-udp-0\"\n\
+        \t\tiifname @targetifs ip daddr 192.0.2.53 tcp dport 53 counter accept comment \"target-dns-tcp-0\"\n\
+        \t\tiifname @targetifs ip daddr 192.0.2.20 tcp dport 9300 counter accept comment \"target-allow-0\"\n\
+        \t\tiifname @targetifs ip daddr 198.51.100.0/24 tcp dport 8443 counter accept comment \"target-allow-1\"\n";
+
+    /// Catches target endpoints that are not enforced as a list of their own, or that change
+    /// what the host's list is: with `--egress-target-allow` entries the set `targetifs` is
+    /// declared right after `jobifs`, and one acceptance per resolver and per target endpoint
+    /// (sorted, numbered from 0 under `target-dns-` and `target-allow-`) matches only that set,
+    /// placed right after the host list's rules and before the default refusal; removing the set
+    /// and those rules gives the host's allow-list text byte for byte; under `open` they come
+    /// before the acceptance of `openifs`, whose set is declared after `targetifs`; and with no
+    /// target endpoint the text has no `targetifs` at all.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn target_endpoints_have_a_set_and_rules_of_their_own() {
+        let stand_in = crate::egress::stand_in::StandIn::new("ruleset-target");
+        let program = stand_in.path();
+        let allow = [
+            "192.0.2.10:9300".to_owned(),
+            "203.0.113.0/24:443".to_owned(),
+        ];
+        let target = [
+            "198.51.100.0/24:8443".to_owned(),
+            "192.0.2.20:9300".to_owned(),
+        ];
+        let dns = ["192.0.2.53".to_owned()];
+        let with = |mode: &'static str, target_allow: &[String]| {
+            Config::from_flags(&Flags {
+                mode: Some(mode),
+                allow: &allow,
+                target_allow,
+                dns: &dns,
+                pool: Some("198.18.0.0/16"),
+                ip: Some(&program),
+                nft: Some(&program),
+                nsenter: Some(&program),
+                ..Flags::default()
+            })
+            .expect("a sound configuration")
+        };
+        let text = render(&with("allow-list", &target));
+        let jobs = "\tset jobifs {\n\t\ttype ifname\n\t}\n";
+        let head = format!("{jobs}{TARGET_SET_TEXT}\tchain forward {{");
+        assert!(text.contains(&head), "{text}");
+        let after_host = format!(
+            "comment \"allow-1\"\n{TARGET_RULES}\t\tiifname \"jsv*\" meta nfproto ipv4 counter reject"
+        );
+        assert!(text.contains(&after_host), "{text}");
+        let without: String = text
+            .replace(TARGET_SET_TEXT, "")
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("@targetifs"))
+            .collect();
+        assert_eq!(without, ALLOW_LIST_TEXT);
+
+        let text = render(&with("open", &target));
+        let at = |needle: &str| text.find(needle).expect(needle);
+        assert!(at("set targetifs {") < at("set openifs {"));
+        assert!(at("comment \"target-allow-1\"") < at("comment \"open\""));
+        assert_eq!(text.matches("@targetifs").count(), 4, "{text}");
+
+        let text = render(&with("allow-list", &[]));
+        assert_eq!(text, ALLOW_LIST_TEXT);
+        assert!(!text.contains(TARGET_SET));
+        assert_eq!(TARGET_SET, "targetifs");
     }
 
     /// Catches a forward that would have no chain to go in, or a reply of a forwarded

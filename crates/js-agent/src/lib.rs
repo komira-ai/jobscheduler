@@ -16,15 +16,14 @@
 //! the store the crun runtime reads, without starting the agent and without a container
 //! engine; see `image::pull`.
 //!
-//! `js-agent cordon --server <url> --state-root <dir> --for <duration>` (Linux and macOS, run as
-//! the user who can read the host's credential) keeps the lease server from placing a lease on
-//! this host for a window, and lifts the cordon at the end or on SIGTERM, SIGINT or SIGHUP; see
+//! `js-agent cordon --flags-file <file> --for <duration>` (Linux and macOS, run as the user who
+//! can read the host's certificate and key) keeps the lease server from placing a lease on this
+//! host for a window, and lifts the cordon at the end or on SIGTERM, SIGINT or SIGHUP; see
 //! [`cordon`] and docs/runbooks/cordon-a-node.md. It is for an operator's measurement script,
 //! which needs one node to itself for an hour or two:
 //!
 //! ```text
-//! js-agent cordon --server https://leases.example:7300 --state-root /var/lib/js-agent \
-//!     --for 2h > /run/measure/cordon.log &
+//! js-agent cordon --flags-file /etc/js-agent/flags --for 2h > /run/measure/cordon.log &
 //! until grep -q '^idle ' /run/measure/cordon.log; do sleep 5; done   # no lease, not releasing
 //! ... measure ...
 //! kill -TERM %1; wait %1                                             # prints `lifted`
@@ -58,8 +57,8 @@
 //! |---|---|
 //! | `--server <url>` | required: `https://host:port`; `http://` only for `localhost`, `127.0.0.0/8` and `::1` |
 //! | `--server-address <ip>` | optional, `https://` only: the address of the `--server` host, so a start needs no lookup of the name; the certificate is still checked against the name (see `js_client::give_server_address`) |
-//! | `--token-file <path>` | required unless `--host-cert` and `--host-key` are given or `--state-root` holds a usable `host-credential` file: the pool's join token, in a regular file owned by the user running the agent, mode 0600 or 0400 |
-//! | `--host-cert <path>`, `--host-key <path>` | both or neither: the host's own certificate and key, which hostkeeper keeps at fixed paths and renews in place (the host group's config package names the two paths in the flags file). The certificate is presented in the TLS handshake in place of a token (the server must be `https://` and run with `--agent-client-ca`); no `Authorization` header is sent, `--token-file` is not read, and no host credential is kept. Both files are read again before each request and a consistent new pair is used from the next one. The key, after following links, must be a regular file owned by root or by the user running the agent, with no access for others and not writable by its group (mode 0600, 0400, 0640 or 0440) |
+//! | `--token-file <path>`, `--instance-file <path>` | accepted and ignored, and hidden from `--help`: a host is identified by its certificate alone. The agent warns once for each it is given and never opens the file; they are kept so a unit that still passes them starts |
+//! | `--host-cert <path>`, `--host-key <path>` | required, both: the host's own certificate and key, which hostkeeper keeps at fixed paths and renews in place (the host group's config package names the two paths in the flags file). The certificate is presented in the TLS handshake (the server must be `https://` and run with `--agent-client-ca`); no `Authorization` header is sent. An agent started without them stops with status 2 naming both flags. Both files are read again before each request and a consistent new pair is used from the next one. The key, after following links, must be a regular file owned by root or by the user running the agent, with no access for others and not writable by its group (mode 0600, 0400, 0640 or 0440) |
 //! | `--ca-cert <path>` | optional for `https://`: the PEM file with the certificate to trust, and then only that is trusted. Without it the public roots bundled in the agent (`webpki-roots`, pinned by `Cargo.lock`) are trusted, so a publicly trusted endpoint works with no certificate pushed; the platform's roots are never read. Ignored for `http://` |
 //! | `--pool <name>` | required: the pool to join |
 //! | `--host-id <id>` | the id to register under; by default `h-` and 32 hex digits of a salted SHA-256 of the machine id, never the machine id; `--host-id-from-facts <path>` takes it from the `host_id` of hostkeeper's facts file instead (not with `--host-id`; a file that cannot be used stops the agent) |
@@ -67,15 +66,15 @@
 //! | `--capability k=v` | a capability to report; repeatable; `os`, `arch`, `runtime`, `exec`, `gpu-toolkit`, `gpu-passthrough`, `run-files`, `disk-gib`, `scratch-quota`, `scratch-default-gib`, `bundle`, `bundle-root`, `per-job`, `host-jobs`, `fuse-jobs`, `fuse-uring`, `layered-rootfs`, `egress`, `egress-ports`, `mount-provider.<name>` (a name after that prefix), `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib` are detected and cannot be set |
 //! | `--cpu-millis`, `--memory-bytes`, `--gpus` | offer less than the host has; never more |
 //! | `--gpu-class <class>` | the class the offered GPUs are reported under, instead of the detected one |
-//! | `--allow-host-jobs` | run a start with `isolation = host`: an OCI container run by `crun` as root in the host's own namespaces (pid, network, mount, IPC, UTS, cgroup; no user namespace), with the host's `/` as its root and every capability, in a cgroup of its own below its lease's, which accounts and limits it and whose kill ends it whole on a stop or a cancel. Linux build only; taken with the crun runtime only, and refused at start with `--allow-container-engine` (the container engine runs contained jobs only); the agent then reports `host-jobs`. The server taints a host for good when it places a host job, and the machine must be reimaged before it is used again (docs/runbooks/host-jobs.md). Without the flag a start with `isolation = host` is refused (`host-jobs-not-allowed`) and creates nothing |
+//! | `--allow-host-jobs` | run a start with `isolation = host`: an OCI container run by `crun` as root in the host's own namespaces (pid, network, mount, IPC, UTS, cgroup; no user namespace), with the host's `/` as its root and every capability, in a cgroup of its own below its lease's, which accounts and limits it and whose kill ends it whole on a stop. Linux build only; taken with the crun runtime only, and refused at start with `--allow-container-engine` (the container engine runs contained jobs only); the agent then reports `host-jobs`. The server taints a host for good when it places a host job, and the machine must be reimaged before it is used again (docs/runbooks/host-jobs.md). Without the flag a start with `isolation = host` is refused (`host-jobs-not-allowed`) and creates nothing |
 //! | `--allow-fuse-jobs` | give a contained job that asks for it (a start with `fuse`) the FUSE device: `/dev/fuse` and `CAP_SYS_ADMIN` of its own user namespace (never the host's), with `io_uring_setup`, `io_uring_enter` and `io_uring_register` allowed in its seccomp filter; its network, `noNewPrivileges` and masked paths are unchanged. Linux build only; taken with the crun runtime only, and refused at start with `--allow-container-engine` (the container engine does not give the device). The agent reports `fuse-jobs` when the kernel is at least 6.14 and `/dev/fuse` is the FUSE device (char 10:229), and `fuse-uring` besides when the fuse module's `enable_uring` is on and `kernel.io_uring_disabled` is 0; otherwise it warns at start, naming what is missing, and reports neither. Without the flag such a start is refused (`fuse-jobs-not-allowed`) and creates nothing (docs/runbooks/fuse-jobs.md) |
-//! | `--state-root <path>` | the directory the taint marker is kept in; owned by the agent's user, no permission for group or others; required unless `--no-jobs`. A host that a post-job check found unclean (a process of a job's user still running) or could not check is tainted: the marker survives a restart, and the agent removes it only for a taint that clears itself (see `--taint-recheck-ms`), keeping it aside as `taint.json.cleared-<unix seconds>`; any other taint ends with an operator's `js-agent clear-taint` or a reimage. A change that no contained job can cause (a package install while jobs run: a group or user added, a mount, a started service, a loaded kernel module, a changed watched directory) taints nothing: the post-job checks log it as one line. It may not be, or lie in, a mount root or the scratch root, and it must be on a disk of its own (a job that fills a shared disk makes the marker unwritable). The agent refuses a state root whose `st_dev` equals that of any mount root or the scratch root; that is a best-effort guard, not the guarantee: subvolumes that share free space have distinct device numbers, and the engine's data root and container layers are not compared. The taint belongs to this directory, not to the machine: a second agent, another state root or a state root that is lost at a reboot (`tmpfs`) does not know of it. It also holds the hold file `hold`, written by the step that drains the host for an update: while it is there the agent starts no work (each start is refused `host-held`) and keeps its host cordoned on the lease server, from its first hello on, across restarts (see [`lifecycle::hold`] and [`hold_cordon`]); and the handover file `handover`, written by the update hook just before it stops the agent, which makes that stop leave the runs to the next process instead of draining (see [`lifecycle::handover`]); and the process file `handover-process`, the agent process id and the session's grace that a stop (a hand-over or a drain) leaves, which the next process takes at its start and, within that grace, says hello as, so the server takes the host over at once instead of refusing it `host-live`; and, under an `--egress` ceiling, the egress store, the directory `egress` (mode 0700) with one record `<run>.json` per wired run (its block, level and ports), written when the run is wired and removed when its wiring is taken down, from which the next process takes the wiring over (see [`egress::store`]) |
+//! | `--state-root <path>` | the directory the taint marker is kept in; owned by the agent's user, no permission for group or others; required unless `--no-jobs`. A host that a post-job check found unclean (a process of a job's user still running) or could not check is tainted: the marker survives a restart, and the agent removes it only for a taint that clears itself (see `--taint-recheck-ms`), keeping it aside as `taint.json.cleared-<unix seconds>`; any other taint ends with an operator's `js-agent clear-taint` or a reimage. A change that no contained job can cause (a package install while jobs run: a group or user added, a mount, a started service, a loaded kernel module, a changed watched directory) taints nothing: the post-job checks log it as one line. It may not be, or lie in, a mount root or the scratch root, and it must be on a disk of its own (a job that fills a shared disk makes the marker unwritable). The agent refuses a state root whose `st_dev` equals that of any `--mount-root` or the scratch root (a `--mount-root-ro` is not compared: a job cannot fill it); that is a best-effort guard, not the guarantee: subvolumes that share free space have distinct device numbers, and the engine's data root and container layers are not compared. The taint belongs to this directory, not to the machine: a second agent, another state root or a state root that is lost at a reboot (`tmpfs`) does not know of it. It also holds the hold file `hold`, written by the step that drains the host for an update: while it is there the agent starts no work (each start is refused `host-held`) and keeps its host cordoned on the lease server, from its first hello on, across restarts (see [`lifecycle::hold`] and [`hold_cordon`]); and the handover file `handover`, written by the update hook just before it stops the agent, which makes that stop leave the runs to the next process instead of draining (see [`lifecycle::handover`]); and the process file `handover-process`, the agent process id and the session's grace that a stop (a hand-over or a drain) leaves, which the next process takes at its start and, within that grace, says hello as, so the server takes the host over at once instead of refusing it `host-live`, and beside it the version file `handover-version`, the version of the program that stops, which the next process takes at its start and names in its start line (`js-agent: starting <version> pid <pid> (handed over from <version>)`, or `(fresh)`); and, under an `--egress` ceiling, the egress store, the directory `egress` (mode 0700) with one record `<run>.json` per wired run (its block, level, egress class when it has one, and ports), written when the run is wired and removed when its wiring is taken down, from which the next process takes the wiring over (see [`egress::store`]) |
 //! | `--watch-dir <path>` | a directory the post-job checks list (its own entries: names, sizes, modification and status change times, inodes, owners, modes; a write to an existing file inside a subdirectory is not seen) and compare with the listing taken when the host was last known clean; one level deep: a name added to a subdirectory is seen, a write to a file in it is not, so watch the subdirectory itself; repeatable; Linux build only, and not with `--no-jobs`; may not hold, or lie in, a mount root, the scratch root or the state root; more than 4096 entries cannot be checked and are noted as `watch-over-bound` and taint nothing; a change in a watched directory is logged as one `watch-dir-changed` line, never a taint (no contained job can write it, and a package install changes `/etc`). With none, only `/etc/passwd`, `/etc/group`, the processes, the mounts and the kernel modules are looked at, and the agent warns at start; suggested: `/etc`, `/etc/cron.d`, `/etc/sudoers.d`, `/etc/systemd/system`, `/etc/ld.so.conf.d`, `/root/.ssh`, `/usr/local/bin`, `/usr/local/sbin`. What a job leaves in a read-write `--mount-root` is never examined |
-//! | `--mount-root <name>=<path>` | a directory jobs may mount from, by name; repeatable; canonicalised when the agent starts; no root, no mount. With the crun runtime it is a prefix of the host paths a job start's layers and mounts name (the longest wins; a link is followed only inside it), opened when the agent starts, and a run start's mount of a named root is refused (`invalid-mount`). With the native runtime (a Mac) it is the root a job start's mounts of host paths lie beneath once their links are followed (checked when the host paths are looked up, so a link inside a root that leads out is refused `input-not-allowed`), and every root is a read deny of every run: a run reads only the mounts it was given, which its profile grants back; keep nothing a job reads without mounting it (a tool) under a root, and a `--bundle-store` or a files root may not lie under one; the trees root (`--native-trees-root`) is the one root that is not a read deny: a run's profile denies reads below it and grants back the run's own trees |
-//! | `--mount-root-ro <name>=<path>` | like `--mount-root`, in the same namespace of names, but a start with a read-write mount from it is refused (`invalid-mount`; a job start's, `input-not-allowed`) and nothing is created; it may be on the scratch root's file system under `--scratch-quota`; the `st_dev` comparison sees a root's own device only, not a scratch device mounted below a root (a submount a recursive bind brings along), so the operator must guarantee there is none; on a Mac it is a read deny of every run as `--mount-root` is (but for the trees root, `--native-trees-root`), and a read-write mount whose canonical path lies beneath it is refused `input-not-allowed` |
+//! | `--mount-root <name>=<path>` | a directory jobs may mount from, by name; repeatable; canonicalised when the agent starts; no root, no mount. With the crun runtime it is a prefix of the host paths a job start's layers and mounts name (the longest wins; a link is followed only inside it), opened when the agent starts, and a mount of a named root (`JobSpec::mounts`, reached only through `Lifecycle::start_spec`) is refused (`invalid-mount`). With the native runtime (a Mac) it is the root a job start's mounts of host paths lie beneath once their links are followed (checked when the host paths are looked up, so a link inside a root that leads out is refused `input-not-allowed`), and every root is a read deny of every run: a run reads only the mounts it was given, which its profile grants back; keep nothing a job reads without mounting it (a tool) under a root, and a `--bundle-store` or a files root may not lie under one; the trees root (`--native-trees-root`) is the one root that is not a read deny: a run's profile denies reads below it and grants back the run's own trees |
+//! | `--mount-root-ro <name>=<path>` | like `--mount-root`, in the same namespace of names, but a start with a read-write mount from it is refused (`invalid-mount`; a job start's, `input-not-allowed`) and nothing is created; it may be on the state root's file system (a job cannot fill it, and a provider's mount point that is not mounted yet is a directory on the volume beneath it), and on the scratch root's under `--scratch-quota`; on a Mac it may not be there yet (a provider's mount point is another daemon's to make): it is then taken at the canonical path of its parent, which must be there, and its last name; on Linux it must be there (the crun runtime opens every root when the agent starts); the `st_dev` comparison sees a root's own device only, not a scratch device mounted below a root (a submount a recursive bind brings along), so the operator must guarantee there is none; on a Mac it is a read deny of every run as `--mount-root` is (but for the trees root, `--native-trees-root`), and a read-write mount whose canonical path lies beneath it is refused `input-not-allowed` |
 //! | `--mount-provider <name>=<socket>` | a node-local mount provider (`docs/design/mount-providers.md`): a process on this host that makes the tree a job's layer or mount names as `{provider, ref}`, and serves the protocol `jobscheduler.provider.v1.MountProvider` on the Unix socket `<socket>`; repeatable, each name once. The name is 1 to 32 bytes of `a-z`, `0-9` and `-`, the first a letter; the socket's directory must exist when the agent starts (it does not wait for the provider to start; a provider that restarts does not stop the agent), and the socket must be as `--mount-provider-user` says (looked at before each connect). The hello reports `mount-provider.<name>` where it reports `layered-rootfs`, so a server places a job that names the provider only on such a host. A start that names a provider waits for it in a phase of its own, beside its images, and a run's sources are released after its file system is taken apart on every end path; the directory a provider answers must lie beneath a `--mount-root-ro` (a `--mount-root` for a read-write mount). On Linux taken with the crun runtime only; on macOS a job mounts a provider's tree read-only only, as a link to the directory the provider answered; not with `--no-jobs` |
 //! | `--mount-provider-user <name>=<user>` | the user a `--mount-provider` runs as, a user name (looked up when the agent starts, in `/etc/passwd` on Linux and in the directory service on macOS) or a uid; root when not given; repeatable, once for each provider. The provider's socket must belong to that user or root and be writable by no other user (its group may write it: the agent's user reaches it through the socket's group), and the socket's directory must belong to root or that user and be writable by no one else, so only they can have put the socket there. |
-//! | `--mount-provider-wait <secs>` | how long a start may wait on its mount providers, from its admission: every `Prepare` and `Mount` call is inside it, and a start that has waited this long fails `input-unavailable` naming the provider and the source. From 1 to 900; default 120. Needs `--mount-provider`. |
+//! | `--mount-provider-wait <secs>` | how long a start may wait on its mount providers, from its admission: every `Prepare` and `Mount` call is inside it, and a start that has waited this long fails `input-unavailable: provider-wait` and the provider's last reason (the finding names the provider and the source), which the server sends back to the queue for another host. From 1 to 900; default 120. Needs `--mount-provider`. |
 //! | `--scratch-quota` | bound each run's disk with an XFS project quota on the scratch root's file system. The agent probes the root at start and refuses to start unless the file system enforces project quota (`prjquota`, ids settable), saying why; it then advertises `scratch-quota=project` and `scratch-default-gib` (a detected pair an operator cannot set), books the default for a run that names no `disk_bytes`, and before each run's scratch directory is given away or written to sets its project id, a block limit of the bytes the run books and an inode limit; after the tree is removed it clears them. It refuses to start when a `--mount-root` is on the same file system as the scratch root (`st_dev`; give such a root as `--mount-root-ro`). Needs `--scratch-root`; a Linux host only |
 //! | `--scratch-default-gib <n>` | the GiB a run without `disk_bytes` books and is bounded to under `--scratch-quota`, and the value of `scratch-default-gib`; from 1 to 65535, default 2; needs `--scratch-quota` |
 //! | `--scratch-max-inodes <n>` | the inode limit of each run's scratch directory under `--scratch-quota`; from 1 to 4294967295, default 1000000; needs `--scratch-quota` |
@@ -84,7 +83,7 @@
 //! | `--scratch-abandon-limit <n>` | the slots the agent may give up on (see `--scratch-usage-wait-secs`) over its life under `--scratch-quota`; a run that ends well does not take one back; at the limit no run starts (each start is refused `quota-unavailable`) and the finding `quota-unhealthy` repeats every minute until the agent is restarted, so the operator must watch `quota-usage-abandoned` and look for files held open on the scratch volume; from 1, default 8; needs `--scratch-quota` |
 //! | `--job-tmp-gib <n>` | the GiB of each contained job's `/tmp` and `/var/tmp` with the crun runtime: a directory of the job's own (`.tmp-<lease>` beside the run's directory in the scratch root, its `tmp` bound at `/tmp` and its `var-tmp` at `/var/tmp`, `noexec`, `nosuid`, `nodev`, and `TMPDIR=/tmp`, which a job may not set), on the scratch disk, not in memory, bounded by an XFS project quota of its own (an id per slot, apart from the run's scratch project), so a job that writes more is refused `ENOSPC` and never fills the disk; the directory is removed with the run's. The bytes are not booked from the disk the host offers. With or without `--scratch-quota`: a crun agent whose scratch root cannot enforce a project quota (XFS mounted without `prjquota`) says so at start, reports `quota-unhealthy` every minute and refuses every start `quota-unavailable` until a probe passes. From 1 to 65535, default 1; a Linux host only |
 //! | `--scratch-low-water-gib <n>` | GiB of the scratch root's free disk kept back from jobs; the disk offered (`shape.disk_bytes`, and `disk-gib` in GiB) is the free space read at start minus this, 0 when this is more; needs `--scratch-root` |
-//! | `--scratch-root <path>` | where each run's private (`0700`) scratch directory goes; owned by the agent's user, no permission for group or others; required unless `--no-jobs`. On a Mac whose scratch root is on the `--state-root`'s file system (as after a boot), the start first mounts the scratch volume the update hook made (`js-agent-scratch`, in the Data volume's container) on it, or ends saying why (see [`lifecycle::scratch_volume`]) |
+//! | `--scratch-root <path>` | where each run's private (`0700`) scratch directory goes; owned by the agent's user, no permission for group or others; required unless `--no-jobs`. On a Mac whose scratch root is on the `--state-root`'s file system (as after a boot), the start first makes the state root and the scratch volume's mount point when they are missing, finds the scratch volume (`js-agent-scratch`, in the Data volume's container) or makes it there, and mounts it on the mount point, or ends saying why (see [`lifecycle::scratch_volume`]) |
 //! | `--run-files-root <path>` | where each run's files (the `files` of a start: a URL or a token the task reads) are written, in a directory of their own per run, `0555` with `0444` files, mounted read-only at `/run/js-files`. Made `0700` when missing; it must be on a `tmpfs` (the secrets never reach a disk) and the agent refuses to start when it is not. A reboot clears it, which is fine: a run does not survive one. Default `/run/js-agent/files` when that can be made; otherwise the agent runs without run files and does not report the `run-files` capability. tmpfs pages can be swapped to disk when the host has swap: run hosts that handle these secrets with swap off or encrypted. With the native runtime (a Mac, which has no tmpfs) the root is used only when the flag is given, is made `0711`, and is not checked for a tmpfs: the files are on disk unless the flag points at a RAM-backed volume; each run's directory and files are given to the run's user (`0500`, files `0400`) before its program starts, its profile denies writes there, and `JS_FILES_DIR` names it. It may not be, hold or lie in the state, scratch or a mount root, the homes of the native users, or a path native runs may not read. Not with `--no-jobs` |
 //! | `--container-bin <path>` | the absolute path of the `docker` or `podman` program that runs container jobs, with `--allow-container-engine` (Linux build only; without `--allow-container-engine` it is refused, since the runtime is then `crun`, which takes no engine flag); never looked up on the `PATH`; started with an environment of its own (a fixed `PATH` and `--container-host`, nothing inherited); without it no container runs; every container gets network none (loopback only: a job that needs a network runs on the crun runtime, see `--egress`); a job that names a GPU needs the NVIDIA container toolkit with Docker and, with Podman, a CDI specification (`nvidia.com/gpu=<index>`) the operator has generated; rootless engines are not supported (the engine gets no `XDG_RUNTIME_DIR`, `HOME` or D-Bus session, and a rootless Podman may then run containers without their limits); every job runs in a user namespace mapped onto the `--container-subuid` range (Podman is given the maps for each container; a Docker daemon must run with `userns-remap` set to that user, or the agent does not start); the agent must share the pid and mount namespaces of `init` and be able to read `/proc/1/ns` (root, or `CAP_SYS_PTRACE`), or it does not start |
 //! | the macOS build's flags | the `--native-*` flags, `--vm-driver` and `--vm-store` (macOS build only, `platform::MACOS_ONLY`) have their own table in the module doc of `src/platform/macos.rs` |
@@ -95,7 +94,8 @@
 //! | `--container-tmp-size <size>` | (Linux build only) the size of each container's `/tmp` (`noexec,nosuid,nodev`; on Podman also of `/var/tmp` and `/run`), such as `64m` (the default) or `1g`; needs `--container-bin` |
 //! | `--container-add-host <name>:<ip>` | (Linux build only) a static host entry for every container, passed at create as `--add-host`; repeatable, at most 16; the name is a DNS name, the address IPv4 or IPv6 (`host-gateway` and anything else is refused, a name twice too); needs `--container-bin` |
 //! | `--egress <none\|allow-list\|open>` | (Linux build only) the most network a job's `crun` container may ask for (its `network`), the agent's ceiling, reported in the hello as the capability `egress`: `none` (the default) loopback only, no route, for every job; `allow-list` a job may ask for one interface to the host, which forwards only what `--egress-allow` and `--egress-dns` name; `open` a job may also ask for any IPv4 address but the metadata range `169.254.0.0/16`, the host itself and another job (IPv6 and a spoofed source are refused as under `allow-list`); a start above the ceiling is refused `network-above-ceiling` before anything is made and is never run with less; the agent, as root, wires each container that asked for `allow-list` or `open` from outside after its start, while the container's init holds the job until its default route is there, keeps the firewall and checks it before every create of a wired job (`egress-unchecked` when it changed), and takes the wiring down when the run ends or is removed; a `none` job is not wired and waits for nothing (docs/design/agent-egress.md); started once, after the claims of the scratch root and the host id, holding the host's egress (the abstract socket `@js-agent-egress`: one agent with `allow-list` or `open` per host, a second is refused), and a ceiling that cannot be set up ends the agent with status 2; only the crun runtime reads it, so the container engine is refused `allow-list` and `open` at start (its jobs get `none` only) |
-//! | `--egress-allow <ip:port>` | (Linux build only) an endpoint an `allow-list` job may reach, `IPV4:PORT` or `CIDR:PORT` (TCP; prefix 24 to 32, outside 169.254.0.0/16 and the pool); repeatable, at most 16; at least one is required by `--egress allow-list`, none by `--egress open`; needs `--egress allow-list` or `open` |
+//! | `--egress-allow <ip:port>` | (Linux build only) an endpoint an `allow-list` job of no class may reach, `IPV4:PORT` or `CIDR:PORT` (TCP; prefix 24 to 32, outside 169.254.0.0/16 and the pool); repeatable, at most 16; `--egress allow-list` requires at least one of this and `--egress-target-allow`, `--egress open` none; needs `--egress allow-list` or `open` |
+//! | `--egress-target-allow <ip:port>` | (Linux build only) an endpoint a job of the class `target` (the start's `egress_class`, which the server sets for a build target's job) may reach at the level `allow-list`, in place of the `--egress-allow` list, which such a job never reaches (nor does a job of no class reach this one); same form and bounds as `--egress-allow`, an address and never a name; none by default, and such a job then reaches nothing (not even a resolver); the `--egress-dns` resolvers are the class's too; an `open` job reaches what `open` gives whatever its class; the hello reports the capability `egress-target` (value `yes`) under either ceiling; needs `--egress allow-list` or `open` (docs/design/agent-egress.md) |
 //! | `--egress-dns <ip>` | (Linux build only) a resolver a job with a network may ask (UDP and TCP port 53) and the only nameserver of its `resolv.conf`; repeatable, at most 4; without one a job resolves no name; needs `--egress allow-list` or `open` |
 //! | `--host-port <port\|lo-hi>` | a port of the host's loopback a job may reach (`host_ports`), each from 1 to 65535; repeatable, at most 16; a start that names a host port not listed (any, without the flag) is refused `input-not-allowed`; not with `--no-jobs`. Linux: a job reaches each host port it names at a port of its own loopback (its job port), at every network level, through a listener the agent holds in the job's network namespace, and its program starts once each listens; a run adopted after a restart whose listener cannot be made again is stopped, its result's `input_failure` saying `host-port-lost`; needs the crun runtime. macOS: a native job shares the host's loopback and reaches a host port at its own number (one asked at another job port is refused `host-port-remap-unsupported-here`); its Seatbelt profile allows a connect to each host port it names whatever its network level, under `--native-network off` included, and a run adopted after a restart keeps the profile it started with |
 //! | `--egress-forward-port <port\|lo-hi>` | (Linux build only) a host port a job may declare (`ports`), each from 1 to 65535; repeatable, at most 16; a start that declares a port not listed is refused `port-above-ceiling`; each declared port of an admitted `allow-list` or `open` job is forwarded from the host's port to the job's (a `none` job that declares one is refused `ports-not-supported`); the hello reports them as `egress-ports`; needs `--egress allow-list` or `open` |
@@ -111,18 +111,18 @@
 //! | `--image-budget-gib <n>` | (Linux build only) the most GiB the unpacked images of the crun runtime may take together: a pull that would go over it first evicts the images used least recently (never one a run holds), and one that still does not fit fails `no-capacity`, evicts nothing and removes the image it brought (only a removal the store refuses partway, another agent on the store having taken the image meanwhile, leaves what was evicted before it evicted); the disk offered is reduced by the part of the budget the store does not hold yet. Above 0; by default no budget; needs the crun runtime |
 //! | `--log-file-cap <bytes>` | the bytes of each stream of a crun job with a live-log sink that the capture keeps in its file (default 67108864, 64 MiB; from 1 MiB to 1 GiB): the file is the local backlog the agent uploads from while the store is down, and bytes past it are a gap in the job's live logs (`docs/design/live-logs.md`); a job without a sink keeps the capture's 1 MiB. For a native job with a sink (`--native-accounts`) it is the most bytes of each of the job's log files the agent uploads, the rest a gap, and the files are as before. With the crun runtime or the native runtime the agent reports the capability `log-upload`, holds the host's upload credential from the heartbeat replies in memory only, and reports what it holds in each heartbeat (`log_grant_state`) |
 //! | `--cpu-series` | record each job's CPU second by second and send it with the job's result: at most 128 points, each the job's mean CPU over a span of its run in sixteenths of a core, starting at one second a point and combined in pairs by their mean, doubling the span, when a run outlasts them; with the agent's own run length, and marked partial for a run adopted after a restart of the agent. Read from the same samples as the job's usage: of each job's cgroup by the crun runtime (as its CPU peak is; a job of the container engine sends none), of the CPU time of the run's processes by a Mac's native runtime ([`mac_usage`]). Off by default; not with `--no-jobs` |
-//! | `--memory-series` | record each job's memory about once a second and send it with the job's result: at most 128 points in MiB, each the most of its span, combined in pairs by their maximum when a run outlasts them; partial for a run adopted after a restart. The crun runtime records the job's non-file memory (`memory.current` less `file - shmem` of its cgroup: no page cache; shared memory and tmpfs kept), a Mac's native runtime the physical footprint of the run's processes together ([`mac_usage`]). The job service books a class's memory from its peak. Off by default; not with `--no-jobs` |
+//! | `--memory-series` | record each job's memory about once a second and send it with the job's result: at most 128 points in MiB, each the most of its span, combined in pairs by their maximum when a run outlasts them; partial for a run adopted after a restart. The crun runtime records the job's non-file memory (`memory.current` less `file - shmem` and less `slab_reclaimable` of its cgroup: no page cache or reclaimable slab; shared memory and tmpfs kept), a Mac's native runtime the physical footprint of the run's processes together ([`mac_usage`]). The job service books a class's memory from its peak. Off by default; not with `--no-jobs` |
 //! | `--job-user <name>` | (Linux build only) the non-root user every `crun` command runs as, whose subuid and subgid ranges every job's user namespace is mapped onto; required with the crun runtime, and needs it |
 //! | `--gpu-device <path>` | (Linux build only) a character device below `/dev` a `crun` job that booked a GPU is given; repeatable. With `{index}` (`/dev/nvidia{index}`) it is one GPU's node, given for each index the job booked and no other; without it (`/dev/nvidiactl`, `/dev/nvidia-uvm`) every GPU job gets it. Each node must be a character device at start, for every GPU the host offers, and the host must offer one; the cgroup of a GPU job allows exactly its nodes. With it the crun runtime runs GPU jobs and the hello reports `gpu-passthrough`; without it a start that names a GPU is refused `gpu-unsupported`. Needs the crun runtime |
 //! | `--gpu-mount <src>:<dst>` | (Linux build only) a host directory a `crun` GPU job is given read-only (`nosuid,nodev`, not recursive), such as the driver's libraries; repeatable; both absolute, the source a directory not below `/proc`, `/sys` or `/dev`, the destination not at or below those, `/scratch` or a place the runtime mounts itself (`/work`, `/root`, `/tmp`, `/var/tmp`, `/run`, the `/etc` name files), nor hold one of them (`/etc`, `/var`), nor at or below another's. A file source is refused: binding a file where the image has none would leave a file in the image's root that every job of that image shares. A GPU job whose image has a link or a file on the way to the destination, or whose driver directory is gone, is refused when it starts, naming the flag. Needs `--gpu-device` |
 //! | `--gpu-env <name>=<value>` | (Linux build only) a variable set in a `crun` GPU job's environment, over the image's of that name, such as the library path; repeatable; the name `[A-Z_][A-Z0-9_]*`, not starting with `JS_`, given once; needs `--gpu-device` |
 //! | `--image-allow <host[:port]/prefix>` | a registry and namespace an image may be pulled from, such as `ghcr.io/komira-ai/` (whole path components: `komira-ai/` admits `komira-ai/x`, not `komira-ai-x/y`); repeatable; a bare host is refused at start. An image on none of the entries is never pulled, so a job cannot make the host reach a registry of its choosing. Read at start and kept for the runtime that pulls with js-oci, for a job's image and its image layers; the container engine pulls as `--container-pull` says and do not read it. `--image-allow-loopback <127.0.0.1:port/prefix>` (or `[::1]:port/prefix`) is an entry for a registry on the host's own loopback, pulled over plain http; repeatable, the crun runtime only, and a host that is not a loopback address or an entry without a port is refused at start. A Mac agent with `--bundle-store` also reads it: a start named by its image must be on an entry or it is refused `image-not-allowed`, and `--bundle-pull missing` fetches by it |
 //! | `--stop-grace <seconds>` | how long a container gets to stop on its own before it is killed, whenever the agent stops one; by default 10, at most 3600; not with `--no-jobs` |
-//! | `--drain-wait <seconds>` | how long SIGTERM lets the running jobs finish before the agent stops them; by default the stop grace, at most 3600; also the longest a stop asked to hand the runs over waits for the starts, stops and post-job checks under way (see [`lifecycle::handover`]); not with `--no-jobs` |
+//! | `--drain-wait <seconds>` | how long SIGTERM lets the running jobs finish before the agent stops them; by default the stop grace, at most 3600; also the longest a stop asked to hand the runs over, or a refusal for good, waits for the starts, stops and post-job checks under way (see [`lifecycle::handover`]); not with `--no-jobs` |
 //! | `--settle-ms <milliseconds>` | (Linux build only) how long the agent lets the host settle before it counts what it sees against a job: a process of a job's user is a job's leftover (`process-as-job-user`) only when it is still there this long after the check first saw it (the processes and mounts the host adds of its own are logged, not judged), and a running run whose control group the runtime cannot name taints the host as unchecked (`cgroup-not-found`, which clears itself) only when it is still so this long after the first step that saw it and its container's first process then runs in another group; a host's own short-lived processes and mounts at the moment a job ends, a container not made yet, and a container read as running after it exited and its group was removed, are neither. By default 1000, from 1 to 60000; not with `--no-jobs` |
 //! | `--taint-recheck-ms <milliseconds>` | (Linux build only) how long the agent waits between the re-checks of a taint it may clear itself: a taint that a check judged (`residue` of a process of a job's user, `process-as-job-user`, or `unchecked` for the process table the check could not read, or for a run whose container group was not found, `cgroup-not-found`) is re-checked while no run is held, and so is a marker an older agent wrote for a check that no longer taints (`daemonised-child`, `new-mount`, `user-changed`, `group-changed`, `kernel-module-changed`, `watch-dir-changed`: a re-check of it passes unless a job's process is left), and ends after two clean re-checks this far apart and the server's acknowledgement of the clear; the marker is then kept as `taint.json.cleared-<unix seconds>` and the clear is logged (`taint-cleared`). A process still there keeps the host tainted. A residue of a post-job check read from the marker when the agent starts is re-checked too, with one rule that needs no baseline (a process of the job users' range is a finding even if the restart baseline holds it; one whose parent is `init` in a control group a job can be in is only noted); any other taint read from the marker stays. `cleanup-failed`, `check-owed`, `host-job` and an unreadable marker are never cleared by the agent. What a re-check notes (a change of mounts, users, groups, modules or a watched directory) is logged and does not fail it. By default 60000, from 1 to 3600000; not with `--no-jobs` |
-//! | `--silence-stop <seconds>` | how long the agent runs its jobs while it hears nothing from the server (contact is a welcome or a heartbeat reply it accepted, one its worker had no room for included, counted on the agent's monotonic clock from the last of them, or from the agent's start before the first): then it stops every job it holds as a stop from the server would (SIGTERM, the stop grace, the kill; a native run's job group signalled and its processes ended after the grace), retires each job's fence (job id and allocation id, in the state root before the stop is reported, so a start of it never runs again here, after a restart too) and reports each `killed` with the detail `silence-stop`; once for each silence. By default 300 (twenty times the server's default grace of 15 s, and more than the 140 s a server restart costs a well agent beside the restart's own time: one heartbeat interval, the 120 s cap on `Retry-After` and the old session's grace), from 1 to 7200; no value turns the stop off. It must be above the stop grace plus the server's default grace (status 2 at start otherwise: a `--stop-grace` of 285 or more needs a longer `--silence-stop`), and a welcome whose grace plus the stop grace is not below it ends the agent (status 1, naming the flag). It runs only while the agent runs; a native run does not outlive the agent's process. Not with `--no-jobs` |
-//! | `--health-listen <addr>` | a loopback socket address (`127.0.0.1:7311`; port 0 takes a free port, which is printed at start) on which the agent answers `GET /healthz` for the host's supervisor (see [`health`]): `200` and `placeable` when the session holds a welcome and neither the agent nor the lease server (the `host_taint` of its last reply) holds a taint on the host, `503` and `not placeable: <reason>` otherwise (the reason of the agent's own taint names what changed in one line when the check that found it said so: `the agent holds a taint on this host: <detail>`), `404` for any other request; every change of that verdict is one line in the log. hostkeeper reads it as a package's `healthUrl`, so a tainted host is reported unhealthy and holds a rollout's bake. An address that is not a loopback one, or that cannot be bound, ends the agent with exit status 2 naming the flag; without the flag nothing is bound |
+//! | `--silence-stop <seconds>` | how long the agent goes on starting work while it hears nothing from the server (contact is any answer the server wrote to a hello or a heartbeat, a JSON body whatever its status, a 503 with its code included, and one its worker had no room for; a transport error, a reply later than the request limit and a proxy's empty or non-JSON answer are not; counted on the agent's monotonic clock from the last contact, or from the agent's start before the first): then it starts nothing until it hears the server again. Each job that waits to start is not started (nothing is made), its fence is retired (job id and allocation id, in the state root before the result is reported, so a start of it never runs again here, after a restart too) and it is reported `failed_to_start` with the detail `silence-stop`, once for each silence; every start that comes while the silence lasts is refused with the same code. Running jobs are kept until the job bound: when the welcome carries the server's `silence_limit_ms` `L`, the agent counts from the last 200 welcome or 200 heartbeat answer (the answers the server counts `L` from; a 503 or a 409 does not restart it) and at `L` less the stop grace less 70 s it retires the fence of every job it holds and stops them together (SIGTERM to all, one stop grace for all, then a kill of the survivors), each reported `killed` (`failed_to_start` for one that had not started) with the detail `silence-stop`, before the server ends the jobs `lost` and has them run again; the count survives a restart (the state root's `silence.json`), and a `--silence-stop` above the job bound less a second is cut to that, logged once, never refused. A welcome without a limit clears it: then running jobs run to their own limits (wall limit, a stop or cancel the server sends once heard) and their results are held until the server acknowledges them. A welcome whose limit does not leave the stop grace plus 70 s ends the agent (status 1, naming `--stop-grace`). By default 300 (twenty times the server's default grace of 15 s, and more than the 140 s a server restart costs a well agent beside the restart's own time: one heartbeat interval, the 120 s cap on `Retry-After` and the old session's grace), from 1 to 7200; no value turns it off. It must be above the stop grace plus the server's default grace (status 2 at start otherwise: a `--stop-grace` of 285 or more needs a longer `--silence-stop`), and a welcome whose grace plus the stop grace is not below it ends the agent (status 1, naming the flag). Not with `--no-jobs` |
+//! | `--health-listen <addr>` | a loopback socket address (`127.0.0.1:7311`; port 0 takes a free port, which is printed at start) on which the agent answers `GET /healthz` for the host's supervisor (see [`health`]): `200` and `placeable` when the session holds a welcome and neither the agent nor the lease server (the `host_taint` of its last reply) holds a taint on the host, `503` and `not placeable: <reason>` otherwise (the reason of the agent's own taint names what changed in one line when the check that found it said so: `the agent holds a taint on this host: <detail>`), `GET /version` answers `200` with `version <version>` and `started <unix seconds>` (or `started unknown`), each on a line of its own, which is how an operator reads which version of the program runs; `404` for any other request; every change of that verdict is one line in the log. hostkeeper reads it as a package's `healthUrl`, so a tainted host is reported unhealthy and holds a rollout's bake. An address that is not a loopback one, or that cannot be bound, ends the agent with exit status 2 naming the flag; without the flag nothing is bound |
 //! | `--bundle-store <path>` | the store of unpacked toolchain bundles (a Mac only): absolute, on the volume of `--scratch-root`, which must be APFS, mounted with ownership honoured and not noexec, with the kernel's securelevel at most 0, or the agent does not start; needs `--scratch-root` and `--bundle-budget-gib`. The hello then carries `bundle-root` (this path) and `bundle` (the held manifest digests, comma-separated, at most 16 of them), and the disk offered is reduced by the part of the budget the store has not used (see [`bundle`]). The hello carries `bundle` and `bundle-root` only when the agent can run a bundle: it runs native jobs (`--native-accounts`) and the store opened; without them it carries neither. A job that pins a bundle runs `@bundle/<entrypoint>` from the store's trees, its writable trees cloned for the run, under the profile of any native job. A start named by its image with a `run` is a bundle start too: the image reference is the bundle's name, pinned by a manifest digest or by the digest of an index that lists a darwin/arm64 manifest, held to the same deny list, allow list and needs as a `bundle` pin, but to the `--image-allow` entries for its registry (`image-not-allowed` on none) and to darwin/arm64 for its `os` and `arch` (`platform-mismatch`); an image start without a `run`, or on an agent with no store, is refused `image-unsupported-here`. And, until a server says it takes a longer value, `bundle` holds one digest (two are 143 bytes, over the 128 an older server accepts and then refuses the hello). Roll out in this order: servers first (they accept the long value and the new codes), then agents, then `--bundle-store`, then placement by `bundle`; no job that names a bundle may be placed on a host that did not report `bundle` |
 //! | `--bundle-budget-gib <n>` | the most GiB the store's trees and trash may take; required with a store, above 0 |
 //! | `--bundle-low-water-gib <n>` | fetches are refused while the volume has less than this free; default 0 |
@@ -147,7 +147,7 @@
 //!
 //! # Jobs
 //!
-//! With `--no-jobs` the agent registers and heartbeats and starts nothing; a `Start` the
+//! With `--no-jobs` the agent registers and heartbeats and starts nothing; a job start the
 //! server sends it is ignored (and counted in the log). A Linux agent otherwise runs `crun`,
 //! and a Mac agent the native runtime of `--native-accounts`, which it requires. With
 //! `--allow-container-engine` and `--container-bin` a Linux agent runs the container engine
@@ -156,12 +156,14 @@
 //! takes the baseline of the host for the post-job checks, opens the taint marker, adopts the
 //! runs an earlier process of this agent left, and starts the [`Worker`], the thread that
 //! owns the [`lifecycle`]: it runs every call into the runtime, so a slow runtime never
-//! delays a heartbeat. The first hello lists what was adopted.
+//! delays a heartbeat. What was adopted is listed by the first heartbeat; the hello's held
+//! list is always empty.
 //!
-//! From then on each heartbeat carries the runs the agent holds, the results the server has
-//! not acknowledged and the taint to report; each reply's commands go to the worker in
-//! order (a command it refuses is logged by its place in the reply), its result
-//! acknowledgements let the worker drop the results it sent, and its `taint_ack` counts
+//! From then on each heartbeat carries the jobs the agent holds with the results the server
+//! has not acknowledged, the retired job ids and the taint to report (its `held` and
+//! `results` lists, fields of the wire an older server reads, are always empty); each reply's
+//! commands go to the worker in order (a command it refuses is logged by its place in the
+//! reply), its job acknowledgements let the worker drop the results it sent, and its `taint_ack` counts
 //! only when the heartbeat it answers carried the taint. See [`Session`] and [`Worker`]
 //! for the details and [`lifecycle`] for what the agent guarantees per job.
 //!
@@ -195,7 +197,11 @@
 //! process may use: the CPU quota and memory limit of its cgroup (version 2) and of the
 //! cgroups above it, and the CPUs it is allowed to run on (`taskset`, a cpuset). An agent
 //! in a container offers the container's share and not the node's. On a Mac the totals are
-//! offered. The flags above lower the result further and never raise it.
+//! offered. The flags above lower the result further and never raise it. The lowest
+//! `memory.max` on that path, when there is one (the js-agent package's `MemoryMax=` on
+//! `jobscheduler.slice`), is also reported as the capability `memory-cap-bytes`, in bytes: the
+//! cap the kernel holds the agent and its jobs to together, which the placer needs before it
+//! judges the host's memory by its jobs' memory curves. An operator cannot set it.
 //!
 //! Every helper program is started by its absolute path (`/usr/bin/getconf`,
 //! `/usr/bin/nvidia-smi`, `/usr/sbin/sysctl`, `/usr/sbin/system_profiler`,
@@ -212,30 +218,31 @@
 //! and sends the session secret the server issued in every heartbeat. A server that lost
 //! the session (it restarted) gets one hello at once.
 //!
-//! A refusal that asking again cannot change ends the agent with exit status 2 and the
-//! server's code on stderr (an agent that runs jobs first stops the runs it holds, bounded,
-//! and the results it could not send are lost; the same when the job worker stops, which
-//! ends it with status 1, except that the stop does not go through the worker; a run that
-//! could not be stopped is named on stderr, and the agent relies on its supervisor and on the
-//! next process adopting it, so the supervisor must restart
-//! the agent after every exit, status 0 and 2 included: with systemd that is
-//! `Restart=always` and no `RestartPreventExitStatus=2`, because a refusal exits with 2
-//! and a SIGTERM with 0, and `Restart=on-failure` would leave the leftovers of either
-//! unsupervised; see `run`): 401 (the token), 403 `unknown-pool`, `shape-not-accepted`,
-//! `host-contract`, `execution-mismatch`, `host-bound` and `host-listed` (things only the operator can change), and the 4xx that
-//! say the message cannot be read or served (`invalid-hello`, `invalid-heartbeat`,
-//! `unsupported-protocol`, `body-too-large`). A 403 `pool-full` is not among them: a pool
-//! has room again when a host leaves, so the agent waits and asks again. Everything else
-//! (409 `host-live`, 408, 429, 5xx, a server that cannot be reached) waits with a capped,
-//! jittered backoff ([`Backoff`](crate::Backoff)), longer when the server sent
+//! A refusal that only the operator can resolve ends the agent with exit status 2 and the
+//! server's code on stderr: 401 (the host certificate), the 403 refusals of the pool and of
+//! the host's admission (`unknown-pool`, `shape-not-accepted`, `host-contract`,
+//! `execution-mismatch`, `host-bound`, `host-listed`, `certificate-host-mismatch`), and 400
+//! `unsupported-protocol` (see [`Session`]). An agent that runs jobs stops none then: it takes
+//! no new job, waits until no start, stop or post-job check is under way (at most
+//! `--drain-wait`) and exits leaving every run to its next process, as at an update's stop.
+//! So the supervisor must restart the agent after every exit, 0 and 2 included: with systemd
+//! `Restart=always` and no `RestartPreventExitStatus=2` (`Restart=on-failure` would leave the
+//! runs of either unsupervised; a job worker that stops ends the agent with status 1, see
+//! [`drive`]). Every other answer is retried and the session kept (404, 413, 422, a 400
+//! `invalid-hello` or `invalid-heartbeat`, any other 403, `pool-full`, 409 `host-live`, 408,
+//! 429, 5xx, no answer): a server rolled back, misrouted or half deployed answers such codes
+//! for a while, and ending on them would end every host's agent at once. The agent waits with
+//! a capped, jittered backoff ([`Backoff`](crate::Backoff)), longer when the server sent
 //! `Retry-After`, up to a bound.
 //!
 //! SIGTERM and SIGINT make the agent send a heartbeat with the phase `draining` and exit
 //! 0, so the server leases the host no more. With jobs the agent first drains (see
-//! [`drive`] for the whole of it): it takes no new job, announces `draining` at once, lets
-//! the running jobs finish for `--drain-wait`, then stops them, and goes on heartbeating
-//! until the server has acknowledged every result and the host holds no run, or `--stop-grace`
-//! and [`DRAIN_SETTLE`] more have passed. A second signal ends it at once. A result that
+//! [`drive`] for the whole of it): it takes no new job, announces `draining` at once, lets the
+//! running jobs finish for `--drain-wait`, then stops them (each `killed`, detail `host-stop`:
+//! the server ends it lost and retries it), and heartbeats until the server has acknowledged
+//! every result and the host holds no job, or `--stop-grace` and [`DRAIN_SETTLE`] more passed. A stop
+//! that finds the update hook's drain bound in the state root stops the jobs once that bound has
+//! passed instead, when it is shorter than `--drain-wait` (see [`lifecycle::drain_bound`]). A second signal ends it at once. A result that
 //! is not acknowledged is never dropped: its run stays listed, and a container that is
 //! still there is adopted by the next process.
 //!
@@ -283,8 +290,7 @@
 //!
 //! # Secrets
 //!
-//! The join token is read from its file by `js-client`, held there, and sent in the
-//! `Authorization` header only. The session secret lives in the [`Session`], in the dispatch
+//! The host's private key is read from its file by `js-client` and never leaves it. The session secret lives in the [`Session`], in the dispatch
 //! [`dispatch::Cell`] and in the body of the heartbeats and of the dispatch polls. Neither is
 //! in argv, in a log line, in an error or in a `Debug` output.
 //!
@@ -304,7 +310,6 @@ pub mod cli_runtime;
 mod container;
 mod contract;
 pub mod cordon;
-mod credential;
 #[cfg(target_os = "linux")]
 pub mod crun;
 #[cfg(target_os = "linux")]
@@ -353,6 +358,7 @@ mod readiness;
 mod refused_body;
 mod registry_credentials;
 mod run;
+pub mod running;
 mod series;
 mod session;
 mod signals;
@@ -385,7 +391,6 @@ use clap::Parser;
 pub use backoff::{BASE, Backoff, CAP, Jitter, RETRY_AFTER_CAP, SystemJitter};
 use bundle::{Admission, BundleHost, Settings as BundleSettings, SystemHost};
 pub use cli::{Cli, FactsError, HostIdFlags, resolve_host_id};
-pub use credential::{CREDENTIAL_FILE, CREDENTIAL_TEMP_FILE, CredentialFile, CredentialStore};
 pub use exclusive::{PREPARE_TIMEOUT, Quiesce};
 pub use facts::{
     APPLE_GPU_CLASS, CommandRunner, Detected, FileReader, Gpus, PROBE_LIMIT, PROBE_OUTPUT_CAP,
@@ -393,7 +398,7 @@ pub use facts::{
 };
 use health::{Health, Route};
 use hold_cordon::{Keeper, Seams as KeeperSeams};
-pub use host::{Offer, StoreView, offer};
+pub use host::{PreparedHello, StoreView, offer};
 pub use identity::{IdentityFlags, IdentitySourceKind};
 pub use jobs::DRAIN_SETTLE;
 use jobs::Seams;
@@ -407,9 +412,8 @@ pub use registry_credentials::{
     CREDENTIALS_MAX, ImageAllowError, RegistryCredentials, RegistryCredentialsError,
 };
 pub use run::{Exit, Sleeper, Wake, drive, drive_holding};
-pub use session::{
-    CredentialState, Drain, Fatal, HEARTBEAT_PATH, HELLO_PATH, Note, Reason, Session, Step,
-};
+use running::Running;
+pub use session::{Drain, Fatal, HEARTBEAT_PATH, HELLO_PATH, Note, Reason, Session, Step};
 pub use signals::SystemSleeper;
 pub use system::{Backend, Machine, RuntimeBuild, SharedClock, System};
 pub use transport::{Answer, Connector, Dialer, REQUEST_LIMIT, Transport};
@@ -525,7 +529,7 @@ pub fn main_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    if let Some(code) = hidden_verbs::dispatch(&args, out, err) {
+    if let Some(code) = hidden_verbs::dispatch(&args, &mut std::io::stdin().lock(), out, err) {
         return code;
     }
     // An operator's clear of the taint stops and starts the agent's unit itself: it runs no
@@ -640,6 +644,10 @@ fn execute(
     err: &mut dyn Write,
     services: &mut Services<'_>,
 ) -> Result<Ended, Failure> {
+    // The program's version and the moment it started, read once and said by the hello and by
+    // the health route's `/version`.
+    let version = env!("CARGO_PKG_VERSION");
+    let running = Running::at_start(version, &*services.machine.clock());
     // `--flags-file PATH` is replaced by the file's words before anything else reads the
     // arguments, so every later check sees the flags the file holds. Clap never sees the flag.
     let args = flags_file::expand(args).map_err(|why| Failure::Usage(why.to_string()))?;
@@ -649,9 +657,14 @@ fn execute(
         return Err(Failure::Usage(refusal.to_owned()));
     }
     let cli = Cli::try_parse_from(args).map_err(Failure::Clap)?;
+    // A flag a unit still passes and that does nothing now is said once, before the agent
+    // registers; the file it names is never opened.
+    cli::ignored_flags(&cli).iter().for_each(|warning| {
+        let _ = writeln!(err, "js-agent: warning: {warning}");
+    });
     // The health route is bound before anything else, so a wrong address stops the agent
     // before it registers.
-    let route = cli.health_listen.map(Route::bind);
+    let route = cli.health_listen.map(|addr| Route::bind(addr, running));
     let route = route.transpose().map_err(Failure::Usage)?;
     // Read once, before anything else: a credentials file that breaks a rule stops the
     // agent before it registers, and the files are never read again.
@@ -673,7 +686,6 @@ fn execute(
         .connector
         .connect(&cli.server, &login, ca_cert)
         .map_err(|why| Failure::Usage(why.to_string()))?;
-    let version = env!("CARGO_PKG_VERSION");
     let (platform, commands, files) = (&services.platform, services.commands, services.files);
     // Checked before registering: a bad store stops the agent now. A Mac mounts its volume first.
     let host = &services.bundle;
@@ -691,10 +703,7 @@ fn execute(
     let site = services.xcode_site;
     let mut offer =
         offer(&cli, platform, commands, files, site, version, store).map_err(Failure::Usage)?;
-    // A host that authenticates by its own certificate is issued no host credential, and
-    // says it keeps none.
-    let by_identity = matches!(login, Login::HostCertificate(_));
-    offer.hello.accepts_host_credential &= !by_identity;
+    offer.hello.agent_start_secs = running.started_secs;
     offer.warnings.iter().for_each(|warning| {
         let _ = writeln!(err, "js-agent: warning: {warning}");
     });
@@ -818,24 +827,6 @@ fn execute(
         let checked = offer.hello.validate();
         checked.map_err(|why| Failure::Usage(format!("the hello is not acceptable: {why}")))?;
     }
-    // A host that was given a credential in an earlier life uses it from the first hello:
-    // its token is dead. The transport was connected with the token file, or with this very
-    // file when no token file was given (above). A host that authenticates by its own
-    // certificate has no use for one: the file is not read and never adopted.
-    let credentials = local
-        .state
-        .as_ref()
-        .filter(|_| !by_identity)
-        .map(|state| CredentialFile::in_dir(state.path()));
-    let mut kept = None;
-    if let Some(file) = &credentials {
-        kept = file.load().map_err(Failure::Usage)?;
-        if let Some(credential) = &kept {
-            transport
-                .adopt_credential(credential.expose())
-                .map_err(|why| Failure::Usage(format!("{}: {why}", file.path().display())))?;
-        }
-    }
     let taint = local.state.iter().filter_map(StateRoot::read);
     taint.for_each(|taint| {
         let _ = writeln!(
@@ -873,31 +864,22 @@ fn execute(
     let jobs = started.map_err(Failure::Usage)?;
     // A handover file is a request to the process running when it was written: one left
     // there (by an update step that was killed) is removed once the runs are adopted, so this
-    // process's stop drains unless the next request is made of it.
+    // process's stop drains unless the next request is made of it. The start line says whether
+    // the process before handed over, and the version it ran.
     let leftover = held_root.as_ref().filter(|_| jobs.is_some());
-    match leftover.map(|root| lifecycle::handover::remove(root.path())) {
-        Some(Ok(true)) => {
-            let _ = writeln!(
-                err,
-                "js-agent: removed a handover file left by an earlier stop"
-            );
-        }
-        Some(Err(why)) => {
-            let _ = writeln!(
-                err,
-                "js-agent: warning: a handover file left by an earlier stop cannot be removed \
-                 ({why}): a stop of this process may hand its runs over instead of draining"
-            );
-        }
-        Some(Ok(false)) | None => {}
-    }
+    running::announce(
+        held_root.as_ref().map(StateRoot::path),
+        jobs.is_some(),
+        version,
+        err,
+    );
     // The session asks the worker about a whole-node lease; the worker answers on its own
     // thread (see `WorkerHost`), so the heartbeat loop never waits for a check or the hook.
     let mut host = jobs
         .as_ref()
         .map(|(worker, ..)| WorkerHost::new(worker.handle()));
     let clock = jobs.as_ref().map(|(worker, ..)| worker.clock());
-    let cell = dispatch::Cell::new(kept);
+    let cell = dispatch::Cell::new();
     let health = Health::default();
     let host_id = offer.hello.host_id.clone();
     let mut session = Session::new(offer.hello, &mut *transport, &mut *services.jitter)
@@ -916,9 +898,6 @@ fn execute(
     if let (Some(host), Some(clock)) = (host.as_mut(), clock.as_ref()) {
         session = session.with_default_quiesce(host, clock);
     }
-    if let Some(file) = &credentials {
-        session = session.with_credential_store(file);
-    }
     if let Some(gauge) = &gauge {
         session = session.with_disk(gauge);
     }
@@ -936,9 +915,8 @@ fn execute(
         );
     }
     // The cordon of a held host is asked on the lease server the agent registers with, with
-    // the credential it registered with, after each exchange (see `hold_cordon`).
-    let connect =
-        |root: &Path| hold_cordon::connect_http(&cli.server, &login, ca_cert, &host_id, root);
+    // the certificate it registered with, after each exchange (see `hold_cordon`).
+    let connect = || hold_cordon::connect_http(&cli.server, &login, ca_cert, &host_id);
     let hold_clock = services.machine.clock();
     let mut keeper = held_root.as_ref().map(|state| {
         Keeper::new(KeeperSeams {

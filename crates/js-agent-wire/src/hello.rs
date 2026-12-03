@@ -11,7 +11,6 @@ use js_types::{
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, At};
-use crate::credential::HostCredential;
 use crate::error::{Rule, ValidationError};
 use crate::heartbeat::HeldRun;
 use crate::limits;
@@ -286,9 +285,12 @@ pub struct InstanceIdentity {
 }
 
 /// The first message of a session, agent to server (design 5.2). Proof of admission (the
-/// join token or the host credential) is not a field: it travels in the transport's
-/// headers. The cloud's signed identity of the machine, which is public data, is
+/// host certificate) is not a field: it is what the transport's TLS handshake verified.
+/// The cloud's signed identity of the machine, which is public data, is
 /// [`Hello::identity`].
+///
+/// The field name `accepts_host_credential` is retired: an older agent still sends it and
+/// a receiver ignores it, and the name must not be reused for another meaning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     /// The majors the agent speaks (see [`crate::protocol`]). Absent means major 1.
@@ -300,8 +302,7 @@ pub struct Hello {
     pub pool: String,
     /// The agent's version text.
     pub agent_version: String,
-    /// The provider identity of a launched instance; absent for a machine that joins
-    /// with the pool's join credential.
+    /// The provider identity of a launched instance; absent for a machine that has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<InstanceIdentity>,
     /// What the host offers.
@@ -317,16 +318,10 @@ pub struct Hello {
     pub labels: BTreeMap<String, String>,
     /// The host's phase.
     pub phase: Phase,
-    /// The runs the agent already holds, listed first by an agent that restarted so the
-    /// server never sees a gap that would make it requeue running work.
+    /// The runs the agent already holds. It stays on the wire because every previous
+    /// release sends and reads it; an agent of this release always sends it empty.
     #[serde(default)]
     pub held: Vec<HeldRun>,
-    /// Whether the agent keeps a [`HostCredential`] it is given: it has a durable place to
-    /// write one and uses it for every later call. A server that issues credentials
-    /// issues one only to an agent that says so, and an agent that does not (an older
-    /// one, or one with no state root) goes on with its join token. Absent means false.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub accepts_host_credential: bool,
     /// The cloud's signed identity of the machine, as its metadata service served it to
     /// the agent: on EC2 the instance identity document and its signature, on Compute
     /// Engine the identity token as the `document` and an empty `signature`. Absent when
@@ -349,6 +344,21 @@ pub struct Hello {
     /// the field, and a server from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_process: Option<String>,
+    /// The host's swap size, in bytes, as the agent read it when it started: `SwapTotal` of
+    /// `/proc/meminfo`, 0 for a host with no swap. At most [`limits::MAX_MEMORY_BYTES`]. Swap
+    /// is never room: nothing books it. Absent from an agent that predates the field, from one
+    /// that could not read the figure, and from a Mac's agent, which does not read it; a server
+    /// from before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_bytes: Option<u64>,
+    /// When the agent program that sends the hello started, in whole seconds since the Unix
+    /// epoch: the wall clock as the program read it once at its start. A handover in place runs
+    /// the new program in the same process, and that program reads its own start, so the time
+    /// follows the program and its `agent_version`, not the process id. Not checked: the server
+    /// keeps and shows it as given. Absent from an agent that predates the field and from one
+    /// whose clock reads before the epoch; a server from before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_start_secs: Option<u64>,
 }
 
 /// The wire form of [`Hello::identity`]: the object `{"document", "signature"}`. The type is
@@ -392,12 +402,6 @@ mod signed_identity {
             signature: read.signature,
         }))
     }
-}
-
-/// Whether `value` is false: a hello that does not ask for a credential does not carry the
-/// field, so it reads as it did before the field existed.
-fn is_false(value: &bool) -> bool {
-    !*value
 }
 
 impl Hello {
@@ -464,8 +468,8 @@ impl Hello {
 
     /// Checks the hello against every bound of [`crate::limits`]: the protocol range, the
     /// ids, the shape, GPU facts, labels and capabilities (the network ceiling among them, as
-    /// [`NetworkCeiling::from_capabilities`] reads it), the held runs (no run id twice) and
-    /// the size of the signed identity (its signature is the provider's to check). The
+    /// [`NetworkCeiling::from_capabilities`] reads it), the held runs (no run id twice), the
+    /// swap size and the size of the signed identity (its signature is the provider's to check). The
     /// server calls it on every hello before it looks at the pool or the
     /// credential; `validate` reads no state.
     pub fn validate(&self) -> Result<(), ValidationError> {
@@ -490,6 +494,9 @@ impl Hello {
         crate::heartbeat::check_held(at.field("held"), &self.held)?;
         if let Some(process) = &self.agent_process {
             check::ident(at.field("agent_process"), process)?;
+        }
+        if let Some(swap) = self.swap_bytes {
+            check::range(at.field("swap_bytes"), swap, 0, limits::MAX_MEMORY_BYTES)?;
         }
         match &self.identity {
             Some(identity) => check_identity(at, identity),
@@ -530,7 +537,7 @@ impl Hello {
 impl InstanceIdentity {
     /// Checks the identity by the rules a hello applies to its `instance`: the provider
     /// is a provider id and the instance id is an id of the id alphabet. A server that
-    /// names an instance (to bind a join token to it) uses this, so that it never binds
+    /// names an instance (to check a hello's claim against it) uses this, so that it never binds
     /// to an identity no hello could carry.
     ///
     /// # Errors
@@ -585,6 +592,9 @@ pub(crate) fn check_host_id(at: At, value: &str) -> Result<(), ValidationError> 
 }
 
 /// The server's answer to an accepted [`Hello`].
+///
+/// The field name `host_credential` is retired: an older server may still send it and a
+/// receiver ignores it, and the name must not be reused for another meaning.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
     /// The protocol major both sides speak from here on. Absent means major 1.
@@ -610,14 +620,6 @@ pub struct Welcome {
     /// refuses: such an agent cannot keep a session with a server that checks it.
     #[serde(default)]
     pub session: String,
-    /// The credential that replaces the join token, present only in the welcome of a
-    /// hello that asked for one ([`Hello::accepts_host_credential`]) and was admitted with
-    /// a one-time join token for the first time. The token is dead from then on: the agent
-    /// writes this to a file only it can read before it uses it, and sends it in place of
-    /// the token with every later hello and heartbeat. Absent means the agent goes on with
-    /// the token it has.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_credential: Option<HostCredential>,
     /// Whether this server hands the host's starts and stops out by the dispatch poll
     /// ([`crate::dispatch`]) and leaves them out of its heartbeats' replies: said only to an
     /// agent whose hello reported [`crate::DISPATCH_CAPABILITY`], by a server that serves the
@@ -625,11 +627,22 @@ pub struct Welcome {
     /// Absent (a server from before the poll) means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dispatch_poll: bool,
+    /// The silence limit of this session, in milliseconds: the server ends every job of the
+    /// host as lost once it has applied no hello or heartbeat of the host for this long, and
+    /// for no shorter silence. Said only to an agent whose hello reported
+    /// [`crate::SILENCE_BOUND_CAPABILITY`], by a server that ends a silent host's jobs; such
+    /// an agent stops every job it holds before the limit runs out (by its own count, from
+    /// the last welcome or heartbeat the server answered `200`), so no job of the host still
+    /// runs once the server has ended it. At least [`limits::MIN_SILENCE_LIMIT_MS`], at most
+    /// [`limits::MAX_SILENCE_LIMIT_MS`]. Absent (a server from before the limit, or one that
+    /// ends no job of this host for its silence) means the server ends none, and the agent
+    /// stops no running job for a silence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silence_limit_ms: Option<u64>,
 }
 
-/// Every field but `session` and `host_credential`, which print as `".."` (the second only
-/// when there is one): the secrets never reach a log or a panic message, also through a
-/// type that holds a welcome ([`HelloReply`]).
+/// Every field but `session`, which prints as `".."`: the secret never reaches a log or a
+/// panic message, also through a type that holds a welcome ([`HelloReply`]).
 impl fmt::Debug for Welcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Welcome")
@@ -639,11 +652,8 @@ impl fmt::Debug for Welcome {
             .field("grace_ms", &self.grace_ms)
             .field("pool", &self.pool)
             .field("session", &"..")
-            .field(
-                "host_credential",
-                &self.host_credential.as_ref().map(|_| ".."),
-            )
             .field("dispatch_poll", &self.dispatch_poll)
+            .field("silence_limit_ms", &self.silence_limit_ms)
             .finish()
     }
 }
@@ -651,8 +661,8 @@ impl fmt::Debug for Welcome {
 impl Welcome {
     /// Checks the welcome the way the agent must before it acts on it: a server (or
     /// whoever answers in its place) is not trusted to send a zero interval that would
-    /// make the agent spin, a grace shorter than the interval, or a protocol the agent
-    /// does not speak.
+    /// make the agent spin, a grace shorter than the interval, a silence limit out of its
+    /// range, or a protocol the agent does not speak.
     pub fn validate(&self) -> Result<(), ValidationError> {
         let at = At::new("welcome", refusal::INVALID_WELCOME);
         let speaks = ProtocolRange::THIS;
@@ -676,6 +686,14 @@ impl Welcome {
             return Err(grace.fail(Rule::Inconsistent));
         }
         check::ident(at.field("pool"), &self.pool)?;
+        if let Some(limit) = self.silence_limit_ms {
+            check::range(
+                at.field("silence_limit_ms"),
+                limit,
+                limits::MIN_SILENCE_LIMIT_MS,
+                limits::MAX_SILENCE_LIMIT_MS,
+            )?;
+        }
         check::session(at.field("session"), &self.session)
     }
 }

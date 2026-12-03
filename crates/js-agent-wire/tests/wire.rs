@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{heartbeat, heartbeat_with_load, hello, job, round_trip, welcome};
+use common::{heartbeat, heartbeat_with_load, hello, job, job_start, round_trip, welcome};
 use js_agent_wire::refusal;
 use js_agent_wire::{
     Ack, Command, DEFAULT_GRACE_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, HeartbeatReply, HeldState,
@@ -84,11 +84,14 @@ fn refusal_codes_snapshot() {
         refusal::INPUT_NOT_ALLOWED,
         refusal::INPUT_UNAVAILABLE,
         refusal::PROVIDER_REFUSED,
+        refusal::PROVIDER_FAILED,
         refusal::ROOTFS_UNSUPPORTED_HERE,
         refusal::MOUNT_TARGET_UNSUPPORTED_HERE,
         refusal::HOST_PORT_REMAP_UNSUPPORTED_HERE,
         refusal::INPUT_UNREADABLE,
         refusal::HOST_PORT_LOST,
+        refusal::SILENCE_STOP,
+        refusal::HOST_STOP,
         refusal::HOST_HELD,
         refusal::NO_FULL_DISK_ACCESS,
     ];
@@ -105,9 +108,20 @@ fn refusal_codes_snapshot() {
          invalid-log-sink invalid-log-credential vm-unavailable \
          tree-unavailable tree-invalid tree-read-failed tree-stalled tree-placement-unsupported \
          tree-unsupported-here outputs-unsupported-here too-many-inputs-here cwd-in-tree \
-         input-not-allowed input-unavailable provider-refused rootfs-unsupported-here \
+         input-not-allowed input-unavailable provider-refused provider-failed rootfs-unsupported-here \
          mount-target-unsupported-here host-port-remap-unsupported-here input-unreadable \
-         host-port-lost host-held no-full-disk-access"
+         host-port-lost silence-stop host-stop host-held no-full-disk-access"
+    );
+}
+
+/// Asserts the exact text of the word a provider's wait puts after `input-unavailable` and the
+/// detail it makes: a server reads the word to send the job back to the queue, so a rename would
+/// end the jobs a deployed agent's provider kept waiting.
+#[test]
+fn provider_wait_snapshot() {
+    assert_eq!(
+        format!("{}: {}", refusal::INPUT_UNAVAILABLE, refusal::PROVIDER_WAIT),
+        "input-unavailable: provider-wait"
     );
 }
 
@@ -229,8 +243,8 @@ fn round_trip_of_every_variant() {
         Ack::Accepted,
         Ack::Duplicate,
         Ack::Stale,
-        Ack::UnknownLease,
         Ack::Mismatch,
+        Ack::Unknown,
     ] {
         round_trip(&ack);
     }
@@ -238,9 +252,12 @@ fn round_trip_of_every_variant() {
         round_trip(&isolation);
     }
     for command in [
-        Command::Start(Box::new(job())),
-        Command::Stop { run_id: "r".into() },
-        Command::Cancel { run_id: "r".into() },
+        Command::JobStart(Box::new(job_start())),
+        Command::JobStop {
+            job_id: "r".into(),
+            reason: None,
+        },
+        Command::Unknown,
     ] {
         round_trip(&command);
     }
@@ -294,7 +311,7 @@ fn round_trip_of_every_message() {
         check: None,
     });
     round_trip(&HeartbeatReply {
-        commands: vec![Command::Start(Box::new(job()))],
+        commands: vec![Command::JobStart(Box::new(job_start()))],
         result_acks: vec![ResultAck {
             run_id: "r".into(),
             ack: Ack::Stale,
@@ -309,6 +326,7 @@ fn round_trip_of_every_message() {
         exclusive: None,
         job_acks: Vec::new(),
         retired_acks: Vec::new(),
+        unknown_jobs: Vec::new(),
         log_grant: None,
         beat_now: false,
     });

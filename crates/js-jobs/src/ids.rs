@@ -2,7 +2,7 @@
 //! jobs, and where minted ids come from.
 //!
 //! A job id ([`JobId`], defined in `js-types` so that the pure cores name the same type) is
-//! the client's (1 to 63 bytes of letters, digits, `.`, `_` and `-`) or 128 bits the store
+//! the client's (1 to 100 bytes of letters, digits, `.`, `_` and `-`) or 128 bits the store
 //! mints, written as 32 lowercase hex digits, which is itself a valid job id. An
 //! allocation id is 128 bits minted at every placement. Minted bits come from an [`IdSource`]
 //! the store is given: [`RandomIds`] in a service, a scripted source in tests. Nothing here

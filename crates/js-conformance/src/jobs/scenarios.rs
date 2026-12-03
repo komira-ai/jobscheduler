@@ -16,6 +16,12 @@ use crate::Verdict;
 
 pub(super) type Client = JobServiceClient<Channel>;
 
+/// The message of a submit whose job id `bad id!` has a byte outside the alphabet at offset 3.
+const BAD_ID_AT_3: &str = concat!(
+    "field: spec.jobId: has a byte other than a letter, a digit, ",
+    "'.', '_' or '-' at offset 3"
+);
+
 /// One behaviour every job service must have, named in the suite's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scenario {
@@ -48,12 +54,14 @@ pub enum Scenario {
     ClientIsRecorded,
     /// A job with a retry policy whose host is lost while it is placed, starting or running
     /// is queued again with its attempt in the history, waits for its backoff, runs its next
-    /// attempt and ends there; when the attempts run out, or the job has no policy, it ends
-    /// lost.
+    /// attempt and ends there; when the attempts run out, or the policy is one attempt, it
+    /// ends lost. A job with no policy is requeued at once as the same job until it has run
+    /// four attempts, and the next loss ends it lost.
     RetryOnHostLoss,
     /// A job with a retry policy whose start fails for a cause of its host is retried as a
-    /// lost host is; when the attempts run out, or the job has no policy, it ends failed to
-    /// start.
+    /// lost host is; when the attempts run out, or the policy is one attempt, it ends failed
+    /// to start. A job with no policy is requeued at once until it has run four attempts, and
+    /// the next failed start ends it failed to start.
     RetryOnStartFailure,
     /// A job that exits with a nonzero code ends failed after its first attempt, whatever
     /// its retry policy.
@@ -611,7 +619,7 @@ async fn errors_are_stable<H: JobHarness>(harness: &mut H, notes: &mut Notes) {
     notes.refused(
         "SubmitJob with a malformed id",
         answer,
-        (Code::InvalidArgument, "field: spec.jobId"),
+        (Code::InvalidArgument, BAD_ID_AT_3),
     );
     for (what, wall) in [("0", Some(0)), ("none", None)] {
         let limited = JobSpec {

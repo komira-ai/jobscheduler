@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use js_agent::update_hook::params::KEYS;
 use js_agent::update_hook::{
-    ConnectParams, MIN_CORDON_LEASE_SECS, POLL_SECS, Params, ParamsError, RELEASE_LINK_KEY,
-    STATE_ROOT_KEY, Settings, TOKEN_FILE_KEY, Timeouts,
+    AFTER_FORCE_KEY, ConnectParams, MIN_CORDON_LEASE_SECS, POLL_SECS, Params, ParamsError,
+    RELEASE_LINK_KEY, STATE_ROOT_KEY, Settings, TOKEN_FILE_KEY, Timeouts,
 };
 use js_testkit::dir::TestDir;
 
@@ -19,7 +19,7 @@ const CORDON: &str = concat!(
 const SETTINGS: &str = concat!(
     "unit = \"js-agent-crun.service\"\nstate_dir = \"/var/lib/js-agent-update\"\n",
     "release_link = \"/var/lib/hostkeeper/packages/js-agent/current\"\n",
-    "flags_file = \"/etc/js-agent/flags\"\ntoken_file = \"/etc/js-agent/token\"\n",
+    "flags_file = \"/etc/js-agent/flags\"\n",
     "state_root = \"/var/lib/js-agent/state\"\nruntime = \"crun\"\n",
     "prepare_timeout_secs = 3900\ncutover_timeout_secs = 4320\nverify_timeout_secs = 615\n",
     "rollback_timeout_secs = 8220\ncleanup_timeout_secs = 120\nverify_deadline_secs = 9000\n",
@@ -33,7 +33,7 @@ const RELEASES: &str = concat!(
     "\"updater.previous_version\" = \"1.3.2\"\n",
     "unit = \"js-agent-crun.service\"\nstate_dir = \"/var/lib/js-agent-update\"\n",
     "release_link = \"/var/lib/hostkeeper/packages/js-agent/current\"\n",
-    "flags_file = \"/etc/js-agent/flags\"\ntoken_file = \"/etc/js-agent/token\"\n",
+    "flags_file = \"/etc/js-agent/flags\"\n",
     "state_root = \"/var/lib/js-agent/state\"\nruntime = \"crun\"\n",
     "prepare_timeout_secs = 3900\ncutover_timeout_secs = 4320\nverify_timeout_secs = 615\n",
     "rollback_timeout_secs = 8220\ncleanup_timeout_secs = 120\nverify_deadline_secs = 9000\n",
@@ -94,9 +94,7 @@ fn the_manifest_keys_and_the_reserved_release_keys_are_read() {
             settings: Settings {
                 state_dir: PathBuf::from("/var/lib/js-agent-update"),
                 unit: "js-agent-crun.service".to_owned(),
-                helper_unit: None,
                 pf_unit: None,
-                socket_group: None,
                 runtime: "crun".to_owned(),
                 timeouts: Timeouts {
                     prepare: 3900,
@@ -120,8 +118,8 @@ fn the_manifest_keys_and_the_reserved_release_keys_are_read() {
             target_version: "1.4.0".to_owned(),
             previous_version: Some("1.3.2".to_owned()),
             state_root: PathBuf::from("/var/lib/js-agent/state"),
-            token_file: PathBuf::from("/etc/js-agent/token"),
             scratch_root: None,
+            after_force: false,
         }
     );
 }
@@ -133,7 +131,27 @@ fn the_manifest_keys_and_the_reserved_release_keys_are_read() {
 /// `KEYS` lists that the hook never requires.
 #[test]
 fn every_key_of_the_list_is_required_and_nothing_else_is() {
-    assert_eq!(KEYS.len(), 17);
+    assert_eq!(
+        KEYS,
+        [
+            "unit",
+            "state_dir",
+            "release_link",
+            "flags_file",
+            "state_root",
+            "runtime",
+            "cordon_lease_secs",
+            "cordon_max_secs",
+            "drain_wait_secs",
+            "defer_retry_secs",
+            "prepare_timeout_secs",
+            "cutover_timeout_secs",
+            "verify_timeout_secs",
+            "rollback_timeout_secs",
+            "cleanup_timeout_secs",
+            "verify_deadline_secs",
+        ]
+    );
     for key in KEYS {
         match refused(&good_but(key, "")) {
             ParamsError::Missing(missing) => assert_eq!(missing, key),
@@ -142,6 +160,8 @@ fn every_key_of_the_list_is_required_and_nothing_else_is() {
     }
     let extra = format!("{}something_else = \"x\"\n", good());
     assert!(Params::parse(&extra).is_ok());
+    let retired = format!("{}token_file = \"/etc/js-agent/token\"\n", good());
+    assert!(Params::parse(&retired).is_ok());
     assert_eq!(RELEASE_LINK_KEY, "release_link");
 }
 
@@ -180,6 +200,37 @@ fn the_promotion_ceiling_is_read_when_quoted() {
         Params::parse(&text).unwrap().promotion_ceiling_secs,
         Some(3600)
     );
+}
+
+/// `updater.after_force`, which hostkeeper sets on the steps of the next update after a force,
+/// is read as the boolean it is, and as `false` when it is absent (every update with no force
+/// before it, and every updater that does not know the key). Any other value is refused naming
+/// the key, the key bare (a table) as every other reserved key.
+///
+/// Catches a hook that ignores the key, reads an absent key as a force, or takes a string
+/// `"true"` for one.
+#[test]
+fn after_force_is_read_as_a_boolean_and_false_when_absent() {
+    assert_eq!(AFTER_FORCE_KEY, "updater.after_force");
+    assert!(!Params::parse(&good()).unwrap().after_force);
+    for (value, read) in [("true", true), ("false", false)] {
+        let text = format!("{}\"updater.after_force\" = {value}\n", good());
+        assert_eq!(Params::parse(&text).unwrap().after_force, read, "{value}");
+    }
+    for value in ["\"true\"", "1", "0.5"] {
+        let text = format!("{}\"updater.after_force\" = {value}\n", good());
+        let refused = refused(&text);
+        assert!(
+            matches!(&refused, ParamsError::NotBoolean(key) if key == AFTER_FORCE_KEY),
+            "{value}: {refused:?}"
+        );
+        assert_eq!(
+            refused.to_string(),
+            "params key \"updater.after_force\" must be true or false"
+        );
+    }
+    let bare = format!("{}updater.after_force = true\n", good());
+    assert!(matches!(refused(&bare), ParamsError::NotScalar(key) if key == "updater"));
 }
 
 #[test]
@@ -447,33 +498,45 @@ fn a_retry_of_zero_seconds_means_try_again_at_once() {
     assert_eq!(Params::parse(&text).unwrap().defer_retry_secs, 0);
 }
 
-/// The state root and the token file are the agent's own flags by name; the server, the
-/// certificate and the host id are not params keys (they come from the flags file).
+/// The state root is the agent's own flag by name; the server, the certificate and the host id
+/// are not params keys (they come from the flags file).
 #[test]
-fn the_state_root_and_the_token_file_are_params_and_the_server_is_not() {
-    assert_eq!(
-        [STATE_ROOT_KEY, TOKEN_FILE_KEY],
-        ["state_root", "token_file"]
-    );
+fn the_state_root_is_a_param_and_the_server_is_not() {
+    assert_eq!(STATE_ROOT_KEY, "state_root");
     let params = Params::parse(&good()).unwrap();
     assert_eq!(params.state_root, PathBuf::from("/var/lib/js-agent/state"));
-    assert_eq!(params.token_file, PathBuf::from("/etc/js-agent/token"));
     // A `server` key is just an unknown key: the flags file is where the server is named.
     let text = format!("{}server = \"https://leases.example:7300\"\n", good());
     assert!(Params::parse(&text).is_ok());
     assert_eq!(ConnectParams::default().server, None);
 }
 
+/// A manifest that still names the retired `token_file`, as one issued before hosts were
+/// identified by their certificate alone does, is read as one that does not: the key is ignored,
+/// whatever its value, and `KEYS` no longer lists it.
+///
+/// Catches a manifest of an earlier release that every step of the hook would refuse, and a
+/// `KEYS` that still requires a file nothing reads.
+#[test]
+fn a_manifest_that_still_names_token_file_is_accepted_and_the_key_is_not_required() {
+    assert_eq!(TOKEN_FILE_KEY, "token_file");
+    assert!(!KEYS.contains(&TOKEN_FILE_KEY));
+    let named = format!("{}token_file = \"/etc/js-agent/token\"\n", good());
+    assert_eq!(
+        Params::parse(&named).unwrap(),
+        Params::parse(&good()).unwrap()
+    );
+    let relative = format!("{}token_file = \"token\"\n", good());
+    assert_eq!(
+        Params::parse(&relative).unwrap(),
+        Params::parse(&good()).unwrap()
+    );
+}
+
 /// A path that is not absolute, or is not text, is refused by key.
 #[test]
 fn the_paths_of_the_table_must_be_absolute_text() {
-    for key in [
-        "state_dir",
-        "release_link",
-        "flags_file",
-        "token_file",
-        "state_root",
-    ] {
+    for key in ["state_dir", "release_link", "flags_file", "state_root"] {
         let relative = good_but(key, &format!("{key} = \"relative/path\""));
         assert!(
             matches!(refused(&relative), ParamsError::Relative(k) if k == key),
@@ -595,54 +658,35 @@ fn the_verify_deadline_covers_the_verify_bound_and_the_rollback_bound() {
     );
 }
 
+/// Asserts that a table of an earlier release, which names `helper_unit` and `socket_group` (the
+/// retired root helper's job and its socket group), is read as the same table without them, even
+/// with values the earlier rules refused: the keys are ignored like any other the hook does not
+/// read.
 #[test]
-fn the_helper_unit_is_optional_and_read_as_given() {
-    let with_helper = good_but(
-        "unit",
-        "unit = \"js-agent\"\nhelper_unit = \"js-agent.session\"",
-    );
-    let params = Params::parse(&with_helper).unwrap();
-    assert_eq!(params.settings.unit, "js-agent");
-    assert_eq!(
-        params.settings.helper_unit.as_deref(),
-        Some("js-agent.session")
-    );
-    assert_eq!(Params::parse(&good()).unwrap().settings.helper_unit, None);
-}
-
-#[test]
-fn a_helper_unit_that_is_not_a_plain_file_name_or_not_text_is_refused() {
-    for name in ["", ".", "..", "a/b", "/js-agent.session", "../js-agent"] {
-        let text = good_but(
-            "unit",
-            &format!("unit = \"js-agent\"\nhelper_unit = \"{name}\""),
-        );
-        assert!(
-            matches!(refused(&text), ParamsError::NotFileName(key) if key == "helper_unit"),
-            "{name:?}"
-        );
+fn a_table_that_still_names_the_helper_unit_and_the_socket_group_is_read_without_them() {
+    let without = Params::parse(&good_but("unit", "unit = \"js-agent\"")).unwrap();
+    for named in [
+        "helper_unit = \"js-agent.session\"\nsocket_group = \"_jsagent\"",
+        "helper_unit = \"a/b\"\nsocket_group = 7",
+    ] {
+        let text = good_but("unit", &format!("unit = \"js-agent\"\n{named}"));
+        assert_eq!(Params::parse(&text).unwrap(), without, "{named}");
     }
-    let text = good_but("unit", "unit = \"js-agent\"\nhelper_unit = 7");
-    assert!(matches!(refused(&text), ParamsError::NotText(key) if key == "helper_unit"));
 }
 
 #[test]
 fn the_pf_unit_is_optional_and_read_as_given() {
     let with_pf = good_but(
         "unit",
-        "unit = \"js-agent\"\nhelper_unit = \"js-agent.session\"\npf_unit = \"js-agent.pf-pool\"",
+        "unit = \"js-agent\"\npf_unit = \"js-agent.pf-pool\"",
     );
     let params = Params::parse(&with_pf).unwrap();
     assert_eq!(params.settings.pf_unit.as_deref(), Some("js-agent.pf-pool"));
-    assert_eq!(
-        params.settings.helper_unit.as_deref(),
-        Some("js-agent.session")
-    );
     assert_eq!(Params::parse(&good()).unwrap().settings.pf_unit, None);
 }
 
 /// Catches a pf job's label that would put its plist outside the release tree's
-/// `Library/LaunchDaemons`: the rule is `helper_unit`'s.
+/// `Library/LaunchDaemons`.
 #[test]
 fn a_pf_unit_that_is_not_a_plain_file_name_or_not_text_is_refused() {
     for name in ["", ".", "..", "a/b", "/js-agent.pf-pool", "../js-agent"] {
@@ -659,45 +703,23 @@ fn a_pf_unit_that_is_not_a_plain_file_name_or_not_text_is_refused() {
     assert!(matches!(refused(&text), ParamsError::NotText(key) if key == "pf_unit"));
 }
 
-/// `good()` with the Mac's host setup keys `extra` (whole lines) added.
+/// `good()` with the Mac's host setup key `extra` (whole lines) added.
 fn with_setup(extra: &str) -> String {
     format!("{}{extra}\n", good())
 }
 
-/// Asserts that `socket_group` and `scratch_root` are optional, absent from `good()`, and read
-/// as given when a Mac's manifest names them.
+/// Asserts that `scratch_root` is optional, absent from `good()`, and read as given when a Mac's
+/// manifest names it.
 #[test]
-fn the_host_setup_keys_are_optional_and_read_as_given() {
+fn the_scratch_root_is_optional_and_read_as_given() {
     let plain = Params::parse(&good()).unwrap();
-    assert_eq!(plain.settings.socket_group, None);
     assert_eq!(plain.scratch_root, None);
-    let params = Params::parse(&with_setup(
-        "socket_group = \"_jsagent\"\nscratch_root = \"/var/lib/js-agent/scratch\"",
-    ))
-    .unwrap();
-    assert_eq!(params.settings.socket_group.as_deref(), Some("_jsagent"));
+    let params =
+        Params::parse(&with_setup("scratch_root = \"/var/lib/js-agent/scratch\"")).unwrap();
     assert_eq!(
         params.scratch_root,
         Some(PathBuf::from("/var/lib/js-agent/scratch"))
     );
-}
-
-/// Asserts that a `socket_group` that is not a group name (empty, white space, a slash, a colon)
-/// or not text is refused, naming the key, and that one of each allowed kind of character is
-/// read.
-#[test]
-fn a_socket_group_that_is_not_a_group_name_or_not_text_is_refused() {
-    for name in ["", "js agent", "a/b", "js:agent"] {
-        let text = with_setup(&format!("socket_group = \"{name}\""));
-        assert!(
-            matches!(refused(&text), ParamsError::NotGroupName(key) if key == "socket_group"),
-            "{name:?}"
-        );
-    }
-    let text = with_setup("socket_group = 7");
-    assert!(matches!(refused(&text), ParamsError::NotText(key) if key == "socket_group"));
-    let params = Params::parse(&with_setup("socket_group = \"_js-Agent.2\"")).unwrap();
-    assert_eq!(params.settings.socket_group.as_deref(), Some("_js-Agent.2"));
 }
 
 /// Asserts that a `scratch_root` that is not a plain mount path (not plain, with white

@@ -1137,7 +1137,6 @@ dependencies = [
  "js-agent-wire",
  "js-bundle",
  "js-caps",
- "js-cli",
  "js-client",
  "js-contain",
  "js-jobs",
@@ -1160,6 +1159,7 @@ dependencies = [
  "js-update-hook",
  "js-vm-lease",
  "libc",
+ "nix 0.31.3",
  "objc2",
  "objc2-foundation",
  "objc2-open-directory",
@@ -1167,6 +1167,7 @@ dependencies = [
  "prost",
  "rcgen",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -1243,6 +1244,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-blackbox"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "js-client",
+ "js-lease-server",
+ "js-system-clock",
+ "js-testkit",
+ "js-types",
+ "rcgen",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "js-bundle"
 version = "0.1.0"
 dependencies = [
@@ -1306,13 +1322,11 @@ dependencies = [
  "hyper",
  "js-client",
  "js-conformance",
- "js-lease-server",
+ "js-job-surface",
  "js-proto",
  "js-testkit",
- "js-types",
  "prost",
  "prost-reflect",
- "rcgen",
  "rustix",
  "serde_json",
  "thiserror",
@@ -1329,6 +1343,7 @@ dependencies = [
  "hyper-util",
  "js-agent-wire",
  "js-conformance",
+ "js-job-surface",
  "js-proto",
  "js-testkit",
  "nix 0.31.3",
@@ -1433,6 +1448,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-fake-mount-provider"
+version = "0.1.0"
+dependencies = [
+ "hyper-util",
+ "js-proto",
+ "js-testkit",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
 name = "js-guest"
 version = "0.1.0"
 dependencies = [
@@ -1489,6 +1515,17 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "js-job-surface"
+version = "0.1.0"
+dependencies = [
+ "js-proto",
+ "js-testkit",
+ "prost",
+ "prost-types",
+ "thiserror",
 ]
 
 [[package]]
@@ -1648,10 +1685,8 @@ dependencies = [
 name = "js-mac-provision"
 version = "0.1.0"
 dependencies = [
- "clap",
  "js-mac-session",
  "js-testkit",
- "rustix",
  "thiserror",
 ]
 
@@ -1659,24 +1694,9 @@ dependencies = [
 name = "js-mac-session"
 version = "0.1.0"
 dependencies = [
- "clap",
- "core-foundation",
- "hex",
  "js-testkit",
- "js-types",
  "libc",
- "objc2",
- "objc2-foundation",
- "objc2-open-directory",
  "rustix",
- "security-framework",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "time",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -2102,6 +2122,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-virtualization",
  "plist",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -4233,12 +4254,13 @@ dependencies = [
  "js-client",
  "js-elastic",
  "js-handover-check",
+ "js-job-surface",
  "js-lease-server",
  "js-mac-provision",
- "js-mac-session",
  "js-oci",
  "js-proto",
  "js-testkit",
+ "js-types",
  "js-update-hook",
  "lzma-rs",
  "md-5",

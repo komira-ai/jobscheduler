@@ -83,10 +83,10 @@ async fn an_operator_settles_a_named_host_under_the_brake() {
 }
 
 // Every refusal of the route, each writing nothing: no token is a 401; a name that is no host
-// id is a 400; a host with a row is a 409 `host-present`; a store that fails is a 503
-// `state-write-failed`; a server without the job tables does not serve the route. Catches a
-// settlement of a present host, a route open without the token, and a store failure answered
-// as a settlement.
+// id is a 404 `unknown-host`; a host with a row is a 409 `host-present`; a store that fails is
+// a 503 `state-write-failed`; a server without the job service is a 404 `unknown-host`.
+// Catches a settlement of a present host, a route open without the token, and a store failure
+// answered as a settlement.
 #[tokio::test]
 async fn the_route_refuses_without_writing() {
     let mut rig = clocked_rig("absent_refusals", false, JobLimits::DEFAULT);
@@ -99,10 +99,10 @@ async fn the_route_refuses_without_writing() {
         settle(&rig, "host-b", None).await.0,
         StatusCode::UNAUTHORIZED
     );
-    let (status, body) = settle(&rig, "Host-B", bearer()).await;
+    let unknown = json!({"error": "unknown-host"});
     assert_eq!(
-        (status, &body["error"]),
-        (StatusCode::BAD_REQUEST, &json!("bad-request"))
+        settle(&rig, "Host-B", bearer()).await,
+        (StatusCode::NOT_FOUND, unknown.clone())
     );
     let present = json!({"error": "host-present"});
     assert_eq!(
@@ -119,8 +119,10 @@ async fn the_route_refuses_without_writing() {
     assert_eq!(rig.states(&absent), placed);
 
     let without = job_rig::rig("absent_no_tables", false);
-    let (status, _) = settle(&without, "host-b", bearer()).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        settle(&without, "host-b", bearer()).await,
+        (StatusCode::NOT_FOUND, unknown)
+    );
 }
 
 // A hello of the host lands between the settlement's read of its row and its first commit:

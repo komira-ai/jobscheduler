@@ -2,7 +2,7 @@
 //! go down in a reply, the [`HeldJob`]s and their [`JobResult`]s that go up in a heartbeat,
 //! and the [`JobResultAck`] that answers one.
 //!
-//! They ride in protocol major 1 beside the lease and run messages and are announced by the
+//! They are the work messages of protocol major 1 and are announced by the
 //! hello capability [`PER_JOB_CAPABILITY`] (see [`crate::protocol`]): a server sends a
 //! `job_start` or `job_stop` only to an agent that reported it. A job start names no lease
 //! and carries no time left in one: the wall limit is the job's own, counted by the agent
@@ -11,8 +11,9 @@
 //! job; the allocation id is new at every placement.
 //!
 //! A job the agent started from a `job_start` is listed in `jobs` alone and its result in
-//! `jobs[].result` alone, never in the `held` runs or the `results` of the same heartbeat, so
-//! a lease server that knows no job ids never sees one.
+//! `jobs[].result` alone. The `held` and `results` lists of a heartbeat stay on the wire
+//! because every previous release sends and reads them; an agent of this release sends them
+//! empty.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ use js_types::{Arch, JobNetwork, Os, PortMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, At};
+use crate::class::{EgressClass, PrincipalClass};
 use crate::command::Isolation;
 use crate::error::{Rule, ValidationError};
 use crate::files::{self, RunFile};
@@ -46,11 +48,16 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// remembers the fences of the jobs it stopped, was told to stop or saw end (the newest of
 /// them, a bounded number), keeps them in its state root across a restart, and runs
 /// nothing for a start whose fence is among them (a stop that names no allocation retires
-/// every fence of the job). The same job id under a new allocation is a new fence and
-/// runs. Such an agent also stops every job it holds after a bounded silence of the
-/// server, and retires their fences. An agent without it promises neither: it may judge a
-/// start by its job id alone, and it runs its jobs through any silence until their wall
-/// limits. A server tells the two apart by this capability; nothing else on the wire
+/// every fence of the job, but for a [`StopReason::Replaced`] one of a job whose ended
+/// attempt the agent holds the fence of, which is for that attempt and retires nothing
+/// more). The
+/// same job id under a new allocation is a new fence and
+/// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
+/// it holds that wait to start are not started and their fences are retired, and the starts
+/// that reach it while the silence lasts are refused. Its running jobs run on through the
+/// silence, and are stopped only when it also reports [`SILENCE_BOUND_CAPABILITY`] and the
+/// welcome set a silence limit. An agent without it promises none of this: it may judge a start by its job id
+/// alone. A server tells the two apart by this capability; nothing else on the wire
 /// changes.
 pub const START_FENCE_CAPABILITY: &str = "start-fence";
 
@@ -69,6 +76,18 @@ pub const HOST_JOBS_CAPABILITY: &str = "host-jobs";
 /// waiting for its next heartbeat. An agent without it waits the interval after every reply,
 /// so a server never holds its heartbeat: a held reply would stretch its interval.
 pub const HELD_BEAT_CAPABILITY: &str = "held-beat";
+
+/// The hello capability of an agent that stops its jobs before the server's silence limit.
+/// Its value is `true`. A server that ends a silent host's jobs as lost tells such an agent
+/// its limit in the welcome ([`crate::Welcome::silence_limit_ms`]), and ends the host's jobs
+/// for its silence only at that limit and only while that welcome's session stands. The
+/// agent counts the silence from the last welcome or heartbeat the server answered `200`,
+/// also across a restart of its process (the count is kept in its state root), and before the
+/// limit runs out by that count it stops every job it holds, so that none still runs once the
+/// server has ended it and its client may run it again elsewhere. A server never ends for
+/// silence a job of a host whose agent does not report it: such an agent may keep its running
+/// jobs through any silence. Nothing else on the wire changes.
+pub const SILENCE_BOUND_CAPABILITY: &str = "silence-bound";
 
 /// The hello capability of an agent that admits a job start from the job service by the job
 /// service's own placement. Its value is `true`. Such an agent does not refuse a
@@ -290,6 +309,19 @@ pub struct JobStartSpec {
         deserialize_with = "log_sink::lenient"
     )]
     pub sizing: Option<StartSizing>,
+    /// Which allow-list the job reaches at the level `allow-list` ([`EgressClass`]): absent
+    /// for the host's (`--egress-allow`), `target` for the class `target`'s
+    /// (`--egress-target-allow`). The server sends it only with the level `allow-list`, and
+    /// only to a host whose hello reports [`crate::EGRESS_TARGET_CAPABILITY`]: an agent that
+    /// predates the field ignores it and would give the job the host's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the job is trusted ([`PrincipalClass`]), which the
+    /// agent passes to the providers of the job's layers and mounts with each source. Absent
+    /// when the server sends none; a provider reads a source without it as untrusted. An agent
+    /// that predates the field ignores it, and its providers then see no class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<PrincipalClass>,
 }
 
 impl JobStartSpec {
@@ -481,6 +513,30 @@ pub struct JobResult {
         deserialize_with = "log_sink::lenient"
     )]
     pub memory_series: Option<MemorySeries>,
+    /// Whether the kernel's OOM killer ended the job because its host ran short of memory,
+    /// not for a memory limit inside its lease: set beside a `failed` outcome, whose exit
+    /// status (137, a kill) it keeps, by an agent that tells the two kills apart (on the
+    /// `crun` runtime, from the lease cgroup's `memory.events`). The server then ends the
+    /// attempt for its host's memory and runs the job again on another host
+    /// (`docs/design/memory-over-time.md`, build step 1a). Left out of the text when false.
+    /// Never part of the result's acceptance: a value that is not a boolean reads as false.
+    /// A server from before the field ignores it, and a result from an agent from before it
+    /// reads as false, so its kill stays a plain failure.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_flag"
+    )]
+    pub host_memory: bool,
+}
+
+/// Decodes an optional flag leniently ([`log_sink::lenient`]): a value that is not a boolean
+/// reads as false, so it never fails the result around it.
+fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    log_sink::lenient(deserializer).map(|flag: Option<bool>| flag.unwrap_or(false))
 }
 
 /// What one job used while it ran, as its host read it from the job's control group once it
@@ -636,11 +692,13 @@ pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
 /// most the job's group held over `granularity_secs` seconds of its run, in order from its
 /// start, in MiB rounded up ([`MEMORY_SERIES_BYTES_PER_POINT`]).
 ///
-/// Non-file memory is `memory.current - (file - shmem)` of the group's `memory.stat`: its
-/// anonymous and kernel memory and its shared memory and tmpfs pages, which the kernel cannot
-/// drop, and none of the page cache of the files it read, which it can. On a Mac, which runs a
-/// job as the processes of an account, it is their physical footprint together, which counts
-/// no file page either. The agent samples it about once a second while the job runs.
+/// Non-file memory is `memory.current - (file - shmem) - slab_reclaimable` of the group's
+/// `memory.stat`: its anonymous memory, the kernel memory the kernel cannot free and its shared
+/// memory and tmpfs pages, which the kernel cannot drop, and none of the page cache of the files
+/// it read or of its reclaimable slab, which it can (an agent of an earlier release counts the
+/// reclaimable slab as held). On a Mac, which runs a job as the processes of an account, it is
+/// their physical footprint together, which counts no file page either. The agent samples it
+/// about once a second while the job runs.
 ///
 /// The series starts at one second a point. Each time a run outlasts its points, neighbouring
 /// points are combined in pairs by their maximum and the granularity doubles, as a
@@ -771,6 +829,22 @@ pub struct HeldJob {
     /// The job's result, once it has ended, until a [`JobResultAck`] names the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<JobResult>,
+    /// The memory the running job holds now, in bytes: the last point of the memory series
+    /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
+    /// runtime's polls of its container: on Linux the non-file memory of its control group,
+    /// `memory.current - (file - shmem) - slab_reclaimable`; on a Mac the physical footprint
+    /// of its processes),
+    /// the most it held in the series' last span, a MiB a point. Sent only while the job is
+    /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new
+    /// sample for it. Telemetry, not checked: a value that is not a `u64` reads as absent and
+    /// never fails the heartbeat around it. Absent from an agent from before the field, and a
+    /// server from before it ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "log_sink::lenient"
+    )]
+    pub memory_bytes: Option<u64>,
 }
 
 impl HeldJob {
@@ -821,6 +895,39 @@ pub struct JobResultAck {
     pub job_id: String,
     /// The verdict.
     pub ack: Ack,
+}
+
+/// Why the server sends a [`crate::Command::JobStop`]: each is a record the server holds of
+/// the job (or, for the last two, of its own hold of a job it holds no record of), never the
+/// absence of one. A job the server holds no record of is not stopped for that; it is named in
+/// [`crate::HeartbeatReply::unknown_jobs`] instead and keeps running.
+///
+/// The agent stops the job whatever the reason, and an agent from before the field ignores
+/// it: the reason is what the agent tells its operator, never a second rule of what to stop.
+/// It only says which fences a stop of a job the agent does not hold retires: every fence of
+/// the job, but for a [`StopReason::Replaced`] stop of a job whose ended attempt the agent
+/// fenced, which is for that attempt alone.
+/// A reason this version does not know reads as [`StopReason::Unknown`], so a stop from a
+/// newer server is still a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// The job's client cancelled it.
+    Cancelled,
+    /// The server holds the job's end, or the end of the attempt this host ran (a retry
+    /// ended it, a start timeout, a loss).
+    Ended,
+    /// The server holds that the attempt of the job on this host ended and the job was sent
+    /// back to the queue, or placed again elsewhere: the copy this host runs is an old one.
+    Replaced,
+    /// The server holds no record of the job, and the host has listed it for longer than the
+    /// most any job may run (the server's `max_job_wall`).
+    OrphanExpired,
+    /// The server holds no record of the job, and an operator ended it on this host.
+    Operator,
+    /// A reason this version does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The `job_acks` of a reply: at most [`limits::MAX_RESULTS`], each a good job id, none

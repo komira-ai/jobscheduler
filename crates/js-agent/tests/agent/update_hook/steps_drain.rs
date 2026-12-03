@@ -3,13 +3,19 @@
 //! steps_resume.rs; both run over the rig of maintain_rig.rs.
 
 use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::time::Duration;
 
-use js_agent::lifecycle::hold::HOLD_FILE;
-use js_agent::update_hook::{Class, Done, Lease, LeaseError, Outcome, POLL_SECS, Reason, Report};
+use js_agent::lifecycle::hold::{self, HOLD_EXPIRES, HOLD_FILE, HOLD_TEXT, Hold};
+use js_agent::update_hook::step::{HOLD_REFRESH_SECS, HOLD_SECS};
+use js_agent::update_hook::{
+    Class, Clock, Done, Lease, LeaseError, Outcome, POLL_SECS, Reason, Report,
+};
 
 use super::fakes::{FACTS, START_MS};
 use super::maintain_rig::{
-    LEASE_SECS, Probe, RETRY_SECS, Rig, environment_failure, hello, note_text, set_job, succeeded,
+    LEASE_SECS, Probe, RETRY_SECS, Rig, environment_failure, hello, note_text, note_text_expiring,
+    set_job, succeeded,
 };
 
 /// The words of a drain that ran out of time.
@@ -164,9 +170,10 @@ fn a_deferred_drain_leaves_a_cordon_that_was_there_before() {
 }
 
 /// Asserts that a drain run twice is one cordon and one hold: the second finds the hold and
-/// writes nothing, asks for the cordon again and leaves its expiry, and the hold file's text
-/// (and so its note, which says no cordon was in force before) is the same. It catches a second
-/// drain that notes its own cordon as an operator's, or one that moves the expiry.
+/// writes it again with its own note, asks for the cordon again and leaves its expiry, and the
+/// hold file's text (and so its note, which says no cordon was in force before, and its expiry,
+/// the clock being where it was) is the same. It catches a second drain that notes its own
+/// cordon as an operator's, or one that moves the expiry.
 #[test]
 fn drain_twice_is_one_cordon_and_one_hold() {
     let rig = Rig::new("hook-drain-twice");
@@ -177,7 +184,7 @@ fn drain_twice_is_one_cordon_and_one_hold() {
     assert_eq!(probe.drain(&rig.params), succeeded());
     assert_eq!(rig.hold_text(), text);
     assert_eq!(rig.expiry(), expiry);
-    assert_eq!(probe.count("hold.hold"), 1);
+    assert_eq!(probe.count("hold.hold"), 2);
     assert_eq!(probe.count("lease.cordon"), 2);
 }
 
@@ -330,13 +337,13 @@ fn a_refused_first_read_fails_the_drain_before_the_hold() {
     probe.fail_lease(
         "lease.host",
         1,
-        LeaseError::Refused("host-credential-required".to_owned()),
+        LeaseError::Refused("host-certificate-required".to_owned()),
     );
     assert_eq!(
         probe.drain(&rig.params),
         environment_failure(
             Reason::LeaseUnreachable,
-            "refused: host-credential-required"
+            "refused: host-certificate-required"
         )
     );
     assert_eq!(rig.hold_text(), None);
@@ -489,4 +496,128 @@ fn every_change_of_a_drain_passes_a_kill_point_first() {
     assert_eq!(probe.drain(&late.params), deferred());
     probe.assert_gated(&DRAIN_CHANGES);
     assert_eq!(probe.count("gate"), 5);
+}
+
+/// Asserts that a drain writes the expiry line `expires_unix=` as the last line of the hold
+/// file, [`HOLD_SECS`] after the time the drain began (in whole seconds), and that the agent
+/// reads that hold as held until then and as lapsed from then on. It catches a drain that
+/// writes a hold with no end, which a run that never resumes would leave on the host for ever.
+#[test]
+fn drain_writes_an_expiry_hold_secs_after_it_began() {
+    let rig = Rig::new("hook-drain-expiry");
+    let probe = Probe::new(&rig);
+    assert_eq!(probe.drain(&rig.params), succeeded());
+    let expires = START_MS / 1000 + HOLD_SECS;
+    let text = rig.hold_text().unwrap();
+    assert_eq!(
+        text.lines().next_back(),
+        Some(format!("{HOLD_EXPIRES}{expires}").as_str())
+    );
+    let (root, owner) = (
+        rig.world.state_root(),
+        fs::metadata(rig.root()).unwrap().uid(),
+    );
+    assert_eq!(hold::read(&root, owner, expires - 1), Hold::Held);
+    assert_eq!(hold::read(&root, owner, expires), Hold::Lapsed(expires));
+}
+
+/// Asserts that a drain that finds the hold of an earlier run after it lapsed writes it again
+/// with the note it had and an expiry [`HOLD_SECS`] after the second drain began, so the agent
+/// reads the host as held again. It catches a drain that leaves a lapsed hold as it found it
+/// (the host then takes work while the drain says it is drained).
+#[test]
+fn a_drain_that_finds_a_lapsed_hold_writes_it_again_with_a_fresh_expiry() {
+    let rig = Rig::new("hook-drain-lapsed");
+    rig.world.cordon(900).unwrap();
+    let probe = Probe::new(&rig);
+    assert_eq!(probe.drain(&rig.params), succeeded());
+    let (root, owner) = (
+        rig.world.state_root(),
+        fs::metadata(rig.root()).unwrap().uid(),
+    );
+    let first = START_MS / 1000 + HOLD_SECS;
+    let later = HOLD_SECS + 100;
+    rig.world.pause(Duration::from_secs(later));
+    assert_eq!(
+        hold::read(&root, owner, START_MS / 1000 + later),
+        Hold::Lapsed(first)
+    );
+    assert_eq!(probe.drain(&rig.params), succeeded());
+    let fresh = START_MS / 1000 + later + HOLD_SECS;
+    assert_eq!(
+        rig.hold_text(),
+        Some(note_text_expiring(true, Some(FACTS), fresh))
+    );
+    assert_eq!(
+        hold::read(&root, owner, START_MS / 1000 + later),
+        Hold::Held
+    );
+}
+
+/// Asserts that a drain that finds a hold written without an expiry (an earlier drain's, or a
+/// person's) or with an expiry that is not a whole number writes it again with its note and an
+/// expiry, and drops a line it does not know. It catches a drain that leaves such a hold with
+/// no end, or one that forgets the note it carried.
+#[test]
+fn a_hold_without_a_usable_expiry_is_written_again_with_one() {
+    let expires = START_MS / 1000 + HOLD_SECS;
+    for (name, extra) in [("none", ""), ("unparsable", "expires_unix=soon\n")] {
+        let rig = Rig::new(&format!("hook-drain-no-expiry-{name}"));
+        let old = format!("{HOLD_TEXT}cordoned_before=true\nfacts=os=x\nnote=ignored\n{extra}");
+        hold::write_text(&rig.world.state_root(), &old).unwrap();
+        let probe = Probe::new(&rig);
+        assert_eq!(probe.drain(&rig.params), succeeded(), "{name}");
+        assert_eq!(
+            rig.hold_text(),
+            Some(note_text_expiring(true, Some("os=x"), expires)),
+            "{name}"
+        );
+        assert_eq!(probe.count("hold.hold"), 1, "{name}");
+    }
+}
+
+/// Asserts that a drain that waits for [`HOLD_REFRESH_SECS`] writes the hold again with an
+/// expiry [`HOLD_SECS`] after that time, once, each write after a kill point, and that the
+/// expiry it ends with is the renewed one. It catches a long drain that lets its own hold lapse
+/// while the work it waits for runs.
+#[test]
+fn a_long_drain_writes_the_hold_again_with_a_fresh_expiry() {
+    let rig = Rig::new("hook-drain-long");
+    rig.busy();
+    let probe = Probe::new(&rig);
+    let polls = HOLD_REFRESH_SECS / POLL_SECS;
+    let last = usize::try_from(polls).unwrap() + 5;
+    probe.at_pause(move |p, taken| {
+        if taken == last {
+            set_job(p.world, false);
+        }
+    });
+    assert_eq!(probe.drain(&rig.params), succeeded());
+    assert_eq!(probe.count("hold.hold"), 2);
+    let renewed = START_MS / 1000 + polls * POLL_SECS + HOLD_SECS;
+    assert_eq!(
+        rig.hold_text(),
+        Some(note_text_expiring(false, Some(FACTS), renewed))
+    );
+    let calls = probe.calls();
+    let at = calls.iter().rposition(|&c| c == "hold.hold").unwrap();
+    assert_eq!(calls[at - 1], "gate");
+}
+
+/// Asserts that a hold that cannot be written again while the drain waits fails the drain with
+/// `hold_failed` and the exact detail, the hold of the first write staying as it was. It catches
+/// a drain that goes on waiting when it can no longer renew its hold, or one that drops the
+/// failure.
+#[test]
+fn a_hold_that_cannot_be_renewed_fails_a_long_drain() {
+    let rig = Rig::new("hook-drain-renew-fails");
+    rig.busy();
+    let probe = Probe::new(&rig);
+    probe.fail("hold.hold", 2, "disk full");
+    assert_eq!(
+        probe.drain(&rig.params),
+        environment_failure(Reason::HoldFailed, "the hold file: disk full")
+    );
+    assert_eq!(probe.count("hold.hold"), 2);
+    assert_eq!(rig.hold_text(), Some(note_text(false, Some(FACTS))));
 }

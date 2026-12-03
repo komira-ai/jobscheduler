@@ -81,8 +81,7 @@ fn the_full_file_of_the_design_parses() {
 }
 
 /// Asserts the defaults of a pool that says nothing about them: `launch` is `plan`,
-/// `exec` is `container`, there is no idle time, the network is `default`, and the pool
-/// has no join token file. It catches a pool that launches by default, and a default
+/// `exec` is `container`, there is no idle time, and the network is `default`. It catches a pool that launches by default, and a default
 /// that drifts from the design.
 #[test]
 fn a_pool_that_says_nothing_launches_nothing_and_requires_the_container_contract() {
@@ -100,6 +99,18 @@ fn a_pool_that_says_nothing_launches_nothing_and_requires_the_container_contract
     assert!(shown.contains("launch: Plan"), "{shown}");
     assert!(shown.contains("network: Default"), "{shown}");
     assert_eq!(config.listen().to_string(), "127.0.0.1:0");
+}
+
+/// Asserts that a pool table without `boot_timeout` gets the scaler's default,
+/// `js_scaler::BOOT_TIMEOUT`. Catches a second copy of the default in the config reader that
+/// drifts from the scaler's.
+#[test]
+fn a_pool_without_boot_timeout_gets_the_scalers_default() {
+    let scratch = Scratch::new("config_boot_timeout_default");
+    let pool = PoolText::elastic(&scratch);
+    let config = load(&scratch, &file(&server_with_agents(&scratch), &[&pool])).unwrap();
+    let plan = config.elastic_pool().unwrap();
+    assert_eq!(plan.boot_timeout, js_scaler::BOOT_TIMEOUT);
 }
 
 /// Asserts that `exec = "none"` asks for no host contract, `exec = "sandbox-exec"` asks

@@ -22,6 +22,8 @@ const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
 /// mounts (a host path, a provider's, and a read-write provider's below it).
 fn start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image: format!("ubuntu:24.04@sha256:{HEX}"),

@@ -41,8 +41,8 @@
 //! found them, that pass failed no read and no write, and nothing waits from pass 2. A skipped
 //! pass would have placed nothing and written nothing, except what the clock alone changes,
 //! and what a host's load alone changes: a whole-host job's mark that turns at its drain time
-//! or at the end of a bar, a stored mark whose host's hello is waited for past the server's
-//! start plus the regain grace, the wall limit a backfill placement gets, a retried job whose
+//! or at the end of a bar, a stored mark whose host's hello is waited for past the wait its
+//! row stores, the wall limit a backfill placement gets, a retried job whose
 //! backoff ends (`jobs_retry`), a cordon that lapses, and the room a host's lower load
 //! reading leaves. Those are left to the next pass that runs, at the latest the tick's, which
 //! always runs ([`SchedPlacer::place_jobs_with`]). A skipped pass reads the store's feed when a
@@ -62,6 +62,7 @@ use js_state::Revision;
 use js_types::{HostId, Timestamp};
 
 use super::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
+use super::jobs_oldest::OldestQueued;
 use crate::place::SchedPlacer;
 
 /// What one pass over the queued jobs depended on besides the clock and pass 2, as it stood
@@ -142,6 +143,10 @@ impl PassMetrics for Watched<'_> {
         self.metrics.job_placed(waited);
     }
 
+    fn job_placed_as(&self, waited: Duration, class: js_jobs::JobClass) {
+        self.metrics.job_placed_as(waited, class);
+    }
+
     fn store_write_failed(&self) {
         self.failed.set(true);
         self.metrics.store_write_failed();
@@ -151,12 +156,12 @@ impl PassMetrics for Watched<'_> {
         self.metrics.refused(host, reason);
     }
 
-    fn curve_wait_expired(&self) {
-        self.metrics.curve_wait_expired();
-    }
-
     fn queue_status_written(&self) {
         self.metrics.queue_status_written();
+    }
+
+    fn oldest_queued(&self, oldest: OldestQueued) {
+        self.metrics.oldest_queued(oldest);
     }
 }
 
@@ -286,7 +291,9 @@ impl SchedPlacer {
 
     /// One pass over the queued jobs, under the pass's lock, on `tables`, that began when it
     /// found `now`: what it found is kept for the next [`SchedPlacer::place_jobs_if_changed`]
-    /// when the pass failed no write, and forgotten otherwise, so the next pass runs.
+    /// when the pass failed no write, and forgotten otherwise, so the next pass runs. The sizes
+    /// it changed are then written to the store ([`SchedPlacer::write_sizes`]). The pass tells
+    /// `metrics` first how many queued jobs `tables` hold, the jobs it examines.
     pub(crate) fn pass_seen<S: js_state::Store, I: IdSource>(
         &self,
         jobs: &JobStore<S, I>,
@@ -295,11 +302,14 @@ impl SchedPlacer {
         (tables, now): (Arc<Tables>, Seen),
     ) -> Result<Vec<JobId>, JobStoreError> {
         *lock(&self.seen) = None;
+        metrics.jobs_examined(tables.queued.len());
         let watched = Watched {
             metrics,
             failed: Cell::new(false),
         };
         let placed = self.place_queued(jobs, hosts, (starts, &watched), &tables);
+        // What the pass taught and placed is kept for the next server (`crate::sizes`).
+        self.write_sizes(jobs);
         if !watched.failed.get() {
             *lock(&self.seen) = Some(now);
         }
@@ -476,3 +486,7 @@ impl SchedPlacer {
 #[cfg(test)]
 #[path = "jobs_seen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "jobs_seen_class_tests.rs"]
+mod class_tests;

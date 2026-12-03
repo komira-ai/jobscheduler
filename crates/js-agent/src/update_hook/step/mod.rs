@@ -8,12 +8,13 @@
 //! is not there), loads and validates the record, and only then looks at the machine. The
 //! exceptions are the record of another target: `prepare` may read the unit's state, the release
 //! link, the handover file and the lease server to decide whether that record is superseded,
-//! finished or refused, and `rollback` rolls it back with the params it was written under (see
-//! [`supersede`]). Every
+//! finished, overtaken or refused, and `rollback` rolls it back with the params it was written
+//! under (see [`supersede`]). Every
 //! change to the record or through a port passes a kill point first
 //! ([`Ports::point`](super::Ports::point)), so that a test, and later the conformance harness,
 //! can end the step at any of them and run it again.
 
+mod bounded;
 mod cleanup;
 mod cutover;
 mod drain;
@@ -41,21 +42,26 @@ use super::{
     Params, PortError, Ports, Reason, Record, Report, StateError, Step, Units, validate,
 };
 
+pub use bounded::UPDATE_DRAIN_SECS;
 pub use cleanup::cleanup;
 pub use cutover::cutover;
 pub(crate) use cutover::{Life, life};
 pub use drain::drain;
+pub use held::{HOLD_REFRESH_SECS, HOLD_SECS};
+pub use helper::{RETIRED_HELPER, RETIRED_HELPER_PLIST};
 pub use host_setup::{
-    DATA_VOLUME, DISKUTIL, DSCL, DSEDITGROUP, FSTAB_LEFTOVER, MOUNT_POINT_MODE, QUOTA_TENTHS,
-    SCRATCH_VOLUME,
+    DATA_VOLUME, DISKUTIL, FSTAB_LEFTOVER, MOUNT_POINT_MODE, QUOTA_TENTHS, SCRATCH_VOLUME,
 };
 pub use prepare::prepare;
+pub(crate) use prepare::{
+    EGRESS_WORD, HANDOVER_WORD, IN_PLACE_WORD, neighbours_missing, stops_words,
+};
 pub use resume::{RESTART_HELLO_SECS, RESTART_STOP_SECS, resume};
 pub use rollback::rollback;
 pub use verify::verify;
 
-/// What the hook finds when it looks at a secret file: the join token file, or a file of the
-/// host's certificate and key.
+/// What the hook finds when it looks at a secret file: a file of the host's certificate and
+/// key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TokenFacts {
     /// Whether it is a regular file after following links.
@@ -66,8 +72,7 @@ pub struct TokenFacts {
     pub uid: u32,
 }
 
-/// How the token file and the host certificate and key files are looked at (see
-/// [`TokenFacts`]).
+/// How the host certificate and key files are looked at (see [`TokenFacts`]).
 pub type TokenFn = dyn Fn(&Path) -> io::Result<TokenFacts>;
 
 /// What the host setup of a Mac finds when it looks at a root it made (a link followed).
@@ -87,19 +92,20 @@ pub struct Env<'a> {
     /// The unit manager, the release link, the lease server, the agent's state root, time and
     /// the kill points.
     pub ports: Ports<'a>,
-    /// Runs the staged agent's `--version`, the staged `js-mac-provision` that loads the pool's
-    /// pf anchor on a Mac, `launchctl bootstrap`, and `systemctl` where the unit manager is
+    /// Runs the staged agent's `--version`, the staged `js-agent __pf-anchor` that loads the pool's
+    /// pf anchor on a Mac, `launchctl bootstrap` (the pf job's, on a rollback the previous release's, and the
+    /// retired helper's on a rollback to a release that still had one), and `systemctl` where the unit manager is
     /// systemd.
     pub runner: &'a dyn CommandRunner,
     /// Which unit manager runs the agent, and so which unit file a release carries.
     pub manager: Manager,
-    /// The user the hook runs as: the owner the join token file must have.
+    /// The user the hook runs as: the owner the host key may have besides root.
     pub euid: u32,
-    /// How the join token file and the host certificate and key files are looked at.
+    /// How the host certificate and key files are looked at.
     pub token: &'a TokenFn,
     /// The host certificate and key the host's flags file (`flags_file`) names, when it names
-    /// both; `None` when it names neither or cannot be read. A first install that has them
-    /// needs no join token (see `prepare`).
+    /// both; `None` when it names neither or cannot be read. A first install without them
+    /// defers (see `prepare`).
     pub host_identity: Option<&'a HostIdentity>,
     /// The host's flags file sets an egress ceiling (`--egress allow-list` or `open`), or
     /// cannot be read: the runs have network wiring, so an update hands them over only between
@@ -118,6 +124,9 @@ pub struct Env<'a> {
     /// The copy of the file system table an earlier release's host setup left beside it, which
     /// the host setup removes: [`FSTAB_LEFTOVER`] on a Mac.
     pub fstab_leftover: &'a Path,
+    /// The plist of the retired root helper job in the system's launch daemons directory, which
+    /// the cutover of a Mac removes: [`RETIRED_HELPER_PLIST`] on a Mac.
+    pub retired_helper_plist: &'a Path,
 }
 
 /// Everything `drain` and `resume` touch: the lease server's own-host routes, the hold file
@@ -173,6 +182,53 @@ fn lease_failure(error: LeaseError) -> Done {
     done
 }
 
+/// How a step ends when the lease server does not answer as asked.
+#[derive(Clone, Copy)]
+pub(super) enum OnLease {
+    /// Every error fails the step ([`lease_failure`]): `rollback`, which has no deferral, and
+    /// `cutover` once its stop is begun.
+    Fail,
+    /// A server that was not reached, or ended the connection before its answer
+    /// ([`LeaseError::Unreachable`]: down, or restarting, as it is in every release of the job
+    /// service), defers the step (75, `lease_unreachable`, class environment), retried after
+    /// `retry_secs`; every other error fails it as [`OnLease::Fail`] does, a refusal by a server
+    /// that answered among them. For `prepare`, and `cutover` before its stop: nothing
+    /// irreversible has happened, so the step can be run again once the server answers.
+    Defer {
+        /// The `defer_retry_secs` of the params.
+        retry_secs: u64,
+    },
+}
+
+impl OnLease {
+    /// The deferring kind, with the retry the params ask for.
+    fn defer(params: &Params) -> Self {
+        Self::Defer {
+            retry_secs: params.defer_retry_secs,
+        }
+    }
+
+    /// How the step ends on `error`.
+    fn end(self, error: LeaseError) -> Done {
+        match (self, error) {
+            (Self::Defer { retry_secs }, LeaseError::Unreachable(text)) => Done {
+                outcome: Outcome::Deferred,
+                report: Report {
+                    reason: Some(Reason::LeaseUnreachable),
+                    class: Class::Environment,
+                    retry_after_secs: Some(retry_secs),
+                    detail: Some(format!(
+                        "{text}: the lease server did not answer (it may be restarting); nothing \
+                         was stopped, and the step can run again once it answers"
+                    )),
+                    ..Report::default()
+                },
+            },
+            (_, error) => lease_failure(error),
+        }
+    }
+}
+
 /// The hold file could not be read, written or ended: the state root's matter, not the
 /// release's.
 fn hold_failure(error: PortError) -> Done {
@@ -196,7 +252,7 @@ fn open_state(env: &Env<'_>, params: &Params) -> Result<(Held, Option<Record>), 
 /// [`open_state`] without the rules: the record as it was loaded, for `prepare` and `rollback`
 /// to judge themselves (see [`supersede`]).
 fn open_unchecked(env: &Env<'_>, params: &Params) -> Result<(Held, Option<Record>), Done> {
-    helper::refuse_without_launchd(env, params)?;
+    host_setup::refuse_without_launchd(env, params)?;
     pf::refuse_without_launchd(env, params)?;
     let held = Held::open_or_make(&params.settings.state_dir, env.stat).map_err(state_failure)?;
     let record = held.load().map_err(state_failure)?;

@@ -6,9 +6,10 @@
 //! `server.backfill_margin`), the CPU slack (`--cpu-slack`, js-sched's default 1.1x unless given) and the share of each
 //! host's memory it may book (`memory_schedulable_percent` of the pool). The registry
 //! tells it of every hello, accepted heartbeat and host it forgets as they happen
-//! ([`Placer::host_up`], [`Placer::heard`], [`Placer::host_gone`]), so the engine's picture
-//! of the hosts follows the registry's without being rebuilt; a heartbeat's load reading
-//! reaches the engine there, as the registry vetted and converted it.
+//! ([`Placer::host_up`], [`Placer::heard`], [`Placer::jobs_memory`], [`Placer::host_gone`]),
+//! so the engine's picture of the hosts follows the registry's without being rebuilt; a
+//! heartbeat's load reading, and what its running jobs hold, reach the engine there, as the
+//! registry vetted and converted them.
 //!
 //! The engine places the queued jobs when the server holds the job tables
 //! ([`super::engine::jobs`]), and holds their allocations. A job that needs the whole host is
@@ -57,9 +58,6 @@ use super::telemetry::Telemetry;
 /// queued jobs, and follows the registry's hosts.
 pub struct SchedPlacer {
     pub(crate) clock: Arc<dyn Clock + Send + Sync>,
-    /// The placer's clock when it was made: the server's start, which the marks of the
-    /// whole-host jobs the store held then wait from for their hosts' hellos.
-    boot: FarmTime,
     engine: Mutex<Engine>,
     /// The registry's calls that found the engine held by a pass, in the order the registry
     /// made them, until the engine is next taken ([`SchedPlacer::engine`]). Its lock is a
@@ -100,7 +98,6 @@ impl SchedPlacer {
             kept: Mutex::default(),
             passes: Mutex::new(()),
             clock,
-            boot: now,
             outcomes: Mutex::default(),
             changes: AtomicU64::new(0),
             seen: Mutex::default(),
@@ -314,11 +311,6 @@ impl SchedPlacer {
         self.passes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The farm time of the placer's clock when the placer was made: the server's start.
-    pub fn boot(&self) -> FarmTime {
-        self.boot
-    }
-
     /// The farm time of the placer's clock now.
     pub fn now(&self) -> FarmTime {
         farm_time(&*self.clock)
@@ -385,6 +377,8 @@ enum Tell {
     Up(HostId, Shape, FarmTime),
     /// [`Placer::heard`], at the placer's time of the call.
     Heard(HostId, Option<NodeLoad>, FarmTime),
+    /// [`Placer::jobs_memory`], at the placer's time of the call.
+    JobsMemory(HostId, BTreeMap<String, u64>, FarmTime),
     /// [`Placer::host_gone`].
     Gone(HostId),
 }
@@ -398,6 +392,12 @@ impl Tell {
                 true
             }
             Tell::Heard(host, load, now) => engine.heard_changed(&host, load.as_ref(), now),
+            // Like a load reading, what the jobs hold is no change a pass waits for: the next
+            // pass that runs reads it.
+            Tell::JobsMemory(host, memory, now) => {
+                engine.jobs_memory_heard(&host, &memory, now);
+                false
+            }
             Tell::Gone(host) => {
                 engine.host_gone(&host);
                 true
@@ -416,6 +416,11 @@ impl Placer for SchedPlacer {
 
     fn heard(&self, host: &HostId, load: Option<&NodeLoad>) {
         self.tell(Tell::Heard(host.clone(), load.cloned(), self.now()));
+    }
+
+    fn jobs_memory(&self, host: &HostId, memory: &BTreeMap<String, u64>) {
+        let told = Tell::JobsMemory(host.clone(), memory.clone(), self.now());
+        self.tell(told);
     }
 
     /// Told to the engine only: a removed host's job allocations are freed by the job pass,

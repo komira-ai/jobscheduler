@@ -21,6 +21,8 @@ fn full() -> Wire {
         working_set_bytes: 7_000_000_789,
         active_file_bytes: 250_001,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: vec!["3-7".into(), "0-0".into()],
         clocks: vec![
@@ -69,6 +71,8 @@ fn back(load: &NodeLoad) -> Wire {
         working_set_bytes: load.memory_working_set_bytes,
         active_file_bytes: load.memory_active_file_bytes,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: load.actions_cpu_limited,
         covered: load.covered.iter().map(text).collect(),
         clocks: load
@@ -173,6 +177,8 @@ fn the_round_trip_holds_at_the_extremes_and_when_empty() {
         working_set_bytes: MAX_MEMORY_BYTES,
         active_file_bytes: MAX_MEMORY_BYTES,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: vec![big.clone()],
         clocks: vec![LeaseClock {

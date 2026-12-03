@@ -353,6 +353,82 @@ fn an_ended_runs_supervisor_that_is_still_exiting_is_not_killed_by_the_sweep() {
     assert_eq!((status.signal(), status.code()), (None, Some(0)));
 }
 
+/// A stand-in for the supervisor of the lease `name`, which its sidecar is made to name: a
+/// child of the test in a group of its own whose command line names the node (`sh`, which
+/// the `; true` keeps from replacing itself with `cat`, whose command line would not), still
+/// there until its stdin is closed, when it exits with status 0.
+fn named_supervisor(node: &Node, name: &str) -> std::process::Child {
+    use std::os::unix::process::CommandExt as _;
+    let child = std::process::Command::new("sh")
+        .args(["-c", "cat > /dev/null; true"])
+        .arg(&*node.dir)
+        .stdin(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .expect("sh");
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).expect("its stat");
+    let start: u64 = stat
+        .rsplit_once(')')
+        .and_then(|(_, after)| after.split_whitespace().nth(19))
+        .and_then(|field| field.parse().ok())
+        .expect("a start time");
+    let path = sidecar(node, name);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+    json["supervisor"] = serde_json::json!({ "pid": child.id(), "start": start });
+    std::fs::write(&path, json.to_string()).expect("write the sidecar");
+    child
+}
+
+/// Catches a node that, as its test ends, kills the supervisor of a run that has ended: the
+/// supervisor writes its exit record and then exits, and in a coverage build that exit writes
+/// a profile a kill would cut short, failing the merge of every profile of the run. Here the
+/// sidecar of an ended run names a stand-in for such a supervisor ([`named_supervisor`]).
+/// The node's ending names it and leaves it alone, and it then exits by itself, with status
+/// 0, not a signal.
+#[test]
+fn a_node_ending_leaves_a_supervisor_that_wrote_its_exit_record_to_exit() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let node = Node::new("ending-exiting");
+    let mut runtime = node.open();
+    let id = runtime
+        .create_and_start(&node.spec("r1-exit"))
+        .expect("started");
+    runtime.wait_ended(&id);
+    drop(runtime);
+    let mut exiting = named_supervisor(&node, &id.0);
+
+    let named = node.end_supervisors();
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].alive(), "signalled although its record is written");
+    drop(exiting.stdin.take());
+    let status = exiting.wait().expect("reaped");
+    assert_eq!((status.signal(), status.code()), (None, Some(0)));
+    drop(node);
+}
+
+/// Proves that a node ends the supervisor of a run still running as its test ends: the
+/// sidecar names a stand-in ([`named_supervisor`]) for the supervisor of a lease with no
+/// exit record, which the node's ending kills.
+#[test]
+fn a_node_ending_kills_the_supervisor_of_a_run_still_running() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let node = Node::new("ending-running");
+    let mut runtime = node.open();
+    let id = runtime
+        .create_and_start(&node.spec("r1-exit"))
+        .expect("started");
+    runtime.wait_ended(&id);
+    drop(runtime);
+    std::fs::remove_file(js_contain::oci::exit_record_path(&node.lease_of(&id.0)))
+        .expect("the record removed");
+    let mut running = named_supervisor(&node, &id.0);
+
+    drop(node);
+    let status = running.wait().expect("reaped");
+    assert_eq!(status.signal(), Some(9));
+}
+
 /// Proves a sidecar the runtime cannot read as its own is left and reported, and the
 /// runtime still opens and sweeps the good one beside it: garbage and a sidecar under
 /// another lease's name stay where they are. Catches a sweep that acts on, or stops at, a
@@ -381,6 +457,72 @@ fn a_malformed_sidecar_is_left_alone_and_reported() {
         .collect();
     assert_eq!(paths, [junk.clone(), moved.clone()]);
     assert!(junk.is_file() && moved.is_file());
+}
+
+/// Proves a lease whose sidecar a host's stop left torn (its name reached the disk and its body
+/// did not) is removed by the next open, its image's pin with it: of three staged leases, one
+/// sidecar is empty, one is JSON cut short, and one is that followed by zeroes; each is
+/// reported removed saying its sidecar was cut short, nothing of it is left, and no pin names
+/// it. A fourth, torn after the open, is removed by its run id. Catches a torn sidecar left
+/// alone as malformed, with its lease and its image's pin, for ever.
+#[test]
+fn a_lease_whose_sidecar_a_host_stop_left_torn_is_removed_with_its_pin() {
+    let node = Node::new("sweep-torn");
+    let mut dead = node.open();
+    let pin_of = |name: &str| node.scratch.join("oci-image-pins/leases").join(name);
+    let ids: Vec<RunHandle> = ["r1-exit", "r2-exit", "r3-exit"]
+        .iter()
+        .map(|run| staged(&node, &mut dead, run))
+        .collect();
+    let text = std::fs::read(sidecar(&node, &ids[1].0)).expect("read");
+    let cut = &text[..text.len() / 2];
+    let bodies = [Vec::new(), cut.to_vec(), [cut, &[0; 64][..]].concat()];
+    for (id, body) in ids.iter().zip(&bodies) {
+        assert!(pin_of(&id.0).is_file(), "{} pins its image", id.0);
+        std::fs::write(sidecar(&node, &id.0), body).expect("tear the sidecar");
+    }
+
+    let mut second = node.open();
+    let swept = second.swept().clone();
+    let removed: Vec<(&str, String)> = swept
+        .removed
+        .iter()
+        .map(|lease| (lease.run_id.as_str(), lease.reason.to_string()))
+        .collect();
+    let why = "its record does not hold: its sidecar is empty or cut short: the host stopped \
+               before it was written out";
+    assert_eq!(
+        removed,
+        [
+            ("r1-exit", why.to_owned()),
+            ("r2-exit", why.to_owned()),
+            ("r3-exit", why.to_owned())
+        ]
+    );
+    assert!(
+        swept.failed.is_empty() && swept.left.is_empty(),
+        "{swept:?}"
+    );
+    assert!(second.unread_leases().is_empty());
+    for id in &ids {
+        assert!(
+            left_of(&node, &id.0).is_empty(),
+            "{}: {:?}",
+            id.0,
+            left_of(&node, &id.0)
+        );
+        assert!(!pin_of(&id.0).exists(), "{} still pins its image", id.0);
+    }
+
+    let late = staged(&node, &mut dead, "r4-exit");
+    std::fs::write(sidecar(&node, &late.0), "").expect("tear the sidecar");
+    assert_eq!(second.remove_orphan("r4-exit"), Ok(true));
+    assert!(
+        left_of(&node, &late.0).is_empty(),
+        "{:?}",
+        left_of(&node, &late.0)
+    );
+    assert!(!pin_of(&late.0).exists());
 }
 
 /// Proves a lease of this agent whose sidecar a later agent rewrote in a form this one does not

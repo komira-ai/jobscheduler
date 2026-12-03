@@ -394,6 +394,9 @@ mod answers {
             cordon_expires_at_ms: Some(T0 + 300_000),
             taint_reason: "post-job-check-failed".to_owned(),
             agent_version: "0.1.0".to_owned(),
+            orphans: 2,
+            swap_bytes: Some(32 << 30),
+            agent_start_secs: Some(1_700_000_000),
         }
     }
 
@@ -539,6 +542,9 @@ mod answers {
                 cpu_series: None,
                 attempt: Some(2),
                 memory_series: None,
+                prediction: None,
+                started_at_ms: None,
+                class_name: None,
             }],
             next_page_token: "usage-page-3".to_owned(),
         }

@@ -19,9 +19,6 @@
 //! mac-root-tests` deletes what is left). The pool's state (its ledger) and the accounts'
 //! homes are made below the directory; the accounts' per-user folders are the system's, in
 //! `/private/var/folders`. Never run it on a production host.
-//!
-//! The file builds on every platform, so clippy reads it on Linux; run anywhere but macOS,
-//! each test stops at its first line.
 
 #![cfg(target_os = "macos")]
 
@@ -53,16 +50,21 @@ use serde_json::json;
 /// The variable naming the directory the tests work in.
 const ROOT: &str = "JS_NATIVE_PRIV_ROOT";
 
-// For real: a job on loopback, a run's output committed to the put ingest, and the VM
-// runtime.
+// For real: a job on loopback, a job that uses Metal, a job's mounts, the nice a job runs at, a
+// run's output put, and the VM runtime.
 #[path = "native_privileged/loopback.rs"]
 mod loopback;
+#[path = "native_privileged/metal.rs"]
+mod metal;
+#[path = "native_privileged/mount.rs"]
+mod mount;
+#[path = "native_privileged/nice.rs"]
+mod nice;
 #[path = "native_privileged/put.rs"]
 mod put;
 #[path = "native_privileged/vm.rs"]
 mod vm;
-/// The uids of the pool's slots: free on the machine, and outside the farm's range (600
-/// to 799).
+/// The uids of the pool's slots: free on the machine, outside the farm's range (600 to 799).
 const POOL_UIDS: std::ops::RangeInclusive<u32> = 4300..=4309;
 /// The prefix of the accounts' names.
 const ACCOUNT_PREFIX: &str = "kbf-acct-";
@@ -70,8 +72,7 @@ const NEEDS_ROOT: &str =
     "needs root: run the test binary as root (see the header of tests/native_privileged.rs)";
 /// The most polls a test makes for a run to end.
 const POLLS: u32 = 50_000_000;
-/// The most times a test lists the machine's processes while it waits for some to start
-/// (each listing runs a program).
+/// The most process listings (each runs a program) a test makes while it waits for some to start.
 const WATCHES: u32 = 20_000;
 
 /// Where the fixture keeps things: the pool's state and the accounts' homes.
@@ -84,6 +85,8 @@ struct Fixture {
 static FIXTURE: OnceLock<Fixture> = OnceLock::new();
 /// Gives every runtime a term of its own: a lease is never used twice.
 static TERMS: AtomicU64 = AtomicU64::new(1);
+/// Gives every bundle store a directory of its own: each test that runs a bundle opens one.
+static STORES: AtomicU64 = AtomicU64::new(1);
 
 fn fixture() -> &'static Fixture {
     FIXTURE.get_or_init(|| {
@@ -219,6 +222,7 @@ fn spec(fixture: &Fixture, run_id: &str, program: &str, args: &[&str]) -> RunSpe
             inputs: Vec::new(),
             outputs: Vec::new(),
             network: NetworkLevel::Off,
+            local_mounts: false,
             ports: Vec::new(),
         }),
         env: Vec::new(),
@@ -757,16 +761,10 @@ fn a_fork_bomb_stops_at_the_process_limit_and_the_kill_still_works() {
 
 /// The sealer of the Mac the test runs on: trees `root:wheel` with `uchg`, writable copies
 /// made by `clonefile`. The test runs as root, as the agent does.
-#[cfg(target_os = "macos")]
 fn mac_sealer() -> Arc<dyn Sealer> {
     use js_treestore::mac::{Clonefile, Fchflags, MacSealer, Owner};
 
     Arc::new(MacSealer::new(Owner::root(), Fchflags, Clonefile))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn mac_sealer() -> Arc<dyn Sealer> {
-    panic!("these tests run on macOS only");
 }
 
 /// The machine's own bundle host, except that it does not check the directories above the store:
@@ -818,14 +816,15 @@ impl BundleHost for Unwalked {
     }
 }
 
-/// The store of a Mac agent below the fixture's directory, checked by the production
+/// A new store of a Mac agent below the fixture's directory, checked by the production
 /// start checks and opened with the Mac's sealer, reaching registries through `client`.
 /// The store directory is searchable by every user (mode 0711), as the slot accounts read
 /// the trees in it.
 fn mac_store(fixture: &Fixture, client: js_oci::Client) -> Arc<Placer> {
+    let n = STORES.fetch_add(1, Ordering::SeqCst);
     let (store, scratch) = (
-        fixture.root.join("bundle-store"),
-        fixture.root.join("bundle-scratch"),
+        fixture.root.join(format!("bundle-store-{n}")),
+        fixture.root.join(format!("bundle-scratch-{n}")),
     );
     for (path, mode) in [(&store, 0o711), (&scratch, 0o700)] {
         fs::create_dir(path).unwrap();

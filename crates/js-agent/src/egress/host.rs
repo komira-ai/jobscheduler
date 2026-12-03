@@ -12,7 +12,7 @@
 //! instruction runs after the last step below, the default route.
 //!
 //! For a run whose container's first process is `pid` and whose job asked for `allow-list` or
-//! `open` ([`Egress::attach`]; a `none` job is not wired at all):
+//! `open` ([`Egress::attach`] and [`Egress::attach_classed`]; a `none` job is not wired at all):
 //!
 //! 1. take a /30 of the pool, and the names `jsvN` (host end) and `jspN` (job end);
 //! 2. open `/proc/<pid>/ns/net` once, keep the descriptor, and refuse the host's own
@@ -21,7 +21,10 @@
 //! 3. in the initial namespace: make the veth pair, turn IPv6 off on the host end, address the
 //!    host end and set it up;
 //! 4. add `jsvN` to the firewall's set of wired interfaces of its level: `jobifs` for
-//!    `allow-list`, `openifs` for `open`;
+//!    `allow-list`, `openifs` for `open`; for an `allow-list` run of the class `target`
+//!    ([`EgressClass`]) the set `targetifs` when the configuration has `--egress-target-allow`
+//!    entries, and none when it has none (the run is wired like the others and reaches
+//!    nothing: `set_of`);
 //! 5. move the job end into the namespace, named `eth0`;
 //! 6. enter that namespace with `nsenter` and, in one `ip -batch`: raise `lo`, give `eth0` no
 //!    IPv6 link-local address, address and raise it, and add the default route last;
@@ -46,9 +49,9 @@
 //! the same rules with no agent running. What the kernel cannot say is which run a wiring
 //! belongs to and at what level, so the agent keeps that in the egress store ([`super::store`]): the
 //! directory `egress` of the state root (`--state-root`), one record `<run>.json` per wired
-//! run (the run is the container's name), holding the run's block index, its level and its
-//! declared ports. [`Egress::attach`] writes the record once the wiring and the forwards
-//! stand (a failed write fails the attachment, which takes the wiring down), and
+//! run (the run is the container's name), holding the run's block index, its level, its class
+//! when it has one and its declared ports. [`Egress::attach`] writes the record once the wiring
+//! and the forwards stand (a failed write fails the attachment, which takes the wiring down), and
 //! [`Attachment::release`] removes it after the wiring is gone. A process that ends leaves
 //! both the wiring and the record ([`Attachment::leave`]; the crun runtime leaves the wiring
 //! of every run it still holds when it is dropped), and the next process takes them over:
@@ -58,8 +61,9 @@
 //!   of the host, and loads the firewall in one `nft -f` transaction that replaces both
 //!   tables and, in the same transaction, puts back the set member and the forwards of each
 //!   usable record. A record is usable when its level is one the ceiling allows (`allow-list`
-//!   always, `open` only under the ceiling `open`), each host port of its ports is one the
-//!   configuration forwards, and its block lies in the pool and is no other usable record's.
+//!   always, `open` only under the ceiling `open`; its class decides the set the interface goes
+//!   back in, `set_of`), each host port of its ports is one the configuration forwards, and
+//!   its block lies in the pool and is no other usable record's.
 //!   The kernel applies a transaction whole: a packet meets the old tables or the new ones,
 //!   never none, so a wired run is never left unfiltered and never loses its rules. Nothing
 //!   of the old tables' members or forwards is read: the records are the source;
@@ -91,13 +95,14 @@ use std::os::unix::fs::MetadataExt as _;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use js_agent_wire::EgressClass;
 use js_mac_session::disclaim::Program;
 use js_types::{JobNetwork, PortMap};
 use serde_json::Value;
 
 use super::config::{Config, Mode};
 use super::forward::{self, Forward};
-use super::ruleset::{self, IF_PREFIX, IFACE_SET, NAT_TABLE, OPEN_SET, TABLE};
+use super::ruleset::{self, IF_PREFIX, IFACE_SET, NAT_TABLE, OPEN_SET, TABLE, TARGET_SET};
 use super::store::{Record, Store};
 
 /// The name of the job's end of a pair before it is moved.
@@ -339,9 +344,10 @@ struct Inner {
 #[derive(Debug)]
 pub struct Attachment {
     inner: Arc<Inner>,
-    /// The block's index, the host end's name and the set it is in; none for a run that is
-    /// not wired (mode none, a `none` job) or once taken down.
-    wired: Option<(u32, String, &'static str)>,
+    /// The block's index, the host end's name and the set it is in (none for a run of the class
+    /// `target` when there are no target endpoints); none for a run that is not wired (mode
+    /// none, a `none` job) or once taken down.
+    wired: Option<(u32, String, Option<&'static str>)>,
     /// The host ports of the run's forwards; empty for a run with none.
     forwards: Vec<u16>,
     /// The run whose record in the store names this wiring; none for a run not wired, or one
@@ -523,15 +529,32 @@ impl Egress {
         }
     }
 
+    /// [`Egress::attach_classed`] for a run of no class: the host's list.
+    ///
+    /// # Errors
+    ///
+    /// As [`Egress::attach_classed`].
+    pub fn attach(
+        &self,
+        run: &str,
+        pid: u32,
+        level: JobNetwork,
+        ports: &[PortMap],
+    ) -> Result<Attachment, EgressError> {
+        self.attach_classed(run, pid, (level, None), ports)
+    }
+
     /// Wires the network namespace of the container whose first process is `pid`, for run
-    /// `run` (used in errors only), whose job asked for `level` and declared `ports`: its
-    /// interface goes in the set of that level (`jobifs` for `allow-list`, `openifs` for
-    /// `open`), and each port becomes a forward from the host's port to the job's address and
-    /// container port (step 7 of the module documentation). For a `none` job, and in mode
-    /// none, there is nothing to wire and the result is an attachment that does nothing; the
-    /// admission ([`super::admit`]) refuses a `none` job that declares ports, since a forward
-    /// needs a wired namespace. A port is trusted to be within the ceiling: the admission
-    /// held it to `--egress-forward-port`.
+    /// `run` (used in errors only), whose job asked for `level` (and, at `allow-list`, for the
+    /// egress `class`) and declared `ports`: its interface goes in the set of that level
+    /// (`jobifs` for `allow-list`, `openifs` for `open`; `targetifs` for the class `target` at
+    /// `allow-list`, and no set when there are no target endpoints, so the run reaches
+    /// nothing; `set_of`), and each port becomes a forward from the host's port to the job's
+    /// address and container port (step 7 of the module documentation). The class changes
+    /// nothing at `open`. For a `none` job, and in mode none, there is nothing to wire and the
+    /// result is an attachment that does nothing; the admission ([`super::admit`]) refuses a
+    /// `none` job that declares ports, since a forward needs a wired namespace. A port is
+    /// trusted to be within the ceiling: the admission held it to `--egress-forward-port`.
     ///
     /// The container's init must be waiting for its route (`OciConfig::route_wait`): the
     /// default route is the last thing made before the forwards.
@@ -543,11 +566,11 @@ impl Egress {
     /// [`EgressError::Rules`] for forwards that do not read back as loaded; the container is
     /// gone or shares the host's network namespace, the pool is full, or a program failed.
     /// Whatever was made is taken down again.
-    pub fn attach(
+    pub fn attach_classed(
         &self,
         run: &str,
         pid: u32,
-        level: JobNetwork,
+        (level, class): (JobNetwork, Option<EgressClass>),
         ports: &[PortMap],
     ) -> Result<Attachment, EgressError> {
         let inner = &self.inner;
@@ -558,11 +581,10 @@ impl Egress {
                 ceiling,
             });
         }
-        let set = match level {
-            JobNetwork::None => return Ok(Attachment::none(inner)),
-            JobNetwork::AllowList => IFACE_SET,
-            JobNetwork::Open => OPEN_SET,
-        };
+        if level.is_none() {
+            return Ok(Attachment::none(inner));
+        }
+        let set = set_of(&inner.config, (level, class));
         // A run whose record could not be named is refused before anything is made.
         if let Some(store) = &inner.store {
             store
@@ -591,6 +613,7 @@ impl Egress {
             let record = Record {
                 index,
                 level,
+                class,
                 ports: ports.to_vec(),
             };
             // Named before the write: a write that fails part way (its rename done, the sync
@@ -657,7 +680,7 @@ impl Attachment {
         let record = self.record.take();
         unwire(
             &self.inner,
-            (index, &name, Some(set)),
+            (index, &name, set),
             (&hosts, record.as_deref()),
         )
     }
@@ -726,6 +749,22 @@ impl Drop for Attachment {
     }
 }
 
+/// The set the interface of a wired run (`allow-list` or `open`) goes in: `openifs` at `open`
+/// whatever the class, `jobifs` for an `allow-list` run of no class, and for the class `target`
+/// at `allow-list` the set `targetifs`, or none when the configuration has no target endpoint
+/// (the run is wired and reaches nothing: the rules accept a new connection only from a set).
+fn set_of(
+    config: &Config,
+    (level, class): (JobNetwork, Option<EgressClass>),
+) -> Option<&'static str> {
+    let target = (!config.target_allow().is_empty()).then_some(TARGET_SET);
+    match (level, class) {
+        (JobNetwork::Open, _) => Some(OPEN_SET),
+        (_, None) => Some(IFACE_SET),
+        (_, Some(EgressClass::Target)) => target,
+    }
+}
+
 /// The lowest free block of the pool.
 fn take(inner: &Inner) -> Result<u32, EgressError> {
     let mut used = inner.used.lock().expect("the pool lock is never poisoned");
@@ -737,11 +776,11 @@ fn take(inner: &Inner) -> Result<u32, EgressError> {
 }
 
 /// The steps of the module documentation, for block `index`, whose interface goes in the set
-/// `set`, and container `pid`.
+/// `set` (step 4 is left out when it goes in none), and container `pid`.
 fn wire(
     sys: &dyn Sys,
     config: &Config,
-    (index, set): (u32, &str),
+    (index, set): (u32, Option<&str>),
     pid: u32,
 ) -> Result<(), EgressError> {
     let (host_ip, job_ip) = config.pool().block(index).ok_or(EgressError::Exhausted)?;
@@ -765,18 +804,20 @@ fn wire(
         &["addr", "add", &format!("{host_ip}/30"), "dev", &host],
     )?;
     step("raising the host end", ip, &["link", "set", &host, "up"])?;
-    step(
-        "adding the interface to the firewall set",
-        nft,
-        &[
-            "add",
-            "element",
-            "inet",
-            TABLE,
-            set,
-            &format!("{{ \"{host}\" }}"),
-        ],
-    )?;
+    if let Some(set) = set {
+        step(
+            "adding the interface to the firewall set",
+            nft,
+            &[
+                "add",
+                "element",
+                "inet",
+                TABLE,
+                set,
+                &format!("{{ \"{host}\" }}"),
+            ],
+        )?;
+    }
 
     step(
         "moving the job end into the container",

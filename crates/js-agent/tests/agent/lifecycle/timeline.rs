@@ -3,9 +3,8 @@
 //! the runtime gives them. The clock moves only when a test moves it (and while the fake's
 //! create takes its scripted time), so every number here is the test's.
 
-use js_agent::lifecycle::{Clock, Event, JobBooking, LookupStamps, StartTimeline};
+use js_agent::lifecycle::{Clock, Event, FsPrepared, JobBooking, LookupStamps, StartTimeline};
 use js_agent::{Machine, System};
-use js_agent_wire::Command;
 
 use super::fake::{NoUnixClock, UNIX_ORIGIN_MS};
 use super::per_job::{job_start, start};
@@ -45,7 +44,7 @@ fn a_start_is_logged_with_each_step_from_its_arrival_to_its_create() {
     h.fake.create_takes(7);
     h.fake
         .steps_of("r1", &[("begin", 1_000), ("bundle", 1_003)]);
-    let start = reply(vec![Command::Start(Box::new(job("r1")))]);
+    let start = reply(vec![job_start(start("r1"))]);
     let events = h.life.apply_at(&start, 4);
     let timeline = StartTimeline {
         received_ms: 4,
@@ -95,14 +94,17 @@ fn a_start_that_waits_for_its_image_shows_the_wait() {
     assert_eq!(h.life.step(), started("r1", timeline));
 }
 
-/// Asserts the timeline of a start with layers and mounts and no provider: its directories
-/// are made at its admission, its host paths found at the step 20 after it arrived, its
-/// assembly answered at the next (50), and its container created then; it has no `provided`
-/// step; the stamps of the lookup it waited on are the runtime's, under the job's id.
-/// Catches the steps of a start that waits for its file system dropped or put out of order,
-/// a `provided` mark on a start with no provider, and the runtime's lookup stamps lost.
+/// Asserts the timeline of a start with layers and mounts and no provider whose assembly
+/// answers at once: its directories are made at its admission, its host paths found at the
+/// step 20 after it arrived, and at that same step its assembly answers ready and its
+/// container is created, so the step returns the `Started` event with `resolved`, `ready` and
+/// `created` all at 20; it has no `provided` step; the stamps of the lookup it waited on are
+/// the runtime's, under the job's id. Catches an assembly answered at once that waits for the
+/// next step to create the container, the steps of a start that waits for its file system
+/// dropped or put out of order, a `provided` mark on a start with no provider, and the
+/// runtime's lookup stamps lost.
 #[test]
-fn a_start_with_layers_shows_its_lookups_and_its_assembly() {
+fn a_start_whose_assembly_answers_at_once_is_created_in_the_step_it_was_asked() {
     let mut h = harness("timeline-layers");
     let spec = layered(&h, "j1");
     let lookup = LookupStamps {
@@ -113,7 +115,45 @@ fn a_start_with_layers_shows_its_lookups_and_its_assembly() {
     h.fake.lookup_of("j1", lookup);
     assert!(h.apply(vec![job_start(spec)]).is_empty());
     h.clock.advance(20);
+    let timeline = StartTimeline {
+        received_ms: 0,
+        placed_at_ms: None,
+        received_at_ms: Some(UNIX_ORIGIN_MS),
+        steps: vec![
+            ("taken", 0),
+            ("admitted", 0),
+            ("dirs", 0),
+            ("resolved", 20),
+            ("ready", 20),
+            ("created", 20),
+        ],
+        runtime: Vec::new(),
+        lookup: Some(lookup),
+    };
+    assert_eq!(h.life.step(), started_booking("j1", timeline, 100));
+}
+
+/// Asserts the timeline of a start with layers and mounts whose assembly is under way: its
+/// host paths are found at the step 20 and the assembly, asked then, is still pending, so the
+/// step returns nothing; at 50 the assembly answers ready and the container is created, so
+/// `resolved` is 20 and `ready` and `created` are 50; the stamps of the lookup are the
+/// runtime's. Catches a start created before its assembly answered, an assembly under way that
+/// is not asked again at the next step, and a wait for the assembly that the timeline hides.
+#[test]
+fn a_start_whose_assembly_is_under_way_shows_the_wait() {
+    let mut h = harness("timeline-assembling");
+    let spec = layered(&h, "j1");
+    let lookup = LookupStamps {
+        queued_at_ms: UNIX_ORIGIN_MS + 1,
+        started_at_ms: UNIX_ORIGIN_MS + 6,
+        ended_at_ms: UNIX_ORIGIN_MS + 18,
+    };
+    h.fake.lookup_of("j1", lookup);
+    h.fake.assembly_answers("j1", FsPrepared::Pending);
+    assert!(h.apply(vec![job_start(spec)]).is_empty());
+    h.clock.advance(20);
     assert!(h.life.step().is_empty());
+    h.fake.assembly_answers("j1", FsPrepared::Ready);
     h.clock.advance(30);
     let timeline = StartTimeline {
         received_ms: 0,
@@ -158,7 +198,7 @@ fn a_failed_start_leaves_no_timeline_behind() {
         runtime: Vec::new(),
         lookup: None,
     };
-    let start = reply(vec![Command::Start(Box::new(job("r2")))]);
+    let start = reply(vec![job_start(start("r2"))]);
     assert_eq!(h.life.apply_at(&start, 5), started("r2", timeline));
 }
 

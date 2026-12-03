@@ -11,8 +11,8 @@ use js_agent::{
 use rustix::process::{Pid, test_kill_process};
 
 use crate::support::{
-    AMD_MAC, CPU_CMD, IOREG_CMD, MACHINE_ID, MEMSIZE_CMD, NVIDIA_CMD, NVIDIA_MIXED, PLATFORM_UUID,
-    PROFILER_CMD, Scratch, linux_host, mac_host, platform, run_scripted,
+    AMD_MAC, CPU_CMD, IOREG_CMD, MACHINE_ID, MEMINFO, MEMSIZE_CMD, NVIDIA_CMD, NVIDIA_MIXED,
+    PLATFORM_UUID, PROFILER_CMD, Scratch, linux_host, mac_host, platform, run_scripted,
 };
 
 /// Asserts that the recorded `nvidia-smi` output of a two-A100 host gives two GPUs, a
@@ -31,6 +31,48 @@ fn nvidia_csv_gives_devices_and_a_class() {
     assert_eq!(found.gpus.devices[1].index, 1);
     assert_eq!(found.gpus.devices[1].memory_bytes, 81920 * 1024 * 1024);
     assert!(found.warnings.is_empty());
+}
+
+/// Asserts the host's swap size: `SwapTotal` of `/proc/meminfo` in bytes on Linux (0 for a host
+/// with no swap), none when the file has no such line, and none on a Mac even when the file
+/// reads; never a warning; and that the hello the agent sends carries it as `swap_bytes`, with no
+/// key when there is none. Catches kibibytes sent as bytes, a missing line read as 0 (which
+/// would say a host has no swap when it did not tell), and a figure lost between the facts and
+/// the hello.
+#[test]
+fn the_swap_size_is_swaptotal_and_the_hello_carries_it() {
+    let mut host = linux_host();
+    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    assert_eq!(found.swap_bytes, None);
+    let replies = vec![crate::support::welcome(1)];
+    let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &host, replies, 1);
+    assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+    assert!(sent.borrow()[0].1.get("swap_bytes").is_none());
+
+    let swap = format!("{MEMINFO}SwapTotal:      33554432 kB\nSwapFree:       33554432 kB\n");
+    host.files = host.files.with("/proc/meminfo", &swap);
+    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    assert_eq!(found.swap_bytes, Some(32 << 30));
+    assert!(found.warnings.is_empty(), "{:?}", found.warnings);
+    let replies = vec![crate::support::welcome(1)];
+    let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &host, replies, 1);
+    assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+    assert_eq!(
+        sent.borrow()[0].1["swap_bytes"],
+        serde_json::json!(32_u64 << 30)
+    );
+
+    host.files = host.files.with(
+        "/proc/meminfo",
+        &format!("{MEMINFO}SwapTotal:              0 kB\n"),
+    );
+    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    assert_eq!(found.swap_bytes, Some(0));
+
+    let mut mac = mac_host();
+    mac.files = mac.files.with("/proc/meminfo", &swap);
+    let found = detect(&mac.platform, &mac.commands, &mac.files).unwrap();
+    assert_eq!(found.swap_bytes, None);
 }
 
 /// Asserts that the agent reports the alias table's family (`nvidia-a100`), the class it

@@ -60,7 +60,7 @@ pub fn an_exit_code_is_reported(s: &mut dyn Subject) {
 
 /// Proves the flag is distinct: a program killed by a limit above the lease (the node ran
 /// short of memory) exits 137 with the flag clear, because the booking was not the cause
-/// and the server retries with the same booking. Catches a runtime that flags every kill.
+/// and the server runs the job again on another host. Catches a runtime that flags every kill.
 pub fn a_kill_by_a_node_short_of_memory_is_not_flagged(s: &mut dyn Subject) {
     let id = begin(s, "r1", Program::Hog { own_limit: false });
     s.settled(&id);

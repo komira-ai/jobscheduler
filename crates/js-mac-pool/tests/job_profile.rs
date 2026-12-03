@@ -15,9 +15,8 @@ const TREE_B: &str = "/Volumes/store/fs/mount-provider/aa/r1/1";
 const OUT: &str = "/Volumes/work/out";
 const JOB: &str = "/private/var/js-mac-job/jobs/j1";
 
-/// The last nine lines of every profile, written out here on its own.
+/// The last eight lines of every profile, written out here on its own.
 const FLOOR_TEXT: &str = "(deny mach-register)
-(deny file-mount)
 (deny ipc-posix-shm-write-create)
 (deny job-creation)
 (deny lsopen)
@@ -293,13 +292,18 @@ fn trees_are_refused_under_the_allow_read_model() {
 /// Every shape of a job's policy ends with the floor, in order: each network level, with
 /// and without trees (none, empty, two) and a read-write mount.
 ///
-/// Catches a trees, mount or network rule emitted after the floor, where it would beat it.
+/// Each profile also has the one mount deny right before the process-info lines, below every
+/// network rule.
+///
+/// Catches a trees, mount or network rule emitted after the floor, where it would beat it,
+/// and a mount deny that the floor no longer carries and no other line replaces.
 #[test]
 fn the_floor_is_last_in_every_job_shape() {
     let nets = [
         Net::Off,
         Net::Ports(ports(&[1])),
         Net::Loopback,
+        Net::LoopbackUnix,
         Net::Remote(ports(&[443])),
         Net::Remote(ports(&[80, 443, 8980])),
         Net::On,
@@ -311,6 +315,10 @@ fn the_floor_is_last_in_every_job_shape() {
                 let profile = profile(job(set.map(trees), mounts), net.clone());
                 let text = profile.text();
                 assert!(text.ends_with(FLOOR_TEXT), "{net:?} {set:?}:\n{text}");
+                assert!(
+                    text.contains("(deny file-mount)\n(deny process-info* (target others))\n"),
+                    "{net:?} {set:?}:\n{text}"
+                );
                 assert_eq!(text.matches("(deny mach-register)").count(), 1);
             }
         }
@@ -326,7 +334,13 @@ fn the_floor_is_last_in_every_job_shape() {
 #[test]
 fn a_job_writes_no_device_but_dev_null_and_its_own_descriptors() {
     let grant = "(allow file-write* (subpath (param \"RUN\")) (literal \"/dev/null\") (subpath \"/dev/fd\"))\n";
-    for net in [Net::Off, Net::Loopback, Net::Remote(ports(&[443])), Net::On] {
+    for net in [
+        Net::Off,
+        Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ] {
         for mounts in [vec![], vec![rw_mount()]] {
             let profile = profile(job(Some(trees(&[TREE_A])), mounts), net.clone());
             let text = profile.text();
@@ -347,7 +361,13 @@ fn a_job_writes_no_device_but_dev_null_and_its_own_descriptors() {
 fn a_job_is_denied_other_processes_information_before_its_own_is_allowed() {
     let deny = "(deny process-info* (target others))\n";
     let allow = "(allow process-info* (target self) (target same-sandbox))\n";
-    for net in [Net::Off, Net::Loopback, Net::Remote(ports(&[443])), Net::On] {
+    for net in [
+        Net::Off,
+        Net::Loopback,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ] {
         for set in [None, Some(trees(&[TREE_A, TREE_B]))] {
             let profile = profile(job(set, vec![rw_mount()]), net.clone());
             let text = profile.text();
@@ -542,8 +562,8 @@ fn a_mount_grant_at_or_above_a_read_deny_is_refused() {
     );
 }
 
-/// `Remote` is above `Loopback` and below `On`; two port lists meet in the ports they
-/// share, and none shared is `Loopback`.
+/// `Remote` is above `LoopbackUnix` and `Loopback` and below `On`; two port lists meet in the
+/// ports they share, and none shared is `Loopback`.
 ///
 /// Catches a narrowing that raises a level or keeps a port only one side named.
 #[test]
@@ -559,8 +579,10 @@ fn a_remote_level_narrows_by_rank_and_by_shared_ports() {
             Net::Ports(ports(&[8080])),
         ),
         (remote(&[443]), Net::Off, Net::Off),
+        (remote(&[443]), Net::LoopbackUnix, Net::LoopbackUnix),
+        (Net::LoopbackUnix, remote(&[443]), Net::LoopbackUnix),
         (remote(&[80, 443]), remote(&[443, 8980]), remote(&[443])),
-        (remote(&[80]), remote(&[443]), Net::Loopback),
+        (remote(&[80]), remote(&[443]), Net::LoopbackUnix),
     ];
     for (a, b, expected) in cases {
         assert_eq!(a.clone().narrow(b.clone()), expected, "{a:?} {b:?}");

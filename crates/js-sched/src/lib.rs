@@ -41,7 +41,9 @@
 //!   The rule, its settings and its counters are described in the `admission` module's
 //!   source. A caller that packs CPU curves itself leaves the CPU of an operation on some
 //!   workers to itself ([`Scheduler::set_cpu_judged`]): no CPU test of the scheduler is made
-//!   there, and its refusals are [`RefusalKind::CpuCurve`];
+//!   there, and its refusals are [`RefusalKind::CpuCurve`]. Likewise it leaves the memory
+//!   tests of an action on some workers to itself ([`Scheduler::set_memory_judged`]), and its
+//!   refusals are [`RefusalKind::MemoryCurve`];
 //! - iOS device leases ([`DEVICE_LEASES_PER_WORKER`]): a request with `ios.device=1`
 //!   goes only to a worker whose report lists a device satisfying every device
 //!   attribute of the request, books that one device by id until the lease ends, and
@@ -115,8 +117,10 @@
 //!   capable host (one whose advertised network ceiling covers the job's level and host
 //!   ports, [`ceiling`]) or a machine provider's catalog could ever serve it, else the
 //!   refusal `no-capable-host`.
-//! - the binding order of a queue of jobs ([`walk_in_order`]): an entry that waits closes
-//!   to the entries behind it every host it could use.
+//! - the order of a queue of jobs, with backfill ([`walk_in_order`]): the first entry that
+//!   waits for a set of hosts holds the one where it is expected to start first (every one it
+//!   could use when it can tell no start), and an entry behind it takes any other host it fits
+//!   now, and a held host only if its use ends by the start held there.
 //! - the order of the machine providers of a platform, pass 1 of design 5.6
 //!   ([`Scheduler::set_provider_rank`], [`ProviderRank`]): of the workers that could take a
 //!   request now, those of the first provider in its platform's order, and the score or the
@@ -171,7 +175,7 @@ pub use load::{
 };
 pub use probe::{ProbeHost, ProbeRefusal, admit_probe};
 pub use provider_rank::ProviderRank;
-pub use queue::walk_in_order;
+pub use queue::{QueueBackfill, walk_in_order};
 pub use refusal::{HostRefusal, MAX_KEPT as MAX_KEPT_REFUSALS, Refusal, RefusalKind, Refusals};
 mod requeue;
 mod reservation;

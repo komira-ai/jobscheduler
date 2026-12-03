@@ -662,7 +662,7 @@ fn days_and_durations_convert_whole_and_saturating() {
 }
 
 /// What a pass told: nothing the tests read.
-struct Quiet;
+pub(super) struct Quiet;
 
 impl PassMetrics for Quiet {
     fn job_placed(&self, _: Duration) {}
@@ -933,6 +933,9 @@ mod cold;
 
 #[path = "sizes_fallback_tests.rs"]
 mod fallback;
+
+#[path = "sizes_kill_tests.rs"]
+mod kill;
 
 #[path = "sizes_named_tests.rs"]
 mod named;

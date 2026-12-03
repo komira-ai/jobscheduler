@@ -6,9 +6,15 @@
 //! A record is written when a run's wiring is made ([`super::Egress::attach`]), before the run's
 //! sidecar says it runs, and removed once the wiring is taken down; a process that ends leaves
 //! it, with the wiring. It names the run's block of the pool (and so its interface `jsvN` and
-//! its addresses), the level its job asked for (and so the firewall set its interface is in) and
-//! the ports it declared (and so its forwards). The firewall rules themselves are the kernel's:
-//! the store says which of them are a run's.
+//! its addresses), the level its job asked for and the class of its egress, when it has one (and
+//! so the firewall set its interface is in) and the ports it declared (and so its forwards). The
+//! firewall rules themselves are the kernel's: the store says which of them are a run's.
+//!
+//! The class is a field a record has only for a run of the class `target`: a record without it
+//! is a run of no class, so the records of an earlier release read as they were. A release from
+//! before the field ignores it when it reads a record, and so would put a `target` run's
+//! interface in the set of the host's list: the operator drains an agent before running that
+//! release in its place (`docs/design/agent-egress.md`).
 //!
 //! Each record is the file `<run>.json` (the run's container name), mode 0600, written through
 //! `.<run>.json.tmp`, synced, renamed and the directory synced, so a record is whole or absent.
@@ -19,6 +25,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
+use js_agent_wire::EgressClass;
 use js_types::{JobNetwork, PortMap};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +42,8 @@ pub struct Record {
     pub index: u32,
     /// The level its job asked for: `allow-list` or `open`.
     pub level: JobNetwork,
+    /// The class of its egress at the level `allow-list`; none for the host's list.
+    pub class: Option<EgressClass>,
     /// The ports it declared, each forwarded from the host's port.
     pub ports: Vec<PortMap>,
 }
@@ -45,6 +54,8 @@ struct OnDisk {
     version: u32,
     index: u32,
     level: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    class: Option<EgressClass>,
     #[serde(default)]
     ports: Vec<Port>,
 }
@@ -117,6 +128,7 @@ impl Store {
             version: VERSION,
             index: record.index,
             level: record.level.name().to_owned(),
+            class: record.class,
             ports: record
                 .ports
                 .iter()
@@ -210,6 +222,7 @@ fn parse(bytes: &[u8]) -> Result<Record, String> {
     Ok(Record {
         index: on_disk.index,
         level,
+        class: on_disk.class,
         ports: on_disk
             .ports
             .into_iter()

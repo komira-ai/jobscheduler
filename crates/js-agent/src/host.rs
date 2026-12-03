@@ -5,15 +5,16 @@ use std::path::Path;
 
 use js_agent_wire::limits::{MAX_DISK_BYTES, XCODE_CAPABILITY};
 use js_agent_wire::{
-    EGRESS_CAPABILITY, EGRESS_PORTS_CAPABILITY, Hello, InstanceIdentity, Phase, ProtocolRange,
-    WireShape,
+    EGRESS_CAPABILITY, EGRESS_PORTS_CAPABILITY, Hello, Phase, ProtocolRange, WireShape,
 };
 
 use js_agent_wire::{
     DISPATCH_CAPABILITY, HOST_JOBS_CAPABILITY, LOAD_ADMISSION_CAPABILITY, PER_JOB_CAPABILITY,
-    START_FENCE_CAPABILITY,
+    SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
-use js_caps::{DETECTED_KEYS, DISK_GIB, OS_VERSION, REPORT_ONLY_KEYS, is_mount_provider_key};
+use js_caps::{
+    DETECTED_KEYS, DISK_GIB, MEMORY_CAP_BYTES, OS_VERSION, REPORT_ONLY_KEYS, is_mount_provider_key,
+};
 use js_types::normalise_arch;
 
 use crate::bundle::{BundleHost, Settings, hello_capabilities, report, reserve_bytes};
@@ -25,9 +26,10 @@ use crate::facts::{
 use crate::identity;
 use crate::os_version;
 
-/// The hello, and what the operator should be told about how it was made.
+/// The hello, and what the operator should be told about how it was made. It is the host's hello
+/// as prepared by [`offer`], not a `js_elastic` offer (a cloud catalog entry for a machine type).
 #[derive(Debug)]
-pub struct Offer {
+pub struct PreparedHello {
     /// The hello to send.
     pub hello: Hello,
     /// Warnings, such as a failed GPU probe.
@@ -79,6 +81,7 @@ fn capabilities(
                 | PER_JOB_CAPABILITY
                 | HOST_JOBS_CAPABILITY
                 | START_FENCE_CAPABILITY
+                | SILENCE_BOUND_CAPABILITY
                 | DISPATCH_CAPABILITY
                 | LOAD_ADMISSION_CAPABILITY
                 | EGRESS_CAPABILITY
@@ -168,6 +171,19 @@ fn disk(
     }
 }
 
+/// The memory cap of the jobs together: the lowest `memory.max` of the cgroup the agent runs in
+/// and of each cgroup above it (the js-agent package gives `jobscheduler.slice`
+/// `MemoryMax=85%`), which the kernel holds the agent and every job it starts to, as
+/// [`MEMORY_CAP_BYTES`] in bytes. None on a Mac, whose agent reads no cgroup, and none when the
+/// path has no such limit (`max`, an absent or unreadable file, cgroup v1).
+fn memory_cap(platform: &Platform, files: &dyn FileReader) -> Option<(String, String)> {
+    let cap = match platform.is_macos() {
+        true => None,
+        false => crate::container::memory_bytes(files),
+    };
+    cap.map(|cap| (MEMORY_CAP_BYTES.to_owned(), cap.to_string()))
+}
+
 /// The id to register under.
 fn id(
     cli: &Cli,
@@ -182,26 +198,6 @@ fn id(
             .map(|machine| host_id(&machine))
             .map_err(|why| format!("cannot read the machine id ({why}); pass --host-id")),
     }
-}
-
-/// The instance the host runs on, from `--instance-file`; none without the flag.
-fn instance(cli: &Cli, files: &dyn FileReader) -> Result<Option<InstanceIdentity>, String> {
-    let Some(path) = &cli.instance_file else {
-        return Ok(None);
-    };
-    let text = files
-        .read(&path.to_string_lossy())
-        .map_err(|why| format!("--instance-file: {why}"))?;
-    let (provider, instance_id) = text.trim().split_once(':').ok_or_else(|| {
-        format!(
-            "--instance-file: {} must hold PROVIDER:INSTANCE_ID",
-            path.display()
-        )
-    })?;
-    Ok(Some(InstanceIdentity {
-        provider: provider.to_owned(),
-        instance_id: instance_id.to_owned(),
-    }))
 }
 
 /// The bundle store a hello speaks for: its settings, and the host that reads it.
@@ -220,11 +216,12 @@ pub struct StoreView<'a> {
 /// version as `os_version` (read by the `os_version` module), the builds of the Xcodes of
 /// `site` that answered the survey as `xcode` ([`crate::xcode::survey`]; none, no key), and
 /// the versions of the simulator runtimes those Xcodes offer as `sim.<platform>`
-/// ([`crate::xcode::sim`]; none, no key); the ready Xcodes are in [`Offer::xcodes`]. A host
+/// ([`crate::xcode::sim`]; none, no key); the ready Xcodes are in [`PreparedHello::xcodes`]. A host
 /// that has a bundle store (`store`) also reports `bundle-root` and `bundle` (see
 /// [`crate::bundle`]), and the disk it offers (the
 /// shape's `disk_bytes` and `disk-gib`) leaves out the unused part of the store's budget:
-/// `floor((free - max(0, budget - used) - low_water) / GiB)`.
+/// `floor((free - max(0, budget - used) - low_water) / GiB)`. A Linux host whose cgroup path
+/// limits its memory reports the limit as `memory-cap-bytes` ([`memory_cap`]).
 ///
 /// # Errors
 ///
@@ -239,7 +236,7 @@ pub fn offer(
     site: crate::xcode::Site<'_>,
     agent_version: &str,
     store: Option<StoreView<'_>>,
-) -> Result<Offer, String> {
+) -> Result<PreparedHello, String> {
     let detected = detect(platform, runner, files)?;
     let gpus = capped("--gpus", cli.gpus, detected.gpus.count)?;
     let cpu_millis = capped("--cpu-millis", cli.cpu_millis, detected.cpu_millis)?;
@@ -271,6 +268,7 @@ pub fn offer(
     let kept_back = kept_back.saturating_add(images.unwrap_or_default());
     let (disk_bytes, advisory, disk_warning) = disk(cli, runner, kept_back);
     capabilities.extend(advisory);
+    capabilities.extend(memory_cap(platform, files));
     let long_values = store.is_some_and(|view| view.long_values);
     let reported = store.map(|view| report(view.settings, view.host, view.long_values, &xcodes));
     capabilities.extend(
@@ -279,7 +277,6 @@ pub fn offer(
             .flat_map(|found| hello_capabilities(&found.caps, long_values)),
     );
     let host_id = id(cli, platform, runner, files)?;
-    let instance = instance(cli, files)?;
     // Read once, and last of the facts: a configured source that fails stops the agent
     // here, before any hello, never sending one without the identity.
     let identity = identity::source(&cli.identity)?
@@ -292,14 +289,16 @@ pub fn offer(
         .take(usize::try_from(gpus).unwrap_or(usize::MAX))
         .collect();
     let accelerator = facts::accelerator(gpu_class.as_deref(), gpus, &devices);
-    Ok(Offer {
+    Ok(PreparedHello {
         hello: Hello {
             agent_process: None,
             protocol: ProtocolRange::THIS,
             host_id,
             pool: cli.pool.clone(),
             agent_version: agent_version.to_owned(),
-            instance,
+            swap_bytes: detected.swap_bytes,
+            agent_start_secs: None,
+            instance: None,
             shape: WireShape {
                 cpu_millis,
                 memory_bytes,
@@ -314,8 +313,6 @@ pub fn offer(
             labels: cli.labels.iter().cloned().collect(),
             phase: Phase::Serving,
             held: Vec::new(),
-            // The credential has a home only under a state root.
-            accepts_host_credential: cli.state_root.is_some(),
             identity,
         },
         warnings: detected

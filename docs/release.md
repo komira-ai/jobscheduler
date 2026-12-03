@@ -1,4 +1,4 @@
-# Releasing js-lease-server, js, js-agent, js-bundle, js-mdm and the Mac host tools
+# Releasing js-lease-server, js, js-agent, js-bundle and js-mdm
 
 Releases are continuous. Nobody tags, and nothing is run by hand: every push to `main` that
 changes code that ships is released as the next version and deployed, once it has built and its
@@ -13,11 +13,12 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    starts on the same push. It acts only on a push to `main`, and works on the commit pushed: the
    run's own `github.sha`.
 2. Nothing in the release waits for `ci` or reports its result: a failing job of `ci` is that run's own
-   red check. `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (step 6a). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
+   red check. The one thing it reads of `ci` is the record of a run that has ended: `queue-run`
+   looks up the merge group's run of the pushed tree for `unit-tests` (step 3). `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (step 6a). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
 3. `plan` (`cargo xtask release plan`) decides at once whether to release and as which version
    (below). When there is nothing to release, the run builds, publishes and deploys nothing
-   (`unit-tests`, which starts beside `plan`, still runs).
-   Beside it, from the push on, `unit-tests` runs the workspace's tests (those `ci`'s `test` job
+   (`queue-run` and `unit-tests`, which start beside `plan`, still run).
+   Beside it, once `queue-run` has answered, `unit-tests` runs the workspace's tests (those `ci`'s `test` job
    runs with `cargo nextest run --workspace`; not its `--ignored` live steps and not doctests), and
    with them the four longest test binaries of `js-sim-cell` (`faults`, `smoke`, `replay` and
    `whole_host_prepare`, built with `--features js-sim-cell/slow-families`) that `test` leaves out,
@@ -25,16 +26,26 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    building from nothing: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
    profile in five shards, where this run builds the `test` profile, whose opt-level overrides
    for the simulator and the server crates `ci` does not pay for).
+   It starts once `queue-run` (`cargo xtask queue-run`, a checkout and a build of xtask) has answered whether the
+   merge queue already tested this tree: when a run of `ci.yml` from a merge group of `main` has
+   the pushed commit's tree, completed with success and passed its jobs `test` and
+   `coverage-shard` (which between them run every test the shards run, `slow-families`
+   included), on the run's first attempt and with `release.yml` (which pins nextest, the shards'
+   one cache) unchanged by the push, each shard says which run it reused and skips its two test
+   steps. The job still passes, so nothing after it changes: GitHub's implied `success()` is
+   false below a skipped job, so `unit-tests` is never skipped for a reuse. Anything else (no
+   such run, a record that cannot be read, a re-run) runs every test as before, and a
+   `queue-run` that fails holds the release back as a failed shard does.
 4. The `artifacts` job calls `.github/workflows/artifacts.yml` with that version; its jobs run in
    the same run, at the same commit. Its `build` stamps the version into the CI checkout, builds the binaries for
-   `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` (`js-lease-server`, `js`, `js-agent`, `js-bundle`, `js-mdm`, for each of the two Linux architectures) and `aarch64-apple-darwin` (`js`, `js-agent`, `js-bundle`, `js-mac-session`, `js-mac-provision`), each Linux target on a GitHub-hosted runner of its own architecture, checks that
+   `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` (`js-lease-server`, `js`, `js-agent`, `js-bundle`, `js-mdm`, for each of the two Linux architectures) and `aarch64-apple-darwin` (`js`, `js-agent`, `js-bundle`), each Linux target on a GitHub-hosted runner of its own architecture, checks that
    the Linux ones are static and that `--version` prints the release version, and packages them:
    `cargo xtask release stage` lays down the files of each archive (`crates/xtask/src/release/stage.rs`
    lists them) and `tar` makes it. Each of the two Linux targets also packages the `js-agent` it
    built as a Debian package with `cargo xtask release deb` (below), which `dpkg-deb` then reads,
    and builds the `js-lease-server` it built into a container image with `cargo xtask release image`
    (below). The Apple silicon archives are built by the job `build-macos` on a hosted `macos-15`
-   runner (`cargo xtask release macos-leg` builds the five binaries and checks each one's minimum
+   runner (`cargo xtask release macos-leg` builds the three binaries and checks each one's minimum
    macOS and version), or, when the repository variable `MACOS_ON_FARM` is `true`, by the call job
    `macos-farm` on a Mac of the build farm from a Linux runner ([mac-farm.md](mac-farm.md)); the two
    upload the same artifact and exactly one runs. `sums` writes one `SHA256SUMS` over the archives, the two Debian packages and the two images.
@@ -55,8 +66,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    it, and publishes it in one call. Publishing creates the tag `vX.Y.Z` on the commit. It refuses a
    Debian package or an image without its bundle. It leaves the macOS archives (`*-aarch64-apple-darwin.tar.gz`) out: step 6a adds them.
 
-6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds the three programs and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs the three programs with the Developer ID Application identity (a hardened runtime, a secure timestamp, one identifier each) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed programs after `cargo xtask release check-code-signature` read each back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it, since on a hosted runner the test reaches no verdict yet, see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners.
-
+6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it, since on a hosted runner the test cannot pass yet (its verdict is FAIL on the POSIX named semaphore row, and the launch agent is not exercised), see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
 The tag is made last, by that one call, so a run that fails earlier leaves no tag and no public
 release: at worst a draft, which only people who can write to the repository see. Re-run the failed
 jobs from the run's page (below): the run continues the draft of the version, adds the files it
@@ -179,7 +189,7 @@ too) by `crates/xtask/tests/apt_workflow`.
 
 A push is released when a file that ships changed since the latest release tag. The set is computed
 from the dependency graph (`cargo metadata`), not listed: the crates of `js-lease-server`, `js-cli`
-(the `js` binary), `js-agent`, `js-bundle-cli` (the `js-bundle` binary), `js-mac-session`, `js-mac-provision` and `js-mdm`, and every workspace crate they depend on through normal or build
+(the `js` binary), `js-agent`, `js-bundle-cli` (the `js-bundle` binary) and `js-mdm`, and every workspace crate they depend on through normal or build
 dependencies. Every file of those crates ships (`src/**`, `Cargo.toml`, `build.rs`, a sample
 configuration compiled in with `include_str!`) except `tests/`, `benches/`, `examples/` and markdown;
 so do the root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and everything under `.cargo/`,
@@ -251,15 +261,13 @@ For version `X.Y.Z`:
 | `js-agent-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-agent` binary for arm64 Linux hosts and `LICENSE` |
 | `js-bundle-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-bundle` binary for arm64 Linux hosts and `LICENSE` |
 | `js-mdm-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-mdm` binary for arm64 Linux hosts and `LICENSE` |
-| `js-mac-session-X.Y.Z-aarch64-apple-darwin.tar.gz` | the `js-mac-session` root helper for Apple silicon Macs and `LICENSE` |
-| `js-mac-provision-X.Y.Z-aarch64-apple-darwin.tar.gz` | the `js-mac-provision` pf anchor installer for Apple silicon Macs and `LICENSE` |
 | `js-agent_X.Y.Z_amd64.deb` | the Debian package of `js-agent` for x86_64 Linux hosts (below) |
 | `js-agent_X.Y.Z_arm64.deb` | the Debian package of `js-agent` for arm64 Linux hosts |
 | `js-agent_X.Y.Z_<arch>.deb.sigstore.json` | for each of the two Debian packages, the Sigstore bundle of its own build provenance attestation |
 | `js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar` | the `js-lease-server` container image for x86_64 Linux hosts, an OCI image layout that `docker load` reads (below) |
 | `js-lease-server-X.Y.Z-aarch64-unknown-linux-musl.oci.tar` | the same image for arm64 Linux hosts |
 | `js-lease-server-X.Y.Z-<target>.oci.tar.sigstore.json` | for each of the two images, the Sigstore bundle of its own build provenance attestation |
-| `SHA256SUMS` | SHA-256 of the fifteen archives, the two Debian packages and the two images (not of the bundles) |
+| `SHA256SUMS` | SHA-256 of the thirteen archives, the two Debian packages and the two images (not of the bundles) |
 
 Each archive unpacks to a directory named like the archive without `.tar.gz`.
 
@@ -290,6 +298,7 @@ control and its files back:
 | `/usr/bin/js-agent` | 0755 | the release binary, byte for byte |
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -308,9 +317,7 @@ only on the binary and the packaging files: root-owned entries, a fixed modifica
 names, gzip without a name. The verb refuses a version that is not `X.Y.Z`, a binary that does not
 carry the version's `--version` line, and a file that is already there. The package carries no
 server address, pool, token or host name: the host's own flags are in `/etc/js-agent/flags` (read
-with `--flags-file`) and its join token in `/etc/js-agent/token`, which an operator places. A host
-whose hostkeeper keeps the host's certificate and key, and whose flags file (from its host
-group's config package) names them (`--host-cert` and `--host-key`), needs no token file (`packaging/js-agent/deb/README.md`).
+with `--flags-file`), which names the host's certificate and key (`--host-cert` and `--host-key`; hostkeeper keeps them, and the host group's config package names them in the flags file). The agent is admitted by that certificate alone (`packaging/js-agent/deb/README.md`).
 
 The `.deb` replaces the hostkeeper archive package of earlier releases (`js-agent-X.Y.Z-<platform>.tar.zst`
 and `js-agent-index.json`): hostkeeper installs native packages only. The pull-request check
@@ -389,9 +396,9 @@ everything after the image in `docker run` is the server's flags: either the fla
 
 | What | Mode in the container | Why |
 |---|---|---|
-| the directory of `--state-file` | read-write, owned by `65532` | the server writes `<path>.agents`, `<path>.joins`, `<path>.scaler`, and, without `--store`, `<path>.jobs` and, unless `--usage-db` puts it elsewhere, `usage.db` beside them (with `--store` the job store and the usage rows are in the database). This is the state that must outlive the container |
+| the directory of `--state-file` | read-write, owned by `65532` | the server writes `<path>.agents`, `<path>.scaler`, and, without `--store`, `<path>.jobs` and, unless `--usage-db` puts it elsewhere, `usage.db` beside them (with `--store` the job store and the usage rows are in the database). This is the state that must outlive the container |
 | `--usage-db`'s directory, when it is not that one | read-write, owned by `65532` | the usage file |
-| `--token-file`, `--client-token` files, `--agent-token-file`, `--store`, `--tls-key` | read-only, owned by `65532`, mode 0600 or 0400 | the server refuses a secret file that is not owner-only. For `--tls-key` a symbolic link, as secret mounts make, is followed and the file it leads to is checked |
+| `--token-file`, `--client-token` files, `--store`, `--tls-key` | read-only, owned by `65532`, mode 0600 or 0400 | the server refuses a secret file that is not owner-only. For `--tls-key` a symbolic link, as secret mounts make, is followed and the file it leads to is checked |
 | `--agent-pool-config` or `--config`, `--tls-cert` | read-only | |
 | the store's `sslrootcert`, or the directory of a Postgres Unix socket | read-only | the store URL names them |
 
@@ -408,8 +415,8 @@ everything after the image in `docker run` is the server's flags: either the fla
 - `GET /readyz/sizes` on `--ready-listen`: 503 `teaching` while the server is still reading the
   ended jobs its start rebuilds the job sizes from (it answers `/readyz` 200 before that read ends,
   and until it ends a job that books nothing is sized from the newest runs the start read alone), then 200 `taught`, or
-  200 `nothing to teach` or `not taught: ...` when there was nothing to read or the read failed or
-  was stopped. Replacing a server that answers `teaching` starts that read over in the new one, so
+  200 `nothing to teach` or `not taught: ...` when there was nothing to read (a start that loaded the
+  job sizes the last server kept in the store reads none) or the read failed or was stopped. Replacing a server that answers `teaching` starts that read over in the new one, so
   a deploy can wait for a 200 here, with a bound, before it replaces the running server. Do not use
   it as the health check: a server that teaches serves.
 
@@ -521,36 +528,39 @@ SHA-256 as the pin, and the manifest:
 | `hook.verifyDeadlineSecs`, `hook.cleanupRetries` | 9000, 3 |
 | `run` | `js-agent-crun.service` |
 | `healthUrl` | `http://127.0.0.1:7311/healthz`: the route of the agent's `--health-listen` in the package's unit (a test holds the two equal). hostkeeper probes it once per round and reports the service unhealthy unless it answers `2xx`; the agent answers `503` while it or the lease server holds a taint on the host, so a tainted host is shown as unhealthy and holds a rollout's bake |
-| `params` | the inputs of `js-agent update-hook` (`js_agent::update_hook::params::KEYS`): the unit, the hook's state directory, hostkeeper's `current` link, the flags and token files, the state root, the runtime, the cordon and drain bounds and the step bounds |
+| `params` | the inputs of `js-agent update-hook` (`js_agent::update_hook::params::KEYS`): the unit, the hook's state directory, hostkeeper's `current` link, the flags file, the state root, the runtime, the cordon and drain bounds and the step bounds |
 | `minHostkeeper` | `0.1.225`, the first hostkeeper whose daemon runs a native entry's hook command |
 | `installerBounds` | stage 600, activate 300, remove 300 |
 
-The update steps do not drain a host whose agent can hand its jobs over (a crun host whose
-running agent prints `stops: drain handover` in `js-agent --version`, with the unit unchanged
+The update steps do not drain a host whose agent can hand its jobs over (a crun host whose running
+agent prints `stops: drain handover` in `js-agent --version`, with the unit unchanged (see below)
 and, where the flags file sets an `--egress` ceiling, `egress-handover` on the `stops:` line of
-both the running and the staged agent): `prepare` neither cordons nor waits. When both agents
-also list `in-place` on that line, `cutover` and `rollback` hand the jobs over in place: they
-write the handover file in the agent's state root and send SIGHUP to the unit's main process
-(`systemctl kill --kill-whom=main --signal=SIGHUP`), and the agent hands over and runs its
-program again as the same process, so the unit is not stopped and not started and the hook waits
-until the agent has removed the file. Otherwise they write the file before they stop the unit, so
-the stopping agent exits within seconds leaving its jobs to the agent started next, which adopts
-them; that is allowed only on a systemd older than 258, and a host with a newer systemd (or whose
-`systemctl --version` cannot be read) whose agents do not both list `in-place` drains instead
-(systemd 258 starts a service's first process in the unit's own cgroup, which the jobs a stop
-leaves keep from taking one). Under an egress ceiling each job's wiring stays in the kernel and
-its record in the state root's `egress` directory, from which the new agent takes the wiring over
-(docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). A start that fails after the
-cutover says in its report that the staged release is installed and its agent is not running; a
-rollback whose start fails says that the previous release is installed again but its agent is
-not running. The timeouts above cover the drain of any other host, and the in-place wait is
-bounded by the cutover's and the rollback's stop bounds.
+both the running and the staged agent): `prepare` neither cordons nor waits. When both agents also
+list `in-place` on that line, `cutover` and `rollback` hand the jobs over in place: they write the
+handover file in the agent's state root and send SIGHUP to the unit's main process, and the agent
+hands over and runs its program again as the same process, and the hook waits until the agent has
+removed the file. Otherwise they write the file before they stop the unit, so the stopping agent
+exits within seconds leaving its jobs to the agent started next, which adopts them; that is allowed
+only on a systemd older than 258, and a host with a newer systemd (or whose `systemctl --version`
+cannot be read) whose agents do not both list `in-place` drains instead (systemd 258 starts a
+service's first process in the unit's own cgroup, which the jobs a stop leaves keep from taking
+one). A unit that changes only in the memory keys or `--supervisor-memory-min` hands over by stop
+and start; other unit changes drain. Under an egress ceiling each job's wiring stays in the kernel
+and its record in the state root's `egress` directory, from which the new agent takes the wiring
+over (docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). A start that fails after
+the cutover says in its report that the staged release is installed and its agent is not running; a
+rollback whose start fails says that the previous release is installed again but its agent is not
+running. The timeouts above cover the drain of any other host, and the in-place wait is bounded by
+the cutover's and the rollback's stop bounds.
 
 The two maintenance steps. `drain` writes the hold file in the agent's state root, cordons the
 host on the lease server and returns once the host is idle (no lease, no running job, not
 releasing, no mark). It has no bound unless the run gives a deadline; once the deadline passes
 with the host not idle it puts the host back and exits 75 with the reason `drain_deadline`. A host
-that is idle succeeds whatever the deadline. `resume` removes the hold file and lifts the cordon,
+that is idle succeeds whatever the deadline. The hold file carries its own end (`expires_unix`,
+six hours after `drain` last wrote it; a waiting `drain` writes it again at least hourly): an
+agent that finds it past its expiry treats the host as not held, so a run that is forced or
+abandoned between the two steps gives the host back by itself. `resume` removes the hold file and lifts the cordon,
 unless the host was cordoned before `drain`; when the host's facts changed since `drain` and the
 host is idle it restarts the agent first. `resume` on a host that has no hold file changes
 nothing and does not call the lease server.
@@ -609,7 +619,7 @@ together) moves the entry. The call names the host group `all-in-one` (the `host
 
 ### macOS
 
-**Signing.** The package's three programs are signed with the Developer ID Application identity of the team (`Developer ID Application: Komira AI, Inc. (U7RTX4XD3X)`, the table in `crates/xtask/src/release/mac_programs.rs`) before the package is made: by the job `sign-code` of `js-agent-macos-pkg.yml`, in the environment `pkg-signing`, which holds the secrets `MACOS_APPLICATION_P12` and `MACOS_APPLICATION_P12_PASSWORD` and runs nothing built from the repository. Each program gets `--options runtime --timestamp` and a fixed identifier (`com.komira.js-agent`, `com.komira.js-agent.session`, `com.komira.js-agent.provision`), so its designated requirement names the identifier, Apple's Developer ID chain and the team, and no hash: every release of the program meets it. The job imports Apple's Developer ID intermediate certificate, fetched over HTTPS and held to its SHA-256 (a hosted runner that holds it already makes the import answer that the item already exists, and that answer alone, exactly, passes), requires `security find-identity -v` to list the identity as a valid code-signing identity, and fails 30 days before the identity expires. A signing run (`gh workflow run js-agent-macos-pkg.yml --ref <branch> -f version=X -f sign=true`, on a branch of this repository) runs `sign-code`, `package` and `sign` as the release does and publishes nothing, so a change to the signing is proved before it merges; on a tag or in a fork it fails by name. The job `package` then checks each staged program with `cargo xtask release check-code-signature <binary> --program <name>`, which refuses an ad hoc signature, another identifier or team, another authority chain, no timestamp, no hardened runtime and another requirement, and the cdhash the helper's plist pins for the agent is read from the signed `js-agent`. The profile `packaging/js-agent-macos/mdm/js-agent-full-disk-access.mobileconfig` grants Full Disk Access to `js-mac-session` alone, by its installed path and that requirement; `cargo test -p xtask` holds the file to the table. The owner installs it through device management (packaging/js-agent-macos/mdm/README.md).
+**Signing.** The package's one program, `js-agent`, is signed with the Developer ID Application identity of the team (`Developer ID Application: Komira AI, Inc. (U7RTX4XD3X)`, the table in `crates/xtask/src/release/mac_programs.rs`) before the package is made: by the job `sign-code` of `js-agent-macos-pkg.yml`, in the environment `pkg-signing`, which holds the secrets `MACOS_APPLICATION_P12` and `MACOS_APPLICATION_P12_PASSWORD` and runs nothing built from the repository. The program gets `--options runtime --timestamp` and a fixed identifier (`com.komira.js-agent`), so its designated requirement names the identifier, Apple's Developer ID chain and the team, and no hash: every release of the program meets it. The job imports Apple's Developer ID intermediate certificate, fetched over HTTPS and held to its SHA-256 (a hosted runner that holds it already makes the import answer that the item already exists, and that answer alone, exactly, passes), requires `security find-identity -v` to list the identity as a valid code-signing identity, and fails 30 days before the identity expires. A signing run (`gh workflow run js-agent-macos-pkg.yml --ref <branch> -f version=X -f sign=true`, on a branch of this repository) runs `sign-code`, `package` and `sign` as the release does and publishes nothing, so a change to the signing is proved before it merges; on a tag or in a fork it fails by name. The job `package` then checks the staged program with `cargo xtask release check-code-signature <binary> --program <name>`, which refuses an ad hoc signature, another identifier or team, another authority chain, no timestamp, no hardened runtime and another requirement. The profile `packaging/js-agent-macos/mdm/js-agent-full-disk-access.mobileconfig` grants Full Disk Access to `js-agent` alone, by its installed path and that requirement; `cargo test -p xtask` holds the file to the table. The owner installs it through device management (packaging/js-agent-macos/mdm/README.md).
 
 The Mac agent is installed on a Mac by its hostkeeper as a `macos-pkg` entry: the signed installer
 package `js-agent-X.Y.Z-macos-arm64.pkg` (identifier `com.komira.js-agent`, built and signed by
@@ -680,19 +690,18 @@ The Mac manifest is the Linux one (`minHostkeeper`, `installerBounds`, the hook'
 | `package` | `com.komira.js-agent` |
 | `hook.command` | `/Library/Application Support/js-agent/bin/js-agent update-hook` |
 | `hook.drain`, `hook.resume` | the same words, `drain` and `resume` |
-| `run` | the launchd labels `js-agent`, `js-agent.session` and `js-agent.pf-pool` (the agent, its root helper and the job that keeps the pool's pf anchor loaded) |
+| `run` | the launchd labels `js-agent` and `js-agent.pf-pool` (the agent and the job that keeps the pool's pf anchor loaded) |
 | `healthUrl` | none: the Mac agent is started without `--health-listen` |
-| `params.unit`, `params.helper_unit`, `params.pf_unit` | `js-agent`, `js-agent.session`, `js-agent.pf-pool` |
+| `params.unit`, `params.pf_unit` | `js-agent`, `js-agent.pf-pool` |
 | `params.state_dir` | `/Library/Application Support/js-agent/update` |
 | `params.state_root` | `/var/db/js-agent/state` |
-| `params.socket_group` | `_jsagent`, the helper's socket group, which the hook's `prepare` makes when the Mac has none |
 | `params.scratch_root` | `/var/db/js-agent/scratch/runs`, the agent's scratch root, which `prepare` makes on an APFS volume of its own mounted on its parent `/var/db/js-agent/scratch` (root's, 0711) |
 | `params.runtime` | `native` |
 
-The `release_link` (`/var/lib/hostkeeper/packages/js-agent/current`), `flags_file` and `token_file`
-are the Linux values. The Mac archives (`*-aarch64-apple-darwin.tar.gz`) are released as before.
+The `release_link` (`/var/lib/hostkeeper/packages/js-agent/current`), and `flags_file`
+are the Linux values (a manifest that still carries `token_file` passes; the key is ignored). The Mac archives (`*-aarch64-apple-darwin.tar.gz`) are released as before, except that there is no `js-mac-session` archive and no `js-mac-provision` archive any more. The params of an earlier release's manifest that name `helper_unit` or `socket_group` are ignored by the hook, and the hook's cutover boots out the retired job `js-agent.session` and removes its plist (`packaging/js-agent-macos/README.md`, "What hostkeeper does").
 
-The Linux binaries are statically linked against musl, for both architectures (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`), so each runs on any Linux host of its architecture, including `gcr.io/distroless/cc-debian12`. Each Linux target is built natively on a GitHub-hosted runner of its architecture (`ubuntu-24.04` for x86_64, `ubuntu-24.04-arm` for arm64), with no cross linker and no emulation, so the `--version` check runs every binary on a host of the kind it is for, and the static check (no `NEEDED` entry in `readelf -d`) is the same for both. The TLS stack (rustls with ring) needs a C compiler for ring, which the workflow gets from `musl-tools` on both Linux runners, its packages pinned by version and SHA-256 in `.github/debs/musl-tools.toml` and installed with `dpkg` after `cargo xtask debs` took them from the actions cache or, when the cache missed, from the pinned mirrors (on the arm64 runner a link gives its `musl-gcc` the name `aarch64-linux-musl-gcc`, the one the `cc` crate looks for there); musl itself needed no crate code change (the Mac build needed one: `js` draws its run label and `js-agent` its retry jitter through the `getrandom` crate, which both targets share). The macOS assets (`aarch64-apple-darwin`) are built on a `macos-15` runner, or on a Mac of the build farm when `MACOS_ON_FARM` is `true` ([mac-farm.md](mac-farm.md)), with `MACOSX_DEPLOYMENT_TARGET=11.0` pinned (the build fails if a binary's minimum macOS is above it) and are dynamically linked against the system libraries, as every Mac binary is; there is no macOS `js-lease-server`. `js-mac-session` and `js-mac-provision` are the host tools a Mac node installs; `js-mac-pool` is a library and `js-mac-probe` runs only on hosted CI runners, so neither is shipped. The darwin binaries of the release archives are not codesigned or notarized. The three programs inside the Mac installer package (`js-agent`, `js-mac-session`, `js-mac-provision`) are signed, see "macOS" below. The Mac agent refuses `--container-bin`, whose post-job checks read `/proc`.
+The Linux binaries are statically linked against musl, for both architectures (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`), so each runs on any Linux host of its architecture, including `gcr.io/distroless/cc-debian12`. Each Linux target is built natively on a GitHub-hosted runner of its architecture (`ubuntu-24.04` for x86_64, `ubuntu-24.04-arm` for arm64), with no cross linker and no emulation, so the `--version` check runs every binary on a host of the kind it is for, and the static check (no `NEEDED` entry in `readelf -d`) is the same for both. The TLS stack (rustls with ring) needs a C compiler for ring, which the workflow gets from `musl-tools` on both Linux runners, its packages pinned by version and SHA-256 in `.github/debs/musl-tools.toml` and installed with `dpkg` after `cargo xtask debs` took them from the actions cache or, when the cache missed, from the pinned mirrors (on the arm64 runner a link gives its `musl-gcc` the name `aarch64-linux-musl-gcc`, the one the `cc` crate looks for there); musl itself needed no crate code change (the Mac build needed one: `js` draws its run label and `js-agent` its retry jitter through the `getrandom` crate, which both targets share). The macOS assets (`aarch64-apple-darwin`) are built on a `macos-15` runner, or on a Mac of the build farm when `MACOS_ON_FARM` is `true` ([mac-farm.md](mac-farm.md)), with `MACOSX_DEPLOYMENT_TARGET=11.0` pinned (the build fails if a binary's minimum macOS is above it) and are dynamically linked against the system libraries, as every Mac binary is; there is no macOS `js-lease-server`. `js-mac-provision`, `js-mac-session` and `js-mac-pool` are libraries (`js-mac-provision` and `js-mac-session` are linked into `js-agent` and have no program; the package's pf job runs the agent's hidden verb `__pf-anchor`) and `js-mac-probe` runs only on hosted CI runners, so neither is shipped. The darwin binaries of the release archives are not codesigned or notarized. The one program inside the Mac installer package (`js-agent`) is signed, see "macOS" below. The Mac agent refuses `--container-bin`, whose post-job checks read `/proc`.
 
 Not yet proven: that the Mac archives come out byte-identical when a partly published release is re-run, nor that the Linux arm64 ones do when they are built again on a hosted arm64 runner. The Linux archives of both architectures are held to this by the comparison in `publish`, as every archive is; for the Mac ones and the Linux arm64 ones it is watched on the first real release. `crates/xtask/tests/release_archive_compat.rs` checks the archiving half for the arm64 agent archive: the workflow's `tar` options and `gzip -n` make the same bytes from the same files, whatever the working directory and the files' own times.
 
@@ -795,6 +804,64 @@ Not proven until the first real run on `main`, and fixed there if it differs:
   before anything is published if they differ);
 - the draft and asset calls of `publish` (listing drafts, uploading to a draft, reading an asset
   back to compare it).
+
+## The black-box test of the released agent
+
+`//crates/js-blackbox:released_blackbox` is a `blackbox_test` of buildrules (its `rules/blackbox`):
+`buck2 test` runs it on the build farm, where the js-agent `.deb` is unpacked onto the farm's base
+image (no root, no install script, no systemd, loopback only) and the driver, the binary
+`js-blackbox-driver` of `crates/js-blackbox` (`tests/bin/driver.rs`), runs in it with the root as its one argument; the test is the
+driver's exit status. The package is pinned to a release (`crates/js-blackbox/BUCK`); a release
+passes the package it is about to publish in its place with
+`-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`.
+
+The driver runs the agent the package ships with the connection and identity flags of the farm's
+flags file (`crates/js-blackbox/farm/js-agent.flags`: the server by name over TLS, hostkeeper's facts
+file, its host certificate and key) and `--no-jobs`, against this repository's js-lease-server, the
+same release, which it runs in its own process with the control host's command line
+(`crates/js-blackbox/farm/js-server.args`: TLS on every listener, hosts admitted by their certificates,
+the store a SQLite file in place of Postgres; the test's own arguments are the SQLite store's and
+a pool of its own, which the agent joins, since an agent that runs no job reports none of the
+capabilities the farm's pools ask for), behind a TCP switch it can cut. It reads the job service's host list and the agent's health route, and says
+`PASS`, `FAIL` or `NOT RUN` for each scenario:
+
+| Scenario | Passes when |
+|---|---|
+| J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
+| The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
+| The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
+
+What the farm's job cannot hold yet: the server's name not found after the first contact (the
+job's /etc/hosts and /etc/resolv.conf are read-only mounts and the released agent, a static program,
+reads nothing else, so the driver names the server `localhost` and cannot take the name away), a
+job of the agent (its crun runtime needs root, so the agent
+runs no job and refuses the farm's job runtime flags, kept in
+`crates/js-blackbox/farm/js-agent-jobs.flags`), an update of the agent from one package to the next
+(the runner puts one package at each path), and the server's image (no container runtime).
+
+The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
+build of that suite (`buck2 build`) runs no `blackbox_test`.
+
+## The install smoke
+
+`//crates/js-blackbox:install_smoke` is a second `blackbox_test` of the same package: a clean
+install as the install page (`site/content/install.html`) has a user make one. `buck2 test` runs it
+on the build farm, on the farm's bare Ubuntu 24.04 image, with the released js-agent `.deb`
+unpacked onto it (pinned to a release, and replaced by `-c blackbox.js_agent_url=...
+-c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the other test's is). Its driver,
+the binary `js-blackbox-install-smoke` (`crates/js-blackbox/tests/bin/install_smoke.rs`), says
+`PASS` or `FAIL` for each step, and the test is its exit status:
+
+| Step | Passes when |
+|---|---|
+| `package-walk` | the package's tmpfiles.d file (`/usr/lib/tmpfiles.d/js-agent-crun.conf`, as the package put it) gives `/var/lib/js-agent`, the scratch mount point and the scratch root a mode others can search (`x`): a crun job's ids walk down them to their run directory. komira-ai/jobscheduler#1013's package (the scratch mount point `0700`) fails it |
+| `install-page` | this repository's js-lease-server, started in the driver's process with the install page's command line and pool file (`crates/js-blackbox/install/`, which `tests/judge.rs` holds to the page and to what the server takes), with the three flags the page names for agents (`--tls-cert`, `--tls-key` and `--agent-client-ca`, over certificates the driver mints for the run), and the released agent, given the page's `--pool` and the host's certificate and key, reaching the server over TLS on the loopback, with `--no-jobs`, are in a session (the host listed live with the package's version, the agent's health route 200) within 60 s of the agent's start |
+
+What the farm's job cannot do, which a host's install does: run dpkg and the package's maintainer
+script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is an
+ordinary user, and the agent's job runtime needs root). The page's "Submit a job" is not run. The
+test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. Nothing
+starts it on a schedule yet, and it is not in the suite `//:blackbox`.
 
 ## The smoke bundle
 
@@ -911,10 +978,12 @@ docker-swarm-updater (its `docs/design.md`) checks the token's claims and the im
 the signer, then updates the service by digest; nothing in this repository enforces that side. The job passes when the deploy
 is reported converged and fails otherwise, or when 90 minutes pass first (the deploy then goes on).
 
-**Holding the update while the running server learns its job sizes (planned).** At each start the
-server reads every ended job its store holds to rebuild the history its job sizes come from, after
-it answers `/readyz` 200; until that read ends a job that books nothing is sized from the newest
-runs the start read alone, and each replacement starts the read over. The running server says where its read is on
+**Holding the update while the running server learns its job sizes (planned).** A start loads the
+job sizes the last server kept in the state store and reads no ended job. Only a start that finds
+none kept (the first of a release that keeps them, or a store no server of it wrote to) reads every
+ended job its store holds to rebuild the history its job sizes come from, after it answers
+`/readyz` 200; until that read ends a job that books nothing is sized from the newest runs the start
+read alone, while each pass keeps what it sizes from for the next start. The running server says where its read is on
 `GET /readyz/sizes` (its readiness listener, loopback only): 503 `teaching` during the read, 200
 once there is nothing left to learn. Only docker-swarm-updater, on the control plane, can reach
 the running task, so the hold is planned there: a service entry's `before_update` would name a

@@ -72,3 +72,36 @@ fn calls_on_a_current_thread_runtime_start_a_thread_each_and_are_counted() {
     assert!(calls > 0);
     assert!(store.threads_started() - opened >= calls);
 }
+
+// Catches a per-thread count that misses a call's statements, counts them on the thread the
+// client moved the call to rather than the one that made it, or counts another thread's: the
+// calls of this thread, outside a runtime and on a current-thread runtime (where the client runs
+// each call on a thread of its own), add exactly what the store counted, and calls made on
+// another thread at the same time add nothing here.
+#[test]
+fn a_thread_counts_the_statements_its_own_calls_sent_and_no_others() {
+    let (_backend, store) = store();
+    let store = Arc::new(store);
+    let (here, sent) = (
+        js_state::postgres::sent_on_this_thread(),
+        store.statements(),
+    );
+    write_and_read(&store, "here");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async { write_and_read(&store, "moved") });
+    let mine = js_state::postgres::sent_on_this_thread() - here;
+    assert_eq!(mine, store.statements() - sent);
+    assert!(mine > 0);
+    let other = Arc::clone(&store);
+    let (here, sent) = (
+        js_state::postgres::sent_on_this_thread(),
+        store.statements(),
+    );
+    std::thread::spawn(move || write_and_read(&other, "elsewhere"))
+        .join()
+        .expect("the other thread ends");
+    assert!(store.statements() > sent);
+    assert_eq!(js_state::postgres::sent_on_this_thread(), here);
+}

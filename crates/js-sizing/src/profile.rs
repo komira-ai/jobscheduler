@@ -9,6 +9,8 @@
 
 use std::collections::VecDeque;
 
+use crate::stored::{Reader, Writer};
+
 /// A profile slot is this many seconds of a run's age.
 pub const SLOT_SECS: u32 = 2;
 /// Slots of ages 0 to 128 s.
@@ -17,9 +19,12 @@ pub const START_SLOTS: usize = 64;
 pub const MAX_RUNS: usize = 64;
 /// A run's weight halves every 6 h of age, by its end.
 pub const HALF_LIFE_MS: u64 = 21_600_000;
-/// With fewer kept runs the class is flat and no run is scored.
+/// With fewer kept runs no run is scored: the checks have nothing to measure yet. The class
+/// books its curve from its first kept run all the same.
 pub const MIN_RUNS: usize = 8;
-/// A slot that fewer runs reached predicts the level.
+/// In a run's score a slot that fewer runs reached predicts the level, and in a
+/// [`crate::MemoryCurve`] it books the flat memory booking. The CPU curve does not read it: a
+/// slot any run reached is booked from the runs that reached it ([`crate::Curve::of`]).
 pub const MIN_SLOT_RUNS: usize = 4;
 /// The self-check's window of scored runs.
 pub const CHECK_RUNS: usize = 16;
@@ -199,6 +204,45 @@ pub struct Profile {
     scores: VecDeque<(u64, u64, bool)>,
 }
 
+impl Kept {
+    /// Writes this run's stored form ([`crate::StoredClass`]).
+    fn write(&self, out: &mut Writer) {
+        out.varint(self.ended_ms);
+        out.len(self.slots.len());
+        self.slots
+            .iter()
+            .for_each(|slot| out.varint(u64::from(*slot)));
+        out.varint(u64::from(self.covered_last));
+        out.varint(self.start_sum);
+        out.varint(self.tail_sum);
+        out.varint(self.tail_secs);
+        out.varint(u64::from(self.tail_peak));
+    }
+
+    /// Reads a run [`Kept::write`] wrote: at most [`START_SLOTS`] slots, the last of them
+    /// covering at most [`SLOT`] seconds.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        let ended_ms = input.varint()?;
+        let slots = input.list(START_SLOTS, Reader::u32)?;
+        let covered_last = input.u8().filter(|covered| u64::from(*covered) <= SLOT)?;
+        Some(Self {
+            ended_ms,
+            slots,
+            covered_last,
+            start_sum: input.varint()?,
+            tail_sum: input.varint()?,
+            tail_secs: input.varint()?,
+            tail_peak: input.u32()?,
+        })
+    }
+}
+
+/// Reads one score [`Profile::write`] wrote: the curve's error, the flat level's and whether the
+/// run overran.
+fn read_score(input: &mut Reader<'_>) -> Option<(u64, u64, bool)> {
+    Some((input.varint()?, input.varint()?, input.flag()?))
+}
+
 impl Profile {
     /// An empty profile.
     pub fn new(unit: Unit) -> Self {
@@ -239,10 +283,12 @@ impl Profile {
         if let Some((curve, flat, peak)) = scored.then(|| self.score(&parsed, &weights, level)) {
             let overran = peak
                 .is_some_and(|p| u64::from(parsed.peak) * 1000 > u64::from(p) * OVERRUN_PERMILLE);
-            self.scores.push_back((curve, flat, overran));
-            if self.scores.len() > CHECK_RUNS {
+            // The oldest leaves before the newest enters, so the window never holds more than
+            // CHECK_RUNS and its buffer never grows past them.
+            if self.scores.len() == CHECK_RUNS {
                 self.scores.pop_front();
             }
+            self.scores.push_back((curve, flat, overran));
             out.curve_error = Some(curve);
             out.flat_error = Some(flat);
             out.predicted_peak = peak;
@@ -251,15 +297,53 @@ impl Profile {
         let raises = level.is_some_and(|l| out.actual_mean > l);
         out.learned = clean | raises;
         if out.learned {
-            self.runs.push_back(parsed.kept);
-            if self.runs.len() > MAX_RUNS {
+            if self.runs.len() == MAX_RUNS {
                 self.runs.pop_front();
             }
+            self.runs.push_back(parsed.kept);
         }
         out.runs = self.runs.len();
         out.window = self.window();
         out.shaped = self.shaped();
         out
+    }
+
+    /// The bytes the profile holds outside itself: the buffers of its kept runs and of its
+    /// scores, by their capacity, and each kept run's start slots. A run keeps at most
+    /// [`START_SLOTS`] slots and the profile at most [`MAX_RUNS`] runs and [`CHECK_RUNS`]
+    /// scores, so this is bounded, and it changes only when the profile learns or scores a run.
+    pub fn heap_bytes(&self) -> usize {
+        let slots: usize = self
+            .runs
+            .iter()
+            .map(|run| run.slots.capacity() * size_of::<u32>())
+            .sum();
+        self.runs.capacity() * size_of::<Kept>()
+            + slots
+            + self.scores.capacity() * size_of::<(u64, u64, bool)>()
+    }
+
+    /// Writes the profile's stored form, its unit aside ([`crate::StoredClass`]): its kept runs,
+    /// oldest first, and its scores, oldest first.
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.len(self.runs.len());
+        self.runs.iter().for_each(|run| run.write(out));
+        out.len(self.scores.len());
+        for (curve, flat, overran) in &self.scores {
+            out.varint(*curve);
+            out.varint(*flat);
+            out.flag(*overran);
+        }
+    }
+
+    /// Reads a profile in `unit` that [`Profile::write`] wrote: at most [`MAX_RUNS`] runs and
+    /// [`CHECK_RUNS`] scores.
+    pub(crate) fn read(unit: Unit, input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            unit,
+            runs: input.list(MAX_RUNS, Kept::read)?,
+            scores: input.list(CHECK_RUNS, read_score)?,
+        })
     }
 
     /// Kept runs.
@@ -287,17 +371,89 @@ impl Profile {
         self.p90_with(&self.weights(at_ms), slot)
     }
 
-    /// [`Profile::slot_p90`] of every start slot at `at_ms`, the runs weighed once.
-    pub(crate) fn slot_p90s(&self, at_ms: u64) -> Vec<Option<u32>> {
+    /// [`Profile::slot_mean`] of every start slot at `at_ms`, the runs weighed once.
+    pub(crate) fn slot_means(&self, at_ms: u64) -> Vec<Option<u32>> {
         let weights = self.weights(at_ms);
         (0..START_SLOTS)
-            .map(|slot| self.p90_with(&weights, slot))
+            .map(|slot| self.mean_with(&weights, slot))
             .collect()
     }
 
     /// Kept runs that reached start slot `slot`.
     pub fn slot_runs(&self, slot: usize) -> usize {
         self.runs.iter().filter(|r| r.slots.len() > slot).count()
+    }
+
+    /// The largest value at start slot `slot` among the kept runs that reached it, unweighted
+    /// and undecayed; `None` when no kept run reached it (or `slot` is not a start slot).
+    pub fn slot_max(&self, slot: usize) -> Option<u32> {
+        self.runs
+            .iter()
+            .filter_map(|r| r.slots.get(slot))
+            .copied()
+            .max()
+    }
+
+    /// The largest peak after 128 s among the kept runs that lasted past it, unweighted and
+    /// undecayed; `None` when no kept run did.
+    pub fn tail_max(&self) -> Option<u32> {
+        self.runs
+            .iter()
+            .filter(|r| r.tail_secs > 0)
+            .map(|r| r.tail_peak)
+            .max()
+    }
+
+    /// Each kept run's peak (the largest of its start slots and its peak after 128 s), the
+    /// oldest kept run first.
+    pub fn peaks(&self) -> Vec<u32> {
+        self.runs
+            .iter()
+            .map(|r| r.slots.iter().copied().fold(r.tail_peak, u32::max))
+            .collect()
+    }
+
+    /// What the kept runs still held from each start slot on, and in the tail, at `at_ms`: for
+    /// each start slot, the 90th percentile by run of the remaining peaks of the kept runs that
+    /// reached it (a run's remaining peak at a slot is its largest value from that slot to its
+    /// end, its peak after 128 s included), and the 90th percentile by run of the peaks after
+    /// 128 s of the kept runs that lasted past it. Each run weighs its decay weight, not its
+    /// load: the value is the first, from the lowest, at which the weights of the runs reach 90%
+    /// of all (nearest rank), so with fewer than ten runs of equal weight it is their largest. A
+    /// slot whose runs all weigh 0 (every one too old) reads their largest; one no kept run
+    /// reached reads `None`.
+    pub(crate) fn remaining_p90s(&self, at_ms: u64) -> (Vec<Option<u32>>, Option<u32>) {
+        let weights = self.weights(at_ms);
+        let mut slots: Vec<Vec<(u32, u128)>> = vec![Vec::new(); START_SLOTS];
+        let mut tail = Vec::new();
+        for (run, &w) in self.runs.iter().zip(&weights) {
+            let w = u128::from(w);
+            let mut most = run.tail_peak;
+            for (slot, &value) in run.slots.iter().enumerate().rev() {
+                most = most.max(value);
+                slots[slot].push((most, w));
+            }
+            if run.tail_secs > 0 {
+                tail.push((run.tail_peak, w));
+            }
+        }
+        (
+            slots.into_iter().map(by_run_p90).collect(),
+            by_run_p90(tail),
+        )
+    }
+
+    /// What each kept run held, with its decay weight at `at_ms`, the oldest kept run first: its
+    /// weight, its value at each start slot it reached, and its peak after 128 s when it lasted
+    /// past it.
+    pub(crate) fn held_by_run(&self, at_ms: u64) -> Vec<(u128, Vec<u32>, Option<u32>)> {
+        let weights = self.weights(at_ms);
+        let runs = self.runs.iter().zip(weights);
+        runs.map(|(run, w)| {
+            let tail = (run.tail_secs > 0).then_some(run.tail_peak);
+            (u128::from(w), run.slots.clone(), tail)
+        })
+        .collect()
     }
 
     /// The decayed mean after 128 s at `at_ms`; `None` when no run lasted past
@@ -528,6 +684,13 @@ fn p90<T: Copy>(items: &[(T, u128)]) -> Option<T> {
         .map(|i| i.0)
 }
 
+/// The 90th percentile of `samples`, each a value and its run's weight ([`p90`] over them
+/// sorted by value); their largest value when every weight is 0, and `None` with no sample.
+pub(crate) fn by_run_p90(mut samples: Vec<(u32, u128)>) -> Option<u32> {
+    samples.sort_by_key(|sample| sample.0);
+    p90(&samples).or_else(|| samples.last().map(|sample| sample.0))
+}
+
 /// The weight of a run `age_ms` old in Q32: `2^(-age / HALF_LIFE_MS)`. Whole half-lives
 /// shift; the fraction (in 64ths) multiplies the factor of each of its set bits.
 pub(crate) fn weight(age_ms: u64) -> u64 {
@@ -647,6 +810,14 @@ fn parse(unit: Unit, run: RunSeries<'_>, ended_ms: u64) -> Option<Parsed> {
         peak,
         secs,
     })
+}
+
+/// A run's start-slot values as [`Profile`] would keep them in `unit`, and its peak after 128 s
+/// when it lasted past it (`None` otherwise); `None` for a series with no point.
+pub(crate) fn slot_values(unit: Unit, run: RunSeries<'_>) -> Option<(Vec<u32>, Option<u32>)> {
+    let parsed = parse(unit, run, 0)?;
+    let tail = (parsed.kept.tail_secs > 0).then_some(parsed.kept.tail_peak);
+    Some((parsed.kept.slots, tail))
 }
 
 /// Whether a CPU series agrees with the run's exact CPU time: its total (sum of point x

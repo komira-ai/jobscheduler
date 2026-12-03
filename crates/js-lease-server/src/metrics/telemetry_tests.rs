@@ -1,8 +1,6 @@
 //! The families of the placement by load in a scrape: each written from a telemetry built by
 //! hand, and the read of the placer's telemetry by a scrape.
 
-use std::num::NonZeroUsize;
-
 use js_registry::HostMark;
 use js_sched::{LoadCounters, LoadView};
 use js_sched_placer::telemetry::{
@@ -35,6 +33,10 @@ fn host(
         live: true,
         cpu_pressure_some_usec,
         actions_oom_events,
+        host_swap_used_bytes: None,
+        agent_version: None,
+        agent_start_secs: None,
+        agent_rss_bytes: None,
     }
 }
 
@@ -155,15 +157,29 @@ fn section(hosts: Vec<HostSeen>, telemetry: Option<Telemetry>) -> String {
 /// Asserts the whole text of the placement families, by exact equality, for a telemetry built
 /// by hand and five hosts: every family's HELP and TYPE, the counters of admission, the
 /// gauges of the two hosts charged (the measured CPU and the working set only for the one
-/// that has them), the pressure and the OOM count of the hosts that reported them (a
-/// pressure of 0 written as 0), the two ratio histograms with figures and the empty one, the
-/// kills, and every status of both resources. It catches a family missing, renamed or out of
+/// that has them), the pressure, the OOM count and the swap in use of the hosts that reported
+/// them (a pressure and a swap of 0 written as 0), the agent version, start time and memory of
+/// the two hosts that reported them (a start and a memory of 0 written as 0), the two ratio
+/// histograms with figures and the empty one, the kills, and every status of both resources. It
+/// catches a family missing, renamed or out of
 /// order, a figure read from another field, a bucket not cumulative and a label left out.
 #[test]
 fn a_telemetry_is_written_as_every_placement_family() {
     let hosts = vec![
-        host("host-a", (0, 0), None, (Some(4_500_000), Some(3))),
-        host("host-b", (100, 0), None, (Some(0), Some(0))),
+        HostSeen {
+            host_swap_used_bytes: Some(2 << 30),
+            agent_version: Some("0.1.0".to_owned()),
+            agent_start_secs: Some(1_700_000_000),
+            agent_rss_bytes: Some(50 << 20),
+            ..host("host-a", (0, 0), None, (Some(4_500_000), Some(3)))
+        },
+        HostSeen {
+            host_swap_used_bytes: Some(0),
+            agent_version: Some("0.2.0".to_owned()),
+            agent_start_secs: Some(0),
+            agent_rss_bytes: Some(0),
+            ..host("host-b", (100, 0), None, (Some(0), Some(0)))
+        },
         host("host-c", (0, 1), None, (None, None)),
         host("host-d", (0, 0), Some(HostMark::Draining), (None, None)),
         host("host-e", (0, 0), None, (None, None)),
@@ -172,14 +188,14 @@ fn a_telemetry_is_written_as_every_placement_family() {
     assert_eq!(text, include_str!("placement.prom"), "now:\n{text}");
 }
 
-/// Asserts that a scrape with no placer writes each of the 27 placement families as its HELP
+/// Asserts that a scrape with no placer writes each of the 31 placement families as its HELP
 /// and TYPE lines alone, except the count of hosts kept empty, which reads the hosts and is
 /// 0 for none. It catches a family left out or a series written from nothing.
 #[test]
 fn with_no_telemetry_each_placement_family_is_its_header_alone() {
     let text = section(Vec::new(), None);
     let types = text.lines().filter(|line| line.starts_with("# TYPE "));
-    assert_eq!(types.count(), 27, "{text}");
+    assert_eq!(types.count(), 31, "{text}");
     let series: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
     assert_eq!(series, ["js_hosts_kept_empty 0"]);
 }
@@ -325,13 +341,13 @@ async fn a_scrape_reads_the_telemetry_of_the_placer() {
     let mut bare = crate::agent_api::job_rig::rig("metrics_telemetry_none", false);
     bare.register("host-a", true);
     let shared = shared_over(&bare);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.telemetry, None);
     let mut rig = clocked_rig("metrics_telemetry_read", true, JobLimits::default());
     rig.register("host-a", true);
     let placer = rig.agents.placer.clone().unwrap();
     let shared = shared_over(&rig);
-    let seen = snapshot(&shared, NonZeroUsize::MIN).await.unwrap();
+    let seen = snapshot(&shared).await.unwrap();
     assert_eq!(seen.telemetry, Some(placer.telemetry()));
     assert_eq!(seen.telemetry.map(|seen| seen.counters.admitted), Some(0));
 }

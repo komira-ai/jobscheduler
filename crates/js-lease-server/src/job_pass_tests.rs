@@ -41,13 +41,17 @@ const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
+#[path = "job_pass_default_tests.rs"]
+mod default;
+
 /// The registry's grace: a host not heard for longer is silent.
 const GRACE: Duration = Duration::from_millis(js_agent_wire::DEFAULT_GRACE_MS);
 
-/// Limits long enough that no job of a test runs out of time.
+/// Limits long enough that no job of a test runs out of time or is lost to its host's silence.
 const NEVER: JobLimits = JobLimits {
     max_queue_wait: Duration::from_secs(365 * 24 * 3600),
     start_timeout: Duration::from_secs(365 * 24 * 3600),
+    silence_limit: Duration::from_secs(365 * 24 * 3600),
     ..JobLimits::DEFAULT
 };
 
@@ -136,19 +140,22 @@ impl Observe for Provider {
 
 /// One pass over the rig's tables at its clock, under `limits`, reading hosts from `provider`.
 fn pass(rig: &Rig, limits: JobLimits, provider: &Provider) -> Passed {
+    let now = store_time(now_ms(rig));
     run(
         &rig.jobs,
         (limits, &WholeNodeConfig::dedicated(1)),
         (provider, &NoMetrics),
-        store_time(now_ms(rig)),
+        (now, now),
     )
     .unwrap()
 }
 
 /// Places the job `id` on the host of `agent` and walks it through the agent's heartbeats to
-/// starting (the agent takes the start and lists it), or to running when `run`.
+/// starting (the agent takes the start and lists it), or to running when `run`. The job asks for
+/// one attempt ([`Rig::place_once`]), so the loss of its host or a start that times out ends it
+/// as these tests expect, where the farm would requeue a job with no policy.
 async fn started(rig: &Rig, agent: &mut FakeAgent, id: &str, run: bool) -> JobId {
-    let job = rig.place(id, &agent.host);
+    let job = rig.place_once(id, &agent.host);
     agent.take(&rig.beat(agent).await.unwrap());
     if run {
         agent.run(id);
@@ -341,7 +348,7 @@ async fn a_stuck_start_ends_start_timeout_and_frees_after_confirmation() {
     // A silent host: the job ends, its allocation is never freed by a clock.
     rig.register("host-b", true);
     let mut quiet = FakeAgent::new("host-b");
-    let silent = rig.place("job-silent", "host-b");
+    let silent = rig.place_once("job-silent", "host-b");
     quiet.take(&rig.beat(&quiet).await.unwrap());
     rig.advance(15 * MINUTE);
     rig.tick();
@@ -422,13 +429,14 @@ async fn a_job_past_retention_is_deleted_and_a_live_one_is_not() {
     assert_eq!(rig.job(&live).state, JobState::Running);
 }
 
-// Rows 28, 35 and 41, and question 25. Catches any clock that ends a silent host's jobs or
-// frees their allocations (the rejected options B and C), a host forgotten under its jobs, a
-// silence read from the wrong instant, and a silence that never clears. The limits are set
-// long here so that only silence could end anything; the start timeout of a silent host's
-// starting job is a limit of its own (the test above).
+// Rows 28, 35 and 41, and question 25. Catches a silence shorter than the server's
+// `silence_limit` (a year here, so that only a limit read wrongly could end anything) that ends
+// a silent host's jobs or frees their allocations, a host forgotten under its jobs, a silence
+// read from the wrong instant, and a silence that never clears. The start timeout of a silent
+// host's starting job is a limit of its own (the test above); a silence past the limit is in
+// `job_pass_silence_tests.rs`.
 #[tokio::test]
-async fn a_lost_host_shows_silence_and_ends_nothing() {
+async fn a_silence_inside_the_limit_shows_and_ends_nothing() {
     let mut rig = clocked_rig("pass_silence", true, NEVER);
     let api = api(&rig);
     rig.register("host-a", true);
@@ -492,7 +500,7 @@ async fn absent_frees_and_the_job_is_lost() {
     let mut agent = FakeAgent::new("host-a");
     let running = started(&rig, &mut agent, "job-run", true).await;
     let starting = started(&rig, &mut agent, "job-start", false).await;
-    let placed = rig.place("job-placed", "host-a");
+    let placed = rig.place_once("job-placed", "host-a");
     let provider = Provider::default();
 
     let before = rig.commits();
@@ -717,7 +725,7 @@ fn delete_row(rig: &Rig, host: &HostId) {
 fn a_host_with_no_row_is_lost_once_by_the_pass_that_claims_the_period() {
     let rig = clocked_rig("pass_rowless_claimed", true, NEVER);
     rig.agents.set_duty_period(MINUTE);
-    let placed = rig.place("job-a", "host-a");
+    let placed = rig.place_once("job-a", "host-a");
     assert!(
         rig.jobs.claim_duty("job-pass", MINUTE).unwrap(),
         "another server claims the period"
@@ -738,11 +746,12 @@ fn a_host_with_no_row_is_lost_once_by_the_pass_that_claims_the_period() {
         rig.allocation(&placed).end_reason,
         Some(EndReason::HostAbsent)
     );
+    let now = store_time(now_ms(&rig));
     let again = run(
         &rig.jobs,
         (NEVER, &WholeNodeConfig::dedicated(1)),
         (&Rows, &NoMetrics),
-        store_time(now_ms(&rig)),
+        (now, now),
     );
     assert_eq!(
         again.unwrap(),

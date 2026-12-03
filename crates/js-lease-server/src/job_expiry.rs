@@ -44,13 +44,17 @@ use js_jobs::{JobEnd, JobId, JobRecord, JobState, JobStoreError, Needs, StartFai
 use js_state::StoreTime;
 
 use crate::file::PoolSettings;
+use crate::job_api::submit::DEFAULT_MAX_JOB_WALL;
 use crate::job_retry::{self, Settled};
 use crate::job_store::ServerJobs;
 use crate::metrics::MetricsSink;
 
 /// How long a pool's jobs may wait (design section 4.2): its `max_queue_wait` and its
-/// `start_timeout`; and how a start a host refused for capacity is answered: its
-/// `capacity_requeues` and `capacity_refusal_bar`.
+/// `start_timeout`; how a start a host refused for capacity is answered: its
+/// `capacity_requeues` and `capacity_refusal_bar`; and the server's `silence_limit`, the limit
+/// it sends in the welcome of a host whose agent reports `silence-bound`, and at which the jobs
+/// of such a host end as lost ([`crate::job_loss::lose_silent`], which reads the limit from the
+/// host's row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct JobLimits {
     /// How long a queued job waits for a host before it ends as `no-capacity`.
@@ -62,28 +66,68 @@ pub(crate) struct JobLimits {
     pub(crate) capacity_requeues: usize,
     /// How long a job is kept off a host that refused its start for capacity.
     pub(crate) capacity_refusal_bar: Duration,
+    /// The limit sent in the welcome of a host whose agent reports `silence-bound`: how long
+    /// such a host may go unheard before its placed, starting and running jobs end as lost.
+    pub(crate) silence_limit: Duration,
+    /// How long a host lists a job the store holds no record of before the server ends it
+    /// ([`crate::orphans`]): the most any job may run (`--max-job-wall`), the same for every
+    /// pool.
+    pub(crate) orphan_after: Duration,
 }
 
 impl JobLimits {
-    /// The limits of a pool that sets none: a queue wait of one hour, a start timeout of
-    /// fifteen minutes, eight capacity requeues and a capacity bar of sixty seconds.
+    /// The limits of a pool that sets none, on a server that sets no `silence_limit`: a queue
+    /// wait of one hour, a start timeout of fifteen minutes, eight capacity requeues, a
+    /// capacity bar of sixty seconds and a silence limit of 30 minutes
+    /// ([`DEFAULT_SILENCE_LIMIT`]); an orphan is ended after the default `--max-job-wall`.
     pub(crate) const DEFAULT: JobLimits = JobLimits {
         max_queue_wait: Duration::from_secs(3600),
         start_timeout: Duration::from_secs(900),
         capacity_requeues: 8,
         capacity_refusal_bar: Duration::from_secs(60),
+        silence_limit: DEFAULT_SILENCE_LIMIT,
+        orphan_after: DEFAULT_MAX_JOB_WALL,
     };
 
-    /// The limits the pool's `settings` give.
+    /// The limits the pool's `settings` give, with the default silence limit, and an orphan
+    /// ended after the default `--max-job-wall` ([`JobLimits::with_orphan_after`] sets the
+    /// server's).
     pub(crate) fn of(settings: &PoolSettings) -> JobLimits {
         JobLimits {
             max_queue_wait: settings.max_queue_wait,
             start_timeout: settings.start_timeout,
             capacity_requeues: settings.capacity_requeues,
             capacity_refusal_bar: settings.capacity_refusal_bar,
+            silence_limit: DEFAULT_SILENCE_LIMIT,
+            orphan_after: DEFAULT_MAX_JOB_WALL,
+        }
+    }
+
+    /// These limits with the server's `silence_limit`.
+    pub(crate) fn with_silence_limit(self, silence_limit: Duration) -> JobLimits {
+        JobLimits {
+            silence_limit,
+            ..self
+        }
+    }
+
+    /// The same limits, an orphan ended after `max_job_wall`, the server's `--max-job-wall`.
+    pub(crate) fn with_orphan_after(self, max_job_wall: Duration) -> JobLimits {
+        JobLimits {
+            orphan_after: max_job_wall,
+            ..self
         }
     }
 }
+
+/// The `silence_limit` of a server that sets none: 30 minutes. The server sends it in the
+/// welcome of a host whose agent reports `silence-bound`. Such an agent cut off from the server
+/// starts nothing new once it has not been answered for its `--silence-stop` (300 s by
+/// default), and stops every job it holds before the limit (at the limit less its stop grace and
+/// 70 s). A job such a host still runs when the limit passes (an agent that could not run) is
+/// lost here: it is never placed again, its room stays booked until the host confirms it
+/// stopped, and the host is told to stop it when it is heard.
+pub(crate) const DEFAULT_SILENCE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 impl Default for JobLimits {
     fn default() -> JobLimits {
@@ -201,3 +245,7 @@ pub(crate) fn expire(
 #[cfg(test)]
 #[path = "job_expiry_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "job_expiry_silence_tests.rs"]
+mod silence_tests;

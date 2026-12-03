@@ -15,6 +15,14 @@
 //!   the host itself and another job. An `allow-list` job under this ceiling gets the list
 //!   (with no `--egress-allow` it reaches the resolvers only).
 //!
+//! `--egress-target-allow` is a second list, for the jobs of the class `target`
+//! ([`js_agent_wire::EgressClass`]) at the level `allow-list`: such a job reaches the
+//! endpoints of this list and the resolvers, and nothing of `--egress-allow`; a job with no
+//! class reaches the other list and nothing of this one. The list is empty by default, and a
+//! class `target` job then reaches nothing (not even a resolver). It needs `allow-list` or
+//! `open`, like `--egress-allow`, and an `allow-list` ceiling needs an endpoint in at least
+//! one of the two lists. An `open` job reaches what `open` gives whatever its class.
+//!
 //! `--egress-forward-port` names the host ports a job may declare (`JobSpec::ports`); it
 //! needs `allow-list` or `open`. The agent reports them (`egress-ports`) and forwards each
 //! port an admitted job declares from the host's port to the job (`super::forward`); a job
@@ -155,8 +163,8 @@ pub enum ConfigError {
     /// A flag that only a job network takes was given with mode none.
     #[error("{0}: needs --egress allow-list or open")]
     NeedsNetwork(&'static str),
-    /// An allow-list with nothing to allow.
-    #[error("--egress allow-list: needs at least one --egress-allow")]
+    /// An allow-list with nothing to allow: no `--egress-allow` and no `--egress-target-allow`.
+    #[error("--egress allow-list: needs at least one --egress-allow or --egress-target-allow")]
     Empty,
     /// An `--egress-allow` is not `<ipv4>[/24-32]:<port>` outside 169.254.0.0/16.
     #[error("--egress-allow: not <ipv4>[/24-32]:<port> outside 169.254.0.0/16")]
@@ -164,6 +172,12 @@ pub enum ConfigError {
     /// More than the most `--egress-allow` entries.
     #[error("--egress-allow: at most 16 entries")]
     AllowMany,
+    /// An `--egress-target-allow` is not `<ipv4>[/24-32]:<port>` outside 169.254.0.0/16.
+    #[error("--egress-target-allow: not <ipv4>[/24-32]:<port> outside 169.254.0.0/16")]
+    TargetAllow,
+    /// More than the most `--egress-target-allow` entries.
+    #[error("--egress-target-allow: at most 16 entries")]
+    TargetAllowMany,
     /// An `--egress-dns` is not a unicast IPv4 address outside 169.254.0.0/16.
     #[error("--egress-dns: not a unicast IPv4 address outside 169.254.0.0/16")]
     Dns,
@@ -201,6 +215,8 @@ pub struct Flags<'a> {
     pub mode: Option<&'a str>,
     /// `--egress-allow`, each `IP:PORT` or `CIDR:PORT`.
     pub allow: &'a [String],
+    /// `--egress-target-allow`, each `IP:PORT` or `CIDR:PORT`.
+    pub target_allow: &'a [String],
     /// `--egress-dns`, each an IPv4 address.
     pub dns: &'a [String],
     /// `--egress-forward-port`, each `PORT` or `LO-HI`.
@@ -220,6 +236,7 @@ pub struct Flags<'a> {
 pub struct Config {
     mode: Mode,
     allow: Vec<Allow>,
+    target_allow: Vec<Allow>,
     dns: Vec<Ipv4Addr>,
     forward_ports: Vec<PortRange>,
     pool: Pool,
@@ -242,6 +259,7 @@ impl Config {
         Self {
             mode: Mode::None,
             allow: Vec::new(),
+            target_allow: Vec::new(),
             dns: Vec::new(),
             forward_ports: Vec::new(),
             pool: Pool::parse(DEFAULT_POOL).expect("the default pool is sound"),
@@ -251,9 +269,10 @@ impl Config {
         }
     }
 
-    /// Checks the flags: the mode, the endpoints (each once, sorted), the resolvers, the
-    /// host ports a job may declare (each once, sorted), the pool and the three programs. An
-    /// allow-list needs an endpoint; `open` needs nothing more than itself.
+    /// Checks the flags: the mode, the endpoints of both lists (each list's once, sorted), the
+    /// resolvers, the host ports a job may declare (each once, sorted), the pool and the three
+    /// programs. An allow-list needs an endpoint in one of the two lists; `open` needs nothing
+    /// more than itself.
     ///
     /// # Errors
     ///
@@ -268,6 +287,7 @@ impl Config {
         if mode == Mode::None {
             let given = [
                 ("--egress-allow", !flags.allow.is_empty()),
+                ("--egress-target-allow", !flags.target_allow.is_empty()),
                 ("--egress-dns", !flags.dns.is_empty()),
                 ("--egress-forward-port", !flags.forward_ports.is_empty()),
                 ("--egress-pool", flags.pool.is_some()),
@@ -282,22 +302,23 @@ impl Config {
         }
         platform()?;
         let pool = Pool::parse(flags.pool.unwrap_or(DEFAULT_POOL)).ok_or(ConfigError::Pool)?;
-        if mode == Mode::AllowList && flags.allow.is_empty() {
+        if mode == Mode::AllowList && flags.allow.is_empty() && flags.target_allow.is_empty() {
             return Err(ConfigError::Empty);
         }
-        if flags.allow.len() > ALLOW_MAX {
-            return Err(ConfigError::AllowMany);
-        }
-        let mut allow = flags
-            .allow
-            .iter()
-            .map(|text| Allow::parse(text).ok_or(ConfigError::Allow))
-            .collect::<Result<Vec<_>, _>>()?;
-        allow.sort_by_key(|a| (u32::from(a.addr()), a.prefix_len(), a.port()));
-        allow.dedup();
-        if allow.iter().any(|a| a.overlaps(pool.network())) {
-            return Err(ConfigError::InPool("--egress-allow"));
-        }
+        let allow = endpoints(
+            flags.allow,
+            pool,
+            ("--egress-allow", ConfigError::Allow, ConfigError::AllowMany),
+        )?;
+        let target_allow = endpoints(
+            flags.target_allow,
+            pool,
+            (
+                "--egress-target-allow",
+                ConfigError::TargetAllow,
+                ConfigError::TargetAllowMany,
+            ),
+        )?;
         if flags.dns.len() > DNS_MAX {
             return Err(ConfigError::DnsMany);
         }
@@ -315,6 +336,7 @@ impl Config {
         Ok(Self {
             mode,
             allow,
+            target_allow,
             dns,
             forward_ports: forward_ports(flags.forward_ports)?,
             pool,
@@ -334,6 +356,13 @@ impl Config {
     #[must_use]
     pub fn allow(&self) -> &[Allow] {
         &self.allow
+    }
+
+    /// The TCP endpoints the jobs of the class `target` may open at the level `allow-list`
+    /// (`--egress-target-allow`), sorted, each once; empty when the flag was not given.
+    #[must_use]
+    pub fn target_allow(&self) -> &[Allow] {
+        &self.target_allow
     }
 
     /// The resolvers jobs may ask (UDP and TCP, port 53), sorted, each once.
@@ -412,6 +441,29 @@ impl fmt::Display for Mode {
     }
 }
 
+/// The entries of an endpoint flag (`flag`, `--egress-allow` or `--egress-target-allow`), each
+/// `IP:PORT` or `CIDR:PORT`, sorted and each once: `bad` for an entry that is neither, `many`
+/// for more than [`ALLOW_MAX`], and [`ConfigError::InPool`] for one that lies in `pool`.
+fn endpoints(
+    given: &[String],
+    pool: Pool,
+    (flag, bad, many): (&'static str, ConfigError, ConfigError),
+) -> Result<Vec<Allow>, ConfigError> {
+    if given.len() > ALLOW_MAX {
+        return Err(many);
+    }
+    let mut found = given
+        .iter()
+        .map(|text| Allow::parse(text).ok_or_else(|| bad.clone()))
+        .collect::<Result<Vec<_>, _>>()?;
+    found.sort_by_key(|a| (u32::from(a.addr()), a.prefix_len(), a.port()));
+    found.dedup();
+    match found.iter().any(|a| a.overlaps(pool.network())) {
+        true => Err(ConfigError::InPool(flag)),
+        false => Ok(found),
+    }
+}
+
 /// The `--egress-forward-port` entries, each `PORT` or `LO-HI`, sorted and each once.
 fn forward_ports(given: &[String]) -> Result<Vec<PortRange>, ConfigError> {
     if given.len() > FORWARD_PORT_MAX {
@@ -476,11 +528,10 @@ mod tests {
             mode: Some("allow-list"),
             allow,
             dns,
-            forward_ports: &[],
-            pool: None,
             ip: Some("/bin/sh"),
             nft: Some("/bin/sh"),
             nsenter: Some("/bin/sh"),
+            ..Flags::default()
         }
     }
 
@@ -848,3 +899,7 @@ mod tests {
         assert_eq!(Pool::parse("10.1.2.0/24").expect("pool").capacity(), 64);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "config_target_tests.rs"]
+mod target_tests;

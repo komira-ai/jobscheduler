@@ -1,5 +1,7 @@
 //! The key a summary is learned under, and the day type time enters through.
 
+use crate::stored::{Reader, Writer};
+
 /// The REAPI namespace a run belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Instance(String);
@@ -127,7 +129,40 @@ impl Key {
         }
     }
 
+    /// The bytes the key holds outside itself: its instance's and its platform class's names.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.instance.0.len() + self.platform.0.len()
+    }
+
     pub(crate) fn has_cfg(&self) -> bool {
         self.cfg.is_some()
+    }
+
+    /// Writes the key's fields ([`Key::encode`]).
+    pub(crate) fn write(&self, out: &mut Writer) {
+        out.text(self.instance.as_str());
+        out.text(self.platform.as_str());
+        out.flag(self.basis == Basis::MacFootprint);
+        out.varint(self.shape.0);
+        out.flag(self.cfg.is_some());
+        out.varint(self.cfg.map_or(0, |cfg| cfg.0));
+    }
+
+    /// Reads the fields [`Key::write`] wrote.
+    pub(crate) fn read(input: &mut Reader<'_>) -> Option<Self> {
+        let instance = Instance(input.text()?);
+        let platform = PlatformClass(input.text()?);
+        let basis = [Basis::Cgroup, Basis::MacFootprint][usize::from(input.flag()?)];
+        let shape = Shape(input.varint()?);
+        let has_cfg = input.flag()?;
+        let cfg = Cfg(input.varint()?);
+        Some(Self {
+            instance,
+            platform,
+            basis,
+            shape,
+            cfg: has_cfg.then_some(cfg),
+        })
     }
 }

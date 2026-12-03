@@ -19,22 +19,32 @@ const SYSUSERS: &str = "packaging/js-agent/deb/sysusers.conf";
 const FARM_UNIT: &str = "packaging/js-agent/js-agent-crun.service";
 const FARM_GPU_UNIT: &str = "packaging/js-agent/js-agent-crun-gpu.service";
 const FARM_TMPFILES: &str = "packaging/js-agent/tmpfiles-crun.conf";
+/// The package's drop-in for the slice the unit runs in.
+const SLICE_DROPIN: &str = "packaging/js-agent/deb/jobscheduler-slice.conf";
 
 /// The program the package installs.
 const PROGRAM: &str = "/usr/bin/js-agent";
 /// The farm unit's program, through the setup script's release link.
 const FARM_PROGRAM: &str = "/opt/js-agent/link/current/js-agent";
-/// The operator's flags file and token file.
+/// The operator's flags file.
 const FLAGS: &str = "/etc/js-agent/flags";
-const TOKEN: &str = "/etc/js-agent/token";
 /// The route's address the unit gives `--health-listen`: the release manifest's `healthUrl` names it.
 const HEALTH: &str = "127.0.0.1:7311";
 /// Where the package installs the unit.
 const INSTALLED_UNIT: &str = "/usr/lib/systemd/system/js-agent-crun.service";
 /// The cutover bound of the hook manifest (`cargo xtask release desired`, `timeoutSecs.cutover`).
 const CUTOVER_SECS: u64 = 4320;
+/// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host the slice's
+/// limit is checked against.
+const FARM_MEMTOTAL: u64 = 263_974_932 * 1024;
+/// The least memory the jobs' slice leaves to the rest of the host: what runs beside the jobs on
+/// a build node at its peak, rounded up. At a host-wide OOM of a farm node (2026-12-02) tierstore,
+/// SeaweedFS and kbf held 24 GiB of RSS, the other services about 1 GiB and the kernel's
+/// unreclaimable slab 2 GiB, about 27 GiB together; tierstore runs two instances during a switch
+/// (up to 10.1 GiB at its peak) and SeaweedFS has reached 15.6 + 11.0 GiB on one node.
+const SYSTEM_RESERVE: u64 = 36 << 30;
 /// The flags file of a host, as an operator writes it.
-const SAMPLE_FLAGS: &str = "# this host's own flags\n--server=https://js.example.com:8443\n--pool=farm\n--instance-file=/etc/js-agent/instance\n--host-id=node-5\n";
+const SAMPLE_FLAGS: &str = "# this host's own flags\n--server=https://js.example.com:8443\n--pool=farm\n--host-cert=/var/lib/hostkeeper/identity/host.crt\n--host-key=/var/lib/hostkeeper/identity/host.key\n--host-id=node-5\n";
 
 fn read(path: &str) -> String {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
@@ -113,7 +123,7 @@ fn expand(words: &[&str], flags_text: &str) -> Vec<String> {
     out
 }
 
-/// The package directory holds the four files the .deb is made of, and the README that describes
+/// The package directory holds the files the .deb is made of, and the README that describes
 /// them, and no other: a file added to it is a file the deb builder does not carry.
 ///
 /// Catches a packaging file that is added or renamed without the builder (and this test) knowing.
@@ -129,6 +139,7 @@ fn the_deb_directory_holds_the_packaged_files_and_the_readme() {
         names,
         [
             "README.md",
+            "jobscheduler-slice.conf",
             "js-agent-crun-gpu.service",
             "js-agent-crun.service",
             "postinst",
@@ -160,7 +171,7 @@ fn the_unit_expands_with_a_flags_file_to_a_command_line_the_agent_parses() {
     assert_eq!(cli.server, "https://js.example.com:8443");
     assert_eq!(cli.pool, "farm");
     assert_eq!(cli.flags_file, None);
-    assert_eq!(cli.token_file.as_deref(), Some(Path::new(TOKEN)));
+    assert!(cli.token_file.is_none() && cli.instance_file.is_none());
     assert_eq!(
         cli.state_root.as_deref(),
         Some(Path::new("/var/lib/js-agent/state"))
@@ -176,8 +187,12 @@ fn the_unit_expands_with_a_flags_file_to_a_command_line_the_agent_parses() {
     assert_eq!(cli.drain_wait, Some(3600));
     assert_eq!(cli.stop_grace, Some(120));
     assert_eq!(
-        cli.instance_file.as_deref(),
-        Some(Path::new("/etc/js-agent/instance"))
+        cli.host_cert.as_deref(),
+        Some(Path::new("/var/lib/hostkeeper/identity/host.crt"))
+    );
+    assert_eq!(
+        cli.host_key.as_deref(),
+        Some(Path::new("/var/lib/hostkeeper/identity/host.key"))
     );
     assert_eq!(cli.host.host_id.as_deref(), Some("node-5"));
     assert!(js_agent::crun_host::flags(&cli).is_ok());
@@ -188,15 +203,14 @@ fn the_unit_expands_with_a_flags_file_to_a_command_line_the_agent_parses() {
     );
 }
 
-/// No file of the package sets the environment or holds token text: outside comments, the
-/// token's path, the flag that names it and nothing else mention a token, so a package never
-/// carries one.
+/// No file of the package sets the environment or holds token text: outside comments nothing
+/// mentions a token, so a package never carries one and names no token file.
 ///
 /// Catches an `Environment=` or `EnvironmentFile=` in a unit (configuration is flags) and a
 /// token written into the package.
 #[test]
 fn no_file_of_the_package_sets_the_environment_or_holds_token_text() {
-    for path in [UNIT, GPU_UNIT, TMPFILES, SYSUSERS] {
+    for path in [UNIT, GPU_UNIT, SLICE_DROPIN, TMPFILES, SYSUSERS] {
         let body = read(path);
         for line in body.lines().map(str::trim) {
             assert!(
@@ -204,11 +218,7 @@ fn no_file_of_the_package_sets_the_environment_or_holds_token_text() {
                 "{path}: {line}"
             );
         }
-        let left = code(&body)
-            .join("\n")
-            .replace(TOKEN, "")
-            .replace("--token-file", "")
-            .to_lowercase();
+        let left = code(&body).join("\n").to_lowercase();
         assert!(!left.contains("token"), "{path} mentions a token");
     }
 }
@@ -395,4 +405,127 @@ fn the_sysusers_file_makes_the_job_user_the_unit_names_as_a_system_account() {
             "u {JOB_USER} - \"jobscheduler job user\" {JOB_USER_HOME} {JOB_USER_SHELL}"
         )]
     );
+}
+
+/// A size as systemd reads a `Memory*=` value: bytes, with a `K`, `M`, `G` or `T` suffix of 1024
+/// steps, or a percentage of the host's `total`; `None` for `infinity`.
+fn memory_bytes(value: &str, total: u64) -> Option<u64> {
+    if value == "infinity" {
+        return None;
+    }
+    if let Some(percent) = value.strip_suffix('%') {
+        let percent: u64 = percent.parse().unwrap_or_else(|e| panic!("{value}: {e}"));
+        assert!(percent <= 100, "{value}");
+        return Some(total / 100 * percent);
+    }
+    let (digits, shift) = match value.as_bytes().last() {
+        Some(b'K') => (&value[..value.len() - 1], 10),
+        Some(b'M') => (&value[..value.len() - 1], 20),
+        Some(b'G') => (&value[..value.len() - 1], 30),
+        Some(b'T') => (&value[..value.len() - 1], 40),
+        _ => (value, 0),
+    };
+    let n: u64 = digits.parse().unwrap_or_else(|e| panic!("{value}: {e}"));
+    Some(n << shift)
+}
+
+/// The agent's leaf keeps its memory and the jobs together cannot take the host: the packaged
+/// command line carries `--supervisor-memory-min`, the unit and its slice each have a
+/// `MemoryMin=` of at least that much (the kernel protects the leaf no further than its
+/// ancestors), and the slice, through the drop-in the package installs for it, has a
+/// `MemoryMax=` that leaves the rest of a farm node at least [`SYSTEM_RESERVE`]. The bookings
+/// stay below that limit by construction, so nothing here checks them: the agent offers the
+/// lowest `memory.max` on its path (this one) as the host's memory and reports it as
+/// `memory-cap-bytes`, and the scheduler books `memory_schedulable_percent` (90% by default) of
+/// that. The unit itself has no memory limit, and the slice none but
+/// `MemoryMax=` (no `MemoryHigh=`, no CPU setting): the limit is bytes, on all the jobs
+/// together.
+///
+/// Catches a unit or slice without the protection the agent asks for (the agent's leaf is then
+/// reclaimed when the jobs fill the host), a slice with no limit or one that leaves the host's
+/// daemons less than the reserve (a global OOM, which stalls them), and a drop-in the package
+/// does not install for the unit's slice.
+#[test]
+fn js_agent_units_protect_agent_and_cap_jobs_slice() {
+    let unit = read(UNIT);
+    let exec = unit_value(&unit, "[Service]", "ExecStart");
+    let words: Vec<&str> = exec.split_whitespace().collect();
+    assert!(
+        words.contains(&"--supervisor-memory-min"),
+        "the packaged command line has no --supervisor-memory-min: {exec}"
+    );
+    let cli = Cli::try_parse_from(expand(&words, SAMPLE_FLAGS)).expect("a command line");
+    let kept = cli
+        .os
+        .supervisor_memory_min
+        .expect("--supervisor-memory-min");
+    assert!(kept > 0, "--supervisor-memory-min {kept} keeps nothing");
+    // The flag is the package's: a flags file that names it again is refused, not merged.
+    let twice = format!("{SAMPLE_FLAGS}--supervisor-memory-min=1\n");
+    assert_eq!(
+        Cli::try_parse_from(expand(&words, &twice))
+            .unwrap_err()
+            .kind(),
+        clap::error::ErrorKind::ArgumentConflict
+    );
+
+    let unit_min = memory_bytes(&unit_value(&unit, "[Service]", "MemoryMin"), FARM_MEMTOTAL);
+    assert!(
+        unit_min >= Some(kept),
+        "the unit's MemoryMin= {unit_min:?} < {kept}"
+    );
+    let unit_memory: Vec<String> = assignments(&unit)
+        .into_iter()
+        .filter(|(_, key, _)| key.starts_with("Memory"))
+        .map(|(_, key, _)| key)
+        .collect();
+    assert_eq!(unit_memory, ["MemoryMin"], "the unit's memory settings");
+
+    let slice = unit_value(&unit, "[Service]", "Slice");
+    assert_eq!(slice, "jobscheduler.slice");
+    let dropin = read(SLICE_DROPIN);
+    let installed = format!("/usr/lib/systemd/system/{slice}.d/10-js-agent.conf");
+    let packaged = xtask::release::deb::FILES
+        .iter()
+        .find(|file| file.path == installed)
+        .unwrap_or_else(|| panic!("the package installs no {installed}"));
+    assert_eq!(
+        (packaged.text, packaged.mode),
+        (Some(dropin.as_str()), 0o644)
+    );
+    let mut keys: Vec<(String, String)> = assignments(&dropin)
+        .into_iter()
+        .map(|(section, key, _)| (section, key))
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            ("[Slice]".to_owned(), "MemoryMax".to_owned()),
+            ("[Slice]".to_owned(), "MemoryMin".to_owned())
+        ]
+    );
+    let slice_min = memory_bytes(&unit_value(&dropin, "[Slice]", "MemoryMin"), FARM_MEMTOTAL);
+    assert!(
+        slice_min >= Some(kept),
+        "the slice's MemoryMin= {slice_min:?} < {kept}"
+    );
+    let max = memory_bytes(&unit_value(&dropin, "[Slice]", "MemoryMax"), FARM_MEMTOTAL)
+        .expect("a MemoryMax= of the slice that is not infinity");
+    assert!(
+        max <= FARM_MEMTOTAL - SYSTEM_RESERVE,
+        "the slice's MemoryMax= {max} leaves the host less than {SYSTEM_RESERVE}"
+    );
+}
+
+/// The sizes systemd reads: plain bytes, each suffix, a percentage of the host and `infinity`.
+#[test]
+fn memory_bytes_reads_the_sizes_systemd_reads() {
+    assert_eq!(memory_bytes("4096", 0), Some(4096));
+    assert_eq!(memory_bytes("2K", 0), Some(2048));
+    assert_eq!(memory_bytes("512M", 0), Some(512 << 20));
+    assert_eq!(memory_bytes("3G", 0), Some(3 << 30));
+    assert_eq!(memory_bytes("1T", 0), Some(1 << 40));
+    assert_eq!(memory_bytes("93%", 1000), Some(930));
+    assert_eq!(memory_bytes("infinity", 1000), None);
 }

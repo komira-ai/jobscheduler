@@ -391,3 +391,36 @@ fn a_bundle_pending_refusal_waits_again_with_its_host() {
         }
     }
 }
+
+/// A start whose host's input provider did not mount a source of the job in time sends the job
+/// back to wait as it waited before (for a whole host when it books one, else for room), with a
+/// `REQUEUED` event naming the host and the provider's wait in the detail; it is no attempt of
+/// its own, and it is the same note whatever code the job showed. Catches an input requeue noted
+/// as a held host, as a bundle fetch or as an attempt, and a whole-host job told to wait for
+/// room.
+#[test]
+fn an_input_refusal_waits_again_with_its_host() {
+    let detail = "the input provider of host h-7 did not mount the job's input in time; the job is queued again";
+    for (whole_host, code) in [
+        (false, QueueCode::WaitingForCapacity),
+        (true, QueueCode::WaitingForWholeHost),
+    ] {
+        let waited = Outcome::InputRequeued {
+            host: host("h-7"),
+            whole_host,
+        };
+        for current in [QueueCode::Placed, code] {
+            assert_eq!(
+                note(&waited, current),
+                Some(QueueNote {
+                    code,
+                    detail: detail.to_owned(),
+                    event: Some(JobEventKind::Requeued),
+                    host: Some(host("h-7")),
+                    attempt: false,
+                }),
+                "whole host: {whole_host}, showing {current:?}"
+            );
+        }
+    }
+}

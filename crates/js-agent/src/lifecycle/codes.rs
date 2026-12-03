@@ -24,9 +24,16 @@ pub mod detail {
     /// The job may change the host and the taint marker could not be written, so the job
     /// was not started.
     pub const TAINT_FAILED: &str = "taint-failed";
-    /// The detail of a `killed` result when the agent stopped the job because it had not
-    /// heard from the server for its silence bound (`--silence-stop`).
-    pub const SILENCE_STOP: &str = "silence-stop";
+    /// The detail of a `failed_to_start` result when the agent did not start the job because
+    /// it had not heard from the server for its silence bound (`--silence-stop`): the job
+    /// waited to start when the bound was reached, or its start came while the silence
+    /// lasted. Nothing of the job ran. Also the detail of the `killed` result of a job the
+    /// agent stopped at the job bound, `A`, which the server's silence limit sets:
+    /// [`js_agent_wire::refusal::SILENCE_STOP`].
+    pub const SILENCE_STOP: &str = js_agent_wire::refusal::SILENCE_STOP;
+    /// The detail of a `killed` result when the agent stopped the job for its own end (a
+    /// drain past its wait, a wind-down): [`js_agent_wire::refusal::HOST_STOP`].
+    pub const HOST_STOP: &str = js_agent_wire::refusal::HOST_STOP;
 }
 
 /// The codes of a [`Finding`](super::Finding).
@@ -127,9 +134,22 @@ pub mod code {
     pub const HELD_FAILED: &str = "held-record-failed";
     /// A held result or the retired list in the state root could not be read at start.
     pub const HELD_UNREADABLE: &str = "held-record-unreadable";
-    /// The agent had not heard from the server for its silence bound and stopped the job
-    /// (its result says [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
+    /// The agent had not heard from the server for its silence bound and did not start the
+    /// job, which waited to start, or for the job bound and stopped the job, which ran (its
+    /// result says [`detail::SILENCE_STOP`](super::detail::SILENCE_STOP)).
     pub const SILENCE_STOP: &str = "silence-stop";
+    /// The record of the silence in the state root (`silence.json`: when the server was last
+    /// heard, by the wall clock, and the limit it told) could not be written; it is tried
+    /// again at every step, and reported once until a write succeeds. A restart before then
+    /// counts the silence from its own start.
+    pub const SILENCE_RECORD_FAILED: &str = "silence-record-failed";
+    /// `--silence-stop` is above what the job bound leaves (`A` less a second), so the agent
+    /// stops starting work at that earlier time; reported once for each such bound.
+    pub const SILENCE_STOP_CLAMPED: &str = "silence-stop-clamped";
+    /// The agent stopped the job for its own end and not because the server asked: a drain
+    /// past its wait, or a wind-down (its result says
+    /// [`detail::HOST_STOP`](super::detail::HOST_STOP)).
+    pub const HOST_STOP: &str = "host-stop";
     /// A run the agent adopted after a restart could not be offered its host ports again,
     /// and the agent stopped it (its result's `input_failure` says
     /// [`refusal::HOST_PORT_LOST`](js_agent_wire::refusal::HOST_PORT_LOST)).
@@ -151,6 +171,14 @@ pub mod code {
     /// wait with it, and the agent's counts of the `Prepare`s not served and the calls sent
     /// again since it started.
     pub const PROVIDER_BACKOFF: &str = "provider-backoff";
+    /// A mount provider is down: a mount root it serves beneath is not there to serve from
+    /// (a Mac's trees root, `--native-trees-root`, that is not mounted), so each start that
+    /// names the provider fails `input-unavailable` at once, without asking it. One when it
+    /// goes down: the message names the provider, the root and why.
+    pub const PROVIDER_DOWN: &str = "provider-down";
+    /// A mount provider that was down serves again: its roots are there. One when it comes
+    /// back, naming the provider.
+    pub const PROVIDER_SERVES: &str = "provider-serves";
     /// The record of a run's provider sources (`providers/<run>.json` in the state root) could
     /// not be written, so the start failed; or, when the agent started, a record could not be
     /// read, or named a provider this agent was not given (either is removed, its sources left

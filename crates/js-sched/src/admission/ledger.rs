@@ -361,6 +361,13 @@ impl WorkerLoad {
         &self.totals
     }
 
+    /// The action leases the newest accepted reading lists as running for its whole window:
+    /// those whose CPU the measurement holds.
+    pub(crate) fn covered(&self) -> BTreeSet<LeaseId> {
+        let covered = self.ledger.iter().filter(|(_, entry)| entry.covered);
+        covered.map(|(lease, _)| *lease).collect()
+    }
+
     /// What taking each lease off the ledger takes off the left side `left`: the lease, its
     /// cores (at least the floor `left` holds for an action lease) and its memory.
     pub(crate) fn charges(&self, left: &Left) -> Vec<(LeaseId, u64, u64)> {
@@ -738,7 +745,9 @@ impl WorkerLoad {
     /// charged over time, the lease must fit at every slot of the horizon
     /// ([`horizon::refusal`]); otherwise at the one flat figure. `profile` is how the new
     /// lease is charged over time, if it is. With `cpu_judged` ([`crate::Scheduler::set_cpu_judged`])
-    /// no CPU inequality is tested, at one figure or at any slot. Then the flat-memory guard
+    /// no CPU inequality is tested, at one figure or at any slot; with `memory_judged`
+    /// ([`crate::Scheduler::set_memory_judged`]) neither is the memory inequality, nor the
+    /// flat-memory guard that follows. Otherwise the flat-memory guard
     /// ([`horizon::flat_memory_refusal`]), which every lease that adds memory passes on
     /// either path. Only actions come here: a whole-machine lease is not judged, and an
     /// action at the whole host's memory is placed on a worker with no lease, whose flat
@@ -749,12 +758,19 @@ impl WorkerLoad {
         profile: Option<&Profile>,
         left: &Left,
         capacity: &Resources,
-        (now, cpu_judged): (FarmTime, bool),
+        (now, cpu_judged, memory_judged): (FarmTime, bool, bool),
         cfg: &LoadConfig,
     ) -> Result<(), Refusal> {
         if !left.fallback && (self.totals.has_timed() || profile.is_some_and(Profile::timed)) {
-            let over =
-                horizon::refusal(&self.totals, cost, profile, left, capacity, cfg, cpu_judged);
+            let over = horizon::refusal(
+                &self.totals,
+                cost,
+                profile,
+                left,
+                capacity,
+                cfg,
+                (cpu_judged, memory_judged),
+            );
             over.map_or(Ok(()), Err)?;
         } else {
             let (new, limit) = (left.charged_cpu(cost), cfg.cpu_limit(capacity));
@@ -763,7 +779,7 @@ impl WorkerLoad {
                 return Err(refusal.measured((!left.fallback).then_some(left.measured)));
             }
             let limit = cfg.mem_limit(capacity);
-            if left.mem.saturating_add(cost.memory_bytes) > limit {
+            if !memory_judged && left.mem.saturating_add(cost.memory_bytes) > limit {
                 return Err(Refusal::new(
                     RefusalKind::PredictedMemory,
                     left.mem,
@@ -772,7 +788,8 @@ impl WorkerLoad {
                 ));
             }
         }
-        if let Some(refusal) = self.flat_memory_refusal(cost, capacity, cfg) {
+        let guard = self.flat_memory_refusal(cost, capacity, cfg);
+        if let Some(refusal) = guard.filter(|_| !memory_judged) {
             return Err(refusal);
         }
         let admitted = self.cold_admitted(now, cfg);

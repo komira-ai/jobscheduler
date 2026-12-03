@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{broken, expect, heartbeat, job, long, map, refused};
+use common::{broken, expect, heartbeat, long, map, refused};
 use js_agent_wire::limits::{
     MAX_DETAIL_LEN, MAX_GPUS, MAX_HELD, MAX_ID_LEN, MAX_LOG_STREAM_LEN, MAX_RESULTS, MAX_WALL_MS,
 };
@@ -18,6 +18,8 @@ const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012
 /// A job start with every field set.
 fn start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image: format!("ubuntu:24.04@{DIGEST}"),
@@ -69,11 +71,13 @@ fn job_result() -> JobResult {
         usage: None,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }
 
 fn held_job() -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: "job-1".into(),
         state: HeldState::ExitedUnacked,
         result: Some(job_result()),
@@ -142,6 +146,7 @@ fn job_messages_have_the_documented_wire_form() {
 
     let stop = Command::JobStop {
         job_id: "job-1".into(),
+        reason: None,
     };
     assert_eq!(
         serde_json::to_value(&stop).unwrap(),
@@ -179,6 +184,7 @@ fn job_messages_have_the_documented_wire_form() {
         })
     );
     let running = HeldJob {
+        memory_bytes: None,
         job_id: "job-2".into(),
         state: HeldState::Running,
         result: None,
@@ -350,6 +356,7 @@ fn every_field_of_a_job_start_is_checked() {
     expect(
         Command::JobStop {
             job_id: "-x".into(),
+            reason: None,
         }
         .validate()
         .unwrap_err(),
@@ -369,6 +376,7 @@ fn an_overlong_job_listing_is_refused() {
     let jobs = |n: usize| -> Vec<HeldJob> {
         (0..n)
             .map(|i| HeldJob {
+                memory_bytes: None,
                 job_id: format!("j{i}"),
                 state: HeldState::Running,
                 result: None,
@@ -413,6 +421,7 @@ fn an_overlong_job_listing_is_refused() {
     };
     let stop = Command::JobStop {
         job_id: "j1".into(),
+        reason: None,
     };
     let reply = |job_acks, retired_acks| HeartbeatReply {
         commands: vec![stop.clone()],
@@ -599,18 +608,11 @@ fn a_job_results_input_failure_is_bounded_as_its_detail() {
 }
 
 /// Asserts that a reply refuses a second job start of one job id, and a job start that
-/// names a GPU a run start of the same reply already named (or the other way round), while
-/// a run start and a job start of one id pass the reply's check (the agent tells them
-/// apart); and that bad `job_acks` and `retired_acks` are refused without costing a command.
-/// It catches two starts of one job in one reply, and one device given to two jobs.
+/// names a GPU an earlier job start of the same reply already named; and that bad
+/// `job_acks` and `retired_acks` are refused without costing a command. It catches two
+/// starts of one job in one reply, and one device given to two jobs.
 #[test]
 fn a_reply_names_each_job_and_each_gpu_once() {
-    let run = |id: &str, gpus: &[u32]| {
-        let mut spec = job();
-        spec.run_id = id.into();
-        spec.gpu_indices = gpus.to_vec();
-        Command::Start(Box::new(spec))
-    };
     let start_of = |id: &str, gpus: &[u32]| {
         let mut spec = start();
         spec.job_id = id.into();
@@ -635,14 +637,13 @@ fn a_reply_names_each_job_and_each_gpu_once() {
         [(1, refusal::INVALID_REPLY)]
     );
     assert_eq!(
-        refused_at(vec![run("r1", &[0]), start_of("j1", &[0])]),
+        refused_at(vec![start_of("j1", &[0]), start_of("j2", &[0])]),
         [(1, refusal::INVALID_REPLY)]
     );
     assert_eq!(
-        refused_at(vec![start_of("j1", &[1]), run("r1", &[1])]),
-        [(1, refusal::INVALID_REPLY)]
+        refused_at(vec![start_of("j1", &[0]), start_of("j2", &[1])]),
+        none
     );
-    assert_eq!(refused_at(vec![run("x", &[0]), start_of("x", &[1])]), none);
 
     let reply = HeartbeatReply {
         commands: vec![start_of("j1", &[])],
@@ -712,7 +713,8 @@ fn per_job_messages_ignore_what_they_do_not_know() {
         [
             Command::Unknown,
             Command::JobStop {
-                job_id: "j2".into()
+                job_id: "j2".into(),
+                reason: None,
             }
         ]
     );
@@ -758,6 +760,7 @@ fn run_body() -> js_agent_wire::RunSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 
@@ -861,4 +864,88 @@ fn a_job_start_carries_network_and_ports_additively() {
         })
         .collect();
     assert_eq!(many.validate().unwrap_err().field(), "ports");
+}
+
+/// The `JobResult` of the release before `host_memory`, the fields a server of that release
+/// reads: it stands for the servers already deployed and must not follow later changes to
+/// [`JobResult`]. Fields it does not know are skipped, as they were.
+#[derive(Debug, serde::Deserialize, PartialEq)]
+struct ReleasedJobResult {
+    job_id: String,
+    allocation_id: String,
+    outcome: Outcome,
+    #[serde(default)]
+    exit_code: Option<i32>,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+/// Asserts the wire form of the host-memory flag: a result with it set carries
+/// `"host_memory":true` beside its `failed` outcome and exit status 137, and reads back the
+/// same; a result without it has no `host_memory` key, so its text is the release before's,
+/// byte for byte; a result that leaves the key out reads as false; and a value that is not a
+/// boolean (a string, a number, null, an object) reads as false and leaves the rest of the
+/// result, and its acceptance, intact. Also asserts that the release before reads a result
+/// with the flag as the plain failure it was, every field it knows as sent. Catches a renamed
+/// key, a flag written when false (every result's bytes would change), and a malformed flag
+/// that fails the heartbeat it rides in.
+#[test]
+fn the_host_memory_flag_is_additive_and_never_fails_a_result() {
+    let killed = JobResult {
+        outcome: Outcome::Failed,
+        exit_code: Some(137),
+        detail: None,
+        log_tail: None,
+        host_memory: true,
+        ..job_result()
+    };
+    let wire = json!({
+        "job_id": "job-1",
+        "allocation_id": "0123456789abcdef0123456789abcdef",
+        "outcome": "failed",
+        "exit_code": 137,
+        "host_memory": true
+    });
+    assert_eq!(serde_json::to_value(&killed).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<JobResult>(wire.clone()).unwrap(),
+        killed
+    );
+    assert_eq!(killed.validate(), Ok(()));
+
+    let plain = JobResult {
+        host_memory: false,
+        ..killed.clone()
+    };
+    let text = serde_json::to_value(&plain).unwrap();
+    assert!(text.get("host_memory").is_none(), "{text}");
+    let mut without = wire.clone();
+    without.as_object_mut().unwrap().remove("host_memory");
+    assert_eq!(text, without);
+    assert_eq!(serde_json::from_value::<JobResult>(without).unwrap(), plain);
+
+    for bad in [
+        json!("yes"),
+        json!(1),
+        Value::Null,
+        json!({ "kind": "host" }),
+    ] {
+        let mut text = wire.clone();
+        text["host_memory"] = bad.clone();
+        let read = serde_json::from_value::<JobResult>(text).unwrap();
+        assert_eq!(read, plain, "{bad}");
+        assert_eq!(read.validate(), Ok(()), "{bad}");
+    }
+
+    let released: ReleasedJobResult = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        released,
+        ReleasedJobResult {
+            job_id: "job-1".into(),
+            allocation_id: "0123456789abcdef0123456789abcdef".into(),
+            outcome: Outcome::Failed,
+            exit_code: Some(137),
+            detail: None,
+        }
+    );
 }

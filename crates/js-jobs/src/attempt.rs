@@ -24,11 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use js_state::StoreTime;
-use js_types::{HostId, JobEventKind, QueueCode, QueueNote};
+use js_types::{HostId, JobEventKind, MemorySeries, QueueCode, QueueNote, RetryPolicy};
 
 use crate::codec::Carried;
-use crate::record::{Exclusion, JobRecord, JobState, StartFailure};
-use crate::result::{JobEnd, ResultReason};
+use crate::record::{Exclusion, JobRecord, JobSpec, JobState, StartFailure};
+use crate::result::{JobEnd, Output, ResultReason};
 
 /// The most ended attempts a job's record keeps: appending past it drops the oldest, which
 /// [`AttemptTrail::dropped`] counts. Each attempt keeps its row ([`AttemptRow`]) whatever the
@@ -39,6 +39,27 @@ pub const MAX_ATTEMPT_HISTORY: usize = 256;
 /// retries, from the retry: a retry follows a fault of the host, so the next attempt tries
 /// another host first, and a pool with one capable host can still retry once the bar lapses.
 pub const RETRY_HOST_BAR: Duration = Duration::from_secs(15 * 60);
+
+/// How many times the server requeues a job the farm lost, for a job whose submitter set no
+/// retry policy (`docs/design/queue-place.md`, section 4): Slurm's requeue of a batch job on a
+/// node failure, bounded as its `MaxBatchRequeue` bounds it. A lost host and a start failure of
+/// the host's cause requeue the same job, at once, until it has run `1 + FARM_REQUEUES`
+/// attempts; the next such end ends it. A job with a policy is requeued as its policy says.
+pub const FARM_REQUEUES: u32 = 3;
+
+impl JobSpec {
+    /// The policy a farm fault of the job is requeued under: its own retry policy when its
+    /// submitter set one, else [`FARM_REQUEUES`] requeues with no wait. A start failure of the
+    /// host's cause and a lost host retry under either; a job's own failure under neither.
+    #[must_use]
+    pub fn requeue_policy(&self) -> RetryPolicy {
+        self.retry.unwrap_or(RetryPolicy {
+            max_attempts: 1 + FARM_REQUEUES,
+            initial_backoff: Some(Duration::ZERO),
+            max_backoff: Some(Duration::ZERO),
+        })
+    }
+}
 
 /// `bars` with `host` kept off the job until `until`, the bar of a retry: a bar the host already
 /// has that keeps it off at least as long (for life, or until `until` or later) stays, and any
@@ -71,6 +92,9 @@ pub(crate) fn retry_note(
     wait: Duration,
 ) -> QueueNote {
     let how = match end.outcome {
+        _ if end.reason == Some(ResultReason::HostMemory) => {
+            "the kernel ended it for its host's memory"
+        }
         AttemptOutcome::HostLost => "its host was lost",
         AttemptOutcome::StartFailed => "it failed to start",
         AttemptOutcome::Succeeded | AttemptOutcome::Failed | AttemptOutcome::Cancelled => {
@@ -83,6 +107,63 @@ pub(crate) fn retry_note(
         code: QueueCode::WaitingForRetry,
         detail: format!(
             "attempt {number} on host {host} ended: {how}; attempt {next} may be placed in {seconds} s"
+        ),
+        event: Some(JobEventKind::RetryScheduled),
+        host: Some(host.clone()),
+        attempt: false,
+    }
+}
+
+/// The note a retry for memory ([`crate::JobStore::retry_for_memory`]) records on the job whose
+/// attempt `number`, held by `host` and booked `booked` bytes, the kernel killed at its own memory
+/// limit, and whose next attempt books at least `at_least` bytes: the job waits for its retry
+/// ([`QueueCode::WaitingForRetry`]), with a [`JobEventKind::RetryScheduled`] event naming the
+/// host, and a detail that says how the attempt ended, what it booked and what the next books,
+/// each in MiB, rounded up. The next attempt may be placed at once.
+pub(crate) fn memory_retry_note(
+    host: &HostId,
+    number: u32,
+    booked: u64,
+    at_least: u64,
+) -> QueueNote {
+    let mib = |bytes: u64| bytes.div_ceil(1 << 20);
+    let next = number.saturating_add(1);
+    QueueNote {
+        code: QueueCode::WaitingForRetry,
+        detail: format!(
+            "attempt {number} on host {host} ended: the kernel killed it at its own memory limit, \
+             booked {} MiB; attempt {next} books at least {} MiB and may be placed now",
+            mib(booked),
+            mib(at_least)
+        ),
+        event: Some(JobEventKind::RetryScheduled),
+        host: Some(host.clone()),
+        attempt: false,
+    }
+}
+
+/// The note a retry for its host's memory with more memory
+/// ([`crate::JobStore::retry_for_host_memory`]) records on the job whose attempt `number`, held by
+/// `host` and booked `booked` bytes, the kernel ended for its host's memory, and whose next
+/// attempt books at least `at_least` bytes: the job waits for its retry
+/// ([`QueueCode::WaitingForRetry`]), with a [`JobEventKind::RetryScheduled`] event naming the
+/// host, and a detail that says how the attempt ended, what it booked and what the next books,
+/// each in MiB, rounded up. The next attempt may be placed at once, on another host.
+pub(crate) fn host_memory_retry_note(
+    host: &HostId,
+    number: u32,
+    booked: u64,
+    at_least: u64,
+) -> QueueNote {
+    let mib = |bytes: u64| bytes.div_ceil(1 << 20);
+    let next = number.saturating_add(1);
+    QueueNote {
+        code: QueueCode::WaitingForRetry,
+        detail: format!(
+            "attempt {number} on host {host} ended: the kernel ended it for its host's memory, \
+             booked {} MiB; attempt {next} books at least {} MiB and may be placed now",
+            mib(booked),
+            mib(at_least)
         ),
         event: Some(JobEventKind::RetryScheduled),
         host: Some(host.clone()),
@@ -118,22 +199,61 @@ pub struct AttemptRecord {
     pub start_failure: Option<StartFailure>,
     /// The agent's own code or text for a start failure, when it gave one.
     pub start_failure_detail: Option<String>,
+    /// What the attempt used up to its end, when its host reported it: kept on an attempt that
+    /// was retried (a job the kernel ended for its host's memory, which job sizing then
+    /// teaches its class, `docs/design/memory-over-time.md`, build step 1b). `None` on the
+    /// attempt that ended the job, whose result keeps what it used, and on one that ended
+    /// without a report.
+    pub usage: Option<AttemptUsage>,
+}
+
+/// What one attempt used up to its end, as its host reported it: the memory a class is taught
+/// from, as a job's result keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttemptUsage {
+    /// The most memory its group held (`memory.peak`), in bytes, when the host reported a
+    /// usage.
+    pub peak_memory_bytes: Option<u64>,
+    /// The most swap its group held at once (`memory.swap.peak`), in bytes, when the host
+    /// reported it.
+    pub peak_swap_bytes: Option<u64>,
+    /// Its non-file memory second by second up to its end, when the host reported a
+    /// well-formed series.
+    pub memory_series: Option<MemorySeries>,
+}
+
+impl AttemptUsage {
+    /// What `output` reports of the memory its job used; `None` when it reports none of it.
+    #[must_use]
+    pub fn of(output: &Output) -> Option<AttemptUsage> {
+        let usage = AttemptUsage {
+            peak_memory_bytes: output.usage.map(|usage| usage.peak_memory_bytes),
+            peak_swap_bytes: output.usage.and_then(|usage| usage.peak_swap_bytes),
+            memory_series: output.memory_series.clone(),
+        };
+        (usage != AttemptUsage::default()).then_some(usage)
+    }
 }
 
 impl AttemptRecord {
     /// How the attempt that `end` ends the job with ended: its outcome by the state `end`
-    /// gives the job, its exit code and reason as its result has them, its start failure and
-    /// the agent's code of a refused start. What [`crate::JobStore::retry_txn`] is told of an
-    /// attempt that retries, as an end of the job records it.
+    /// gives the job, its exit code and reason as its result has them, its start failure, the
+    /// agent's code of a refused start and what the host reported it used
+    /// ([`AttemptUsage::of`]). What [`crate::JobStore::retry_txn`] is told of an attempt that
+    /// retries; an end of the job records it without the usage, which its result keeps.
     #[must_use]
     pub fn of_end(end: &JobEnd) -> AttemptRecord {
         let (exit_code, reason) = match end {
             JobEnd::Exited { exit_code, .. } => (Some(*exit_code), Some(ResultReason::Exit)),
             JobEnd::WallLimit { exit_code, .. } => (*exit_code, Some(ResultReason::WallLimit)),
             JobEnd::Memory { exit_code, .. } => (*exit_code, Some(ResultReason::Memory)),
+            JobEnd::HostMemory { exit_code, .. } => (*exit_code, Some(ResultReason::HostMemory)),
             JobEnd::Cancelled { exit_code, .. } => (*exit_code, Some(ResultReason::Cancelled)),
             JobEnd::InputFailed { exit_code, .. } => (*exit_code, Some(ResultReason::InputFailed)),
-            JobEnd::Lost | JobEnd::FailedToStart(_) | JobEnd::Refused { .. } => (None, None),
+            JobEnd::Lost
+            | JobEnd::HostSilent
+            | JobEnd::FailedToStart(_)
+            | JobEnd::Refused { .. } => (None, None),
         };
         let (outcome, start_failure) = match end.state() {
             JobState::Succeeded => (AttemptOutcome::Succeeded, None),
@@ -152,6 +272,7 @@ impl AttemptRecord {
             reason,
             start_failure,
             start_failure_detail,
+            usage: end.output().and_then(AttemptUsage::of),
         }
     }
 
@@ -277,6 +398,43 @@ impl AttemptTrail {
     #[must_use]
     pub fn hosts(&self) -> &BTreeSet<HostId> {
         &self.hosts
+    }
+
+    /// How many of the attempts the history keeps the kernel ended for their host's memory
+    /// ([`ResultReason::HostMemory`]): those run again outside the job's retry policy, which
+    /// its policy does not count ([`AttemptTrail::policy_number`]). The history keeps the
+    /// newest [`MAX_ATTEMPT_HISTORY`] attempts, so the count is of those.
+    #[must_use]
+    pub fn host_memory(&self) -> u32 {
+        let ended = self.history.iter();
+        let counted = ended.filter(|attempt| attempt.end.reason == Some(ResultReason::HostMemory));
+        u32::try_from(counted.count()).unwrap_or(u32::MAX)
+    }
+
+    /// The number the job's retry policy counts its current attempt as: [`AttemptTrail::number`]
+    /// less the attempts the service ran again outside the policy (each kept attempt that a kill
+    /// at its own memory limit, [`crate::memory_retry()`], or a kill for its host's memory,
+    /// [`AttemptTrail::host_memory`], ended and a retry followed), and at least 1. The policy's
+    /// decision and its backoff are given this number, so those retries leave the policy its
+    /// whole `max_attempts`. Only the kept history is counted: once a job has had more than
+    /// [`MAX_ATTEMPT_HISTORY`] attempts (only one its hosts ended for their memory that often
+    /// can), those the bound dropped are counted as the policy's own, which can only end a later
+    /// retry of the policy sooner; a host-memory retry needs no attempt of the policy.
+    #[must_use]
+    pub fn policy_number(&self) -> u32 {
+        let outside = |reason: Option<ResultReason>| {
+            matches!(
+                reason,
+                Some(ResultReason::Memory | ResultReason::HostMemory)
+            )
+        };
+        let retried = self
+            .history
+            .iter()
+            .filter(|attempt| attempt.retried & outside(attempt.end.reason))
+            .count();
+        let retried = u32::try_from(retried).unwrap_or(u32::MAX);
+        self.number.saturating_sub(retried).max(1)
     }
 
     /// How many attempts ended: those kept and those dropped.

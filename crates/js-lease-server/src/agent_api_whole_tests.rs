@@ -13,10 +13,12 @@ use js_jobs::{
     StartFailure,
 };
 use js_registry::WholeNodeConfig;
-use js_state::StoreTime;
+use js_state::{Cond, Store, StoreTime, Txn};
 use js_types::{Clock, JobEventKind};
 
-use super::job_rig::{FakeAgent, Rig, spec, starts, stops, whole_rig};
+use super::job_rig::{
+    FakeAgent, Rig, START_MS, spec, spec_once, starts, stops, whole_over, whole_rig,
+};
 use crate::job_pass::store_time;
 
 pub(super) const SECOND: Duration = Duration::from_secs(1);
@@ -123,6 +125,21 @@ pub(super) async fn run_share(rig: &Rig, agent: &mut FakeAgent, id: &str, wall_s
 /// job is placed with its allocation, and the agent has been told to prepare.
 pub(super) async fn prepare(rig: &Rig, agent: &mut FakeAgent, id: &str) -> JobId {
     prepare_timed(rig, agent, id).await.0
+}
+
+/// [`prepare`] for a job that asks for one attempt (`spec_once`), which the loss of its host ends
+/// where the farm would requeue a job with no retry policy.
+async fn prepare_once(rig: &Rig, agent: &mut FakeAgent, id: &str) -> JobId {
+    let spec = JobSpec {
+        needs: Needs::WholeHost,
+        wall_limit_secs: 600,
+        ..spec_once()
+    };
+    let job = queue(rig, id, spec);
+    place_all(rig);
+    beat(rig, agent).await;
+    assert_eq!(agent.phase, Phase::Preparing);
+    job
 }
 
 /// [`prepare`], with the time of the beat the agent began preparing at: the beat is the host's
@@ -444,6 +461,43 @@ async fn a_host_unsafe_refusal_taints_the_host() {
     assert_eq!(rig.job(&job).state, JobState::Queued);
 }
 
+/// Two servers over one store. `host-a` said hello to the second, which placed the whole-host
+/// job `job-w` on it, and the agent prepares. A taint for the host is then stored in its
+/// binding row as a server that keeps its bindings in the store writes it (this rig's servers
+/// keep theirs in their state files, so the row is written past them), and the next beat
+/// reaches the second server and reports the host ready. The second server's registry holds no
+/// taint for the host (it read the binding at the hello, before the taint), but the start reads
+/// the host's rows: the job stays placed, no start is sent, and the reply still names the
+/// allocation. It catches a whole-host start judged on one server's registry.
+#[tokio::test]
+async fn a_ready_report_on_a_host_another_server_tainted_starts_nothing() {
+    let first = whole_rig("whole_taint_first", rules(), None);
+    let second = (rules(), None);
+    let mut second = whole_over("whole_taint_second", second, Some(&first), START_MS);
+    second.register("host-a", true);
+    let mut agent = FakeAgent::new("host-a");
+    let job = prepare(&second, &mut agent, "job-w").await;
+
+    let tainted = br#"{"version":1,"taint_reason":"residue","taint_run_id":"r1"}"#.to_vec();
+    let put = Txn::new().put("hosts/binding/host-a", tainted, Cond::Any);
+    first.store.txn(put).unwrap().unwrap();
+    let host = js_types::HostId::new("host-a").unwrap();
+    let view = second.agents.registry.own_host(&host).unwrap();
+    assert_eq!(
+        view.host.taint, None,
+        "the second server's registry holds no taint"
+    );
+
+    agent.report_ready();
+    let reply = beat(&second, &mut agent).await;
+    assert_eq!(
+        second.states(&job),
+        (JobState::Placed, AllocationStep::Booked)
+    );
+    assert!(starts(&reply).is_empty());
+    assert_eq!(reply.exclusive, Some(lease(&second, &job)));
+}
+
 /// The host `name` as the registry holds it is tainted, and the taint's reason.
 fn taint_reason(rig: &Rig, name: &str) -> Option<String> {
     let host = js_types::HostId::new(name).unwrap();
@@ -617,11 +671,13 @@ async fn a_hello_restarts_the_prepare_of_a_placed_whole_host_job() {
 /// job keeps its state and its allocation, whose prepare deadline is not moved, and the host
 /// goes on being named; when the agent restarted and lists nothing, the job is lost and its
 /// allocation freed, and it is not requeued. It catches a hello that restarts the prepare of a
-/// running job, one that requeues it or frees its host, and a loss of a job the host lists.
+/// running job, one that requeues it or frees its host, and a loss of a job the host lists. The
+/// job asks for one attempt (`spec_once`): with no retry policy the farm would requeue it when the
+/// restarted agent loses it.
 #[tokio::test]
 async fn a_hello_does_not_reset_a_running_whole_host_job() {
     let (mut rig, mut agent) = served("whole_hello_running");
-    let job = prepare(&rig, &mut agent, "job-w").await;
+    let job = prepare_once(&rig, &mut agent, "job-w").await;
     agent.report_ready();
     beat(&rig, &mut agent).await;
     assert_eq!(rig.job(&job).state, JobState::Starting);

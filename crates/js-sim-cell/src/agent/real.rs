@@ -3,10 +3,15 @@
 //! [`js_conformance::agent::memory`], with a clock whose time is the kernel's.
 //!
 //! The process hands it each heartbeat reply whole ([`RealAgent::apply`]) and builds each
-//! heartbeat from what it holds ([`RealAgent::held`], [`RealAgent::results`]); it takes a
-//! step on every tick, as the real agent does. A run ends when the process's end timer
-//! fires: its container exits with status 0 ([`RealAgent::run_ends`]), and the lifecycle
-//! reports the result at its next step. What the agent runs is read from the runtime.
+//! heartbeat from what it holds ([`RealAgent::held_jobs`], [`RealAgent::retired_jobs`]); it
+//! takes a step on every tick, as the real agent does. A job ends when the process's end
+//! timer fires: its container exits with status 0 ([`RealAgent::run_ends`]), and the
+//! lifecycle reports the result at its next step. What the agent runs is read from the
+//! runtime.
+//!
+//! The lifecycle also bounds its jobs by the server's silence ([`RealAgent::heard`] stamps the
+//! moment the server was last heard, [`RealAgent::set_silence_limit`] hands it the limit of
+//! each welcome): past the bound it stops every job it holds, as the real agent does.
 //!
 //! The lifecycle is set up as an agent with no host jobs, no mounts, no run files, no
 //! bundle store, no scratch quota and no post-job checks, offering the host's capacity
@@ -19,11 +24,11 @@
 //! It is for small host counts: each process writes its held list into its state root at
 //! every step. The fake is the agent a cell runs by the hundred.
 //!
-//! The lifecycle books GPU devices by index, and a run that asks for GPUs names the indices
-//! `0..gpus`, so on a host of more than one GPU a second run that asks for one is refused
-//! `no-capacity` where the fake runs it. The cell's hosts have one GPU. The lifecycle
-//! speaks the per-job messages as well, as the per-run ones (`real_jobs.rs`): what the
-//! cell writes down of them is the fake's.
+//! The lifecycle books GPU devices by index, and a job that asks for GPUs names the indices
+//! `0..gpus`, so on a host of more than one GPU a second job that asks for one is refused
+//! `no-capacity` where the fake runs it. The cell's hosts have one GPU. The cell writes
+//! down what the lifecycle does with the per-job messages in `real_jobs.rs`, as it does for
+//! the fake.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -32,9 +37,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use js_agent::lifecycle::{
-    Capacity, Config, Lifecycle, MountRoots, NoChecks, ScratchRoot, StateRoot, hold,
+    Capacity, Config, Contact, Lifecycle, MountRoots, NoChecks, ScratchRoot, StateRoot, hold,
 };
-use js_agent_wire::{HeartbeatReply, HeldJob, HeldRun, RunResult};
+use js_agent_wire::{HeartbeatReply, HeldJob};
 use js_conformance::agent::memory::{Memory, Time};
 use js_testkit::dir::TestDir;
 use js_types::sched::FarmTime;
@@ -50,6 +55,8 @@ const SUCCEEDED: i32 = 0;
 /// One real agent: the lifecycle, the runtime it drives, its clock, and its directories.
 pub(crate) struct RealAgent {
     life: Lifecycle,
+    /// When the server was last heard, as the lifecycle's job bound reads it.
+    heard: Contact,
     runtime: Memory,
     time: Time,
     /// The scratch and state roots, removed after the lifecycle that uses them is gone.
@@ -69,12 +76,13 @@ impl RealAgent {
         let state = private_dir(root, &format!("real-{host}-state"));
         scratch
             .zip(state)
-            .and_then(|dirs| Self::start(dirs, capacity))
+            .and_then(|dirs| Self::start(dirs, capacity, STOP_GRACE))
     }
 
     /// The lifecycle over a new runtime and clock, with `dirs` as its scratch and state
-    /// roots.
-    fn start(dirs: (TestDir, TestDir), capacity: &Resources) -> Option<Self> {
+    /// roots and `stop_grace` as the grace of a stopped container. It bounds its jobs by the
+    /// server's silence, counted on [`RealAgent::heard`].
+    fn start(dirs: (TestDir, TestDir), capacity: &Resources, stop_grace: Duration) -> Option<Self> {
         let scratch = ScratchRoot::open(dirs.0.path()).ok();
         let state = StateRoot::open(dirs.1.path()).ok();
         let mounts = MountRoots::new(&[]).ok();
@@ -94,7 +102,7 @@ impl RealAgent {
             scratch,
             files: None,
             state,
-            stop_grace: STOP_GRACE,
+            stop_grace,
             bundle: None,
             quota: None,
         });
@@ -105,11 +113,16 @@ impl RealAgent {
             let clock = Box::new(time.clone());
             Lifecycle::adopt(config, runtime, Box::new(NoChecks), clock).ok()
         });
-        adopted.map(|(life, _)| Self {
-            life,
-            runtime,
-            time,
-            dirs,
+        adopted.map(|(mut life, _)| {
+            let heard = Contact::default();
+            life.stop_jobs_on_silence(heard.clone());
+            Self {
+                life,
+                heard,
+                runtime,
+                time,
+                dirs,
+            }
         })
     }
 
@@ -126,14 +139,17 @@ impl RealAgent {
         self.time.0.set(now.as_millis());
     }
 
-    /// The runs the lifecycle holds, for a hello or a heartbeat.
-    pub(crate) fn held(&self) -> Vec<HeldRun> {
-        self.life.held()
+    /// The server was heard at `at`: a 200 answer to a hello or a heartbeat. The lifecycle
+    /// counts the silence that bounds its jobs from the last such moment.
+    pub(crate) fn heard(&self, at: FarmTime) {
+        self.heard.heard(at.as_millis());
     }
 
-    /// The results not yet acknowledged, for a heartbeat.
-    pub(crate) fn results(&self) -> Vec<RunResult> {
-        self.life.results()
+    /// Hands the lifecycle the limit the last welcome carried (`None`: it carried none, and
+    /// no job is stopped for silence). Returns whether the lifecycle took it: it refuses a
+    /// limit its stop grace leaves no room in.
+    pub(crate) fn set_silence_limit(&mut self, limit: Option<Duration>) -> bool {
+        self.life.set_silence_limit(limit).is_ok()
     }
 
     /// The jobs the lifecycle holds, for a heartbeat's `jobs`, each with its result once it
@@ -148,13 +164,7 @@ impl RealAgent {
         self.life.retired_jobs()
     }
 
-    /// The run ids of the results not yet acknowledged.
-    pub(crate) fn owed(&self) -> BTreeSet<String> {
-        let results = self.life.results().into_iter();
-        results.map(|result| result.run_id).collect()
-    }
-
-    /// The runs whose containers run now, read from the runtime.
+    /// The ids of the jobs whose containers run now, read from the runtime.
     pub(crate) fn running(&self) -> BTreeSet<String> {
         self.runtime.running()
     }
@@ -164,7 +174,7 @@ impl RealAgent {
         self.life.step();
     }
 
-    /// Hands `reply` to the lifecycle and lets it take a step; returns the run id of each
+    /// Hands `reply` to the lifecycle and lets it take a step; returns the job id of each
     /// container it created meanwhile, in order.
     pub(crate) fn apply(&mut self, reply: &HeartbeatReply) -> Vec<String> {
         let before = self.runtime.created().len();
@@ -173,10 +183,10 @@ impl RealAgent {
         self.runtime.created().into_iter().skip(before).collect()
     }
 
-    /// The run's own time ran out: when its container still runs it exits with status 0,
+    /// The job's own time ran out: when its container still runs it exits with status 0,
     /// and the lifecycle takes a step. Returns whether it still ran.
-    pub(crate) fn run_ends(&mut self, run: &str) -> bool {
-        let ran = self.runtime.exit(run, SUCCEEDED);
+    pub(crate) fn run_ends(&mut self, job: &str) -> bool {
+        let ran = self.runtime.exit(job, SUCCEEDED);
         self.life.step();
         ran
     }
@@ -189,3 +199,7 @@ fn private_dir(root: &Path, name: &str) -> Option<TestDir> {
     let private = fs::Permissions::from_mode(0o700);
     fs::set_permissions(dir.path(), private).ok().map(|()| dir)
 }
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod tests;

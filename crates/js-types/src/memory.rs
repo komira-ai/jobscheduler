@@ -8,7 +8,8 @@ pub const MEMORY_PERCENT_KEY: &str = "memory_schedulable_percent";
 /// The percent of a host's memory that may be booked: a whole number from 1 to 100.
 ///
 /// It applies to the memory an operator configures for a pool or a host, never to a
-/// figure an agent reports about itself. The default is 100, which books all of it.
+/// figure an agent reports about itself. The default is [`MemoryPercent::POOL_DEFAULT`], 90:
+/// a pool that sets none keeps a tenth of each host unbooked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemoryPercent(u8);
 
@@ -18,8 +19,21 @@ pub struct MemoryPercent(u8);
 pub struct MemoryPercentError;
 
 impl MemoryPercent {
-    /// All of the memory: the default.
+    /// All of the memory.
     pub const FULL: Self = Self(100);
+
+    /// What a pool that sets no `memory_schedulable_percent` books: 90, the default.
+    ///
+    /// A job's booking is no limit of its own, so the jobs of a host can hold more than their
+    /// bookings sum to, and the host's agent, its storage service and the kernel hold memory no
+    /// booking counts. Placement counts the host's measured non-file memory (theirs with the
+    /// jobs') against the bookable share, so a host stops taking work once that and the next
+    /// booking reach it; the tenth never booked is what is left for a job to grow into before the
+    /// next reading shows it. On a host of 252 GiB that is 25.2 GiB, more than the most one job
+    /// has been seen to hold (22 GB), so one job rising from nothing to that peak between two
+    /// readings does not run the host out of memory (`docs/design/memory-over-time.md`,
+    /// section 3).
+    pub const POOL_DEFAULT: Self = Self(90);
 
     /// `percent`, when it is from 1 to 100.
     pub fn new(percent: u64) -> Result<Self, MemoryPercentError> {
@@ -43,7 +57,7 @@ impl MemoryPercent {
 
 impl Default for MemoryPercent {
     fn default() -> Self {
-        Self::FULL
+        Self::POOL_DEFAULT
     }
 }
 
@@ -115,7 +129,8 @@ mod tests {
                 "memory_schedulable_percent must be from 1 to 100"
             );
         }
-        assert_eq!(MemoryPercent::default(), MemoryPercent::FULL);
+        assert_eq!(MemoryPercent::default(), MemoryPercent::POOL_DEFAULT);
+        assert_eq!(MemoryPercent::POOL_DEFAULT.get(), 90);
         assert_eq!(MemoryPercent::FULL.to_string(), "100");
     }
 

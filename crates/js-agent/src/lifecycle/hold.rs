@@ -5,11 +5,11 @@
 //! # The file
 //!
 //! One file, [`HOLD_FILE`], in the state root (`--state-root`), beside the taint marker. Its
-//! presence is the hold: the agent reads nothing in it. [`HOLD_TEXT`] is there for a person,
-//! and the update hook's `drain` puts a note of its own after it, which `resume` reads back.
-//! While it is there the agent
+//! presence, until it lapses, is the hold: the agent reads nothing in it but one line,
+//! [`HOLD_EXPIRES`]. [`HOLD_TEXT`] is there for a person, and the update hook's `drain` puts a note of its own after it, which
+//! `resume` reads back. While it is there, and has not lapsed, the agent
 //!
-//! - starts no run and no job: every `Start` and every job start is answered
+//! - starts no job: every job start is answered
 //!   `failed_to_start` with the code `host-held` (`js_agent_wire::refusal::HOST_HELD`),
 //!   which, unlike `host-tainted`, does not taint the host. The file is looked at for each
 //!   start, so a hold written while the agent runs refuses the next start, and one removed
@@ -17,6 +17,19 @@
 //! - cordons the host through the lease server's own-host route as soon as a hello of the
 //!   process has made the host known to the server, and renews the cordon before it lapses
 //!   (see the `hold_cordon` module of the crate).
+//!
+//! # Its end
+//!
+//! A hold ends when the step that put the host back removes it, or on its own when it lapses.
+//! The line `expires_unix=<seconds>` (whole seconds since the Unix epoch, [`HOLD_EXPIRES`]) is the
+//! time the hold ends at: the drain writes it again each time it renews the hold, so a
+//! maintenance run that is forced or abandoned (a drain and no resume) does not leave the host
+//! refusing jobs for ever. A hold whose expiry is not after the time now has lapsed
+//! ([`Hold::Lapsed`]): the agent treats it as absent, so a start runs and the cordon is no
+//! longer renewed (it lapses within its lease). The file stays where it is, and `resume` still
+//! finds it and puts the host back as before. A file with no such line (an earlier drain wrote
+//! none), with a value that is not a whole number, or whose text cannot be read, holds until it
+//! is removed, as does a file that breaks the form below, whatever it says.
 //!
 //! The agent never writes or removes the file: the step that drains the host writes it
 //! ([`write_text`], with a note of its own after [`HOLD_TEXT`]), and only the step that puts
@@ -44,6 +57,7 @@
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::taint::StateRoot;
 
@@ -56,6 +70,10 @@ pub const HOLD_TEMP_FILE: &str = "hold.tmp";
 /// The name the step that puts the host back renames the hold file to before it lifts the
 /// cordon, and removes once it has ([`release`], [`released`]).
 pub const HOLD_RESUME_FILE: &str = "hold.resume";
+
+/// The key of the line of the hold file that says when the hold lapses: whole seconds since the
+/// Unix epoch, as in `expires_unix=1767225600`.
+pub const HOLD_EXPIRES: &str = "expires_unix=";
 
 /// The text [`write`] puts in the hold file, for a person who finds it.
 pub const HOLD_TEXT: &str =
@@ -72,16 +90,19 @@ pub enum Hold {
     /// The hold file is there and is of the form the module documentation gives: the host
     /// is held.
     Held,
+    /// The hold file is there and of its form, and the expiry it names (seconds since the Unix
+    /// epoch) is not after the time now: the hold has lapsed and the host is not held.
+    Lapsed(u64),
     /// A file is there under the hold file's name that breaks the rule of its form, or
     /// that cannot be looked at; the text says why. The host is held all the same.
     Refused(String),
 }
 
 impl Hold {
-    /// Whether the host is held: a hold file is there, refused or not.
+    /// Whether the host is held: a hold file is there that has not lapsed, refused or not.
     #[must_use]
     pub fn holds(&self) -> bool {
-        !matches!(self, Hold::Absent)
+        !matches!(self, Hold::Absent | Hold::Lapsed(_))
     }
 
     /// Why a start is refused while the host is held, for the refusal's text and the log;
@@ -89,7 +110,7 @@ impl Hold {
     #[must_use]
     pub fn why(&self) -> Option<String> {
         match self {
-            Hold::Absent => None,
+            Hold::Absent | Hold::Lapsed(_) => None,
             Hold::Held => Some("this host is held (its hold file is there)".to_owned()),
             Hold::Refused(why) => Some(format!(
                 "this host is held: its hold file is refused ({why}) and holds it until it is \
@@ -99,10 +120,11 @@ impl Hold {
     }
 }
 
-/// The hold of the state root `root`, whose files belong to the user `owner`: the hold file
-/// looked at without following a link.
+/// The hold of the state root `root`, whose files belong to the user `owner`, at the time
+/// `now_unix` (whole seconds since the Unix epoch): the hold file looked at without following a
+/// link, and, when it is of its form, the expiry it names read.
 #[must_use]
-pub fn read(root: &StateRoot, owner: u32) -> Hold {
+pub fn read(root: &StateRoot, owner: u32, now_unix: u64) -> Hold {
     let meta = match fs::symlink_metadata(root.path().join(HOLD_FILE)) {
         Ok(meta) => meta,
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Hold::Absent,
@@ -123,14 +145,39 @@ pub fn read(root: &StateRoot, owner: u32) -> Hold {
             "group or others have permission on it (mode {mode:04o})"
         ));
     }
-    Hold::Held
+    match expiry(root) {
+        Some(at) if at <= now_unix => Hold::Lapsed(at),
+        _ => Hold::Held,
+    }
 }
 
-/// The hold of `root` for the user the process runs as: [`read`] with the effective user id,
-/// the owner the state root itself was checked for when it was opened.
+/// The expiry the hold file of `root` names ([`HOLD_EXPIRES`]); `None` when its text cannot be
+/// read, or has no such line, or the line's value is not a whole number.
+fn expiry(root: &StateRoot) -> Option<u64> {
+    read_text(root, HOLD_FILE)
+        .ok()
+        .flatten()?
+        .lines()
+        .find_map(|line| line.strip_prefix(HOLD_EXPIRES))
+        .and_then(|value| value.parse().ok())
+}
+
+/// The hold of `root` for the user the process runs as, now: [`read`] with the effective user
+/// id, the owner the state root itself was checked for when it was opened, and the system wall
+/// clock.
 #[must_use]
 pub fn read_own(root: &StateRoot) -> Hold {
-    read(root, rustix::process::geteuid().as_raw())
+    read_now(root, rustix::process::geteuid().as_raw())
+}
+
+/// [`read`] for the user `owner`, now: at the system wall clock, in whole seconds. A clock set
+/// before the Unix epoch reads as its start, so no hold lapses by it.
+#[must_use]
+pub fn read_now(root: &StateRoot, owner: u32) -> Hold {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    read(root, owner, now)
 }
 
 /// Writes the hold file of `root`: [`HOLD_TEXT`] to [`HOLD_TEMP_FILE`] with mode 0600 (set

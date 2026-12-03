@@ -14,7 +14,10 @@ use super::cgroup::{
     parse_single_u64, parse_usage_usec, working_set,
 };
 use super::clock::UsageClock;
-use super::host::{HostCpu, host_cpu, host_nonfile};
+use super::host::{
+    HostCpu, PROC_MEMINFO, PROC_SELF_STATUS, host_cpu, parse_meminfo_nonfile_bytes,
+    parse_meminfo_swap_used_bytes, parse_status_rss_bytes,
+};
 
 /// A lease whose cgroup is to be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,8 +121,11 @@ impl<F: FileReader> Sampler<F> {
     ///
     /// A node file that cannot be read is an error, so that no zero is invented. The host's
     /// `/proc/meminfo`, `/proc/pressure/cpu` and the actions group's `memory.events.local` are
-    /// the exceptions: when one cannot be read the sample carries no host memory, no CPU
-    /// pressure, or no OOM count, and the rest still counts. A
+    /// the exceptions: when one cannot be read the sample carries no host memory and no swap in
+    /// use, no CPU pressure, or no OOM count, and the rest still counts. `/proc/meminfo` is read
+    /// once, so the host's memory and its swap in use are of one reading. The agent's own
+    /// resident memory is the `VmRSS` of `/proc/self/status`, read once; when that file cannot
+    /// be read or lacks the line the sample carries none. A
     /// lease that cannot be read is left out and counted in `unreadable_leases`.
     pub fn sample(
         &self,
@@ -149,6 +155,8 @@ impl<F: FileReader> Sampler<F> {
             .ok_or(SampleError::NodeCpuMax)?;
         let read: Vec<Option<LeaseSample>> = leases.iter().map(|l| self.lease(l)).collect();
         let unreadable = read.iter().filter(|lease| lease.is_none()).count();
+        let meminfo = self.files.read(PROC_MEMINFO).ok();
+        let status = self.files.read(PROC_SELF_STATUS).ok();
         Ok(Sample {
             mono_usec,
             cpu_usage_usec: cpu,
@@ -156,7 +164,9 @@ impl<F: FileReader> Sampler<F> {
             host_cpu_pressure_some_usec: host.pressure_some_usec,
             actions_oom_events: self.value(dir, "memory.events.local", parse_oom_events),
             working_set_bytes: working_set(current, inactive),
-            host_nonfile_bytes: host_nonfile(&self.files),
+            host_nonfile_bytes: meminfo.as_deref().and_then(parse_meminfo_nonfile_bytes),
+            host_swap_used_bytes: meminfo.as_deref().and_then(parse_meminfo_swap_used_bytes),
+            agent_rss_bytes: status.as_deref().and_then(parse_status_rss_bytes),
             active_file_bytes: active,
             cpu_limited: limited,
             leases: read.into_iter().flatten().collect(),

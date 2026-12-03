@@ -9,8 +9,6 @@
 		<string>/Library/Application Support/js-agent/bin/js-agent</string>
 		<string>--flags-file</string>
 		<string>/etc/js-agent/flags</string>
-		<string>--token-file</string>
-		<string>/etc/js-agent/token</string>
 		<string>--state-root</string>
 		<string>/var/db/js-agent/state</string>
 		<string>--scratch-root</string>
@@ -42,6 +40,8 @@
 		<key>NumberOfFiles</key>
 		<integer>65536</integer>
 	</dict>
+	<key>Nice</key>
+	<integer>-10</integer>
 	<key>StandardOutPath</key>
 	<string>/Library/Application Support/js-agent/log/js-agent.log</string>
 	<key>StandardErrorPath</key>

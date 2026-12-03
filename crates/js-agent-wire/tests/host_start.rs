@@ -16,6 +16,8 @@ const IMAGE: &str =
 /// A job start with its required fields and `isolation`.
 fn start(isolation: Isolation) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "alloc-1".into(),
         image: IMAGE.into(),
@@ -97,7 +99,8 @@ fn isolation_is_additive_on_the_wire_and_in_the_proto() {
         [
             Command::Unknown,
             Command::JobStop {
-                job_id: "job-0".into()
+                job_id: "job-0".into(),
+                reason: None,
             }
         ]
     );

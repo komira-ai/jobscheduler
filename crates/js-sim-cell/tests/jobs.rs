@@ -5,7 +5,9 @@
 //! cancelled before its host lists the start (row 38);
 //! the headline over jobs (no row); a restart of the server with jobs in flight (rows
 //! 3 and 36); and a start that a host held for maintenance refused between its hello and its
-//! cordon, which sends the job to another host with no failure (no row). Each runs over sixteen seeds under every invariant of `Invariant::ALL` (the
+//! cordon, which sends the job to another host with no failure (no row); and a host cut off
+//! for the server's silence limit while it runs a job, which its agent stops before the
+//! server ends the job lost and the client runs it again (no row). Each runs over sixteen seeds under every invariant of `Invariant::ALL` (the
 //! five job invariants among them) and states the rest with [`Expect`]s only.
 //!
 //! Each states what the design promises and the server as built does. Rows 37 and 42
@@ -25,7 +27,10 @@
 //!   [`RESTART_SETTLE`], 490 s, less the [`RESTART_AT`] minus [`STOP_AT`] the server is
 //!   down, make about 370, with no hello after the restart (the sessions are rows in the store);
 //! - the held host: [`HELD_HOSTS`] real agents beating every 5 s for [`HELD_UNCORDON_AT`]
-//!   plus [`HELD_SETTLE`], 360 s, make about 150.
+//!   plus [`HELD_SETTLE`], 360 s, make about 150;
+//! - the cut host: [`CUT_HOSTS`] real agents beating every 5 s for [`CUT_AT`], [`CUT_FOR`]
+//!   and [`CUT_SETTLE`] (which outlasts the run again's [`CUT_RUN`], counted from the end of
+//!   the cut), about 1,530 s, make about 500, fewer while one is cut off.
 //!
 //! The headline and the restart are smaller than a farm of hosts: every scenario here runs
 //! in the pull request's `test` and `coverage` jobs, which a slow scenario must not hold
@@ -70,6 +75,11 @@ const SILENT_CUT_AT: Duration = Duration::from_secs(45);
 const SILENT_CUT_FOR: Duration = Duration::from_secs(1_155);
 const SILENT_CHECK_AT: Duration = Duration::from_secs(1_100);
 const SILENT_SETTLE: Duration = Duration::from_secs(300);
+/// The server's silence limit in the silent-host scenario: longer than the cut, so the start
+/// timeout, not the silence limit (30 minutes by default), is what ends the job. The fake agent
+/// reports no `silence-bound`, so the server ends none of its host's jobs for silence at any
+/// limit.
+const SILENT_LIMIT: Duration = Duration::from_secs(3_600);
 
 /// The cancel before the start is listed: hosts beat every second; every job is cancelled
 /// while its start is on the way, on a bus that delays a message by more than the interval
@@ -125,6 +135,23 @@ const HELD_RUN: Duration = Duration::from_secs(60);
 const HELD_SETTLE: Duration = Duration::from_secs(300);
 const HOUR_SECS: u32 = 3_600;
 
+/// The cut host: two hosts of the real agent, the server's silence limit at its least, ten
+/// minutes ([`CUT_LIMIT`]). The operator cordons `h001` at [`CUT_OTHER_CORDON_AT`], so the job
+/// submitted at [`CUT_SUBMIT_AT`] is placed on `h000`; at [`CUT_AT`], with the job running,
+/// `h001` is uncordoned and `h000` cut off from the server for [`CUT_FOR`], one second more than
+/// the limit. The job runs [`CUT_RUN`], longer than the cut starts to last, so the agent of
+/// `h000` still holds it when the server ends it lost. The client runs a lost job again under a
+/// new id ([`JobFront::rerunning_lost`]).
+const CUT_HOSTS: usize = 2;
+const CUT_OTHER_CORDON_AT: Duration = Duration::from_secs(5);
+const CUT_SUBMIT_AT: Duration = Duration::from_secs(10);
+const CUT_AT: Duration = Duration::from_secs(30);
+const CUT_LIMIT: Duration = Duration::from_secs(600);
+const CUT_FOR: Duration = Duration::from_secs(601);
+const CUT_RUN: Duration = Duration::from_secs(700);
+const CUT_GIVE_UP: Duration = Duration::from_secs(3_000);
+const CUT_SETTLE: Duration = Duration::from_secs(900);
+
 /// Covers section 8, row 1 (submit answer lost: the job id closes it, section 5.3). Four
 /// hosts; once they have said hello, the client submits one job and loses the answer to
 /// the submit (the job front's own fault, thrown by `lose_submit_answer`: it reads the
@@ -165,7 +192,8 @@ fn a_resubmitted_job_id_after_a_lost_answer_is_one_job() {
 /// until the host confirms) and 43 (a start never completes: failed to start,
 /// `start-timeout`; the allocation freed once the host confirms, kept while it is
 /// silent). One host is placed a job and cut off after the start reached it and before
-/// any heartbeat listed the job, for longer than the start timeout. States, while it is
+/// any heartbeat listed the job, for longer than the start timeout, under a silence limit
+/// longer than the cut ([`SILENT_LIMIT`]). States, while it is
 /// still cut off, that the job was last read failed to start with `start-timeout` and its
 /// allocation releasing; and at the end, after the host came back still running the job,
 /// was told to stop it and confirmed it gone, that the allocation was freed, that the job
@@ -175,17 +203,21 @@ fn a_resubmitted_job_id_after_a_lost_answer_is_one_job() {
 /// that requeues a placed job on silence (`allocations`, `job-state`), frees the
 /// allocation of a silent host (`allocation-step` while cut off,
 /// `freed-only-when-confirmed`), never ends the job (`job-state`), or never frees the
-/// allocation once the host confirms (`allocation-step` at the end).
+/// allocation once the host confirms (`allocation-step` at the end). The job sets one
+/// attempt (`retry(1)`, the opt-out of the server's default requeue): a start timeout is a
+/// start failure of the host's cause, which a job with no policy would be requeued for, and
+/// this scenario is about the end it comes to.
 #[test]
 fn a_silent_host_never_requeues_a_placed_job_and_start_timeout_ends_it() {
     let timeout = JobState::FailedToStart(StartFailure::StartTimeout);
     let spec = ServerSpec::registered_pool("burst", Shape::gpu_host(), 1)
-        .heartbeat(SILENT_INTERVAL, SILENT_GRACE);
+        .heartbeat(SILENT_INTERVAL, SILENT_GRACE)
+        .silence_limit(SILENT_LIMIT);
     Scenario::new("a_silent_host_never_requeues_a_placed_job_and_start_timeout_ends_it")
         .scratch(env!("CARGO_TARGET_TMPDIR"))
         .server(spec)
         .hosts("burst", 1)
-        .work(1, Work::run_for(SILENT_RUN))
+        .work(1, Work::run_for(SILENT_RUN).retry(1))
         .at(
             SILENT_CUT_AT,
             partition_agents(agents(0..1), SILENT_CUT_FOR),
@@ -427,4 +459,92 @@ fn a_job_a_held_host_refused_before_its_cordon_goes_to_an_open_host_at_once() {
         HELD_OTHER_OPEN_AT,
     )
     .run_seeds(SEEDS);
+}
+
+/// The id of the job the client first submitted for the cut host's item, and of the run again.
+const CUT_FIRST_JOB: &str = "sim-job-0";
+const CUT_AGAIN_JOB: &str = "sim-job-0-run-1";
+
+/// What the cut host's scenario states of the order of events: the agent of `h000` made the
+/// result of the first job (it stopped it) before the run again was launched on `h001`, and
+/// the run again was read succeeded. Answers what it found wrong, or `None`.
+fn first_copy_stopped_before_the_run_again(cell: &mut Cell) -> Option<String> {
+    let seen = cell.observations();
+    let made = seen
+        .results_made
+        .iter()
+        .find(|made| made.job.as_str() == CUT_FIRST_JOB);
+    let stopped = made.map(|made| (made.host.to_string(), made.at));
+    let launches = cell.ledger().launches();
+    let again = launches
+        .iter()
+        .find(|launch| launch.run.as_str().starts_with(CUT_AGAIN_JOB))
+        .map(|launch| (launch.host.to_string(), launch.at));
+    match (stopped, again) {
+        (Some((old, stopped)), Some((new, started))) if old == "h000" && new == "h001" => {
+            let late = stopped >= started;
+            late.then(|| format!("result made at {stopped:?}, run again launched at {started:?}"))
+        }
+        other => Some(format!("the first copy and the run again: {other:?}")),
+    }
+}
+
+/// A host cut off from the server for one second more than the silence limit (ten minutes)
+/// while it runs a job, with a client that runs a lost job again under a new job id, as the
+/// build service does: the agent stops its job before the server ends it lost, so no two
+/// jobs of the item ever run at once. Two real hosts; the job is placed on `h000` (`h001` is
+/// cordoned), `h000` is cut off at [`CUT_AT`] and `h001` uncordoned. States that the first
+/// job was last read lost, that the client heard no end for it and the item ended
+/// succeeded (the run again's), that the first job had one allocation and each job was
+/// launched once, that the run again was launched on `h001` after the cut, that the first
+/// job's result was made by the agent of `h000` before the run again was launched, and
+/// that the run again was read succeeded. The invariant `one-running-job-per-item` holds at
+/// every step. Red for an agent that keeps its job past the server's limit, which runs
+/// both copies at once (`one-running-job-per-item`); for a server that ends the job lost
+/// before the agent stops it, or never ends it (`job-state`, the count of successes); and
+/// for a front that reports the lost job as the item's end (`one-terminal-answer`, the count of successes).
+#[test]
+fn a_host_cut_for_the_silence_limit_stops_its_job_before_the_client_runs_it_again() {
+    let scratch = format!("{}/silent-host", env!("CARGO_TARGET_TMPDIR"));
+    let spec =
+        ServerSpec::registered_pool("burst", Shape::gpu_host(), CUT_HOSTS).silence_limit(CUT_LIMIT);
+    // The page's check (`tests/docs.rs`) finds a scenario by `Scenario::new("<name>")` on
+    // one line, which this name makes longer than rustfmt's width.
+    #[rustfmt::skip]
+    let scenario = Scenario::new("a_host_cut_for_the_silence_limit_stops_its_job_before_the_client_runs_it_again");
+    scenario
+        .scratch(&scratch)
+        .server(spec)
+        .real_hosts("burst", CUT_HOSTS)
+        .front(JobFront::rerunning_lost())
+        .at(CUT_OTHER_CORDON_AT, cordon_host(1, HOUR_SECS))
+        .at(
+            CUT_SUBMIT_AT,
+            submit_work(1, Work::run_for(CUT_RUN).give_up_after(CUT_GIVE_UP)),
+        )
+        .at(CUT_AT, uncordon_host(1))
+        .at(CUT_AT, partition_agents(agents(0..1), CUT_FOR))
+        .expect(Expect::job_state(ItemId(0), JobState::Lost))
+        .expect(Expect::all_items_terminal())
+        .expect(Expect::terminal_count(1, HowEnded::Succeeded))
+        .expect(Expect::allocations_of(ItemId(0), 1))
+        .expect(Expect::each_job_launched_once())
+        .expect(Expect::launched_on(&[1], CUT_AT))
+        .expect(Expect::no_allocation_live())
+        .expect_that(
+            "first-copy-stopped-before-the-run-again-launched",
+            first_copy_stopped_before_the_run_again,
+        )
+        .expect_that("the-run-again-succeeded", |cell| {
+            let reads = &cell.observations().job_reads;
+            let last = reads
+                .iter()
+                .rev()
+                .find(|read| read.job.as_str() == CUT_AGAIN_JOB);
+            let state = last.map(|read| read.state);
+            (state != Some(JobState::Succeeded))
+                .then(|| format!("the run again was read {state:?}"))
+        })
+        .settle_within(CUT_SETTLE)
+        .run_seeds(SEEDS);
 }

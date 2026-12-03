@@ -188,11 +188,19 @@ fn a_start_failure_that_never_retries_fails_retry_on_start_failure() {
     );
 }
 
+/// A service that retries a nonzero exit fails the no-retry scenario; and since a job with no
+/// policy now has the farm's requeues left (`1 + FARM_REQUEUES` attempts), it also retries the
+/// bare jobs that exit nonzero in the state-order and result scenarios, which then see a job
+/// that should have ended go back to the queue.
 #[test]
 fn a_nonzero_exit_that_retries_fails_no_retry_on_nonzero_exit() {
     assert_eq!(
         failed_by(Defect::ExitRetries),
-        [Scenario::NoRetryOnNonzeroExit]
+        [
+            Scenario::StatesMoveInOrder,
+            Scenario::ResultIsTheRecordedOne,
+            Scenario::NoRetryOnNonzeroExit
+        ]
     );
 }
 
@@ -466,10 +474,10 @@ async fn a_submit_without_an_id_mints_a_distinct_id_each_time() {
 }
 
 #[tokio::test]
-async fn an_id_over_63_bytes_or_with_a_byte_outside_the_alphabet_is_malformed() {
+async fn an_id_over_100_bytes_or_with_a_byte_outside_the_alphabet_is_malformed() {
     let mut harness = harness().await;
     let mut client = harness.client();
-    for id in ["x".repeat(64), "é".to_string(), "a/b".to_string()] {
+    for id in ["x".repeat(101), "é".to_string(), "a/b".to_string()] {
         let request = v1::GetJobRequest { job_id: id };
         let status = client.get_job(request).await.err();
         let seen = status.map(|s| (s.code(), s.message().to_string()));
@@ -478,7 +486,7 @@ async fn an_id_over_63_bytes_or_with_a_byte_outside_the_alphabet_is_malformed() 
             Some((Code::InvalidArgument, "field: jobId".to_string()))
         );
     }
-    let longest = "x".repeat(63);
+    let longest = "x".repeat(100);
     let request = v1::GetJobRequest { job_id: longest };
     let status = client.get_job(request).await.err();
     assert_eq!(status.map(|s| s.code()), Some(Code::NotFound));

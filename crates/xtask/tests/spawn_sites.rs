@@ -629,6 +629,32 @@ fn an_include_is_an_error_but_include_str_is_not() {
     assert!(tree.sites().is_empty());
 }
 
+/// An `include!` of the job client's methods or of the job command table from `OUT_DIR`,
+/// which the builds of js-client and js-cli write there, is read (rendered as the build
+/// renders it, holding no start) and is no error; an `include!` of any other file of
+/// `OUT_DIR` still is. It catches a check that stops at the job client the build includes,
+/// and one that lets any `OUT_DIR` file through unread.
+#[test]
+fn the_job_surface_included_from_out_dir_is_read_and_no_other_file_is() {
+    let tree = Tree::new("out-dir-surface");
+    tree.put(
+        "crates/js-agent/src/lib.rs",
+        "mod client {\n    include!(concat!(env!(\"OUT_DIR\"), \"/client.rs\"));\n}\n\
+         mod cli {\n    include!(concat!(env!(\"OUT_DIR\"), \"/cli.rs\"));\n}\n",
+    );
+    assert_eq!(tree.sites(), Vec::<String>::new());
+
+    let tree = Tree::new("out-dir-other");
+    tree.put(
+        "crates/js-agent/src/lib.rs",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/page.rs\"));\n",
+    );
+    assert_eq!(
+        tree.error(),
+        "crates/js-agent/src/lib.rs: `include!` is not followed by the spawn-site check"
+    );
+}
+
 /// A part of the tree the check cannot read stops it with the reason, never a pass that
 /// skipped it: a module with no file, a `#[path]`, a crate with no root, a dependency
 /// without a manifest, a manifest that is not TOML, no spawner, a file that is not Rust
@@ -860,12 +886,12 @@ fn resolved_features(package: &str, dependency: &str) -> Option<Vec<String>> {
         })
 }
 
-/// Asserts that a build of `js-agent` or of `js-mac-session`, each on its own, resolves
+/// Asserts that a build of `js-agent` or of `js-mac-session` (the spawner library), each on its own, resolves
 /// `js-client` without its `jobs` feature and has no `js-proto` at all, while js-cli
 /// resolves the feature. The spawn-site check leaves the job client out because it is
 /// off for them; this catches a dependency of theirs that turns it on.
 #[test]
-fn the_agent_and_the_helper_do_not_link_the_job_client() {
+fn the_agent_and_the_spawner_do_not_link_the_job_client() {
     for package in ["js-agent", "js-mac-session"] {
         let features = resolved_features(package, "js-client").unwrap_or_default();
         assert!(

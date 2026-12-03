@@ -19,6 +19,8 @@ fn wire(seq: u64, millis: Vec<u32>, pressure: Vec<u16>) -> Wire {
         working_set_bytes: 1 << 20,
         active_file_bytes: 0,
         host_nonfile_bytes: None,
+        host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: Vec::new(),
         clocks: Vec::new(),

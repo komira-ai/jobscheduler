@@ -2,8 +2,10 @@
 //! runner's own user, laid out as the agent lays out a job start's mounts
 //! (`docs/design/job-rootfs.md` 5.2 and 5.4): two mount roots are read denies, a read-only
 //! `no_exec` tree and a read-write `no_exec` output below them are granted, and the run
-//! reaches each through a link in its own directory. Each refusal has a control: the same
-//! step without the sandbox must succeed, or the refusal proves nothing.
+//! reaches each through a link in its own directory. The same scene also holds the local-mounts
+//! test: a file system mounted below the run directory under a policy with local mounts, and
+//! refused everywhere else. Each refusal has a control: the same step without the sandbox must
+//! succeed, or the refusal proves nothing.
 
 #![cfg(target_os = "macos")]
 
@@ -200,5 +202,92 @@ fn nothing_in_a_no_exec_mount_runs() {
         let out = scene.sandboxed("/bin/sh", &[OsString::from("-c"), os(&tool)]);
         assert!(!out.status.success(), "{tool:?}: {}", describe(&out));
         assert!(!String::from_utf8_lossy(&out.stdout).contains("ran"));
+    }
+}
+
+/// Starts `/sbin/mount_devfs devfs AT` as root through `sudo`: under `policy`'s profile, or
+/// without a sandbox when `policy` is `None` (the control). Root starts `sandbox-exec`, so the
+/// mount runs as root inside the profile, as in `mounting_is_refused` of `runner.rs`: the
+/// refusal is the profile's `file-mount`, never the owner check of an unprivileged mount.
+fn mount_devfs(policy: Option<&Policy>, at: &Path) -> Output {
+    let mount = [OsString::from("devfs"), os(at)];
+    let mut argv = vec![OsString::from("-n")];
+    match policy {
+        Some(policy) => {
+            let profile = Profile::for_policy(policy).expect("profile");
+            let program = AbsPath::parse("/sbin/mount_devfs").expect("program");
+            argv.extend(profile.argv(program, &mount));
+        }
+        None => {
+            argv.push(OsString::from("/sbin/mount_devfs"));
+            argv.extend(mount);
+        }
+    }
+    control("/usr/bin/sudo", &argv)
+}
+
+/// Unmounts `at` as root; the result is ignored by a caller that only cleans up.
+fn unmount(at: &Path) -> Output {
+    let argv = [OsString::from("-n"), OsString::from("/sbin/umount"), os(at)];
+    control("/usr/bin/sudo", &argv)
+}
+
+/// Whether `/sbin/mount` lists a file system mounted at `at`.
+fn is_mounted(at: &Path) -> bool {
+    let listed = control("/sbin/mount", &[]).stdout;
+    let line = format!(" on {} (", at.display());
+    String::from_utf8_lossy(&listed).contains(&line)
+}
+
+/// Asserts, under `sandbox-exec` started as root, that a policy with local mounts lets a run
+/// mount a file system at a directory below its run directory (the mount is listed, and
+/// unmounting it as root removes it), and refuses the mount at the run directory itself, at a
+/// directory beside it, and below the run directory under the same policy without local mounts,
+/// each with `EPERM` and nothing mounted. The control mounts the same directory without a
+/// sandbox. Catches a mount grant that reaches the run directory or places outside it, one
+/// missing so that a run cannot mount where it may, and a grant that is on by default.
+#[test]
+fn local_mounts_allow_a_mount_below_the_run_directory_and_nowhere_else() {
+    let scene = Scene::new("local-mounts");
+    let probe = [OsString::from("-n"), OsString::from("true")];
+    let sudo = control("/usr/bin/sudo", &probe);
+    assert!(
+        sudo.status.success(),
+        "the runner has passwordless sudo: {}",
+        describe(&sudo)
+    );
+    let below = scene.run.join("mountpoint");
+    let beside = scene.base.join("beside");
+    for dir in [&below, &beside] {
+        std::fs::create_dir_all(dir).expect("mount point");
+    }
+
+    let free = mount_devfs(None, &below);
+    let landed = is_mounted(&below);
+    let _ = unmount(&below);
+    assert!(free.status.success(), "control mount: {}", describe(&free));
+    assert!(landed, "the control's mount is listed");
+    assert!(!is_mounted(&below), "control mount is gone");
+
+    let local = scene.policy().with_local_mounts();
+    let plain = scene.policy();
+    let cases: [(&str, &Policy, &Path, bool); 4] = [
+        ("below the run dir", &local, below.as_path(), true),
+        ("the run dir itself", &local, scene.run.as_path(), false),
+        ("beside the run dir", &local, beside.as_path(), false),
+        ("no local mounts", &plain, below.as_path(), false),
+    ];
+    for (name, policy, at, expected) in cases {
+        let out = mount_devfs(Some(policy), at);
+        let listed = is_mounted(at);
+        let _ = unmount(at);
+        let ok = out.status.success();
+        assert_eq!(ok, expected, "{name}: {}", describe(&out));
+        assert_eq!(listed, expected, "{name}: listed");
+        assert!(!is_mounted(at), "{name}: still mounted");
+        if !expected {
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(stderr.contains("not permitted"), "{name}: {stderr}");
+        }
     }
 }

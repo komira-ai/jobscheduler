@@ -123,6 +123,7 @@ fn result(usage: Option<JobUsage>) -> JobResult {
         usage,
         cpu_series: None,
         memory_series: None,
+        host_memory: false,
     }
 }
 
@@ -139,6 +140,7 @@ fn previous_text() -> Value {
 fn beat_with(result: JobResult) -> Heartbeat {
     Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: result.job_id.clone(),
             state: HeldState::ExitedUnacked,
             result: Some(result),

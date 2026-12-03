@@ -92,6 +92,7 @@ fn result(cpu_series: Option<CpuSeries>) -> JobResult {
         usage: Some(usage()),
         cpu_series,
         memory_series: None,
+        host_memory: false,
     }
 }
 
@@ -105,6 +106,7 @@ fn text_with(series: Value) -> Value {
 fn beat_with(result: JobResult) -> Heartbeat {
     Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: result.job_id.clone(),
             state: HeldState::ExitedUnacked,
             result: Some(result),

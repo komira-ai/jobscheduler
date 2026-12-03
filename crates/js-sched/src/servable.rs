@@ -418,7 +418,11 @@ impl Servable {
                 Self::profile_on(w, attempt).map(|p| &**p),
                 &left,
                 &w.capacity,
-                (now, attempt.judged_on(name).is_some()),
+                (
+                    now,
+                    attempt.judged_on(name).is_some(),
+                    attempt.memory_judged_on(name),
+                ),
                 &adm.cfg,
             ) {
                 Ok(()) => admitted.push(Passed {

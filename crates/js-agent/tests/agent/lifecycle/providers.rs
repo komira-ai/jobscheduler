@@ -109,10 +109,11 @@ fn a_mount_answered_late_still_starts_the_job() {
 }
 
 /// Asserts that a provider that never gives the directory fails the start
-/// `input-unavailable` once `--mount-provider-wait` has passed since its admission, naming
-/// the provider, the source and the last reason, and not a moment before; and that its
-/// source is released. Catches a start held for ever by a provider that is down, and one
-/// failed early.
+/// `input-unavailable: provider-wait` once `--mount-provider-wait` has passed since its
+/// admission, with the last reason on the wire and the provider, the source and that reason
+/// in the finding, and not a moment before; and that its source is released. Catches a start
+/// held for ever by a provider that is down, one failed early, and a provider's wait sent as
+/// the bare code, which the server cannot tell from an input that is not there.
 #[test]
 fn a_provider_that_never_mounts_fails_the_start_input_unavailable() {
     let (mut h, providers) = rig("prov-never", |_| {});
@@ -127,7 +128,10 @@ fn a_provider_that_never_mounts_fails_the_start_input_unavailable() {
     h.life.step();
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("input-unavailable: provider-wait: not ready")
+    );
     assert_eq!(
         finding(&h, "j1", "start-failed"),
         "the provider tier did not mount source 0 within 30 s: not ready"
@@ -137,9 +141,10 @@ fn a_provider_that_never_mounts_fails_the_start_input_unavailable() {
 }
 
 /// Asserts that a provider that refuses a ref (at `Prepare`) or a tree (at `Mount`) fails the
-/// start `provider-refused` at once, with the provider's reason, naming the provider and the
-/// source, and that the source is released all the same. Catches a refusal that is waited
-/// out as if the provider were down, and a refusal reported as the host's.
+/// start `provider-refused` at once, the provider's reason after the code in the result's
+/// detail and in the finding, which names the provider and the source, and that the source
+/// is released all the same. Catches a refusal that is waited out as if the provider were
+/// down, a refusal reported as the host's, and a reason kept on the host only.
 #[test]
 fn a_refused_ref_fails_the_start_provider_refused() {
     for (n, at_mount) in [false, true].into_iter().enumerate() {
@@ -159,12 +164,157 @@ fn a_refused_ref_fails_the_start_provider_refused() {
         assert_eq!(result.outcome, Outcome::FailedToStart, "{n}");
         assert_eq!(
             result.detail.as_deref(),
-            Some(refusal::PROVIDER_REFUSED),
+            Some("provider-refused: no such tree"),
             "{n}"
         );
         assert_eq!(
             finding(&h, "j1", "start-failed"),
             "the provider tier refused source 0: no such tree",
+            "{n}"
+        );
+        assert_eq!(
+            providers.sent("release"),
+            ["provider release tier j1#0"],
+            "{n}"
+        );
+        assert!(h.fake.created().is_empty(), "{n}");
+    }
+}
+
+/// The detail of the `failed_to_start` result of `j1`, started with a provider layer whose
+/// provider answers its `Mount` with `answer` every time, and the message of its finding. The
+/// clock passes the first wait after the admission's step: a `Mount` answered `Failed` is
+/// asked from the start once before it fails the start.
+fn ended_with(name: &str, answer: ProviderAnswer) -> (Option<String>, String) {
+    let (mut h, providers) = rig(name, |_| {});
+    providers.always("tier", &mount("j1", 0), answer);
+    h.apply(vec![job_start(with_layer("j1"))]);
+    h.life.step();
+    h.clock.advance(1_000);
+    h.life.step();
+    let result = listing(&h, "j1").result.expect("a result");
+    assert_eq!(result.outcome, Outcome::FailedToStart);
+    (result.detail, finding(&h, "j1", "start-failed"))
+}
+
+/// [`ended_with`] a provider that refuses the `Mount` with `reason`.
+fn refused_with(name: &str, reason: &str) -> (Option<String>, String) {
+    ended_with(name, ProviderAnswer::Refused(reason.to_owned()))
+}
+
+/// Asserts that the reason tierstore's provider gives, as its `FAILED_PRECONDITION`, for a
+/// tree list it cannot mount reaches the detail after `provider-failed`, as the provider wrote
+/// it, so a client that matches `tree list not supported: ` can take its other way to the
+/// tree. Catches the detail `provider-failed` alone, which tells the client only that the host
+/// could not start the job.
+#[test]
+fn a_provider_failure_carries_the_providers_reason_after_the_code() {
+    let reason = "tree list not supported: missing_sidecar";
+    let failed = ProviderAnswer::Failed(reason.to_owned());
+    let (detail, message) = ended_with("prov-failed-reason", failed);
+    assert_eq!(
+        detail.as_deref(),
+        Some("provider-failed: tree list not supported: missing_sidecar")
+    );
+    assert_eq!(
+        message,
+        "the provider tier cannot serve source 0 now: tree list not supported: missing_sidecar"
+    );
+}
+
+/// Asserts that the reason tierstore's provider gives for a tree list it cannot mount reaches
+/// the result's detail after the code, as the provider wrote it, so a client that matches
+/// `tree list not supported: ` can take its other way to the tree. Catches the detail
+/// `provider-refused` alone, which tells the client only that the host refused the job.
+#[test]
+fn a_refusal_carries_the_providers_reason_after_the_code() {
+    let (detail, _) = refused_with("prov-reason", "tree list not supported: missing_sidecar");
+    assert_eq!(
+        detail.as_deref(),
+        Some("provider-refused: tree list not supported: missing_sidecar")
+    );
+}
+
+/// Asserts that a reason over several lines, with a path on the host and longer than the
+/// bound, is one line in the detail, its path replaced, cut at a space and marked, while the
+/// finding on the host keeps the provider's text as it was. Catches a line break in a detail,
+/// which the wire refuses, a host path given to the client, and a detail as long as the
+/// provider's text.
+#[test]
+fn a_long_multi_line_reason_is_cut_to_one_line() {
+    let reason = format!(
+        "tree list not supported: missing_sidecar\nread /srv/tier/l2/k1: gone\n{}",
+        ["ab"; 200].join(" ")
+    );
+    let (detail, message) = refused_with("prov-reason-long", &reason);
+    let head = "tree list not supported: missing_sidecar read <path>: gone";
+    let kept = format!("{head} {}", ["ab"; 65].join(" "));
+    assert_eq!(
+        detail.as_deref(),
+        Some(format!("provider-refused: {kept}\u{2026}").as_str())
+    );
+    assert_eq!(
+        message,
+        format!("the provider tier refused source 0: {reason}")
+    );
+}
+
+/// Asserts that a provider that refuses with no reason, or with white space only, fails the
+/// start with the detail `provider-refused` alone, as before the reason was carried. Catches
+/// a detail of the code and an empty reason, which no client reads as the plain code.
+#[test]
+fn a_refusal_without_a_reason_keeps_the_code_alone() {
+    for (n, reason) in ["", " \n\t "].into_iter().enumerate() {
+        let (detail, _) = refused_with(&format!("prov-reason-none-{n}"), reason);
+        assert_eq!(detail.as_deref(), Some(refusal::PROVIDER_REFUSED), "{n}");
+    }
+}
+
+/// Asserts that a provider that cannot serve a source in its present state (`Failed`, its
+/// `FAILED_PRECONDITION`: at `Prepare`, a source prepared with another ref; at `Mount`, one it
+/// does not hold as prepared, as after its restart) fails the start `provider-failed`, not
+/// `provider-refused`: a `Prepare` at once, a `Mount` once the source was asked from the start
+/// again (its `Prepare` and `Mount` sent a second time after the first wait) and failed so
+/// again, well before `--mount-provider-wait`. The provider's reason follows the code in the
+/// detail and in the finding, naming the provider and the source, and the source is released
+/// all the same. Catches a provider's own state reported as the job's fault (which the server
+/// never retries), a failure waited out on this host until `--mount-provider-wait`, and a
+/// `Mount` that fails `FAILED_PRECONDITION` asked from the start more than once.
+#[test]
+fn a_provider_state_fails_the_start_provider_failed() {
+    for (n, at_mount) in [false, true].into_iter().enumerate() {
+        let (mut h, providers) = rig(&format!("prov-failed-{n}"), |_| {});
+        let failed = ProviderAnswer::Failed("the source was not prepared".to_owned());
+        match at_mount {
+            false => providers.always("tier", &prepare("j1", 0, "k1", MountMode::ReadOnly), failed),
+            true => providers.always("tier", &mount("j1", 0), failed),
+        }
+        h.apply(vec![job_start(with_layer("j1"))]);
+        h.life.step();
+        if at_mount {
+            assert!(
+                listing(&h, "j1").result.is_none(),
+                "asked from the start first"
+            );
+            h.clock.advance(1_000);
+            h.life.step();
+        }
+        let (prepares, mounts) = match at_mount {
+            false => (1, 0),
+            true => (2, 2),
+        };
+        assert_eq!(providers.sent("prepare").len(), prepares, "{n}");
+        assert_eq!(providers.sent("mount").len(), mounts, "{n}");
+        let result = listing(&h, "j1").result.expect("a result");
+        assert_eq!(result.outcome, Outcome::FailedToStart, "{n}");
+        assert_eq!(
+            result.detail.as_deref(),
+            Some("provider-failed: the source was not prepared"),
+            "{n}"
+        );
+        assert_eq!(
+            finding(&h, "j1", "start-failed"),
+            "the provider tier cannot serve source 0 now: the source was not prepared",
             "{n}"
         );
         assert_eq!(
@@ -412,12 +562,44 @@ fn a_provider_whose_sweep_is_unanswered_holds_the_start_until_it_answers() {
     late.clock.advance(WAIT_MS);
     late.life.step();
     let result = listing(&late, "j2").result.expect("a result");
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
+    assert_eq!(
+        result.detail.as_deref(),
+        Some(
+            "input-unavailable: provider-wait: the provider tier has not answered its sweep \
+             since the agent started"
+        )
+    );
     assert_eq!(
         finding(&late, "j2", "start-failed"),
         "the provider tier did not mount source 0 within 30 s: the provider tier has not \
          answered its sweep since the agent started"
     );
+}
+
+/// Asserts that a sweep the provider answers `Failed` (its `FAILED_PRECONDITION`) is reported
+/// and asked again ten seconds later, as one that is unavailable is. Catches a sweep at start
+/// given up on that answer, which would leave the provider's starts waiting for ever.
+#[test]
+fn a_sweep_the_provider_cannot_serve_is_asked_again() {
+    let mut h = bare("prov-sweep-state");
+    let providers = FakeProviders::new(&["tier"], &h.log);
+    let failed = ProviderAnswer::Failed("restarting".to_owned());
+    providers.always("tier", &sweep(), failed);
+    let events = h
+        .life
+        .attach_providers(Box::new(providers.clone()), WAIT_MS);
+    assert_eq!(names(&events), ["finding - provider-sweep-failed"]);
+    let Event::Finding(found) = &events[0] else {
+        panic!("a finding");
+    };
+    assert_eq!(
+        found.message,
+        "the provider tier has not answered the sweep at start: restarting; asked again \
+         every ten seconds, and a start that names it waits"
+    );
+    h.clock.advance(10_000);
+    h.life.step();
+    assert_eq!(providers.sent("sweep").len(), 2);
 }
 
 /// Asserts that a sweep that fails is reported once (`provider-sweep-failed`, with the
@@ -474,11 +656,15 @@ fn a_record_that_cannot_be_written_fails_the_start_and_releases_what_was_asked()
     h.apply(vec![job_start(with_layer_and_mount("j1"))]);
     let result = listing(&h, "j1").result.expect("a result");
     assert_eq!(result.outcome, Outcome::FailedToStart);
-    assert_eq!(result.detail.as_deref(), Some(refusal::INPUT_UNAVAILABLE));
     let message = finding(&h, "j1", "provider-record-failed");
     assert!(
         message.starts_with("the record of the run's provider sources cannot be written: "),
         "{message}"
+    );
+    assert!(!message.contains('/'), "{message}");
+    assert_eq!(
+        result.detail,
+        Some(format!("{}: {message}", refusal::INPUT_UNAVAILABLE))
     );
     assert_eq!(
         providers.sent("prepare"),

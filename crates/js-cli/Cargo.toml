@@ -25,14 +25,17 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "signal", "sync"] }
 tonic.workspace = true
 
+# build.rs renders the job command table (src/jobs) from the job service's descriptor set into
+# OUT_DIR.
+[build-dependencies]
+js-job-surface = { path = "../js-job-surface" }
+js-proto = { path = "../js-proto" }
+
 [dev-dependencies]
 http-body-util.workspace = true
 hyper.workspace = true
 js-conformance = { path = "../js-conformance" }
-js-lease-server = { path = "../js-lease-server" }
 js-testkit = { path = "../js-testkit" }
-js-types = { path = "../js-types" }
-rcgen.workspace = true
 # `signals`: the test sends the process the signal its handlers are installed for.
 rustix = { workspace = true, features = ["process"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }

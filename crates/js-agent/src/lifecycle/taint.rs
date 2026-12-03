@@ -35,8 +35,10 @@
 //! - **The state root must be on a disk of its own.** A job that fills a disk the state
 //!   root shares makes the next write of the marker fail with `ENOSPC`; the agent is then
 //!   tainted in memory only, and a crash or reboot would lose the taint. The agent refuses
-//!   to start when the device number (`st_dev`) of the state root equals that of any mount
-//!   root or of the scratch root ([`Local::check_filesystems`](super::Local::check_filesystems)).
+//!   to start when the device number (`st_dev`) of the state root equals that of any
+//!   `--mount-root` or of the scratch root
+//!   ([`Local::check_filesystems`](super::Local::check_filesystems)); a `--mount-root-ro` is
+//!   not compared, since a job cannot fill it.
 //!   That is a **best-effort guard, not the guarantee**: `st_dev` does not say what shares
 //!   free space (btrfs subvolumes have distinct device numbers on one pool), and the
 //!   container engine's data root and the layers of its containers are not compared at
@@ -155,8 +157,8 @@
 //! a taint read from the marker at start has none. The worker prints it with the taint and the
 //! health route names it.
 //!
-//! A tainted agent starts no job (every `Start` is answered `failed_to_start` with the code
-//! `host-tainted`, final for that `Start`) and lets the jobs it runs finish.
+//! A tainted agent starts no job (every job start is answered `failed_to_start` with the code
+//! `host-tainted`, final for that start) and lets the jobs it runs finish.
 //! [`Lifecycle::pending_taint`] is what the next heartbeat's `taint` field carries, once the
 //! marker is on disk and until the server acknowledges it (`taint_ack`); the
 //! acknowledgement stops the report and keeps the marker. A marker that cannot be written

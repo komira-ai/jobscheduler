@@ -1,5 +1,6 @@
 //! The jobs that make release.yml a fast lane, as the text of the file shows them: no wait for
-//! `ci` before the release and no concurrency group, `unit-tests` beside the build, `turn`,
+//! `ci` before the release and no concurrency group, `queue-run` and `unit-tests` beside the
+//! build, `turn`,
 //! `desired`, `deployed`, and `release-red` / `release-green`, with the permission each holds.
 //! Each rule is a function over the workflow's text that returns its problems, so a test can feed
 //! it text with a defect and see it refused.
@@ -403,6 +404,132 @@ fn unit_tests_run_four_nextest_shards_on_main_and_save_only_the_nextest_tarball(
         "      - run: cargo fetch --locked",
         "      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n        with:\n          path: target\n          key: k\n      - run: cargo fetch --locked",
     );
+}
+
+/// The guard of the test steps of `unit-tests`: they run unless `queue-run` answered
+/// `reused=true` (on a merge group's tree that passed `ci`'s `test` and `coverage-shard`).
+const NOT_REUSED: &str = "        if: ${{ needs.queue-run.outputs.reused != 'true' }}";
+
+/// What is wrong with `queue-run` and with how `unit-tests` reads its answer.
+fn queue_run_problems(text: &str) -> Vec<String> {
+    let all = jobs(text);
+    let lines = job(&all, "queue-run");
+    let mut problems = Vec::new();
+    if permissions(lines)
+        != Some(vec![
+            "actions: read".to_owned(),
+            "contents: read".to_owned(),
+        ])
+    {
+        problems.push("queue-run permissions".to_owned());
+    }
+    if ifs(lines) != [format!("    if: ${{{{ {PUSH} }}}}").as_str()] || !needs(lines).is_empty() {
+        problems.push("queue-run condition".to_owned());
+    }
+    if !lines
+        .iter()
+        .any(|l| l == "      - run: cargo build -p xtask --locked")
+    {
+        problems.push("queue-run does not build xtask in a step of its own".to_owned());
+    }
+    let run = "        run: target/debug/xtask queue-run --repo \"$REPO\" --workflow ci.yml --job test --job coverage-shard --key-input .github/workflows/release.yml --before \"$BEFORE\" --attempt \"$ATTEMPT\" --github-output \"$GITHUB_OUTPUT\"";
+    if !lines.iter().any(|l| l == run) {
+        problems.push("queue-run lookup line".to_owned());
+    }
+    // The token is held by the lookup's step alone, which builds nothing. Comments are left out:
+    // the last step runs to the end of the job, the comment above the next job included.
+    for (at, line) in lines.iter().enumerate() {
+        if line.starts_with("      - ") {
+            let step = code(step_at(lines, at));
+            if step.contains("GH_TOKEN") && (step.contains("cargo ") || !step.contains(run)) {
+                problems.push("queue-run builds where it holds the token".to_owned());
+            }
+        }
+    }
+    let tests = job(&all, "unit-tests");
+    if needs(tests) != ["queue-run"] {
+        problems.push(format!("unit-tests needs {:?}", needs(tests)));
+    }
+    for (at, line) in tests.iter().enumerate() {
+        let test_step =
+            line.contains("run: cargo fetch --locked") || line.contains("run: cargo nextest run ");
+        let step_start = (0..=at)
+            .rev()
+            .find(|i| tests[*i].starts_with("      - "))
+            .unwrap_or(at);
+        if test_step && !step_at(tests, step_start).iter().any(|l| l == NOT_REUSED) {
+            problems.push(format!(
+                "unit-tests runs `{}` on a reused tree",
+                line.trim()
+            ));
+        }
+    }
+    let said = tests
+        .iter()
+        .position(|l| l == "      - name: The merge queue's run of this tree passed these tests")
+        .map(|at| step_at(tests, at).join("\n"));
+    if !said.is_some_and(|step| {
+        step.contains("        if: ${{ needs.queue-run.outputs.reused == 'true' }}")
+            && step.contains("RUN: ${{ needs.queue-run.outputs.run }}")
+    }) {
+        problems.push("unit-tests does not say which run it reused".to_owned());
+    }
+    problems
+}
+
+/// Asserts that `queue-run` runs on a push to main alone with `actions: read` and `contents:
+/// read`, builds xtask without the token and looks up the merge group's `test` and
+/// `coverage-shard` with the release's own file as the key input; and that `unit-tests` needs it,
+/// guards both test steps with its answer and names the reused run. Each edit that breaks one of
+/// these is refused.
+#[test]
+fn unit_tests_skip_their_tests_only_on_the_queue_runs_word() {
+    let text = workflow();
+    for (from, to) in [
+        ("      actions: read\n", ""),
+        ("github.ref == 'refs/heads/main' }}", "true }}"),
+        (
+            "    if: ${{ github.event_name == 'push'",
+            "    needs: [plan]\n    if: ${{ github.event_name == 'push'",
+        ),
+        ("      - run: cargo build -p xtask --locked\n", ""),
+        ("--job coverage-shard ", ""),
+        ("--job test ", ""),
+        ("--key-input .github/workflows/release.yml ", ""),
+        ("--workflow ci.yml", "--workflow release.yml"),
+        (
+            "run: target/debug/xtask queue-run",
+            "run: cargo xtask queue-run",
+        ),
+        (
+            "      - run: cargo build -p xtask --locked\n",
+            "      - run: cargo build -p xtask --locked\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
+        ),
+    ] {
+        refused(queue_run_problems, &text, "queue-run", from, to);
+    }
+    for (from, to) in [
+        ("    needs: [queue-run]\n", ""),
+        (
+            "        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n        run: cargo nextest",
+            "        run: cargo nextest",
+        ),
+        (
+            "      - run: cargo fetch --locked\n        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n",
+            "      - run: cargo fetch --locked\n",
+        ),
+        (
+            "        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n        run: cargo nextest",
+            "        if: ${{ needs.queue-run.outputs.reused == 'false' }}\n        run: cargo nextest",
+        ),
+        (
+            "outputs.reused == 'true' }}",
+            "outputs.reused != 'false' }}",
+        ),
+        ("RUN: ${{ needs.queue-run.outputs.run }}", "RUN: unknown"),
+    ] {
+        refused(queue_run_problems, &text, "unit-tests", from, to);
+    }
 }
 
 /// What is wrong with the `turn` job.

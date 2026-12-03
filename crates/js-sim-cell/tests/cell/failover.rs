@@ -167,6 +167,9 @@ fn on(scenario: Scenario, statics: usize, (ec2, lambda): (u64, u64)) -> Scenario
 /// [`EC2_MACHINES`] and the Lambda-like one to [`LAMBDA_MACHINES`]; [`JOBS`] jobs of
 /// [`RUN`]; at [`FAULT_AT`] [`KILLED`] agents running a job die, each host starting an
 /// empty process [`REPLACE_AFTER`] later, and [`CUT`] agents are cut off for [`CUT_FOR`].
+/// Each job sets one attempt (`retry(1)`, the opt-out of the server's default requeue), so the
+/// jobs of the lost hosts end lost, as the module docs say, and [`HEADLINE_SETTLE`] stays the
+/// time of two waves: with the default, the server would run them again, a third wave.
 pub fn headline() -> Scenario {
     on(
         Scenario::new(
@@ -175,7 +178,7 @@ pub fn headline() -> Scenario {
         STATIC_HOSTS,
         (EC2_MACHINES, LAMBDA_MACHINES),
     )
-    .work(JOBS, job())
+    .work(JOBS, job().retry(1))
     .at(FAULT_AT, kill_agents_mid_job(KILLED, REPLACE_AFTER))
     .at(FAULT_AT, partition_agents(drawn_agents(CUT), CUT_FOR))
     .expect(Expect::all_items_terminal())

@@ -82,7 +82,7 @@ pub struct PackagedFile {
 
 /// The files of the package; `release deb` writes them and `channels check-apt` looks for them
 /// under its root.
-pub const FILES: [PackagedFile; 9] = [
+pub const FILES: [PackagedFile; 10] = [
     PackagedFile {
         path: "/usr/bin/js-agent",
         mode: 0o755,
@@ -100,6 +100,15 @@ pub const FILES: [PackagedFile; 9] = [
         mode: 0o644,
         text: Some(include_str!(
             "../../../../packaging/js-agent/deb/js-agent-crun-gpu.service"
+        )),
+    },
+    // The memory settings of the slice the crun unit runs in: a cap on the jobs together and the
+    // protection the agent's leaf asks for (see the file).
+    PackagedFile {
+        path: "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
+        mode: 0o644,
+        text: Some(include_str!(
+            "../../../../packaging/js-agent/deb/jobscheduler-slice.conf"
         )),
     },
     PackagedFile {

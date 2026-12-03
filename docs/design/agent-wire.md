@@ -14,8 +14,8 @@ named beside it.
 
 **Routes and authentication.** The lease server's agent router (`crates/js-lease-server/src/agent_api.rs`, `router`) serves
 `POST /v1/agent/hello`, `POST /v1/agent/heartbeat`, `POST /v1/agent/dispatch` (the dispatch poll, below), and `GET` and `POST /v1/hosts/{target}` (the routes a host calls about
-itself: cordon, uncordon, show). Every request carries a bearer in `Authorization`. `authenticate` accepts one of the pool's join
-tokens, a one-time join token or a host credential, and answers anything else with a bare 401. The hello is held to a per-credential
+itself: cordon, uncordon, show). Every request carries a verified host certificate. `authenticate` (the outermost layer of the router) admits only
+a request whose connection carries one, and answers anything else 401 with the body `{"error":"host-certificate-required"}`; a bearer is not read. The hello is held to a per-credential
 rate limit before its body is read (`limit_hello`: 429 `rate-limited` with `Retry-After`; `DEFAULT_HELLO_BURST` 60,
 `DEFAULT_HELLO_INTERVAL` 1 s in `crates/js-agent-wire/src/lib.rs`). The session itself is proven in the body, not in a header:
 a `Heartbeat` carries the `epoch` and the `session` secret the `Welcome` gave, and `Registry::heartbeat`
@@ -33,21 +33,29 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
 **Messages** (`crates/js-agent-wire`, protocol name `jobscheduler.agent.v1`, `PROTOCOL_MAJOR` 1):
 
 - `Hello`: `protocol` (a `ProtocolRange` of majors), `host_id`, `pool`, `agent_version`, `instance`, `shape` (`WireShape`),
-  `capabilities`, `gpu_devices`, `labels`, `phase`, `held` (the runs held), `accepts_host_credential`, `identity` (the cloud's
+  `capabilities`, `gpu_devices`, `labels`, `phase`, `held` (the runs held), `identity` (the cloud's
   signed identity of the machine, `{"document", "signature"}` as its metadata service served them, `js_elastic::SignedIdentity`;
-  sent only by an agent started with `--identity-source aws` or `gce`, absent otherwise; no server reads it yet), and `agent_process` (the id of the agent process: 32 lowercase hex characters the agent draws when a process starts, or takes over from the process before it on the host when that one stopped at a stop request (a hand-over in an update, or a drain, as a restart for a new flags file does: it leaves its id and its session's grace in the state root, the file `handover-process`, which the next one reads once, removes, and uses only within that grace), and sends in every hello of it, in the id grammar; a server that holds the host live in a session whose hello named the same process takes the hello at once instead of refusing `host-live`, so a host is not seen lost while its agent is restarted; absent from an older agent, ignored by an older server).
-- `Welcome`: `protocol`, `epoch`, `heartbeat_interval_ms`, `grace_ms`, `pool`, `session`, `host_credential`, `dispatch_poll` (the server serves the dispatch poll to this host). Over HTTP the welcome is
+  sent only by an agent started with `--identity-source aws` or `gce`, absent otherwise; no server reads it yet), and `agent_process` (the id of the agent process: 32 lowercase hex characters the agent draws when a process starts, or takes over from the process before it on the host when that one stopped at a stop request (a hand-over in an update, or a drain, as a restart for a new flags file does: it leaves its id and its session's grace in the state root, the file `handover-process`, which the next one reads once, removes, and uses only within that grace), and sends in every hello of it, in the id grammar; a server that holds the host live in a session whose hello named the same process takes the hello at once instead of refusing `host-live`, so a host is not seen lost while its agent is restarted; absent from an older agent, ignored by an older server), and `swap_bytes` (the host's swap size in bytes, `SwapTotal` of `/proc/meminfo` read when the agent starts, 0 for a host with no swap, at most `MAX_MEMORY_BYTES`; the server keeps it in the host's row and lists it in `js host list` and `GET /v1/hosts`; swap is never room, nothing books it; absent from an older agent, from one that could not read it and from a Mac's agent, ignored by an older server), and `agent_start_secs` (when the agent program started, in whole seconds since the Unix epoch, as the program read its wall clock once at its start; a hand-over in place runs the new program in the same process, which reads its own start, so the time follows the program and its `agent_version`; not checked; the server keeps it in the host's row and lists it in `js host list` and `GET /v1/hosts` and as `js_host_agent_start_seconds`; absent from an older agent, ignored by an older server).
+- `Welcome`: `protocol`, `epoch`, `heartbeat_interval_ms`, `grace_ms`, `pool`, `session`, `dispatch_poll` (the server serves the dispatch poll to this host), and `silence_limit_ms` (optional, skipped when absent: the silence limit `L` the server will end this host's jobs at, in milliseconds, sent only to an agent that reported the hello capability `silence-bound`; `Welcome::validate` refuses a value below 10 minutes or above 7 days; an older agent ignores it, and a welcome without it clears the limit the agent holds). Over HTTP the welcome is
   bare (200) and a refusal is the API's `{"error", "supported", "field"}` body; `HelloReply` is the transport-neutral form.
+  The names `Welcome.host_credential` and `Hello.accepts_host_credential` are retired (G3) and must not be reused: an old agent's extra field is ignored by a server of this release, and an older server reads their absence as false and none.
 - `Heartbeat`: `host_id`, `epoch`, `session`, `phase`, `held` (`HeldRun`), `results` (`RunResult`), `taint`, `taint_cleared` (the taint the agent
   cleared itself, until `taint_ack`; `docs/design/taint-self-clearing.md`), `tainted` (whether the agent holds a taint as it sends the beat;
   absent from an agent that predates it and from a session that runs no jobs), `exclusive_ready`,
-  `exclusive_refused`, `load` (`NodeLoad`, telemetry: a malformed one reads as absent; it may carry the per-second lists `second_cpu_millis` and `second_cpu_pressure_some_permille`), `disk_gib`, and the per-job lists `jobs`
+  `exclusive_refused`, `load` (`NodeLoad`, telemetry: a malformed one reads as absent; it may carry the per-second lists `second_cpu_millis` and `second_cpu_pressure_some_permille`, and `host_swap_used_bytes`, the host's swap in use, `SwapTotal - SwapFree` of the same `/proc/meminfo` reading as `host_nonfile_bytes`, which `/metrics` lists as `js_host_swap_used_bytes`; absent from an older agent and a Mac's, ignored by an older server), `agent_rss_bytes` (the agent process's own resident memory in bytes, `VmRSS` of `/proc/self/status`, at most `MAX_MEMORY_BYTES`, which `/metrics` lists as `js_host_agent_rss_bytes`; absent from an older agent, one that could not read it and a Mac's, ignored by an older server), `disk_gib`, and the per-job lists `jobs`
   (`HeldJob`, each with its `JobResult`) and `retired_jobs`, and `seq` (the beat's sequence in its session: raised for every heartbeat the agent sends, a retry included, starting at 1 after each welcome; a server applies a beat only when its `seq` is newer than the newest it applied; absent from an older agent, ignored by an older server).
 - `HeartbeatReply`: `commands`, `result_acks` (`ResultAck`), `taint_ack`, `taint_cleared_ack`, `host_taint` (the taint the server holds for
   the host once it has taken the beat, informational, absent when it holds none), `exclusive`, and the per-job lists `job_acks`
-  (`JobResultAck`) and `retired_acks`.
-- `Command`, tagged by `type`: `start` (`JobSpec`, keyed by run and lease), `stop` and `cancel` (by `run_id`), and the per-job
-  `job_start` (`JobStartSpec`) and `job_stop` (by `job_id`). A tag this version does not know reads as `Command::Unknown`.
+  (`JobResultAck`), `retired_acks` and `unknown_jobs` (the listed jobs the server holds no record of, which it does not stop and the agent
+  keeps running; absent means none, and an older agent ignores it).
+- `Command`, tagged by `type`: `job_start` (`JobStartSpec`) and `job_stop` (by `job_id`, with the optional `reason`, `StopReason`:
+  `cancelled`, `ended`, `replaced`, `orphan_expired` or `operator`, each a record the server holds; absent from an older server and from a
+  stop the dispatch queue carries, ignored by an older agent, and a reason this version does not know reads as `unknown`, so the stop still
+  stops). A tag this version does not know reads as `Command::Unknown`, and so do the `start`, `stop` and `cancel` an older server sends
+  (they left the wire in komira-ai/jobscheduler#1156); the commands beside one that reads so still arrive. The `held`, `results` and
+  `result_acks` fields stay on the wire, always empty from this release (an agent of this release sends `held` and `results` empty, and a
+  server of this release sends `result_acks` empty), because every earlier release sends and reads them; they are still decoded and
+  checked as before.
 - The live-log fields ([live-logs.md](live-logs.md), section 7), in `js-agent-wire`; the lease server sends `log_sink` and `log_grant` and stores `logs`, and the `crun` and native agents read `log_sink` and `log_grant` and fill `log_grant_state` and `logs`: `JobStartSpec.log_sink` (where to upload one job's logs;
   no secret), `HeartbeatReply.log_grant` (the host's upload credential), the heartbeat's `log_grant_state` (`stale`, `until_ms`) and
   `JobResult.logs` (each stream's length and dropped bytes). An agent announces them with the hello capability `log-upload`, and a
@@ -60,9 +68,18 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   and is never part of a result's acceptance. A server from before the field ignores it, and a result from an agent from before it
   reads with no usage; the lease server stores it as the job's resource usage, which is what the placement history is taught from
   (`docs/design/sizing.md`, section 7.7).
+- `JobResult.host_memory` (a boolean, left out when false), set beside a `failed` outcome by an agent that tells the kernel's OOM
+  killer ending the job because its host ran short of memory from it ending the job for a memory limit inside its lease (on the
+  `crun` runtime, `OomOutcome::BusyNode` from the lease cgroup's `memory.events` and the actions cgroup's
+  `memory.events.local`); the exit status (137) is kept. The lease server then ends the attempt with reason `HOST_MEMORY` and runs
+  the job again on another host, whatever its retry policy and however often
+  ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.3;
+  [memory-over-time.md](memory-over-time.md), build step 1a). The flag beside any other outcome is not read. A value that is not a
+  boolean reads as false and is never part of a result's acceptance. A server from before the field ignores it, and an agent from
+  before it sends none, so its kill stays a plain failure. The agent keeps it with a held result across its restart.
 - `JobResult.memory_series` (`MemorySeries`: `granularity_secs`, `points`, `run_usec` and `partial`), the job's non-file memory over
   its run, sent by an agent started with `--memory-series`: at most 128 points (`MEMORY_SERIES_MAX_POINTS`), each the most of
-  `memory.current - (file - shmem)` of the job's group the agent's about-once-a-second polls saw in `granularity_secs` seconds of
+  `memory.current - (file - shmem) - slab_reclaimable` of the job's group the agent's about-once-a-second polls saw in `granularity_secs` seconds of
   the run, in MiB rounded up (`MEMORY_SERIES_BYTES_PER_POINT`), in order from its start; on a Mac, whose native runtime sends it too,
   the physical footprint of the run's processes together, which counts no file page either. Pairs are combined by their maximum when a
   run outlasts its points, and a span with no sample holds the last sample before it. It is decoded as `cpu_series` is: only a
@@ -87,18 +104,36 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   the field is decoded as `logs` is; an agent from before it ignores it, and an agent from before the 512-byte class leaves out a
   class outside the grammar of an id. The result's journal line writes the class as one word, or in double quotes (`"` and `\`
   escaped by a `\`) when it holds a space, a `"` or a `\` or is `-`.
+- `JobStartSpec.egress_class` (`EgressClass`: `target`), which allow-list a job at the level `allow-list` reaches: absent for
+  the host's (`--egress-allow`), `target` for the agent's `--egress-target-allow` (none when that flag is not given). The lease
+  server sends it for a container job of the client class `target` at the level `allow-list`, and only to a host whose hello
+  reports the capability `egress-target` with the value `yes`; to any other host the start is not sent (fail closed: an agent from
+  before the field ignores it and would give the job the host's list). An unknown value fails to decode, as an unknown level does.
+- `JobStartSpec.principal` (`PrincipalClass`: `trusted` or `untrusted`), whether the client that submitted the job is trusted
+  (`[[client]] trusted`), read from the server's configuration at the start. The lease server sends it on every start; the agent
+  names it in every call to the mount providers of the job's sources (`Source.principal_class` of `provider.proto`). An agent
+  from before the field ignores it, and its providers then see no class, which a provider reads as untrusted.
+  `crates/js-agent-wire/tests/previous_release.rs` decodes a start carrying both fields with the previous release's types.
 
-The per-job messages ride in major 1 beside the lease and run messages. An agent announces them with the hello capability
+**A job the server holds no record of is not stopped.** The server sends `job_stop` only for a record it holds of the job on the host:
+its end (`ended`), its client's cancel (`cancelled`), or an attempt of it on this host that ended, after which the job was queued or
+placed again (`replaced`); and, for a job it holds no record of, after the bound or an operator's end (`orphan_expired`, `operator`). A
+listed job it holds no record of (a server on an empty, restored or older table, a wrong database, a replica behind) is named in
+`unknown_jobs` and kept by the agent; the server keeps it as an orphan of the host and places nothing more there while it is listed
+(`crates/js-lease-server/src/orphans.rs`). The agent reports a stop's reason and a change of `unknown_jobs` as lines of its own, and acts
+on a stop the same whatever its reason. Both fields are additive: an agent from before them stops every job it is told to stop and
+ignores the list, and a server from before them sends neither (`crates/js-agent-wire/tests/stop_reason.rs`).
+
+The per-job messages are the only commands in major 1. An agent announces them with the hello capability
 `per-job` (`PER_JOB_CAPABILITY`), and the wire crate's rule is that a server sends `job_start` and `job_stop` only to an agent that
 reported it; an agent lists a job a job start began only under `jobs`, never in `held` or `results`
 (`crates/js-agent-wire/src/per_job.rs`). The agent side is built: the agent reports `per-job` (`crates/js-agent/src/contract.rs`)
 and carries out both commands. The server side is built too: the lease server adds `job_start`, `job_stop`, `job_acks` and
 `retired_acks` to the reply of an agent that reported `per-job` (`add_jobs` in `crates/js-lease-server/src/agent_api.rs`). The server
-has no run path: the registry never queues a `start`, `stop` or `cancel` for a run. It answers the heartbeat of an agent that still
-keys its work by run, a previous release's, as a responder and nothing more (`answer` in `crates/js-registry/src/registry/beat.rs`):
-a `cancel` for each run the heartbeat lists in `held`, at most `MAX_COMMANDS`, and a `ResultAck` with `unknown-lease` for each entry of
-`results`, so that the agent kills what it holds and drops what it reports. The rest of the reply is empty apart from the taint
-acknowledgement, and the job half is added as above. The registry still records `held` from a hello and a heartbeat. The capabilities
+has no run path: the registry never queues a command for a run, and the wire has no command or acknowledgement for one. It answers the
+heartbeat of an agent that still keys its work by run, a previous release's, and nothing more (`answer` in
+`crates/js-registry/src/registry/beat.rs`): no command and no `result_acks`; the `held` and `results` it lists are read and not answered. The
+rest of the reply is empty apart from the taint acknowledgements and `host_taint`, and the job half is added as above. The registry still records `held` from a hello and a heartbeat. The capabilities
 `one-job` (`ONE_JOB_CAPABILITY`) and `run-files` gate start fields an older agent would silently ignore.
 
 **The dispatch poll.** An agent that runs jobs announces the hello capability `dispatch-poll` (`DISPATCH_CAPABILITY`, `crates/js-agent-wire/src/dispatch.rs`) and polls `POST /v1/agent/dispatch` (`DispatchPoll`: host, epoch, session, and the acknowledgements of what it took; answered with `DispatchReply`) only when its welcome says `dispatch_poll`. A server that serves the poll to a host leaves the starts and stops its dispatch queue carries out of that host's heartbeat reply; a host whose welcome lacks the flag gets them in the heartbeat reply as before. Every additive: an older server never sets the flag, an older agent never reports the capability. The poll's rules, the agent's backoff and the queue are in `multi-instance.md`, section 0.2.
@@ -106,10 +141,36 @@ acknowledgement, and the job half is added as above. The registry still records 
 The fence of a job start is the pair it already carries, `job_id` with `allocation_id`; no field is added for it, and no existing
 body encodes differently (`crates/js-agent-wire/tests/start_fence.rs`). An agent that enforces it reports the hello capability
 `start-fence` (`START_FENCE_CAPABILITY`), beside `per-job`: it skips a job start whose fence it retired (a job that ended, was
-stopped or cancelled, or that it stopped after a silence of the server; a `job_stop` for a job it does not hold names no
-allocation and retires every fence of the job), keeps the retired fences in its state root across a restart, takes the same job
-under a new allocation, and stops every job it holds once it has not heard the server for its silence bound (`--silence-stop`,
-300 s by default, reported `killed` with the detail `silence-stop`). A server that does not see the capability can expect neither.
+stopped or cancelled, or that it did not start for a silence of the server; a `job_stop` for a job it does not hold names no
+allocation and retires every fence of the job, unless it is a `replaced` stop and the agent retired the fence of an ended attempt of
+that job, when the stop is for that attempt and retires nothing more), keeps the retired fences in its state root across a restart, takes the same job
+under a new allocation, and starts nothing once it has not heard the server for its intake bound (`--silence-stop`, 300 s by
+default, at most one second below the job bound `A` below): each job that waits to start is not started, its fence is retired and it
+is reported `failed_to_start` with the detail `silence-stop`, and so is every start that comes while the silence lasts. For this
+bound any answer the server wrote to a hello or a heartbeat (a JSON body, whatever its status, a 503 with its `error` code
+included) is hearing it; a transport error or a proxy's empty answer is not. Its running jobs run on to their own limits while the
+silence is shorter than the job bound.
+
+**The silence bound.** An agent also reports the hello capability `silence-bound` (`SILENCE_BOUND_CAPABILITY`) wherever it reports
+`start-fence`, and the server puts its silence limit `L` (`server.silence_limit`, 30 minutes by default) in the `silence_limit_ms`
+of that agent's welcome, and in no other's. The agent counts a second clock, restarted only by a 200 welcome or a 200 heartbeat (a
+refused beat, a 503 or a 409 leaves it where it was, because the server writes the host's last-heard time only for a beat it
+applies). At `A = L - S - 70 s` of that clock, where `S` is its stop grace (`--stop-grace`), it retires the fence of every job it
+holds (running, waiting to start and creating) and stops them all at once: SIGTERM to each, one shared stop grace, then a kill of
+the survivors in one sweep. A job that was running or being created is reported `killed` with the detail `silence-stop`, and one
+that had not started `failed_to_start` with the same detail. It writes the heard time and `L` to its state root, so a restarted
+process counts on from the same time. A welcome whose limit leaves `A` at zero or less (`S + 70 s >= L`) is refused naming
+`--stop-grace`; a welcome without the field clears the limit, and then no running job is stopped for silence. The server ends a
+silent host's jobs `lost` (cause `host-silent`) only at the limit it sent, counted from the host's last heard time, and only while
+the epoch of that welcome is still the host's row's, so a host whose agent never reported the capability has its jobs ended by no
+silence. The server never places a job again for its host's silence: it keeps their room booked, and tells the host to stop each
+one when it is heard again; the start timeout of a placed or starting job may end that attempt sooner. The rule and its numbers
+are in [silent-host.md](silent-host.md). A server that does not see the capability can expect none of this.
+An agent also reports `killed` with the detail `host-stop` each job it stopped for its own end rather than at the server's word
+(a drain past its wait, a wind-down after a refusal for good). The server ends a job reported `killed` with that detail (or with
+`silence-stop`, as an earlier agent reports a job it stopped for a silence) as lost, the host's end, which its retry policy retries
+on another host; a `killed` result without one is a stop the server asked for. A `failed_to_start` with `silence-stop` is a refusal
+for a cause of the host's, which the retry policy retries too.
 A run start is fenced by its run id alone, as before.
 
 A job start carries the optional `placed_at_ms` (`JobStartSpec.placed_at_ms`): the server's Unix time in milliseconds at which it placed the
@@ -126,10 +187,13 @@ most 5 s; at most 200 ms when the beat lists a job `starting` that a hold first 
 heartbeat at once ([held-beat.md](held-beat.md)). For a host that polls dispatch, a placement ends the hold and a beat with such a
 start (one listed `starting`, however long) is answered at once (or, after another such answer less than 200 ms before, at the end
 of those 200 ms), both without `beat_now`, so the agent's next heartbeat leaves when its worker has news. On any 409 to a heartbeat (the server sends `stale-epoch` or `unknown-host`) or a 403 `session-mismatch`, the agent
-says hello again at once if its last heartbeat was accepted (`verdict` in `crates/js-agent/src/session.rs`). Every other 4xx except
-403 `pool-full`, 408 and 429 is fatal: 401, 413 `body-too-large`, 400 `invalid-hello` or `invalid-heartbeat`, `unsupported-protocol`
-and the other 403s end the session and the agent exits with status 2, because the same message would be refused again (the test
-`refused_hello_is_fatal_per_code` holds each code to its outcome). The retryable answers (403 `pool-full`, 408, 429, every 5xx) and a
+says hello again at once if its last heartbeat was accepted (`verdict` in `crates/js-agent/src/session/verdict.rs`). Only the refusals
+an operator must resolve are fatal: 401, the 403s `unknown-pool`, `host-bound`, `host-listed`, `shape-not-accepted`, `host-contract`,
+`execution-mismatch` and `certificate-host-mismatch` (a host certificate that names another host), and 400 `unsupported-protocol`. They end the session and the agent exits with status 2, leaving its running
+jobs to its next process to adopt as at an update's stop (`crates/js-agent/src/run.rs`); the tests `refused_hello_is_fatal_per_code`
+and `answers_no_operator_must_act_on_are_retried_and_keep_the_session` hold each code to its outcome. Every other answer is retried
+and keeps the session: 404, 413 `body-too-large`, 422, 400 `invalid-hello` or `invalid-heartbeat`, any other 403, 403 `pool-full`,
+408, 429 and every 5xx, since a server rolled back, misrouted or half deployed answers them for a while. The retried answers and a
 server that cannot be reached wait a jittered time between half and all of a ceiling that doubles from 1 s (`BASE`) to 60 s (`CAP`),
 raised to a server's `Retry-After` but never past `RETRY_AFTER_CAP` 120 s (`Backoff::next`, `crates/js-agent/src/backoff.rs`; the
 constant is in `crates/js-agent-wire/src/lib.rs`).
@@ -166,7 +230,7 @@ that has no result as it is, so neither loses nor restarts it, and the first lis
 (`Lifecycle::fit`). With no retired id waiting for the server's record, the oldest result always fits. Before any result waits, the agent cuts log tails to fit all of them, by halving and then dropping them (`Lifecycle::fit_log_tails` in
 `crates/js-agent/src/lifecycle/machine/tails.rs`), and notes a `log-tail-cut` and a `log-tail-shed` finding, once each for a run,
 in its log. So a beat the agent builds stays within the body. The lease server counts each hello and heartbeat it refuses 413 `body-too-large` under `js_agent_bodies_too_large_total`, by
-route (`crates/js-lease-server/src/metrics.rs`), since the agent ends at that answer and cannot report it.
+route (`crates/js-lease-server/src/metrics.rs`), since the agent only retries such a beat and cannot report it.
 
 **The rule for change** (`crates/js-agent-wire/src/protocol.rs` and the crate's "Compatibility rule"): servers upgrade before
 agents. Within a major, fields are only added; a receiver ignores fields it does not know; a field a sender may leave out has a
@@ -256,6 +320,8 @@ reply is empty or false and none is written: **0** bytes, derived (a `taint_ack`
 
 ### Worked example: a reply with commands (`fixtures/v0.1.135/reply.json`)
 
+This example is computed from the frozen fixture of that release, which carries the run commands (`start`, `stop`, `cancel`) and a
+`result_acks` entry the current wire no longer has: this release reads those commands as `Command::Unknown` and sends no such reply.
 The start, a `JobSpec` (`run_id` 1, `lease_id` 2, `image` 3, `run` 4, `os` 5, `arch` 6, `native` 7, `args` 8, `limits` 9,
 `gpu_indices` 10, `mounts` 11, `files` 12, `isolation` 13, `labels` 14, `heartbeat_seq` 15, `valid_for_ms` 16, `bundle` 17):
 
@@ -390,7 +456,10 @@ options A and B: HTTP request and response heads, TLS records, and the TCP and T
   each name and tag. `tests/previous_release.rs` decodes the bodies kept in `tests/fixtures/v0.1.135` with the current types and
   the current types' bodies with a copy of that release's structs; `tests/one_job_previous_release.rs` does both ways for starts,
   from `tests/data/previous_release_starts.jsonl`; `tests/native_old_agent.rs` checks with a frozen copy that an agent from before
-  the `native` body refuses a native start.
+  the `native` body refuses a native start, that an agent from before the level `loopback_unix` reads a start at that level as an
+  unknown command and runs nothing, and that the same agent ignores the field `local_mounts` (`the_previous_release_reads_and_is_read_as_before`),
+  which is left out of every body that does not set it. A server sends the level only to a host that reports `unix-sockets` and the
+  field only to one that reports `local-mounts`.
 - *Compatibility.* The capability rule above, used for `run-files`, `one-job` and `per-job` within major 1. The per-job set is
   tested both ways against the previous release's bodies; the server side is built (section 1).
 - *Size and CPU.* The JSON column of section 2. The busy case is 979,456 bytes a second, about 1 MB/s, for 256 hosts at the
@@ -413,7 +482,7 @@ options A and B: HTTP request and response heads, TLS records, and the TCP and T
   `optional`, and a negative `exit_code` costs 10 bytes as `int32` unless it is `sint32`. Either the domain code moves onto the
   generated types or a hand-written mapping layer joins them to today's types; both are new code to get wrong.
 - *Compatibility.* The server reads every body as JSON today, so a new agent that sends protobuf to an older server is answered
-  400 `invalid-hello` or `invalid-heartbeat`, which the agent treats as fatal and exits 2 (`session.rs`). An agent must therefore
+  400 `invalid-hello` or `invalid-heartbeat`, which the agent retries for ever (`session.rs`). An agent must therefore
   not switch until it knows the server reads protobuf: a hello capability and a new optional welcome field, or a second route.
   JSON stays served for as long as any agent of an earlier release runs. Dropping JSON later removes a shipped encoding, which the
   rule of section 1 allows only as a new major, and `negotiate` then drops every major-1 agent from that server.
@@ -431,9 +500,9 @@ options A and B: HTTP request and response heads, TLS records, and the TCP and T
 - *Live update.* Server learns protobuf first and answers each request in the encoding it was sent in; agents switch only after the
   server says it reads protobuf; both encodings are served across every rolling update until the last JSON agent is gone. A server
   rolled back to a release without protobuf is the hard case: an agent that already switched sends its next heartbeat in protobuf,
-  the older server reads it as JSON and answers 400 `invalid-heartbeat`, and the agent exits 2 before any welcome could renegotiate.
+  the older server reads it as JSON and answers 400 `invalid-heartbeat`, and the agent retries the same body before any welcome could renegotiate.
   So the choice of encoding would have to be per session (reset to JSON at every hello, chosen again from each welcome), and the
-  agent would have to answer a 400 to a protobuf heartbeat by saying hello again in JSON instead of ending; or a server rollback
+  agent would have to answer a 400 to a protobuf heartbeat by saying hello again in JSON instead of retrying it; or a server rollback
   across that release would be declared unsupported. The design does not decide this (open point 8).
 
 **(C) A gRPC stream per agent (push instead of poll).**
@@ -470,7 +539,7 @@ options A and B: HTTP request and response heads, TLS records, and the TCP and T
   since transport delay, a broken stream and a full worker queue remain. The design states no goal for this delay.
 
 **What a stream would change about section 6.3 (presence and loss).** Section 6.3 makes a host lost when it misses the grace, and
-says "Nothing times out for silence alone" for jobs. With a stream, a break would be a new, earlier signal, but it must not shorten
+says that no silence shorter than the server's `silence_limit` (30 minutes by default) ends a job. With a stream, a break would be a new, earlier signal, but it must not shorten
 the grace: a break followed by a reconnect inside the grace is the equivalent of today's lost heartbeat that the next one repairs,
 and treating the break as loss would make a network blip end a session that polling keeps. Whether a reconnect resumes the session
 (same epoch and secret) or says hello again (new epoch) is a choice the design does not make (open point 6). The grace would have to
@@ -480,7 +549,7 @@ stay counted from the last application message heard, so `grace_covers_heartbeat
 `unknown-host`) and say hello again, so the hellos of a fleet are spread over one interval by the phase of each agent's beat. With
 streams every stream would break at the same moment, and a client that reconnects without jitter would say hello at once; the
 backoff's jitter (`Backoff::next`) spreads only retries after a failure, not the first reconnect. The hello rate limit admits a burst
-of 60 per credential and then one a second, answering the rest 429, so hosts that share a pool join token would be admitted over
+of 60 per credential and then one a second, answering the rest 429, so hosts that shared a pool join token (removed by G3) would have been admitted over
 minutes (196 hosts past the burst at one a second, derived from 256 − 60), while hosts with their own credentials would all arrive at
 once. The seating of hosts as `awaiting` until their hello (6.7, step 4) would be unchanged.
 
@@ -532,9 +601,10 @@ If the decision is (A):
 1. Record the decision in section 3.6 and step 20 of the design (the design's owner edits it; this note does not).
 2. Build the server side of the per-job set (step 28) and decide how the run messages leave major 1. The server without a run path
    does not refuse a hello that lacks `per-job`: a refusal would raise the floor of what the wire accepts, and a format changes only
-   by addition. It admits the agent and answers its heartbeat with a cancel for each held run and an `unknown-lease` acknowledgement
-   for each result (open point 3), with a test of that reply against the previous release's heartbeat fixture. The run messages stay
-   in `js-agent-wire` for as long as an agent of that release runs.
+   by addition. It admits the agent and gives it no work: its held runs and results are read and not answered (open point 3), with a test of
+   that reply against the previous release's heartbeat fixture. Built: the run commands and the `unknown-lease` acknowledgement left
+   the wire in komira-ai/jobscheduler#1156; the `held`, `results` and `result_acks` fields stay, always empty, because every earlier
+   release sends and reads them.
 3. Move the previous-release fixtures to the first release whose agent sends the per-job lists, so the both-direction tests cover
    per-job bodies as a released agent wrote them (`tests/fixtures/v0.1.135` predate them; open point 7).
 4. Bound what a heartbeat lists besides tails so that a beat whose non-tail content passes the body limit cannot be built, in
@@ -570,10 +640,13 @@ server, and the JSON fixtures and frozen copies.
 2. **How near real beats come to the body limit.** The lease server counts the 413 `body-too-large` answers by route
    (`js_agent_bodies_too_large_total`), and the agent notes each run whose tail it cut (`log-tail-cut`) or left out
    (`log-tail-shed`) and each start it skipped `Full`. Settled by reading those over the farm, which this note does not do.
-3. **How the run messages leave major 1 (steps 28 and 30).** A server without the run path admits a hello without `per-job` and answers
-   the agent's heartbeats as a responder (section 1; `answer` in `crates/js-registry/src/registry/beat.rs`). It does not refuse the hello,
-   because that would raise a floor. When the run messages can be dropped from the wire is settled by the last release whose agent
-   keys its work by run, and by `ProtocolRange::negotiate` (`crates/js-agent-wire/src/protocol.rs`).
+3. **How the run messages leave major 1 (steps 28 and 30).** Decided and built in komira-ai/jobscheduler#1156. The run commands
+   (`start`, `stop`, `cancel`) and the `unknown-lease` verdict left the wire; an older server's commands read as `Command::Unknown`
+   and the text `UNKNOWN_LEASE` reads as `Ack::Unknown`. The `held`, `results` and `result_acks` fields stay as always-empty fields,
+   because every earlier release sends and reads them and a format changes only by addition. A server without the run path admits a
+   hello without `per-job` and gives its heartbeats no work (section 1; `answer` in `crates/js-registry/src/registry/beat.rs`). It does
+   not refuse the hello: refusing a hello without `per-job` would raise the floor and needs a protocol major
+   (`ProtocolRange::negotiate`, `crates/js-agent-wire/src/protocol.rs`).
 4. **Presence of zero values under (B).** Which fields need proto3 `optional` so that zero and absent stay distinct (`exit_code`,
    `disk_gib`, `epoch` 0, a GPU `index` 0)? Settled field by field against the `Option` fields and `serde(default)`s of
    `crates/js-agent-wire/src`.

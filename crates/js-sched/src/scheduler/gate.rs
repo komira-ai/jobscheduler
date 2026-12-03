@@ -27,6 +27,9 @@ pub(super) struct Gate {
     /// The workers whose CPU the caller judges for an operation, each with the booked CPU
     /// the pack limit reads there ([`Scheduler::set_cpu_judged`]).
     judged: BTreeMap<OperationId, BTreeMap<WorkerId, u64>>,
+    /// The workers whose memory the caller judges for an operation
+    /// ([`Scheduler::set_memory_judged`]).
+    memory_judged: BTreeMap<OperationId, BTreeSet<WorkerId>>,
     /// The reservation records, while the scheduler keeps them
     /// ([`Scheduler::recording_reservations`]).
     pub(super) log: Option<Log>,
@@ -81,6 +84,11 @@ impl Gate {
         self.judged.get(&operation)
     }
 
+    /// The workers whose memory the caller judges for `operation`.
+    pub(super) fn memory_judged(&self, operation: OperationId) -> Option<&BTreeSet<WorkerId>> {
+        self.memory_judged.get(&operation)
+    }
+
     /// `operation` is blocked as a large request in the round at `now`, for its
     /// reservation record.
     pub(super) fn blocked(&mut self, operation: OperationId, now: FarmTime) {
@@ -104,6 +112,7 @@ impl Gate {
         self.last.remove(&operation);
         self.only.remove(&operation);
         self.judged.remove(&operation);
+        self.memory_judged.remove(&operation);
     }
 }
 
@@ -191,6 +200,19 @@ impl Scheduler {
     /// [`Scheduler::place_only_on`]'s set is.
     pub fn set_cpu_judged(&mut self, operation: OperationId, workers: BTreeMap<WorkerId, u64>) {
         self.backfill.judged.insert(operation, workers);
+    }
+
+    /// Leaves the memory tests of `operation` on `workers` to the caller (the job service's
+    /// memory curves, slot by slot, on the hosts `--memory-curve-hosts` names). From the next placement
+    /// round, on a worker named, none of the scheduler's memory tests of an action is made:
+    /// not the predicted-memory inequality of the load predicate (at minute 0 on the horizon
+    /// path, or on the flat path) and not the flat memory guard. A VM keeps the guard. CPU,
+    /// the cold cap, GPUs, VM slots and every other check stay as they are, and the caller
+    /// reports its own memory refusals as [`crate::RefusalKind::MemoryCurve`]. A second call
+    /// replaces the set (an empty one restores the tests), and the set is dropped with the
+    /// operation, as [`Scheduler::place_only_on`]'s set is.
+    pub fn set_memory_judged(&mut self, operation: OperationId, workers: BTreeSet<WorkerId>) {
+        self.backfill.memory_judged.insert(operation, workers);
     }
 
     /// What queued `operation` brings to the backfill check ([`Backfill`]): how long it
@@ -308,6 +330,17 @@ mod tests {
         assert_eq!(s.backfill.judged(op).map(BTreeMap::len), Some(1));
         assert!(s.forget_queued(op).is_some());
         assert_eq!(s.backfill.judged(op), None);
+    }
+
+    /// Catches: a judged-memory set kept for an operation forgotten as queued, which would
+    /// hand its workers to the next operation to take the id and keep the table growing.
+    #[test]
+    fn a_forgotten_operation_leaves_no_memory_judged_set() {
+        let (mut s, op) = queued();
+        s.set_memory_judged(op, only_a());
+        assert_eq!(s.backfill.memory_judged(op), Some(&only_a()));
+        assert!(s.forget_queued(op).is_some());
+        assert_eq!(s.backfill.memory_judged(op), None);
     }
 
     /// Catches: a set dropped when the operation's lease is undone (it would then be placed

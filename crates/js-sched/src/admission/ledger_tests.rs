@@ -333,3 +333,43 @@ fn the_plausibility_check_counts_admitted_action_leases_and_marks_the_worker() {
     assert!(load.left(t(15_000), &capacity, &cfg).fallback);
     assert_eq!(counters.signal_implausible_lease_cpu, 1);
 }
+
+/// Catches: a memory-judged worker still refused by the horizon's memory inequality. A
+/// worker of 8 GiB charged 6 GiB refuses a lease of 4 GiB at minute 0 for predicted memory
+/// (limit 8 GiB) while its memory is not judged, and admits it at every slot when it is;
+/// the CPU, judged or not, fits either way.
+#[test]
+fn the_horizon_skips_its_memory_inequality_on_a_memory_judged_worker() {
+    let cfg = LoadConfig::default();
+    let capacity = Resources::new(100_000, 8 * GIB);
+    let mut load = WorkerLoad::default();
+    load.insert(lease(1), cost(1_000, 6 * GIB), false, None);
+    let left = load.left(FarmTime::from_millis(0), &capacity, &cfg);
+    let new = cost(1_000, 4 * GIB);
+    let refused = horizon::refusal(
+        load.totals(),
+        &new,
+        None,
+        &left,
+        &capacity,
+        &cfg,
+        (false, false),
+    )
+    .expect("refused for memory");
+    assert_eq!(
+        (refused.kind, refused.new, refused.limit),
+        (RefusalKind::PredictedMemory, 4 * GIB, 8 * GIB)
+    );
+    for cpu_judged in [false, true] {
+        let judged = horizon::refusal(
+            load.totals(),
+            &new,
+            None,
+            &left,
+            &capacity,
+            &cfg,
+            (cpu_judged, true),
+        );
+        assert_eq!(judged, None, "cpu judged: {cpu_judged}");
+    }
+}

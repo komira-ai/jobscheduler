@@ -159,14 +159,15 @@ fn a_job_whose_attempts_run_out_ends_lost_and_its_callback_comes_after_the_last(
     }
 }
 
-/// Asserts that a job that asks for a callback and no retry, whose attempt is lost, ends
-/// `lost` at its first and only attempt (read as 1 of at most 1, with no `attempt` line in the
-/// trace), and gets its callback once. Catches a job without a policy that is tried again.
+/// Asserts that a job that asks for a callback and sets one attempt (the opt-out of the
+/// server's default requeue), whose attempt is lost, ends `lost` at its first and only attempt
+/// (read as 1 of at most 1, with no `attempt` line in the trace), and gets its callback once.
+/// Catches a job that opted out and is requeued anyway.
 #[test]
-fn a_job_without_a_policy_is_lost_at_its_first_attempt_and_its_callback_is_made() {
+fn a_job_that_sets_one_attempt_is_lost_at_its_first_attempt_and_its_callback_is_made() {
     let mut cell = cell("job_retry_none", 2);
     run_to(&mut cell, 1_000);
-    let item = cell.submit(&Work::run_for(RUN).callback());
+    let item = cell.submit(&Work::run_for(RUN).retry(1).callback());
     run_to(&mut cell, 30_000);
     lose_the_attempt(&mut cell);
     run_to(&mut cell, 200_000);
@@ -177,6 +178,42 @@ fn a_job_without_a_policy_is_lost_at_its_first_attempt_and_its_callback_is_made(
         Expect::job_state(item, JobState::Lost),
         Expect::callbacks_delivered(item, 1),
         Expect::attempts_of(item, 1),
+    ] {
+        assert_eq!(unmet(&cell, &expect), None, "{expect:?}");
+    }
+}
+
+/// Asserts the server's default: a job that asks for a callback and sets no retry policy, whose
+/// first attempt is lost, is requeued as the same job at once (attempts read 1 then 2, of at
+/// most 4, the job's id the same), runs its second attempt on the other host and succeeds, and
+/// its callback comes once, after that end. Catches a job without a policy that ends `lost` at
+/// its first attempt, a requeue that is bounded at one attempt, and a callback made at the
+/// requeue.
+#[test]
+fn a_job_without_a_policy_is_requeued_when_its_attempt_is_lost_and_its_callback_comes_once() {
+    let mut cell = cell("job_retry_default", 2);
+    run_to(&mut cell, 1_000);
+    let item = cell.submit(&Work::run_for(RUN).callback());
+    run_to(&mut cell, 30_000);
+    lose_the_attempt(&mut cell);
+    run_to(&mut cell, 200_000);
+    let seen = cell.observations();
+    let attempts: Vec<(u32, u32)> = seen
+        .attempt_reads
+        .iter()
+        .map(|read| (read.number, read.max_attempts))
+        .collect();
+    assert_eq!(attempts, [(1, 4), (2, 4)]);
+    let made = calls(&cell);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert!(made[0].ended);
+    assert_eq!(made[0].state, Some(JobState::Succeeded));
+    assert_eq!(made[0].job.as_str(), "sim-job-0");
+    for expect in [
+        Expect::job_state(item, JobState::Succeeded),
+        Expect::callbacks_delivered(item, 1),
+        Expect::attempts_of(item, 2),
+        Expect::terminal_count(1, HowEnded::Succeeded),
     ] {
         assert_eq!(unmet(&cell, &expect), None, "{expect:?}");
     }

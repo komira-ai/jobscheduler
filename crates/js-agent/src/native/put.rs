@@ -134,14 +134,16 @@ pub(super) fn begin(
     );
 }
 
-/// Commits the output of the run `lease` (see the module documentation), once.
+/// Commits the output of the run `lease`, whose put is `put` (none for a run with no put
+/// target), once (see the module documentation). The removal calls it on its own thread
+/// (`native/removing.rs`), with the put taken out of the runtime's books.
 pub(super) fn commit_run(
-    puts: &mut BTreeMap<String, PutRun>,
+    put: Option<&mut PutRun>,
     config: Option<&PutConfig>,
     lease: &str,
     run: &Run,
 ) {
-    let (Some(put), Some(config)) = (puts.get_mut(lease), config) else {
+    let (Some(put), Some(config)) = (put, config) else {
         return;
     };
     if put.done.is_some() {

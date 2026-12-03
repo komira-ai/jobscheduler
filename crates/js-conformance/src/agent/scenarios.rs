@@ -6,12 +6,6 @@ use crate::Verdict;
 /// How many times the scenario resends a Cancel while the lease is still listed.
 const CANCEL_ROUNDS: u32 = 3;
 
-/// The validity of a Start that never goes stale.
-const UNBOUNDED: u64 = 0;
-
-/// The validity the late-Start scenario gives its Starts, in milliseconds.
-const VALIDITY: u64 = 1_000;
-
 /// One behaviour every host agent must have, named in the suite's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scenario {
@@ -21,14 +15,11 @@ pub enum Scenario {
     /// lease is listed, and the lease leaves the listing, after which a further Cancel
     /// is harmless and a Start for the cancelled id does not run it again.
     CancelUntilAbsent,
-    /// A Start that has waited longer than its validity is dropped and reported as never
-    /// started; one that waited exactly its validity, and one with no validity bound,
-    /// run.
-    LateStartIsDropped,
-    /// Silence of the agent's fence window, counted from the last scheduler contact,
-    /// makes the agent stop its leases; one tick less does not. An agent with no
-    /// self-fence fails this scenario, as the legacy agent does today.
-    SelfFencesAfterSilence,
+    /// Silence of the scheduler, for twice the agent's fence window (or a day, for an agent
+    /// with none) after the last contact, leaves a running lease running and not fenced:
+    /// the scheduler never places a lease again for its host's silence. The job's
+    /// own end during the silence is reported once the connection is back.
+    SilenceKeepsRunningLeases,
     /// A result the scheduler has not acknowledged is sent again in every heartbeat,
     /// including the first on a new connection, and one that was acknowledged is not.
     UnackedResultIsResent,
@@ -37,8 +28,8 @@ pub enum Scenario {
     /// result was acknowledged, launches nothing; the same job under a new allocation is a
     /// new fence and runs.
     RetiredFenceIsRefused,
-    /// A result answered with any verdict the agent knows (accepted, duplicate, stale, an
-    /// unknown lease, a mismatch) is not sent again; one answered with a verdict it does not
+    /// A result answered with any verdict the agent knows (accepted, duplicate, stale, a
+    /// mismatch) is not sent again; one answered with a verdict it does not
     /// know is; an answer for a lease that has no result, or that the agent does not hold,
     /// changes nothing.
     AnsweredResultIsDropped,
@@ -78,11 +69,10 @@ pub enum Scenario {
 
 impl Scenario {
     /// Every scenario, in the order [`super::run`] runs them.
-    pub const ALL: [Scenario; 16] = [
+    pub const ALL: [Scenario; 15] = [
         Scenario::StartIsIdempotent,
         Scenario::CancelUntilAbsent,
-        Scenario::LateStartIsDropped,
-        Scenario::SelfFencesAfterSilence,
+        Scenario::SilenceKeepsRunningLeases,
         Scenario::UnackedResultIsResent,
         Scenario::RetiredFenceIsRefused,
         Scenario::AnsweredResultIsDropped,
@@ -105,8 +95,7 @@ impl Scenario {
         match self {
             Self::StartIsIdempotent => start_is_idempotent(harness, &mut notes),
             Self::CancelUntilAbsent => cancel_until_absent(harness, &mut notes),
-            Self::LateStartIsDropped => late_start_is_dropped(harness, &mut notes),
-            Self::SelfFencesAfterSilence => self_fences_after_silence(harness, &mut notes),
+            Self::SilenceKeepsRunningLeases => silence_keeps_running_leases(harness, &mut notes),
             Self::UnackedResultIsResent => unacked_result_is_resent(harness, &mut notes),
             Self::RetiredFenceIsRefused => retired_fence_is_refused(harness, &mut notes),
             Self::AnsweredResultIsDropped => answered_result_is_dropped(harness, &mut notes),
@@ -144,8 +133,8 @@ impl Notes {
 }
 
 fn start_is_idempotent<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
-    harness.start("lease", UNBOUNDED, 0);
-    harness.start("lease", UNBOUNDED, 0);
+    harness.start("lease");
+    harness.start("lease");
     let seen = harness.observed();
     notes.expect(
         seen.launches.get("lease") == Some(&1),
@@ -155,7 +144,7 @@ fn start_is_idempotent<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
 }
 
 fn cancel_until_absent<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
-    harness.start("lease", UNBOUNDED, 0);
+    harness.start("lease");
     harness.disconnect();
     notes.expect(
         harness.cancel("lease") == Delivery::Lost,
@@ -180,7 +169,7 @@ fn cancel_until_absent<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
         harness.cancel("lease") == Delivery::Delivered,
         "a Cancel for an absent lease is acknowledged",
     );
-    harness.start("lease", UNBOUNDED, 0);
+    harness.start("lease");
     let seen = harness.observed();
     notes.expect(
         !seen.running.contains("lease"),
@@ -192,72 +181,39 @@ fn cancel_until_absent<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
     );
 }
 
-fn late_start_is_dropped<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
-    harness.start("late", VALIDITY, VALIDITY + 1);
-    harness.start("at-limit", VALIDITY, VALIDITY);
-    harness.start("unbounded", UNBOUNDED, u64::MAX);
-    let seen = harness.observed();
-    notes.expect(
-        seen.never_started.contains("late"),
-        "a Start one tick past its validity is reported as never started",
-    );
-    notes.expect(
-        !seen.running.contains("late"),
-        "a Start past its validity is not running",
-    );
-    notes.expect(
-        !seen.launches.contains_key("late"),
-        "a Start past its validity launches nothing",
-    );
-    notes.expect(
-        seen.running.contains("at-limit"),
-        "a Start at exactly its validity runs",
-    );
-    notes.expect(
-        seen.running.contains("unbounded"),
-        "a Start with no validity bound runs however long it waited",
-    );
-    notes.expect(
-        seen.never_started.len() == 1,
-        "only the stale Start is reported as never started",
-    );
-}
+/// A day, in milliseconds: the silence the scenario waits for an agent with no fence window.
+const DAY_MS: u64 = 86_400_000;
 
-fn self_fences_after_silence<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
-    let Some(window) = harness.fence_window() else {
-        notes.expect(
-            false,
-            "the agent has no self-fence, so it cannot stop its leases by itself",
-        );
-        return;
-    };
-    harness.start("lease", UNBOUNDED, 0);
-    harness.advance(window - 1);
-    notes.expect(
-        harness.observed().running.contains("lease"),
-        "the lease runs one tick short of the window",
-    );
+fn silence_keeps_running_leases<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
+    let window = harness.fence_window().unwrap_or(DAY_MS / 2);
+    harness.start("lease");
     harness.contact();
     harness.disconnect();
-    harness.advance(window - 1);
-    notes.expect(
-        harness.observed().running.contains("lease"),
-        "the window counts from the last contact, not from the Start",
-    );
-    harness.advance(1);
+    harness.advance(window);
+    harness.advance(window);
     let seen = harness.observed();
     notes.expect(
-        !seen.running.contains("lease"),
-        "the lease is stopped after the full window of silence",
+        seen.running.contains("lease"),
+        "the lease still runs after twice the window of silence",
     );
     notes.expect(
-        seen.fenced.contains("lease"),
-        "the lease is reported fenced after the full window of silence",
+        !seen.fenced.contains("lease"),
+        "the lease is not reported fenced after a silence",
+    );
+    harness.complete("lease");
+    harness.reconnect();
+    notes.expect(
+        harness
+            .observed()
+            .results_sent
+            .iter()
+            .any(|lease| lease == "lease"),
+        "the result of the lease's own end is sent once the connection is back",
     );
 }
 
 fn unacked_result_is_resent<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
-    harness.start("lease", UNBOUNDED, 0);
+    harness.start("lease");
     harness.complete("lease");
     notes.expect(
         harness.observed().results_sent == ["lease"],
@@ -337,7 +293,7 @@ fn sends(harness: &impl AgentHarness, lease: &str) -> usize {
 fn answered_result_is_dropped<H: AgentHarness>(harness: &mut H, notes: &mut Notes) {
     for answer in Answer::KNOWN {
         let lease = format!("{answer:?}");
-        harness.start(&lease, UNBOUNDED, 0);
+        harness.start(&lease);
         harness.complete(&lease);
         notes.expect(
             harness.answer(&lease, answer) == Delivery::Delivered,
@@ -349,7 +305,7 @@ fn answered_result_is_dropped<H: AgentHarness>(harness: &mut H, notes: &mut Note
             &format!("a result answered {answer:?} is not sent again"),
         );
     }
-    harness.start("unrecognised", UNBOUNDED, 0);
+    harness.start("unrecognised");
     harness.complete("unrecognised");
     harness.answer("unrecognised", Answer::Unrecognised);
     harness.heartbeat();
@@ -357,7 +313,7 @@ fn answered_result_is_dropped<H: AgentHarness>(harness: &mut H, notes: &mut Note
         sends(harness, "unrecognised") == 2,
         "a result answered with a verdict the agent does not know is sent again",
     );
-    harness.start("running", UNBOUNDED, 0);
+    harness.start("running");
     harness.answer("running", Answer::Duplicate);
     notes.expect(
         harness.answer("stranger", Answer::Accepted) == Delivery::Delivered,
@@ -417,7 +373,7 @@ fn flawed_start_is_refused<H: AgentHarness>(harness: &mut H, notes: &mut Notes) 
             &format!("a start with {flaw:?} is refused"),
         );
     }
-    harness.start("sound", UNBOUNDED, 0);
+    harness.start("sound");
     let seen = harness.observed();
     notes.expect(
         seen.running.contains("sound"),

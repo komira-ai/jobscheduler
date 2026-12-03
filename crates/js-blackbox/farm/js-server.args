@@ -1,0 +1,61 @@
+# The shape of the control host's js-server command line: the arguments its stack gives the
+# js-lease-server image, one a line, in the same order, with the same kinds of value. What differs
+# is where things are: the control host listens on all addresses of an overlay network behind a
+# proxy and keeps its secrets under /run/secrets, its configuration files under
+# /etc/js-lease-server and its state under /var/lib/js-lease-server, while the black-box driver
+# runs this repository's js-lease-server on the job's loopback, on ports it picks, with those
+# three directories in its own scratch directory (the placeholders). The store is the other
+# difference: a Postgres database there, and here a SQLite file in the state directory, which the
+# store file names; the line marked as the test's own below lets the server take it. The last
+# lines, also the test's own, add the pool the agent joins.
+#
+# When the control host's command line gains, loses or changes an argument, change this file in
+# the same way.
+--listen
+127.0.0.1:{agent_port}
+--job-listen
+127.0.0.1:{job_port}
+--ready-listen
+127.0.0.1:{ready_port}
+--metrics-listen
+127.0.0.1:{metrics_port}
+--tls-cert
+{etc}/tls.pem
+--tls-key
+{secrets}/tls.key
+--state-file
+{state}/leases.toml
+--boot
+resume
+--token-file
+{secrets}/token
+--agent-pool-config
+{etc}/pool.toml
+--agent-pool-config
+{etc}/pool-mac-build.toml
+--agent-token-file
+{secrets}/join-tokens
+--agent-client-ca
+{etc}/agent-client-ca.pem
+--store
+{secrets}/store.url
+# The test's own: the store is a SQLite file, the fake of the control host's Postgres database.
+--allow-sqlite-store
+# The test's own: the pool the agent joins. The farm's job cannot give the agent its runtime (no
+# root), and an agent that runs no job reports none of the farm pools' capabilities.
+--agent-pool-config
+{etc}/pool-no-jobs.toml
+--client-token
+kbf={secrets}/kbf-client-token
+--cold-cpu-millis
+4000
+--cold-memory-bytes
+17179869184
+--cold-cpu-millis-on
+macos=1500
+--cold-memory-bytes-on
+macos=6442450944
+--tick
+1s
+--placement-curves
+shadow

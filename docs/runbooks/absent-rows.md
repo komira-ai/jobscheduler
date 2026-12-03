@@ -79,12 +79,12 @@ Each commit checks that the host still has no row. The other held hosts are left
 | 404 `{"error": "nothing-held"}` | the host has no row and holds nothing: settled already, or a name that is no host's |
 | 409 `{"error": "host-present"}` | the host has a row: it is not absent, and nothing was written |
 | 409 `{"error": "row-moved"}` | the host said hello during the settlement; what was settled before stays, and its first listing judges the rest |
-| 400 `{"error": "bad-request", ...}` | the name is no host id |
+| 404 `{"error": "unknown-host"}` | the name is no host id, or the server has no job service |
 | 401 | no client token, or the wrong one |
 | 503 `{"error": "state-write-failed"}` | the store failed; ask again, and the rest is settled |
 
-The route is served only by a server that holds the job tables. Asking for a host while the brake
-does not hold settles it the same way; the next job pass would have settled it anyway.
+Asking for a host while the brake does not hold settles it the same way; the next job pass would
+have settled it anyway.
 
 ### 3. Check the brake released
 

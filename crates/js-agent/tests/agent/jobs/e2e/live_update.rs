@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use super::{Announcing, HELD, INTERVAL, Poll, RUNNING, Rig, rig_over};
 use crate::jobs::fake::FakeMachine;
+use crate::jobs::freed;
 use crate::server::{Agent, Redirect, Server};
 use crate::support::{Scratch, code, linux_host};
 
@@ -110,7 +111,9 @@ fn finish(rig: Rig, jobs: &[&String]) {
     assert!(rig.worker.settle());
     rig.tick();
     rig.tick();
-    assert!(rig.worker.snapshot().results.is_empty(), "acknowledged");
+    let jobs = rig.worker.snapshot().jobs;
+    assert!(jobs.iter().all(|job| job.result.is_none()), "acknowledged");
+    freed(&rig.worker);
     let ran = rig.agent.stop();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
@@ -208,7 +211,7 @@ fn next_process(
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
     let agent = Agent::spawn_polling(
         server.url(),
-        server.join_file(),
+        server.identities(),
         &flags,
         linux_host,
         (Redirect(address.clone()), Arc::new(dispatch)),
@@ -374,7 +377,7 @@ fn a_restart_for_new_flags_keeps_the_host_live_and_its_first_hello_is_taken() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the result goes up");
-    assert!(rig.worker.settle());
+    freed(&rig.worker);
     rig.agent.elapse();
     let Rig {
         server,

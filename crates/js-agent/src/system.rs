@@ -6,7 +6,7 @@
 //! The runtime and the view are made on the worker thread (see [`crate::worker`]), by the
 //! machine the worker was given, so neither needs to be `Send`. The clock is the one
 //! thing both threads read: the session thread stamps a reply with it when the reply
-//! arrives, and the lifecycle counts the reply's `valid_for_ms` from that stamp.
+//! arrives, and the lifecycle takes that stamp as the moment the reply was received.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,7 +51,9 @@ pub struct RuntimeBuild<'a> {
 
 /// What the agent needs of the machine to run jobs.
 pub trait Machine: Send + Sync {
-    /// The monotonic clock of the agent's jobs. Called once, when the worker starts.
+    /// The monotonic clock of the agent's jobs. Called when the worker starts and once at the
+    /// start of the program, which reads its Unix time ([`Clock::unix_ms`]) for the start it
+    /// reports ([`crate::running::Running`]).
     fn clock(&self) -> SharedClock;
 
     /// The container runtime, and the warnings the operator should read when it is made.
@@ -62,7 +64,8 @@ pub trait Machine: Send + Sync {
     /// The runtime cannot be made; the text says why.
     fn runtime(&self, build: &RuntimeBuild<'_>) -> Result<(Box<dyn Runtime>, Vec<String>), String>;
 
-    /// The host the post-job checks read. Called on the worker thread.
+    /// The host the post-job checks read. Called on the worker thread, and on the checks'
+    /// own thread for each of its reads after a job (`Integrity::reading_off`).
     fn view(&self) -> Box<dyn HostView>;
 
     /// The clock the usage is timed by, microseconds on the same monotonic clock as

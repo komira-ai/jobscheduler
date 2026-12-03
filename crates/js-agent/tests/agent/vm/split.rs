@@ -45,6 +45,28 @@ fn the_leases_left_alone_are_the_other_runtimes() {
     assert_eq!(with.unread_leases(), leases);
 }
 
+/// Asserts that the mount roots that cannot serve, and the roots the providers serve beneath,
+/// are the router's other runtime's: a VM run mounts no root. Catches a Mac with VMs whose
+/// router answers with the trait's defaults (none), so that its providers are never down while
+/// the trees root is not mounted and their starts wait out the provider wait.
+#[test]
+fn the_roots_gone_and_served_are_the_other_runtimes() {
+    let (mut with, fake) = split(&Arc::new(FakeDriver::new()));
+    fake.give_layers();
+    assert!(with.gone_roots(0).is_empty());
+    assert!(with.served_roots().is_empty());
+    fake.roots_gone(&[("trees", "not mounted")]);
+    fake.serves_beneath(&["trees"]);
+    let gone = with.gone_roots(0);
+    assert_eq!(
+        gone.iter()
+            .map(|(root, why)| (root.as_str(), why.as_str()))
+            .collect::<Vec<_>>(),
+        [("trees", "not mounted")]
+    );
+    assert_eq!(with.served_roots(), ["trees"]);
+}
+
 /// Asserts that a run with the VM kind is made by the VM runtime and one without it by the
 /// other runtime, and that each later call about a run (poll, tail, log report, control
 /// group, where its container is, stop, removal, what the removal committed) goes to the
@@ -163,6 +185,35 @@ fn a_removal_is_asked_of_the_runtime_that_holds_the_run() {
     assert_eq!(with.removing(&in_vm), Removal::Done(Ok(())));
     assert_eq!(driver.steps_of(&vm("run-vm")).last(), Some(&Step::Destroy));
     assert_eq!(gate.removal_asks(&in_vm.0), 0);
+}
+
+/// Asserts that a batch stop hands the other runtime the containers it holds in one call, in
+/// the order given and with the one grace, stops the VM run itself, and answers for every id
+/// in the order the ids came, a VM run between two containers among them. Catches a router
+/// that stops the containers one by one (each would wait its own grace), one that sends a VM
+/// run's id to the other runtime, and answers that come in another order than the ids.
+#[test]
+fn a_batch_stop_is_one_call_to_the_other_runtime_for_its_containers() {
+    let driver = Arc::new(FakeDriver::new().answering(ExecEnd::Exited(2), "vm out", ""));
+    let fake = FakeRuntime::new(&Log::default(), &ManualClock::default());
+    let (other, gate) = Deferring::around(fake.clone());
+    let mut with = WithVms::new(VmRuntime::new(driver.clone()), Box::new(other));
+    let in_vm = with.create_and_start(&spec("run-vm", &["make"])).unwrap();
+    let mut first = spec("run-first", &["make"]);
+    first.labels.remove(label::KIND);
+    let first = with.create_and_start(&first).unwrap();
+    let mut second = spec("run-second", &["make"]);
+    second.labels.remove(label::KIND);
+    let second = with.create_and_start(&second).unwrap();
+    assert_eq!(ended(&mut with, &driver, &in_vm), super::runtime_exit(2));
+
+    let ids = [first.clone(), in_vm, second.clone()];
+    assert_eq!(with.stop_all(&ids, GRACE), [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(
+        gate.stop_batches(),
+        [(vec![first.0.clone(), second.0.clone()], GRACE)]
+    );
+    assert_eq!(fake.stops().len(), 2);
 }
 
 /// Asserts that the create of a VM run is begun by the VM runtime, which answers at once
@@ -306,6 +357,9 @@ fn every_host_question_is_the_other_runtimes() {
         Some(PathBuf::from("/mounts/run-1"))
     );
     assert_eq!(with.input_failure(&RunHandle(leaked.clone())), None);
+    assert!(!with.host_memory_kill(&RunHandle(leaked.clone())));
+    fake.kill_for_host_memory("left");
+    assert!(with.host_memory_kill(&RunHandle(leaked.clone())));
     assert_eq!(with.places_in_cgroup(), alone.places_in_cgroup());
     assert_eq!(with.check_vm(), Ok(()));
     assert_eq!(
@@ -329,6 +383,7 @@ fn native(program: &str, args: &[&str]) -> NativeSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     }
 }

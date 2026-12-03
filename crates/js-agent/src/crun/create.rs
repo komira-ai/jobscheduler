@@ -1,11 +1,11 @@
 //! The make and start of a lease, on the worker or off it.
 //!
-//! A start writes and syncs the lease's sidecar, pins and makes sure of its image, makes its
+//! A start writes the lease's sidecar, pins and makes sure of its image, makes its
 //! directories and cgroup, writes its bundle, spawns its supervisor and waits for its ready
-//! word, wires its network and syncs the sidecar again: work that waits on the disk and on
+//! word, wires its network and rewrites the sidecar: work that waits on the disk and on
 //! other processes. [`Runtime::begin_create`](crate::lifecycle::Runtime::begin_create) runs it
 //! on a thread of the create pool ([`THREADS`] threads, `js-create`), so the lifecycle's
-//! worker goes on with every other job while one disk sync is slow, and the start that waits
+//! worker goes on with every other job while one disk wait is slow, and the start that waits
 //! on it is the only one held.
 //!
 //! The worker keeps what reads or changes the runtime's own books: the checks of the start
@@ -405,8 +405,11 @@ impl Maker {
             made.map_err(|fault| (fault, Some(Box::new(entry.clone()))))?;
         let net = match host {
             // The host's own network: nothing to wire, nothing to forward.
-            true => net::Net::asked(js_types::JobNetwork::None, Vec::new(), Vec::new()),
-            false => net::Net::asked(spec.network, spec.ports.clone(), spec.host_ports.clone()),
+            true => net::Net::asked((js_types::JobNetwork::None, None), Vec::new(), Vec::new()),
+            false => {
+                let asked = (spec.network, net::class_of(&spec.labels));
+                net::Net::asked(asked, spec.ports.clone(), spec.host_ports.clone())
+            }
         };
         Ok(Run {
             spec: container,

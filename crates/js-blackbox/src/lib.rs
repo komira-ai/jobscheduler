@@ -1,0 +1,91 @@
+//! What the black-box test of the released js-agent judges by.
+//!
+//! The test is the Buck2 target `//crates/js-blackbox:released_blackbox`, a `blackbox_test` of
+//! buildrules (its `rules/blackbox`): the released js-agent `.deb` is unpacked onto the build
+//! farm's base image, and the driver (tests/bin/driver.rs) starts it, with the flags of the farm's
+//! shape ([`AGENT_FLAGS`]), against this repository's js-lease-server, which the driver runs with
+//! the control host's command line ([`SERVER_ARGS`]). It drives both only from outside: the job
+//! service's API, the agent's health route, the files the package ships. This crate is the part of
+//! it that decides: the pass conditions as numbers (the constants below), the wait that measures
+//! them on an injected clock ([`Watch`]: the driver's is the system's, and it waits for real; the
+//! judge's tests move a clock of their own), the reader of the job service's host list
+//! ([`host`]), and the farm's shapes with the values a test fills in ([`render`]).
+//!
+//! # The pass conditions
+//!
+//! | scenario | passes when |
+//! |---|---|
+//! | J1, the released agent with the farm's flags | the host is in a session (listed live by the server with the package's version, its health route 200) within [`SESSION_WITHIN`] of the agent's start |
+//! | the server unreachable for [`OUTAGE`] | the agent is back in a session within [`BACK_WITHIN`] of the server's return |
+//! | the server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within [`SESSION_WITHIN`]) |
+//!
+//! # The install smoke
+//!
+//! A second test of the same package, `//crates/js-blackbox:install_smoke` (driver
+//! tests/bin/install_smoke.rs), is a clean install as the install page (`site/content/install.html`)
+//! has a user make one, on the same bare image:
+//!
+//! | step | passes when |
+//! |---|---|
+//! | the package's tmpfiles.d file | it lets a job's ids walk down to the run directory ([`walk_problems`] finds nothing in the file the package put at [`TMPFILES`]) |
+//! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`]) and pool file ([`INSTALL_POOL`]), with the three flags the page names for agents (`--tls-cert`, `--tls-key`, `--agent-client-ca`), and the released agent, given the page's `--pool` and the host's certificate and key (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
+
+mod read;
+mod render;
+mod walk;
+mod watch;
+
+use std::time::Duration;
+
+pub use read::{HostSeen, host};
+pub use render::{arguments, render};
+pub use walk::{TMPFILES, WALK, directories, walk_problems};
+pub use watch::{Held, Seen, Waited, Watch};
+
+/// J1: how long after the agent starts the host must be in a session; also how long a restarted
+/// server has to list the host in a session again.
+pub const SESSION_WITHIN: Duration = Duration::from_secs(60);
+
+/// How long after the server is reachable again the agent must be back in a session.
+pub const BACK_WITHIN: Duration = Duration::from_secs(30);
+
+/// How long the server is unreachable.
+pub const OUTAGE: Duration = Duration::from_secs(60);
+
+/// How often a wait or a hold probes.
+pub const PROBE_EVERY: Duration = Duration::from_secs(1);
+
+/// The job service's word for a host it hears.
+pub const LIVE: &str = "HOST_STATE_LIVE";
+
+/// The job service's word for a host it has not heard within its grace.
+pub const LOST: &str = "HOST_STATE_LOST";
+
+/// The shape of the connection and identity flags of the farm's Linux hosts' flags file, which
+/// the driver passes. The file's header says what it mirrors.
+pub const AGENT_FLAGS: &str = include_str!("../farm/js-agent.flags");
+
+/// The shape of the rest of the farm's flags file: the job runtime's flags, which an agent that
+/// runs no job refuses, so the driver does not pass them yet. The file's header says why.
+pub const AGENT_JOB_FLAGS: &str = include_str!("../farm/js-agent-jobs.flags");
+
+/// The shape of the control host's js-server command line, one argument a line, with
+/// placeholders for the addresses and directories. The file's header says what it mirrors.
+pub const SERVER_ARGS: &str = include_str!("../farm/js-server.args");
+
+/// The shape of the farm's Linux pool file, which the server's first `--agent-pool-config`
+/// names.
+pub const FARM_POOL: &str = include_str!("../farm/pool.toml");
+
+/// The shape of the farm's Mac pool file, which the server's second `--agent-pool-config` names.
+pub const MAC_POOL: &str = include_str!("../farm/pool-mac.toml");
+
+/// The shape of the lease server's command line on the install page (`install/js-server.args`),
+/// one argument a line, with placeholders for the ports and the files.
+pub const INSTALL_SERVER_ARGS: &str = include_str!("../install/js-server.args");
+
+/// The install page's pool file, as the page prints it (`install/agent-pool.toml`).
+pub const INSTALL_POOL: &str = include_str!("../install/agent-pool.toml");
+
+/// The pool of [`INSTALL_POOL`]: the pool the install page's agent joins.
+pub const INSTALL_POOL_NAME: &str = "hosts";

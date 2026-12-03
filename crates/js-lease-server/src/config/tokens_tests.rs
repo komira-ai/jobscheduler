@@ -8,13 +8,16 @@ use js_jobs::ClientName;
 
 use super::*;
 use crate::config::Config;
-use crate::config::clients_rig::{ClientsRig, DEFAULT_TOKEN, JOIN};
+use crate::config::clients_rig::{ClientsRig, DEFAULT_TOKEN};
 
 /// The token of the client `ci`.
 const CI: &str = "ci-token-0123456789-abcdefghijklmnopqrst";
 
 /// The token of the client `ops`.
 const OPS: &str = "ops-token-0123456789-abcdefghijklmnopqrs";
+
+/// The token of the client `bridge`, a reader.
+const READER: &str = "reader-token-0123456789-abcdefghijklmn";
 
 /// A token no client has.
 const STRANGER: &str = "stranger-token-0123456789-abcdefghijklmn";
@@ -121,8 +124,6 @@ fn a_client_has_a_name_and_a_token_of_its_own() {
             (&wants, key, said.to_owned())
         );
     }
-    assert_eq!(clients.holder_of(&token(CI)), Some("--client-token ci"));
-    assert_eq!(clients.holder_of(&token(STRANGER)), None);
     assert_eq!(
         named(&clients, STRANGER),
         None,
@@ -144,7 +145,7 @@ fn a_client_has_a_name_and_a_token_of_its_own() {
 
 /// Asserts that `--client-token NAME=PATH` and a `[[client]]` table give the same clients:
 /// the same names in the same order, each named by its own token, `default` by the token of
-/// `--token-file` (`server.client_token_file`), and no client by the join token; and that
+/// `--token-file` (`server.client_token_file`), and no client by a token nobody has; and that
 /// the flag beside `--config` is refused naming the table that takes its place. Catches a
 /// table or flag read and dropped, a name given to the wrong token, and a flag let through
 /// beside the file.
@@ -167,7 +168,7 @@ fn flag_and_config_table_agree() {
             (DEFAULT_TOKEN, Some("default")),
             (CI, Some("ci")),
             (OPS, Some("ops.team_1-A")),
-            (JOIN, None),
+            (STRANGER, None),
         ] {
             assert_eq!(named(&config.clients.now(), given).as_deref(), wants);
         }
@@ -233,8 +234,7 @@ fn file_refusal(rig: &ClientsRig, server: &str, tables: &str) -> String {
 /// clients of one name, a client named `default` beside `--token-file`, a name that is not
 /// one (a flag entry without `=` is named by its position and not repeated, so a token
 /// pasted in its place is never printed), a short token, a token file others can read, the
-/// same token in two entries, a client whose token is the join token (refused by the join
-/// token file, naming the client), and named clients without the job service; and, in the
+/// same token in two entries, and named clients without the job service; and, in the
 /// file, a table without a name or without a token file, with a field it does not know, or
 /// not written as tables. Each names the flag or the table and the key at fault, and no
 /// message holds a token. Catches any of them accepted, a refusal that names the wrong
@@ -263,12 +263,12 @@ fn config_is_validated_naming_the_entry() {
         ),
         (
             rig.client_flags(&[("bad name", CI)]),
-            "entry 1: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\" or \"operator\""
+            "entry 1: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\", \"operator\" or \"reader\""
                 .to_owned(),
         ),
         (
             both(rig.client_flags(&[("ci", CI)]), vec![flag.into(), CI.into()]),
-            "entry 2: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\" or \"operator\""
+            "entry 2: must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of letters, digits, '.', '_' and '-' and ROLE \"client\", \"operator\" or \"reader\""
                 .to_owned(),
         ),
         (
@@ -298,18 +298,6 @@ fn config_is_validated_naming_the_entry() {
     assert_eq!(at, flag);
     assert!(message.starts_with(&prefix), "{message}");
     assert!(message.contains("not mode 0644"), "{message}");
-    refused.push(message);
-
-    let (at, message) = flag_refusal(&rig, &rig.client_flags(&[("ci", JOIN)]));
-    let joins = rig.path("joins");
-    let said = format!(
-        "--agent-token-file: {} holds the client token of --client-token ci: the two must differ",
-        joins.display()
-    );
-    assert_eq!(
-        (at, message.as_str()),
-        ("--agent-token-file", said.as_str())
-    );
     refused.push(message);
 
     let mut no_job = rig.flags(&rig.client_flags(&[("ci", CI)]));
@@ -365,7 +353,8 @@ fn config_is_validated_naming_the_entry() {
         (
             serves,
             table(&format!("name = \"ci\"\n{ci_line}\ntoken = \"x\"")),
-            "client \"ci\": token: unknown field; known: name, token_file, role".to_owned(),
+            "client \"ci\": token: unknown field; known: name, token_file, role, class, trusted"
+                .to_owned(),
         ),
         (
             serves,
@@ -380,14 +369,6 @@ fn config_is_validated_naming_the_entry() {
             rig.client_tables(&[("ci", CI), ("ops", CI)]),
             "client \"ops\": token_file: holds the same token as [[client]] \"ci\"; each client needs its own token"
                 .to_owned(),
-        ),
-        (
-            serves,
-            rig.client_tables(&[("ci", JOIN)]),
-            format!(
-                "pool \"burst\": join_token_file: {} holds the client token of [[client]] \"ci\": the two must differ",
-                joins.display()
-            ),
         ),
         (
             "",
@@ -416,7 +397,7 @@ fn config_is_validated_naming_the_entry() {
     refused.push(message);
 
     for message in &refused {
-        for secret in [DEFAULT_TOKEN, CI, OPS, JOIN] {
+        for secret in [DEFAULT_TOKEN, CI, OPS] {
             assert!(!message.contains(secret), "{message}");
         }
     }
@@ -491,11 +472,11 @@ fn a_named_client_is_a_client_unless_its_entry_says_operator() {
     for (role, wants) in [
         (
             "role = \"admin\"",
-            "client \"ci\": role: must be \"client\" or \"operator\"",
+            "client \"ci\": role: must be \"client\", \"operator\" or \"reader\"",
         ),
         (
             "role = \"Operator\"",
-            "client \"ci\": role: must be \"client\" or \"operator\"",
+            "client \"ci\": role: must be \"client\", \"operator\" or \"reader\"",
         ),
         ("role = 3", "client \"ci\": role:"),
     ] {
@@ -513,11 +494,84 @@ fn a_named_client_is_a_client_unless_its_entry_says_operator() {
     }
 }
 
+/// Asserts that a named client is a `reader` when its entry says `reader`, by flag
+/// (`NAME:reader=PATH`) and by table (`role = "reader"`), next to a `client` and an
+/// `operator` whose roles are unchanged; that every role reads back under the name it was
+/// parsed from; and that a near spelling (`Reader`, `readers`, `read`) is refused at start
+/// with the role key's message, never repeating the value. Catches a reader entry read as a
+/// client or an operator, a reader that logs under another role's name, and a misspelt
+/// reader let through as any role.
+#[test]
+fn a_named_client_is_a_reader_when_its_entry_says_reader() {
+    let rig = ClientsRig::new("readers");
+    let flag = |name: &str, token: &str| -> Vec<OsString> {
+        let path = rig.token_file("role", token);
+        vec![
+            "--client-token".into(),
+            format!("{name}={}", path.display()).into(),
+        ]
+    };
+    let flags = [
+        flag("ci", CI),
+        flag("bridge:reader", READER),
+        flag("ops:operator", OPS),
+    ]
+    .concat();
+    let by_flag = rig.config_of_flags(&flags).expect("the flags start");
+    let table = |name: &str, token: &str, role: &str| {
+        let path = rig.token_file(name, token);
+        format!(
+            "[[client]]\nname = {name:?}\ntoken_file = {:?}\n{role}\n",
+            path.display().to_string()
+        )
+    };
+    let tables = [
+        table("ci", CI, ""),
+        table("bridge", READER, "role = \"reader\""),
+        table("ops", OPS, "role = \"operator\""),
+    ]
+    .concat();
+    let text = rig.file("job_listen = \"127.0.0.1:0\"", &tables);
+    let by_file = rig.config_of_file(&text).expect("the file starts");
+    for config in [&by_flag, &by_file] {
+        assert_eq!(
+            format!("{:?}", config.clients),
+            r#"Clients([("default", "operator"), ("ci", "client"), ("bridge", "reader"), ("ops", "operator")])"#
+        );
+        let now = config.clients.now();
+        let role_of = |token: &str| now.identify(token.as_bytes()).map(|(_, role)| role);
+        assert_eq!(role_of(READER), Some(Role::Reader));
+        assert_eq!(role_of(CI), Some(Role::Client));
+        assert_eq!(role_of(OPS), Some(Role::Operator));
+        assert_eq!(role_of(DEFAULT_TOKEN), Some(Role::Operator));
+    }
+    for role in [Role::Client, Role::Operator, Role::Reader] {
+        assert_eq!(Role::parse(role.as_str()), Some(role), "{role:?}");
+    }
+    for wrong in ["Reader", "readers", "read"] {
+        assert_eq!(Role::parse(wrong), None, "{wrong}");
+        let text = rig.file(
+            "job_listen = \"127.0.0.1:0\"",
+            &table("ci", CI, &format!("role = {wrong:?}")),
+        );
+        let refused = rig
+            .config_of_file(&text)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(
+            refused.contains("client \"ci\": role: must be \"client\", \"operator\" or \"reader\""),
+            "{wrong}: {refused}"
+        );
+        assert!(!refused.contains(&format!("{wrong:?}")), "{refused}");
+    }
+}
+
 /// Asserts the reload of the set itself, with the files read by a function the test gives:
 /// every named client's file is read again in order (`default`'s never, it has none), the
 /// names, roles and order are kept, a new token replaces the old one and the call says the
 /// tokens changed, a second reload with the same files says they did not, and any refusal
-/// (a file the reader cannot read, a token `taken` refuses) keeps the set in force whole.
+/// (a file the reader cannot read) keeps the set in force whole.
 /// Catches a reload that reads `default`'s token again, drops a role, reorders the clients,
 /// replaces part of the set before a later file fails, or reports every reload as a change.
 #[test]
@@ -548,8 +602,7 @@ fn a_reload_replaces_the_whole_set_or_nothing() {
             .map(|text| text.as_bytes().to_vec())
             .ok_or_else(|| format!("{key}: gone"))
     };
-    let free = |_: &Token| None;
-    assert_eq!(live.reload(&read, &free), Ok(true));
+    assert_eq!(live.reload(&read), Ok(true));
     assert_eq!(*read_paths.borrow(), ["ci", "ops"]);
     assert_eq!(
         format!("{live:?}"),
@@ -561,12 +614,12 @@ fn a_reload_replaces_the_whole_set_or_nothing() {
         named(&live.now(), DEFAULT_TOKEN).as_deref(),
         Some("default")
     );
-    assert_eq!(live.reload(&read, &free), Ok(false));
+    assert_eq!(live.reload(&read), Ok(false));
 
     files.borrow_mut().insert("ci", CI.to_owned());
     files.borrow_mut().remove("ops");
     assert_eq!(
-        live.reload(&read, &free),
+        live.reload(&read),
         Err("--client-token ops: ops: gone".to_owned())
     );
     assert_eq!(
@@ -574,15 +627,129 @@ fn a_reload_replaces_the_whole_set_or_nothing() {
         Some("ci"),
         "a part was replaced"
     );
-    files.borrow_mut().insert("ops", OPS.to_owned());
-    let join = |token: &Token| {
-        token
-            .matches(CI.as_bytes())
-            .then(|| "is the join token".to_owned())
+}
+
+/// Asserts that a `[[client]]` table's `class` is the class of the client's jobs (`release`,
+/// `pr-check`, `target`, or `default` when the table gives none), that a class that is no class,
+/// or no string, is refused at start at its `class` key without repeating the value, and that a
+/// reload of the tokens keeps every client's class. Catches a class read and dropped, a misspelt
+/// class let through as another, a refusal that echoes what was given, and a reload that puts
+/// every client back in the default class.
+#[test]
+fn a_named_client_is_of_the_class_its_table_gives() {
+    let rig = ClientsRig::new("classes");
+    let table = |name: &str, token: &str, class: &str| {
+        let path = rig.token_file(name, token);
+        format!(
+            "[[client]]\nname = {name:?}\ntoken_file = {:?}\n{class}\n",
+            path.display().to_string()
+        )
     };
-    assert_eq!(
-        live.reload(&read, &join),
-        Err("--client-token ci: is the join token".to_owned())
-    );
-    assert_eq!(named(&live.now(), STRANGER).as_deref(), Some("ci"));
+    let tables = [
+        table("ci", CI, "class = \"pr-check\""),
+        table("rel", STRANGER, "class = \"release\""),
+        table("ops", OPS, ""),
+        table(
+            "tgt",
+            "tgt-token-0123456789-abcdefghijklmnopqrs",
+            "class = \"target\"",
+        ),
+    ]
+    .concat();
+    let text = rig.file("job_listen = \"127.0.0.1:0\"", &tables);
+    let config = rig.config_of_file(&text).expect("the file starts");
+    let wants = BTreeMap::from([
+        (name("ci"), JobClass::PrCheck),
+        (name("ops"), JobClass::Default),
+        (name("rel"), JobClass::Release),
+        (name("tgt"), JobClass::Target),
+    ]);
+    assert_eq!(config.clients.now().classes(), wants);
+    let read = |path: &Path| std::fs::read(path).map_err(|error| error.to_string());
+    assert_eq!(config.clients.reload(&read), Ok(false));
+    assert_eq!(config.clients.now().classes(), wants, "the reload");
+
+    for (class, wants) in [
+        (
+            "class = \"urgent\"",
+            "client \"ci\": class: must be \"default\", \"pr-check\", \"target\" or \"release\"",
+        ),
+        (
+            "class = \"Release\"",
+            "client \"ci\": class: must be \"default\", \"pr-check\", \"target\" or \"release\"",
+        ),
+        ("class = 3", "client \"ci\": class:"),
+    ] {
+        let text = rig.file("job_listen = \"127.0.0.1:0\"", &table("ci", CI, class));
+        let refused = rig
+            .config_of_file(&text)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(refused.contains(wants), "{class}: {refused}");
+        assert!(
+            !refused.contains("urgent") && !refused.contains("Release\""),
+            "{refused}"
+        );
+    }
+}
+
+/// Asserts that a `[[client]]` table's `trusted` marks the client trusted when it is `true`,
+/// leaves it untrusted when it is `false` or absent, that a value that is not a boolean is
+/// refused at its `trusted` key without repeating the value, that a client the table does not
+/// name is untrusted, and that a reload of the tokens keeps every client's trust. Catches a key
+/// read and dropped, a client trusted by default, `false` read as `true`, a refusal that echoes
+/// what was given or names no key, and a reload that puts every client back among the untrusted.
+#[test]
+fn a_named_client_is_trusted_only_when_its_table_says_true() {
+    let rig = ClientsRig::new("trusted");
+    let table = |name: &str, token: &str, trusted: &str| {
+        let path = rig.token_file(name, token);
+        format!(
+            "[[client]]\nname = {name:?}\ntoken_file = {:?}\n{trusted}\n",
+            path.display().to_string()
+        )
+    };
+    let tables = [
+        table("ci", CI, "trusted = true"),
+        table("rel", STRANGER, "trusted = false"),
+        table("ops", OPS, ""),
+    ]
+    .concat();
+    let text = rig.file("job_listen = \"127.0.0.1:0\"", &tables);
+    let config = rig.config_of_file(&text).expect("the file starts");
+    let wants = BTreeSet::from([name("ci")]);
+    assert_eq!(config.clients.now().trusted(), wants);
+    let read = |path: &Path| std::fs::read(path).map_err(|error| error.to_string());
+    assert_eq!(config.clients.reload(&read), Ok(false));
+    assert_eq!(config.clients.now().trusted(), wants, "the reload");
+
+    for given in ["trusted = \"yes\"", "trusted = 1"] {
+        let text = rig.file("job_listen = \"127.0.0.1:0\"", &table("ci", CI, given));
+        let refused = rig
+            .config_of_file(&text)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(
+            refused.contains("client \"ci\": trusted: must be true or false"),
+            "{given}: {refused}"
+        );
+        assert!(!refused.contains("yes"), "{refused}");
+    }
+}
+
+/// Asserts the set of trusted clients on its own: a client marked trusted is in it, marking it
+/// untrusted takes it out, marking a client untrusted that was never trusted changes nothing,
+/// and the set is empty before any mark. Catches a mark that cannot be taken back and an
+/// untrusted mark that trusts.
+#[test]
+fn a_trust_mark_is_set_and_taken_back() {
+    let mut clients = three();
+    assert!(clients.trusted().is_empty());
+    clients.trust(name("ci"), true);
+    clients.trust(name("ops"), false);
+    assert_eq!(clients.trusted(), BTreeSet::from([name("ci")]));
+    clients.trust(name("ci"), false);
+    assert!(clients.trusted().is_empty());
 }

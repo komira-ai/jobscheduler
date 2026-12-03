@@ -12,55 +12,52 @@ use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
 use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
 
-use super::placement;
 use super::{
     AGENT_ROUTES, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
     SUBMIT_PHASES, TABLES_FROM,
 };
+use super::{placement, requests};
 use crate::hosts::mark_text;
 
-/// The job states, in the order they are written. A job that failed to start is counted under
-/// `failed-to-start` whatever its code; `js_job_start_failures_total` has the codes.
-const STATES: [&str; 9] = [
-    "queued",
-    "placed",
-    "starting",
-    "running",
-    "succeeded",
-    "failed",
-    "cancelled",
-    "lost",
-    "failed-to-start",
-];
+/// The states of jobs that have not ended, in the order they are written. A scrape reads no
+/// ended job (what that would cost grows with the history the store keeps), so no ended state
+/// is written.
+const STATES: [&str; 4] = ["queued", "placed", "starting", "running"];
 
-fn state_slot(state: JobState) -> usize {
+/// The slot of `state` in [`STATES`]; `None` for an ended state.
+fn state_slot(state: JobState) -> Option<usize> {
     match state {
-        JobState::Queued => 0,
-        JobState::Placed => 1,
-        JobState::Starting => 2,
-        JobState::Running => 3,
-        JobState::Succeeded => 4,
-        JobState::Failed => 5,
-        JobState::Cancelled => 6,
-        JobState::Lost => 7,
-        JobState::FailedToStart(_) => 8,
+        JobState::Queued => Some(0),
+        JobState::Placed => Some(1),
+        JobState::Starting => Some(2),
+        JobState::Running => Some(3),
+        JobState::Succeeded
+        | JobState::Failed
+        | JobState::Cancelled
+        | JobState::Lost
+        | JobState::FailedToStart(_) => None,
     }
 }
 
 /// What a scrape read of the job tables: how many jobs are in each state, how long the
-/// oldest queued job has waited (zero with none queued), and how many completion callbacks are
-/// pending.
+/// oldest queued job has waited (zero with none queued), how many completion callbacks are
+/// pending, and each host that holds orphans ([`crate::orphans`]) with how many and how long
+/// the oldest has been listed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct JobsSeen {
-    by_state: [u64; 9],
+    by_state: [u64; 4],
     oldest_queued: Duration,
     callbacks_pending: u64,
+    orphans: Vec<(String, u64, Duration)>,
 }
 
 impl JobsSeen {
-    /// Counts a job in `state`, submitted `waited` ago.
+    /// Counts a job in `state`, submitted `waited` ago; a job that ended is not counted.
     pub(crate) fn count(&mut self, state: JobState, waited: Duration) {
-        self.by_state[state_slot(state)] += 1;
+        let Some(slot) = state_slot(state) else {
+            return;
+        };
+        self.by_state[slot] += 1;
         if state == JobState::Queued {
             self.oldest_queued = self.oldest_queued.max(waited);
         }
@@ -69,6 +66,11 @@ impl JobsSeen {
     /// Records that `pending` completion callbacks are pending.
     pub(crate) fn callbacks_pending(&mut self, pending: u64) {
         self.callbacks_pending = pending;
+    }
+
+    /// Records that `host` holds `count` orphans, the oldest listed for `oldest`.
+    pub(crate) fn orphans(&mut self, host: &str, count: u64, oldest: Duration) {
+        self.orphans.push((host.to_owned(), count, oldest));
     }
 }
 
@@ -106,6 +108,18 @@ pub(crate) struct HostSeen {
     /// How many times the OOM killer ran for the limit of the host's actions control group;
     /// `None` for a host that reported none.
     pub(crate) actions_oom_events: Option<u64>,
+    /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
+    /// reported none.
+    pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The version of the agent program whose hello began the host's session; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_version: Option<String>,
+    /// When that agent program started, in whole seconds since the Unix epoch; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_start_secs: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the host's newest reading;
+    /// `None` for a host that reported none and for a lost host.
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
@@ -156,27 +170,12 @@ fn histogram(out: &mut String, name: &str, help: &str, histogram: &Histogram) {
     let _ = writeln!(out, "{name}_count {count}");
 }
 
-/// The series of `histogram` under the label `phase="{phase}"`, with no family lines.
-fn phase_series(out: &mut String, name: &str, phase: &str, histogram: &Histogram) {
-    let (below, count, sum_micros) = histogram.read();
-    for (le, seen) in below {
-        let _ = writeln!(out, "{name}_bucket{{phase=\"{phase}\",le=\"{le}\"}} {seen}");
-    }
-    let sum = Duration::from_micros(sum_micros);
-    let _ = writeln!(
-        out,
-        "{name}_bucket{{phase=\"{phase}\",le=\"+Inf\"}} {count}"
-    );
-    let _ = writeln!(out, "{name}_sum{{phase=\"{phase}\"}} {}", seconds(sum));
-    let _ = writeln!(out, "{name}_count{{phase=\"{phase}\"}} {count}");
-}
-
 fn submit_phases(out: &mut String, recorder: &Recorder) {
     let name = "js_submit_phase_seconds";
     let help = "How long each phase of each SubmitJob call took, by phase: validation (the checks of the job), get (the read of its id, for a job with one), admission (for a job not yet held), insert-checkout (of the insert, getting connections of the store's pool), insert-transaction (the rest of the insert) or note-inserted (the placer told of the job, never waiting for a pass). A call is timed in each phase it reaches, whatever the answer.";
     family(out, name, "histogram", help);
     for (phase, histogram) in SUBMIT_PHASES.iter().zip(&recorder.submit_phases) {
-        phase_series(out, name, phase, histogram);
+        requests::series(out, name, ("phase", phase), histogram);
     }
 }
 
@@ -193,7 +192,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             &mut out,
             "js_jobs",
             "gauge",
-            "Jobs in the job tables, by state.",
+            "Jobs in the job tables that have not ended, by state: queued, placed, starting or running.",
         );
         for (state, count) in STATES.iter().zip(jobs.by_state) {
             let _ = writeln!(out, "js_jobs{{state=\"{state}\"}} {count}");
@@ -203,10 +202,21 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             "How long the oldest queued job has waited since its submit; 0 with none queued.";
         family(&mut out, oldest, "gauge", help);
         let _ = writeln!(out, "{oldest} {}", seconds(jobs.oldest_queued));
+        let [longest, with_room] = recorder.take_oldest_queued();
+        let name = "js_queue_oldest_age_seconds_max";
+        let help = "The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let longest = longest.max(jobs.oldest_queued);
+        let _ = writeln!(out, "{name} {}", seconds(longest));
+        let name = "js_queue_oldest_age_seconds_while_free_cpu";
+        let help = "The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let _ = writeln!(out, "{name} {}", seconds(with_room));
         let pending = "js_callback_pending";
         let help = "Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.";
         family(&mut out, pending, "gauge", help);
         let _ = writeln!(out, "{pending} {}", jobs.callbacks_pending);
+        orphans(&mut out, &jobs.orphans);
     }
     let placed = recorder.placed.load(Ordering::Relaxed);
     let help = "Queued jobs placed on a host.";
@@ -218,6 +228,13 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         help,
         &recorder.queue_wait,
     );
+    let help = "How long each placed job of the class release waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let release = &recorder.class_waits.release;
+    histogram(&mut out, "js_queue_wait_release_seconds", help, release);
+    let help = "How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let pr_check = &recorder.class_waits.pr_check;
+    histogram(&mut out, "js_queue_wait_pr_check_seconds", help, pr_check);
+    super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";
     family(&mut out, name, "counter", help);
@@ -229,7 +246,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help = "Jobs lost with their host or container.";
     counter(&mut out, "js_jobs_lost_total", help, lost);
     let name = "js_job_retries_total";
-    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's) or host-lost.";
+    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy and however often).";
     family(&mut out, name, "counter", help);
     for (outcome, count) in RETRY_OUTCOMES.iter().zip(&recorder.retries) {
         let count = count.load(Ordering::Relaxed);
@@ -239,14 +256,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help =
         "Jobs that ended in a way that retries with no attempt left under their retry policy.";
     counter(&mut out, "js_job_attempts_exhausted_total", help, exhausted);
-    let held = recorder.absent_brakes.load(Ordering::Relaxed);
-    let help = "Job passes that ended no job for absence because more than one host, and more than half of the hosts that hold a live allocation, had no node row.";
-    counter(&mut out, "js_absent_brake_passes_total", help, held);
-    let name = "js_absent_brake_hosts";
-    let help = "The hosts with no node row that the brake on mass absence kept from settlement at this server's last job pass; 0 while it does not hold.";
-    family(&mut out, name, "gauge", help);
-    let braked = recorder.absent_braked.load(Ordering::Relaxed);
-    let _ = writeln!(out, "{name} {braked}");
+    recorder.absent.render(&mut out);
     let failed = recorder.store_write_failures.load(Ordering::Relaxed);
     let help = "Passes over the job tables the server makes itself (the job pass, a placement, a heartbeat's job listing) that failed, so their write did not commit.";
     counter(&mut out, "js_store_write_failures_total", help, failed);
@@ -267,12 +277,11 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     submit_phases(&mut out, recorder);
     callbacks(&mut out, recorder);
     refusals(&mut out, recorder);
-    let expired = recorder.curve_wait_expiries.load(Ordering::Relaxed);
-    let help = "Queued jobs of a curve class that waited past the wait bound (server.curve_max_wait_seconds) with no host fitting their curve, and were tested with their flat number from then on. A rise means curves book more than the hosts can give.";
-    counter(&mut out, "js_curve_wait_expiries_total", help, expired);
     start_refusals(&mut out, recorder);
     bodies_too_large(&mut out, recorder);
+    unknown(&mut out, recorder);
     acquires(&mut out, recorder);
+    requests::write(&mut out, &recorder.requests);
     hosts(&mut out, seen);
     placement::write(&mut out, seen);
     if let Some(view) = &seen.curves {
@@ -296,7 +305,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard) or cold-cap. A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet). A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);
@@ -321,6 +330,47 @@ fn bodies_too_large(out: &mut String, recorder: &Recorder) {
     for (route, count) in AGENT_ROUTES.iter().zip(&recorder.bodies_too_large) {
         let count = count.load(Ordering::Relaxed);
         let _ = writeln!(out, "{name}{{route=\"{route}\"}} {count}");
+    }
+}
+
+/// The hosts that hold orphans now, each with how many and how long the oldest has been
+/// listed: a host is written only while it holds one, so either gauge above 0 is a host that
+/// takes no new job.
+fn orphans(out: &mut String, held: &[(String, u64, Duration)]) {
+    let count = "js_host_orphans";
+    let help = "Jobs a host lists that the job store holds no record of (its orphans), by host, written only for a host that holds one. While it does, the host takes no new job: see docs/runbooks/orphan-jobs.md.";
+    family(out, count, "gauge", help);
+    for (host, held, _) in held {
+        let _ = writeln!(out, "{count}{{host=\"{}\"}} {held}", label(host));
+    }
+    let age = "js_host_oldest_orphan_age_seconds";
+    let help = "How long the oldest orphan of a host has been listed, by the store's clock, by host, written only for a host that holds one.";
+    family(out, age, "gauge", help);
+    for (host, _, oldest) in held {
+        let _ = writeln!(
+            out,
+            "{age}{{host=\"{}\"}} {}",
+            label(host),
+            seconds(*oldest)
+        );
+    }
+}
+
+fn unknown(out: &mut String, recorder: &Recorder) {
+    let (found, guarded) = recorder.unknown();
+    let name = "js_unknown_jobs_found_total";
+    let help = "Jobs a host's heartbeat listed that the store holds no record of, by host, each counted once, at the beat that first listed it. They are kept running as orphans of the host, which takes no job while it lists one.";
+    family(out, name, "counter", help);
+    for (host, count) in found {
+        let host = label(&host);
+        let _ = writeln!(out, "{name}{{host=\"{host}\"}} {count}");
+    }
+    let name = "js_unknown_listing_guarded_total";
+    let help = "Heartbeats whose listing was more than half jobs the store holds no record of, by host: the reply told the host to stop nothing but the orphans an operator ended (a stop already in its dispatch queue is still handed out). Any rise means the store may have lost or rolled back its tables.";
+    family(out, name, "counter", help);
+    for (host, count) in guarded {
+        let host = label(&host);
+        let _ = writeln!(out, "{name}{{host=\"{host}\"}} {count}");
     }
 }
 
@@ -400,7 +450,10 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
 /// and `on`): how each placement compared with a booking that follows the classes' memory
-/// curves, and each host's projected memory against its readings. Nothing in them is booked.
+/// curves and with one that charges each job its remaining maximum, and each host's projected
+/// memory and remaining-maximum charge against its readings, and the placements the memory charge
+/// admitted under `on` that the shadow refused. They count; the booking by remaining maximum on
+/// the named hosts under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_curve_placements_total";
     let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";
@@ -420,8 +473,33 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
         help,
         view.sooner_ms,
     );
+    let help = "Placements of queued jobs under --placement-curves on that the memory charge admitted on a host whose memory it judges and the memory shadow's per-slot projection refused (counted later too): the two charge a job by one rule, so a count here is a class the shadow books flat (too few scored runs, or a held-out miss) or a defect in one of the two.";
+    counter(
+        out,
+        "js_memory_curve_on_admitted_shadow_refused_total",
+        help,
+        view.on_admitted_shadow_refused,
+    );
+    let name = "js_memory_remaining_max_placements_total";
+    let help = "Placements of queued jobs by how a booking of each running job's remaining maximum memory would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the remaining maximum would not have fitted the host the flat booking chose).";
+    family(out, name, "counter", help);
+    let verdicts = [
+        ("same", view.remaining_same),
+        ("sooner", view.remaining_sooner),
+        ("later", view.remaining_later),
+    ];
+    for (verdict, count) in verdicts {
+        let _ = writeln!(out, "{name}{{verdict=\"{verdict}\"}} {count}");
+    }
+    let help = "The time, summed over the placements counted sooner by the remaining maximum, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
+    counter(
+        out,
+        "js_memory_remaining_max_sooner_milliseconds_total",
+        help,
+        view.remaining_sooner_ms,
+    );
     type Of = fn(&HostMemoryShadow) -> Option<u64>;
-    let per_host: [(&str, &str, &str, Of); 5] = [
+    let per_host: &[(&str, &str, &str, Of)] = &[
         (
             "js_host_memory_projected_bytes",
             "gauge",
@@ -452,8 +530,32 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             "What each host's readings showed beyond the projection, summed over the readings counted in js_host_memory_projection_low_total, in bytes.",
             |seen| Some(seen.short_bytes),
         ),
+        (
+            "js_host_memory_remaining_max_bytes",
+            "gauge",
+            "What each host's live jobs are charged now by their remaining maximum memory (the host's remaining maximum charge), as the last placement walk ended, in bytes; a host with no fresh reading has no line, as it books flat then.",
+            |seen| seen.remaining_bytes,
+        ),
+        (
+            "js_host_memory_remaining_max_checks_total",
+            "counter",
+            "Readings of each host compared with the charge by remaining maximum the walk before them made.",
+            |seen| Some(seen.remaining_checks),
+        ),
+        (
+            "js_host_memory_remaining_max_low_total",
+            "counter",
+            "Readings of each host that showed more memory in use than the charge by remaining maximum the walk before them made.",
+            |seen| Some(seen.remaining_too_low),
+        ),
+        (
+            "js_host_memory_remaining_max_short_bytes_total",
+            "counter",
+            "What each host's readings showed beyond the charge by remaining maximum, summed over the readings counted in js_host_memory_remaining_max_low_total, in bytes.",
+            |seen| Some(seen.remaining_short_bytes),
+        ),
     ];
-    for (name, kind, help, of) in per_host {
+    for &(name, kind, help, of) in per_host {
         family(out, name, kind, help);
         for (host, seen) in &view.hosts {
             if let Some(value) = of(seen) {
@@ -464,14 +566,52 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
 }
 
 /// The families of the curve mode, written only when the placer reads curves (`shadow` or
-/// `on`): the classes booking their curve and those booking flat, and the fullest booked slot
-/// of each curve host (a host of none under `shadow`, which books no curve).
+/// `on`): the classes booking their curve and those booking flat, how many classes pass each of
+/// the four checks, and the fullest booked slot of each curve host (a host of none under
+/// `shadow`, which books no curve).
 fn curves(out: &mut String, view: &CurveView) {
     let name = "js_curve_classes";
-    let help = "Job classes with a profile, by how they are booked: curve (passing all four checks, booked by their CPU curve under `on`) or flat (failing a check, booked their flat number).";
+    let help = "Job classes with a profile, by how they are booked: curve (a CPU run kept, booked by their CPU curve under `on`) or flat (no CPU run kept, booked their flat number).";
     family(out, name, "gauge", help);
     let _ = writeln!(out, "{name}{{state=\"curve\"}} {}", view.curve_classes);
     let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.flat_classes);
+    let name = "js_curve_class_checks";
+    let help = "Job classes with a profile that pass each of the four checks of their CPU curve (scored, shaped, calibrated, usable) and all four (all); the checks measure the curves and gate none.";
+    family(out, name, "gauge", help);
+    let checks = &view.checks;
+    for (check, classes) in [
+        ("all", checks.all),
+        ("calibrated", checks.calibrated),
+        ("scored", checks.scored),
+        ("shaped", checks.shaped),
+        ("usable", checks.usable),
+    ] {
+        let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
+    }
+    let name = "js_memory_curve_classes";
+    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their memory curve at their age on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
+    family(out, name, "gauge", help);
+    let _ = writeln!(
+        out,
+        "{name}{{state=\"curve\"}} {}",
+        view.memory_curve_classes
+    );
+    let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.memory_flat_classes);
+    let name = "js_memory_curve_class_checks";
+    let help = "Job classes with a profile that pass each of the six checks of their memory curve (scored, shaped, held_out, exact_peak, series_whole, spread) and all six with the kill window (all); the checks measure the curves and gate none.";
+    family(out, name, "gauge", help);
+    let checks = &view.memory_checks;
+    for (check, classes) in [
+        ("all", checks.all),
+        ("exact_peak", checks.exact_peak),
+        ("held_out", checks.held_out),
+        ("scored", checks.scored),
+        ("series_whole", checks.series_whole),
+        ("shaped", checks.shaped),
+        ("spread", checks.spread),
+    ] {
+        let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
+    }
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
     family(out, name, "gauge", help);

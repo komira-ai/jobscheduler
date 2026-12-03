@@ -1,17 +1,23 @@
 //! A placement that writes its prepare deadline and wall limit and drops the job's mark
 //! ([`crate::JobStore::place_with`]), and the cancel of a queued job, which drops its mark
 //! ([`crate::JobStore::request_cancel`]): each is one commit, writes nothing when its commit
-//! fails, and is stale when a row it read changed. The helpers the checks of `prepare` share are
-//! here too.
+//! fails, and is stale when a row it read changed; and the start of a placed whole-host job,
+//! refused on a host a row holds tainted ([`crate::JobStore::start_untainted`]). The helpers the
+//! checks of `prepare` share are here too.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use js_state::conformance::Backend;
-use js_state::{Store, StoreError, StoreTime};
+use js_state::{Cond, Store, StoreError, StoreTime, Txn};
+use js_types::{
+    CpuBasis, CpuPrediction, CurveMode, HostProjection, MemoryBasis, MemoryPrediction,
+    PREDICTION_SLOTS, Prediction, Slots,
+};
 
 use super::marks::{marked, rewrite, state_of};
 use super::{Rig, cancelled, host, rig, whole_host_spec};
+use crate::codec::DecodeError;
 use crate::interfere::INJECTED;
 use crate::keys;
 use crate::{
@@ -35,6 +41,31 @@ pub(super) fn later<S: Store>(rig: &Rig<S>, secs: u64) -> StoreTime {
         .saturating_add(Duration::from_secs(secs))
 }
 
+/// A prediction a placement carries: a named-CPU job on a host the placer projected for CPU only.
+fn sample_prediction() -> Prediction {
+    let charged = Slots::new(vec![1500; PREDICTION_SLOTS]).expect("one value per slot");
+    Prediction {
+        at_ms: 1_000,
+        mode: CurveMode::Shadow,
+        cpu: CpuPrediction {
+            flat_millis: 2000,
+            basis: CpuBasis::Named,
+            booked_by_curve: false,
+            kind_curve: Some(Slots::new(vec![30; PREDICTION_SLOTS]).unwrap()),
+        },
+        memory: MemoryPrediction {
+            flat_mib: 512,
+            basis: MemoryBasis::NoProfile,
+        },
+        host_cpu: Some(HostProjection {
+            charged,
+            residual: 250,
+            limit: 8800,
+        }),
+        host_memory: None,
+    }
+}
+
 /// The placement the engine makes of a whole-host job: [`PREPARE`] to be ready, no wall limit
 /// of its own.
 pub(super) fn engine_placement() -> Placement {
@@ -42,8 +73,10 @@ pub(super) fn engine_placement() -> Placement {
         prepare_timeout: Some(PREPARE),
         wall_limit_secs: None,
         sized_from: None,
+        prediction: None,
         queue: Vec::new(),
         start: None,
+        seen: None,
     }
 }
 
@@ -90,7 +123,8 @@ pub(super) fn queue_of<S: Store>(rig: &Rig<S>) -> Vec<JobId> {
 
 /// A placement that is given a prepare timeout and a wall limit writes the deadline (the
 /// placement's time plus the timeout) and the limit on the allocation, and deletes the job's
-/// mark, all in one commit; without them it writes neither; [`crate::JobStore::place`] leaves
+/// mark, all in one commit, and the placement's prediction is stored on the allocation; without
+/// them it writes neither and no prediction; [`crate::JobStore::place`] leaves
 /// the mark and writes neither field; a failed commit and a refused placement write nothing.
 pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(backend: &B) {
     let name = "place_with_writes_the_prepare_deadline_and_drops_the_mark";
@@ -102,8 +136,10 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         prepare_timeout: Some(PREPARE),
         wall_limit_secs: Some(1200),
         sized_from: None,
+        prediction: Some(sample_prediction()),
         queue: Vec::new(),
         start: None,
+        seen: None,
     };
     let commits = rig.store.commit_stats().txns;
     let (job, allocation) = rig
@@ -128,6 +164,11 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         ),
         (now, Some(now.saturating_add(PREPARE)), Some(1200)),
         "{name}: the deadline is not the placement's time plus the timeout, or the limit is lost"
+    );
+    assert_eq!(
+        allocation.prediction,
+        Some(sample_prediction()),
+        "{name}: the placement's prediction is not on the allocation"
     );
     assert_eq!(
         rig.jobs.get_mark(&id),
@@ -159,6 +200,10 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         "{name}: a placement with no timeout and no limit wrote one"
     );
     assert_eq!(
+        bare.prediction, None,
+        "{name}: a placement with no prediction wrote one"
+    );
+    assert_eq!(
         rig.raw(&keys::mark(&plain)),
         None,
         "{name}: a mark was made"
@@ -174,6 +219,7 @@ pub fn place_with_writes_the_prepare_deadline_and_drops_the_mark<B: Backend>(bac
         (None, None),
         "{name}: place wrote a deadline or a limit"
     );
+    assert_eq!(shared.prediction, None, "{name}: place wrote a prediction");
     assert_eq!(
         rig.jobs.get_mark(&kept),
         Ok(Some(mark)),
@@ -410,5 +456,99 @@ where
         rig.jobs.get_mark(&placed),
         Ok(Some(leftover)),
         "{name}: the cancel of a placed job touched its mark"
+    );
+}
+
+/// A placed whole-host job is started ([`crate::JobStore::start_untainted`]) only on a host no
+/// row holds tainted: a host whose binding holds a taint, or that has a `taint/<host>` row, is
+/// refused as tainted and nothing is written; a binding that cannot be read is corrupt; a taint
+/// stored in the binding between the start's reads and its commit makes it stale, the job still
+/// placed; a host whose binding holds no taint, or that has no binding, takes the start, the job
+/// starting with its start queued for the host. Catches a start that judges the host by its
+/// reads and not its commit, by one of the two rows only, or by neither.
+pub fn a_whole_host_start_refuses_a_host_a_row_holds_tainted<B: Backend>(backend: &B)
+where
+    B::Store: 'static,
+{
+    let name = "a_whole_host_start_refuses_a_host_a_row_holds_tainted";
+    let rig = rig(backend);
+    let (id, _, _) = placed_whole(&rig, "st-a");
+    let a = host("host-a");
+    let start = || rig.jobs.start_untainted(&id, &a).map(|job| job.state);
+    let tainted = || {
+        Err(JobStoreError::HostTainted {
+            id: id.clone(),
+            host: a.clone(),
+        })
+    };
+    let binding = keys::binding(&a);
+    let taint_value = br#"{"version":1,"taint_reason":"residue"}"#.to_vec();
+    let clean_value = br#"{"version":1,"taint_reason":null}"#.to_vec();
+
+    rig.put_raw(&binding, taint_value.clone());
+    let before = rig.snapshot();
+    assert_eq!(
+        start(),
+        tainted(),
+        "{name}: a binding's taint did not refuse"
+    );
+    assert_eq!(rig.snapshot(), before, "{name}: a refusal wrote");
+
+    rig.put_raw(&binding, b"not json".to_vec());
+    let corrupt = JobStoreError::Corrupt {
+        key: binding.clone(),
+        why: DecodeError::BadValue { tag: 0 },
+    };
+    assert_eq!(
+        start(),
+        Err(corrupt),
+        "{name}: an unreadable binding did not refuse"
+    );
+
+    rig.put_raw(&binding, clean_value.clone());
+    let taint_row = keys::taint(&a);
+    rig.put_raw(&taint_row, b"a host job".to_vec());
+    let before = rig.snapshot();
+    assert_eq!(start(), tainted(), "{name}: a taint row did not refuse");
+    assert_eq!(rig.snapshot(), before, "{name}: a refusal wrote");
+    let store = rig.store.inner();
+    let dropped = Txn::new().delete(taint_row, Cond::Any);
+    store.txn(dropped).expect("reachable").expect("commits");
+
+    let (store, key) = (rig.store.inner(), binding.clone());
+    rig.store.before_next(move || {
+        let put = Txn::new().put(key, taint_value, Cond::Any);
+        store.txn(put).expect("reachable").expect("commits");
+    });
+    assert_eq!(
+        start(),
+        Err(JobStoreError::Stale { id: id.clone() }),
+        "{name}: a taint stored before the commit did not make the start stale"
+    );
+    assert_eq!(state_of(&rig.jobs, &id), Some(JobState::Placed));
+
+    rig.put_raw(&binding, clean_value);
+    assert_eq!(
+        start(),
+        Ok(JobState::Starting),
+        "{name}: a clean host refused the start"
+    );
+    let queued = rig.jobs.dispatch_queue(&a).expect("reads");
+    assert_eq!(
+        queued.len(),
+        1,
+        "{name}: the start was not queued for the host"
+    );
+
+    let other = rig.queue_spec("st-b", whole_host_spec());
+    let b = host("host-b");
+    rig.jobs
+        .place_with(&other, b.clone(), Booked::WholeHost, engine_placement())
+        .expect("a queued whole-host job is placed");
+    let started = rig.jobs.start_untainted(&other, &b).map(|job| job.state);
+    assert_eq!(
+        started,
+        Ok(JobState::Starting),
+        "{name}: a host with no binding refused"
     );
 }

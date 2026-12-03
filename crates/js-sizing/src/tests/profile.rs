@@ -384,3 +384,49 @@ fn the_level_percentile_is_a_bucket_edge() {
     assert_eq!(learned(CPU_UNIT, &[10, 10]).level_p90(E), Some(up(10)));
     assert_eq!(learned(CPU_UNIT, &[5000, 5000]).level_p90(E), Some(1408));
 }
+
+/// Asserts the bytes a profile counts outside itself: none while empty; a kept run's buffer and
+/// its start slots once it learned one; and, for a class that runs past [`MAX_RUNS`] runs of
+/// 128 s or more, exactly its 64 runs of 64 slots and its 16 scores, the same after 200 runs as
+/// after the 65th. Catches a buffer that grows past what the profile keeps (a run pushed before
+/// the oldest leaves doubles the buffer to 128 runs) and a count that leaves out the slots.
+#[test]
+fn a_profile_counts_its_buffers_and_never_grows_past_what_it_keeps() {
+    let mut p = Profile::new(CPU_UNIT);
+    assert_eq!(p.heap_bytes(), 0);
+    p.check_and_learn(pts(&[16; 10]), E, true);
+    let one = p.heap_bytes();
+    assert!(one > 5 * size_of::<u32>(), "{one}");
+    let long = [16; 200];
+    let mut at_65 = 0;
+    for n in 1..=200 {
+        p.check_and_learn(pts(&long), E + n, true);
+        if n == MAX_RUNS as u64 + 1 {
+            at_65 = p.heap_bytes();
+        }
+    }
+    assert_eq!(p.runs(), MAX_RUNS);
+    assert_eq!(p.window().runs, CHECK_RUNS);
+    let slots = MAX_RUNS * START_SLOTS * size_of::<u32>();
+    assert_eq!(p.heap_bytes(), MAX_RUNS * 64 + slots + CHECK_RUNS * 24);
+    assert_eq!(p.heap_bytes(), at_65);
+}
+
+/// Asserts that the two windows of a class's checks count their buffer, which holds no more
+/// than their [`CHECK_RUNS`] runs however many are pushed. Catches a window whose buffer
+/// doubles on its 17th run.
+#[test]
+fn a_check_window_never_holds_more_than_its_runs() {
+    let mut series = SeriesWindow::default();
+    let mut held = HeldOut::default();
+    assert_eq!((series.heap_bytes(), held.heap_bytes()), (0, 0));
+    for n in 0..100 {
+        series.push(n % 2 == 0);
+        held.push(n % 3 == 0);
+    }
+    assert_eq!((series.runs(), held.misses()), (CHECK_RUNS, 6));
+    assert_eq!(
+        (series.heap_bytes(), held.heap_bytes()),
+        (CHECK_RUNS, CHECK_RUNS)
+    );
+}

@@ -57,11 +57,14 @@
 //! (`pageSize` for `page_size`), and without a map key (`labels`, not `labels[a]`, also
 //! when the value does not decode), since the key is a value of the request.
 //!
-//! A `job_id` (1 to 63 bytes of letters, digits, dot, underscore and dash, design section
+//! A `job_id` (1 to 100 bytes of letters, digits, dot, underscore and dash, design section
 //! 5.3 and `job.proto`) is checked before the call, in the path, the body and the query
 //! (outside lists and maps); an empty one in a body or query is left to the service (an
-//! empty job id in a submit asks the service to mint one). Any other path variable, such as
-//! a `host_id`, must not be empty; the service judges the rest.
+//! empty job id in a submit asks the service to mint one). The 400 for one in the path names
+//! `jobId`; for one in the body or the query it names the field and then why, as the service
+//! does (`spec.jobId: has a byte other than a letter, a digit, '.', '_' or '-' at offset 4`,
+//! or `spec.jobId: is 101 bytes, more than 100`), never the value. Any other path variable,
+//! such as a `host_id`, must not be empty; the service judges the rest.
 //!
 //! A call that succeeds answers 200 with its response, or the status the method's
 //! `jobscheduler.v1.http_success_status` option names: `SubmitJob` answers 201, also for a
@@ -101,8 +104,10 @@
 //! An answer that is not the call's response is an [`Answer`]: the status and
 //! `{"error": "<code>"}`, plus `"field"` (the first offending field, by its JSON-name path:
 //! `spec.jobId` inside the submitted job, `spec.ports[1].hostPort` in a list; a field the
-//! request does not have as it was written; a map field without its key) and `"reason"` (a
-//! fixed text) on a 400. Neither ever repeats a value of the request, and a 500 never says
+//! request does not have as it was written; a map field without its key), which for a
+//! refusal that says why goes on after the path, a colon and a space (`spec.env:
+//! invalid-env`, `spec.jobId: is 101 bytes, more than 100`), and `"reason"` (a fixed text)
+//! on a 400. Neither ever repeats a value of the request, and a 500 never says
 //! its cause; a response that cannot be written is a 500 `internal` too.
 //!
 //! | answer | status | code |
@@ -126,6 +131,7 @@
 //! | `RESOURCE_EXHAUSTED`, message `too-many-follows` | 429 | `too-many-follows` |
 //! | `UNAVAILABLE`, message `log-store-unavailable` | 503 | `log-store-unavailable` |
 //! | `PERMISSION_DENIED`, message `operator-only` (a fleet call of a client that is no operator) | 403 | `operator-only` |
+//! | `PERMISSION_DENIED`, message `read-only` (a submit or a cancel of a client of the role `reader`) | 403 | `read-only` |
 //! | `UNIMPLEMENTED` | 501 | `unimplemented` |
 //! | `INTERNAL`, message `state-write-failed` (a store write that failed) | 500 | `state-write-failed` |
 //! | `UNAVAILABLE`, message `state-write-failed` (a store write the store was too busy to take) | 503 | `state-write-failed` |
