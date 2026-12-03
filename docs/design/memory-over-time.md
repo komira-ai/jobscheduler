@@ -485,8 +485,10 @@ From the first defence to the last.
 5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today.
    The job is retried on another host and its class is taught (build step 1). One such end on a named host means the
    lead turns memory curves off (section 6).
-   - The js-agent package gives `jobscheduler.slice` `MemoryMax=93%` (`packaging/js-agent/deb/jobscheduler-slice.conf`),
-     the one host-level backstop B14 allows. It is a cap on all the jobs together, above the 90% that is booked, so
+   - The js-agent package gives `jobscheduler.slice` `MemoryMax=85%` (`packaging/js-agent/deb/jobscheduler-slice.conf`),
+     the one host-level backstop B14 allows. It is a cap on all the jobs together, above the 90% of it that is booked,
+     and it leaves the daemons beside the jobs what they use at their peak (93% left 17.6 GiB of 251.7, less than
+     that), so
      the kernel's OOM runs inside the slice and never for the whole host. A job it ends has no OOM of its own in its
      lease, so the agent reports it `BusyNode` and the job service retries it as a host-memory end.
    - Why: on 2026-12-01 at 21:32Z a farm node's jobs slice reached 250 GB of a 251 GiB host with no swap. The host

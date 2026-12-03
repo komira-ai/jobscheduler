@@ -196,6 +196,29 @@ fn seven_jobs_holding_30_gib_refuse_an_eighth_at_its_tail() {
     assert_eq!(charged.residual, 0);
 }
 
+/// Asserts the placement a host's reading without its reclaimable slab gives, the reading the
+/// agent sends since it stopped counting that slab as held: the seven jobs hold 202 GiB beside
+/// 18 GiB of reclaimable slab. Read with the slab, 220 GiB, the host is charged 220 GiB at
+/// every slot and the eighth is refused at its tail as `memory-curve`, with 220 GiB counted,
+/// its 9.125 GiB and the limit 226; read without it, 202 GiB, the host is charged 202 GiB and
+/// the eighth, which fits in the 18 GiB between them, is placed there. Catches a residual that
+/// keeps a reading's old figure once a lower one is heard, so room the kernel takes back from
+/// the slab is never given out.
+#[test]
+fn a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it() {
+    let walked = |used: u64| {
+        let mut farm = Farm::new(Some(200_000));
+        hear(&mut farm.engine, "a", (2, used), NOW_MS - 500);
+        let charged = farm.charge_now();
+        let (placed, refused) = farm.walk();
+        (charged.held_at(0), placed, refused)
+    };
+    let figures = ("eighth".to_owned(), 220 * GIB, TAIL, ROOM);
+    assert_eq!(walked(220 * GIB), (220 * GIB, Vec::new(), Some(figures)));
+    let placed = vec!["eighth@a".to_owned()];
+    assert_eq!(walked(202 * GIB), (202 * GIB, placed, None));
+}
+
 /// Asserts reports below what the curve charges change nothing: seven jobs that report 5 GiB
 /// each are charged the curve's 9.125 GiB, the class's next job its own, and the eighth is
 /// placed. Catches a report that lowers a job's charge below its curve.

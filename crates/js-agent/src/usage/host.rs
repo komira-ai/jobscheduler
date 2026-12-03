@@ -71,11 +71,14 @@ pub fn host_nonfile(files: &dyn FileReader) -> Option<u64> {
 }
 
 /// The whole host's non-file memory from the text of `/proc/meminfo`, in bytes: `MemTotal`
-/// less `MemFree` and less the page cache that is not shared memory (`Buffers + Cached -
-/// Shmem`), all in kibibytes, never below 0. What is left is every process's anonymous and
-/// kernel memory and the host's shared memory and tmpfs pages, which the kernel cannot drop;
-/// the page cache of files read, which it can, is not in it. `None` when a line is missing or
-/// not a number.
+/// less `MemFree`, less the page cache that is not shared memory (`Buffers + Cached - Shmem`)
+/// and less the reclaimable slab (`SReclaimable`), all in kibibytes, never below 0. What is
+/// left is every process's anonymous memory, the kernel's memory it cannot free and the host's
+/// shared memory and tmpfs pages, which the kernel cannot drop; the page cache of files read
+/// and the slab it can free (cached dentries and inodes, many of them charged to the groups of
+/// jobs that have ended), which it takes back before it kills anything, are not in it. `None`
+/// when a line other than `SReclaimable` is missing or not a number; a text without a
+/// readable `SReclaimable` counts the slab as held.
 pub fn parse_meminfo_nonfile_bytes(text: &str) -> Option<u64> {
     let kib = |key: &str| meminfo_kib(text, key);
     let cache = kib("Buffers:")?
@@ -83,7 +86,8 @@ pub fn parse_meminfo_nonfile_bytes(text: &str) -> Option<u64> {
         .saturating_sub(kib("Shmem:")?);
     let held = kib("MemTotal:")?
         .saturating_sub(kib("MemFree:")?)
-        .saturating_sub(cache);
+        .saturating_sub(cache)
+        .saturating_sub(kib("SReclaimable:").unwrap_or(0));
     Some(held.saturating_mul(1024))
 }
 
