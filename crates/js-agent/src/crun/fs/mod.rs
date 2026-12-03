@@ -19,14 +19,18 @@
 //!    ([`Fs::discard`]); every end of a run unmounts it from the list ([`Fs::release`]);
 //! 4. after a job that did not succeed, each of its sources is asked whether it still
 //!    answers ([`Fs::check`], on the other pool), within [`CHECK_MS`];
-//! 5. a root beneath which a lookup was answered `ENOTCONN`, `EIO` or `ESTALE` (its file
-//!    system has gone: a FUSE mount whose server died) is gone ([`Fs::gone_roots`]): every
-//!    lookup beneath the descriptor held for it would be answered so, even once its file
-//!    system is mounted again. It is probed on the other pool, at once and then every
-//!    [`PROBE_MS`], one probe at a time (one not answered within [`CHECK_MS`] is reported so
-//!    and followed until it answers): the root's path must answer ([`PathCalls::answers`])
-//!    and is opened afresh, and that descriptor is held in place of the old one, which ends
-//!    the root's being gone.
+//! 5. each lookup opens its root afresh by the root's path as its flag gave it
+//!    ([`Beneath::given`](crate::lifecycle::Beneath)), following every link on the way, and
+//!    holds no root from one start to the next: a mount provider that mounts its file system
+//!    again (a switch to a new instance, a crash, a restart, or an alias swapped to another
+//!    mount) is found by the next start, and the runs that already have their file systems
+//!    keep what they were given. A root that cannot be opened, or beneath which a lookup was
+//!    answered `ENOTCONN`, `EIO` or `ESTALE` (its file system has gone: a FUSE mount whose
+//!    server died), is not ready ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
+//!    touching nothing of it, until it is ready again. It is probed on the other pool, at once
+//!    and then every [`PROBE_MS`], one probe at a time (one not answered within [`CHECK_MS`]
+//!    is reported so and followed until it answers): the root's path must answer
+//!    ([`PathCalls::answers`]) and open, which makes it ready.
 //!
 //! The system calls are [`MountCalls`] (js-contain's) and [`PathCalls`], so what is built
 //! from them is tested with fakes as an ordinary user.
@@ -94,15 +98,15 @@ pub const CHECK_MS: u64 = 5_000;
 /// next probe is asked.
 pub const PROBE_MS: u64 = 10_000;
 
-/// The roots whose file system has gone, by name, each with what it last answered: written by
-/// the lookups' threads, which find it, and by [`Fs::gone_roots`].
+/// The roots that are not ready, by name, each with what it last answered: written by the
+/// lookups' threads, which find it, and by [`Fs::gone_roots`].
 type Gone = Arc<Mutex<BTreeMap<String, String>>>;
 
 /// The probe of a root that has gone.
 #[derive(Debug)]
 enum Probe {
-    /// Asked of the assemblies' pool: the root opened afresh, or what it answered.
-    Asked(Pending<Result<OwnedFd, String>>),
+    /// Asked of the assemblies' pool: whether the root answers, or what it answered.
+    Asked(Pending<Result<(), String>>),
     /// Asked again once the clock reads this.
     Waits(u64),
 }
@@ -230,8 +234,6 @@ impl Releaser {
 pub(crate) struct Fs {
     dir: PathBuf,
     roots: MountRoots,
-    /// The roots, opened, by name.
-    held: BTreeMap<String, Arc<OwnedFd>>,
     calls: Arc<dyn MountCalls + Send + Sync>,
     paths: Arc<dyn PathCalls>,
     image_allow: Vec<js_oci::Allow>,
@@ -293,7 +295,8 @@ impl Fs {
     /// Makes the directory of the runs' mounts and its parent (mode `0711`, the parent too when
     /// another part of the agent made it closed: nothing below it is searchable otherwise) and a private mount of its own
     /// (bound onto itself only when it is not one already: an agent that restarts finds its
-    /// own, with its adopted runs' mounts below it), opens every root, and starts the two pools.
+    /// own, with its adopted runs' mounts below it), checks that every root opens (none is
+    /// held: each lookup opens its own), and starts the two pools.
     ///
     /// # Errors
     /// See [`FsError`].
@@ -305,18 +308,15 @@ impl Fs {
         };
         list::make_searchable(&dir).map_err(|why| failed(why.to_string()))?;
         make_private_dir(settings.calls.as_ref(), &dir).map_err(|why| failed(why.to_string()))?;
-        let mut held = BTreeMap::new();
         for (name, path) in settings.roots.named() {
-            let opened = open_root(path).map_err(|why| FsError::Root {
+            open_root(path).map_err(|why| FsError::Root {
                 name: name.to_owned(),
                 why,
             })?;
-            held.insert(name.to_owned(), Arc::new(opened));
         }
         Ok(Self {
             dir,
             roots: settings.roots,
-            held,
             calls: settings.calls,
             paths: settings.paths,
             image_allow: settings.image_allow,
@@ -422,10 +422,10 @@ impl Fs {
     /// stamped when it is asked, when a thread begins it and when it ends.
     fn look_up(&self, source: HostSource<'_>, now_ms: u64) -> Lookup {
         let (path, sub_path) = (source.path, source.sub_path);
-        // Every root is held from the start: the one a path lies beneath is open.
-        let root = self.roots.beneath(path).and_then(|beneath| {
-            let held = self.held.get(beneath.name);
-            held.map(|held| (Arc::clone(held), beneath.name.to_owned(), beneath.rest))
+        // The root is opened on the pool's thread, by its path as given, for this lookup.
+        let root = self.roots.beneath(path).map(|beneath| {
+            let named = beneath.given.to_owned();
+            (named, beneath.name.to_owned(), beneath.rest)
         });
         let paths = Arc::clone(&self.paths);
         let sub_path_text = sub_path.map(str::to_owned);
@@ -615,11 +615,10 @@ impl Fs {
         })
     }
 
-    /// The roots whose file system has gone, by name, each with what it last answered, once
-    /// the probes have been followed at `now_ms` (see the [module](self), item 5): a probe that
-    /// answered the root opened puts that descriptor in place of the one held and ends the
-    /// root's being gone; one that answered anything else keeps it gone, with that answer,
-    /// until the next is asked [`PROBE_MS`] later; one that has not answered within
+    /// The roots that are not ready, by name, each with what it last answered, once the probes
+    /// have been followed at `now_ms` (see the [module](self), item 5): a probe that found the
+    /// root answering makes it ready; one that answered anything else keeps it gone, with that
+    /// answer, until the next is asked [`PROBE_MS`] later; one that has not answered within
     /// [`CHECK_MS`] keeps it gone, named so, and is followed until it answers, no other probe
     /// of the root being asked meanwhile, so a hung file system holds one thread of the pool
     /// and not more; a root found gone since the last call is asked at once. Asked at every
@@ -633,8 +632,7 @@ impl Fs {
                 Probe::Waits(_) => Probe::Asked(self.probe(&name, now_ms)),
                 Probe::Asked(pending) => match pending.poll(now_ms) {
                     Poll::Waiting => Probe::Asked(pending),
-                    Poll::Answered(Ok(opened)) => {
-                        self.held.insert(name.clone(), Arc::new(opened));
+                    Poll::Answered(Ok(())) => {
                         self.gone_now().remove(&name);
                         continue;
                     }
@@ -666,29 +664,37 @@ impl Fs {
     }
 
     /// Asks the assemblies' pool, bounded by [`CHECK_MS`] from `now_ms`, whether the root
-    /// `name`'s path answers ([`PathCalls::answers`]) and, if it does, to open it afresh.
-    fn probe(&self, name: &str, now_ms: u64) -> Pending<Result<OwnedFd, String>> {
-        let path = self.roots.root(name).map(PathBuf::from).unwrap_or_default();
+    /// `name`'s path as given answers ([`PathCalls::answers`]) and opens.
+    fn probe(&self, name: &str, now_ms: u64) -> Pending<Result<(), String>> {
+        let path = self
+            .roots
+            .given(name)
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let paths = Arc::clone(&self.paths);
         self.pool.run(now_ms.saturating_add(CHECK_MS), move || {
             let failed = |why: String| format!("{}: {why}", path.display());
             paths
                 .answers(&path)
                 .map_err(|why| failed(why.to_string()))?;
-            open_root(&path).map_err(|why| failed(why.to_string()))
+            open_root(&path)
+                .map(drop)
+                .map_err(|why| failed(why.to_string()))
         })
     }
 }
 
-/// A root this agent holds: the root, opened, its name, and the rest of a path below it.
-type HeldRoot = (Arc<OwnedFd>, String, PathBuf);
+/// The root a host path lies beneath: the root's path as given, its name, and the rest of the
+/// host path below it.
+type NamedRoot = (PathBuf, String, PathBuf);
 
-/// What a thread of the lookups' pool does: opens the host path `given` beneath `root` (none
-/// when it lies beneath no root of this agent), and `sub_path` beneath it, with `paths`; a
-/// root whose file system answers it has gone is written to `gone` ([`note_gone`]).
+/// What a thread of the lookups' pool does: opens `root` (none when the host path `given` lies
+/// beneath no root of this agent) and the host path beneath it, and `sub_path` beneath that,
+/// with `paths`. A root that is not ready (in `gone`) is refused at once; one that cannot be
+/// opened, or whose file system answers it has gone, is written to `gone` ([`note_gone`]).
 fn open_source(
     (paths, gone): (&dyn PathCalls, &Gone),
-    root: Option<HeldRoot>,
+    root: Option<NamedRoot>,
     (given, sub_path): (&str, Option<PathBuf>),
 ) -> Result<OwnedFd, NativeRefusal> {
     let Some((root, name, rest)) = root else {
@@ -696,6 +702,22 @@ fn open_source(
         return Err(not_allowed(why));
     };
     let host_path = || format!("the host path {given} (root {name})");
+    let unready = gone
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&name)
+        .cloned();
+    if let Some(why) = unready {
+        return Err(NativeRefusal {
+            code: refusal::INPUT_UNAVAILABLE,
+            why: format!("{}: the root is not ready: {why}", host_path()),
+        });
+    }
+    let root = open_root(&root).map_err(|why| {
+        let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
+        unready.insert(name.clone(), why.to_string());
+        refusal_of(&host_path(), why)
+    })?;
     let opened = paths.open_beneath(root.as_fd(), &rest).map_err(|why| {
         note_gone(gone, &name, &why);
         refusal_of(&host_path(), why)

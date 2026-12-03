@@ -33,7 +33,9 @@ pub enum MountError {
     ReadWriteFromReadOnlyRoot,
 }
 
-/// The mount roots of this agent: names to canonical directories.
+/// The mount roots of this agent: names to canonical directories, each with its path as its
+/// flag gave it, which a host path may also name it by ([`MountRoots::beneath`]) and which a
+/// runtime that opens the root at each start follows ([`MountRoots::given`]).
 ///
 /// A root is canonicalised once, when the agent starts. A mount is then resolved by
 /// joining its path to the root, canonicalising the result (which follows every symbolic
@@ -64,6 +66,11 @@ pub enum MountError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MountRoots {
     roots: BTreeMap<String, PathBuf>,
+    /// Each root's path as the flag gave it, when absolute (the canonical path otherwise): a
+    /// path that is or passes through a symbolic link (an alias a mount provider swaps to its
+    /// current mount) names whatever the link leads to when it is opened, not what it led to
+    /// when the agent started.
+    given: BTreeMap<String, PathBuf>,
     /// The names of the roots given as `--mount-root-ro`: a mount from one is read-only.
     read_only: BTreeSet<String>,
 }
@@ -90,7 +97,7 @@ impl MountRoots {
         entries: &[(String, PathBuf)],
         read_only: &[(String, PathBuf)],
     ) -> Result<Self, String> {
-        let mut roots = BTreeMap::new();
+        let (mut roots, mut given) = (BTreeMap::new(), BTreeMap::new());
         let all = entries
             .iter()
             .map(|entry| (entry, "--mount-root"))
@@ -113,12 +120,18 @@ impl MountRoots {
                     "{flag} {name}: the path holds a comma, a colon, a double quote or a control character"
                 ));
             }
+            let as_given = Some(path.clone()).filter(|path| path.is_absolute() & carries(path));
+            given.insert(name.clone(), as_given.unwrap_or_else(|| canonical.clone()));
             if roots.insert(name.clone(), canonical).is_some() {
                 return Err(format!("{flag} {name}: given twice"));
             }
         }
         let read_only = read_only.iter().map(|(name, _)| name.clone()).collect();
-        Ok(Self { roots, read_only })
+        Ok(Self {
+            roots,
+            given,
+            read_only,
+        })
     }
 
     /// The canonical paths of the roots given as `--mount-root`, which jobs may mount
@@ -147,21 +160,35 @@ impl MountRoots {
         self.roots.get(name).map(PathBuf::as_path)
     }
 
+    /// The path of the root `name` as its flag gave it (its canonical path, for a flag that
+    /// gave a relative one), when there is one: what a runtime that resolves the root at each
+    /// start opens.
+    pub fn given(&self, name: &str) -> Option<&Path> {
+        self.given.get(name).map(PathBuf::as_path)
+    }
+
     /// The root that the host path `path` (absolute, as a job start names it) lies beneath:
-    /// the longest of the roots' canonical paths that is a prefix of its text, by whole
-    /// components; `None` when it lies beneath none. Nothing on the host is read: what lies
-    /// beneath the root, links included, is the runtime's to open
+    /// the longest of the roots' paths, canonical or as given, that is a prefix of its text,
+    /// by whole components; `None` when it lies beneath none. Nothing on the host is read:
+    /// what lies beneath the root, links included, is the runtime's to open
     /// ([`js_contain::job_fs::open_beneath`]), so a link that leads out is refused when the
     /// path is opened, not here.
     pub fn beneath(&self, path: &str) -> Option<Beneath<'_>> {
         let path = Path::new(path);
-        self.roots
-            .iter()
-            .filter_map(|(name, root)| Some((name, root, path.strip_prefix(root).ok()?)))
-            .max_by_key(|(_, root, _)| root.components().count())
-            .map(|(name, root, rest)| Beneath {
+        let named = self.roots.iter().flat_map(|(name, root)| {
+            let given = self.given.get(name).unwrap_or(root);
+            [(name, root, given, root), (name, root, given, given)]
+        });
+        named
+            .filter_map(|(name, root, given, prefix)| {
+                let rest = path.strip_prefix(prefix).ok()?;
+                Some((name, root, given, prefix.components().count(), rest))
+            })
+            .max_by_key(|(_, _, _, depth, _)| *depth)
+            .map(|(name, root, given, _, rest)| Beneath {
                 name,
                 root,
+                given,
                 rest: rest.to_owned(),
                 read_only: self.read_only.contains(name),
             })
@@ -224,8 +251,11 @@ impl MountRoots {
 pub struct Beneath<'a> {
     /// The root's name.
     pub name: &'a str,
-    /// The root's canonical path.
+    /// The root's canonical path, as the agent found it when it started.
     pub root: &'a Path,
+    /// The root's path as its flag gave it: what a runtime that resolves the root at each
+    /// start opens.
+    pub given: &'a Path,
     /// The rest of the path below the root: relative, empty for the root itself.
     pub rest: PathBuf,
     /// The root was given as `--mount-root-ro`: nothing beneath it may be mounted

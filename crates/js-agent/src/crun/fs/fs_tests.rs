@@ -1,4 +1,4 @@
-//! [`Fs`]: the directory of the runs' mounts and the roots opened when the agent starts, the
+//! [`Fs`]: the directory of the runs' mounts and the roots checked when the agent starts, the
 //! lookups of host paths on the pool, an assembly asked once and taken once, a discard, and
 //! the check after a job, with the fakes of [`super::tests`].
 
