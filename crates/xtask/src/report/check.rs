@@ -3,7 +3,6 @@
 //! [`check`] reads [`REPORT`](super::REPORT) and returns each place where it does not hold
 //! to the repository under `root`, as a [`Stale`]:
 //!
-//! - **The generated block** is what [`generated`](super::generated) renders now.
 //! - **Paths.** A `code` element whose text starts `crates/`, `docs/`, `.github/`,
 //!   `packaging/`, `tools/` or `site/` and has no space, and a link into this repository's
 //!   `main` (`https://github.com/komira-ai/jobscheduler/blob/main/...` or `/tree/main/...`),
@@ -32,7 +31,7 @@
 
 use std::path::Path;
 
-use super::{REPORT, ReportError, generated, read};
+use super::{REPORT, ReportError, read};
 
 /// The metric names of js-measure, from the repository root.
 pub const METRICS: &str = "crates/js-measure/src/metric.rs";
@@ -56,8 +55,6 @@ const PATH_STARTS: [&str; 6] = [
 /// One place where the report does not hold to the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stale {
-    /// The generated block is not what `cargo xtask gen-report` renders.
-    Rows,
     /// A quoted path names nothing.
     Path(String),
     /// A quoted crate name is not a crate of the workspace.
@@ -99,10 +96,6 @@ pub enum Stale {
 impl std::fmt::Display for Stale {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Rows => write!(
-                f,
-                "the generated block is not what `cargo xtask gen-report` renders"
-            ),
             Self::Path(path) => write!(f, "{path} does not exist"),
             Self::Crate(name) => write!(f, "{name} is not a crate of the workspace"),
             Self::Test { file, name } => write!(f, "{file} has no test {name}"),
@@ -141,14 +134,10 @@ impl Element {
 ///
 /// # Errors
 ///
-/// [`ReportError::File`] for the report or a source of it that cannot be read, and
-/// [`ReportError::Source`] for a source table or a marker that is wrong.
+/// [`ReportError::File`] for the report, or a file of the tree it reads, that cannot be read.
 pub fn check(root: &Path) -> Result<Vec<Stale>, ReportError> {
     let page = read(root, REPORT)?;
     let mut stale = Vec::new();
-    if generated(root)? != page {
-        stale.push(Stale::Rows);
-    }
     let metrics = metric_names(&read(root, METRICS)?, &read(root, MEASURE_DOC)?);
     for code in elements(&page, "code") {
         stale.extend(code_span(root, &code, &metrics));

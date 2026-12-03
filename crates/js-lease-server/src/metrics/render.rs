@@ -2,8 +2,10 @@
 //! the Prometheus text format, every family with its `HELP` and `TYPE` lines and in a fixed
 //! order, so the same state renders the same text.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use js_jobs::JobState;
@@ -13,10 +15,10 @@ use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
 
 use super::{
-    AGENT_ROUTES, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
+    AGENT_ROUTES, Acquires, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
     SUBMIT_PHASES, TABLES_FROM,
 };
-use super::{placement, requests};
+use super::{ends, placement, requests};
 use crate::hosts::mark_text;
 
 /// The states of jobs that have not ended, in the order they are written. A scrape reads no
@@ -256,6 +258,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help =
         "Jobs that ended in a way that retries with no attempt left under their retry policy.";
     counter(&mut out, "js_job_attempts_exhausted_total", help, exhausted);
+    ends::write(&mut out, &recorder.ends);
     let failed = recorder.store_write_failures.load(Ordering::Relaxed);
     let help = "Passes over the job tables the server makes itself (the job pass, a placement, a heartbeat's job listing) that failed, so their write did not commit.";
     counter(&mut out, "js_store_write_failures_total", help, failed);
@@ -616,5 +619,51 @@ fn curves(out: &mut String, view: &CurveView) {
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));
+    }
+}
+
+impl Recorder {
+    /// The callback answers counted, by result, in the order of [`CALLBACK_RESULTS`].
+    #[cfg(test)]
+    pub(crate) fn callbacks(&self) -> [u64; 4] {
+        self.callbacks
+            .each_ref()
+            .map(|count| count.load(Ordering::Relaxed))
+    }
+
+    /// The starts an agent refused, by host and refusal code label.
+    pub(super) fn start_refusals(&self) -> BTreeMap<(String, String), u64> {
+        self.start_refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The jobs unknown to the store first listed, and the beats the guard held, each by
+    /// host.
+    pub(super) fn unknown(&self) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+        let read = |counts: &Mutex<BTreeMap<String, u64>>| {
+            counts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
+        (read(&self.unknown_found), read(&self.unknown_guarded))
+    }
+
+    /// The refusals counted, by host and reason.
+    pub(super) fn refusals(&self) -> BTreeMap<(String, &'static str), u64> {
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The pools the scaler asked a provider for, each with what it asked.
+    pub(super) fn acquires(&self) -> BTreeMap<String, Acquires> {
+        self.acquires
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
