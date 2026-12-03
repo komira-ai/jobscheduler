@@ -19,7 +19,7 @@ use js_jobs::{Booked, JobId, JobSpec, JobState, Needs, NewJob, Retention};
 use js_registry::Credential;
 use js_state::ManualClock as StoreClock;
 use js_testkit::dir::TestDir;
-use js_types::{HostId, Resources};
+use js_types::{Clock, HostId, Resources};
 use serde_json::json;
 
 use super::engine_rig::{GIB, reading};
@@ -39,13 +39,20 @@ const MEMORY: u64 = 251 * GIB;
 /// How long the oldest job has waited when the new server starts.
 const WAITED: Duration = Duration::from_secs(700);
 
-/// The agent pool of up to `machines` hosts of [`CORES`] and [`MEMORY`].
+/// The agent pool of up to `machines` hosts of [`CORES`] and [`MEMORY`], which sets no
+/// `memory_schedulable_percent`.
 fn pool(machines: usize) -> String {
+    pool_at(machines, "")
+}
+
+/// [`pool`] with `percent`, a `memory_schedulable_percent` line or nothing.
+fn pool_at(machines: usize, percent: &str) -> String {
     format!(
         r#"
 name = "burst"
 class = "burst-host"
 max_machines = {machines}
+{percent}
 
 [shape]
 cpu_millis = {CORES}
@@ -83,8 +90,13 @@ struct Server {
 impl Server {
     /// The server named `name`, started now.
     fn start(name: &str, machines: usize, clock: &Arc<StoreClock>, jobs: &Arc<ServerJobs>) -> Self {
+        Self::start_over(name, &pool(machines), clock, jobs)
+    }
+
+    /// The server named `name` over the agent pool `pool`, started now.
+    fn start_over(name: &str, pool: &str, clock: &Arc<StoreClock>, jobs: &Arc<ServerJobs>) -> Self {
         let dir = scratch(name);
-        let config = config_of(dir.path(), &pool(machines), &[]);
+        let config = config_of(dir.path(), pool, &[]);
         let shared = SharedClock::new(OneClock(Arc::clone(clock)));
         let (agents, _) = assemble_placed(
             config.agents,
@@ -147,8 +159,13 @@ impl Server {
 
 /// Queues the job `id` asking for `cpu_millis` and a GiB.
 fn queue(jobs: &ServerJobs, id: &str, cpu_millis: u64) -> JobId {
+    queue_sized(jobs, id, cpu_millis, GIB)
+}
+
+/// Queues the job `id` asking for `cpu_millis` and `memory_bytes`.
+fn queue_sized(jobs: &ServerJobs, id: &str, cpu_millis: u64, memory_bytes: u64) -> JobId {
     let spec = JobSpec {
-        needs: Needs::Shape(Resources::new(cpu_millis, GIB, 0, None).unwrap()),
+        needs: Needs::Shape(Resources::new(cpu_millis, memory_bytes, 0, None).unwrap()),
         ..spec()
     };
     let new = NewJob {
@@ -258,4 +275,157 @@ fn a_host_of_sub_core_jobs_is_closed_to_a_restarted_server_until_its_first_readi
     again.beat("host-000", &welcome, reading(1, 40_000, 60 * GIB));
     again.tick();
     assert_eq!(state(&stopped.jobs, &stopped.oldest), JobState::Placed);
+}
+
+/// What 90 percent of [`MEMORY`] books, the share a pool that sets no
+/// `memory_schedulable_percent` (or sets 90) books.
+fn ninety() -> u64 {
+    js_types::MemoryPercent::POOL_DEFAULT.of(MEMORY)
+}
+
+impl Server {
+    /// The memory the next pass holds `host` to, the limit of both its flat booked-memory test
+    /// and its memory-curve test (the room's memory capacity, read from the offer), and the
+    /// memory the engine's scheduler books on it (`js_host_memory_capacity_bytes`); `None` for
+    /// either the server does not have.
+    fn memory_limits(&self, jobs: &ServerJobs, host: &str) -> (Option<u64>, Option<u64>) {
+        let placer = self.agents.placer.as_ref().unwrap();
+        let now = self.agents.clock.now();
+        let offered = self.agents.offered(jobs, placer, now).unwrap();
+        let host = HostId::new(host).unwrap();
+        let room = offered.open.get(&host).and_then(|offer| offer.capacity);
+        let engine = placer.telemetry().hosts.get(&host).cloned();
+        (
+            room.map(|capacity| capacity.memory_bytes),
+            engine.map(|load| load.memory_capacity_bytes),
+        )
+    }
+}
+
+/// The job tables on a store clock 5000 s in, with no job.
+fn empty_tables() -> (Arc<StoreClock>, Arc<ServerJobs>) {
+    let clock = Arc::new(StoreClock::default());
+    clock.advance(Duration::from_secs(5_000));
+    let (_, jobs) = tables_on(Arc::clone(&clock), Retention::DEFAULT);
+    (clock, Arc::new(jobs))
+}
+
+/// Asserts that a server started with its pool at `memory_schedulable_percent = 100` holds a
+/// host that reports [`MEMORY`] to all of it: the room the pass holds a placement to (the limit
+/// of the flat booked-memory test and of the memory-curve test) and the engine's scheduler both
+/// book [`MEMORY`], and a job asking for all of it is placed. A host this server took the hello
+/// of was booked so before the fix too: this guards that path while the restart tests below
+/// change the room's source.
+#[test]
+fn a_start_at_100_percent_books_all_a_host_reports() {
+    let (clock, jobs) = empty_tables();
+    let server = Server::start_over(
+        "share_fresh",
+        &pool_at(1, "memory_schedulable_percent = 100"),
+        &clock,
+        &jobs,
+    );
+    server.hello("host-000");
+    let limits = server.memory_limits(&jobs, "host-000");
+    assert_eq!(limits, (Some(MEMORY), Some(MEMORY)));
+    let all = queue_sized(&jobs, "job-all", 1000, MEMORY);
+    server.tick();
+    assert_eq!(state(&jobs, &all), JobState::Placed);
+}
+
+/// Asserts that a server started at `memory_schedulable_percent = 100` over the job tables a
+/// server at 90 wrote books all of what a host reports, though the host's `node/` row was
+/// written at its hello to the server at 90 and no hello has reached the new one: both the room
+/// a pass holds a placement to and the engine's scheduler book [`MEMORY`], and a job asking for
+/// all of it is placed. It catches the room read from the share the row was written at (90%,
+/// which leaves the job queued while the scheduler books 100%).
+#[test]
+fn a_restart_at_100_percent_books_all_of_a_host_whose_row_a_server_at_90_wrote() {
+    let (clock, jobs) = empty_tables();
+    let before = Server::start_over("share_before", &pool_at(1, ""), &clock, &jobs);
+    before.hello("host-000");
+    assert_eq!(
+        before.memory_limits(&jobs, "host-000"),
+        (Some(ninety()), Some(ninety()))
+    );
+    drop(before);
+    clock.advance(Duration::from_secs(1));
+    let full = pool_at(1, "memory_schedulable_percent = 100");
+    let again = Server::start_over("share_again", &full, &clock, &jobs);
+    let all = queue_sized(&jobs, "job-all", 1000, MEMORY);
+    again.tick();
+    assert_eq!(
+        again.memory_limits(&jobs, "host-000"),
+        (Some(MEMORY), Some(MEMORY))
+    );
+    assert_eq!(state(&jobs, &all), JobState::Placed);
+}
+
+/// Asserts the same of a host whose session the new server took from its row, as a server
+/// started with `--boot resume` does at the host's first beat to it
+/// ([`crate::agent_api::rows::refresh`]): the registry holds the host live with no hello, and
+/// both limits are [`MEMORY`]. It catches the room of an adopted host read from its row's share.
+#[tokio::test]
+async fn a_host_adopted_from_a_row_written_at_90_is_booked_at_100() {
+    let (clock, jobs) = empty_tables();
+    let before = Server::start_over("share_adopt_before", &pool_at(1, ""), &clock, &jobs);
+    before.hello("host-000");
+    drop(before);
+    clock.advance(Duration::from_secs(1));
+    let full = pool_at(1, "memory_schedulable_percent = 100");
+    let again = Server::start_over("share_adopt_again", &full, &clock, &jobs);
+    let host = HostId::new("host-000").unwrap();
+    crate::agent_api::rows::refresh(&again.agents, &host)
+        .await
+        .unwrap();
+    let held = again.agents.registry.hosts();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].state, js_registry::HostState::Live);
+    assert_eq!(
+        again.memory_limits(&jobs, "host-000"),
+        (Some(MEMORY), Some(MEMORY))
+    );
+    let all = queue_sized(&jobs, "job-all", 1000, MEMORY);
+    again.tick();
+    assert_eq!(state(&jobs, &all), JobState::Placed);
+}
+
+/// The lines the start of a server named `name` over the agent pool `pool` logs that say the
+/// share of each host's memory its placement engine books.
+fn share_logged(name: &str, pool: &str) -> Vec<String> {
+    let (clock, jobs) = empty_tables();
+    let lines = crate::api::rig::Lines::default();
+    crate::api::rig::process_sink();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let server = Server::start_over(name, pool, &clock, &jobs);
+    drop(guard);
+    drop(server);
+    let text = lines.take();
+    let message = "the placement engine books this share of the memory each host reports";
+    let logged = text.lines().filter(|line| line.contains(message));
+    logged
+        .map(|line| line[line.find(message).unwrap()..].to_owned())
+        .collect()
+}
+
+/// Asserts that a server's start logs, once, the share of each host's memory its placement
+/// engine books, as the pool sets it: 100 for a pool at `memory_schedulable_percent = 100`, and
+/// 90 for a pool that sets none. It catches a start that does not say the share, and one that
+/// says another share than the engine is given (the default where the pool sets 100).
+#[test]
+fn a_start_logs_the_share_the_engine_books() {
+    let message = "the placement engine books this share of the memory each host reports";
+    let full = pool_at(1, "memory_schedulable_percent = 100");
+    assert_eq!(
+        share_logged("share_logged_full", &full),
+        [format!("{message} memory_schedulable_percent=100")]
+    );
+    assert_eq!(
+        share_logged("share_logged_default", &pool_at(1, "")),
+        [format!("{message} memory_schedulable_percent=90")]
+    );
 }

@@ -152,6 +152,12 @@ same way (0, 101, a negative number or a word is refused at the check that reads
 | a `[[pool]]` of the `--config` file | the memory of each host of a joined pool, and the floor memory (1 GiB) of an elastic pool |
 | the agent pool file (`--agent-pool-config`; top level, before `[shape]`) | the memory of each host the pool books |
 
+The percent in force is the one the running server read. A host whose session the server takes from the job store's `node/` row
+(started again with `--boot resume`, or a host whose hello another server took) is held to this server's percent of what the host
+reported from the first pass, with no new hello, though the row was written at the percent of the server that took the hello. The
+server logs the share the placement engine books at start (`memory_schedulable_percent=N`), and `js_host_memory_capacity_bytes`
+shows what that share comes to on each host.
+
 **A host's capacity is what it reports.** A registered host is booked at the CPU, memory, GPUs and disk its hello reports, less or more
 than the pool's `[shape]`: a host that reports less (a node that lost a DIMM, say) joins and is booked at what it has, and a host that
 reports more is booked at what it has too. The `[shape]` numbers are no floor and no ceiling; they are booked only for a host that has

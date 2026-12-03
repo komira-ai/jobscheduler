@@ -67,6 +67,9 @@ pub(crate) struct RowsRead {
     /// The shape the engine places each live row's host as ([`engine_shape`]), for the rows
     /// that have one.
     engines: BTreeMap<HostId, Shape>,
+    /// The shape each live row's host is held to at its pool's memory percent now
+    /// ([`placed_shape`]), for the rows that have one.
+    placed: BTreeMap<HostId, Shape>,
     /// The `taint/` rows, by host.
     taints: BTreeMap<HostId, HostTaint>,
     /// The hosts a `hostmark/` row marks.
@@ -111,9 +114,12 @@ pub(super) fn booked_capacity(shape: &Shape, claim: Option<&Shape>) -> Capacity 
     }
 }
 
-/// What the pass knows of one host before it is offered: its booked shape, its claim, and
-/// whether it serves.
+/// What the pass knows of one host before it is offered: the shape it is held to, its claim,
+/// and whether it serves.
 struct Seen<'a> {
+    /// What the host can be booked, its memory cut to its pool's memory percent as this server
+    /// read it: for a host known by its row, never the share the row was written at
+    /// ([`placed_shape`]).
     shape: &'a Shape,
     claim: Option<&'a Shape>,
     open: bool,
@@ -133,11 +139,16 @@ fn engine_shape(agents: &Agents, row: &NodeRow) -> Option<Shape> {
     agents.registry.told_shape_in(&record.pool, claim)
 }
 
-/// The row's view of a host, placed by the engine as `engine` ([`engine_shape`]): open when the
-/// host serves. `None` for a row the engine places no host of.
-fn seen_by_row<'a>(row: &'a NodeRow, engine: Option<&'a Shape>) -> Option<Seen<'a>> {
+/// The row's view of a host, held to `placed` ([`placed_shape`]) and placed by the engine as
+/// `engine` ([`engine_shape`]): open when the host serves. `None` for a row the engine places
+/// no host of.
+fn seen_by_row<'a>(
+    row: &'a NodeRow,
+    placed: Option<&'a Shape>,
+    engine: Option<&'a Shape>,
+) -> Option<Seen<'a>> {
     let record = &row.record;
-    let (shape, engine) = record.shape.as_ref().zip(engine)?;
+    let (shape, engine) = placed.zip(engine)?;
     let state = &record.state;
     Some(Seen {
         shape,
@@ -145,6 +156,24 @@ fn seen_by_row<'a>(row: &'a NodeRow, engine: Option<&'a Shape>) -> Option<Seen<'
         open: state.phase == Phase::Serving,
         engine: Some(engine),
     })
+}
+
+/// The shape the host of `row` is held to: what its claim reports, its memory cut to its pool's
+/// memory percent as this server read it ([`js_registry::Registry::placement_shape_in`]); the
+/// row's own numbers for a row that keeps no claim. `None` for a row with no booked shape, or of
+/// a pool this server does not serve.
+///
+/// The row's own shape is not read for its numbers: the hello cut it to the percent of the
+/// server that took it, and a server started again at another percent takes the session over
+/// from the row without a hello ([`js_registry::Registry::adopt`]), so it would hold the host
+/// to the old share.
+fn placed_shape(agents: &Agents, row: &NodeRow) -> Option<Shape> {
+    let record = &row.record;
+    let shape = record.shape.as_ref()?;
+    let claim = record.claim.as_ref();
+    agents
+        .registry
+        .placement_shape_in(&record.pool, shape, claim)
 }
 
 /// Whether the registry's record of a host, as `view` shows it at `now`, leaves it open: no
@@ -198,6 +227,10 @@ impl Agents {
             .iter()
             .filter_map(|(host, row)| Some((host.clone(), engine_shape(self, row)?)))
             .collect();
+        let placed = live
+            .iter()
+            .filter_map(|(host, row)| Some((host.clone(), placed_shape(self, row)?)))
+            .collect();
         let taints = jobs.host_taints().map_err(|error| error.to_string())?;
         let marks = jobs.host_marks().map_err(|error| error.to_string())?;
         let unclean = jobs.unclean_nodes().map_err(|error| error.to_string())?;
@@ -208,6 +241,7 @@ impl Agents {
         let read = Arc::new(RowsRead {
             live,
             engines,
+            placed,
             taints,
             marks: marks.into_keys().collect(),
             unclean,
@@ -225,6 +259,7 @@ impl Agents {
         let RowsRead {
             live,
             engines,
+            placed,
             taints,
             marks,
             unclean,
@@ -269,7 +304,7 @@ impl Agents {
             // A host is offered because it has a live row or the registry holds it live, so
             // one with no row has a view.
             let seen = match row {
-                Some(row) => seen_by_row(row, engines.get(host)),
+                Some(row) => seen_by_row(row, placed.get(host), engines.get(host)),
                 None => view.map(|view| Seen {
                     shape: &view.shape,
                     claim: view.claim.as_ref(),

@@ -276,6 +276,10 @@ fn placed_in(
     // memory the pool's percent says (every pool's is the first's: `check_more`); the
     // registry books each host's whole booked memory.
     let (pool, memory) = split(pool);
+    info!(
+        memory_schedulable_percent = memory.get(),
+        "the placement engine books this share of the memory each host reports"
+    );
     let placer = placer(backfill, load, (memory, cold, curves), cold_on, clock);
     let later: Vec<_> = more.into_iter().map(|more| split(more.pool).0).collect();
     let pools = (pool, later);
