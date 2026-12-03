@@ -9,7 +9,7 @@ a run's CPU learned as it would have run on a host with room for it (section 2, 
 the `shadow` table's three columns, a curve arm of the replay that learns from the series the trace carries, the replay
 on held-out days (`js-cpu-replay run --learn-days`), under `shadow` and `on` the record of what each placement predicted and its
 report (`js-cpu-replay predicted`, section 5, "Predicted against used"), the kind's curve of section 4 for a class with
-none (`--placement-kind-curves`, `shadow` by default), and under `shadow` and `on` the memory shadow of section 2
+none (`--placement-kind-curves`, `on` by default), and under `shadow` and `on` the memory shadow of section 2
 ("Memory over time, in shadow"). The decide-in-shadow line of section 4 for CPU is built under
 `--placement-curves shadow` (`crates/js-sched-placer/src/curve_shadow.rs`). Not yet run: the replay on the farm's
 recorded days.
@@ -168,7 +168,7 @@ B_n(H) = clamp( tail )          the slot "from 128 s on", once a kept run lasted
 clamp(x) = min( max(x, 250m), node_cores )      node_cores = the largest host's cores (sizes_profile.rs, curve_of)
 ```
 `slot_mean(s)` is the decayed mean of the slot over the kept runs that reached it, each weighted by the age of its end
-(`profile.rs`). A running job is charged by survival from the runs that reached its own slot, however few (section 3);
+(`profile.rs`). A running job is charged each slot's mean, of the runs still running there, however few (section 3);
 one whose own slot no run reached has outlived them and is charged its flat number.
 - **Why the mean of each slot, not its 90th percentile (REPLAY, below).** While the checks gated the curve, only a
   shaped class booked one, and its 90th percentile per slot was its burst where the burst came. Booked for every
@@ -306,7 +306,7 @@ learned less with every full host, the opposite of what the reading corrects.
     victim, which may be another job.
   - The agent reports that kill as an ordinary exit: "a node short of memory is not the booking's fault"
     (`crates/js-agent/src/crun/spec.rs:225-241`). So no class learns from it.
-- **So memory books today's figure in every mode** (except on the memory curve hosts under `on`, every curve host unless `--memory-curve-hosts` narrows them,
+- **So memory books today's figure in every mode** (except on the memory curve hosts under `on`, every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory unless `--memory-curve-hosts` narrows them,
   [memory-over-time.md](memory-over-time.md)). That was the largest non-file peak over the last 257 to 288
   runs, times 1.2 plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, never below the class's kill floor
   (komira-ai/jobscheduler#1035); it is now the larger of the 95th percentile of the last 32 runs' peaks and the heavy mode that came back over the
@@ -323,26 +323,35 @@ Built under `shadow` and `on` (`crates/js-sched-placer/src/memory_shadow.rs`, `c
 Beside the flat memory booking, which still places every job, the job service computes what a booking that follows
 each class's memory profile would allow. Nothing it computes reaches a placement, a refusal, a commit or an agent:
 no job is placed, moved, throttled or killed by it, and the start path is unchanged.
-- **A class's memory curve** (`MemoryCurve::of`): for each 2 s slot of the first 128 s, the load-weighted 90th
-  percentile of the slot's largest second over the class's kept runs, and from 128 s on the 90th percentile of the
-  runs' peaks after 128 s (`Profile::tail_p90`; the tail mean is no bound on what a run holds at once). Each slot
-  takes the flat booking's margin (`1.2 x p90 + 128 MiB`) and is held to at most the class's flat memory booking. A
-  slot fewer than 4 kept runs reached books the flat booking. **A class with too little history books flat:** until
-  its memory profile has scored 16 runs (24 kept), it has no curve.
+- **A class's memory curve** (`MemoryCurve::of`): the rows [memory-over-time.md](memory-over-time.md) charges a job by
+  (section 2, "The per-slot charge"), so the shadow and the booking by memory charge judge one rule. Its booking at
+  each 2 s slot of the first 128 s is what a job at age 0 is charged there: the 90th percentile by run (each run its
+  decay weight, nearest rank) of the slot's largest second over the kept runs that reached it, and from 128 s on of
+  the peaks after 128 s of the runs that lasted past it; with the flat booking's margin (`1.2 x p90 + 128 MiB`),
+  held to at most the class's flat memory booking, at a slot one kept run reached as at one many did, and 0 at a
+  slot none reached. **A class with too little history books flat:** until its memory profile has scored 16 runs
+  (24 kept), and while its held-out check holds a miss, the shadow reads no curve for it (the booking by memory
+  charge reads it from its first kept run).
 - **A host's projection:** 65 slots (64 of 2 s, then from 128 s on), `P(k) = sum_j M_j(k) + R`. A running job is
-  projected to hold its class's booking at the slot it will be in, unweighted by survival (memory a job may still
-  hold is held in full); nothing at a slot no kept run reached (every run of its class had ended by then); and its
-  flat booking throughout once it has outlived its class's recorded runs, when its class has no curve, or when it
-  named its memory. `R` is what the host's last reading (at most 15 s old) showed beyond `sum_j M_j(0)`, carried to
-  every slot: a job above its profile, or anything else on the host, counts against every slot.
+  projected at each slot ahead as the memory charge charges it (`MemoryCurve::ahead` at its age, each slot the
+  larger of the row there and at the next while the job is partway into a slot of its age); and its flat booking
+  throughout when its class has no curve here, or when it named its memory. At every slot it is at least what its
+  agent last reported it holds (a report at most 15 s old, from its own host), never above its flat booking, as the
+  memory charge takes it. `R` is what the host's last reading (at
+  most 15 s old) showed beyond `sum_j M_j(0)`, carried to every slot: a job above its profile, or anything else on
+  the host, counts against every slot.
 - **The fit rule, with its margin:** a queued job fits a host by curve when `P(k) + B(k)` is within the memory the
-  room holds the host to at every slot, `B` being its own curve's booking (unweighted, its whole curve), and the
-  room has space for it on every other axis. The scheduler's load test is not run for it.
+  room holds the host to at every slot, `B` being its own curve's booking (the row of a job at age 0), at its tail
+  slot at least what the live job of its class in its tail that holds the most reports holding (never above its
+  flat booking), as the memory charge takes it, and the room has space for it on every other axis. The scheduler's load test is not run for it.
 - **Per decision:** a job placed nowhere while its curve fitted a host the flat memory booking refused starts a
   time; its placement then counts `sooner`, and logs `placement curves: a job's memory curve would have placed it
   sooner` with `job`, `class`, `host`, `sooner_ms`. A placement whose curve does not fit the chosen host counts
   `later` and logs `... would not have placed it on its host` with the first `slot` over. Every other placement on a
-  host with a memory capacity counts `same`. Lines go to the target `js_sched_placer::sizes::profile`.
+  host with a memory capacity counts `same`. Lines go to the target `js_sched_placer::sizes::profile`. A `later`
+  placement on a host whose memory the walk judged by the memory charge under `on` is one the charge admitted and
+  the shadow refused; it is counted apart as well (`js_memory_curve_on_admitted_shadow_refused_total`), so the two
+  rules disagreeing shows.
 - **Per host:** each reading is compared with the projection the last walk made of its moment, and one above it
   counts too low, by how much, and logs `placement curves: a host held more memory than its jobs' memory curves
   projected` with `host`, `projected_mib`, `measured_mib`, `ahead_ms`. The measure is the host's non-file memory,
@@ -391,17 +400,20 @@ Slots `k` are 0 to 63 (2 s each, the next 128 s) and `H` (from 128 s on). A job 
 that applies:
 ```
 flat job:                                   C_j(k) = flat_j                                  every k and H
-curve job, i_j < 64, slot_runs(i_j) >= 1    (its own age is inside the recorded runs), with w(x) = x / slot_runs(i_j):
-    k < 64, s < 64:                         C_j(k) = B_j(s)  * w(slot_runs(s))           0 where no run reached s
-    k < 64, s >= 64, or k = H:              C_j(k) = B_j(H)  * w(tail_runs)              past 128 s
+curve job, i_j < 64, slot_runs(i_j) >= 1    (its own age is inside the recorded runs):
+    k < 64, s < 64:                         C_j(k) = B_j(s)                              0 where no run reached s
+    k < 64, s >= 64, or k = H:              C_j(k) = B_j(H)                              0 where no run lasted past 128 s
 curve job otherwise                         (past 128 s already, or past its recorded runs):
                                             C_j(k) = B_j(H) if i_j >= 64, else flat_j     every k and H
 ```
-- `w` is never a division by 0: a job whose own age slot no kept run reached takes the last case.
-- `w(x)` is at most 1, since no more runs reach a later age than an earlier one.
+- `B_j(s)` is the mean of the runs still running at `s`, and a running job is charged it unweighted: a job charged at
+  slot `s` is one still running there, so the runs that had ended by `s` are not counted as using nothing. (It was
+  first weighted by the share of runs that lasted to `s`, `slot_runs(s) / slot_runs(i_j)`. A young job of a class
+  of mostly short runs was then charged a sliver of its long runs' use, and many such jobs fitted a host on paper and
+  ran together.)
 - A slot no kept run reached charges 0. The class's runs had all ended by then.
-A job that books flat is charged the same way, its flat number standing for `B_j` at every slot, with the survival of
-its class's profile (`Curve::level`): every class keeps a profile under `shadow` and `on`, whatever its checks, so
+A job that books flat is charged the same way, its flat number standing for `B_j` at every slot its class's runs
+reached and 0 after (`Curve::level`): every class keeps a profile under `shadow` and `on`, whatever its checks, so
 only a job that named its CPU, whose class has no profile yet, or whose start the placer has not read yet (its age is
 unknown) is charged its flat number at every slot.
 The host's booked CPU, with the reading faded into it, is then:
@@ -469,10 +481,10 @@ A job `n` fits host `h` when both hold:
     turn jobs away, never use the cores a past burst frees, which is the point (question 2).
   - On a host not named in `curve_hosts`, and in `off` and `shadow`, both checks stay as they are.
 - **The new job is charged its whole curve,** unweighted. It is the job being admitted, and its burst is what the
-  test is for. Once placed, it is a running job and is weighted by survival like the others.
+  test is for. Once placed, it is a running job and is charged like the others.
 - **With every class flat and no profile kept** (a job that named its CPU, a class not yet seen), every `C_j` and
   `B_n` is constant and the reading reads the same at every slot, so rule 1 reads `L_h(0) + flat_n <= cap` at every
-  slot. A flat job of a class with a profile is charged by its class's survival, and the reading fades, so `on`
+  slot. A flat job of a class with a profile is charged nothing past its class's last run, and the reading fades, so `on`
   then refuses less than `shadow` on a host whose jobs are near their class's end or read below their charges. That is today's slot-0 test with the flat numbers. `L_h(0)` is at least the sum of the bookings at the default
   `cpu_floor_permille` of 1000, since `F_covered`, `U_seen` and `U_unseen` count every job once, so the flat sum check adds nothing to it. Since best fit
   (below), `on` offers a job the curve host with the lowest resulting peak first, so it can place a job on another
@@ -483,8 +495,9 @@ A job `n` fits host `h` when both hold:
     So until it starts, `on` can refuse a host whose reading is above its started jobs where `shadow` places.
 
 ### Current use: readings plus predicted remaining use
-- **Survival.** `slot_runs(s) / slot_runs(i)` is the share of the class's kept runs that reached age `s`, out of
-  those that reached the job's current age. A job whose class mostly ends at 40 s books little at 60 s. A job that
+- **Survival.** A job is charged at age `s` what the class's runs still running at `s` used: a job whose class mostly
+  ends at 40 s and sometimes runs to 80 s is charged, at 60 s, what those long runs used, since a job still
+  running then is one of them; it books nothing past the last run. A job that
   has outlived its recorded runs (no kept run reached its age) books its flat number at every slot until
   it ends.
 - **The reading fades into the predictions, both ways.** `E_h` is what the host's readings show beside its started
@@ -606,18 +619,20 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   and counted in `js_curve_classes` like any other class.
 - **Read.** A job whose class has a curve books its class's curve in every kind mode. If its class has none and its
   kind has one, the job has a kind curve (`crates/js-sched-placer/src/sizes_kind.rs`):
-  - Under `shadow` (the default) it books flat, as before. Its placement's prediction records the kind curve
+  - Under `shadow` it books flat, as before. Its placement's prediction records the kind curve
     (`CpuPrediction.kind_curve`, tag 12 of the prediction's bytes; `kind_curve_millis` on the wire). A placement with a
     kind curve logs one line, "placement curves: a job whose class has no passing curve has its kind's curve" (its
     words predate curves from a class's first run, and are kept so a search finds both releases' lines).
-  - Under `on` the kind curve is the job's curve. It books, is judged on the curve hosts, and charges the host's table
+  - Under `on` (the default) the kind curve is the job's curve. It books, is judged on the curve hosts, and charges the host's table
     while the job runs, as a class's curve does. The prediction's basis is that curve, and `kind_curve` says it came from
     the kind.
   - Under `off`, no kind is taught and no kind curve is read.
-- **Measured before `on`.** `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
+- **Measured, and `on` by the owner's ruling.** The owner ruled that every job is booked by a curve from its first
+  run, so `on` is the default: a job of a new class books its kind's curve from the kind's first kept run, as a class
+  books its own. `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
   a kind curve booked or would have booked, and how often those runs overran it (a peak more than 25% above the curve's
-  peak, the margin of check 3). It sets these against class curves. The switch to `on` waits until kind curves overrun
-  no more often than class curves.
+  peak, the margin of check 3). It sets these against class curves. Before the ruling, the switch to `on` was to wait
+  until kind curves overran no more often than class curves; the report now measures that beside `on`.
 - Memory curves stay the class's own. The memory shadow reads no kind curve.
 
 ### Farm-wide, before `on`
@@ -827,7 +842,7 @@ against them, not built in this one.
   the runs used, above a quarter of the host too.
 - **Survival.** For a running job of a class whose kept runs all end by 40 s, the slots past 40 s charge 0. A job
   whose own age no kept run reached charges its flat number at every slot; one whose own age any kept run reached is
-  charged by survival from them, one run as four.
+  charged what the runs still running at each slot used, one run as four.
 - **The tail.** A class with no kept run past 128 s books its flat number from 128 s on; one with one books its tail.
 - **From the first run.** A class with one clean run books a curve, not flat; adding runs changes the slots; a slot
   one run reached books from it, and nothing falls back to flat for want of runs; a class failing a check keeps its
@@ -962,7 +977,7 @@ against them, not built in this one.
 - **Memory curves (remaining maximum)** (question 4). In shadow the projection is per slot, not the remaining
   maximum: a job is projected to hold each slot's 90th percentile, and the margin and the residual carry the risk.
   Booking by it is designed and built in [memory-over-time.md](memory-over-time.md), on every curve host
-  unless `--memory-curve-hosts` narrows them.
+  whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory unless `--memory-curve-hosts` narrows them.
 - **A wait bound after which a job is tested with its flat number** (question 7). It placed the jobs that waited
   where their bursts did not fit.
 - **Throttling or killing on a wrong estimate.** Ruled out by the owner (`cpu-over-time.md` section 7).

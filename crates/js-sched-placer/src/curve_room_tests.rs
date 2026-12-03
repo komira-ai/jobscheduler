@@ -15,12 +15,11 @@ use js_types::{HostId, Resources, Shape};
 use super::{LiveJob, leaves_cpu, reading as folded};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
-    burst_at, busy_until, queued_falling_back, queued_of, run_booking, spec_of_class, teach,
-    without_series,
+    burst_at, busy_until, queued_of, run_booking, spec_of_class, teach, without_series,
 };
 
 #[path = "curve_room_fade_tests.rs"]
@@ -32,7 +31,7 @@ mod unread;
 /// The farm time of the walks, in milliseconds.
 pub(super) const NOW_MS: u64 = 5_000_000;
 
-const MIB: u64 = 1 << 20;
+pub(super) const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The cores a host of the tests has, times the slack: 96 800 m.
@@ -40,10 +39,7 @@ const LIMIT: u64 = 96_800;
 
 /// A host of 88 cores and 256 GiB.
 pub(super) fn shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    capped_shape(88_000, 256 * GIB)
 }
 
 /// An engine in mode `curves` that books by curve as `curve` says, over the hosts `names`.
@@ -156,7 +152,12 @@ pub(super) fn refusal(
 
 /// Each host of `names`, with three running jobs of 20 000 m with no class (60 000 m) and a job
 /// of `early` a second old; `early` and `late` taught. A job of either, flat, is 1000 m.
-fn bursts(settings: Settings, curve: CurveSettings, names: &[&str], tables: &Tables) -> Engine {
+pub(super) fn bursts(
+    settings: Settings,
+    curve: CurveSettings,
+    names: &[&str],
+    tables: &Tables,
+) -> Engine {
     let mut engine = engine_in(settings, curve, names);
     teach_bursts(&mut engine, tables);
     let early = queued_of(tables, "model", "early");
@@ -718,10 +719,7 @@ fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits()
 /// A host of 16 cores and 64 GiB: 17 600 m under the default slack, below the 22 000 m burst of
 /// `early`, which its runs used (22 cores, below the 88 cores of the largest host the engine knows).
 fn small_shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(16_000, 64 * GIB, 0, None).unwrap(), caps)
+    capped_shape(16_000, 64 * GIB)
 }
 
 /// The packed host `a` and the host `s` of [`small_shape`], with a job of no class booking
@@ -782,35 +780,6 @@ fn a_running_jobs_charge_is_held_to_its_hosts_cores() {
     let table = engine.book.tables[&host("s")].clone();
     assert_eq!((table.charges[9], table.charges[10]), (250, 16_000));
     assert_eq!(table.peak(), 16_000);
-}
-
-/// Asserts that a job that names its CPU books it flat (no curve, even of a class that passes its
-/// checks), and that a job whose own class is cold books flat though the class it falls back to
-/// is shaped. Catches a curve applied to a named CPU and a curve read from a fallback class.
-#[test]
-fn only_a_job_that_leaves_its_cpu_at_0_books_the_curve_of_its_own_class() {
-    let tables = Tables::new();
-    let mut engine = bursts(mode(Curves::On), CurveSettings::default(), &["a"], &tables);
-    let named = js_jobs::Needs::Shape(Resources::new(1_000, MIB, 0, None).unwrap());
-    let named = tables.submit_with("named", named, 600);
-    let (placed, _) = walk(&mut engine, std::slice::from_ref(&named), (&["a"], NOW_MS));
-    assert_eq!(
-        placed,
-        BTreeMap::from([(named.id, host("a"))]),
-        "a named CPU books flat"
-    );
-
-    let falling = queued_falling_back(&tables, "falls-back", ("cold", "early"));
-    let (placed, _) = walk(
-        &mut engine,
-        std::slice::from_ref(&falling),
-        (&["a"], NOW_MS),
-    );
-    assert_eq!(
-        placed.get(&falling.id),
-        Some(&host("a")),
-        "its own class is cold: flat"
-    );
 }
 
 /// Asserts which jobs leave their CPU at 0: one that names no CPU (sized from its class), also

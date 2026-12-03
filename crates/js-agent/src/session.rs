@@ -109,10 +109,13 @@
 //!   that is down) and an answer that never came (a transport error, a reply later than the
 //!   transport's limit) are not. Once the server has not been heard for the silence bound
 //!   the worker's lifecycle stops starting work (it ends the jobs that wait to start and
-//!   refuses new starts) and keeps its running jobs.
-//!   A welcome whose grace plus the stop grace the bound does not outlast ends the session
-//!   with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]): such a bound
-//!   could refuse the starts of a host the server still counts as present.
+//!   refuses new starts). Its jobs it stops at the job bound, which counts from a second
+//!   stamp ([`Worker::applied`]) made at a 200 welcome or a 200 heartbeat answer only, the
+//!   answers the server counts its silence limit from; a 503 or a 409 does not move it. The
+//!   limit comes in the welcome ([`Worker::set_silence_limit`]); a welcome without it clears
+//!   it. A welcome whose grace plus the stop grace the bound does not outlast ends the
+//!   session with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]), and one
+//!   whose limit leaves no job bound beside the stop grace ends it naming `--stop-grace`.
 //! - A worker that has ended ends the session with [`Step::Failed`]. So does one that is
 //!   found gone without having said so (a reply that finds nobody to read the queue), and
 //!   one that has been inside a single order or step for longer than its calls can take
@@ -195,6 +198,7 @@ use crate::dispatch::Cell;
 use crate::exclusive::{Fields, Hold, PREPARE_TIMEOUT, Quiesce};
 use crate::health::Health;
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound::{self, DrainBound};
 use crate::lifecycle::handover::{self, Handover};
 use crate::logs::HostGrant;
 use crate::refused_body::{code_of, field_of, reason_of, supported_of};
@@ -251,7 +255,8 @@ pub enum Step {
     /// The agent ends: the server refused the host for good.
     Fatal(Fatal),
     /// The agent ends: the job worker is gone, so the jobs would run unsupervised; or the
-    /// silence bound is too short for the grace the welcome named.
+    /// silence bound is too short for the grace the welcome named, or the stop grace too long
+    /// for its silence limit.
     Failed(String),
 }
 
@@ -402,6 +407,15 @@ impl<'a> Session<'a> {
         let owner = rustix::process::geteuid().as_raw();
         let read = |root: &&Path| handover::read(root, owner);
         self.handover.as_ref().map_or(Handover::Absent, read)
+    }
+
+    /// What the state root says of an update's drain bound now (see
+    /// [`crate::lifecycle::drain_bound`]), in the state root the session looks in for a
+    /// handover; absent for a session given none.
+    pub fn drain_bound(&self) -> DrainBound {
+        let owner = rustix::process::geteuid().as_raw();
+        let read = |root: &&Path| drain_bound::read(root, owner);
+        self.handover.as_ref().map_or(DrainBound::Absent, read)
     }
 
     /// Whether the next process of the agent can adopt the runs of this session: it was given
@@ -743,8 +757,13 @@ impl<'a> Session<'a> {
     }
 
     fn registered(&mut self, welcome: &Welcome) -> Step {
-        let grace = |jobs: &Jobs<'_>| jobs.worker.check_grace(welcome.grace_ms);
-        if let Some(Err(why)) = self.jobs.as_ref().map(grace) {
+        let limit = welcome.silence_limit_ms.map(Duration::from_millis);
+        let checked = |jobs: &Jobs<'_>| {
+            jobs.worker.applied();
+            jobs.worker.check_grace(welcome.grace_ms)?;
+            jobs.worker.set_silence_limit(limit)
+        };
+        if let Some(Err(why)) = self.jobs.as_ref().map(checked) {
             return Step::Failed(why);
         }
         if let Some(cell) = self.dispatch {
@@ -802,6 +821,7 @@ impl<'a> Session<'a> {
         self.live = kept.then_some(live);
         match verdict {
             Verdict::Done => {
+                self.jobs.iter().for_each(|jobs| jobs.worker.applied());
                 self.told = self.saying.or(self.told);
                 self.down.taken();
                 self.beat_done(&answer.body, interval)

@@ -81,6 +81,8 @@ pub struct NativeSettings {
     put: Option<PutConfig>,
     /// The series each run records (`--cpu-series`, `--memory-series`).
     series: Series,
+    /// The name of the trees root among the mount roots (`--native-trees-root`).
+    trees_name: Option<String>,
 }
 
 impl NativeSettings {
@@ -223,6 +225,7 @@ impl NativeSettings {
             logs: LogPlan::new(DEFAULT_FILE_CAP),
             put: None,
             series: Series::default(),
+            trees_name: None,
         }))
     }
 
@@ -298,6 +301,23 @@ impl NativeSettings {
     #[must_use]
     pub fn put(&self) -> Option<&PutConfig> {
         self.put.as_ref()
+    }
+
+    /// The same settings with `name` as the name of the trees root among the mount roots
+    /// (`--native-trees-root`, [`crate::native_fs::trees_name`]): the runtime they make finds
+    /// every provider down while it is not mounted ([`super::NativeRuntime::with_trees_name`]).
+    #[must_use]
+    pub fn with_trees_name(self, name: Option<String>) -> Self {
+        Self {
+            trees_name: name,
+            ..self
+        }
+    }
+
+    /// The name of the trees root among the mount roots, when the agent has one.
+    #[must_use]
+    pub fn trees_name(&self) -> Option<&str> {
+        self.trees_name.as_deref()
     }
 
     /// The same settings with each run recording the series `series` names.

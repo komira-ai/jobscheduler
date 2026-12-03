@@ -17,9 +17,12 @@
 //!    the lease say why it is needed);
 //! 1. the lock, the record (if there is one) and the params agree; a record that breaks a rule
 //!    is `state_invalid` (1), except a record of another target that never took the host, which
-//!    is superseded, and one of an update whose rollback is complete in effect, which is
-//!    finished (see [`supersede`](super::supersede)): either is moved aside just before the new
-//!    record is first written (6), and named in the detail of the step's last line. The state
+//!    is superseded, one of an update whose rollback is complete in effect, which is
+//!    finished, and one the host has left for the release this order starts from (after a
+//!    force, `updater.after_force`, an update's record needs only the release link on that
+//!    release and no in-place request left), which is overtaken (see
+//!    [`supersede`](super::supersede)): each is moved aside just before the new record is
+//!    first written (6), and named in the detail of the step's last line. The state
 //!    directory is made, mode 0700, when it is not there, and so is every directory above it
 //!    that is not there, mode 0755: hostkeeper makes none, so a first install finds none (on a
 //!    Mac, not even `/Library/Application Support/js-agent`);
@@ -60,32 +63,42 @@
 //!    check that failed before it removes the record, so a check that fails during the wait
 //!    with a taint the restarted agent will not re-check (item 2) halts the step (76), the
 //!    cordon left in place. A drain bound that passes with a record still there defers (75,
-//!    `drain_bound`) as for a lease, and the detail names the runs.
+//!    `drain_bound`) as for a lease, and the detail names the runs. An update that drains under
+//!    its own bound (the record's `bounded_drain`, decided when the record is written: the previous
+//!    agent lists `drain-bound` on its `stops:` line, see [`bounded`]) waits at most
+//!    [`UPDATE_DRAIN_SECS`](super::UPDATE_DRAIN_SECS), counted from the first placement of its
+//!    cordon, and a host still busy then does not defer: the step succeeds with the cordon in
+//!    place, and its detail names the leases still running and the checks still owed, which the
+//!    cutover's stop ends.
 //!
-//! An update hands the runs over instead (`hands_over`, decided once, when the record is
-//! written, and kept in it as `handover`) on systemd with the crun runtime, the staged unit the
-//! same as the installed one, and a previous agent whose `--version` lists `handover` on its
-//! `stops:` line. A host whose flags file sets an egress ceiling (or cannot be read) hands over
-//! only when both the previous agent, which leaves the runs' network wiring in place, and the
-//! staged agent, which adopts it (and which the rollback stops in its turn), list
+//! An update hands the runs over instead (`hands_over`, decided once, when the record is written,
+//! and kept in it as `handover`) on systemd with the crun runtime, the staged unit the same as the
+//! installed one or different only in keys the new agent takes up at a plain start with the runs
+//! left in the unit's cgroup (the memory keys, and an `ExecStart` that differs only in
+//! `--supervisor-memory-min`: see [`plan_change`]), and a previous agent whose `--version` lists
+//! `handover` on its `stops:` line. A host whose flags file sets an egress ceiling (or cannot be
+//! read) hands over only when both the previous agent, which leaves the runs' network wiring in
+//! place, and the staged agent, which adopts it (and which the rollback stops in its turn), list
 //! `egress-handover` there too. On a Mac (launchd) an update hands over with the native runtime,
 //! the staged plist the same as the installed one, a previous agent and a staged agent that both
 //! list `native-handover` on their `stops:` line (the one the cutover stops leaves its runs, each
-//! under its own supervisor, and the one it starts adopts them; the rollback swaps the roles),
-//! and host flags that do not turn the VM backend on (`--vm-driver`; flags that cannot be read
-//! count as turning it on): a VM run is never adopted. Its record is written with no cordon and
-//! the step ends after 6, saying so in its detail; the owed checks of the running agent are not
-//! looked at (it finishes them before it hands over, see `cutover`).
+//! under its own supervisor, and the one it starts adopts them; the rollback swaps the roles), and
+//! host flags that do not turn the VM backend on (`--vm-driver`; flags that cannot be read count as
+//! turning it on): a VM run is never adopted. Its record is written with no cordon and the step
+//! ends after 6, saying so in its detail; the owed checks of the running agent are not looked at
+//! (it finishes them before it hands over, see `cutover`).
 //!
 //! The hand-over is made in place (decided at the same time, kept in the record as `in_place`,
 //! and only with `handover`) when both the previous release's agent and the staged release's
-//! agent list `in-place` on their `stops:` line: `cutover` and `rollback` then signal the
-//! running agent, which hands over and runs its program again as the same process, and never
-//! stop the unit. Otherwise the unit is stopped and started, which a systemd that starts a
+//! agent list `in-place` on their `stops:` line and the unit is the same: `cutover` and
+//! `rollback` then signal the running agent, which hands over and runs its program again as the
+//! same process, and never stop the unit. A changed unit is never handed over in place (the
+//! program runs again with its old command line, and the unit's settings wait for a start).
+//! Otherwise the unit is stopped and started, which a systemd that starts a
 //! service's first process in the unit's own cgroup (258 or newer; see [`crate::systemd`])
 //! refuses while the runs a stop leaves hold controllers in it: that way is taken only when
 //! `systemctl --version` is read and is older than 258, and every other host drains. The detail
-//! of the success says which hand-over it is.
+//! of the success says which hand-over it is and, for a changed unit, the keys that differ.
 //!
 //! An update that does not hand over drains, and a success of `prepare` says why in its detail
 //! (one fixed text per [`Drain`] cause, in the order `hands_over` checks them: on systemd the
@@ -105,19 +118,23 @@
 //!
 //! An update compares the unit the staged release carries with the one the previous release
 //! carried (the installed one, see [`plan`](crate::update_hook::plan)). A difference is recorded
-//! as the record's restart plan and named in the detail of the success; `cutover` acts on it.
+//! as the record's restart plan, every key that differs, and named in the detail of the success;
+//! `cutover` acts on it, and waits for an empty cgroup only on an update that drains.
 
+use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Duration;
 
 use js_client::{HostIdentity, host_key_problem};
 
 use crate::systemd;
+use crate::update_hook::unit_files::{UnitChange, plan_change};
 use crate::update_hook::{
     Class, Cordon, Done, Held, HostReading, Manager, Outcome, POLL_SECS, Params, PlanError, Reason,
-    Record, Report, SYSTEMCTL, UnitRestart, UpdateInfo, agent_in, plan,
+    Record, Report, SYSTEMCTL, UnitRestart, UpdateInfo, agent_in,
 };
 
+use super::bounded;
 use super::host_setup::set_up;
 use super::supersede::{judge, noted, set_aside};
 use super::{Env, OnLease, check, failure, open_unchecked, save, success};
@@ -174,8 +191,11 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
         }
     };
     check_agent(env, params)?;
-    let restart = staged_unit(env, params)?;
-    let verdict = hands_over(env, params, restart.as_ref());
+    let change = staged_unit(env, params)?;
+    // The previous agent's `stops:` words, read at most once: the hand-over and the bound of a
+    // drain both depend on them.
+    let previous = OnceCell::new();
+    let verdict = hands_over(env, params, change.as_ref(), &previous);
     let handover = match fresh {
         true => verdict.is_ok(),
         false => record.handover,
@@ -206,7 +226,7 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
     // The record of another target goes aside only now, when the new one is about to be
     // written: a refusal before this point leaves the host as it found it.
     if let Some((aside, how)) = &aside {
-        *superseded = Some(set_aside(env, &held, aside, *how)?);
+        *superseded = Some(set_aside(env, params, &held, aside, *how)?);
     }
     if params.previous_version.is_none() {
         if fresh {
@@ -215,21 +235,30 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
         return Ok(success());
     }
     if fresh {
-        record.unit_restart = restart;
+        record.unit_restart = change.map(|change| change.restart);
         record.handover = handover;
         record.in_place = in_place;
+        record.bounded_drain = !handover && bounded::bounds(previous_stops(env, params, &previous));
     }
     if record.handover {
         if fresh {
             save(env, &held, &record)?;
         }
-        let note = match record.in_place {
-            true => IN_PLACE_NOTE,
-            false => HANDOVER_NOTE,
+        // A hand-over with a changed unit is one whose every change a start takes up (see
+        // `hands_over`): the detail names the keys.
+        let note = match (record.in_place, &record.unit_restart) {
+            (true, _) => IN_PLACE_NOTE.to_owned(),
+            (false, None) => HANDOVER_NOTE.to_owned(),
+            (false, Some(restart)) => format!(
+                "{HANDOVER_NOTE}; the unit changes only in keys the new agent takes up at its \
+                 start with the jobs left running ({}): the cutover stops the unit and starts it \
+                 on the new one (not in place) and does not wait for its cgroup to empty",
+                restart.changed.join(", ")
+            ),
         };
         return Ok(Done {
             report: Report {
-                detail: Some(note.to_owned()),
+                detail: Some(note),
                 ..Report::default()
             },
             ..success()
@@ -254,7 +283,8 @@ enum Drain {
     NotCrun,
     /// The host runs the agent under launchd and the runtime is not the native one.
     NotNative,
-    /// The staged unit differs from the installed one.
+    /// The staged unit differs from the installed one in a key a start does not take up with the
+    /// runs left where they are (a layout, a root, a runtime path, or a key not on the list).
     UnitChanges,
     /// The previous agent does not list `handover`, could not be run, or there is none.
     PreviousKeepsNoHandover,
@@ -265,6 +295,10 @@ enum Drain {
     /// The host's systemd starts a service's first process in the unit's own cgroup (258 or
     /// newer, or its version cannot be read), and the agents do not both hand over in place.
     OwnCgroupStart,
+    /// The staged unit differs only in keys a start takes up, which keeps the hand-over from the
+    /// in-place way the agents both list, and the host's systemd refuses the stop and start (258
+    /// or newer, or its version cannot be read).
+    StartOnlyOwnCgroupStart,
     /// On launchd: the previous agent does not list `native-handover`, could not be run, or
     /// there is none.
     PreviousKeepsNoNative,
@@ -303,6 +337,13 @@ impl Drain {
                  from taking one, and the previous and staged agents do not both hand over in \
                  place (no `in-place` on their `stops:` line)"
             }
+            Self::StartOnlyOwnCgroupStart => {
+                "the unit changes only in keys the new agent takes up at its start, which a \
+                 hand-over in place does not make (the agent runs its own command line again), \
+                 and the host's systemd starts a service's first process in the unit's own cgroup \
+                 (258 or newer, or its version cannot be read), which the jobs a stop leaves keep \
+                 from taking one"
+            }
             Self::PreviousKeepsNoNative => {
                 "the previous release's agent does not leave its native jobs to the next agent \
                  (no `native-handover` on its `stops:` line, or it could not be run)"
@@ -328,9 +369,11 @@ impl Drain {
 /// `Ok` when this update hands the agent's runs over to the new agent at the cutover, instead
 /// of draining the host, and otherwise the first condition, in a fixed order, that makes it
 /// drain. On launchd it is [`hands_over_native`]. On systemd: with the crun runtime, whose runs
-/// outlive the agent and are adopted by its next process; with the same unit (a changed one is
-/// started from an empty cgroup, see `cutover`); and with a previous agent that takes the request: the previous release's agent
-/// lists `handover` on its `stops:` line of `--version`. An agent from before the handover would
+/// outlive the agent and are adopted by its next process; with the same unit, or one that differs
+/// only in keys a start takes up with the runs left in the unit's cgroup (see
+/// [`plan_change`]; any other change is started from an empty cgroup, see `cutover`); and with a
+/// previous agent that takes the request: the previous release's agent lists `handover` on its
+/// `stops:` line of `--version`. An agent from before the handover would
 /// read the stop as a drain and hold the cutover for its whole drain wait. On a host with an
 /// egress ceiling in its flags (`env.egress`) the runs have wiring, and the agent that is
 /// stopped must leave it and the agent that starts must adopt it: both list `egress-handover`
@@ -338,26 +381,29 @@ impl Drain {
 /// the word would cut the runs' network or remove the runs.
 ///
 /// The way it hands over is then in place when both the previous and the staged agent list
-/// `in-place`: the unit is signalled and never stopped, so systemd places no process in its
-/// cgroup. Otherwise the unit is stopped and started, which a systemd that starts a service's
-/// first process in the unit's own cgroup (258 or newer) refuses while the runs the stop left
-/// hold controllers there: that is allowed only on a systemd whose version is read and is
-/// older, and every other host drains.
-fn hands_over(env: &Env<'_>, params: &Params, restart: Option<&UnitRestart>) -> Result<Way, Drain> {
+/// `in-place` and the unit is the same: the unit is signalled and never stopped, so systemd
+/// places no process in its cgroup. A changed unit is never handed over in place: the agent runs
+/// its own command line again, so a new flag would not apply, and the unit's new settings would
+/// wait for a start. Otherwise the unit is stopped and started, which a systemd that starts a
+/// service's first process in the unit's own cgroup (258 or newer) refuses while the runs the
+/// stop left hold controllers there: that is allowed only on a systemd whose version is read and
+/// is older, and every other host drains.
+fn hands_over(
+    env: &Env<'_>,
+    params: &Params,
+    change: Option<&UnitChange>,
+    previous: &OnceCell<Vec<String>>,
+) -> Result<Way, Drain> {
     if env.manager == Manager::Launchd {
-        return hands_over_native(env, params, restart);
+        return hands_over_native(env, params, change, previous);
     }
     if params.settings.runtime != "crun" {
         return Err(Drain::NotCrun);
     }
-    if restart.is_some() {
+    if change.is_some_and(|change| !change.at_start) {
         return Err(Drain::UnitChanges);
     }
-    let previous = params
-        .previous_release
-        .as_deref()
-        .map(|release| stops_of(env, release))
-        .unwrap_or_default();
+    let previous = previous_stops(env, params, previous);
     if !previous.iter().any(|word| word == HANDOVER_WORD) {
         return Err(Drain::PreviousKeepsNoHandover);
     }
@@ -371,12 +417,15 @@ fn hands_over(env: &Env<'_>, params: &Params, restart: Option<&UnitRestart>) -> 
         }
     }
     let lists = |words: &[String]| words.iter().any(|word| word == IN_PLACE_WORD);
-    if lists(&previous) && lists(&staged) {
+    let in_place = lists(previous) && lists(&staged);
+    if in_place && change.is_none() {
         return Ok(Way::InPlace);
     }
     let printed = env.runner.run(SYSTEMCTL, &["--version"]);
     match printed.ok().and_then(|printed| systemd::version(&printed)) {
         Some(version) if version < systemd::OWN_CGROUP_START => Ok(Way::StopStart),
+        // Both agents hand over in place, so only the unit's change keeps it from that way.
+        _ if in_place => Err(Drain::StartOnlyOwnCgroupStart),
         _ => Err(Drain::OwnCgroupStart),
     }
 }
@@ -395,21 +444,17 @@ fn hands_over(env: &Env<'_>, params: &Params, restart: Option<&UnitRestart>) -> 
 fn hands_over_native(
     env: &Env<'_>,
     params: &Params,
-    restart: Option<&UnitRestart>,
+    change: Option<&UnitChange>,
+    previous: &OnceCell<Vec<String>>,
 ) -> Result<Way, Drain> {
     if params.settings.runtime != "native" {
         return Err(Drain::NotNative);
     }
-    if restart.is_some() {
+    if change.is_some() {
         return Err(Drain::UnitChanges);
     }
     let lists = |words: &[String]| words.iter().any(|word| word == NATIVE_WORD);
-    let previous = params
-        .previous_release
-        .as_deref()
-        .map(|release| stops_of(env, release))
-        .unwrap_or_default();
-    if !lists(&previous) {
+    if !lists(previous_stops(env, params, previous)) {
         return Err(Drain::PreviousKeepsNoNative);
     }
     if !lists(&stops_of(env, &params.staged_release)) {
@@ -428,6 +473,22 @@ enum Way {
     InPlace,
     /// The unit is stopped and started (on launchd: the job booted out and bootstrapped).
     StopStart,
+}
+
+/// The words on the `stops:` lines of the `--version` of the previous release's agent, the one
+/// `cutover` stops, run once and kept in `read`; none on a first install and when it cannot be
+/// run.
+fn previous_stops<'a>(
+    env: &Env<'_>,
+    params: &Params,
+    read: &'a OnceCell<Vec<String>>,
+) -> &'a [String] {
+    read.get_or_init(|| {
+        let release = params.previous_release.as_deref();
+        release
+            .map(|release| stops_of(env, release))
+            .unwrap_or_default()
+    })
 }
 
 /// The words on the `stops:` lines of the `--version` of the agent of the release `release`;
@@ -449,8 +510,8 @@ pub(crate) fn stops_words(printed: &str) -> Vec<String> {
 }
 
 /// The change from the installed unit to the staged one, and the staged unit must be there.
-fn staged_unit(env: &Env<'_>, params: &Params) -> Result<Option<UnitRestart>, Done> {
-    plan(
+fn staged_unit(env: &Env<'_>, params: &Params) -> Result<Option<UnitChange>, Done> {
+    plan_change(
         env.manager,
         &params.settings.unit,
         &params.staged_release,
@@ -462,17 +523,23 @@ fn staged_unit(env: &Env<'_>, params: &Params) -> Result<Option<UnitRestart>, Do
     })
 }
 
-/// A success of a prepare that drains says why, and the unit that changes, and which keys; a
+/// A success of a prepare that drains says why, and the unit that changes, and which keys, and
+/// after them what was still running at the update's own bound when the wait reached it; a
 /// deferral for the drain bound says why the host was draining. The unit's text stands alone
 /// when the unit is the cause, so that no two notes say the same thing.
 fn note_drain(mut done: Done, record: &Record, cause: Drain) -> Done {
     match done.outcome {
         Outcome::Success => {
             let drain = cause.note();
-            done.report.detail = Some(match (&record.unit_restart, cause) {
+            let note = match (&record.unit_restart, cause) {
                 (Some(restart), Drain::UnitChanges) => unit_note(restart),
                 (Some(restart), _) => format!("{}; {drain}", unit_note(restart)),
                 (None, _) => drain,
+            };
+            // What the wait left at the update's own bound, when it reached it.
+            done.report.detail = Some(match done.report.detail.take() {
+                Some(left) => format!("{note}; {left}"),
+                None => note,
             });
         }
         // The other ending `wait` gives: the deferral for the drain bound.
@@ -853,8 +920,10 @@ pub(super) fn renew(
     Ok(())
 }
 
-/// Waits for the host to hold no lease and owe no check, up to the drain bound. The host is
-/// read first, then the records, then the taint (see item 7 of the module header).
+/// Waits for the host to hold no lease and owe no check, up to the drain bound: the update's own
+/// bound when it drains under one (see [`bounded`]), which ends the step a success with the host
+/// still busy, and `drain_wait_secs`, which defers. The host is read first, then the records,
+/// then the taint (see item 7 of the module header).
 fn wait(env: &Env<'_>, held: &Held, record: &mut Record, params: &Params) -> Result<Done, Done> {
     let on = OnLease::defer(params);
     let started = env.ports.clock.now_ms();
@@ -865,7 +934,11 @@ fn wait(env: &Env<'_>, held: &Held, record: &mut Record, params: &Params) -> Res
         if idle(&host, &owed) {
             return Ok(success());
         }
-        let waited = env.ports.clock.now_ms().saturating_sub(started);
+        let now = env.ports.clock.now_ms();
+        if record.bounded_drain && bounded::left_secs(record, started, now) == 0 {
+            return Ok(bounded::at_bound(&host, &owed));
+        }
+        let waited = now.saturating_sub(started);
         if waited >= params.drain_wait_secs.saturating_mul(1000) {
             return defer(env, held, record, params, &host, &owed);
         }

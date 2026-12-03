@@ -44,19 +44,27 @@
 //!   (`input-not-allowed`). Each of the two provider codes is followed by the provider's
 //!   reason as `reason` gives it. A provider whose sweep at start is not answered yet is not
 //!   asked.
+//! - **A provider that is down** (a mount root it serves beneath is gone, `provided`) fails a
+//!   start that names it at admission, before anything is asked or recorded:
+//!   `input-unavailable` and why, the host's fault, which the server sends back to the queue.
+//!   The start does not wait for `--mount-provider-wait`.
 //! - **From the admission to `--mount-provider-wait`** a start may wait; past it the start
 //!   fails `input-unavailable: provider-wait` and the provider's last reason as `reason`
 //!   gives it, once, with the first source without a directory and that reason in the
 //!   finding: the provider's fault on this host, which the server sends back to the queue.
+//! - **The principal class** the server sent with the start (`Given::principal`) is named in
+//!   every `Prepare`, `Mount` and `Release` of the start's sources, and kept in the record of
+//!   them (`provider_record`) so that a release after a restart names it too. A start that
+//!   came with none names none, which a provider reads as untrusted.
 //! - **A stop** while providing ends the start at once, whatever a call in flight does: its
 //!   sources are released at its cleanup like any run's (`provided`).
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use js_agent_wire::{Layer, MountMode, MountSource, refusal};
+use js_agent_wire::{Layer, MountMode, MountSource, PrincipalClass, refusal};
 
-use super::job::{Phase, Waiting};
+use super::job::{Given, Phase, Waiting};
 use super::pace::{Pace, Step};
 use super::provided::{Attached, Backed, seed};
 use super::provider_record::{self, Source};
@@ -121,6 +129,8 @@ struct Wanted {
     index: u32,
     reference: String,
     mode: MountMode,
+    /// The start's principal class, named in every call of the source.
+    principal: Option<PrincipalClass>,
     /// The provider has taken the ref (`Prepare` answered).
     prepared: bool,
     /// The directory the provider answered, once it is one the job may be given.
@@ -140,12 +150,13 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn of(source: &Provided<'_>) -> Self {
+    fn of(source: &Provided<'_>, principal: Option<PrincipalClass>) -> Self {
         Self {
             provider: source.provider.to_owned(),
             index: source.index,
             reference: source.reference.to_owned(),
             mode: source.mode,
+            principal,
             prepared: false,
             path: None,
             why: "no answer".to_owned(),
@@ -279,6 +290,7 @@ impl Wanted {
                 index: self.index,
                 reference: self.reference.clone(),
                 mode: self.mode,
+                principal: self.principal,
             };
             let failures = self.pace.failures();
             let (answer, step) = attached.paced(
@@ -304,6 +316,7 @@ impl Wanted {
             run_id: run_id.to_owned(),
             attempt,
             index: self.index,
+            principal: self.principal,
         };
         let (answer, step) = attached.paced(
             (self.provider.as_str(), &call),
@@ -498,12 +511,13 @@ pub(super) fn follow(
 }
 
 impl Lifecycle {
-    /// Begins the providers' part of a start admitted at `now_ms` whose file system `fs`
-    /// holds sources a provider makes: gives the start its attempt and remembers the sources
-    /// for the release (dropping a release still owed for an earlier attempt of the run,
-    /// [`Attached::begin`]), asks each provider
+    /// Begins the providers' part of a start admitted at `now_ms` whose file system
+    /// (`given.fs`) holds sources a provider makes: gives the start its attempt and remembers
+    /// the sources for the release (dropping a release still owed for an earlier attempt of
+    /// the run, [`Attached::begin`]), asks each provider
     /// for what its source lacks, and then writes the record of them. `None` for a start
-    /// with no such source.
+    /// with no such source. Every call of every source names the start's principal class
+    /// (`given.principal`); the record keeps it, so the release after a restart names it too.
     ///
     /// The asks go first: a provider begins making its tree in the background when it has
     /// `Prepare`, so the record's syncs (the file, its rename, the directory) are spent while
@@ -515,26 +529,42 @@ impl Lifecycle {
     ///
     /// # Errors
     ///
-    /// A provider refused a source at once (the record is not written then; the sources are
-    /// remembered, so the failed start's cleanup releases them), or the record could not be
+    /// A provider the start names is down ([`Attached::down_reason`]): nothing is asked, given
+    /// an attempt or recorded. A provider refused a source at once (the record is not written
+    /// then; the sources are remembered, so the failed start's cleanup releases them), or the
+    /// record could not be
     /// written (the providers were asked already, and the same cleanup releases what they
     /// were asked for).
     pub(super) fn provide(
         &mut self,
         run_id: &str,
-        fs: &JobFs,
+        given: &Given,
         now_ms: u64,
         events: &mut Vec<Event>,
     ) -> Result<Option<Providing>, Failure> {
-        let provided = fs.providers();
+        let principal = given.principal;
+        let provided = given.fs.providers();
         if provided.is_empty() {
             return Ok(None);
+        }
+        let down = provided.iter().find_map(|source| {
+            let why = self.providers.down_reason(source.provider)?;
+            Some(format!("the provider {} is down ({why})", source.provider))
+        });
+        if let Some(why) = down {
+            return Err((
+                Cow::Owned(reason::detail(refusal::INPUT_UNAVAILABLE, &why)),
+                code::START_FAILED,
+                why,
+                false,
+            ));
         }
         let sources: Vec<Source> = provided
             .iter()
             .map(|source| Source {
                 provider: source.provider.to_owned(),
                 index: source.index,
+                principal,
             })
             .collect();
         let attempt = self
@@ -544,7 +574,10 @@ impl Lifecycle {
         let mut providing = Providing {
             attempt,
             deadline_ms,
-            sources: provided.iter().map(Wanted::of).collect(),
+            sources: provided
+                .iter()
+                .map(|source| Wanted::of(source, principal))
+                .collect(),
         };
         let at = (&self.config.mounts, now_ms);
         providing.poll(run_id, &mut self.providers, at, events)?;

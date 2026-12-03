@@ -83,8 +83,8 @@
 //!    host-isolation job the host's taint after it ([`JobStarts::tainted`]); the taint itself is a
 //!    row of the same transaction (written by the job store). A failed commit lets the engine's
 //!    hold go ([`Engine::job_failed`]): nothing is booked, the job stays queued and the next pass
-//!    places it. A job that books the whole host and runs on the host itself, or names layers,
-//!    mounts or host ports, is not marked or committed by the whole-host pass: it stays queued.
+//!    places it. A job that books the whole host and runs on the host itself, or names host
+//!    ports, is not marked or committed by the whole-host pass: it stays queued.
 //! 6. **Records why each job waits** (`docs/design/queue-status.md`): what pass 2 told of a job
 //!    since the last pass ([`SchedPlacer::note_outcomes`]), then the pass's own outcome for it,
 //!    decided by [`js_sched::queue_status::notes`] against the code the job showed. A placement's
@@ -707,16 +707,16 @@ impl SchedPlacer {
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
         let open: BTreeSet<HostId> = hosts.open.keys().cloned().collect();
-        // The whole-host engine marks and commits only contained jobs: it does not yet hold a
-        // job to the hosts that run host jobs or report `layered-rootfs`, so a whole-host job
-        // with host isolation, or with layers, mounts or host ports (which the job service
-        // refuses at submit), stays queued rather than drain a host it could not start on.
+        // The whole-host engine holds a job to the capabilities it records (`layered-rootfs` and
+        // each `mount-provider.<name>` for its layers and mounts), but not to the hosts that run
+        // host jobs or to a host's port ceiling, so a whole-host job with host isolation or host
+        // ports (refused at submit) stays queued rather than drain a host it could not start on.
         let whole: Vec<JobRecord> = ready
             .iter()
             .filter(|job| {
                 let needs_whole = matches!(job.spec.needs, Needs::WholeHost);
                 let contained = job.spec.constraints.isolation != Isolation::Host;
-                needs_whole & contained & !job.spec.uses_layered_rootfs()
+                needs_whole & contained & job.spec.host_ports.is_empty()
             })
             .cloned()
             .collect();

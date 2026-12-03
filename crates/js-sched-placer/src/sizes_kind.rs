@@ -28,10 +28,11 @@ pub enum KindCurves {
     Off,
     /// Teaches each run to its kind's profiles too, and records with each placement the kind
     /// curve a job whose class has no curve would have booked; books nothing by it.
-    #[default]
     Shadow,
     /// Teaches as [`KindCurves::Shadow`] does, and a job whose class has no curve books its
-    /// kind's curve when the kind has one, as its class's would be booked.
+    /// kind's curve when the kind has one, as its class's would be booked: the default, so a job
+    /// is booked by a curve from the first run of its kind.
+    #[default]
     On,
 }
 

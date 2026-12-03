@@ -3,6 +3,7 @@
 //! server.
 
 mod binary;
+mod call;
 mod fake_jobs;
 mod flags;
 mod help;

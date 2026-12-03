@@ -1,20 +1,21 @@
-//! The agent's start on a Mac mounts the scratch volume the host setup made on the scratch root's
-//! parent (the volume's mount point, with the scratch root a directory on the volume) while that
-//! parent is on the state root's file system, as it is after every boot (no file system table
-//! names the volume): `lifecycle::scratch_volume::mount_at_start`, over the fake
-//! Mac of the host setup's tests.
+//! The agent's start on a Mac makes the scratch volume when the host has none, mounts it on the
+//! scratch root's parent (the volume's mount point, with the scratch root a directory on the
+//! volume) while that parent is on the state root's file system, as it is after every boot (no
+//! file system table names the volume), and makes the directories that are missing:
+//! `lifecycle::scratch_volume::mount_at_start`, over the fake Mac of the host setup's tests.
 
 use std::cell::RefCell;
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use js_agent::flags_file::FileFacts;
-use js_agent::lifecycle::scratch_volume::{DISKUTIL, mount_at_start};
+use js_agent::lifecycle::scratch_volume::{DISKUTIL, SCRATCH_VOLUME, mount_at_start};
 use js_agent::{CommandRunner, FileReader};
 
-use super::fake_mac::{DEVICE, FakeMac, Volume};
+use super::fake_mac::{CONTAINER, DEVICE, FakeMac, QUOTA, Volume};
 
 /// The fake Mac as the agent's start sees it: its commands, each recorded, and the devices of
 /// its paths.
@@ -86,10 +87,16 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str) -> Rig {
+        let rig = Rig::bare(name);
+        fs::create_dir(&rig.state).unwrap();
+        fs::create_dir(&rig.mount).unwrap();
+        rig
+    }
+
+    /// The same Mac with none of the directories made.
+    fn bare(name: &str) -> Rig {
         let tmp = js_testkit::dir::TestDir::under(env!("CARGO_TARGET_TMPDIR"), name);
         let (state, mount) = (tmp.path().join("state"), tmp.path().join("scratch"));
-        fs::create_dir(&state).unwrap();
-        fs::create_dir(&mount).unwrap();
         Rig {
             _tmp: tmp,
             state,
@@ -104,6 +111,12 @@ impl Rig {
 
     fn mount(&self) -> Result<(), String> {
         mount_at_start(&self.start, &self.start, &self.state, &self.scratch)
+    }
+
+    fn add_line(&self) -> String {
+        format!(
+            "{DISKUTIL} apfs addVolume {CONTAINER} APFS {SCRATCH_VOLUME} -quota {QUOTA} -nomount"
+        )
     }
 
     fn mount_line(&self) -> String {
@@ -171,22 +184,9 @@ fn a_start_with_the_roots_apart_or_unlooked_runs_nothing() {
 }
 
 /// Asserts that a start that must mount the volume and cannot ends with the reason, starting
-/// `--scratch-root:`: the Data volume's container holds no scratch volume (the update hook's
-/// prepare was not run), `diskutil` cannot be read, or the mount fails.
+/// `--scratch-root:`: `diskutil` cannot be read, or the mount fails.
 #[test]
 fn a_start_that_cannot_mount_the_volume_says_why() {
-    let rig = Rig::new("start-volume-absent");
-    assert_eq!(
-        rig.mount(),
-        Err(format!(
-            "--scratch-root: {}, the directory above it, is on the file system of the \
-             --state-root and {DISKUTIL} lists no js-agent-scratch in disk3, the Data volume's \
-             container: the update hook's prepare makes it",
-            rig.mount.display()
-        ))
-    );
-    assert!(rig.start.mac.changes().is_empty());
-
     let rig = Rig::new("start-volume-unread");
     let info = format!("{DISKUTIL} info -plist /System/Volumes/Data");
     rig.start.mac.answer(&info, Err("exit status: 1"));
@@ -210,4 +210,103 @@ fn a_start_that_cannot_mount_the_volume_says_why() {
             rig.mount_line()
         ))
     );
+}
+
+/// Asserts that a start whose Data volume's container holds no scratch volume (a first install or
+/// a rebuilt Mac, where the update hook has not run) makes it with a quota of nine tenths of the
+/// container's free space, reads it back, mounts it on the scratch root's parent, and makes the
+/// scratch root on it. Catches an agent that refuses to start until the update hook has run.
+#[test]
+fn a_start_makes_the_scratch_volume_when_the_container_holds_none() {
+    let rig = Rig::new("start-volume-made");
+    assert_eq!(rig.mount(), Ok(()));
+    assert_eq!(rig.start.mac.changes(), [rig.add_line(), rig.mount_line()]);
+    assert!(rig.scratch.is_dir());
+    assert_ne!(rig.start.device(&rig.mount), rig.start.device(&rig.state));
+    assert_ne!(rig.start.device(&rig.scratch), rig.start.device(&rig.state));
+}
+
+/// Asserts that a start makes the state root, the scratch volume's mount point and the scratch
+/// root when they are not there, with the modes 0700, 0711 and 0700 (whatever the umask), and
+/// leaves a state root that is there with the mode it has. Catches a start that fails on a Mac
+/// whose directories the update hook has not made, and one that changes a directory's mode.
+#[test]
+fn a_start_makes_the_missing_directories_with_their_modes() {
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let rig = Rig::bare("start-dirs-missing");
+    let state = rig.state.join("deep/state");
+    let scratch = rig.mount.join("deeper/runs");
+    rig.start.mac.with_volume(Volume {
+        mount: None,
+        owners: true,
+    });
+    assert_eq!(
+        mount_at_start(&rig.start, &rig.start, &state, &scratch),
+        Ok(())
+    );
+    assert_eq!(mode(&state), 0o700);
+    assert_eq!(mode(scratch.parent().unwrap()), 0o711);
+    assert_eq!(mode(&scratch), 0o700);
+
+    let rig = Rig::new("start-dirs-present");
+    fs::set_permissions(&rig.state, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(rig.mount(), Ok(()));
+    assert_eq!(mode(&rig.state), 0o755);
+    assert_eq!(mode(&rig.scratch), 0o700);
+}
+
+/// Asserts that a start whose make leaves no scratch volume listed ends with the exact text, and
+/// that a make `diskutil` refuses ends with the command and its error. Catches a start that goes
+/// on to mount a volume that is not there.
+#[test]
+fn a_start_whose_make_fails_says_why() {
+    let rig = Rig::new("start-make-unlisted");
+    rig.start.mac.answer(&rig.add_line(), Ok(""));
+    assert_eq!(
+        rig.mount(),
+        Err(format!(
+            "--scratch-root: {DISKUTIL} does not list {SCRATCH_VOLUME} in {CONTAINER} after it \
+             made it"
+        ))
+    );
+    assert!(!rig.scratch.exists());
+
+    let rig = Rig::new("start-make-refused");
+    rig.start.mac.answer(&rig.add_line(), Err("exit status: 1"));
+    assert_eq!(
+        rig.mount(),
+        Err(format!(
+            "--scratch-root: {}: exit status: 1",
+            rig.add_line()
+        ))
+    );
+}
+
+/// Asserts that a start that cannot make a directory (the state root or the mount point
+/// below a regular file, or the scratch root a regular file) ends naming it, starting `--scratch-root:`. Catches a
+/// start that goes on with a directory that is not there.
+#[test]
+fn a_start_that_cannot_make_a_directory_names_it() {
+    let said = |rig: &Rig, state: &Path, scratch: &Path, made: &Path| {
+        let err = mount_at_start(&rig.start, &rig.start, state, scratch).unwrap_err();
+        let head = format!("--scratch-root: {} cannot be made: ", made.display());
+        assert!(err.starts_with(&head), "{err}");
+    };
+
+    let rig = Rig::new("start-dir-state");
+    let file = rig.state.join("file");
+    fs::write(&file, "").unwrap();
+    let state = file.join("state");
+    said(&rig, &state, &rig.scratch, &state);
+
+    let rig = Rig::new("start-dir-mount");
+    let file = rig.state.join("file");
+    fs::write(&file, "").unwrap();
+    let mount = file.join("scratch");
+    said(&rig, &rig.state, &mount.join("runs"), &mount);
+
+    let rig = Rig::new("start-dir-scratch");
+    fs::write(&rig.scratch, "").unwrap();
+    said(&rig, &rig.state, &rig.scratch, &rig.scratch);
 }

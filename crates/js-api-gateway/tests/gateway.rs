@@ -369,13 +369,14 @@ fn refusal_to_status_table_matches_golden() {
 }
 
 /// The messages each gRPC code is tried with in the status table.
-const MESSAGES: [&str; 14] = [
+const MESSAGES: &[&str] = &[
     "unknown-job",
     "expired",
     "not-finished",
     "state-write-failed",
     "field: spec.image",
     "operator-only",
+    "read-only",
     "something else",
     "no-log-sink",
     "no-live-logs",
@@ -393,7 +394,7 @@ fn status_table_matches_golden() {
     let mut lines = Vec::new();
     for number in 0..=16 {
         let code = Code::from(number);
-        for message in MESSAGES {
+        for &message in MESSAGES {
             let answer = js_api_gateway::Answer::of_status(&Status::new(code, message));
             lines.push(format!("{code:?} {message:?} = {}", line(&answer)));
         }
@@ -410,7 +411,8 @@ fn status_table_matches_golden() {
 /// (404) and `expired` (410), `FAILED_PRECONDITION` with `not-finished` (409) and with a
 /// `no-capable-host` refusal (422), `INTERNAL` with `state-write-failed` (500
 /// `state-write-failed`) and with another message (500 `internal`), `PERMISSION_DENIED` with
-/// `operator-only` (403) and with another message (500 `internal`), and the rest of the
+/// `operator-only` (403), with `read-only` (403) and with another message (500 `internal`),
+/// and the rest of the
 /// table. Catches two statuses of one code collapsing into one row, and a message that is
 /// ignored.
 #[tokio::test]
@@ -479,6 +481,11 @@ async fn a_status_message_selects_the_row() {
             Status::permission_denied("operator-only"),
             403,
             json!({ "error": "operator-only" }),
+        ),
+        (
+            Status::permission_denied("read-only"),
+            403,
+            json!({ "error": "read-only" }),
         ),
         (
             Status::permission_denied("no"),

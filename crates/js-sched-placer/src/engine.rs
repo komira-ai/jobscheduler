@@ -22,8 +22,9 @@
 //! (`unread`). Under `shadow` and `on` the
 //! engine also projects each host's memory by its jobs' memory curves and records where a
 //! booking that followed them would have placed a job differently (`memory_shadow`); that
-//! projection places nothing. Under `on`, on the hosts `--memory-curve-hosts` names, the engine
-//! tests a job's memory against the host's memory charge by its jobs' remaining maximum
+//! projection places nothing. Under `on`, on the hosts `--memory-curve-hosts` names whose agents
+//! report a memory cap on their jobs (`memory-cap-bytes`) at or below the host's memory, the
+//! engine tests a job's memory against the host's memory charge by its jobs' remaining maximum
 //! (`memory_room`) and the scheduler makes no memory test of that host.
 //!
 //! The leases a reading covers are the engine's own: the job allocations it held on the host at

@@ -4,11 +4,15 @@
 //! helpers it starts, which inherit from it, run their VM's job behind the agent. A nice at or
 //! above 0 is left as it is.
 //!
-//! Each test starts the real binary through `/usr/bin/nice`, which executes it in its own
-//! place, waits for one answer on the line protocol (a line that is not a request is refused),
-//! so `lease` has passed its reset and serves, and reads its nice with `ps`. Only root may start
-//! a process below 0: that test is `#[ignore]` and beta's step "Run js-vmm lease's root test as
-//! root" runs it.
+//! Each test starts the real binary through js-testkit's `kbf-act` (this test binary, through a
+//! link): `nice N ; exec` sets its own nice to `N` with `setpriority`, fails with its reason on
+//! stderr when that is refused or the nice it reads back is another, and executes `lease` in its
+//! own place, which keeps the nice. The test then waits for one answer on the line protocol (a
+//! line that is not a request is refused), so `lease` has passed its reset and serves, and reads
+//! its nice with `getpriority`. The nice is set, not added to the test's own as `/usr/bin/nice
+//! -n` adds to it: a hosted Mac runs its jobs' steps at -10, where `nice -n 5` starts `lease` at
+//! -5. Only root may start a process below 0: that test is `#[ignore]` and beta's step "Run
+//! js-vmm lease's root test as root" runs it.
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -19,6 +23,9 @@ use js_testkit::dir::TestDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_js-vmm");
 
+// This test binary answers as js-testkit's `kbf-act` when it is run through a link of that name.
+js_testkit::act_test_hook!();
+
 /// The nice `lease` serves at when it is started at `nice`, in the store directory `name`;
 /// `lease` then ends with status 0 once its input is closed.
 fn serving_nice(nice: i32, name: &str) -> i32 {
@@ -26,8 +33,22 @@ fn serving_nice(nice: i32, name: &str) -> i32 {
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("lease-nice"),
         name,
     );
-    let mut child = Command::new("/usr/bin/nice")
-        .args(["-n", &nice.to_string(), BIN, "lease", "--store"])
+    let act_dir = TestDir::under(
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("lease-nice-act"),
+        name,
+    );
+    let act = act_dir.path().join(js_testkit::act::NAME);
+    js_testkit::act::link_self(&act).expect("link kbf-act");
+    let mut child = Command::new(&act)
+        .args([
+            "nice",
+            &nice.to_string(),
+            ";",
+            "exec",
+            BIN,
+            "lease",
+            "--store",
+        ])
         .arg(store.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -40,18 +61,13 @@ fn serving_nice(nice: i32, name: &str) -> i32 {
         .read_line(&mut reply)
         .expect("read its answer");
     assert!(reply.contains("\"reply\":\"refused\""), "{reply:?}");
-    let ps = Command::new("/bin/ps")
-        .args(["-o", "nice=", "-p", &child.id().to_string()])
-        .output()
-        .expect("run ps");
+    // Read with the call the nice is set and read with (`getpriority`), on the process itself.
+    let pid = rustix::process::Pid::from_child(&child);
+    let nice = rustix::process::getpriority_process(Some(pid)).expect("read its nice");
     drop(input);
     let status = child.wait().expect("wait for lease");
     assert!(status.success(), "{status:?}");
-    let shown = String::from_utf8_lossy(&ps.stdout);
-    shown
-        .trim()
-        .parse()
-        .unwrap_or_else(|e| panic!("{shown:?}: {e}"))
+    nice
 }
 
 /// Started at nice 5 (an agent an operator ran behind other work), `lease` serves at 5. Catches

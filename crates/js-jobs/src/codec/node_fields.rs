@@ -77,6 +77,10 @@ pub(crate) mod node_tag {
     /// (u64), then the time in whole seconds since the Unix epoch (u64); absent for a hello that
     /// gave none.
     pub const AGENT_START_SECS: u16 = 18;
+    /// The silence limit the server sent in the welcome of the hello that began the row's
+    /// epoch: that epoch (u64), then the limit in milliseconds (u64); absent when that welcome
+    /// carried none.
+    pub const SILENCE_LIMIT_MS: u16 = 19;
     /// Present (empty) when the row holds the host's announced shape, in the six tags after.
     pub const CLAIM: u16 = 20;
     /// Present (empty) when the row holds the shape the pool books, in the six tags after.
@@ -301,14 +305,15 @@ fn version_of(tag: u16, value: Vec<u8>) -> Result<(u64, String), DecodeError> {
     Ok((u64::from_be_bytes(*epoch), text_of(tag, version.to_vec())?))
 }
 
-/// The value of [`node_tag::SWAP_BYTES`] or [`node_tag::AGENT_START_SECS`]: the epoch of the
+/// The value of [`node_tag::SWAP_BYTES`], [`node_tag::AGENT_START_SECS`] or
+/// [`node_tag::SILENCE_LIMIT_MS`]: the epoch of the
 /// hello that gave `number`, then `number`.
 fn epoch_u64(epoch: u64, number: u64) -> Vec<u8> {
     [epoch.to_be_bytes(), number.to_be_bytes()].concat()
 }
 
 /// The epoch and the number a value of [`node_tag::SWAP_BYTES`] or
-/// [`node_tag::AGENT_START_SECS`] holds: two u64, so exactly 16 bytes.
+/// [`node_tag::AGENT_START_SECS`] or [`node_tag::SILENCE_LIMIT_MS`] holds: two u64, so exactly 16 bytes.
 fn epoch_u64_of(tag: u16, mut value: Vec<u8>) -> Result<(u64, u64), DecodeError> {
     let number = value.split_off(value.len().min(8));
     Ok((u64_of(tag, value)?, u64_of(tag, number)?))
@@ -360,6 +365,11 @@ pub(crate) fn encode_node(node: &NodeRecord) -> Result<Vec<u8>, JobStoreError> {
     row.put_opt(
         t::AGENT_START_SECS,
         node.agent_start_secs.map(|at| epoch_u64(node.epoch, at)),
+    );
+    row.put_opt(
+        t::SILENCE_LIMIT_MS,
+        node.silence_limit_ms
+            .map(|limit| epoch_u64(node.epoch, limit)),
     );
     put_shape(&mut row, t::CLAIM, node.claim.as_ref());
     put_shape(&mut row, t::SHAPE, node.shape.as_ref());
@@ -413,6 +423,10 @@ pub(crate) fn decode_node(row: &[u8]) -> Result<NodeRecord, DecodeError> {
     let agent_start_secs = fields
         .opt(t::AGENT_START_SECS, epoch_u64_of)?
         .and_then(|(given_at, start)| (given_at == epoch).then_some(start));
+    // And so is the silence limit: only the welcome of this epoch's hello promised it.
+    let silence_limit_ms = fields
+        .opt(t::SILENCE_LIMIT_MS, epoch_u64_of)?
+        .and_then(|(given_at, limit)| (given_at == epoch).then_some(limit));
     let claim = take_shape(&mut fields, t::CLAIM)?;
     let shape = take_shape(&mut fields, t::SHAPE)?;
     let load = take_load(&mut fields)?;
@@ -428,6 +442,7 @@ pub(crate) fn decode_node(row: &[u8]) -> Result<NodeRecord, DecodeError> {
         agent_version,
         swap_bytes,
         agent_start_secs,
+        silence_limit_ms,
         state: NodeState {
             phase,
             load,

@@ -450,8 +450,9 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
 /// and `on`): how each placement compared with a booking that follows the classes' memory
 /// curves and with one that charges each job its remaining maximum, and each host's projected
-/// memory and remaining-maximum charge against its readings. They count; the booking by remaining
-/// maximum on the named hosts under `on` is the placer's.
+/// memory and remaining-maximum charge against its readings, and the placements the memory charge
+/// admitted under `on` that the shadow refused. They count; the booking by remaining maximum on
+/// the named hosts under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_curve_placements_total";
     let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";
@@ -470,6 +471,13 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
         "js_memory_curve_sooner_milliseconds_total",
         help,
         view.sooner_ms,
+    );
+    let help = "Placements of queued jobs under --placement-curves on that the memory charge admitted on a host whose memory it judges and the memory shadow's per-slot projection refused (counted later too): the two charge a job by one rule, so a count here is a class the shadow books flat (too few scored runs, or a held-out miss) or a defect in one of the two.";
+    counter(
+        out,
+        "js_memory_curve_on_admitted_shadow_refused_total",
+        help,
+        view.on_admitted_shadow_refused,
     );
     let name = "js_memory_remaining_max_placements_total";
     let help = "Placements of queued jobs by how a booking of each running job's remaining maximum memory would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the remaining maximum would not have fitted the host the flat booking chose).";
@@ -580,7 +588,7 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     let name = "js_memory_curve_classes";
-    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their remaining maximum on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
+    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their memory curve at their age on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
     family(out, name, "gauge", help);
     let _ = writeln!(
         out,

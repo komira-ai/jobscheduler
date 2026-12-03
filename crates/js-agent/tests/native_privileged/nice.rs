@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use js_agent::lifecycle::Runtime as _;
-use rustix::process::{getpriority_process, setpriority_process};
+use rustix::process::{Pid, getpriority_process, setpriority_process};
 
 use super::{fixture, home_of, runtime, settle, spec, wait_for_processes};
 
@@ -29,10 +29,11 @@ impl Drop for Niced {
     }
 }
 
-/// The nice of every process of `uid`, as `ps` shows it from outside the job's profile.
+/// The nice of every process of `uid`, read with `getpriority` from outside the job's profile;
+/// `ps` only lists the processes and their owners.
 fn nices_of(uid: u32) -> Vec<i32> {
     let out = Command::new("/bin/ps")
-        .args(["-A", "-o", "uid=,nice="])
+        .args(["-A", "-o", "uid=,pid="])
         .output()
         .unwrap();
     String::from_utf8(out.stdout)
@@ -41,8 +42,9 @@ fn nices_of(uid: u32) -> Vec<i32> {
         .filter_map(|line| {
             let mut words = line.split_whitespace();
             let who: u32 = words.next()?.parse().ok()?;
-            let nice: i32 = words.next()?.parse().ok()?;
-            (who == uid).then_some(nice)
+            let pid = Pid::from_raw(words.next()?.parse().ok()?)?;
+            // A process that ended since the listing is skipped; the count is asserted.
+            (who == uid).then(|| getpriority_process(Some(pid)).ok())?
         })
         .collect()
 }

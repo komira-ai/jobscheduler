@@ -8,7 +8,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 
 use js_agent::lifecycle::hold::{
-    self, HOLD_FILE, HOLD_RESUME_FILE, HOLD_TEMP_FILE, HOLD_TEXT, Hold,
+    self, HOLD_EXPIRES, HOLD_FILE, HOLD_RESUME_FILE, HOLD_TEMP_FILE, HOLD_TEXT, Hold,
 };
 use js_agent::lifecycle::{Event, StateRoot};
 use js_agent::update_hook::{HoldState, Holds, PortError};
@@ -17,6 +17,10 @@ use js_agent_wire::{Outcome, refusal};
 use super::per_job::{job_start, listing, start};
 use super::{Harness, job, names};
 use crate::support::Scratch;
+
+/// The time of the tests that read a hold at a time of their own, in seconds since the Unix
+/// epoch.
+const NOW: u64 = 1_800_000_000;
 
 /// The user the tests run as.
 fn me() -> u32 {
@@ -182,10 +186,10 @@ fn a_refused_hold_file_still_refuses_starts() {
 fn read_finds_what_write_wrote() {
     let dir = Scratch::new("hold-file-roundtrip");
     let (root, _) = root_in(&dir, "state");
-    assert_eq!(hold::read(&root, me()), Hold::Absent);
+    assert_eq!(hold::read(&root, me(), NOW), Hold::Absent);
     assert_eq!(hold::read_own(&root), Hold::Absent);
     hold::write(&root).unwrap();
-    assert_eq!(hold::read(&root, me()), Hold::Held);
+    assert_eq!(hold::read(&root, me(), NOW), Hold::Held);
     assert_eq!(hold::read_own(&root), Hold::Held);
     hold::write(&root).unwrap();
     assert_eq!(hold::read_own(&root), Hold::Held, "written again");
@@ -228,7 +232,7 @@ fn a_hold_file_of_another_user_is_refused() {
     hold::write(&root).unwrap();
     let owner = fs::metadata(path.join(HOLD_FILE)).unwrap().uid();
     let other = me() + 1;
-    let read = hold::read(&root, other);
+    let read = hold::read(&root, other, NOW);
     assert_eq!(
         read,
         Hold::Refused(format!(
@@ -286,15 +290,18 @@ fn a_hold_that_cannot_be_looked_at_is_refused() {
     assert!(read.holds());
 }
 
-/// Asserts that `holds` is true for a held and a refused hold and false for an absent one,
-/// and that `why` gives no text for an absent hold and the exact texts for the others. It
+/// Asserts that `holds` is true for a held and a refused hold and false for an absent one and
+/// a lapsed one, and that `why` gives no text for an absent or a lapsed hold and the exact
+/// texts for the others. It
 /// catches a refused hold that does not hold, and a refusal text that drifts.
 #[test]
 fn holds_and_why_of_each_state() {
     assert!(!Hold::Absent.holds());
     assert!(Hold::Held.holds());
     assert!(Hold::Refused("x".to_owned()).holds());
+    assert!(!Hold::Lapsed(7).holds());
     assert_eq!(Hold::Absent.why(), None);
+    assert_eq!(Hold::Lapsed(7).why(), None);
     assert_eq!(
         Hold::Held.why().as_deref(),
         Some("this host is held (its hold file is there)")
@@ -519,4 +526,102 @@ fn the_errors_of_the_state_roots_holds_are_io_errors() {
     fs::write(&path, "not a directory").unwrap();
     assert!(matches!(root.hold(NOTED), Err(PortError::Io(_))));
     assert!(matches!(root.state(), Err(PortError::Io(_))));
+}
+
+/// The text of a hold file whose expiry line says `expires`, after the text for a person.
+fn expiring(expires: &str) -> String {
+    format!("{HOLD_TEXT}cordoned_before=false\n{HOLD_EXPIRES}{expires}\n")
+}
+
+/// Asserts that a hold whose `expires_unix` is in the past lets the next start run: the run
+/// starts, nothing is refused or tainted, and the file is still there as it was (the agent
+/// removes nothing). It catches a hold that holds the host after it lapsed, which a maintenance
+/// run that never resumed would leave refusing jobs for ever.
+#[test]
+fn a_lapsed_hold_lets_the_next_start_run() {
+    let mut h = Harness::new("hold-lapsed-starts");
+    let text = expiring("1");
+    hold::write_text(&h.config.state, &text).unwrap();
+    assert_eq!(names(&h.start(job("r1"))), ["started r1"]);
+    assert_eq!(h.fake.created().len(), 1);
+    assert!(!h.life.is_tainted());
+    assert_eq!(fs::read_to_string(hold_path(&h)).unwrap(), text);
+}
+
+/// Asserts that a hold whose `expires_unix` is in the future still refuses a start `host-held`
+/// with the text of a hold. It catches a reader that takes any expiry line for a lapse.
+#[test]
+fn a_hold_that_has_not_lapsed_still_refuses_starts() {
+    let mut h = Harness::new("hold-unlapsed-refuses");
+    hold::write_text(&h.config.state, &expiring(&u64::MAX.to_string())).unwrap();
+    let events = h.start(job("r1"));
+    assert_eq!(names(&events), ["refused r1 host-held"]);
+    assert_eq!(why_of(&events), Hold::Held.why().unwrap());
+    assert!(h.fake.created().is_empty());
+}
+
+/// Asserts the reader at a given time: an expiry after the time is `Held`, an expiry at the
+/// time or before it is `Lapsed` with that expiry, a file with no expiry line is `Held`, and a
+/// value that is not a whole number (text, a sign, a fraction, nothing) is `Held`. It catches a
+/// boundary read the wrong way round, a lapse of a hold that names none and a guess at a value
+/// that does not parse.
+#[test]
+fn read_judges_the_expiry_against_the_time_it_is_given() {
+    let dir = Scratch::new("hold-file-expiry");
+    let (root, _) = root_in(&dir, "state");
+    let read = |text: &str| {
+        hold::write_text(&root, text).unwrap();
+        hold::read(&root, me(), NOW)
+    };
+    assert_eq!(read(&expiring(&(NOW + 1).to_string())), Hold::Held);
+    assert_eq!(read(&expiring(&NOW.to_string())), Hold::Lapsed(NOW));
+    assert_eq!(
+        read(&expiring(&(NOW - 1).to_string())),
+        Hold::Lapsed(NOW - 1)
+    );
+    assert_eq!(read(HOLD_TEXT), Hold::Held);
+    for value in ["soon", "-1", "1.5", ""] {
+        assert_eq!(read(&expiring(value)), Hold::Held, "{value:?}");
+    }
+    assert_eq!(
+        read(&format!("{HOLD_TEXT}{HOLD_EXPIRES}5\n")),
+        Hold::Lapsed(5)
+    );
+}
+
+/// Asserts that a hold file whose text cannot be read (it is not text) is `Held` whatever its
+/// bytes may say, and that a hold file that breaks the rule of its form (mode 0644) is
+/// `Refused` and holds although its expiry is long past. It catches a reader that lets a
+/// lapsed expiry end a hold it refused, or one that takes an unreadable file for a lapse.
+#[test]
+fn an_unreadable_or_refused_hold_holds_whatever_its_expiry() {
+    let dir = Scratch::new("hold-file-expiry-form");
+    let (root, path) = root_in(&dir, "state");
+    let mut bytes = expiring("1").into_bytes();
+    bytes.push(0xff);
+    fs::write(path.join(HOLD_FILE), bytes).unwrap();
+    fs::set_permissions(path.join(HOLD_FILE), fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(hold::read(&root, me(), NOW), Hold::Held);
+
+    hold::write_text(&root, &expiring("1")).unwrap();
+    fs::set_permissions(path.join(HOLD_FILE), fs::Permissions::from_mode(0o644)).unwrap();
+    let read = hold::read(&root, me(), NOW);
+    assert_eq!(
+        read,
+        Hold::Refused("group or others have permission on it (mode 0644)".to_owned())
+    );
+    assert!(read.holds());
+}
+
+/// Asserts that `read_own` judges the expiry at the wall clock: a hold expiring in 1970 has
+/// lapsed and one expiring at the end of the `u64` range has not. It catches a reader that
+/// compares with a time of its own making.
+#[test]
+fn read_own_judges_the_expiry_at_the_wall_clock() {
+    let dir = Scratch::new("hold-file-expiry-wall");
+    let (root, _) = root_in(&dir, "state");
+    hold::write_text(&root, &expiring("1")).unwrap();
+    assert_eq!(hold::read_own(&root), Hold::Lapsed(1));
+    hold::write_text(&root, &expiring(&u64::MAX.to_string())).unwrap();
+    assert_eq!(hold::read_own(&root), Hold::Held);
 }

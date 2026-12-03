@@ -13,8 +13,8 @@
 //! The curve rule's round, as it is judged here:
 //! - **The tables** are those `on` would build ([`super::CurveBook`]): every host the settings
 //!   name (all when none is named), each live job charged by its class's curve at its age (a
-//!   job that books flat, by its flat number weighted by the share of its class's runs that
-//!   lasted to each slot), the host's readings correcting those charges near now and fading into
+//!   job that books flat, by its flat number at each slot some run of its class reached and
+//!   nothing after), the host's readings correcting those charges near now and fading into
 //!   them over the slots ahead (`super::FADE_PERMILLE`). Under shadow they follow the flat
 //!   placements, since those are the placements made.
 //! - **The flat host is kept** when the job's curve booking (its curve, or its flat number at

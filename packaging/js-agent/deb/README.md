@@ -16,6 +16,7 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `js-agent` (the release binary) | `/usr/bin/js-agent` | static, byte for byte what the release builds |
 | `js-agent-crun.service` | `/usr/lib/systemd/system/js-agent-crun.service` | the agent, run with crun; the one unit hostkeeper starts, stops and enables |
 | `js-agent-crun-gpu.service` | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | the oneshot that writes the GPU drop-in; pulled in by the agent's unit |
+| `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMax=85%` on the jobs together, `MemoryMin=512M` for the agent (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | the directories of the unit; the package's one tmpfiles.d file |
 | `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges) |
 | `../js-agent.service` | `/usr/lib/systemd/system/js-agent.service` | the agent run through Docker or Podman, for a host that installs the package by hand; hostkeeper does not start it |
@@ -190,7 +191,9 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   update-hook drain|resume --params <file>` around a hostkeeper run that needs the host quiet.
   `drain` writes the hold file in the agent's state root, cordons the host and returns once it is
   idle; it has no bound unless the run gives a deadline, past which it puts the host back and
-  exits 75 (`drain_deadline`). `resume` restarts the agent when the host's facts changed, removes
+  exits 75 (`drain_deadline`). The hold lapses six hours after `drain` last wrote it (its
+  `expires_unix` line), so a run that never reaches `resume` gives the host back by itself.
+  `resume` restarts the agent when the host's facts changed, removes
   the hold file and lifts the cordon; without a `drain` before it, it changes nothing. A
   hostkeeper coordinator older than komira-ai/hostkeeper#468 refuses a manifest with these fields,
   so that hostkeeper release is deployed first.
@@ -202,7 +205,8 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   (615 + 8220), so a failed verify can still be rolled back. Each bound is mirrored in `params`
   for the hook. They cover the drain, which an update still makes on a host that cannot hand its
   jobs over. One that can (a running agent whose `js-agent --version` prints `stops: drain
-  handover`, the unit unchanged, and with an `--egress` in the flags file `egress-handover` on the
+  handover`, the unit unchanged or changed only in keys the new agent takes up at its start, and
+  with an `--egress` in the flags file `egress-handover` on the
   `stops:` line of both the running and the staged agent) is neither cordoned nor drained:
   `prepare` returns at once, and `cutover` writes the handover file in the state root and stops
   the unit, which takes seconds, the agent leaving its jobs running, and under an `--egress`
@@ -214,8 +218,12 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   and waits until the new process has taken the file, and the unit is not stopped, so systemd
   starts nothing. Otherwise, on systemd 258 or newer, or when its version cannot be read, the
   update drains instead of handing over, because the start after a stop is refused while runs are
-  left. The first update after the unit lost its `ExecStartPre=` and gained its `ExecStopPost=` is
-  a unit change, so it drains (the hook's `Drain::UnitChanges`) whatever the agents list.
+  left. A unit that changes only in `MemoryMin=`, `MemoryLow=`, `MemoryHigh=` or `MemoryMax=`, or
+  in `ExecStart=` only by `--supervisor-memory-min` and its value, is handed over by the stop and
+  start, never in place, with no wait for the unit's cgroup to empty; any other unit change drains
+  (the hook's `Drain::UnitChanges`) whatever the agents list, as the first update after the unit
+  lost its `ExecStartPre=` and gained its `ExecStopPost=` did (docs/runbooks/crun-host-setup.md,
+  "Agent updates while jobs run", says which keys and why).
 - There is no `uninstall` bound: hostkeeper refuses an uninstall order for this package.
 - `params` is what the hook reads, as the `--params` file hostkeeper writes: the unit it
   restarts (`js-agent-crun.service`), its state directory, hostkeeper's `current` link, the flags

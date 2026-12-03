@@ -38,10 +38,12 @@
 //! reloads, [`LiveClients`]) and puts that client's name and role in the request's extensions
 //! ([`roles::caller_of`] reads them). A call is made as that caller, by the rules of
 //! [`roles`]: a `client` submits, and reads, lists and cancels only its own jobs (another
-//! client's job is answered `unknown-job`); only an `operator` makes the fleet calls (a client
-//! is answered `PERMISSION_DENIED` `operator-only`); a call no bearer layer admitted is
-//! `UNAUTHENTICATED`. The fleet gate is here, before the group's function; the ownership
-//! checks are in the read, cancel and submit groups, which are handed the caller.
+//! client's job is answered `unknown-job`); a `reader` reads and lists every job and is
+//! answered `PERMISSION_DENIED` `read-only` for a submit or a cancel; only an `operator` makes
+//! the fleet calls (a client or a reader is answered `PERMISSION_DENIED` `operator-only`); a
+//! call no bearer layer admitted is `UNAUTHENTICATED`. The fleet gate and the reader's gate on
+//! submit and cancel are here, before the group's function; the ownership checks are in the
+//! read, cancel and submit groups, which are handed the caller.
 //! `SubmitJob` records the caller's name on a new job.
 //!
 //! Each call writes one log line ([`logged`]), `job service call`: the method (`call`), the
@@ -143,6 +145,8 @@ pub(crate) use wiring::{from_server, port};
 
 #[cfg(test)]
 mod access_pages_tests;
+#[cfg(test)]
+mod access_reader_tests;
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
@@ -407,7 +411,7 @@ impl JobService for JobApi {
                 .spec
                 .as_ref()
                 .map(|spec| spec.job_id.clone());
-            let answer = match admitted(caller.as_ref()) {
+            let answer = match writer(caller.as_ref()) {
                 Ok(caller) => submit::submit_job(self, caller, request).await,
                 Err(status) => Err(status),
             };
@@ -462,7 +466,7 @@ impl JobService for JobApi {
         self.call("CancelJob", async move {
             let caller = caller_of(&request);
             let job = request.get_ref().job_id.clone();
-            let answer = match admitted(caller.as_ref()) {
+            let answer = match writer(caller.as_ref()) {
                 Ok(caller) => cancel::cancel_job(self, caller, request).await,
                 Err(status) => Err(status),
             };
@@ -650,7 +654,16 @@ impl JobService for JobApi {
 }
 
 /// `Ok` for a fleet call of an operator; else the refusal: `UNAUTHENTICATED` for a request
-/// no bearer layer admitted, `PERMISSION_DENIED` `operator-only` for a client.
+/// no bearer layer admitted, `PERMISSION_DENIED` `operator-only` for a client or a reader.
 fn operator(caller: Option<&Caller>) -> Result<(), Status> {
     admitted(caller)?.operator()
+}
+
+/// The caller of a submit or a cancel, when it may make one; else the refusal:
+/// `UNAUTHENTICATED` for a request no bearer layer admitted, `PERMISSION_DENIED` `read-only`
+/// for a reader.
+fn writer(caller: Option<&Caller>) -> Result<&Caller, Status> {
+    let caller = admitted(caller)?;
+    caller.writes()?;
+    Ok(caller)
 }

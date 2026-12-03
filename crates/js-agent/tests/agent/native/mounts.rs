@@ -742,3 +742,35 @@ fn visible(exec: &Path) -> usize {
         })
         .count()
 }
+
+/// Asserts that a runtime given the trees root's name finds the root gone, with the reason the
+/// table of mounts gives, while no file system is mounted on it (a directory of the scratch
+/// volume never is), and names it as the root every provider serves beneath; and that one
+/// given no name finds no root gone and names none. Catches a Mac whose providers are never
+/// down while tierstore's mount is absent, so a start that names one waits out the provider
+/// wait for a tree that cannot come.
+#[test]
+fn the_trees_root_is_gone_while_nothing_is_mounted_on_it() {
+    let rig = Rig::in_dir("trees-unmounted", 1, |config, dir| {
+        fs::create_dir_all(dir.path("trees")).unwrap();
+        config.mount_roots.push(MountRoot {
+            path: fs::canonicalize(dir.path("trees")).unwrap(),
+            read_only: true,
+            trees: true,
+        });
+    });
+    let trees = fs::canonicalize(rig.dir.path("trees")).unwrap();
+    let mut named = rig.rt.with_trees_name(Some("trees".to_owned()));
+    let gone = named.gone_roots(0);
+    let why = format!("{} is not mounted", trees.display());
+    assert_eq!(
+        gone.iter()
+            .map(|(root, why)| (root.as_str(), why.as_str()))
+            .collect::<Vec<_>>(),
+        [("trees", why.as_str())]
+    );
+    assert_eq!(named.served_roots(), ["trees"]);
+    let mut unnamed = named.with_trees_name(None);
+    assert!(unnamed.gone_roots(0).is_empty());
+    assert!(unnamed.served_roots().is_empty());
+}

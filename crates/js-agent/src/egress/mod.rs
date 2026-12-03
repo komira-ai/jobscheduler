@@ -1,10 +1,10 @@
 //! Egress for jobs that run in `crun` containers: a ceiling the agent is configured with
 //! (default none), and a level each job asks for at or under it (design 5.8).
 //!
-//! - [`Allow`] (portable): an endpoint of `--egress-allow`, an IPv4 address or a narrow CIDR
-//!   and a TCP port.
-//! - [`Config`] (portable): the flags `--egress`, `--egress-allow`, `--egress-dns`,
-//!   `--egress-forward-port`, `--egress-pool`, `--egress-ip`, `--egress-nft` and
+//! - [`Allow`] (portable): an endpoint of `--egress-allow` or `--egress-target-allow`, an IPv4
+//!   address or a narrow CIDR and a TCP port.
+//! - [`Config`] (portable): the flags `--egress`, `--egress-allow`, `--egress-target-allow`,
+//!   `--egress-dns`, `--egress-forward-port`, `--egress-pool`, `--egress-ip`, `--egress-nft` and
 //!   `--egress-nsenter`, checked once at start; [`Config::ceiling`] is the most a job may
 //!   ask for.
 //! - [`admit`] (portable): the comparison of a start's `network` and `ports` with the
@@ -20,7 +20,7 @@
 //!   route, the firewall and its read-back. It never runs in the job's container and never
 //!   as the job user. The design and what each step defends against are in
 //!   `docs/design/agent-egress.md`.
-//! - [`store`] (Linux): the egress store, one record per wired run (its block, level and
+//! - [`store`] (Linux): the egress store, one record per wired run (its block, level, class and
 //!   ports) in the directory `egress` of the state root. [`Egress`] writes a record when it
 //!   wires a run and removes it when the wiring is taken down, and the next process of the
 //!   agent takes over the wiring from the records, the kernel's rules staying in place
@@ -29,7 +29,8 @@
 //! The runtime that starts the containers calls, in this order: [`Egress::check`] before
 //! every create of a wired job (a failure is `egress-unchecked` and creates nothing; a `none`
 //! job is not checked), `Oci::start_supervised`,
-//! `Oci::container_pid`, [`Egress::attach`] with the job's level and declared ports, and
+//! `Oci::container_pid`, [`Egress::attach_classed`] with the job's level, egress class and
+//! declared ports, and
 //! [`Attachment::release`] when the run ends. A `none` job is not attached: its container has
 //! loopback only, and its init waits for no route; the admission refuses it ports
 //! (`ports-not-supported`). [`Egress::check`] compares the tables without the forwards'

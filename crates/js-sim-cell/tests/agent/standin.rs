@@ -67,6 +67,9 @@ pub struct Script {
     pub hellos: BTreeMap<u64, HelloAnswer>,
     /// The answer to the heartbeat of each number, from 1.
     pub beats: BTreeMap<u64, BeatAnswer>,
+    /// The silence limit, in milliseconds, the welcome to the hello of each number, from 1,
+    /// carries; a welcome to a hello not named here carries none.
+    pub limits: BTreeMap<u64, u64>,
 }
 
 impl Script {
@@ -208,7 +211,7 @@ impl StandIn {
 
     fn welcome(&mut self, interval_ms: u64) -> String {
         self.epoch += 1;
-        let welcome = json!({
+        let mut welcome = json!({
             "protocol": 1,
             "epoch": self.epoch,
             "heartbeat_interval_ms": interval_ms,
@@ -218,6 +221,9 @@ impl StandIn {
             // What a server of the release before this one sent: this release ignores it.
             "host_credential": "standin-credential-the-agent-never-keeps",
         });
+        if let Some(limit) = self.script.limits.get(&self.hellos) {
+            welcome["silence_limit_ms"] = json!(limit);
+        }
         welcome.to_string()
     }
 

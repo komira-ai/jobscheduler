@@ -8,12 +8,13 @@
 //! is not there), loads and validates the record, and only then looks at the machine. The
 //! exceptions are the record of another target: `prepare` may read the unit's state, the release
 //! link, the handover file and the lease server to decide whether that record is superseded,
-//! finished or refused, and `rollback` rolls it back with the params it was written under (see
-//! [`supersede`]). Every
+//! finished, overtaken or refused, and `rollback` rolls it back with the params it was written
+//! under (see [`supersede`]). Every
 //! change to the record or through a port passes a kill point first
 //! ([`Ports::point`](super::Ports::point)), so that a test, and later the conformance harness,
 //! can end the step at any of them and run it again.
 
+mod bounded;
 mod cleanup;
 mod cutover;
 mod drain;
@@ -41,10 +42,12 @@ use super::{
     Params, PortError, Ports, Reason, Record, Report, StateError, Step, Units, validate,
 };
 
+pub use bounded::UPDATE_DRAIN_SECS;
 pub use cleanup::cleanup;
 pub use cutover::cutover;
 pub(crate) use cutover::{Life, life};
 pub use drain::drain;
+pub use held::{HOLD_REFRESH_SECS, HOLD_SECS};
 pub use helper::{RETIRED_HELPER, RETIRED_HELPER_PLIST};
 pub use host_setup::{
     DATA_VOLUME, DISKUTIL, FSTAB_LEFTOVER, MOUNT_POINT_MODE, QUOTA_TENTHS, SCRATCH_VOLUME,

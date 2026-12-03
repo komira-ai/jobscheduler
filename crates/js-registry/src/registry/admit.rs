@@ -294,6 +294,7 @@ impl Registry {
             pool: config.name().to_string(),
             session: secret,
             dispatch_poll: false,
+            silence_limit_ms: None,
         }
     }
 }

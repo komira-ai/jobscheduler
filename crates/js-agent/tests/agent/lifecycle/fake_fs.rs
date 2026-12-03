@@ -22,12 +22,6 @@ impl FakeRuntime {
         })
     }
 
-    /// From now on the runtime takes a mount source below `below` itself
-    /// (`owns_host_path`), as a Mac's native runtime takes its put targets.
-    pub fn own_host_paths(&self, below: &Path) {
-        self.script().owned = Some(below.to_owned());
-    }
-
     /// What `resolve_fs` does: logs the call, keeps `fs` as what the run's lookups were last
     /// asked about, and answers as scripted for `run_id` (ready when not scripted).
     pub(super) fn resolved(&self, run_id: &str, image: &str, fs: &JobFs) -> FsPrepared {
@@ -62,6 +56,26 @@ impl FakeRuntime {
             .as_ref()
             .map(|fs| fs.gone.clone())
             .unwrap_or_default()
+    }
+
+    /// From now on `served_roots` names `roots`, as a Mac's runtime names its trees root:
+    /// every provider attached after it serves beneath them.
+    pub fn serves_beneath(&self, roots: &[&str]) {
+        self.script().served = roots.iter().map(|root| (*root).to_owned()).collect();
+    }
+
+    /// What `served_roots` answers: the roots [`FakeRuntime::serves_beneath`] last named, none
+    /// for a runtime that gives no layers.
+    pub(super) fn roots_served(&self) -> Vec<String> {
+        let state = self.state.borrow();
+        let served = state.fs.as_ref().map(|fs| fs.served.clone());
+        served.unwrap_or_default()
+    }
+
+    /// From now on the runtime takes a mount source below `below` itself
+    /// (`owns_host_path`), as a Mac's native runtime takes its put targets.
+    pub fn own_host_paths(&self, below: &Path) {
+        self.script().owned = Some(below.to_owned());
     }
 
     /// `resolve_fs` answers `answer` for `run_id` from now on.
@@ -137,4 +151,6 @@ pub(super) struct FsScript {
     pub(super) owned: Option<PathBuf>,
     /// The roots `gone_roots` answers, by name, each with what it answered.
     pub(super) gone: BTreeMap<String, String>,
+    /// The roots `served_roots` names.
+    pub(super) served: Vec<String>,
 }

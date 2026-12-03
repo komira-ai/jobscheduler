@@ -676,6 +676,10 @@ impl Runtime for FakeRuntime {
         self.roots_gone_now()
     }
 
+    fn served_roots(&self) -> Vec<String> {
+        self.roots_served()
+    }
+
     fn input_failure(&self, id: &RunHandle) -> Option<String> {
         let state = self.state.borrow();
         let run = &state.containers.get(&id.0)?.run_id;

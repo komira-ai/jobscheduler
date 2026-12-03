@@ -122,6 +122,7 @@ async fn a_hello_whose_row_another_process_took_first_is_host_live() {
         agent_version: None,
         swap_bytes: None,
         agent_start_secs: None,
+        silence_limit_ms: None,
     };
     let other = &world.jobs;
     let between = || {

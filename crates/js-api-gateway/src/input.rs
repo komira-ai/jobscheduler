@@ -13,8 +13,8 @@ use serde_json::{Map, Number, Value as Json};
 
 use crate::answer::Answer;
 
-/// The most bytes in a job id.
-const MAX_JOB_ID: usize = 63;
+/// The most bytes in a job id (`js_types::MAX_JOB_ID_LEN`, which this crate does not depend on).
+const MAX_JOB_ID: usize = 100;
 
 /// The reason of a 400 for a body that is not JSON.
 pub(crate) const NOT_JSON: &str = "the body is not valid JSON";
@@ -47,13 +47,31 @@ pub(crate) const BAD_ID: &str = "the field is not a valid id";
 /// The reason of a 400 for a body or query field that the path sets.
 pub(crate) const SET_BY_PATH: &str = "the field is set by the path";
 
-/// Whether `text` is a job id: 1 to 63 bytes of letters, digits, dot, underscore and dash
-/// (design section 5.3, `JobSpec.job_id` in `job.proto`).
+/// Why `text` is not a job id, if it is not: 1 to 100 bytes of letters, digits, dot, underscore
+/// and dash (design section 5.3, `JobSpec.job_id` in `job.proto`). The words are the job
+/// service's own (`js_types::JobIdFault`), so a refusal here and one there read alike: the
+/// offset of the first byte outside the alphabet (judged before the length), else that the
+/// text is empty or too long. They never hold the text.
+fn job_id_fault(text: &str) -> Option<String> {
+    let outside = text.bytes().position(|byte| !is_id_byte(byte));
+    match (outside, text.len()) {
+        (Some(at), _) => Some(format!(
+            "has a byte other than a letter, a digit, '.', '_' or '-' at offset {at}"
+        )),
+        (None, 0) => Some("is empty".to_owned()),
+        (None, 1..=MAX_JOB_ID) => None,
+        (None, len) => Some(format!("is {len} bytes, more than {MAX_JOB_ID}")),
+    }
+}
+
+/// Whether `byte` is in the job id alphabet.
+fn is_id_byte(byte: u8) -> bool {
+    matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-')
+}
+
+/// Whether `text` is a job id.
 fn is_job_id(text: &str) -> bool {
-    (1..=MAX_JOB_ID).contains(&text.len())
-        && text
-            .bytes()
-            .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+    job_id_fault(text).is_none()
 }
 
 /// Whether `value` may set the path variable `field`: a job id (`job_id`) in its grammar,
@@ -83,7 +101,8 @@ pub(crate) fn path_value_ok(field: &str, value: &str) -> bool {
 ///   holding an exact integer (a fraction, an exponent or a number past the 64-bit range
 ///   would otherwise be rounded);
 /// - the decoding by the proto3 JSON mapping (an unknown field, a value of the wrong kind);
-/// - every `job_id` the message holds outside lists and maps.
+/// - every `job_id` the message holds outside lists and maps (the answer's field is its path,
+///   `: ` and why it is not a job id).
 pub(crate) fn build(
     input: &MessageDescriptor,
     takes_body: bool,
@@ -503,12 +522,15 @@ fn within(kind: &Kind, item: &Json, path: &str) -> Option<String> {
 }
 
 /// The path of the first `job_id` of `message`, outside lists and maps, that is set and is
-/// not a job id, by JSON names from `prefix`.
+/// not a job id, by JSON names from `prefix`, then `: ` and why it is not one
+/// ([`job_id_fault`]), as the service names a refused field with its reason.
 fn first_bad_id(message: &DynamicMessage, prefix: &str) -> Option<String> {
     message.fields().find_map(|(field, value)| {
         let path = join(prefix, field.json_name());
         match value {
-            Value::String(text) => (field.name() == "job_id" && !is_job_id(text)).then_some(path),
+            Value::String(text) if field.name() == "job_id" => {
+                job_id_fault(text).map(|fault| format!("{path}: {fault}"))
+            }
             Value::Message(inner) => first_bad_id(inner, &path),
             _ => None,
         }

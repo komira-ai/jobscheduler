@@ -77,21 +77,27 @@ fn a_job_whose_runs_peak_late_is_charged_its_peak_only_where_they_held_it() {
     }
 }
 
-/// Asserts the runs a job is charged by are those that reached its own slot, and that a run that
-/// had ended holds nothing: 22 runs hold 2000 MiB for 10 s and two more hold 2000 MiB for 10 s
-/// and then 3000 MiB for 20 s. A new job is charged 2528 MiB (2000 MiB with the margin) for
-/// its first five slots and nothing after (the two long runs are under one in ten of the 24); a job
-/// 12 s old, which only the two long runs reached, is charged their 3728 MiB until 30 s and
-/// nothing after. Catches a charge taken from every kept run whatever its length (the young
-/// job charged the long runs' tail, the old one the short runs' nothing), and a run that ended
-/// counted at its last value.
+/// Asserts the runs a job is charged by at each slot are those that reached its own slot and were
+/// still running at that slot: 22 runs hold 2000 MiB for 10 s and two more hold 2000 MiB for
+/// 10 s and then 3000 MiB for 20 s. A new job is charged 2528 MiB (2000 MiB with the margin) for
+/// its first five slots and the two long runs' 3728 MiB for the ten after (a job charged there is
+/// still running, so the 22 runs that ended do not count as holding nothing), and nothing from
+/// 30 s on; a job 12 s old, which only the two long runs reached, is charged their 3728 MiB until
+/// 30 s and nothing after. Catches a run that ended counted as holding nothing (the young job
+/// charged 0 from 10 s while the two long runs held 3000 MiB), a charge taken from every kept
+/// run whatever its length, and a run that ended counted at its last value.
 #[test]
-fn a_job_is_charged_by_the_runs_that_reached_its_age() {
+fn a_job_is_charged_by_the_runs_still_running_at_each_slot() {
     let short = series(&[(10, 2000)]);
     let long = series(&[(10, 2000), (20, 3000)]);
     let p = class(&[(&short, 22), (&long, 2)]);
     let c = curve(&p);
-    let young = [slots(5, margined(2000)), slots(CURVE_SLOTS - 5, 0)].concat();
+    let young = [
+        slots(5, margined(2000)),
+        slots(10, margined(3000)),
+        slots(CURVE_SLOTS - 15, 0),
+    ]
+    .concat();
     assert_eq!(c.ahead(0), young);
     let older = [slots(9, margined(3000)), slots(CURVE_SLOTS - 9, 0)].concat();
     assert_eq!(c.ahead(12_000), older);

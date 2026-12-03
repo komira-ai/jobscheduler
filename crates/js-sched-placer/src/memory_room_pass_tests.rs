@@ -113,8 +113,8 @@ fn named(named: &[&str]) -> CurveSettings {
     }
 }
 
-/// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores, and its
-/// clock, at [`NOW_MS`].
+/// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores whose agent
+/// reports its 256 GiB as the cap of its jobs, and its clock, at [`NOW_MS`].
 fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
     let clock = ManualClock::new(Timestamp::from_millis(NOW_MS));
     let settings = crate::engine::Settings {
@@ -122,10 +122,18 @@ fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
         ..crate::engine::Settings::default()
     };
     let placer = SchedPlacer::new(settings, clock.clone()).with_curve_settings(curve);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
-    placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
+    placer
+        .engine()
+        .host_up(&host("a"), &shape_of_a(Some(256 * GIB)), at(NOW_MS));
     (placer, clock)
+}
+
+/// Host `a`, of 88 cores and 256 GiB, as its agent's hello reports it with `cap` as the memory
+/// cap of its jobs (`None`: no cap).
+fn shape_of_a(cap: Option<u64>) -> Shape {
+    let mut caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
+    caps.extend(cap.map(|cap| ("memory-cap-bytes".to_owned(), cap.to_string())));
+    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
 }
 
 /// Teaches `placer` 24 runs of `fall`.
@@ -461,6 +469,40 @@ fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
     }
 }
 
+/// Asserts that the memory cap is read at each pass from what the host's last hello reported,
+/// with no restart of the placer: host `a`, its agent reporting no cap, keeps the flat test (with
+/// 6000 MiB bookable the flat sum, 7616 MiB, refuses the job as `booked-memory` and the capacity
+/// handed is the store's 6000 MiB); once its agent says hello again with a cap of its 256 GiB
+/// (an agent update), the next pass judges it by curve and places the job (`H` of 2000 MiB plus
+/// its 2528 MiB fit 6000 MiB) with the memory of the capacity lifted; and once a hello reports no
+/// cap again, the pass after keeps the flat test, and the second queued job stays queued.
+/// Catches a cap read once when the placer starts, and one kept after the agent stopped
+/// reporting it.
+#[test]
+fn a_host_whose_agent_reports_a_cap_after_an_update_is_judged_at_the_next_pass() {
+    let (placer, _, tables) = crowded(named(&["a"]), 2);
+    placer.host_up(&host("a"), &shape_of_a(None));
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, Vec::new());
+    assert_eq!(told.refusals(), vec![(host("a"), "booked-memory")]);
+    assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
+    placer.host_up(&host("a"), &shape_of_a(Some(256 * GIB)));
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, jobs(&["next-1"]));
+    assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
+    placer.host_up(&host("a"), &shape_of_a(None));
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, Vec::new());
+    assert_eq!(state(&tables, "next-2"), JobState::Queued);
+    assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
+}
+
 /// Asserts that a host is judged when the settings name no memory host: with the list empty (every
 /// curve host books memory by curve), 6000 MiB bookable and `H` of 2000 MiB, the job is placed
 /// though the flat sum (7616 MiB) is above 6000 MiB, the capacity handed has its memory and CPU
@@ -628,20 +670,18 @@ fn fill(
 /// Asserts what a judged host of 100 000 MiB takes, pass after pass, from 80 queued jobs of a
 /// target whose 59 small compiles held 3000 MiB for 30 s and whose 5 large ones held 40 GiB from
 /// 30 s to 120 s. A new job is charged the small compiles' 3000 MiB with the margin (3728 MiB)
-/// for its first 15 slots and nothing after (the large compiles that held more are about 8% of
-/// the weight, under the one in ten the 90th percentile by run leaves out). The charges meet at
-/// the first slot, so the host takes jobs until `n` x 3728 MiB is above 100 000 MiB: 26 (96 928
-/// MiB; the 27th would need 100 656 MiB), and the last pass refuses the host as `memory-curve`.
-/// With a job of the class running 60 s (only the large compiles lasted so long, so it is
-/// charged their 49 280 MiB for the 30 slots they still ran, and the reading of 40 960 MiB, below
-/// it, adds nothing) the host takes 13: 49 280 + 13 x 3728 = 97 744 MiB, and the 14th would need
-/// 101 472 MiB.
-/// Catches the charge taken as the largest of the class's runs from every slot: every placed job
-/// would be charged 49 280 MiB for its first 120 s, and the host would take 2 jobs, or 1 beside
-/// the running one, as the farm's hosts took 6 of the build's compiles.
+/// for its first 15 slots, which every run reached, and the large compiles' 40 GiB with the
+/// margin (49 280 MiB) for the 45 slots after, which only they reached: a job still running there
+/// is one of the long ones, however few of the class's runs they are. The charges meet from slot
+/// 15, so the host takes 2 jobs (98 560 MiB; a third would need 147 840 MiB), and the last pass
+/// refuses the host as `memory-curve`. With a job of the class running 60 s (charged the same
+/// 49 280 MiB for the 30 slots it still runs, and the reading of 40 960 MiB, below it, adds
+/// nothing) the host takes 1. Catches the small compiles that ended counted as holding nothing
+/// from slot 15 on: every job was charged 0 there, the host took 26 jobs of the class, and their
+/// large compiles, when they came together, held more than the host has.
 #[test]
 fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
-    for (with_running, used_mib, taken) in [(false, 0, 26), (true, 40_960, 13)] {
+    for (with_running, used_mib, taken) in [(false, 0, 2), (true, 40_960, 1)] {
         let tables = Tables::new();
         let (placer, _) = placer_in(named(&["a"]));
         teach_mix(&placer, &tables);
@@ -659,7 +699,8 @@ fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
             .unwrap();
         assert_eq!(curve.age0(), 3_728 * MIB);
         assert_eq!(curve.remaining_max(60_000), 49_280 * MIB);
-        assert_eq!(curve.ahead(0), row(&[(15, 3_728 * MIB)]));
+        let young = row(&[(15, 3_728 * MIB), (45, 49_280 * MIB)]);
+        assert_eq!(curve.ahead(0), young);
         assert_eq!(curve.ahead(60_000), row(&[(30, 49_280 * MIB)]));
         let (placed, refusals) = fill(&placer, &tables, used_mib);
         assert_eq!(placed, taken, "running: {with_running}");

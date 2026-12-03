@@ -35,15 +35,15 @@ fn a_provider_is_down_while_a_root_of_its_directories_has_gone() {
     assert!(h.life.providers_down().is_empty());
     h.fake.roots_gone(&[("ro", ENOTCONN)]);
     let message = format!(
-        "the provider tier is down (the mount root ro: {ENOTCONN}): the heartbeats name it, and \
-         no job that names it is placed here until a probe of the root answers"
+        "the provider tier is down (the mount root ro: {ENOTCONN}): each start that names it \
+         fails input-unavailable until the root serves again"
     );
     assert_eq!(found(&mut h, "provider-down"), [(None, message)]);
     assert_eq!(h.life.providers_down(), ["tier"]);
     assert!(found(&mut h, "provider-down").is_empty());
     assert_eq!(h.life.providers_down(), ["tier"]);
     h.fake.roots_gone(&[("data", ENOTCONN)]);
-    let serves = "the provider tier serves again: its roots answer".to_owned();
+    let serves = "the provider tier serves again: its roots are there".to_owned();
     assert_eq!(found(&mut h, "provider-serves"), [(None, serves)]);
     assert!(h.life.providers_down().is_empty());
     assert!(found(&mut h, "provider-serves").is_empty());

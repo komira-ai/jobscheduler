@@ -531,6 +531,7 @@ mod tests {
             agent_version: None,
             swap_bytes: None,
             agent_start_secs: None,
+            silence_limit_ms: None,
         };
         jobs.hello_node(&host, &hello).expect("a hello");
         assert_eq!(

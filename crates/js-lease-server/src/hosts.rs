@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
-use js_caps::FULL_DISK_ACCESS;
+use js_caps::{FULL_DISK_ACCESS, MEMORY_CAP_BYTES};
 use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
 use js_types::sched::usage::NodeLoad;
@@ -292,18 +292,22 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// and the agent's own answer of whether it holds Full Disk Access ([`FULL_DISK_ACCESS`], as its
 /// last hello reported it) where that shape does not name it, so that an operator reads in the
 /// listing which Macs lack the grant in a pool that places by its own shape too. The answer
-/// places nothing (a request cannot name it), so only the listing carries it.
+/// places nothing (a request cannot name it), so only the listing carries it. The memory cap on
+/// the host's jobs ([`MEMORY_CAP_BYTES`]) is listed as the host is placed by it: the one its last
+/// hello reported, or none, whatever the pool's shape names, so an operator reads which hosts the
+/// placer may judge by memory curve.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
     let mut listed = host.shape.capabilities().clone();
-    let reported = host
-        .claim
-        .as_ref()
-        .and_then(|claim| claim.capabilities().get(FULL_DISK_ACCESS));
+    let claimed = host.claim.as_ref().map(Shape::capabilities);
+    let reported = claimed.and_then(|claim| claim.get(FULL_DISK_ACCESS));
     if let Some(state) = reported {
         listed
             .entry(FULL_DISK_ACCESS.to_owned())
             .or_insert_with(|| state.clone());
     }
+    listed.remove(MEMORY_CAP_BYTES);
+    let cap = claimed.and_then(|claim| claim.get(MEMORY_CAP_BYTES));
+    listed.extend(cap.map(|cap| (MEMORY_CAP_BYTES.to_owned(), cap.clone())));
     listed
 }
 
@@ -680,6 +684,41 @@ mod tests {
         let granted = caps(&[("full-disk-access", "granted")]);
         naming.shape = Shape::new(resources.clone(), granted.clone());
         assert_eq!(listed(naming), granted);
+    }
+
+    /// Asserts the memory cap a registered host is listed with, each map in full: none for a host
+    /// with no claim and for one whose claim reports none, though the pool's shape names one; the
+    /// claim's for a host whose agent reported one (`251658240000`), in place of the pool's; and
+    /// the pool's other capabilities kept. It catches a listing that never shows which hosts
+    /// report a cap, and one that shows a cap the placer does not judge the host by.
+    #[test]
+    fn a_registered_host_lists_the_memory_cap_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |pool: &[(&str, &str)], claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(pool));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let plain = [("arch", "x86_64")];
+        let naming = [("arch", "x86_64"), ("memory-cap-bytes", "1")];
+        let capped = [("memory-cap-bytes", "251658240000"), ("os", "linux")];
+        assert_eq!(listed(host(&plain, None)), caps(&plain));
+        assert_eq!(listed(host(&naming, None)), caps(&plain));
+        assert_eq!(
+            listed(host(&naming, Some(&[("os", "linux")]))),
+            caps(&plain)
+        );
+        let expected = caps(&[("arch", "x86_64"), ("memory-cap-bytes", "251658240000")]);
+        assert_eq!(listed(host(&plain, Some(&capped))), expected);
+        assert_eq!(listed(host(&naming, Some(&capped))), expected);
     }
 
     /// Asserts that the listing is the registry's hosts alone, in id order: hosts viewed `b`

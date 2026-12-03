@@ -252,10 +252,11 @@ fn md5sums_lists_each_file_in_path_order() {
 }
 
 /// Asserts the data archive: every directory above a file (each once, mode 0755) before what is
-/// in it, then the nine files with their modes, all owned by root:root at the fixed time, the
-/// binary's bytes at `usr/bin/js-agent` and every packaged text as the repository has it.
+/// in it, then the files of [`FILES`] with their modes, all owned by root:root at the fixed
+/// time, the binary's bytes at `usr/bin/js-agent` and every packaged text as the repository has
+/// it.
 #[test]
-fn the_data_archive_holds_the_nine_files_and_their_directories() {
+fn the_data_archive_holds_the_packaged_files_and_their_directories() {
     let bin = binary(true);
     let members = read_ar(&package(&bin, Platform::LinuxX86_64));
     let entries = read_tar_gz(&members[2].content);
@@ -270,6 +271,11 @@ fn the_data_archive_holds_the_nine_files_and_their_directories() {
             ("./usr/lib/", 0o755),
             ("./usr/lib/systemd/", 0o755),
             ("./usr/lib/systemd/system/", 0o755),
+            ("./usr/lib/systemd/system/jobscheduler.slice.d/", 0o755),
+            (
+                "./usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
+                0o644
+            ),
             ("./usr/lib/systemd/system/js-agent-crun-gpu.service", 0o644),
             ("./usr/lib/systemd/system/js-agent-crun.service", 0o644),
             ("./usr/lib/systemd/system/js-agent.service", 0o644),
@@ -452,16 +458,15 @@ fn the_md5sums_match_the_data_archive() {
     assert_eq!(sums, from_data.concat());
 }
 
-/// Asserts the table of files: nine absolute paths, none twice, the program the only one with
-/// no text, the texts the repository's files, and the modes the units' and scripts' (only the
-/// program and the setup script execute).
+/// Asserts the table of files: absolute paths, none twice, the program the only one with no
+/// text, every other one's text the repository file listed here, and the modes the units' and
+/// scripts' (only the program and the setup script execute).
 #[test]
-fn the_files_table_names_the_nine_files_and_their_sources() {
-    assert_eq!(FILES.len(), 9);
+fn the_files_table_names_the_packaged_files_and_their_sources() {
     let mut paths: Vec<&str> = FILES.iter().map(|f| f.path).collect();
     paths.sort_unstable();
     paths.dedup();
-    assert_eq!(paths.len(), 9);
+    assert_eq!(paths.len(), FILES.len());
     assert!(FILES.iter().all(|f| f.path.starts_with('/')));
     let sources = [
         (
@@ -471,6 +476,10 @@ fn the_files_table_names_the_nine_files_and_their_sources() {
         (
             "/usr/lib/systemd/system/js-agent-crun-gpu.service",
             "packaging/js-agent/deb/js-agent-crun-gpu.service",
+        ),
+        (
+            "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
+            "packaging/js-agent/deb/jobscheduler-slice.conf",
         ),
         (
             "/usr/lib/tmpfiles.d/js-agent-crun.conf",
@@ -494,6 +503,8 @@ fn the_files_table_names_the_nine_files_and_their_sources() {
         ),
         ("/usr/share/doc/js-agent/copyright", "LICENSE"),
     ];
+    // Every file but the program is listed above.
+    assert_eq!(sources.len() + 1, FILES.len());
     for (path, source) in sources {
         let file = FILES.iter().find(|f| f.path == path).expect(path);
         assert_eq!(

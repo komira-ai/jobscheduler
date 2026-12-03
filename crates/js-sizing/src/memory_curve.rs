@@ -7,7 +7,9 @@
 //! 90th percentile, by run, of what the kept runs that reached `a` still held from `a` on, with
 //! the margin, never above the flat booking: a class whose many runs are small and few are large
 //! charges a young job what most of its runs held, and charges more as the job outlives the small
-//! runs.
+//! runs. The per-slot memory shadow books a queued job and projects a running one by the same rows
+//! ([`MemoryCurve::booking`] is the row at age 0, [`MemoryCurve::charge`] a slot of
+//! [`MemoryCurve::ahead`]), so the shadow and the booking judge one rule.
 //!
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and is in
 //! bytes. All arithmetic is integer, so every architecture agrees.
@@ -38,12 +40,10 @@ pub struct MemoryCurve {
 impl MemoryCurve {
     /// The memory curve of `profile` at `at_ms` for a class whose flat memory booking is
     /// `flat_bytes`, as the per-slot memory shadow reads it; `None` while the profile has scored
-    /// fewer than [`CHECK_RUNS`] runs (the booking waits for none: [`MemoryCurve::from_first_run`]). A start slot holds the load-weighted 90th percentile
-    /// of its runs' largest second ([`Profile::slot_p90`]) and [`TAIL_SLOT`] that of their peaks
-    /// after 128 s ([`Profile::tail_p90`]), each with the margin of the flat memory booking
-    /// (`1.2 x p90 + 128 MiB`), while at least [`MIN_SLOT_RUNS`] kept runs reached it; else, and
-    /// never above, `flat_bytes`. Its `top` holds, at a slot that at least one kept run reached,
-    /// the largest value of those runs (unweighted) with the same margin and never above
+    /// fewer than [`CHECK_RUNS`] runs (the booking waits for none:
+    /// [`MemoryCurve::from_first_run`]). Its booking at each slot is the charge of a job at age 0
+    /// there ([`MemoryCurve::booking`]). Its `top` holds, at a slot that at least one kept run
+    /// reached, the largest value of those runs (unweighted) with the same margin and never above
     /// `flat_bytes`, and `flat_bytes` where none did. Its remaining maximum at each slot is the
     /// 90th percentile by run of the kept runs' remaining peaks there
     /// ([`MemoryCurve::remaining_max`]).
@@ -72,61 +72,71 @@ impl MemoryCurve {
                 sized(u64::from(mib) * MIB).min(flat_bytes)
             })
         };
-        let held = |own: Option<u32>, runs: usize| margined(own.filter(|_| runs >= MIN_SLOT_RUNS));
         let (starts, tail) = profile.remaining_p90s(at_ms);
-        let mut booking = Vec::with_capacity(CURVE_SLOTS);
         let mut reach = Vec::with_capacity(CURVE_SLOTS);
         let mut top = Vec::with_capacity(CURVE_SLOTS);
-        for (slot, own) in profile.slot_p90s(at_ms).into_iter().enumerate() {
-            let runs = profile.slot_runs(slot);
-            booking.push(held(own, runs));
-            reach.push(runs);
+        for slot in 0..TAIL_SLOT {
+            reach.push(profile.slot_runs(slot));
             top.push(margined(profile.slot_max(slot)));
         }
-        let runs = profile.tail_runs();
-        booking.push(held(profile.tail_p90(at_ms), runs));
-        reach.push(runs);
+        reach.push(profile.tail_runs());
         top.push(margined(profile.tail_max()));
         let remaining = starts.into_iter().chain([tail]).map(margined).collect();
-        Self {
-            booking,
+        let mut curve = Self {
+            booking: Vec::new(),
             reach,
             top,
             remaining,
             flat_bytes,
             runs: profile.held_by_run(at_ms),
-        }
+        };
+        curve.booking = curve.ahead(0);
+        curve
     }
 
-    /// What a job of the class would hold at `slot` of its age; a slot past [`TAIL_SLOT`] reads
-    /// [`TAIL_SLOT`].
+    /// What a job of the class is charged at `slot` of its age when it is placed: the charge of
+    /// a job at age 0 at that slot ([`MemoryCurve::ahead`] at age 0), so a queued job is booked
+    /// by the same row as the one it adds to its host once placed. It is the 90th percentile, by
+    /// run, of what the kept runs that reached `slot` held there (from 128 s on, their peak after
+    /// it), with the margin of the flat booking and never above it, at a slot one kept run
+    /// reached as at one many did; 0 at a slot no kept run reached. A slot past [`TAIL_SLOT`]
+    /// reads [`TAIL_SLOT`].
     #[must_use]
     pub fn booking(&self, slot: usize) -> u64 {
         self.booking[slot.min(TAIL_SLOT)]
     }
 
-    /// What a running job of this curve, `age_ms` old, is projected to hold `k` slots ahead
-    /// (`k == TAIL_SLOT` and more mean from 128 s on). A job in the tail holds the tail at every
-    /// slot. A job whose own slot fewer than [`MIN_SLOT_RUNS`] kept runs reached has outlived the
-    /// recorded runs and holds the flat booking at every slot. Otherwise it holds the booking of
-    /// the slot it will be in, and nothing at a slot no kept run reached: every run of the class
-    /// had ended by then. Unlike a CPU charge, it is not weighted by the share of runs still
-    /// running: memory a job may still hold is held in full.
+    /// What a running job of this curve, `age_ms` old, is charged `k` slots ahead (`k ==
+    /// TAIL_SLOT` and more mean from 128 s on): slot `k` of [`MemoryCurve::ahead`] at its age, so
+    /// the memory shadow projects a host by the same rows the booking charges it by.
     #[must_use]
     pub fn charge(&self, age_ms: u64, k: usize) -> u64 {
         let own = age_slot(age_ms);
-        if own == TAIL_SLOT {
-            return self.booking(TAIL_SLOT);
+        if own == TAIL_SLOT || self.reach[own] == 0 {
+            return self.remaining_max(age_ms);
         }
-        if self.reach[own] < MIN_SLOT_RUNS {
-            return self.flat_bytes;
-        }
-        let slot = own.saturating_add(k).min(TAIL_SLOT);
-        if self.reach[slot] == 0 {
-            0
-        } else {
-            self.booking(slot)
-        }
+        self.row_at(own, own.saturating_add(k).min(TAIL_SLOT))
+    }
+
+    /// What a job whose own slot is `own` (a start slot at least one kept run reached) is
+    /// charged at `slot`: the 90th percentile, by run, of what the kept runs that reached `own`
+    /// and were still running at `slot` held there, with the margin, never above the flat
+    /// booking; 0 where none was, or where the percentile is 0.
+    fn row_at(&self, own: usize, slot: usize) -> u64 {
+        let reached = self.runs.iter().filter(|run| run.1.len() > own);
+        // Only the runs still running at `slot`: a job charged there is one still running, and a
+        // run that had ended says nothing of what such a job holds.
+        let held = reached.filter_map(|(weight, slots, tail)| {
+            let value = if slot == TAIL_SLOT {
+                *tail
+            } else {
+                slots.get(slot).copied()
+            };
+            value.map(|value| (value, *weight))
+        });
+        let p90 = by_run_p90(held.collect()).unwrap_or(0);
+        let bytes = sized(u64::from(p90) * MIB).min(self.flat_bytes);
+        if p90 == 0 { 0 } else { bytes }
     }
 
     /// Kept runs that reached `slot` (for [`TAIL_SLOT`], that lasted past 128 s); a slot past
@@ -136,9 +146,10 @@ impl MemoryCurve {
         self.reach[slot.min(TAIL_SLOT)]
     }
 
-    /// The figure at `slot`: the booking where at least [`MIN_SLOT_RUNS`] kept runs reached it,
-    /// the largest of those runs with the margin where one to three did, and the flat booking
-    /// where none did.
+    /// The figure at `slot`: the booking (the 90th percentile by run of what the kept runs held
+    /// there, with the margin) where at least [`MIN_SLOT_RUNS`] kept runs reached it, the
+    /// largest of those runs with the margin where one to three did, and the flat booking where
+    /// none did.
     fn figure(&self, slot: usize) -> u64 {
         if self.reach[slot] >= MIN_SLOT_RUNS {
             self.booking[slot]
@@ -147,12 +158,12 @@ impl MemoryCurve {
         }
     }
 
-    /// What a job `age_ms` old holds now, in bytes: the figure at its own slot (the booking
-    /// where at least [`MIN_SLOT_RUNS`] kept runs reached it, the largest of the one to three
-    /// that did with the margin, never above flat), and the flat booking when none did (the job
-    /// has outlived every kept run); never above its remaining maximum, so that what a job is
-    /// charged is never below what it is taken to hold, and a reading above what the charges
-    /// took the jobs to hold counts in full beside them.
+    /// What a job `age_ms` old holds now, in bytes: the figure at its own slot (the booking, the
+    /// 90th percentile by run, where at least [`MIN_SLOT_RUNS`] kept runs reached it, the
+    /// largest of the one to three that did with the margin, never above flat), and the flat
+    /// booking when none did (the job has outlived every kept run); never above its remaining
+    /// maximum, so that what a job is charged is never below what it is taken to hold, and a
+    /// reading above what the charges took the jobs to hold counts in full beside them.
     #[must_use]
     pub fn present(&self, age_ms: u64) -> u64 {
         self.figure(age_slot(age_ms))
@@ -183,41 +194,25 @@ impl MemoryCurve {
     /// What a running job `age_ms` old is charged as still to hold at each of the
     /// [`CURVE_SLOTS`] slots ahead of it (the slot `k` ahead, then [`TAIL_SLOT`] for every slot
     /// that reaches 128 s of age), in bytes. At each slot it is the 90th percentile, by run, of
-    /// what the kept runs that reached the job's own slot held there (the runs
-    /// [`MemoryCurve::remaining_max`] takes, each its decay weight; a run that had ended by then
-    /// holds nothing, and from 128 s on a run holds its peak after 128 s), with the margin of the
-    /// flat booking and never above it; 0 where that percentile is 0. A job in the tail is
-    /// charged its remaining maximum at every slot, and one whose own slot no kept run reached the
-    /// flat booking at every slot.
+    /// what the kept runs that reached the job's own slot and were still running at that slot held
+    /// there (each its decay weight; from 128 s on, the runs that lasted past it, at their peak
+    /// after 128 s), with the margin of the flat booking and never above it; 0 at a slot none of
+    /// them reached (every such run had ended, and so will the job). A job in the tail is charged
+    /// its remaining maximum at every slot, and one whose own slot no kept run reached the flat
+    /// booking at every slot.
     ///
-    /// It is never above the remaining maximum at any slot, since no run holds more at a slot
-    /// than its peak from the job's slot on; it is below it where the runs' peaks come at
-    /// different ages from the slot: a job that will hold its peak near its end is charged its
-    /// peak there, and what its runs held before it at the slots before.
+    /// The figure at a slot is what a job still running there holds: a run that had ended is not
+    /// counted as holding nothing, since a job charged at that slot has not ended. A class whose
+    /// runs are mostly short and a few long and large charges a young job what the long runs
+    /// held at the slots only they reached: jobs of one class placed together are charged each
+    /// as a run that lasts, so many of them do not fit a host on paper and then peak together.
+    /// It can be above the remaining maximum (which takes the percentile over every run that
+    /// reached the job's slot) at a slot only the long runs reached. Its row at age 0 is the
+    /// class's booking ([`MemoryCurve::booking`]), and each slot of it is
+    /// [`MemoryCurve::charge`].
     #[must_use]
     pub fn ahead(&self, age_ms: u64) -> Vec<u64> {
-        let own = age_slot(age_ms);
-        if own == TAIL_SLOT || self.reach[own] == 0 {
-            return vec![self.remaining_max(age_ms); CURVE_SLOTS];
-        }
-        let reached: Vec<&(u128, Vec<u32>, Option<u32>)> =
-            self.runs.iter().filter(|run| run.1.len() > own).collect();
-        let at = |slot: usize| {
-            let held = reached.iter().map(|(weight, slots, tail)| {
-                let value = if slot == TAIL_SLOT {
-                    tail.unwrap_or(0)
-                } else {
-                    slots.get(slot).copied().unwrap_or(0)
-                };
-                (value, *weight)
-            });
-            let p90 = by_run_p90(held.collect()).unwrap_or(0);
-            let bytes = sized(u64::from(p90) * MIB).min(self.flat_bytes);
-            if p90 == 0 { 0 } else { bytes }
-        };
-        (0..CURVE_SLOTS)
-            .map(|k| at(own.saturating_add(k).min(TAIL_SLOT)))
-            .collect()
+        (0..CURVE_SLOTS).map(|k| self.charge(age_ms, k)).collect()
     }
 
     /// The remaining maximum of a job just started.

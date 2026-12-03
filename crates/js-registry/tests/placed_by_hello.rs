@@ -335,3 +335,33 @@ fn a_host_is_placed_by_the_os_version_it_reports_in_every_pool() {
     say(&registry, &said);
     assert_eq!(told.said(), ["up a 8000 os_version=27"]);
 }
+
+/// Catches: a host placed by a memory cap its agent no longer reports, or not by one it reports
+/// since an update, while the server runs on; and a pool that does not place by hello dropping
+/// the cap. In such a pool a host says hello reporting no `memory-cap-bytes` and the placer is
+/// told none; it says hello again (its agent updated) reporting a cap of 16 GiB and the placer
+/// is told it, as the listing places it; and again with none, and the placer is told none.
+#[test]
+fn a_host_is_placed_by_the_memory_cap_its_latest_hello_reports_in_every_pool() {
+    let name = ProviderId::new("builders").unwrap();
+    let told = Arc::new(Shapes::default());
+    let (registry, clock) = told_by(PoolConfig::new(name, class(), floor(), 4), &told);
+    let grace = std::time::Duration::from_millis(js_agent_wire::DEFAULT_GRACE_MS + 1);
+    let cap = (16_u64 << 30).to_string();
+    let mut capped = hello("a");
+    capped
+        .capabilities
+        .insert("memory-cap-bytes".into(), cap.clone());
+    for (said, expected) in [(hello("a"), None), (capped, Some(&cap)), (hello("a"), None)] {
+        clock.advance(grace);
+        say(&registry, &said);
+        let line = match expected {
+            Some(cap) => format!("up a 8000 memory-cap-bytes={cap}"),
+            None => "up a 8000 ".to_owned(),
+        };
+        assert_eq!(told.said(), [line]);
+        let placed = registry.hosts().remove(0).placement_shape();
+        let listed = placed.capabilities().get("memory-cap-bytes");
+        assert_eq!(listed, expected);
+    }
+}

@@ -224,6 +224,7 @@ mod remove;
 mod rootfs;
 mod settings;
 mod spec;
+mod stop_all;
 #[cfg(test)]
 mod tests;
 mod whereabouts;
@@ -753,6 +754,11 @@ impl Runtime for CrunRuntime {
             .map_err(|why| RuntimeError::new(format!("kill the lease's cgroup: {why}")))?;
         rt.block_on(async { tokio::time::timeout(kill_wait, run.wait()).await })
             .map_err(|_| RuntimeError::new(format!("{} still runs after its kill", spec.name)))
+    }
+
+    /// Every container at once, with one grace for all (the module `stop_all`).
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        self.stop_together(ids, grace)
     }
 
     /// Removes the container and everything its lease made on the caller's thread (the

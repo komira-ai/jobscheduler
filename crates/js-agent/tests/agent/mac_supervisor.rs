@@ -172,7 +172,20 @@ mod macos {
         supervised_through(folders, spec, &[])
     }
 
-    /// [`supervised`], with the verb started through the command `through` (`nice -n 5`).
+    // This test binary answers as js-testkit's `kbf-act` when it is run through a link of that
+    // name (`act_link`).
+    js_testkit::act_test_hook!();
+
+    /// A link named `kbf-act` to this test binary, made in `folders`'s root: run through it, the
+    /// binary runs js-testkit's act steps (`nice`, `exec`) instead of the tests.
+    fn act_link(folders: &Folders) -> String {
+        let act = folders.root.join(js_testkit::act::NAME);
+        js_testkit::act::link_self(&act).unwrap();
+        act.display().to_string()
+    }
+
+    /// [`supervised`], with the verb started through the command `through` (`kbf-act nice 5 ;
+    /// exec`).
     fn supervised_through(
         folders: &Folders,
         spec: &SuperviseSpec,
@@ -236,14 +249,17 @@ mod macos {
     #[test]
     fn a_nice_at_or_above_zero_is_left_as_the_supervisor_inherited_it() {
         let folders = Folders::new("supervisor-nice");
-        let job = spec(
-            &folders,
-            OPEN,
-            &[],
-            "/bin/sh",
-            &["-c", "/bin/ps -o nice= -p $$"],
-        );
-        let (output, _, exit) = supervised_through(&folders, &job, &["/usr/bin/nice", "-n", "5"]);
+        let act = act_link(&folders);
+        // The job prints its own nice (a sandboxed process may not execute a setuid program
+        // such as `/bin/ps`, whatever its profile allows).
+        let job = spec(&folders, OPEN, &[], &act, &["nice"]);
+        // `kbf-act` sets its nice to 5 with `setpriority`, fails with its reason when that is
+        // refused or the nice it reads back is another, and executes the supervisor in its own
+        // place. The nice is set, not added to the test's own as `/usr/bin/nice -n` adds to it:
+        // a hosted Mac runs its jobs' steps at -10, where `nice -n 5` starts the supervisor at
+        // -5.
+        let (output, _, exit) =
+            supervised_through(&folders, &job, &[&act, "nice", "5", ";", "exec"]);
         assert_eq!(
             exit.map(|exit| exit.ended),
             Some(Ended::Exited(0)),

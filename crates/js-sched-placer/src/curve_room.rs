@@ -6,7 +6,7 @@
 //! a table of 65 slots: `L(k) = sum_j C_j(k) - D(k) + R(k)`, where `C_j(k)` is what its live job
 //! `j` is charged `k` slots ahead at its age ([`js_sizing::Curve::charge`] of the curve it books,
 //! its class's or under `--placement-kind-curves on` its kind's; when it books flat, its flat
-//! number weighted by the share of its class's runs that lasted to each slot,
+//! number at each slot some run of its class reached and nothing after,
 //! [`js_sizing::Curve::level`], or its flat number at every slot when its class has no
 //! profile), and the reading's correction fades into those predictions over the slots ahead
 //! ([`FADE_PERMILLE`]): `R(k)` is the larger of what the scheduler books beyond the jobs and
@@ -589,7 +589,7 @@ impl Engine {
                 curves.booked
             });
             // A job whose start is not read yet is charged its flat number at every slot: its
-            // age is unknown, and from age 0 its class's survival would lower its charges ahead.
+            // age is unknown, and from age 0 its class's runs would end its charges ahead.
             let life = || {
                 let key = held.key.as_ref().filter(|_| age.is_some());
                 key.and_then(|key| self.sizes.life_of(key, held.flat_millis))
@@ -882,6 +882,10 @@ mod predict_tests;
 #[cfg(test)]
 #[path = "curve_room_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "curve_kind_tests.rs"]
+mod kind_tests;
 
 #[cfg(test)]
 #[path = "curve_pass_tests.rs"]

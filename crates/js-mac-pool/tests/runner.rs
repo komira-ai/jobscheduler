@@ -496,7 +496,9 @@ fn loopback_unix_binds_and_connects_below_the_run_directory_only() {
     for dir in [&scene.run, &scene.outside] {
         let bound = control("/usr/bin/perl", &bind(&dir.join("c")));
         assert!(bound.status.success(), "bind: {}", describe(&bound));
-        let met = control("/usr/bin/perl", &peer("c", dir));
+        // The bind's process has exited, so nothing listens on `c` any more (a connect there
+        // is refused, ECONNREFUSED): the control connects to the listener the test holds.
+        let met = control("/usr/bin/perl", &peer("l", dir));
         assert!(met.status.success(), "connect: {}", describe(&met));
         std::fs::remove_file(dir.join("c")).expect("the control's socket");
     }

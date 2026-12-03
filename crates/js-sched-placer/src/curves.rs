@@ -1,9 +1,9 @@
 //! The settings and the view of the live curve mode, `--placement-curves on`
 //! (`docs/design/placement-profiles-live.md`): which hosts book by curve
-//! (`server.curve_hosts`), which of them book memory by each job's remaining maximum
-//! (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics` reads of
-//! it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books nothing;
-//! the remaining maximum books memory on the named hosts under `on`. A job whose class books by
+//! (`server.curve_hosts`), which of them book memory by each job's memory curve at its age, slot
+//! by slot (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics`
+//! reads of it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books
+//! nothing; the memory curves book memory on the named hosts under `on`. A job whose class books by
 //! its CPU curve is placed only where its curve fits, however long it waits: no wait bound turns
 //! it flat.
 
@@ -32,7 +32,7 @@ impl CurveHosts {
     }
 }
 
-/// The hosts whose memory is booked by each job's remaining maximum under
+/// The hosts whose memory is booked by each job's memory curve at its age, slot by slot, under
 /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 5), among the hosts
 /// that book CPU by curve: those named, or every host when none is named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,7 +45,7 @@ impl MemoryCurveHosts {
         Self(named)
     }
 
-    /// Whether `host` books memory by remaining maximum under [`crate::sizes::Curves::On`]: it
+    /// Whether `host` books memory by its jobs' memory curves under [`crate::sizes::Curves::On`]: it
     /// is named, or no host is.
     #[must_use]
     pub fn books(&self, host: &HostId) -> bool {
@@ -59,8 +59,8 @@ impl MemoryCurveHosts {
 }
 
 /// The settings of the live curve mode, read once at the server's start; by default, every
-/// host books by curve, and a class with no curve has its kind's recorded beside its flat
-/// booking ([`KindCurves::Shadow`]).
+/// host books by curve, and a class with no curve books its kind's when the kind has one
+/// ([`KindCurves::On`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurveSettings {
     /// The hosts that book by curve.
@@ -68,8 +68,8 @@ pub struct CurveSettings {
     /// Whether a class with no curve falls back to its kind's
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
-    /// The hosts, among those that book CPU by curve, whose memory is booked by each job's
-    /// remaining maximum; every such host by default.
+    /// The hosts, among those that book CPU by curve, whose memory is booked by each job's memory
+    /// curve at its age, slot by slot; every such host by default.
     pub memory_hosts: MemoryCurveHosts,
 }
 
@@ -155,6 +155,13 @@ pub struct MemoryShadowView {
     /// Placements the memory curve would not have made: its projection of the host the flat
     /// booking chose, with the job's curve added, was over the host's memory at some slot.
     pub later: u64,
+    /// Of the placements counted in [`MemoryShadowView::later`], those on a host whose memory
+    /// the walk judged by each running job's memory charge under `--placement-curves on`: the
+    /// charge admitted the job and the shadow's projection refused it. The two charge a job by
+    /// one rule, so a count here is a class the shadow books flat (before its profile has scored
+    /// sixteen runs, or while its held-out check holds a miss) or a defect in one of the two
+    /// tables, not a second opinion.
+    pub on_admitted_shadow_refused: u64,
     /// The sum, over the placements counted in [`MemoryShadowView::sooner`], of the time from
     /// the first walk the memory curve fitted a host to the placement, in milliseconds.
     pub sooner_ms: u64,

@@ -12,9 +12,11 @@ pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
 /// MiB rounded up ([`MEMORY_SERIES_BYTES_PER_POINT`]).
 ///
 /// Non-file memory is what the job's control group holds less its file pages that are not
-/// shared memory (`memory.current - (file - shmem)` of its `memory.stat`): its anonymous and
-/// kernel memory and its shared memory and tmpfs pages, which the kernel cannot drop, and none
-/// of the page cache of the files it read, which it can.
+/// shared memory and less its reclaimable slab (`memory.current - (file - shmem) -
+/// slab_reclaimable` of its `memory.stat`): its anonymous memory, the kernel memory the kernel
+/// cannot free and its shared memory and tmpfs pages, which the kernel cannot drop, and none of
+/// the page cache of the files it read or of the slab it can free, which it can (an agent of an
+/// earlier release counts the reclaimable slab as held).
 ///
 /// The series starts at one second a point; each time a run outlasts its points, neighbouring
 /// points are combined in pairs by their maximum and the granularity doubles, so the largest

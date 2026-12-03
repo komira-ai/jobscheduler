@@ -33,9 +33,12 @@
 //!   on the lifecycle's clock without waiting, at every answer the server wrote (a body that
 //!   is a JSON object, whatever its status), whether or not the queue had room for it; the
 //!   lifecycle reads it at every step and, once the server has been silent for the plan's
-//!   bound, stops starting work and keeps its running jobs
-//!   ([`Lifecycle::stop_on_silence`]). The session refuses a welcome whose grace that bound
-//!   does not outlast ([`Worker::check_grace`]).
+//!   bound, stops starting work ([`Lifecycle::stop_on_silence`]). [`Worker::applied`] stamps
+//!   a second one at a 200 welcome or heartbeat answer alone, from which the lifecycle stops
+//!   its jobs at the job bound the welcome's silence limit sets
+//!   ([`Lifecycle::stop_jobs_on_silence`], [`Worker::set_silence_limit`], module `limit`).
+//!   The session refuses a welcome whose grace the bound does not outlast
+//!   ([`Worker::check_grace`]) and one whose limit leaves no job bound.
 //! - **The runtime is made on the worker thread**, by the [`Machine`] of the plan, so it
 //!   needs no `Send` bound. The lifecycle is built (and the containers the previous
 //!   process left are adopted) before [`Worker::start`] returns, so the first heartbeat lists
@@ -121,12 +124,13 @@ use js_agent_wire::{HeartbeatReply, HeldJob, HeldState, Taint};
 use crate::cli_runtime::CALL_LIMIT;
 use crate::facts::Platform;
 
-use crate::lifecycle::{Config, Contact, Lifecycle, MountProviders, Status, Wake, fits_grace};
+use crate::lifecycle::{Config, Contact, Lifecycle, MountProviders, Status, Wake};
 use crate::readiness::{HookWindow, WorkerHook};
 
 mod bell;
 mod delivery;
 mod drain;
+mod limit;
 mod nudge;
 mod park;
 mod quiesce;
@@ -492,6 +496,8 @@ struct Shared {
     busy_until: AtomicU64,
     /// Rung when what the worker publishes holds news for the server (module `bell`).
     bell: std::sync::OnceLock<Wake>,
+    /// The silence limit of the last welcome, until the worker takes it (module `limit`).
+    limit: limit::Told,
 }
 
 /// Marks the worker as ended when the thread leaves, however it leaves. It is dropped
@@ -578,8 +584,12 @@ pub struct Worker {
     rescue: Rescue,
     /// When the server was last heard, which the lifecycle reads.
     contact: Contact,
+    /// When the server last applied a welcome or a heartbeat of this host, which the lifecycle
+    /// reads for the job bound.
+    applied: Contact,
     /// The silence bound and the stop grace, when the lifecycle watches for a silence (it
-    /// then ends the jobs that wait to start and refuses new starts).
+    /// then ends the jobs that wait to start, refuses new starts and stops its jobs at the
+    /// job bound).
     silence: Option<(Duration, Duration)>,
 }
 
@@ -602,8 +612,8 @@ impl Worker {
         let hook = plan.readiness.take();
         let (own, step_every, thread_clock) = (shared.clone(), plan.step_every, clock.clone());
         let stop_grace = plan.config.stop_grace;
-        let contact = Contact::default();
-        let (bound, thread_contact) = (plan.silence_stop, contact.clone());
+        let (contact, applied) = (Contact::default(), Contact::default());
+        let (bound, thread_contact) = (plan.silence_stop, (contact.clone(), applied.clone()));
         let rescue = Rescue::new(
             plan.machine.clone(),
             plan.backend.clone(),
@@ -630,7 +640,8 @@ impl Worker {
                 }
                 Ok((mut life, usage, lines)) => {
                     if let Some(bound) = bound {
-                        life.stop_on_silence(bound, thread_contact);
+                        life.stop_on_silence(bound, thread_contact.0);
+                        life.stop_jobs_on_silence(thread_contact.1);
                     }
                     own.publish(Snapshot::of(&life), &LeaseAnswers::default(), lines);
                     let _ = ready.send(Ok(()));
@@ -648,6 +659,7 @@ impl Worker {
             clock,
             rescue,
             contact,
+            applied,
             silence: bound.map(|bound| (bound, stop_grace)),
         })
     }
@@ -692,29 +704,9 @@ impl Worker {
             clock,
             rescue,
             contact: Contact::default(),
+            applied: Contact::default(),
             silence: None,
         }
-    }
-
-    /// Says that the server was heard now, on the lifecycle's clock: an answer the server
-    /// wrote to a hello or a heartbeat, whatever its status, whether or not
-    /// [`Worker::try_deliver`] found room for it. The silence after which the lifecycle stops
-    /// starting work counts from the last of these. It never waits.
-    pub fn heard(&self) {
-        self.contact.heard(self.clock.now_ms());
-    }
-
-    /// Whether the silence bound outlasts the grace a welcome names (`grace_ms`) plus the
-    /// stop grace; always for a worker that watches no silence.
-    ///
-    /// # Errors
-    ///
-    /// The text names `--silence-stop` and the numbers: a bound the server's own grace
-    /// could trip.
-    pub fn check_grace(&self, grace_ms: u64) -> Result<(), String> {
-        self.silence.map_or(Ok(()), |(bound, stop_grace)| {
-            fits_grace(bound, grace_ms, stop_grace)
-        })
     }
 
     /// From now on a `JobStart` is not acted on. Job stops and acknowledgements still are.
@@ -970,6 +962,7 @@ fn work(
             lines.extend(describe(&life.stop_for_host()));
             lines.extend(describe(&life.apply(&stops(&life))));
         }
+        shared.limit.apply(&mut life);
         lines.extend(describe(&life.step()));
         answers.follow(life.exclusive());
         let sampled = usage
