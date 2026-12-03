@@ -42,13 +42,6 @@ impl ActionUser {
         }
     }
 
-    /// The user whose container id is `id`; none for an id that is no slot's (such as root,
-    /// which a host container runs as).
-    #[must_use]
-    pub fn of_id(id: u32) -> Option<Self> {
-        id.checked_sub(ACTION_ID).and_then(Self::of_slot)
-    }
-
     /// The slot.
     #[must_use]
     pub const fn slot(self) -> u32 {
@@ -60,22 +53,12 @@ impl ActionUser {
     pub const fn id(self) -> u32 {
         ACTION_ID + self.slot
     }
-
-    /// The owner, as `<uid>:<gid>` in the setup namespace ([`crate::oci::Mapping::Setup`]),
-    /// a lease's overlay directories are given to while its container may run: the id there,
-    /// which is [`ActionUser::id`] plus 1 (the setup namespace maps the daemon user to 0 and
-    /// the range from 1). [`CONTAINER_OWNER`] for slot 0.
-    #[must_use]
-    pub fn setup_owner(self) -> String {
-        let id = self.id() + 1;
-        format!("{id}:{id}")
-    }
 }
 
 /// The owner, in the setup namespace ([`crate::oci::Mapping::Setup`]), of the overlay
 /// directories of a lease of slot 0 while its container may run: [`ACTION_ID`] there, which
-/// is `ACTION_ID + 1` (the setup namespace maps the daemon user to 0 and the range from 1);
-/// [`ActionUser::setup_owner`] for any slot. The container cannot write under a directory
+/// is `ACTION_ID + 1` (the setup namespace maps the daemon user to 0 and the range from 1;
+/// a slot's job is [`ActionUser::id`] plus 1 there). The container cannot write under a directory
 /// whose owner it does not map, or does not run as, so without this the job could write
 /// nothing under the exec root (the overlay refuses with `EACCES`).
 pub const CONTAINER_OWNER: &str = "1001:1001";
@@ -334,13 +317,13 @@ pub(crate) mod tests {
     fn the_container_owner_is_the_action_id_in_the_setup_namespace() {
         let setup = ACTION_ID + 1;
         assert_eq!(CONTAINER_OWNER, format!("{setup}:{setup}"));
-        assert_eq!(ActionUser::default().setup_owner(), CONTAINER_OWNER);
+        let first = ActionUser::default().id() + 1;
+        assert_eq!(CONTAINER_OWNER, format!("{first}:{first}"));
     }
 
     /// Catches two slots sharing a container id (two jobs that run at once would be one
-    /// user to each other), a slot whose id leaves the slots' block (it would reach `nobody`,
-    /// 65534, or the image's own ids above it), and an id the slots do not give read back as
-    /// a slot's (root, which a host container runs as, among them).
+    /// user to each other), and a slot whose id leaves the slots' block (it would reach
+    /// `nobody`, 65534, or the image's own ids above it).
     #[test]
     fn each_slot_runs_as_an_id_of_its_own_and_the_ids_end_with_the_slots() {
         let first = ActionUser::default();
@@ -353,20 +336,7 @@ pub(crate) mod tests {
         assert_eq!(ActionUser::of_slot(u32::MAX), None);
         let seven = ActionUser::of_slot(7).expect("slot 7");
         assert_eq!((seven.slot(), seven.id()), (7, 1007));
-        assert_eq!(seven.setup_owner(), "1008:1008");
         assert_ne!(seven.id(), ActionUser::of_slot(8).expect("slot 8").id());
-        for user in [first, seven, last] {
-            assert_eq!(ActionUser::of_id(user.id()), Some(user));
-        }
-        for id in [
-            0,
-            ACTION_ID - 1,
-            ACTION_ID + ActionUser::SLOTS,
-            65_534,
-            u32::MAX,
-        ] {
-            assert_eq!(ActionUser::of_id(id), None, "{id}");
-        }
     }
 
     pub(crate) fn spec() -> ContainerSpec {

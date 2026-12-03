@@ -173,6 +173,10 @@ pub struct RuntimeHost {
     pub runtime: CrunRuntime,
     /// The runtime's run files root, when the setup asked for one: a run's files are written
     /// here, and the runtime gives them to the run's job as it makes the run.
+    #[allow(
+        dead_code,
+        reason = "the launch measurement opens no run files root and never reads it"
+    )]
     pub files: Option<FilesRoot>,
     /// The slot of the next run [`RuntimeHost::spec`] makes.
     slots: AtomicU32,

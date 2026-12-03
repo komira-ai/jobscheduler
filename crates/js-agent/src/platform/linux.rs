@@ -953,8 +953,9 @@ pub(crate) fn checks(
         Some(wake) => integrity.reading_off(Arc::new(move || views.view()), wake),
         None => integrity,
     };
-    // The engines give each slot a user of its own; every crun job runs as the one id of the
-    // job user's range, so there are no slots to tell apart.
+    // The engines give each slot a user of its own from the base of `--container-user`. A
+    // crun job runs as its slot's container user too (`js_contain::ActionUser`), but the
+    // checks are not told those users: a leftover of a crun job is a finding of no slot.
     let integrity = match settings.crun() {
         Some(_) => integrity,
         None => integrity.with_slots(settings.slot_ids(0).0),

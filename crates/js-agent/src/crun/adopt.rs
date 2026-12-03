@@ -50,9 +50,11 @@
 //! the same and marked as one that lost them, which the lifecycle stops. A container whose
 //! state `crun` read and that names no usable pid is ending: nothing is offered.
 //!
-//! An adopted run holds the container user its bundle names (`process.user`): its slot's, or,
-//! for a run an earlier release started, slot 0's whatever its slot. A start of another run
-//! is refused while an adopted run holds the user it would run as.
+//! An adopted run holds the container user of its slot: a start of another run in that slot
+//! is refused while it stands. A run an earlier release started runs as slot 0's id whatever
+//! its slot (that release ran every job as it), but holds its own slot's user all the same:
+//! held as slot 0's, it would refuse every start the lifecycle gives slot 0 until it ended.
+//! Until the runs of that release have ended, a job of slot 0 shares its host id with them.
 //!
 //! An adopted run stands as a run this process started, with the start time the sidecar
 //! recorded (wall clock), so the lifecycle reads how long it has run and holds it to the rest
@@ -541,12 +543,9 @@ impl CrunRuntime {
         network: Option<(JobNetwork, Vec<PortMap>)>,
     ) -> Run {
         let lease = self.oci.lease_dirs(&entry.name);
-        // The user its job runs as is the one its bundle names: a run of an earlier release
-        // runs as slot 0's, whatever its slot. A bundle that names none (a host lease's)
-        // leaves it the slot's.
-        let user = self.oci.bundle_user(&lease.dir);
-        let user = user.or_else(|| ActionUser::of_slot(fields.booked.slot));
-        let user = user.unwrap_or_default();
+        // The user of its slot (see the module docs). A lifecycle books no slot past the
+        // last; one would read as slot 0's.
+        let user = ActionUser::of_slot(fields.booked.slot).unwrap_or_default();
         Run {
             spec: adopted_spec(
                 &entry.name,

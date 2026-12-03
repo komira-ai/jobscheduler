@@ -270,7 +270,7 @@ the AppArmor control below. The first proves:
 
 - the user namespace maps container ids `0..65536` onto the **job user's** subordinate range
   (`/proc/self/uid_map` inside reads `0 <first id of that range> 65536`, one line, root unmapped),
-  the job is the unprivileged id 1000 with no capability (`CapEff` zero), and the files `crun`
+  the job is the unprivileged id 1000 (slot 0's; the job of slot `s` is `1000 + s`) with no capability (`CapEff` zero), and the files `crun`
   makes for the lease belong to the job user;
 - `Oci::new` accepts a root-owned scratch root of mode `0711` and refuses a `0700` one
   (`NotSearchable`); and a root daemon without the new `OciConfig::job_user` is refused explicitly
@@ -319,7 +319,7 @@ second hand-over (`delegate()` chowns nothing, there is no `delegate_for_job`); 
 | `crun` and every helper command (`EnvScrub` hook, `Crun::*`) | the daemon user is the one that runs `crun` | `OciConfig::job_user` makes `Crun` drop to the job user (groups, gid, uid, then a clean environment) in `pre_exec` for every command | proven (`every_crun_command_of_a_root_daemon_...`) |
 | `Oci::new` `search_check` | every ancestor of scratch is searchable by others (the container's ids are not the daemon's) | holds with a `0711` root; `0700` is refused | proven; the layout rule (`DirLayout::Searchable`) is the minimal change |
 | `newuidmap`/`newgidmap` (`id_tool`) | `crun`, running as an unprivileged user, maps its ids through the setuid tools | `crun` runs as the job user, so it does exactly that | proven (the test runs them) |
-| Lease directory ownership; the "give" helper container (`helper::give_job`, `Mapping::Setup`) | files the daemon user owns are given to the job's ids from a user namespace that maps both | root `chown`s the lease directories to the job user and the job-written directories to subordinate id 1000 directly; no helper container is needed. The give/clean helpers stay usable | proven for the give (the test does it); the clean (`remove_dir`) is root `unlinkat`, unchanged |
+| Lease directory ownership; the "give" helper container (`helper::give_job`, `Mapping::Setup`) | files the daemon user owns are given to the job's ids from a user namespace that maps both | root `chown`s the lease directories to the job user and the job-written directories to the subordinate id of the job's slot (`1000 + slot`) directly; no helper container is needed. The give/clean helpers stay usable | proven for the give (the test does it); the clean (`remove_dir`) is root `unlinkat`, unchanged |
 | Cgroup delegation (`delegate::delegate`, `cgroup`) | the daemon owns its delegated subtree and `crun` (the same user) moves the container into `<lease>/ctr`; the kernel needs write on the common ancestor's `cgroup.procs` | the job user needs the agent root's `cgroup.procs`, the helpers' cgroup and each lease's cgroup (`JOB_OWNED_FILES`), not `cgroup.kill`, and a root daemon sits in a leaf. A unit's `Delegate=yes` gives the subtree to the unit's `User=`, root here; `delegate()` chowns nothing, `CrunRuntime` does the hand-over (above) | proven by the stand-in tests of the agent (`opening_gives_the_job_user_only_the_cgroup_file_crun_moves_processes_with` and the lease's file set in `runs`); the container test here chowns by hand |
 | Keeper (`keeper.rs`) | a process of the daemon's own binary, run as the daemon user, writes `cgroup.kill` of the lease when the daemon dies | started with `Keeper::watch_as(.., Oci::job_drop())` it runs as the job user, and then can write only a `kill` file the caller gave it; nothing in js-contain or the agent gives `cgroup.kill`, and `CrunRuntime` starts no keeper | the drop is proven (`the_keeper_of_a_root_daemon_...`); a keeper that kills a lease the agent no longer lives to kill needs its caller to hand over that one file, an open item of whoever wires it |
 | Unpack and helper containers (`helper::unpack_job`, `Mapping::Setup`) | id 0 of the helper namespace is the daemon user | id 0 is the job user, because they are started through the same hook; the helpers' working directory is given to the job user by descriptor (`give_to_job_user`); the root daemon makes the stage `0700`, sets `0755` and gives it by descriptor to the helper's id (the first id of the job user's subordinate range), in a `0711` store directory, so no other account can write it | the pull is proven (`crun_root` `pull`: the published directory belongs to that id and a stranger can neither list the store nor change the image directory); the drop is proven for the helper run (`every_crun_command_of_a_root_daemon_...` calls `unpack_layers`) and for the keeper (`the_keeper_of_a_root_daemon_...`) |
@@ -380,8 +380,10 @@ runs with no-new-privileges (a set-id program gives it nothing), so it cannot be
 directory and the writable directories of its lease are given to the run's own host uid, so the job of another run
 that escapes its mount namespace is not their owner: it cannot open them, whatever their mode (the directory is
 `0500` and its owner's alone). The runtime refuses a start whose slot's user another run holds (a run it holds, an
-adopted one among them, or a create or removal under way); a run an earlier release started ran as slot 0's id,
-which its bundle names, and holds that id until it is removed. **CI** (`agent-egress`, real `crun`, in
+adopted one among them, or a create or removal under way). A run an earlier release started runs as slot 0's id
+whatever its slot, but holds its own slot's user: held as slot 0's, it would refuse every start the lifecycle gives
+slot 0 until it ended. So until the runs of that release have ended after an upgrade, a job of slot 0 shares its host
+id with them, as every job did before. **CI** (`agent-egress`, real `crun`, in
 `crates/js-agent/tests/egress/per_run_uid.rs`): `two_runs_at_once_run_as_two_host_uids_of_their_slots`,
 `a_job_cannot_open_the_secret_file_of_another_run_bound_into_it`,
 `a_secret_file_widened_to_0444_is_still_refused_to_another_run`. What stays: run ids are guessable

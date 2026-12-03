@@ -6,10 +6,7 @@
 //! A helper is that namespace: container id 0 is the daemon user, container ids
 //! `1..=65536` are the subordinate range ([`DaemonIds::setup_mappings`]), so a job's
 //! user (uid `1000 + slot`, host subordinate id `1000 + slot`) is helper id `1001 + slot`,
-//! the owner it is given directories as ([`ActionUser::setup_owner`]; `1001:1001` for slot 0).
-//!
-//! [`ActionUser::setup_owner`]: crate::container::ActionUser::setup_owner
-//! `crun` creates it; AppArmor's grant for user namespaces is `crun`'s own profile,
+//! the owner it is given directories as (`1001:1001` for slot 0). `crun` creates it; AppArmor's grant for user namespaces is `crun`'s own profile,
 //! so the daemon needs no profile of its own.
 //!
 //! A helper runs one program, never a shell: this daemon's own binary in its

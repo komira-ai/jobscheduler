@@ -293,8 +293,7 @@ impl CrunRuntime {
             return Err(Fault::InUse(spec.run_id.clone()));
         }
         // The slot's user is the run's alone while it runs: refused while another run of
-        // the books (an adopted run of an earlier release among them, which ran as slot 0's)
-        // or a create under way holds it.
+        // the books (an adopted one among them), a create or a removal under way holds it.
         let user = ActionUser::of_slot(spec.slot).ok_or(Fault::Slot(spec.slot))?;
         if let Some(holder) = self.holder_of(user) {
             return Err(Fault::UserHeld {
@@ -347,9 +346,9 @@ impl CrunRuntime {
         })
     }
 
-    /// The lease whose run holds the container user `user`: a run in the books, whose user is
-    /// its slot's (an adopted run's is the one its bundle names), a create under way of a run
-    /// of its slot, or a removal under way of one, whose processes may still run as it.
+    /// The lease whose run holds the container user `user`: a run in the books (an adopted
+    /// one among them) of its slot, a create under way of one, or a removal under way of one,
+    /// whose processes may still run as it.
     fn holder_of(&self, user: ActionUser) -> Option<&str> {
         let held = self.runs.iter().find(|(_, run)| run.spec.user == user);
         held.map(|(name, _)| name.as_str())

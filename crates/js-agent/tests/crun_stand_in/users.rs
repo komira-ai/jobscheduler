@@ -1,8 +1,7 @@
 //! The container user of a run's slot: a run's job runs as its slot's id, and is given its
 //! directories, its scratch and its files as that id's host ids; a start is refused while
-//! another run holds the user it would run as (a run in the books, a create under way, or a
-//! run an earlier release started and this one adopted, which runs as slot 0's id, or a
-//! removal under way, whose processes may still run as it).
+//! another run holds the user it would run as (a run in the books, an adopted one among
+//! them, a create under way, or a removal under way, whose processes may still run as it).
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -207,64 +206,47 @@ fn a_start_is_refused_while_a_create_under_way_holds_its_slots_user() {
     ended_and_removed(&mut runtime, &other);
 }
 
-/// Proves a run a restart adopts holds the user its bundle names: one an earlier release
-/// started in slot 5 (its bundle names id 1000, as that release ran every job as slot 0's
-/// id) holds slot 0's user and leaves slot 5's free, and one whose bundle names no slot's id
-/// (root, as a host job's does) holds its own slot's (7). Catches the jobs of a release that ran every job
-/// as one id sharing that id with a new job of slot 0 while they run, and an adopted run whose
-/// user is free to a new start.
+/// Proves a run a restart adopts holds the user of its slot, its bundle's user whatever:
+/// one an earlier release started in slot 5 (its bundle names id 1000, as that release ran
+/// every job as slot 0's id) holds slot 5's and leaves slot 0's free, so the lifecycle's
+/// starts in slot 0 are not refused while it runs; and its slot is free again once it is
+/// removed. Catches an adopted run whose slot a new start is given meanwhile, and a node
+/// whose slot 0 refuses every start until the runs of the earlier release have ended.
 #[test]
-fn an_adopted_run_holds_the_user_its_bundle_names_or_its_slots() {
+fn an_adopted_run_holds_the_user_of_its_slot() {
     let node = Node::new("user-adopted");
     let mut runtime = node.open();
     let earlier = runtime
         .create_and_start(&job_in_slot(&node, "u1-exit", 5))
         .expect("started");
-    let bare = runtime
-        .create_and_start(&job_in_slot(&node, "u2-exit", 7))
-        .expect("started");
     runtime.wait_ended(&earlier);
-    runtime.wait_ended(&bare);
     drop(runtime);
     // As the earlier release wrote it: slot 0's id, whatever the slot.
-    let user_of = |lease: &RunHandle, uid: u32| {
-        let path = node.lease_of(&lease.0).join("bundle/config.json");
-        let mut bundle = bundle_of(&node, &lease.0);
-        bundle["process"]["user"] = json!({"uid": uid, "gid": uid});
-        std::fs::write(&path, bundle.to_string()).expect("rewritten");
-    };
-    user_of(&earlier, 1000);
-    user_of(&bare, 0);
+    let path = node.lease_of(&earlier.0).join("bundle/config.json");
+    let mut bundle = bundle_of(&node, &earlier.0);
+    bundle["process"]["user"] = json!({"uid": 1000, "gid": 1000});
+    std::fs::write(&path, bundle.to_string()).expect("rewritten");
 
     let mut runtime = node.open();
-    let listed: Vec<RunHandle> = runtime
-        .list_labelled()
-        .expect("lists")
-        .into_iter()
-        .map(|found| found.id)
-        .collect();
-    assert_eq!(listed.len(), 2, "both adopted: {listed:?}");
-    let held = |slot, id: u32, lease: &RunHandle| {
+    let listed = runtime.list_labelled().expect("lists");
+    assert_eq!(listed.len(), 1, "the run is adopted");
+    let five = in_slot(&node, "u2-exit", 5);
+    assert_eq!(
+        refused(&mut runtime, &five),
         format!(
-            "the container user of slot {slot} (id {id}) is not free: the run of lease {} runs \
-             as it",
-            lease.0
+            "the container user of slot 5 (id 1005) is not free: the run of lease {} runs as it",
+            earlier.0
         )
-    };
-    let zero = in_slot(&node, "u3-exit", 0);
-    assert_eq!(refused(&mut runtime, &zero), held(0, 1000, &earlier));
-    let seven = in_slot(&node, "u4-exit", 7);
-    assert_eq!(refused(&mut runtime, &seven), held(7, 1007, &bare));
-    let five = runtime
-        .create_and_start(&in_slot(&node, "u5-exit", 5))
-        .expect("slot 5's user is free: the earlier run is slot 0's");
-    ended_and_removed(&mut runtime, &five);
-    runtime.remove(&earlier).expect("removed");
-    runtime.remove(&bare).expect("removed");
+    );
     let zero = runtime
-        .create_and_start(&zero)
-        .expect("slot 0's user is free once the earlier run is removed");
+        .create_and_start(&in_slot(&node, "u3-exit", 0))
+        .expect("slot 0's user is free");
     ended_and_removed(&mut runtime, &zero);
+    runtime.remove(&earlier).expect("removed");
+    let five = runtime
+        .create_and_start(&five)
+        .expect("slot 5's user is free once the adopted run is removed");
+    ended_and_removed(&mut runtime, &five);
 }
 
 /// Proves a removal under way (its `crun delete` held by a named pipe) holds its run's
