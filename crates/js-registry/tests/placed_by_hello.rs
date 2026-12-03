@@ -3,15 +3,21 @@
 //! the numbers its hello reports and placed by the capabilities its agent reported on top
 //! of the pool's,
 //! and a request is placed by the capabilities the hosts reported. A pool without the
-//! setting (an agent or joined pool) places every host on its own shape, as before.
+//! setting (an agent or joined pool) places every host on its own shape, as before, but for
+//! the keys its agent reports in every pool: its accelerators, `os_version`, its memory cap,
+//! and a native job's Unix sockets and mounts (`unix-sockets`, `local-mounts`: the job API's
+//! `spec.native`), so a job that asks for them is placed on a Mac of a joined pool, as the
+//! farm's Macs are (`crates/js-blackbox/farm/pool-mac.toml`), whose agent reported both, and
+//! not on one whose agent reported less, where the scheduler names each key the host misses.
 
 mod support;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use js_caps::{FLAG_SET, LOCAL_MOUNTS, UNIX_SOCKETS};
 use js_registry::{Placer, PoolConfig, Registry};
-use js_types::{HostId, ProviderId, Request, Resources, Shape};
+use js_types::{ExecMode, HostId, ProviderId, Request, Resources, Shape};
 use js_types::{ManualClock, Timestamp};
 use support::*;
 
@@ -364,4 +370,147 @@ fn a_host_is_placed_by_the_memory_cap_its_latest_hello_reports_in_every_pool() {
         let listed = placed.capabilities().get("memory-cap-bytes");
         assert_eq!(listed, expected);
     }
+}
+
+/// The farm's Mac pool: macOS hosts on [`ARCH`] that run jobs under `sandbox-exec`, joined
+/// (each host placed on the pool's shape, not on its hello), its shape naming neither key.
+fn mac_pool() -> Fixture {
+    fixture_of(config(4).with_exec(ExecMode::SandboxExec))
+}
+
+/// The hello of a Mac whose agent runs native jobs and reports `keys` beside, each `true`.
+fn mac(host: &str, keys: &[&str]) -> js_agent_wire::Hello {
+    let mut hello = hello(host);
+    let native = [("runtime", "sandbox-exec"), ("exec", "sandbox-exec")];
+    hello.capabilities.extend(map(&native));
+    for key in keys {
+        hello
+            .capabilities
+            .insert((*key).to_owned(), FLAG_SET.to_owned());
+    }
+    hello
+}
+
+/// A native job's request asking for `keys`, each `true`, as the submit records a job whose
+/// `spec.native` sets them.
+fn asking(keys: &[&str]) -> Request {
+    let mut asked = request();
+    let capabilities = &mut asked.capabilities;
+    capabilities.insert("exec".to_owned(), "sandbox-exec".to_owned());
+    for key in keys {
+        capabilities.insert((*key).to_owned(), FLAG_SET.to_owned());
+    }
+    asked
+}
+
+/// Each requirement of `request` that the registered host `name` misses, as the scheduler
+/// compares them on the shape the registry places the host on, written as the scheduler's
+/// reason ([`js_caps::Unmet`]). Empty: the host meets the request.
+fn unmet(fx: &Fixture, name: &str, request: &Request) -> Vec<String> {
+    let hosts = fx.registry.hosts();
+    let host = hosts.iter().find(|host| host.id.as_str() == name).unwrap();
+    let (_, node) = js_sched_placer::map::host(&host.placement_shape()).unwrap();
+    let needs = js_sched_placer::map::needs_of(&request.capabilities, &request.resources);
+    let needs = needs.unwrap();
+    let unmet = needs.unmet(&node);
+    unmet.iter().map(|miss| format!("{miss:?}")).collect()
+}
+
+/// The reason the scheduler gives for a host that does not report `key` as `true`.
+fn missing(key: &str) -> String {
+    format!("Exact {{ key: {key:?}, want: \"true\" }}")
+}
+
+/// Asserts that a job asking for both keys is placed on the Mac of a joined pool whose agent
+/// reported both, and not on one whose agent reported only `local-mounts` (as an agent whose
+/// `--native-network` ceiling is `off` does) or neither, each refusal naming exactly the keys
+/// the host misses; that a job asking for one key is placed on every Mac that reported that
+/// key; and that a job asking for neither is placed on all three. Catches a host of a joined
+/// pool placed on the pool's capabilities alone, where a job that asks for either key is
+/// placed on no Mac and waits until its deadline while every agent of the pool gives both.
+#[test]
+fn a_mac_of_a_joined_pool_takes_a_job_for_the_sockets_and_mounts_its_agent_reported() {
+    let fx = mac_pool();
+    fx.hello(&mac("both", &[UNIX_SOCKETS, LOCAL_MOUNTS]), &cred("t"))
+        .unwrap();
+    fx.hello(&mac("mounts", &[LOCAL_MOUNTS]), &cred("t"))
+        .unwrap();
+    fx.hello(&mac("neither", &[]), &cred("t")).unwrap();
+
+    let both = asking(&[UNIX_SOCKETS, LOCAL_MOUNTS]);
+    assert!(placed_on(&fx, "both", &both));
+    assert_eq!(unmet(&fx, "both", &both), Vec::<String>::new());
+    assert!(!placed_on(&fx, "mounts", &both));
+    assert_eq!(unmet(&fx, "mounts", &both), [missing(UNIX_SOCKETS)]);
+    assert!(!placed_on(&fx, "neither", &both));
+    assert_eq!(
+        unmet(&fx, "neither", &both),
+        [missing(LOCAL_MOUNTS), missing(UNIX_SOCKETS)]
+    );
+
+    let mounts = asking(&[LOCAL_MOUNTS]);
+    assert!(placed_on(&fx, "both", &mounts));
+    assert!(placed_on(&fx, "mounts", &mounts));
+    assert_eq!(unmet(&fx, "neither", &mounts), [missing(LOCAL_MOUNTS)]);
+    let sockets = asking(&[UNIX_SOCKETS]);
+    assert!(placed_on(&fx, "both", &sockets));
+    assert_eq!(unmet(&fx, "mounts", &sockets), [missing(UNIX_SOCKETS)]);
+    for host in ["both", "mounts", "neither"] {
+        assert!(placed_on(&fx, host, &asking(&[])), "{host}");
+    }
+}
+
+/// Asserts that a key the hello reports with another value than `true` is placed as that
+/// value, so a job asking for `true` is not placed there and the reason names the key; and
+/// that a pool whose shape names a key (`local-mounts = "true"`, as an operator may write it)
+/// places a Mac by the value its hello reported, the same as a pool that names none. Catches
+/// the pool's value kept over the agent's, and a reported value read as `true` whatever it says.
+#[test]
+fn a_mac_is_placed_by_the_value_its_agent_reported_whatever_the_pool_names() {
+    let fx = mac_pool();
+    let mut odd = mac("odd", &[LOCAL_MOUNTS]);
+    odd.capabilities
+        .insert(UNIX_SOCKETS.to_owned(), "false".to_owned());
+    fx.hello(&odd, &cred("t")).unwrap();
+    let both = asking(&[UNIX_SOCKETS, LOCAL_MOUNTS]);
+    assert_eq!(unmet(&fx, "odd", &both), [missing(UNIX_SOCKETS)]);
+
+    let mut named = pool_shape().capabilities().clone();
+    named.insert(LOCAL_MOUNTS.to_owned(), FLAG_SET.to_owned());
+    let shape = Shape::new(pool_shape().resources().clone(), named);
+    let name = ProviderId::new("builders").unwrap();
+    let naming = PoolConfig::new(name, class(), shape, 4).with_exec(ExecMode::SandboxExec);
+    let naming = fixture_of(naming);
+    let reported = mac("m", &[UNIX_SOCKETS, LOCAL_MOUNTS]);
+    naming.hello(&reported, &cred("t")).unwrap();
+    assert!(placed_on(
+        &naming,
+        "m",
+        &asking(&[UNIX_SOCKETS, LOCAL_MOUNTS])
+    ));
+}
+
+/// Asserts that the placer of a joined pool is told each Mac with the keys its hello reported:
+/// both, `local-mounts` alone, and neither, beside the pool's own capabilities. Catches a
+/// placer told the pool's shape alone, which then never offers such a Mac a job that asks.
+#[test]
+fn the_placer_of_a_joined_pool_is_told_the_keys_each_mac_reported() {
+    let told = Arc::new(Shapes::default());
+    let (registry, _) = told_by(config(4).with_exec(ExecMode::SandboxExec), &told);
+    for said in [
+        mac("a", &[UNIX_SOCKETS, LOCAL_MOUNTS]),
+        mac("b", &[LOCAL_MOUNTS]),
+        mac("c", &[]),
+    ] {
+        say(&registry, &said);
+    }
+    let pool = "arch=arm64,exec=sandbox-exec";
+    assert_eq!(
+        told.said(),
+        [
+            format!("up a 8000 {pool},local-mounts=true,os=macos,unix-sockets=true"),
+            format!("up b 8000 {pool},local-mounts=true,os=macos"),
+            format!("up c 8000 {pool},os=macos"),
+        ]
+    );
 }
