@@ -6,10 +6,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use js_jobs::{AllocationStep, EndReason, JobId, JobState};
-use js_types::{HostId, Monotonic};
+use js_jobs::{AllocationStep, EndReason, JobId, JobSpec, JobState};
+use js_types::{HostId, Monotonic, RetryPolicy};
 
-use crate::agent_api::job_rig::{Rig, clocked_rig};
+use crate::agent_api::job_rig::{BOOKED, Rig, clocked_rig, placed, spec};
 use crate::api::rig::{Lines, process_sink};
 use crate::job_expiry::JobLimits;
 use crate::metrics::{Meter, Recorder};
@@ -35,7 +35,21 @@ impl Monotonic for Still {
     }
 }
 
-/// A server of `count` registered hosts, `host-0` to `host-<count - 1>`, each holding one placed
+/// The spec of the tests' jobs: a retry policy of one attempt, the opt-out of the farm's
+/// default requeue, so a job whose host is settled is lost rather than queued again.
+fn once() -> JobSpec {
+    let one = RetryPolicy {
+        max_attempts: 1,
+        initial_backoff: None,
+        max_backoff: None,
+    };
+    JobSpec {
+        retry: Some(one),
+        ..spec()
+    }
+}
+
+/// A server of `count` registered hosts (its pool takes four at most), `host-0` to `host-<count - 1>`, each holding one placed
 /// job named after it, whose agent side counts on the recorder returned: the rig, the hosts,
 /// their jobs and the recorder.
 fn farm(name: &str, count: usize) -> (Rig, Vec<HostId>, Vec<JobId>, Arc<Recorder>) {
@@ -48,7 +62,8 @@ fn farm(name: &str, count: usize) -> (Rig, Vec<HostId>, Vec<JobId>, Arc<Recorder
     for at in 0..count {
         let host = format!("host-{at}");
         rig.register(&host, true);
-        ids.push(rig.place(&format!("job-{at}"), &host));
+        let job = placed(&rig.jobs, &format!("job-{at}"), &host, once(), BOOKED).0;
+        ids.push(job.id);
         hosts.push(HostId::new(&host).unwrap());
     }
     (rig, hosts, ids, recorder)
@@ -84,9 +99,9 @@ fn lost_of(rig: &Rig, ids: &[JobId]) -> Vec<JobId> {
     lost
 }
 
-// Ten hosts hold allocations and every one of their rows is deleted at once, as a table
+// Four hosts hold allocations and every one of their rows is deleted at once, as a table
 // restored without its node rows reads: the server's job pass ends nothing, logs one error
-// line naming the counts and the ten hosts, counts the pass and sets the gauge to ten, and
+// line naming the counts and the four hosts, counts the pass and sets the gauge to four, and
 // the next pass holds them again. Catches a pass that ends every running job of the farm when
 // the store loses its node rows, and a brake that says nothing.
 #[test]
@@ -98,13 +113,13 @@ fn a_pass_over_a_store_without_its_node_rows_ends_no_job() {
         .with_ansi(false)
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let (rig, hosts, ids, recorder) = farm("brake_all_rows", 10);
+    let (rig, hosts, ids, recorder) = farm("brake_all_rows", 4);
     lines.take();
     delete_rows(&rig, &hosts);
 
     job_pass(&rig);
     assert_eq!(lost_of(&rig, &ids), Vec::<JobId>::new());
-    assert_eq!(recorder.absent_brakes(), (1, 10));
+    assert_eq!(recorder.absent_brakes(), (1, 4));
     let text = lines.take();
     let errors: Vec<&str> = text.lines().filter(|line| line.contains("ERROR")).collect();
     assert_eq!(errors.len(), 1, "{text}");
@@ -112,7 +127,7 @@ fn a_pass_over_a_store_without_its_node_rows_ends_no_job() {
         .iter()
         .map(|host| format!("{:?}", host.as_str()))
         .collect();
-    let named = format!("absent=10 holding=10 hosts=[{}]", names.join(", "));
+    let named = format!("absent=4 holding=4 hosts=[{}]", names.join(", "));
     assert!(errors[0].contains(&named), "{text}");
     assert!(
         errors[0].contains("POST /v1/hosts/{host}/absent/settle"),
@@ -121,32 +136,31 @@ fn a_pass_over_a_store_without_its_node_rows_ends_no_job() {
 
     job_pass(&rig);
     assert_eq!(lost_of(&rig, &ids), Vec::<JobId>::new());
-    assert_eq!(recorder.absent_brakes(), (2, 10));
+    assert_eq!(recorder.absent_brakes(), (2, 4));
 }
 
-// Six of ten rows are deleted: the pass ends nothing and holds the six. Five of the six hosts
-// then say hello again, writing their rows: one of ten is absent, so the next pass loses that
-// host's job, once, and the gauge goes back to 0. Catches a brake that a returning row does
-// not release, a release that ends the hosts that came back, and a gauge left set.
+// Three of four rows are deleted: the pass ends nothing and holds the three. Two of the three
+// hosts then say hello again, writing their rows: one of four is absent, so the next pass
+// loses that host's job, once, and the gauge goes back to 0. Catches a brake that a returning
+// row does not release, a release that ends the hosts that came back, and a gauge left set.
 #[test]
 fn rows_that_come_back_release_the_brake_for_the_host_still_absent() {
-    let (mut rig, hosts, ids, recorder) = farm("brake_six_rows", 10);
-    delete_rows(&rig, &hosts[..6]);
+    let (mut rig, hosts, ids, recorder) = farm("brake_three_rows", 4);
+    delete_rows(&rig, &hosts[..3]);
     job_pass(&rig);
     assert_eq!(lost_of(&rig, &ids), Vec::<JobId>::new());
-    assert_eq!(recorder.absent_brakes(), (1, 6));
+    assert_eq!(recorder.absent_brakes(), (1, 3));
 
     rig.advance(GRACE + Duration::from_secs(1));
-    for host in &hosts[..5] {
+    for host in &hosts[..2] {
         rig.register(host.as_str(), true);
     }
     job_pass(&rig);
-    assert_eq!(lost_of(&rig, &ids), [ids[5].clone()]);
+    assert_eq!(lost_of(&rig, &ids), [ids[2].clone()]);
     assert_eq!(recorder.absent_brakes(), (1, 0));
     job_pass(&rig);
-    assert_eq!(lost_of(&rig, &ids), [ids[5].clone()]);
+    assert_eq!(lost_of(&rig, &ids), [ids[2].clone()]);
 }
-
 // The farms of one and two hosts. A farm of one host whose row is deleted loses the host's
 // job at the next pass: one absent host is never held, so a single-host installation is
 // never braked. Of two hosts, one deleted is lost too (half is not more than half), and both

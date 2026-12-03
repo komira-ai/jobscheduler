@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use js_jobs::{AllocationStep, EndReason, JobState};
-use js_types::HostId;
+use js_jobs::{AllocationStep, EndReason, JobSpec, JobState};
+use js_types::{HostId, RetryPolicy};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::agent_api::job_rig::{self, Rig, clocked_rig};
+use crate::agent_api::job_rig::{self, BOOKED, Rig, clocked_rig, placed, spec};
 use crate::api::{Shared, router};
 use crate::config::parse_token;
 use crate::job_expiry::JobLimits;
@@ -40,6 +40,20 @@ async fn settle(rig: &Rig, host: &str, authorization: Option<String>) -> (Status
     (status, body)
 }
 
+/// The spec of the tests' jobs: a retry policy of one attempt, the opt-out of the farm's
+/// default requeue, so a job whose host is settled is lost rather than queued again.
+fn once() -> JobSpec {
+    let one = RetryPolicy {
+        max_attempts: 1,
+        initial_backoff: None,
+        max_backoff: None,
+    };
+    JobSpec {
+        retry: Some(one),
+        ..spec()
+    }
+}
+
 /// The client token as a bearer.
 fn bearer() -> Option<String> {
     Some(format!(
@@ -58,7 +72,10 @@ fn bearer() -> Option<String> {
 async fn an_operator_settles_a_named_host_under_the_brake() {
     let rig = clocked_rig("absent_settle", false, JobLimits::DEFAULT);
     let ids: Vec<_> = (0..3)
-        .map(|at| rig.place(&format!("job-{at}"), &format!("host-{at}")))
+        .map(|at| {
+            let (id, host) = (format!("job-{at}"), format!("host-{at}"));
+            placed(&rig.jobs, &id, &host, once(), BOOKED).0.id
+        })
         .collect();
     rig.agents.job_pass();
     let placed = (JobState::Placed, AllocationStep::Booked);

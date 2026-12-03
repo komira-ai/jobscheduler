@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use js_jobs::{AllocationStep, EndReason, JobId, JobState, NodeHello};
-use js_types::HostId;
+use js_jobs::{AllocationStep, EndReason, JobId, JobSpec, JobState, NodeHello};
+use js_types::{HostId, RetryPolicy};
 
 use super::{AbsentPass, Observe, RowRead, Seen, Settlement, brakes, lose_absent, settle_absent};
 use crate::agent_api::job_rig::{BOOKED, placed, spec, tables};
@@ -33,6 +33,20 @@ impl Observe for Provider {
     }
 }
 
+/// The spec of the tests' jobs: a retry policy of one attempt, the opt-out of the farm's
+/// default requeue, so a job whose host is settled is lost rather than queued again.
+fn once() -> JobSpec {
+    let one = RetryPolicy {
+        max_attempts: 1,
+        initial_backoff: None,
+        max_backoff: None,
+    };
+    JobSpec {
+        retry: Some(one),
+        ..spec()
+    }
+}
+
 /// `count` hosts, `host-0` to `host-<count - 1>`, each holding one placed job named after it,
 /// over fresh job tables: the tables, the hosts and their jobs, in the same order.
 fn farm(count: usize) -> (ServerJobs, Vec<HostId>, Vec<JobId>) {
@@ -41,7 +55,7 @@ fn farm(count: usize) -> (ServerJobs, Vec<HostId>, Vec<JobId>) {
     let mut ids = Vec::new();
     for at in 0..count {
         let host = format!("host-{at}");
-        let job = placed(&jobs, &format!("job-{at}"), &host, spec(), BOOKED).0;
+        let job = placed(&jobs, &format!("job-{at}"), &host, once(), BOOKED).0;
         hosts.push(HostId::new(&host).unwrap());
         ids.push(job.id);
     }
