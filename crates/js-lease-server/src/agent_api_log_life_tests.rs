@@ -24,6 +24,7 @@ use super::job_rig::{
 use super::log_tests::{LONG_GRACE, capture, sink_of, start_of, tick};
 use crate::api::rig::Lines;
 use crate::clock::SharedClock;
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::metrics::NoMetrics;
 use crate::per_job::{self, BeatContext};
@@ -389,6 +390,7 @@ fn ended(jobs: &ServerJobs, id: &str, logs: Option<LogReport>) -> HeldJob {
     );
     listed.logs = logs;
     HeldJob {
+        memory_bytes: None,
         job_id: id.to_owned(),
         state: HeldState::ExitedUnacked,
         result: Some(listed),
@@ -449,12 +451,14 @@ async fn the_log_lengths_are_stored_with_the_result_and_swept_with_it() {
         ceiling: &NetworkCeiling::default(),
         host_jobs: false,
         shape: None,
+        os: None,
         logs: Some(&*logs.grants),
         polls_dispatch: false,
         metrics: &NoMetrics,
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let served = per_job::serve(
@@ -500,12 +504,14 @@ async fn a_sink_the_agent_would_refuse_is_left_out_of_the_start() {
         ceiling: &NetworkCeiling::default(),
         host_jobs: false,
         shape: None,
+        os: None,
         logs: Some(&*grants),
         polls_dispatch: false,
         metrics: &NoMetrics,
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let start = crate::job_start::start_of(&job, &allocation, &context).unwrap();

@@ -41,7 +41,7 @@ pub struct Sample {
     /// control groups (a Mac) its whole non-file memory, as `host_nonfile_bytes`.
     pub working_set_bytes: u64,
     /// The whole host's non-file memory, in bytes: `MemTotal - MemFree - (Buffers + Cached -
-    /// Shmem)` of `/proc/meminfo` (on a Mac its anonymous pages less the purgeable ones, its
+    /// Shmem) - SReclaimable` of `/proc/meminfo` (on a Mac its anonymous pages less the purgeable ones, its
     /// wired pages and the compressor's). `None` when that file cannot be read or lacks a line; the
     /// rest of the sample stands.
     pub host_nonfile_bytes: Option<u64>,
@@ -50,6 +50,10 @@ pub struct Sample {
     /// lacks a swap line, and on a Mac, whose agent does not read it; the rest of the sample
     /// stands.
     pub host_swap_used_bytes: Option<u64>,
+    /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`. `None`
+    /// when that file cannot be read or lacks the line, and on a Mac, whose agent does not read
+    /// it; the rest of the sample stands.
+    pub agent_rss_bytes: Option<u64>,
     /// The actions cgroup's `active_file`.
     pub active_file_bytes: u64,
     /// Whether the actions cgroup has a CPU limit, from its `cpu.max`. A reader that cannot

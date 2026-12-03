@@ -23,10 +23,13 @@
 //!
 //! - **Learned.** A class with a fresh memory sample of its own books what its own runs ask
 //!   for ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of the peaks of
-//!   its last 32 runs (their largest under 20 runs, the second largest from 20 on) plus 128 MiB,
-//!   at least 1 GiB, never below a run that reached its booking nor a memory kill's floor of
-//!   its own), from its first run on, whatever their number or spread: neither its kind's
-//!   largest peak, one outlier of its own, nor the cold size holds it above what it uses.
+//!   its last 32 runs (their largest under 20 runs, the second largest from 20 on), or the
+//!   heavy mode that came back over its last 256 to 288 runs (what runs in two different chunks
+//!   of 32 reached) if higher, plus 128 MiB, at least 1 GiB, never below a run that reached its
+//!   booking nor a memory kill's floor of its own), from its first run on, whatever their
+//!   number or spread: neither its kind's largest peak, one outlier of its own, nor the cold
+//!   size holds it above what it uses, and a target's few large compile actions, which run
+//!   after its many small ones, book what they used on the builds before.
 //! - **Fallback.** A job may name a second class in its label [`SIZE_FALLBACK_LABEL`] (a build
 //!   farm names the kind of step, where its `size-class` names the target). A class with no
 //!   run of its own books what its fallback's typical run asks for
@@ -230,10 +233,11 @@ const AT_LIMIT_PERCENT: u64 = 95;
 /// A run throttled in at least one period in this many was held at its CPU ceiling (5%).
 const HELD_PERIODS: u64 = 20;
 
-/// A class books at most this share of the most cores a host has (one quarter, 22 of 88
-/// cores): no class's history books a host's CPU alone, and a job that waits for that much
-/// room (the walk holds a host for the first job that waits on it) leaves at most a quarter of
-/// the host unbooked meanwhile.
+/// A class's flat number is at most this share of the most cores a host has (one quarter, 22 of
+/// 88 cores): no class's history books a host's CPU alone by its flat number, and a job that
+/// waits for that much room (the walk holds a host for the first job that waits on it) leaves at
+/// most a quarter of the host unbooked meanwhile. A class's CPU curve is not held to it
+/// (`JobSizes::curve_of`): it books what its runs used, up to the largest host's cores.
 const HOST_CPU_SHARE: u64 = 4;
 /// What a class with no estimate books ([`JobSizes::sized`]): the server's `cold_cpu_millis`
 /// and `cold_memory_bytes`, by default ([`ColdSize::default`]) 22 cores and 4 GiB. A CPU above a
@@ -345,8 +349,8 @@ pub struct JobSizes {
     /// otherwise, when a freed job is taught at once.
     held: Option<Held>,
     /// The CPU and memory profiles learned in shadow and on, a pair for each class; `None` with
-    /// [`Curves::Off`]. Nothing the sizes book reads them; [`JobSizes::curve_of`] reads them,
-    /// for the placer to book by under [`Curves::On`] and to judge by under [`Curves::Shadow`].
+    /// [`Curves::Off`]. The sizes book nothing by them; the placer books and judges by them
+    /// ([`JobSizes::curve_of`], [`JobSizes::memory_charge_of`]) under `on` and `shadow`.
     profiles: Option<profile::Profiles>,
     /// Whether a class with no curve falls back to its kind's ([`KindCurves`]).
     kind_curves: KindCurves,
@@ -354,6 +358,8 @@ pub struct JobSizes {
     stored: stored::Stored,
     /// How the runs freed while serving did against what they booked ([`RunFit::record`]).
     fit: RunFit,
+    /// How far over its cores each host's readings showed it, which a run's CPU is learned by.
+    squeezes: profile::demand::Squeezes,
 }
 
 impl JobSizes {
@@ -491,7 +497,8 @@ impl JobSizes {
     /// The memory: a class with a fresh memory sample of its own (a class idle over
     /// [`js_sizing::STALE_DAYS`] has none) books what its own runs ask for
     /// ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of their last 32
-    /// peaks plus 128 MiB, at least 1 GiB, and its kill floor), from its first run on, whatever
+    /// peaks, or the heavy mode that came back over their last 256 if higher, plus 128 MiB, at
+    /// least 1 GiB, and its kill floor), from its first run on, whatever
     /// their number or spread. Any other class books what its fallback's typical run asks for
     /// ([`js_sizing::Summaries::median_memory`], of the fallback class, else of the client's
     /// whole history; the cold memory when the client has none; the fallback's kill floor only

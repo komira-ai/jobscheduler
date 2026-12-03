@@ -31,8 +31,9 @@
 //!
 //! - 200: the work went through. A welcome or a heartbeat reply that does not decode or
 //!   validate is treated as a failed exchange, not trusted.
-//! - Fatal: only the answers that name something an operator must change: 401, the 403
-//!   refusals of the pool, of the host's admission and of a one-time join token, and 400
+//! - Fatal: only the answers that name something an operator must change: 401 (no host
+//!   certificate the server verified), the 403 refusals of the pool, of the host's admission
+//!   and of a host certificate that names another host, and 400
 //!   `unsupported-protocol` (the `verdict` module lists them and says why each is the
 //!   operator's). The same message will be refused again however long the agent waits, so
 //!   the session ends with the status and the server's code ([`Fatal`]) and the program exits
@@ -64,19 +65,6 @@
 //! The session secret is held in memory, goes into the body of every heartbeat and, through the
 //! dispatch [`Cell`], of every dispatch poll, and into nothing else: it is in no log line, no
 //! [`Note`] and no `Debug` output.
-//!
-//! # The host credential
-//!
-//! A session given a [`CredentialStore`] ([`Session::with_credential_store`]) keeps the host
-//! credential a welcome may carry. The server issues one only to a hello that says the agent
-//! keeps it (the agent says so when it has a state root), and retires the one-time token in
-//! the same step, so the credential is written to the store first and only then made the
-//! bearer of every later call ([`Transport::adopt_credential`]). A write that fails does not
-//! stop the session: the credential serves this process, and the note says that a restart
-//! could not register the host again ([`CredentialState::Unsaved`]). A welcome without a
-//! credential changes nothing, so an agent that meets an older server, or a pool's shared
-//! token, goes on with the token it has. A session with no store ignores a credential it is
-//! sent.
 //!
 //! # Jobs
 //!
@@ -121,10 +109,13 @@
 //!   that is down) and an answer that never came (a transport error, a reply later than the
 //!   transport's limit) are not. Once the server has not been heard for the silence bound
 //!   the worker's lifecycle stops starting work (it ends the jobs that wait to start and
-//!   refuses new starts) and keeps its running jobs.
-//!   A welcome whose grace plus the stop grace the bound does not outlast ends the session
-//!   with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]): such a bound
-//!   could refuse the starts of a host the server still counts as present.
+//!   refuses new starts). Its jobs it stops at the job bound, which counts from a second
+//!   stamp ([`Worker::applied`]) made at a 200 welcome or a 200 heartbeat answer only, the
+//!   answers the server counts its silence limit from; a 503 or a 409 does not move it. The
+//!   limit comes in the welcome ([`Worker::set_silence_limit`]); a welcome without it clears
+//!   it. A welcome whose grace plus the stop grace the bound does not outlast ends the
+//!   session with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]), and one
+//!   whose limit leaves no job bound beside the stop grace ends it naming `--stop-grace`.
 //! - A worker that has ended ends the session with [`Step::Failed`]. So does one that is
 //!   found gone without having said so (a reply that finds nobody to read the queue), and
 //!   one that has been inside a single order or step for longer than its calls can take
@@ -188,19 +179,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::refusal;
-use js_agent_wire::{
-    Heartbeat, HeartbeatReply, Hello, HostCredential, NodeLoad, Phase, ValidationError, Welcome,
-};
+use js_agent_wire::{Heartbeat, HeartbeatReply, Hello, NodeLoad, Phase, ValidationError, Welcome};
 use js_caps::DISK_GIB;
 use serde_json::Value;
 
 use crate::backoff::{Backoff, Jitter};
-use crate::credential::CredentialStore;
 use crate::disk::DiskGauge;
 use crate::dispatch::Cell;
 use crate::exclusive::{Fields, Hold, PREPARE_TIMEOUT, Quiesce};
 use crate::health::Health;
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound::{self, DrainBound};
 use crate::lifecycle::handover::{self, Handover};
 use crate::logs::HostGrant;
 use crate::refused_body::{code_of, field_of, reason_of, supported_of};
@@ -219,7 +208,7 @@ mod reason;
 mod verdict;
 pub use fatal::Fatal;
 pub use note::Note;
-pub use reason::{CredentialState, Reason};
+pub use reason::Reason;
 use verdict::{Verdict, verdict};
 
 /// The route of the hello.
@@ -255,7 +244,8 @@ pub enum Step {
     /// The agent ends: the server refused the host for good.
     Fatal(Fatal),
     /// The agent ends: the job worker is gone, so the jobs would run unsupervised; or the
-    /// silence bound is too short for the grace the welcome named.
+    /// silence bound is too short for the grace the welcome named, or the stop grace too long
+    /// for its silence limit.
     Failed(String),
 }
 
@@ -322,8 +312,6 @@ pub struct Session<'a> {
     hold: Option<Hold<'a>>,
     jobs: Option<Jobs<'a>>,
     usage: Option<Arc<Outbox>>,
-    /// Where the host credential of a welcome is kept, when the agent has a place for it.
-    store: Option<&'a dyn CredentialStore>,
     /// The last heartbeat sent carried the taint: only an answer to it can acknowledge it.
     carried: bool,
     /// The last heartbeat sent carried the cleared taint: only an answer to it can acknowledge
@@ -372,7 +360,6 @@ impl<'a> Session<'a> {
             hold: None,
             jobs: None,
             usage: None,
-            store: None,
             carried: false,
             carried_clear: false,
             worker_gone: false,
@@ -407,6 +394,15 @@ impl<'a> Session<'a> {
         self.handover.as_ref().map_or(Handover::Absent, read)
     }
 
+    /// What the state root says of an update's drain bound now (see
+    /// [`crate::lifecycle::drain_bound`]), in the state root the session looks in for a
+    /// handover; absent for a session given none.
+    pub fn drain_bound(&self) -> DrainBound {
+        let owner = rustix::process::geteuid().as_raw();
+        let read = |root: &&Path| drain_bound::read(root, owner);
+        self.handover.as_ref().map_or(DrainBound::Absent, read)
+    }
+
     /// Whether the next process of the agent can adopt the runs of this session: it was given
     /// the state root to hand over in ([`Session::with_handover`]).
     pub(crate) fn adoptable(&self) -> bool {
@@ -425,7 +421,7 @@ impl<'a> Session<'a> {
         let left = self.handover.zip(self.hello.agent_process.as_deref());
         let left = left.zip(grace);
         left.map_or(Ok(()), |((root, id), grace)| {
-            handover::leave_process(root, id, grace)
+            handover::leave_process(root, id, grace, &self.hello.agent_version)
         })
     }
 
@@ -501,16 +497,6 @@ impl<'a> Session<'a> {
     pub fn with_disk(self, gauge: &'a dyn DiskGauge) -> Self {
         Self {
             disk: Some(gauge),
-            ..self
-        }
-    }
-
-    /// The same session keeping the host credential a welcome carries in `store` (see the
-    /// module documentation).
-    #[must_use]
-    pub fn with_credential_store(self, store: &'a dyn CredentialStore) -> Self {
-        Self {
-            store: Some(store),
             ..self
         }
     }
@@ -753,28 +739,18 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Keeps the credential a welcome carried: written to the store first, then made the
-    /// bearer of every later call. The credential is sent nowhere else and printed nowhere.
-    fn keep_credential(&mut self, credential: Option<&HostCredential>) -> CredentialState {
-        let (Some(credential), Some(store)) = (credential, self.store) else {
-            return CredentialState::None;
-        };
-        let saved = store.save(credential).is_ok();
-        match (self.transport.adopt_credential(credential.expose()), saved) {
-            (Err(_), _) => CredentialState::Refused,
-            (Ok(()), true) => CredentialState::Saved,
-            (Ok(()), false) => CredentialState::Unsaved,
-        }
-    }
-
     fn registered(&mut self, welcome: &Welcome) -> Step {
-        let grace = |jobs: &Jobs<'_>| jobs.worker.check_grace(welcome.grace_ms);
-        if let Some(Err(why)) = self.jobs.as_ref().map(grace) {
+        let limit = welcome.silence_limit_ms.map(Duration::from_millis);
+        let checked = |jobs: &Jobs<'_>| {
+            jobs.worker.applied();
+            jobs.worker.check_grace(welcome.grace_ms)?;
+            jobs.worker.set_silence_limit(limit)
+        };
+        if let Some(Err(why)) = self.jobs.as_ref().map(checked) {
             return Step::Failed(why);
         }
-        let credential = self.keep_credential(welcome.host_credential.as_ref());
         if let Some(cell) = self.dispatch {
-            cell.publish(&self.hello.host_id, welcome, credential);
+            cell.publish(&self.hello.host_id, welcome);
         }
         let interval = Duration::from_millis(welcome.heartbeat_interval_ms);
         self.live = Some(Live {
@@ -802,7 +778,6 @@ impl<'a> Session<'a> {
             note: Some(Note::Registered {
                 epoch: welcome.epoch,
                 interval,
-                credential,
             }),
         }
     }
@@ -828,6 +803,7 @@ impl<'a> Session<'a> {
         self.live = kept.then_some(live);
         match verdict {
             Verdict::Done => {
+                self.jobs.iter().for_each(|jobs| jobs.worker.applied());
                 self.told = self.saying.or(self.told);
                 self.beat_done(&answer.body, interval)
             }

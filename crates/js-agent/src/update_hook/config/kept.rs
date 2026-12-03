@@ -1,5 +1,5 @@
 //! The kept copy: the files a config package places, as they were on the host before the update,
-//! so that `rollback` can put them back before it restarts the unit.
+//! so that `rollback` can put them back before it hands them over to the agent.
 //!
 //! The installer replaces a file whatever placed it, a person or an earlier package, and on a
 //! first install there is no earlier version for it to put back. So `prepare`, which runs before

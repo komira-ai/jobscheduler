@@ -298,6 +298,7 @@ control and its files back:
 | `/usr/bin/js-agent` | 0755 | the release binary, byte for byte |
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -316,9 +317,7 @@ only on the binary and the packaging files: root-owned entries, a fixed modifica
 names, gzip without a name. The verb refuses a version that is not `X.Y.Z`, a binary that does not
 carry the version's `--version` line, and a file that is already there. The package carries no
 server address, pool, token or host name: the host's own flags are in `/etc/js-agent/flags` (read
-with `--flags-file`) and its join token in `/etc/js-agent/token`, which an operator places. A host
-whose hostkeeper keeps the host's certificate and key, and whose flags file (from its host
-group's config package) names them (`--host-cert` and `--host-key`), needs no token file (`packaging/js-agent/deb/README.md`).
+with `--flags-file`), which names the host's certificate and key (`--host-cert` and `--host-key`; hostkeeper keeps them, and the host group's config package names them in the flags file). The agent is admitted by that certificate alone (`packaging/js-agent/deb/README.md`).
 
 The `.deb` replaces the hostkeeper archive package of earlier releases (`js-agent-X.Y.Z-<platform>.tar.zst`
 and `js-agent-index.json`): hostkeeper installs native packages only. The pull-request check
@@ -397,9 +396,9 @@ everything after the image in `docker run` is the server's flags: either the fla
 
 | What | Mode in the container | Why |
 |---|---|---|
-| the directory of `--state-file` | read-write, owned by `65532` | the server writes `<path>.agents`, `<path>.joins`, `<path>.scaler`, and, without `--store`, `<path>.jobs` and, unless `--usage-db` puts it elsewhere, `usage.db` beside them (with `--store` the job store and the usage rows are in the database). This is the state that must outlive the container |
+| the directory of `--state-file` | read-write, owned by `65532` | the server writes `<path>.agents`, `<path>.scaler`, and, without `--store`, `<path>.jobs` and, unless `--usage-db` puts it elsewhere, `usage.db` beside them (with `--store` the job store and the usage rows are in the database). This is the state that must outlive the container |
 | `--usage-db`'s directory, when it is not that one | read-write, owned by `65532` | the usage file |
-| `--token-file`, `--client-token` files, `--agent-token-file`, `--store`, `--tls-key` | read-only, owned by `65532`, mode 0600 or 0400 | the server refuses a secret file that is not owner-only. For `--tls-key` a symbolic link, as secret mounts make, is followed and the file it leads to is checked |
+| `--token-file`, `--client-token` files, `--store`, `--tls-key` | read-only, owned by `65532`, mode 0600 or 0400 | the server refuses a secret file that is not owner-only. For `--tls-key` a symbolic link, as secret mounts make, is followed and the file it leads to is checked |
 | `--agent-pool-config` or `--config`, `--tls-cert` | read-only | |
 | the store's `sslrootcert`, or the directory of a Postgres Unix socket | read-only | the store URL names them |
 
@@ -529,36 +528,39 @@ SHA-256 as the pin, and the manifest:
 | `hook.verifyDeadlineSecs`, `hook.cleanupRetries` | 9000, 3 |
 | `run` | `js-agent-crun.service` |
 | `healthUrl` | `http://127.0.0.1:7311/healthz`: the route of the agent's `--health-listen` in the package's unit (a test holds the two equal). hostkeeper probes it once per round and reports the service unhealthy unless it answers `2xx`; the agent answers `503` while it or the lease server holds a taint on the host, so a tainted host is shown as unhealthy and holds a rollout's bake |
-| `params` | the inputs of `js-agent update-hook` (`js_agent::update_hook::params::KEYS`): the unit, the hook's state directory, hostkeeper's `current` link, the flags and token files, the state root, the runtime, the cordon and drain bounds and the step bounds |
+| `params` | the inputs of `js-agent update-hook` (`js_agent::update_hook::params::KEYS`): the unit, the hook's state directory, hostkeeper's `current` link, the flags file, the state root, the runtime, the cordon and drain bounds and the step bounds |
 | `minHostkeeper` | `0.1.225`, the first hostkeeper whose daemon runs a native entry's hook command |
 | `installerBounds` | stage 600, activate 300, remove 300 |
 
-The update steps do not drain a host whose agent can hand its jobs over (a crun host whose
-running agent prints `stops: drain handover` in `js-agent --version`, with the unit unchanged
+The update steps do not drain a host whose agent can hand its jobs over (a crun host whose running
+agent prints `stops: drain handover` in `js-agent --version`, with the unit unchanged (see below)
 and, where the flags file sets an `--egress` ceiling, `egress-handover` on the `stops:` line of
-both the running and the staged agent): `prepare` neither cordons nor waits. When both agents
-also list `in-place` on that line, `cutover` and `rollback` hand the jobs over in place: they
-write the handover file in the agent's state root and send SIGHUP to the unit's main process
-(`systemctl kill --kill-whom=main --signal=SIGHUP`), and the agent hands over and runs its
-program again as the same process, so the unit is not stopped and not started and the hook waits
-until the agent has removed the file. Otherwise they write the file before they stop the unit, so
-the stopping agent exits within seconds leaving its jobs to the agent started next, which adopts
-them; that is allowed only on a systemd older than 258, and a host with a newer systemd (or whose
-`systemctl --version` cannot be read) whose agents do not both list `in-place` drains instead
-(systemd 258 starts a service's first process in the unit's own cgroup, which the jobs a stop
-leaves keep from taking one). Under an egress ceiling each job's wiring stays in the kernel and
-its record in the state root's `egress` directory, from which the new agent takes the wiring over
-(docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). A start that fails after the
-cutover says in its report that the staged release is installed and its agent is not running; a
-rollback whose start fails says that the previous release is installed again but its agent is
-not running. The timeouts above cover the drain of any other host, and the in-place wait is
-bounded by the cutover's and the rollback's stop bounds.
+both the running and the staged agent): `prepare` neither cordons nor waits. When both agents also
+list `in-place` on that line, `cutover` and `rollback` hand the jobs over in place: they write the
+handover file in the agent's state root and send SIGHUP to the unit's main process, and the agent
+hands over and runs its program again as the same process, and the hook waits until the agent has
+removed the file. Otherwise they write the file before they stop the unit, so the stopping agent
+exits within seconds leaving its jobs to the agent started next, which adopts them; that is allowed
+only on a systemd older than 258, and a host with a newer systemd (or whose `systemctl --version`
+cannot be read) whose agents do not both list `in-place` drains instead (systemd 258 starts a
+service's first process in the unit's own cgroup, which the jobs a stop leaves keep from taking
+one). A unit that changes only in the memory keys or `--supervisor-memory-min` hands over by stop
+and start; other unit changes drain. Under an egress ceiling each job's wiring stays in the kernel
+and its record in the state root's `egress` directory, from which the new agent takes the wiring
+over (docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). A start that fails after
+the cutover says in its report that the staged release is installed and its agent is not running; a
+rollback whose start fails says that the previous release is installed again but its agent is not
+running. The timeouts above cover the drain of any other host, and the in-place wait is bounded by
+the cutover's and the rollback's stop bounds.
 
 The two maintenance steps. `drain` writes the hold file in the agent's state root, cordons the
 host on the lease server and returns once the host is idle (no lease, no running job, not
 releasing, no mark). It has no bound unless the run gives a deadline; once the deadline passes
 with the host not idle it puts the host back and exits 75 with the reason `drain_deadline`. A host
-that is idle succeeds whatever the deadline. `resume` removes the hold file and lifts the cordon,
+that is idle succeeds whatever the deadline. The hold file carries its own end (`expires_unix`,
+six hours after `drain` last wrote it; a waiting `drain` writes it again at least hourly): an
+agent that finds it past its expiry treats the host as not held, so a run that is forced or
+abandoned between the two steps gives the host back by itself. `resume` removes the hold file and lifts the cordon,
 unless the host was cordoned before `drain`; when the host's facts changed since `drain` and the
 host is idle it restarts the agent first. `resume` on a host that has no hold file changes
 nothing and does not call the lease server.
@@ -696,8 +698,8 @@ The Mac manifest is the Linux one (`minHostkeeper`, `installerBounds`, the hook'
 | `params.scratch_root` | `/var/db/js-agent/scratch/runs`, the agent's scratch root, which `prepare` makes on an APFS volume of its own mounted on its parent `/var/db/js-agent/scratch` (root's, 0711) |
 | `params.runtime` | `native` |
 
-The `release_link` (`/var/lib/hostkeeper/packages/js-agent/current`), `flags_file` and `token_file`
-are the Linux values. The Mac archives (`*-aarch64-apple-darwin.tar.gz`) are released as before, except that there is no `js-mac-session` archive and no `js-mac-provision` archive any more. The params of an earlier release's manifest that name `helper_unit` or `socket_group` are ignored by the hook, and the hook's cutover boots out the retired job `js-agent.session` and removes its plist (`packaging/js-agent-macos/README.md`, "What hostkeeper does").
+The `release_link` (`/var/lib/hostkeeper/packages/js-agent/current`), and `flags_file`
+are the Linux values (a manifest that still carries `token_file` passes; the key is ignored). The Mac archives (`*-aarch64-apple-darwin.tar.gz`) are released as before, except that there is no `js-mac-session` archive and no `js-mac-provision` archive any more. The params of an earlier release's manifest that name `helper_unit` or `socket_group` are ignored by the hook, and the hook's cutover boots out the retired job `js-agent.session` and removes its plist (`packaging/js-agent-macos/README.md`, "What hostkeeper does").
 
 The Linux binaries are statically linked against musl, for both architectures (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`), so each runs on any Linux host of its architecture, including `gcr.io/distroless/cc-debian12`. Each Linux target is built natively on a GitHub-hosted runner of its architecture (`ubuntu-24.04` for x86_64, `ubuntu-24.04-arm` for arm64), with no cross linker and no emulation, so the `--version` check runs every binary on a host of the kind it is for, and the static check (no `NEEDED` entry in `readelf -d`) is the same for both. The TLS stack (rustls with ring) needs a C compiler for ring, which the workflow gets from `musl-tools` on both Linux runners, its packages pinned by version and SHA-256 in `.github/debs/musl-tools.toml` and installed with `dpkg` after `cargo xtask debs` took them from the actions cache or, when the cache missed, from the pinned mirrors (on the arm64 runner a link gives its `musl-gcc` the name `aarch64-linux-musl-gcc`, the one the `cc` crate looks for there); musl itself needed no crate code change (the Mac build needed one: `js` draws its run label and `js-agent` its retry jitter through the `getrandom` crate, which both targets share). The macOS assets (`aarch64-apple-darwin`) are built on a `macos-15` runner, or on a Mac of the build farm when `MACOS_ON_FARM` is `true` ([mac-farm.md](mac-farm.md)), with `MACOSX_DEPLOYMENT_TARGET=11.0` pinned (the build fails if a binary's minimum macOS is above it) and are dynamically linked against the system libraries, as every Mac binary is; there is no macOS `js-lease-server`. `js-mac-provision`, `js-mac-session` and `js-mac-pool` are libraries (`js-mac-provision` and `js-mac-session` are linked into `js-agent` and have no program; the package's pf job runs the agent's hidden verb `__pf-anchor`) and `js-mac-probe` runs only on hosted CI runners, so neither is shipped. The darwin binaries of the release archives are not codesigned or notarized. The one program inside the Mac installer package (`js-agent`) is signed, see "macOS" below. The Mac agent refuses `--container-bin`, whose post-job checks read `/proc`.
 
@@ -839,6 +841,27 @@ runs no job and refuses the farm's job runtime flags, kept in
 
 The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
 build of that suite (`buck2 build`) runs no `blackbox_test`.
+
+## The install smoke
+
+`//crates/js-blackbox:install_smoke` is a second `blackbox_test` of the same package: a clean
+install as the install page (`site/content/install.html`) has a user make one. `buck2 test` runs it
+on the build farm, on the farm's bare Ubuntu 24.04 image, with the released js-agent `.deb`
+unpacked onto it (pinned to a release, and replaced by `-c blackbox.js_agent_url=...
+-c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the other test's is). Its driver,
+the binary `js-blackbox-install-smoke` (`crates/js-blackbox/tests/bin/install_smoke.rs`), says
+`PASS` or `FAIL` for each step, and the test is its exit status:
+
+| Step | Passes when |
+|---|---|
+| `package-walk` | the package's tmpfiles.d file (`/usr/lib/tmpfiles.d/js-agent-crun.conf`, as the package put it) gives `/var/lib/js-agent`, the scratch mount point and the scratch root a mode others can search (`x`): a crun job's ids walk down them to their run directory. komira-ai/jobscheduler#1013's package (the scratch mount point `0700`) fails it |
+| `install-page` | this repository's js-lease-server, started in the driver's process with the install page's command line and pool file (`crates/js-blackbox/install/`, which `tests/judge.rs` holds to the page and to what the server takes), with the three flags the page names for agents (`--tls-cert`, `--tls-key` and `--agent-client-ca`, over certificates the driver mints for the run), and the released agent, given the page's `--pool` and the host's certificate and key, reaching the server over TLS on the loopback, with `--no-jobs`, are in a session (the host listed live with the package's version, the agent's health route 200) within 60 s of the agent's start |
+
+What the farm's job cannot do, which a host's install does: run dpkg and the package's maintainer
+script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is an
+ordinary user, and the agent's job runtime needs root). The page's "Submit a job" is not run. The
+test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. Nothing
+starts it on a schedule yet, and it is not in the suite `//:blackbox`.
 
 ## The smoke bundle
 

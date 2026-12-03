@@ -10,12 +10,12 @@ use js_jobs::{
     NewJob,
 };
 use js_registry::Placer;
-use js_types::{ManualClock, Resources, Shape, Timestamp};
+use js_types::{ManualClock, Timestamp};
 
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::Settings;
 use crate::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
@@ -50,8 +50,7 @@ fn placer_in(curves: Curves, curve: CurveSettings) -> (SchedPlacer, ManualClock)
         ..Settings::default()
     };
     let placer = SchedPlacer::new(settings, clock.clone()).with_curve_settings(curve);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(88_000, 256 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
     (placer, clock)
 }
@@ -302,8 +301,9 @@ fn a_job_whose_curve_does_not_fit_is_never_placed_by_its_flat_number_and_is_plac
 /// Asserts that a job waiting for room by its curve is not starved by smaller jobs submitted
 /// after it: on the crowded host, `next` (of `early`, submitted first) waits, and the jobs
 /// `small-1` to `small-3`, each naming 1000 m (which fits the host's 6800 m left by its flat
-/// number), submitted after it, one before each pass, wait behind it at every pass,
-/// since a job that waits closes to the jobs behind it the hosts it could run on; once two of the
+/// number), submitted after it, one before each pass, wait behind it at every pass, since the
+/// job that waits holds the host it could run on and a job that names its CPU has no end the
+/// walk can tell (so it never uses a held host before the held start); once two of the
 /// running jobs are freed, one pass places `next` first and the small jobs after it, in their
 /// submit order. Catches a walk that lets later small jobs take the room a waiting curve job
 /// needs, which would keep the host from ever having room for its burst.

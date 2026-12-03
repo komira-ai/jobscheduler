@@ -18,6 +18,8 @@ const IMAGE: &str = "registry.example/job:1@sha256:0123456789abcdef0123456789abc
 /// A valid job start for `job_id`: one CPU, 1 GiB, a minute, no GPU.
 pub(super) fn start(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job_id.to_owned(),
         allocation_id: format!("alloc-{job_id}"),
         image: IMAGE.to_owned(),
@@ -558,6 +560,7 @@ fn a_job_start_with_a_run_body_is_refused_and_runs_nothing() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
     });
     let events = h.apply(vec![job_start(spec)]);
     assert_eq!(

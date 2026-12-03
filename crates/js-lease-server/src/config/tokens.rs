@@ -11,19 +11,19 @@
 //! length, so neither does the token's length. No `Debug` of this module prints a token or a
 //! digest.
 //!
-//! Each client has a role ([`Role`]): `client`, the default of a named client, or `operator`,
-//! which `default` always has. The set is held behind one shared handle ([`LiveClients`]):
-//! the bearer layer reads the set in force at each request, and [`LiveClients::reload`] reads
+//! Each client has a role ([`Role`]): `client`, the default of a named client, `reader`, or
+//! `operator`, which `default` always has. The set is held behind one shared handle
+//! ([`LiveClients`]): the bearer layer reads the set in force at each request, and [`LiveClients::reload`] reads
 //! every named client's token file again and replaces the set only when every file is still
-//! valid. The names, roles and paths are the configuration's, read once at start; the token
-//! of `default` is the lease routes' token, read once at start with them.
+//! valid. The names, roles, classes, trust and paths are the configuration's, read once at
+//! start; the token of `default` is the lease routes' token, read once at start with them.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use js_jobs::ClientName;
-use js_registry::Credential;
+use js_jobs::{ClientName, JobClass};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -40,17 +40,6 @@ impl Token {
     /// of a token is not a secret).
     pub(crate) fn matches(&self, given: &[u8]) -> bool {
         self.0.ct_eq(given).into()
-    }
-
-    /// Whether `other` is the same token, compared as [`Token::matches`] does.
-    pub(crate) fn same_as(&self, other: &Token) -> bool {
-        self.matches(&other.0)
-    }
-
-    /// The credential a host admitted with this token is bound to. A token is printable
-    /// ASCII, so its text is exact.
-    pub(crate) fn credential(&self) -> Credential {
-        Credential::of_token(&String::from_utf8_lossy(&self.0))
     }
 }
 
@@ -104,17 +93,22 @@ pub(crate) enum Role {
     /// Every call, on every job: the fleet calls, and the reads and cancels of any job. The
     /// role of `default`, whose token is the lease routes'.
     Operator,
+    /// Reads every job (`GetJob`, `GetResult`, `GetLogs`, `ListJobs`) and nothing else: no
+    /// submit, no cancel, no fleet call.
+    Reader,
 }
 
 impl Role {
     /// What an entry's role must be, for the refusals.
-    pub(crate) const MUST: &'static str = "must be \"client\" or \"operator\"";
+    pub(crate) const MUST: &'static str = "must be \"client\", \"operator\" or \"reader\"";
 
-    /// The role `text` names: `client` or `operator`, exactly; `None` for anything else.
+    /// The role `text` names: `client`, `operator` or `reader`, exactly; `None` for anything
+    /// else.
     pub(crate) fn parse(text: &str) -> Option<Role> {
         match text {
             "client" => Some(Role::Client),
             "operator" => Some(Role::Operator),
+            "reader" => Some(Role::Reader),
             _ => None,
         }
     }
@@ -124,6 +118,7 @@ impl Role {
         match self {
             Role::Client => "client",
             Role::Operator => "operator",
+            Role::Reader => "reader",
         }
     }
 }
@@ -147,6 +142,12 @@ struct Client {
 #[derive(Clone)]
 pub(crate) struct Clients {
     each: Vec<Client>,
+    /// The priority class of each client the configuration gives one ([`JobClass`]); a client
+    /// not here is of the default class.
+    classes: BTreeMap<ClientName, JobClass>,
+    /// The clients the configuration marks trusted (`[[client]] trusted = true`); a client not
+    /// here is untrusted.
+    trusted: BTreeSet<ClientName>,
 }
 
 impl Clients {
@@ -162,7 +163,36 @@ impl Clients {
         };
         Clients {
             each: vec![default],
+            classes: BTreeMap::new(),
+            trusted: BTreeSet::new(),
         }
+    }
+
+    /// Puts the jobs of the client `name` in `class` ([`Clients::classes`]).
+    pub(crate) fn classify(&mut self, name: ClientName, class: JobClass) {
+        self.classes.insert(name, class);
+    }
+
+    /// The priority class of each client the configuration gives one: the class the server
+    /// records on each job the client submits. A client not here is of the default class.
+    pub(crate) fn classes(&self) -> BTreeMap<ClientName, JobClass> {
+        self.classes.clone()
+    }
+
+    /// Marks the client `name` trusted when `trusted` is true, and untrusted when it is not
+    /// ([`Clients::trusted`]).
+    pub(crate) fn trust(&mut self, name: ClientName, trusted: bool) {
+        match trusted {
+            true => self.trusted.insert(name),
+            false => self.trusted.remove(&name),
+        };
+    }
+
+    /// The clients the configuration marks trusted: the principal class the server sends with
+    /// each start of a job whose client is one of them. A client not here, and a job with no
+    /// client, is untrusted.
+    pub(crate) fn trusted(&self) -> BTreeSet<ClientName> {
+        self.trusted.clone()
     }
 
     /// Adds the client `entry` names, whose token is `token`, read from the entry's file.
@@ -186,17 +216,17 @@ impl Clients {
     }
 
     /// The same clients, each named client's token read again from its file by `read`:
-    /// `default` and every name, role and order kept. Refused, naming the client's entry and
-    /// never the token, when a file cannot be read or holds no valid token, when two clients
-    /// would hold one token, or when `taken` says a token is not a client's to hold (it
-    /// gives the reason); nothing is replaced then.
+    /// `default` and every name, role, class, trust and order kept. Refused, naming the
+    /// client's entry and never the token, when a file cannot be read or holds no valid token,
+    /// or when two clients would hold one token; nothing is replaced then.
     pub(crate) fn reread(
         &self,
         read: &dyn Fn(&Path) -> Result<Vec<u8>, String>,
-        taken: &dyn Fn(&Token) -> Option<String>,
     ) -> Result<Clients, String> {
         let mut again = Clients {
             each: Vec::with_capacity(self.each.len()),
+            classes: self.classes.clone(),
+            trusted: self.trusted.clone(),
         };
         for client in &self.each {
             let Some(file) = &client.file else {
@@ -205,9 +235,6 @@ impl Clients {
             };
             let place = &client.place;
             let token = token_at(file, read).map_err(|reason| format!("{place}: {reason}"))?;
-            if let Some(reason) = taken(&token) {
-                return Err(format!("{place}: {reason}"));
-            }
             let entry = Entry {
                 name: client.name.clone(),
                 role: client.role,
@@ -233,11 +260,6 @@ impl Clients {
                 .collect()
         };
         digests(self) == digests(other)
-    }
-
-    /// The entry of the client whose token is `token`, if one's is.
-    pub(crate) fn holder_of(&self, token: &Token) -> Option<&str> {
-        self.holder(&digest(&token.0))
     }
 
     /// The entry of the client whose token has `digest`, if one's has.
@@ -347,16 +369,15 @@ impl LiveClients {
         Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Reads every named client's token file again by `read` ([`Clients::reread`], with
-    /// `taken` the tokens no client may hold) and, when every file is valid, puts the new
-    /// set in force; whether its tokens differ from the set it replaced. A refusal keeps the
-    /// set in force, whole, and says why, naming the entry and never the token.
+    /// Reads every named client's token file again by `read` ([`Clients::reread`]) and, when
+    /// every file is valid, puts the new set in force; whether its tokens differ from the set
+    /// it replaced. A refusal keeps the set in force, whole, and says why, naming the entry
+    /// and never the token.
     pub(crate) fn reload(
         &self,
         read: &dyn Fn(&Path) -> Result<Vec<u8>, String>,
-        taken: &dyn Fn(&Token) -> Option<String>,
     ) -> Result<bool, String> {
-        let again = self.now().reread(read, taken)?;
+        let again = self.now().reread(read)?;
         let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
         let changed = !held.same_as(&again);
         *held = Arc::new(again);
@@ -375,7 +396,7 @@ const FLAG: &str = "--client-token";
 
 /// What an entry of `--client-token` must be.
 const ENTRY_MUST: &str = "must be NAME=PATH or NAME:ROLE=PATH, with NAME 1 to 40 bytes of \
-     letters, digits, '.', '_' and '-' and ROLE \"client\" or \"operator\"";
+     letters, digits, '.', '_' and '-' and ROLE \"client\", \"operator\" or \"reader\"";
 
 /// The name, role and path an entry of `--client-token` gives: `NAME=PATH` (the role
 /// `client`) or `NAME:ROLE=PATH`. A name holds no `:`, so the first `:` before the `=` ends

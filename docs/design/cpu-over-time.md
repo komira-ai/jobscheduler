@@ -50,12 +50,12 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
     today's overload; the shape is the second question.
 - **Size of the prize, against the owner's 20%.** At steady load, jobs waited for a CPU 11 to 15% of the time
   (MEASURED). On the six hours replayed with jobs flat over their runs, a perfect per-job curve cuts mean time in
-  system (wait plus run) from 65.0 s to 59.9 s, 7.8% (REPLAY, recorded arrival speed). At saturation, the replay's
+  system (wait plus run) from 65.2 s to 60.0 s, 8.0% (REPLAY, recorded arrival speed). At saturation, the replay's
   sharing loses no CPU to overcommit, so there the rules that overcommit most finish soonest. The rest of the 20% can
   only come from what the model leaves out: cache and switching cost at 3x, and bursts the flat data hides. Step 1
   measures both (section 10).
 - **The replay assumes readings every 5 s** (section 10). The same rule without readings, as deployed before #1036,
-  spends 10.1% of host-time over the cores against 8.2% (REPLAY). The replay's bookings are learned from free runs,
+  spends 10.3% of host-time over the cores against 8.4% (REPLAY). The replay's bookings are learned from free runs,
   about four times the live ones, so the missing reading cost more live.
 - **The replay's own check is not yet met:** its waits with the recorded bookings are 2.3x shorter than recorded
   (575 s against 1,322 s after the first hour, REPLAY). Read differences between rules, not absolute waits.
@@ -78,7 +78,8 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
 6. A job fits a host if, at every slot, that sum plus the job's own profile stays at or under cores x slack (slack
    default 1.1, the existing setting). With all-flat profiles this is today's rule.
 7. A job that does not fit stays queued and is retried on the existing triggers (heartbeat change, submit, 5-second
-   tick). As running jobs age past their bursts, hosts open up. Queue order stays binding.
+   tick). As running jobs age past their bursts, hosts open up. The queue keeps its order with backfill
+   ([queue-backfill.md](queue-backfill.md)): the first job that waits holds the host where it fits first.
 8. The measured host CPU enters as a correction that fades in 10 s, so a wrong prediction is noticed within one
    heartbeat. Nothing is ever killed, throttled or moved because an estimate was wrong: a host that turns out
    overcommitted runs overcommitted until its jobs finish (the owner's ruling; heavy overcommit is an accepted
@@ -127,7 +128,7 @@ Three designs were compared. All three start with the same recording; they diffe
 - **Direct curves** (laying each class's mean-by-age profile over the host's other jobs): closest to the owner's
   idea; conditioning on age is exact; with flat profiles it equals today's rule. This is the base of this document.
 - **Statistical bound** (expected level plus a spread term): it assumes jobs are independent, which jobs placed in
-  the same second are not. Deferred. REPLAY: 0.8% less total time than today's rule at the recorded speed, 5% more at
+  the same second are not. Deferred. REPLAY: 0.8% less total time than today's rule at the recorded speed, 1.5% more at
   4x.
 - **Minimal** (host pressure gate plus a 30-second start charge): its strongest point is that measured busy cores
   cannot show overload (line 3 above). That point is adopted: pressure is recorded from step 1.
@@ -220,8 +221,8 @@ Class and fallbacks are unchanged (READ: `sizes.rs` `key_under`: class, fallback
 - **Decay.** A run's samples are weighted 2^(-age / 6 h) by the run's end, with at most the last 64 runs.
   - 6 h, not Autopilot's 12 h, because a class here runs tens of times an hour and changes with a commit. Over a
     working day a run's weight falls to 1/4.
-  - REPLAY: as a whole-run booking, a decayed mean with a 1 h and with a 12 h half-life gave total times 0.5% apart
-    (65.0 s and 64.7 s), under a tenth of what the perfect curve takes off, so the choice is not the deciding one.
+  - REPLAY: as a whole-run booking, a decayed mean with a 1 h and with a 12 h half-life gave total times 0.8% apart
+    (65.2 s and 64.7 s), under a tenth of what the perfect curve takes off, so the choice is not the deciding one.
 - **Kept per class:**
   - a histogram of all its samples, in 64 log-spaced buckets from 1/16 core to 88 cores;
   - for each 2 s slot of ages 0 to 128 s, the decayed mean and the decayed load-weighted 90th percentile;
@@ -230,10 +231,10 @@ Class and fallbacks are unchanged (READ: `sizes.rs` `key_under`: class, fallback
 **What placement takes from it, and for what:**
 - **The level:** the decayed mean of the samples (Autopilot's rule for batch CPU). It is the charge of a job beyond
   its first 128 s, and of a class with no shape. REPLAY: as a whole-run booking it is close to today's median in total
-  time (64.7 s against 65.0 s).
+  time (64.7 s against 65.2 s).
 - **The start:** for each 2 s slot of the first 128 s, the load-weighted 90th percentile. This is what a new job is
   checked against at admission, the only moment placement acts, and so the only place a high quantile pays.
-  REPLAY: used for a whole run, the load-weighted 90th percentile packs far less (2.2% slowdown, against 14.3%) but
+  REPLAY: used for a whole run, the load-weighted 90th percentile packs far less (1.9% slowdown, against 14.1%) but
   adds 2.9% total time, so it is kept to the start. Since a curve is booked for every class from its first run, the
   start books each slot's decayed mean: the 90th percentile, booked for every
   class, booked three times what the jobs used (`placement-profiles-live.md` section 2).
@@ -251,7 +252,7 @@ teaches the class: a run slowed by contention may only raise it, as today.
 
 **Memory.** It starts from komira-ai/jobscheduler#1035:
 - **Today's rule.** From its first run, a class books its own largest peak over its last 256 to 288 runs (since replaced by the
-  95th percentile of its last 32 runs, `sizing.md` 7.7): 1.2 x
+  95th percentile of its last 32 runs, or the heavy mode that came back if higher, `sizing.md` 7.7): 1.2 x
   + 128 MiB, rounded up to 256 MiB, at least 1 GiB, never below its kill floor. Only a class with no run books its
   kind's figure, else its client's, else the cold 4 GiB. There is no `memory.max` (#1027): a run above its booking
   raises the next at once. The only bound on a host is `memory_schedulable_percent`.
@@ -260,7 +261,7 @@ teaches the class: a run slowed by contention may only raise it, as today.
   maximum for minimal tolerance of out-of-memory kills, the 98th percentile for low tolerance, and between them the
   larger of the 60th percentile and half the peak; then a 10 to 15% margin and the maximum over the last hour.
 - **What is taken here:** #1035's rule, with the peak of each run's non-file memory (`memory.current` less
-  `file - shmem`, sampled about once a second into the result's `memory_series`, pairs combined by their maximum)
+  `file - shmem` and `slab_reclaimable`, sampled about once a second into the result's `memory_series`, pairs combined by their maximum)
   in place of `memory.peak`, which also counts the page cache of files the job read (`sizing.md`, 7.7). The maximum
   over recent runs is Autopilot's choice for minimal tolerance, which is ours because a job here may not be killed.
 - **The host's measured memory:** the whole host's non-file memory (`host_nonfile_bytes` of the heartbeat's load,
@@ -271,7 +272,8 @@ teaches the class: a run slowed by contention may only raise it, as today.
   built: under `shadow` and `on` the job service projects each host's memory from its running jobs' memory curves,
   records per placement whether a booking that followed them would have placed the job sooner or not at all, and per
   host how the projection compared with the next reading. It books nothing ([placement-profiles-live.md](placement-profiles-live.md)
-  section 2, "Memory over time, in shadow", which also has what the recorded peaks say).
+  section 2, "Memory over time, in shadow", which also has what the recorded peaks say). Booking memory by each job's
+  memory curve at its own age, slot by slot, on the memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
 
 ## 5. The placement rule
 
@@ -313,8 +315,9 @@ accepts. What corrects is the next placement:
   measured busy above the expectations enters `B_h` for 10 s; the profile learns it when the run ends.
 - **A class whose curve misfits:** the self-check turns it flat within about 16 runs.
 - **No oscillation, no starvation** (argued, not shown): only the next job is held; an empty host fits any job;
-  queue order binds. (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
-  queue order and by holding each slot to the host's cores: placement-profiles-live.md section 4.) In the replay every
+  the job that waits holds the host where it fits first, and a job behind it uses that host only if it ends by then
+  (queue-backfill.md). (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
+  that hold and by holding each slot to the host's cores: placement-profiles-live.md section 4.) In the replay every
   arm finishes every job.
 
 ## 8. Unknowns that change the design
@@ -393,6 +396,20 @@ accepts. What corrects is the next placement:
   slots the run reaches) and the CPU above the curve, and the same for each class that had a kind curve.
   `--hide-classes` numbers the classes. A host's use counts only the jobs in the
   input with a series, so it is a lower bound of the host's use.
+- `js-cpu-replay pressure <samples>` judges a recorded series of the hosts' CPU pressure against the host-load
+  bound. The series is tab-separated with a header line naming its columns (`time_utc`, `host` as the job service
+  names it, `cpu_psi_some_avg10` and `cpu_psi_some_avg60` from `/proc/pressure/cpu` in percent, `load1`, `cores`, and
+  for a host without pressure files `cpu_measured_millicores` and `cpu_capacity_millicores`, the job service's
+  gauges); a host that did not answer is a row of empty cells. A host with an `avg60` reading passes when the 95th
+  percentile (nearest rank) of its readings is under 50% and none is over 80%; a host without one (a Mac) passes when
+  the 95th percentile of its measured CPU over its capacity is at most 1.00; a host with neither fails. A row without
+  the host's reading (a sample it did not answer) is left out of its percentile and counted in `rows without it`. `load1` per
+  core and `avg10` are printed and not judged: a build runs many threads per job and FUSE reads put tasks in
+  uninterruptible sleep, both counted by `load1`. The command fails when a host does not pass or the series has no
+  row, and says when the series covers less than 7 days. With `--records` (what `js usage --json` printed for the
+  same window), each failed host gets the `--top N` (default 10) classes that ran in the minute before its samples
+  at or above 50% (a Mac: over 1.00), by the core-seconds they used above their booking (the curve's slot when the
+  host booked the job by its curve, else `booked.cpuMillis`), second by second, each second of a run counted once.
 - **Step 2 on the farm** (MEASURED, 4 h 10 min of normal builds, releases 0.1.379 to 0.1.383 under `shadow`):
   29,256 check lines over 5,335 classes, 330 of them with at least 16 lines. Of those 330, 28 (8.4%) were shaped by
   CPU and 38 (11.5%) by memory. Over their scored runs the curve's CPU error was 95.4% of the flat line's: it removed
@@ -423,25 +440,25 @@ against 1,322 s recorded after the first hour (REPLAY). The time from placement 
 
 | rule | time in system 1x | 4x | slowdown 1x | 4x | jobs/h 4x |
 |---|---|---|---|---|---|
-| as deployed, no readings, 1.1 | 65.4 | 402.5 | 17.2% | 17.3% | 9,188 |
-| today: median, 1.1 | 65.0 | 407.0 | 14.3% | 20.0% | 9,192 |
-| heavy tail p90, 1.1 (`sizing.md`, 7.10) | 65.0 | 407.0 | 14.3% | 20.0% | 9,192 |
-| median, 1.0 | 66.5 | 572.3 | 7.2% | 2.5% | 9,073 |
-| median, 0.9 | 69.5 | 798.6 | 7.6% | 2.4% | 8,399 |
-| decayed mean (12 h), 1.1 | 64.7 | 411.5 | 12.0% | 17.9% | 9,193 |
-| decayed mean (1 h), 1.1 | 65.0 | 412.8 | 12.3% | 18.9% | 9,200 |
-| load-weighted p90 (1 h), 1.1 | 66.9 | 710.8 | 2.2% | 4.8% | 8,524 |
-| reserve z=2, 1.1 | 64.5 | 427.9 | 11.2% | 15.4% | 9,185 |
-| measured load only, 1.0 | 66.0 | 547.8 | 15.5% | 4.3% | 9,146 |
-| measured load only, 1.1 | 65.4 | 393.0 | 24.4% | 34.4% | 9,191 |
-| perfect curve, 1.0 | 59.9 | 452.5 | 0% | 0% | 9,213 |
-| perfect curve, 1.1 | 59.2 | 412.4 | 1.6% | 4.3% | 9,216 |
+| as deployed, no readings, 1.1 | 65.9 | 406.2 | 18.0% | 16.3% | 9,194 |
+| today: median, 1.1 | 65.2 | 417.3 | 14.1% | 16.8% | 9,190 |
+| heavy tail p90, 1.1 (`sizing.md`, 7.10) | 65.2 | 417.3 | 14.1% | 16.8% | 9,190 |
+| median, 1.0 | 66.9 | 573.0 | 8.5% | 2.4% | 9,073 |
+| median, 0.9 | 68.8 | 796.3 | 4.9% | 2.6% | 8,385 |
+| decayed mean (12 h), 1.1 | 64.7 | 414.8 | 12.0% | 17.5% | 9,192 |
+| decayed mean (1 h), 1.1 | 65.2 | 411.7 | 12.7% | 18.5% | 9,199 |
+| load-weighted p90 (1 h), 1.1 | 67.1 | 621.7 | 1.9% | 4.4% | 8,780 |
+| reserve z=2, 1.1 | 64.7 | 423.6 | 11.3% | 13.9% | 9,189 |
+| measured load only, 1.0 | 65.6 | 546.9 | 14.1% | 5.0% | 9,133 |
+| measured load only, 1.1 | 65.2 | 400.1 | 23.7% | 31.2% | 9,193 |
+| perfect curve, 1.0 | 60.0 | 460.5 | 0% | 0% | 9,211 |
+| perfect curve, 1.1 | 59.2 | 420.7 | 1.6% | 4.2% | 9,215 |
 
 What to read from the table:
 - **The heavy-tail row equals today's median:** the window's records carry no five-second peak, so no class has a tail
   to book. `farm.report.md` also gives, per row, the most CPU booked on a host at once, the Gini coefficient of the
   jobs placed per host and the core-seconds the hosts were asked for past their cores.
-- **At the recorded speed only the perfect curve clearly wins:** 7.8% less total time. Lower limits and higher
+- **At the recorded speed only the perfect curve clearly wins:** 8.0% less total time. Lower limits and higher
   quantiles cut slowdown but add more wait than they save.
 - **At saturation the model rewards overcommit:** its sharing loses no CPU, so the cost of overcommit beyond
   slowdown (cache, switching) is not in it.
@@ -478,7 +495,7 @@ negative and fades; each release reads the other's results.
   predictions in both directions in [placement-profiles-live.md](placement-profiles-live.md) section 3.
 
 ## 14. Considered and not chosen
-- **A reserve from the classes' spread:** 0.8% less total time than today's rule at the recorded speed, 5% more at 4x
+- **A reserve from the classes' spread:** 0.8% less total time than today's rule at the recorded speed, 1.5% more at 4x
   (REPLAY).
 - **Measured host load alone:** it lags and cannot read above the cores.
 - **A pressure gate and a start charge only:** the lightest design; it drops the owner's idea before there is data.

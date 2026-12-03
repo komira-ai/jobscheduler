@@ -42,8 +42,10 @@ pub struct UpdateInfo {
 }
 
 /// The plan to restart the unit on a new layout: the staged release carries a unit that
-/// differs from the installed one, so `cutover` waits, after the stop, for the unit's cgroup to
-/// hold no process before it starts the agent (see `cutover`).
+/// differs from the installed one, so `cutover` of an update that drains waits, after the stop,
+/// for the unit's cgroup to hold no process before it starts the agent (see `cutover`). An update
+/// that hands the runs over with a plan (every key that differs is one a start takes up, see
+/// `prepare`) stops and starts the unit with no such wait.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitRestart {
@@ -129,6 +131,16 @@ pub struct Record {
     /// the field existed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub in_place: bool,
+    /// The update drains the host under the update's own bound (see `step::bounded`): the agent
+    /// `cutover` stops lists `drain-bound` on its `stops:` line, so `prepare` waits at most
+    /// [`UPDATE_DRAIN_SECS`](super::step::UPDATE_DRAIN_SECS) for the host to be idle, and `cutover`
+    /// stops the agent with what is left of that bound in the drain bound file, after which the
+    /// agent stops the runs still running (`killed`, `host-stop`, which the lease server runs
+    /// again). Only an update that drains (not `handover`) has it. Decided by `prepare` when it
+    /// writes the record, and never changed. Left out of the file when `false`, so such a record
+    /// reads as it did before the field existed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bounded_drain: bool,
     /// The move of the link to the staged release is begun: written before the move, so a
     /// `cutover` killed at any later point leaves it set. The link itself says whether it
     /// happened.
@@ -168,6 +180,7 @@ impl Record {
             pre_stop_session_ms: None,
             handover: false,
             in_place: false,
+            bounded_drain: false,
             link_moved: false,
             start_issued: false,
             verify_ok: false,

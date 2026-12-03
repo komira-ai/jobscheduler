@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use js_agent_wire::{
-    CpuSeries, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport, MemorySeries,
-    NativeSpec, Outcome, RunResult, StartSizing, Taint, refusal,
+    CpuSeries, EgressClass, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport,
+    MEMORY_SERIES_BYTES_PER_POINT, MemorySeries, NativeSpec, Outcome, PrincipalClass, RunResult,
+    StartSizing, Taint, refusal,
 };
 
 use super::providing::Providing;
 use super::{RETIRED_CAP, SLOTS};
+use crate::lifecycle::egress_label;
 use crate::lifecycle::runtime::{
     Body, Exit, Found, JobFs, ResolvedMount, RunHandle, RunSpec, Ticket,
 };
@@ -78,6 +80,15 @@ pub(super) struct Given {
     /// ([`JobStartSpec::sizing`](js_agent_wire::JobStartSpec::sizing)), checked
     /// ([`StartSizing::checked`]), for the journal alone; `None` for a start that is not on the wire.
     pub(super) sizing: Option<StartSizing>,
+    /// The egress class the start names
+    /// ([`JobStartSpec::egress_class`](js_agent_wire::JobStartSpec::egress_class)), which the
+    /// run carries as [`egress_label::EGRESS_CLASS`] for a runtime that wires its network by class.
+    pub(super) egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the start is trusted
+    /// ([`JobStartSpec::principal`](js_agent_wire::JobStartSpec::principal)), named in every
+    /// call to the providers of the start's sources; `None` for a start that is not on the
+    /// wire or that named none.
+    pub(super) principal: Option<PrincipalClass>,
 }
 
 /// What a start that waits is waiting for besides its images.
@@ -197,7 +208,8 @@ pub(super) enum Cause {
     Stopped,
     /// The wall-time limit.
     TimedOut,
-    /// The server was not heard for the silence bound (see `silence`).
+    /// The server was not heard for the silence bound (see `silence`), or for the job bound
+    /// (see `job_bound`).
     Silenced,
     /// The agent stopped every job for its own end, not because the server asked: a drain
     /// past its wait, a wind-down (see `silence`).
@@ -391,6 +403,10 @@ pub(super) struct Job {
     pub(super) cgroup_missing_told: bool,
     /// The host was tainted because the runtime could not name this run's group.
     pub(super) blind_told: bool,
+    /// What the run held at the last step that saw it running, in bytes ([`memory_now`]),
+    /// which the heartbeat lists while it runs: none before such a step, and from a runtime
+    /// that records no memory series.
+    pub(super) memory_now: Option<u64>,
     /// When a step first saw this run running with no control group the runtime could name
     /// (on the agent's clock). The host is tainted only when the run is still so a settle
     /// time later: a run that ended a moment ago has no group left and is still read as
@@ -526,6 +542,14 @@ impl Job {
     }
 }
 
+/// What a run holds now, from `series`, the memory its runtime has recorded of it so far: the
+/// last point, the most it held in the series' last span, in bytes. `None` for a series with
+/// no point.
+pub(super) fn memory_now(series: &MemorySeries) -> Option<u64> {
+    let last = series.points.last()?;
+    Some(u64::from(*last).saturating_mul(MEMORY_SERIES_BYTES_PER_POINT))
+}
+
 /// The outcome of a container that exited (`Some`) or vanished (`None`), and the exit
 /// status when the job's own exit is what ended it.
 pub(super) fn outcome(cause: Option<Cause>, exit: Option<Exit>) -> (Outcome, Option<i32>) {
@@ -592,6 +616,14 @@ impl Retired {
             .map(|(id, allocation)| (id.as_str(), allocation.as_deref()))
     }
 
+    /// Whether a fence of `job_id` under an allocation it names is retired: an attempt of the
+    /// job that this agent held has ended here (it ran, was refused or was stopped).
+    pub(super) fn attempt_retired(&self, job_id: &str) -> bool {
+        let first_named = (job_id.to_owned(), Some(String::new()));
+        let mut named = self.seen.range(first_named..);
+        named.next().is_some_and(|(id, _)| id == job_id)
+    }
+
     /// Whether the fence of `job_id` under `allocation` is retired, by itself or by a stop
     /// of the job that named no allocation: how a job start is judged.
     pub(super) fn fenced(&self, job_id: &str, allocation: &str) -> bool {
@@ -639,6 +671,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: false,
             usage_held: None,
@@ -684,6 +717,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: false,
             usage_held: None,
@@ -725,6 +759,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: true,
             usage_held: None,
@@ -822,6 +857,12 @@ pub(super) fn run_spec(
     labels.extend(own.map(|(key, value)| (key.to_owned(), value)));
     if given.vm {
         labels.insert(label::KIND.to_owned(), label::VM_KIND.to_owned());
+    }
+    if let Some(EgressClass::Target) = given.egress_class {
+        labels.insert(
+            egress_label::EGRESS_CLASS.to_owned(),
+            egress_label::EGRESS_TARGET.to_owned(),
+        );
     }
     RunSpec {
         run_id: spec.run_id.clone(),

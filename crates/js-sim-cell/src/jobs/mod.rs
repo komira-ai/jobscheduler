@@ -38,7 +38,7 @@ use crate::observe::{Observations, Verdict};
 mod front;
 pub(crate) mod read;
 
-pub use front::{JOB_PREFIX, JobFront, LostAnswer};
+pub use front::{JOB_PREFIX, JobFront, LostAnswer, RERUN_INFIX, item_of_job};
 
 /// A job's state as one read of the server's job table showed it, when it differed from
 /// the read before (or the job was not read before).
@@ -156,8 +156,9 @@ pub struct AttemptRead {
     pub at: FarmTime,
     /// The job's current attempt, from 1.
     pub number: u32,
-    /// The most attempts the job may have: what it asked for (1 for a job with no retry
-    /// policy or one that asks for 0 or 1), and one more for each of its attempts the kernel
+    /// The most attempts the job may have: what it asked for (1 for a job whose policy asks
+    /// for 0 or 1; `1 + js_jobs::FARM_REQUEUES` for a job with no retry policy, which the server
+    /// requeues on a farm fault), and one more for each of its attempts the kernel
     /// ended for their host's memory, which run again outside the policy.
     pub max_attempts: u32,
 }

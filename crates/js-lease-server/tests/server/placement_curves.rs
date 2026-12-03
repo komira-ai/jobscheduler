@@ -12,9 +12,9 @@ use js_sched_placer::curves::{CurveHosts, CurveSettings};
 use js_sched_placer::sizes::{Curves, KindCurves};
 use js_types::HostId;
 
-use crate::agents_support::JOIN;
+use crate::agents_support::agent_args;
 use crate::config_support::{PoolText, file, load, refusal, server};
-use crate::support::{Scratch, base_args, config};
+use crate::support::{Scratch, config};
 
 /// A pool of up to two machines whose capabilities name an `arch`, as the scheduler needs.
 const POOL: &str = r#"
@@ -32,11 +32,8 @@ arch = "x86_64"
 
 /// The flags of a server with agent registration over [`POOL`], and `extra` after them.
 fn args(scratch: &Scratch, extra: &[&str]) -> Vec<OsString> {
-    let mut args = base_args(scratch);
-    let tokens = scratch.write("agent-tokens", &format!("{JOIN}\n"), 0o600);
+    let mut args = agent_args(scratch);
     scratch.write("agent-pool.toml", POOL, 0o644);
-    args.push("--agent-token-file".into());
-    args.push(tokens.into_os_string());
     args.extend(extra.iter().map(OsString::from));
     args
 }
@@ -382,12 +379,13 @@ fn refused_kind(given: &str) -> String {
     format!("placement_kind_curves must be off, shadow or on; got {given:?}")
 }
 
-/// Asserts the flag's parse: absent it is `shadow`, and `off`, `shadow` and `on` are read as
-/// given. Catches a default other than `shadow` and a flag that is not read.
+/// Asserts the flag's parse: absent it is `on` (a job whose class has no curve books its kind's),
+/// and `off`, `shadow` and `on` are read as given. Catches a default other than `on` and a flag
+/// that is not read.
 #[test]
-fn the_kind_flag_is_read_and_defaults_to_shadow() {
+fn the_kind_flag_is_read_and_defaults_to_on() {
     let none = flag_settings("kind_flag_none", &[]).unwrap();
-    assert_eq!(none.kinds, KindCurves::Shadow);
+    assert_eq!(none.kinds, KindCurves::On);
     for (given, mode) in [
         ("off", KindCurves::Off),
         ("shadow", KindCurves::Shadow),
@@ -423,12 +421,13 @@ fn the_kind_flag_refuses_any_other_value_and_a_start_with_no_pool() {
     );
 }
 
-/// Asserts the file's key: absent it is `shadow`; `"off"`, `"shadow"` and `"on"` are read as
-/// given, in every curve mode, and the hosts beside it are kept. Catches a key that is not read.
+/// Asserts the file's key: absent it is `on`; `"off"`, `"shadow"` and `"on"` are read as given,
+/// in every curve mode, and the hosts beside it are kept. Catches a key that is not read and a
+/// default other than `on`.
 #[test]
-fn the_kind_key_is_read_from_the_file_and_defaults_to_shadow() {
+fn the_kind_key_is_read_from_the_file_and_defaults_to_on() {
     let absent = curve_settings("kind_key_absent", "").unwrap();
-    assert_eq!(absent.kinds, KindCurves::Shadow);
+    assert_eq!(absent.kinds, KindCurves::On);
     for (given, mode) in [
         ("off", KindCurves::Off),
         ("shadow", KindCurves::Shadow),
@@ -474,4 +473,119 @@ fn the_kind_key_refuses_any_other_value() {
         let said = curve_settings("kind_key_type", &extra);
         assert_eq!(said.unwrap_err(), expected, "{value}");
     }
+}
+
+/// Asserts the memory host list through the file: absent is every host in every mode; a list
+/// narrows the hosts that book memory by remaining maximum to those it names, in every mode, and
+/// a named host with no `curve_hosts` is accepted (any host books by curve then); a name inside
+/// a given `curve_hosts` is accepted. Catches a list read only under `on`, an absent list that
+/// names no host, a list that does not narrow, and a check against `curve_hosts` that fires
+/// when there is none.
+#[test]
+fn the_memory_host_list_names_the_hosts_that_book_memory_by_remaining_maximum() {
+    let default = curve_settings("memory_hosts_default", "").unwrap();
+    assert!(default.memory_hosts.books(&HostId::new("h-1").unwrap()));
+    assert!(default.memory_hosts.books(&HostId::new("h-9").unwrap()));
+    assert_eq!(default.memory_hosts.named().count(), 0);
+    for mode in ["off", "shadow", "on"] {
+        let extra = format!("placement_curves = \"{mode}\"\nmemory_curve_hosts = [\"h-9\"]");
+        let alone = curve_settings("memory_hosts_alone", &extra).unwrap();
+        assert!(
+            alone.memory_hosts.books(&HostId::new("h-9").unwrap()),
+            "{mode}"
+        );
+        assert!(
+            !alone.memory_hosts.books(&HostId::new("h-1").unwrap()),
+            "{mode}"
+        );
+        assert!(alone.hosts.books(&HostId::new("h-1").unwrap()), "{mode}");
+        let extra = format!(
+            "placement_curves = \"{mode}\"\ncurve_hosts = [\"h-1\", \"h-2\"]\nmemory_curve_hosts = [\"h-2\"]"
+        );
+        let inside = curve_settings("memory_hosts_inside", &extra).unwrap();
+        assert!(
+            inside.memory_hosts.books(&HostId::new("h-2").unwrap()),
+            "{mode}"
+        );
+        assert!(
+            !inside.memory_hosts.books(&HostId::new("h-1").unwrap()),
+            "{mode}"
+        );
+    }
+}
+
+/// Asserts each refusal of the memory host list by its whole text, as the key and as the flag:
+/// the curve list's refusals (twice, empty name, not a host id, an empty array, a value that is
+/// not an array of strings) naming `server.memory_curve_hosts` or `--memory-curve-hosts`, and a
+/// host a given curve list does not name, the first in id order, naming that list. Catches a
+/// memory list that skips a check of the curve list and a refusal that names the wrong host or
+/// the wrong key.
+#[test]
+fn the_memory_host_list_refuses_what_the_curve_list_refuses_and_a_host_outside_it() {
+    let cases = [
+        ("[\"a\", \"a\"]", "names \"a\" twice"),
+        ("[\"a\", \"\"]", "holds an empty name"),
+        ("[]", "must name at least one"),
+        (
+            "[\"Host\"]",
+            "host id \"Host\" must be 1 to 63 characters of [a-z0-9._-]",
+        ),
+        ("\"h-1\"", "must be an array of strings"),
+    ];
+    for (value, said) in cases {
+        let got = curve_settings("memory_hosts_bad", &format!("memory_curve_hosts = {value}"));
+        assert_eq!(
+            got.unwrap_err(),
+            format!("server.memory_curve_hosts: {said}")
+        );
+    }
+    let outside = "curve_hosts = [\"h-1\"]\nmemory_curve_hosts = [\"h-3\", \"h-1\", \"h-2\"]";
+    let got = curve_settings("memory_hosts_outside", outside).unwrap_err();
+    assert_eq!(
+        got,
+        "server.memory_curve_hosts: names \"h-2\", which server.curve_hosts does not name"
+    );
+    let by_flag = flag_settings(
+        "memory_flags_outside",
+        &[
+            "--curve-hosts",
+            "h-1",
+            "--memory-curve-hosts",
+            "h-3,h-1,h-2",
+        ],
+    );
+    assert_eq!(
+        by_flag.unwrap_err(),
+        "--memory-curve-hosts: names \"h-2\", which --curve-hosts does not name"
+    );
+    let twice = flag_settings("memory_flags_twice", &["--memory-curve-hosts", "a,a"]);
+    assert_eq!(
+        twice.unwrap_err(),
+        "--memory-curve-hosts: names \"a\" twice"
+    );
+}
+
+/// Asserts that the flag gives what the key gives: `--memory-curve-hosts h-1,h-2` and the flag
+/// given once for each host are `memory_curve_hosts = ["h-1", "h-2"]`, absent is every host, and
+/// without `--agent-pool-config` the flag is refused naming it. Catches a flag that is not read,
+/// a repeated flag that keeps only its last value, and a flag accepted where nothing reads it.
+#[test]
+fn the_memory_curve_flag_gives_what_the_key_gives() {
+    let from_key = curve_settings("memory_keys", "memory_curve_hosts = [\"h-1\", \"h-2\"]");
+    let from_key = from_key.unwrap();
+    for given in [
+        &["--memory-curve-hosts", "h-1,h-2"][..],
+        &["--memory-curve-hosts", "h-1", "--memory-curve-hosts", "h-2"],
+    ] {
+        let from_flags = flag_settings("memory_flags", given).unwrap();
+        assert_eq!(from_flags, from_key, "{given:?}");
+    }
+    let none = flag_settings("memory_flags_none", &[]).unwrap();
+    assert_eq!(none.memory_hosts.named().count(), 0);
+    assert!(none.memory_hosts.books(&HostId::new("h-1").unwrap()));
+    let scratch = Scratch::new("memory_flag_no_pool");
+    let mut bare = crate::support::without_agent_pool(&scratch);
+    bare.extend(["--memory-curve-hosts", "h-1"].map(OsString::from));
+    let said = parsed(bare).err().unwrap();
+    assert_eq!(said, "--memory-curve-hosts: requires --agent-pool-config");
 }

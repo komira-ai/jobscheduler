@@ -28,6 +28,7 @@ pub fn hello() -> Hello {
         pool: "builders".into(),
         agent_version: "0.1.0".into(),
         swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 8000,
@@ -45,7 +46,6 @@ pub fn hello() -> Hello {
             model: "A100".into(),
             memory_bytes: 1 << 36,
         }],
-        accepts_host_credential: false,
         labels: map(&[("rack", "r1")]),
         phase: Phase::Serving,
         held: vec![HeldRun {
@@ -94,6 +94,8 @@ pub fn job() -> JobSpec {
 /// A job start with a pinned image and booked resources, every optional field unset.
 pub fn job_start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image:
@@ -181,6 +183,7 @@ pub fn load() -> NodeLoad {
         active_file_bytes: 1 << 20,
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
+        agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: vec!["3-4".into()],
         clocks: vec![LeaseClock {
@@ -216,8 +219,8 @@ pub fn welcome() -> Welcome {
         grace_ms: 15_000,
         pool: "builders".into(),
         session: "s3cret-0".into(),
-        host_credential: None,
         dispatch_poll: false,
+        silence_limit_ms: None,
     }
 }
 

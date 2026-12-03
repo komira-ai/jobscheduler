@@ -5,7 +5,7 @@ use std::error::Error;
 use std::iter::{once, successors};
 use std::time::Duration;
 
-use js_agent_wire::MountMode;
+use js_agent_wire::{MountMode, PrincipalClass};
 use prost::Message;
 use tonic::client::Grpc;
 use tonic::codegen::http::uri::PathAndQuery;
@@ -22,13 +22,29 @@ pub(crate) fn run_name(run_id: &str) -> String {
     format!("js.{run_id}")
 }
 
-/// The source a call names: the source `index` of the attempt `attempt` of `run_id`.
-fn source(agent: &str, (run_id, attempt): (&str, u64), index: u32) -> Option<wire::Source> {
+/// The protocol's number for a principal class: 0 (not given) when the start named none.
+fn principal_class(principal: Option<PrincipalClass>) -> i32 {
+    match principal {
+        None => 0,
+        Some(PrincipalClass::Trusted) => wire::PRINCIPAL_TRUSTED,
+        Some(PrincipalClass::Untrusted) => wire::PRINCIPAL_UNTRUSTED,
+    }
+}
+
+/// The source a call names: the source `index` of the attempt `attempt` of `run_id`, of a
+/// client of class `principal`.
+fn source(
+    agent: &str,
+    (run_id, attempt): (&str, u64),
+    index: u32,
+    principal: Option<PrincipalClass>,
+) -> Option<wire::Source> {
     Some(wire::Source {
         agent: agent.to_owned(),
         run: run_name(run_id),
         index,
         attempt,
+        principal_class: principal_class(principal),
     })
 }
 
@@ -82,9 +98,10 @@ async fn transact(channel: Channel, agent: &str, call: ProviderCall) -> Provider
             index,
             reference,
             mode: how,
+            principal,
         } => {
             let request = wire::PrepareRequest {
-                source: source(agent, (run_id.as_str(), attempt), index),
+                source: source(agent, (run_id.as_str(), attempt), index, principal),
                 r#ref: reference,
                 mode: mode(how),
             };
@@ -96,9 +113,10 @@ async fn transact(channel: Channel, agent: &str, call: ProviderCall) -> Provider
             run_id,
             attempt,
             index,
+            principal,
         } => {
             let request = wire::MountRequest {
-                source: source(agent, (run_id.as_str(), attempt), index),
+                source: source(agent, (run_id.as_str(), attempt), index, principal),
             };
             unary::<_, wire::MountResponse>(channel, wire::MOUNT, request)
                 .await
@@ -108,9 +126,10 @@ async fn transact(channel: Channel, agent: &str, call: ProviderCall) -> Provider
             run_id,
             attempt,
             index,
+            principal,
         } => {
             let request = wire::ReleaseRequest {
-                source: source(agent, (run_id.as_str(), attempt), index),
+                source: source(agent, (run_id.as_str(), attempt), index, principal),
             };
             unary::<_, wire::ReleaseResponse>(channel, wire::RELEASE, request)
                 .await
@@ -141,8 +160,9 @@ async fn transact(channel: Channel, agent: &str, call: ProviderCall) -> Provider
 
 /// What a provider's reply is to the lifecycle: `INVALID_ARGUMENT` is the request wrong in
 /// itself, refused on every host; `FAILED_PRECONDITION` is the provider's own state, which
-/// fails the call on this host only; every other failure (`UNAVAILABLE`, a connection that
-/// could not be made, any other code) is a try again later.
+/// fails the call on this host only (the lifecycle asks a source whose first `Mount` is
+/// answered so from the start once, `machine::providing`); every other failure
+/// (`UNAVAILABLE`, a connection that could not be made, any other code) is a try again later.
 fn answer(result: Result<Option<String>, Status>) -> ProviderAnswer {
     match result {
         Ok(done) => ProviderAnswer::Done(done),

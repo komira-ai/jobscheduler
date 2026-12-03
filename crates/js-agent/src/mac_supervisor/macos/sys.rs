@@ -7,7 +7,7 @@ use std::io;
 use std::ptr;
 
 use js_mac_pool::seatbelt::SandboxInit;
-use rustix::process::{Resource, Rlimit, setrlimit};
+use rustix::process::{Resource, Rlimit, getpriority_process, setpriority_process, setrlimit};
 
 // FFI-BOUNDARY: `sandbox_init_with_parameters` reads the profile text and the NULL-ended array
 // of parameter strings, all owned by the caller (`SandboxInit`) and kept by nobody after it
@@ -49,6 +49,11 @@ pub(crate) fn drop_to(uid: u32, gid: u32) -> io::Result<()> {
 /// Sets the largest file this process and its children may write to `max_file_bytes`
 /// (`RLIMIT_FSIZE`) and the most processes its user may have to `max_processes`
 /// (`RLIMIT_NPROC`), each soft and hard, so the job cannot raise them.
+///
+/// Then puts this process's nice back at 0 when it is below 0: the agent runs at nice -10 (its
+/// plist's `Nice`) to stay ahead of its jobs, and a child inherits its parent's nice, so without
+/// this the job would run as far ahead as the agent. A nice of 0 or above is left as it is: it
+/// is what the jobs ran at before, and only root may lower it (the drop came before).
 pub(crate) fn limits(max_file_bytes: u64, max_processes: u32) -> io::Result<()> {
     let both = |value: u64| Rlimit {
         current: Some(value),
@@ -56,6 +61,9 @@ pub(crate) fn limits(max_file_bytes: u64, max_processes: u32) -> io::Result<()> 
     };
     setrlimit(Resource::Fsize, both(max_file_bytes))?;
     setrlimit(Resource::Nproc, both(u64::from(max_processes)))?;
+    if getpriority_process(None)? < 0 {
+        setpriority_process(None, 0)?;
+    }
     Ok(())
 }
 

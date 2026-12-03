@@ -17,8 +17,10 @@ use super::record::{EXIT, Ended, ExitRecord, READY, Ready, SPEC, Step, from_stat
 use super::record::{parse_exit, parse_ready};
 use super::{SuperviseSpec, VERB};
 
-/// The pause between two looks at the records while [`Supervised::wait_ready`] waits.
-pub const PAUSE: Duration = Duration::from_millis(20);
+/// The pause between two looks at the records while [`Supervised::wait_ready`] waits: a
+/// millisecond, so the job's start is seen at most that long after its ready record is
+/// written (a look is one read of a small file and one `wait4` that does not wait).
+pub const PAUSE: Duration = Duration::from_millis(1);
 
 /// One start: the spec, and what the supervisor inherits (it passes all of it to the job,
 /// unchanged).

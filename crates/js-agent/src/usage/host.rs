@@ -2,7 +2,8 @@
 //! `some` total of `/proc/pressure/cpu`, read through a [`FileReader`]. One reader, so that every
 //! number the heartbeat gives for the host counts the same CPU time. And the whole host's
 //! non-file memory ([`host_nonfile`]) and swap in use ([`parse_meminfo_swap_used_bytes`]), from
-//! `/proc/meminfo`.
+//! `/proc/meminfo`. And the agent's own resident memory ([`parse_status_rss_bytes`]), from
+//! `/proc/self/status`.
 
 use crate::Platform;
 use crate::facts::FileReader;
@@ -15,6 +16,8 @@ pub const PROC_STAT: &str = "/proc/stat";
 pub const PROC_CPU_PRESSURE: &str = "/proc/pressure/cpu";
 /// The kernel's memory accounting of the host.
 pub const PROC_MEMINFO: &str = "/proc/meminfo";
+/// The kernel's account of the agent process itself.
+pub const PROC_SELF_STATUS: &str = "/proc/self/status";
 /// Microseconds in one tick of `/proc/stat`. The kernel reports it in `USER_HZ`, which is 100 a
 /// second in its user interface on every architecture Linux builds for.
 const USEC_PER_TICK: u64 = 10_000;
@@ -68,11 +71,14 @@ pub fn host_nonfile(files: &dyn FileReader) -> Option<u64> {
 }
 
 /// The whole host's non-file memory from the text of `/proc/meminfo`, in bytes: `MemTotal`
-/// less `MemFree` and less the page cache that is not shared memory (`Buffers + Cached -
-/// Shmem`), all in kibibytes, never below 0. What is left is every process's anonymous and
-/// kernel memory and the host's shared memory and tmpfs pages, which the kernel cannot drop;
-/// the page cache of files read, which it can, is not in it. `None` when a line is missing or
-/// not a number.
+/// less `MemFree`, less the page cache that is not shared memory (`Buffers + Cached - Shmem`)
+/// and less the reclaimable slab (`SReclaimable`), all in kibibytes, never below 0. What is
+/// left is every process's anonymous memory, the kernel's memory it cannot free and the host's
+/// shared memory and tmpfs pages, which the kernel cannot drop; the page cache of files read
+/// and the slab it can free (cached dentries and inodes, many of them charged to the groups of
+/// jobs that have ended), which it takes back before it kills anything, are not in it. `None`
+/// when a line other than `SReclaimable` is missing or not a number; a text without a
+/// readable `SReclaimable` counts the slab as held.
 pub fn parse_meminfo_nonfile_bytes(text: &str) -> Option<u64> {
     let kib = |key: &str| meminfo_kib(text, key);
     let cache = kib("Buffers:")?
@@ -80,7 +86,8 @@ pub fn parse_meminfo_nonfile_bytes(text: &str) -> Option<u64> {
         .saturating_sub(kib("Shmem:")?);
     let held = kib("MemTotal:")?
         .saturating_sub(kib("MemFree:")?)
-        .saturating_sub(cache);
+        .saturating_sub(cache)
+        .saturating_sub(kib("SReclaimable:").unwrap_or(0));
     Some(held.saturating_mul(1024))
 }
 
@@ -114,9 +121,16 @@ pub fn parse_meminfo_swap_total_bytes(text: &str) -> Option<u64> {
     meminfo_kib(text, "SwapTotal:").map(|kib| kib.saturating_mul(1024))
 }
 
-/// The number of kibibytes on the line of `/proc/meminfo`'s text that starts with `key` (the
-/// key with its colon, so `Cached:` is not `SwapCached:`), or `None` when there is no such line
-/// or its value is not a number.
+/// The agent process's own resident memory from the text of `/proc/self/status`, in bytes: its
+/// `VmRSS` line, in kibibytes, saturating on overflow. `None` when the line is missing or not a
+/// number.
+pub fn parse_status_rss_bytes(text: &str) -> Option<u64> {
+    meminfo_kib(text, "VmRSS:").map(|kib| kib.saturating_mul(1024))
+}
+
+/// The number of kibibytes on the line of `/proc/meminfo`'s (or `/proc/self/status`'s) text that
+/// starts with `key` (the key with its colon, so `Cached:` is not `SwapCached:`), or `None` when
+/// there is no such line or its value is not a number.
 fn meminfo_kib(text: &str, key: &str) -> Option<u64> {
     text.lines()
         .find_map(|line| line.strip_prefix(key))

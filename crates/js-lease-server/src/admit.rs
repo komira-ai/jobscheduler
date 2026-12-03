@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use js_agent_wire::{
-    DISPATCH_CAPABILITY, HELD_BEAT_CAPABILITY, HOST_JOBS_CAPABILITY, LOAD_ADMISSION_CAPABILITY,
-    START_FENCE_CAPABILITY,
+    DISPATCH_CAPABILITY, EGRESS_TARGET_CAPABILITY, HELD_BEAT_CAPABILITY, HOST_JOBS_CAPABILITY,
+    LOAD_ADMISSION_CAPABILITY, SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
 use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, is_mount_provider_key};
 use js_elastic::CapacityProvider;
@@ -24,7 +24,7 @@ use js_registry::{HostMark, HostState as RegistryState, HostView as RegistryView
 use js_sched::admission_ever::{
     Admission, CatalogView, HostState, HostView, PoolLimits, ProviderView, can_ever_serve,
 };
-use js_types::{HostId, Requirements, Shape};
+use js_types::{HostId, Os, Requirements, Shape};
 use tracing::warn;
 
 use crate::catalogs::{Cached, Catalogs};
@@ -178,6 +178,16 @@ pub(crate) fn reports_start_fence(capabilities: &BTreeMap<String, String>) -> bo
     capabilities.get(START_FENCE_CAPABILITY).map(String::as_str) == Some(FLAG_SET)
 }
 
+/// Whether `capabilities`, those a host's hello reported, say its agent stops its own jobs
+/// before the silence limit the welcome carries ([`SILENCE_BOUND_CAPABILITY`] is exactly
+/// [`FLAG_SET`]), so the server may end that host's jobs at the limit it sent.
+pub(crate) fn reports_silence_bound(capabilities: &BTreeMap<String, String>) -> bool {
+    capabilities
+        .get(SILENCE_BOUND_CAPABILITY)
+        .map(String::as_str)
+        == Some(FLAG_SET)
+}
+
 /// Whether `capabilities`, those a host's hello reported, say its agent polls for its starts
 /// and stops ([`DISPATCH_CAPABILITY`] is exactly [`FLAG_SET`]), so a server that serves the
 /// poll leaves out of its heartbeat replies what the dispatch queue carries.
@@ -189,6 +199,29 @@ pub(crate) fn reports_dispatch_poll(capabilities: &BTreeMap<String, String>) -> 
 /// mounts and host ports ([`LAYERED_ROOTFS`] is exactly [`FLAG_SET`]).
 pub(crate) fn reports_layered_rootfs(capabilities: &BTreeMap<String, String>) -> bool {
     capabilities.get(LAYERED_ROOTFS).map(String::as_str) == Some(FLAG_SET)
+}
+
+/// The value a host's agent reports [`EGRESS_TARGET_CAPABILITY`] with.
+const EGRESS_TARGET_VALUE: &str = "yes";
+
+/// Whether `capabilities`, those a host's hello reported, say its agent keeps the allow-list of
+/// the egress class `target` apart from the host's ([`EGRESS_TARGET_CAPABILITY`] is exactly
+/// `yes`), so a start naming that class may be sent to it.
+pub(crate) fn reports_egress_target(capabilities: &BTreeMap<String, String>) -> bool {
+    capabilities
+        .get(EGRESS_TARGET_CAPABILITY)
+        .map(String::as_str)
+        == Some(EGRESS_TARGET_VALUE)
+}
+
+/// The capability a host's agent reports its operating system under.
+const OS_CAPABILITY: &str = "os";
+
+/// The operating system `capabilities`, those a host's hello reported, name under
+/// [`OS_CAPABILITY`]: `linux` or `macos`, exactly ([`Os`]); `None` for a host that reported
+/// none, or another word.
+pub(crate) fn reported_os(capabilities: &BTreeMap<String, String>) -> Option<Os> {
+    capabilities.get(OS_CAPABILITY)?.parse().ok()
 }
 
 /// The keys `mount-provider.<name>` of `capabilities`, those a host's hello reported, that
@@ -379,6 +412,27 @@ mod tests {
         assert!(!reports_start_fence(&held));
     }
 
+    /// Asserts that a hello reports `silence-bound` only with the capability set to exactly
+    /// `true`: absent, `false`, another case or a padded value do not, and another capability
+    /// set to `true` does not stand for it. Catches a host whose agent never stops its jobs for
+    /// silence given a limit at which the server ends them.
+    #[test]
+    fn silence_bound_is_reported_only_by_the_value_true() {
+        let said = |value: Option<&str>| {
+            let caps: BTreeMap<String, String> = value
+                .map(|value| (SILENCE_BOUND_CAPABILITY.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+            reports_silence_bound(&caps)
+        };
+        assert!(said(Some("true")));
+        for other in [None, Some("false"), Some("TRUE"), Some("true ")] {
+            assert!(!said(other), "{other:?}");
+        }
+        let held = BTreeMap::from([(START_FENCE_CAPABILITY.to_owned(), "true".to_owned())]);
+        assert!(!reports_silence_bound(&held));
+    }
+
     /// Asserts that a hello reports layered rootfs only with the capability `layered-rootfs`
     /// set to exactly `true`: absent, `false`, another case, `1` or a padded value do not, and
     /// the `host-jobs` capability does not stand for it. Catches a host that reports nothing,
@@ -398,6 +452,27 @@ mod tests {
         }
         let host_jobs = BTreeMap::from([(HOST_JOBS_CAPABILITY.to_owned(), "true".to_owned())]);
         assert!(!reports_layered_rootfs(&host_jobs));
+    }
+
+    /// Asserts that a hello reports the egress class `target` only by the value `yes` under
+    /// `egress-target`, and not by another value, another key, or none. Catches a host that
+    /// reports `true`, `no` or nothing taken for one that keeps the target list apart, and a
+    /// job of that class sent to a host that would give it the host's list.
+    #[test]
+    fn egress_target_is_reported_only_by_the_value_yes() {
+        let said = |value: Option<&str>| {
+            let caps: BTreeMap<String, String> = value
+                .map(|value| (EGRESS_TARGET_CAPABILITY.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+            reports_egress_target(&caps)
+        };
+        assert!(said(Some("yes")));
+        for other in [None, Some("true"), Some("no"), Some("Yes"), Some("yes ")] {
+            assert!(!said(other), "{other:?}");
+        }
+        let layered = BTreeMap::from([(LAYERED_ROOTFS.to_owned(), "yes".to_owned())]);
+        assert!(!reports_egress_target(&layered));
     }
 
     /// Asserts that a hello reports a mount provider only by a `mount-provider.<name>` key

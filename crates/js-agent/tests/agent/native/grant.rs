@@ -107,6 +107,7 @@ fn hello() -> Hello {
         pool: "macs".into(),
         agent_version: "0.1.0".into(),
         swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: 1000,
@@ -122,7 +123,6 @@ fn hello() -> Hello {
         labels: BTreeMap::new(),
         phase: Phase::Serving,
         held: Vec::new(),
-        accepts_host_credential: false,
         identity: None,
     }
 }

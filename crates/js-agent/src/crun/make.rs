@@ -20,7 +20,7 @@ use crate::lifecycle::RunSpec;
 /// The steps of a lease's start done so far, each with the wall clock time it was done at
 /// (milliseconds since the Unix epoch), for
 /// [`Runtime::start_steps`](crate::lifecycle::Runtime::start_steps): `begin` (the lease is
-/// named and labelled), `recorded` (its sidecar is written and synced), `image` (its image
+/// named and labelled), `recorded` (its sidecar is written), `image` (its image
 /// is pinned and made sure of, and its config read), `dirs` (its directories made and given
 /// away), `cgroup` (its cgroup made, limited and given to the job user), `bundle` (its
 /// bundle written), then, in the start, `supervised` (the supervisor made its files and said

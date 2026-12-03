@@ -368,19 +368,21 @@ fn the_peak_is_the_largest_booking() {
     assert_eq!(c.peak(), 10_000);
 }
 
-/// A running job is charged by survival: with 4 of 8 runs ending by 40 s and the rest by
-/// 80 s, a job at age 0 is charged all of its booking while all 8 reach, half from 40 s
-/// to 80 s and nothing where no run reached. A class whose runs all end by 40 s charges 0
-/// past 40 s.
+/// A running job is charged what the runs still running used: with 4 of 8 runs ending by 40 s
+/// and the rest by 80 s, a job at age 0 is charged the 2000 m the runs used while all 8 reach and
+/// the 2000 m the 4 longer ones used from 40 s to 80 s (a job charged there is one still
+/// running), and nothing where no run reached. A class whose runs all end by 40 s charges 0
+/// past 40 s. Catches a charge weighted by the share of runs that lasted (1000 m from 40 s),
+/// which counts the runs that ended as using nothing.
 #[test]
-fn a_running_job_is_charged_by_survival() {
+fn a_running_job_is_charged_what_the_runs_still_running_used() {
     let mut p = class(&[32; 40], 4);
     learn(&mut p, &[32; 80], 4);
     let c = Curve::of(&p, 1500, WIDE, E);
     assert_eq!(c.charge(0, 0, 777), 2000);
     assert_eq!(c.charge(0, 19, 777), 2000);
-    assert_eq!(c.charge(0, 20, 777), 1000);
-    assert_eq!(c.charge(0, 39, 777), 1000);
+    assert_eq!(c.charge(0, 20, 777), 2000);
+    assert_eq!(c.charge(0, 39, 777), 2000);
     assert_eq!(c.charge(0, 40, 777), 0);
     assert_eq!(c.charge(0, 45, 777), 0);
     let all = Curve::of(&class(&[32; 40], 8), 1500, WIDE, E);
@@ -389,22 +391,23 @@ fn a_running_job_is_charged_by_survival() {
     assert_eq!(all.charge(0, TAIL_SLOT, 777), 0);
 }
 
-/// A charge is rounded up: a slot of 63 m that 5 of the 8 runs at the job's age reach is
-/// charged 39.375, which rounds up to 40.
+/// A charge is the booking of the slot, unscaled: a slot of 63 m that 5 of the 8 runs at the
+/// job's age reach is charged 63 m, as one all 8 reach is. Catches a charge scaled by the share
+/// of runs that reached the slot (39.375 m).
 #[test]
-fn the_charge_rounds_up() {
+fn the_charge_is_the_booking_of_the_slot() {
     let mut p = class(&[1; 4], 3);
     learn(&mut p, &[1; 6], 5);
     let c = Curve::of(&p, 1500, WIDE, E);
     assert_eq!(c.booking(2), 63);
-    assert_eq!(c.charge(0, 2, 777), 40);
+    assert_eq!(c.charge(0, 2, 777), 63);
     assert_eq!(c.charge(0, 1, 777), 63);
 }
 
 /// A job whose own slot no kept run reached has outlived the record and is charged its flat
 /// number at every slot ahead, the tail slot included. One whose own slot 3 kept runs reached
-/// is weighted by survival from them, as with 4: its own slot charges 2000, the slots no run
-/// reached 0; and a job one slot younger sees the runs of its own slot.
+/// is charged by them, as with 4: its own slot charges 2000, the slots no run reached 0; and a
+/// job one slot younger is charged the 2000 m of the runs that reached the slot after it.
 #[test]
 fn a_job_past_the_recorded_runs_is_charged_flat() {
     let gone = Curve::of(&two_cores(3), 1500, WIDE, E);
@@ -421,7 +424,7 @@ fn a_job_past_the_recorded_runs_is_charged_flat() {
     assert_eq!(four.charge(4000, 1, 777), 0);
     assert_eq!(four.charge(4000, TAIL_SLOT, 777), 0);
     assert_eq!(four.charge(3999, 0, 777), 2000);
-    assert_eq!(four.charge(3999, 1, 777), 1000);
+    assert_eq!(four.charge(3999, 1, 777), 2000);
     assert_eq!(four.charge(8000, 0, 777), 777);
 }
 
@@ -447,9 +450,9 @@ fn a_job_past_128_seconds_is_charged_the_tail() {
     );
 }
 
-/// The slot ahead is the tail from slot 64 on, weighted by the share of the runs at the
-/// job's slot that lasted past 128 s: from slot 1, 62 slots ahead is still a start slot
-/// and 63 is the tail; `k` of the tail slot and beyond is the tail, the largest `k` included
+/// The slot ahead is the tail from slot 64 on, the booking of the runs that lasted past 128 s
+/// (2000 m, whatever share of the runs at the job's slot they are): from slot 1, 62 slots ahead
+/// is still a start slot and 63 is the tail; `k` of the tail slot and beyond is the tail, the largest `k` included
 /// (no overflow of the job's slot plus `k`).
 #[test]
 fn a_slot_ahead_past_the_start_slots_is_the_tail() {
@@ -458,12 +461,12 @@ fn a_slot_ahead_past_the_start_slots_is_the_tail() {
     let c = Curve::of(&p, 1500, WIDE, E);
     assert_eq!(c.charge(0, 63, 777), 2000);
     assert_eq!(c.charge(2000, 62, 777), 2000);
-    assert_eq!(c.charge(2000, 63, 777), 1000);
+    assert_eq!(c.charge(2000, 63, 777), 2000);
     assert_eq!(c.charge(126_000, 0, 777), 2000);
-    assert_eq!(c.charge(126_000, 1, 777), 1000);
-    assert_eq!(c.charge(0, TAIL_SLOT, 777), 1000);
-    assert_eq!(c.charge(0, TAIL_SLOT + 5, 777), 1000);
-    assert_eq!(c.charge(2000, usize::MAX, 777), 1000, "no overflow");
+    assert_eq!(c.charge(126_000, 1, 777), 2000);
+    assert_eq!(c.charge(0, TAIL_SLOT, 777), 2000);
+    assert_eq!(c.charge(0, TAIL_SLOT + 5, 777), 2000);
+    assert_eq!(c.charge(2000, usize::MAX, 777), 2000, "no overflow");
 }
 
 /// A class of 4 runs of 40 s, 4 of 80 s and `long` of 130 s, all clean: 12 runs with `long` at
@@ -501,36 +504,29 @@ fn a_level_books_its_flat_number_at_every_slot_and_reaches_what_the_runs_reached
     assert_eq!(reach(TAIL_SLOT + 9), 4);
 }
 
-/// Asserts that a running job of a level is charged its flat number weighted by the share of the
-/// runs at its slot that lasted to the slot ahead, rounded up. With flat 1000 over the 12 runs
-/// of `lasting(4)`: a job at age 0 is charged 1000 while all 12 reach (k 0 to 19), 1000 x 8 / 12
-/// = 666.67 so 667 where 8 reach (k 20, 39), 1000 x 4 / 12 = 333.33 so 334 where 4 reach (k 40,
-/// 63) and in the tail (k 64 and past it); a job at 40 s (slot 20, 8 reach) is charged 1000
-/// at k 0 and 1000 x 4 / 8 = 500 from k 20 on, the tail included.
-/// Catches a level charged flat at every slot ahead (the old rule), a share that rounds down,
-/// and a weight taken against the runs of slot 0 instead of the job's own slot.
+/// Asserts that a running job of a level is charged its flat number at every slot ahead some run
+/// reached, unscaled by the share of runs that lasted there. With flat 1000 over the 12 runs of
+/// `lasting(4)`, some of which last past 128 s: a job at age 0 is charged 1000 at every slot
+/// ahead (k 0, 19, 20, 39, 40, 63, the tail and past it), and so is a job at 40 s. Catches a
+/// charge weighted by the share that lasted (667 where 8 of 12 runs reach), which counts the
+/// runs that ended as using nothing.
 #[test]
-fn a_running_job_of_a_level_is_charged_its_flat_number_by_the_share_that_lasted() {
+fn a_running_job_of_a_level_is_charged_its_flat_number_where_its_runs_reached() {
     let c = Curve::level(&lasting(4), 1000);
-    let at_start = |k| c.charge(0, k, 555);
-    assert_eq!((at_start(0), at_start(19)), (1000, 1000));
-    assert_eq!((at_start(20), at_start(39)), (667, 667));
-    assert_eq!((at_start(40), at_start(63)), (334, 334));
-    assert_eq!((at_start(TAIL_SLOT), at_start(TAIL_SLOT + 5)), (334, 334));
-    let at_40s = |k| c.charge(40_000, k, 555);
-    assert_eq!((at_40s(0), at_40s(19)), (1000, 1000));
-    assert_eq!((at_40s(20), at_40s(43)), (500, 500));
-    assert_eq!(at_40s(TAIL_SLOT), 500);
+    for k in [0, 19, 20, 39, 40, 63, TAIL_SLOT, TAIL_SLOT + 5] {
+        assert_eq!(c.charge(0, k, 555), 1000, "k {k}");
+        assert_eq!(c.charge(40_000, k, 555), 1000, "k {k}");
+    }
 }
 
 /// Asserts that a job of a level whose own slot no run reached is charged the flat number the
 /// caller gives (555, not the level's 1000) at every slot ahead, the tail slot included; that one
-/// whose own slot 3 runs reached is weighted by them as by more (all 3 lasted past 128 s, so 1000
+/// whose own slot 3 runs reached is charged by them as by more (all 3 lasted past 128 s, so 1000
 /// throughout); and that the job one slot younger (slot 39, reached by 7 of the 11 runs) is
-/// weighted: 1000 at k 0 and 1000 x 3 / 7 = 428.57 so 429 at k 1, where 3 runs reach slot 40. A
-/// class with no runs reaches no slot, so its jobs are charged the caller's flat number.
-/// Catches a level that needs more runs than reached a slot to weight by them, and one that
-/// charges the level's own number where the runs have run out.
+/// charged 1000 at k 0 and at k 1, where 3 runs reach slot 40. A class with no runs reaches no
+/// slot, so its jobs are charged the caller's flat number. Catches a level that needs more runs
+/// than reached a slot to charge by them, and one that charges the level's own number where the
+/// runs have run out.
 #[test]
 fn a_job_of_a_level_past_the_recorded_runs_is_charged_the_flat_it_is_given() {
     let gone = Curve::level(&lasting(0), 1000);
@@ -540,7 +536,7 @@ fn a_job_of_a_level_past_the_recorded_runs_is_charged_the_flat_it_is_given() {
         assert_eq!(c.charge(80_000, k, 555), 1000, "k {k}");
     }
     assert_eq!(c.charge(78_000, 0, 555), 1000);
-    assert_eq!(c.charge(78_000, 1, 555), 429);
+    assert_eq!(c.charge(78_000, 1, 555), 1000);
     let empty = Curve::level(&Profile::new(CPU_UNIT), 1000);
     assert_eq!((empty.reach(0), empty.reach(TAIL_SLOT)), (0, 0));
     assert_eq!(empty.booking(0), 1000);

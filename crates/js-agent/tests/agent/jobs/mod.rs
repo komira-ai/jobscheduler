@@ -33,6 +33,8 @@ mod crun_machine;
 #[cfg(target_os = "linux")]
 mod crun_roots;
 #[cfg(target_os = "linux")]
+mod crun_supervisor_memory;
+#[cfg(target_os = "linux")]
 mod crun_tmp;
 #[cfg(target_os = "linux")]
 mod crun_usage;
@@ -40,6 +42,8 @@ mod crun_usage;
 mod dispatch;
 #[cfg(target_os = "linux")]
 mod drain;
+#[cfg(target_os = "linux")]
+mod drain_bound;
 #[cfg(target_os = "linux")]
 mod e2e;
 #[cfg(target_os = "linux")]
@@ -71,6 +75,8 @@ mod refused;
 mod session;
 #[cfg(target_os = "linux")]
 mod silence;
+#[cfg(target_os = "linux")]
+mod silence_bound;
 mod system;
 #[cfg(target_os = "linux")]
 mod taint_health;
@@ -103,8 +109,10 @@ use js_agent::lifecycle::{
 use js_agent::usage::Outbox;
 use js_agent::{Backend, Plan, Platform};
 #[cfg(target_os = "linux")]
-use js_agent_wire::Command;
+use js_agent::{Handle, Snapshot};
 use js_agent_wire::{BookedResources, HeartbeatReply, JobStartSpec};
+#[cfg(target_os = "linux")]
+use js_agent_wire::{Command, HeldJob};
 #[cfg(target_os = "linux")]
 use serde_json::Value;
 use serde_json::json;
@@ -141,6 +149,25 @@ pub fn settings(dir: &Scratch) -> Settings {
     let (user, uid, gid) = user();
     let settings = Settings::new(&exec, Some(&user)).unwrap();
     settings.with_agent(uid, gid).unwrap()
+}
+
+/// Waits until `worker` holds nothing a drain waits for: every job it held has had its result
+/// acknowledged and its cleanup done (or is `Blocked`, its checks having found the taint, which
+/// no wait ends), and no retired job id is owed. The cleanup of a job (its run directories,
+/// the check after it) goes on off the worker thread after the step that took the
+/// acknowledgement, and [`Handle::settle`] does not wait for it; a drain that reads the worker
+/// before it is done beats once more. So a test that lets the last wait of a drain pass, or
+/// stops the agent, expecting it to end at once, waits here first. The guard is against a
+/// hang, not a time the test expects.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn freed(worker: &Handle) {
+    let done = |snapshot: &Snapshot| {
+        let left = |job: &HeldJob| job.result.is_some() || !snapshot.blocked.contains(&job.job_id);
+        snapshot.retired_jobs.is_empty() && !snapshot.jobs.iter().any(left)
+    };
+    let ok = worker.wait_until(&done, fake::HANG_GUARD);
+    assert!(ok, "the worker still holds a job: {:?}", worker.snapshot());
 }
 
 /// The checked container flags with `--actions-cgroup` set to `actions`.
@@ -264,6 +291,8 @@ pub fn start(dir: &Scratch, machine: &FakeMachine) -> Worker {
 /// limit, the image of a job pinned by digest and nothing else asked of it.
 pub fn job_start(id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: id.to_owned(),
         allocation_id: format!("alloc-{id}"),
         image: "registry.example/job:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),

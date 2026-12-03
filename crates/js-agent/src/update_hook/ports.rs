@@ -18,8 +18,8 @@ pub use js_update_hook::{
     UnitState, Units, read_link,
 };
 
-use crate::CredentialFile;
 use crate::lifecycle::StateRoot;
+use crate::lifecycle::drain_bound;
 use crate::lifecycle::handover;
 use crate::lifecycle::hold::{self, HOLD_FILE, HOLD_RESUME_FILE};
 
@@ -29,8 +29,8 @@ pub use crate::own_host::{
     CordonView, Cordoned, HostReading, Lease, LeaseError, MAX_CORDON_SECS, Uncordoned,
 };
 
-/// The agent's state root, read only: the taint marker and pin file, the records of owed checks and whether
-/// it holds a host credential.
+/// The agent's state root, read only: the taint marker and pin file, the records of owed checks,
+/// and the requests a stop reads (the handover and an update's drain bound).
 ///
 /// The agent runs as root on the crun unit, so the root hook can open its state root.
 pub trait StateView {
@@ -47,11 +47,6 @@ pub trait StateView {
     /// # Errors
     /// The state root could not be listed.
     fn owed(&self) -> Result<Vec<String>, PortError>;
-
-    /// Whether the state root holds a usable `host-credential`: the agent sends it in place of
-    /// a join token, so a host that has one needs no token file. A credential file that cannot
-    /// be read, or holds no credential, is not one.
-    fn has_credential(&self) -> bool;
 
     /// Asks the agent's next stop to hand its runs over to the agent's next process instead
     /// of draining the host: writes the handover file in the state root, atomically and
@@ -73,6 +68,21 @@ pub trait StateView {
     /// # Errors
     /// The file could not be looked at (a missing file is no error).
     fn handover_pending(&self) -> Result<bool, PortError>;
+
+    /// Asks the agent's next stop, a drain, to stop the runs still running once `secs` seconds
+    /// have passed instead of after its `--drain-wait` (or after `--drain-wait` when that is
+    /// shorter): writes the drain bound file in the state root, atomically and durably (see
+    /// [`crate::lifecycle::drain_bound`]).
+    ///
+    /// # Errors
+    /// The file could not be written.
+    fn request_drain_bound(&self, secs: u64) -> Result<(), PortError>;
+
+    /// Withdraws the drain bound: removes the file, if it is there.
+    ///
+    /// # Errors
+    /// The file is there and could not be removed.
+    fn withdraw_drain_bound(&self) -> Result<(), PortError>;
 }
 
 impl StateView for StateRoot {
@@ -86,12 +96,6 @@ impl StateView for StateRoot {
 
     fn owed(&self) -> Result<Vec<String>, PortError> {
         StateRoot::owed(self).map_err(PortError::from)
-    }
-
-    fn has_credential(&self) -> bool {
-        CredentialFile::in_dir(self.path())
-            .load()
-            .is_ok_and(|loaded| loaded.is_some())
     }
 
     fn request_handover(&self) -> Result<(), PortError> {
@@ -110,6 +114,16 @@ impl StateView for StateRoot {
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(why) => Err(PortError::from(why)),
         }
+    }
+
+    fn request_drain_bound(&self, secs: u64) -> Result<(), PortError> {
+        drain_bound::write(self.path(), secs).map_err(PortError::from)
+    }
+
+    fn withdraw_drain_bound(&self) -> Result<(), PortError> {
+        drain_bound::remove(self.path())
+            .map(|_| ())
+            .map_err(PortError::from)
     }
 }
 

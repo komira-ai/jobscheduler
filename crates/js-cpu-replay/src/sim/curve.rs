@@ -5,7 +5,8 @@
 //! This models the placer's earlier rule, not its present one: a residual carried to every slot,
 //! and a job that books flat charged its flat number at every slot. `js-sched-placer` now charges
 //! such a job by the survival of its class's runs and fades the host's reading into the slots
-//! ahead; the replay does neither.
+//! ahead; the replay does neither. The replay also holds each slot of a curve to a quarter of the
+//! host, as the placer once did; the placer now holds it to the largest host's cores.
 //!
 //! Each class learns as the job service's history does (`sizes_profile.rs` in
 //! `js-sched-placer`): at each successful run's end, the series its host recorded

@@ -22,6 +22,7 @@ use serde_json::json;
 use super::crun_e2e::{NODE_IN_USE, Rig, crun_flags, node, seams};
 use super::crun_machine::CrunMachine;
 use super::dispatch::GUARD;
+use crate::beat_note::BeatNote;
 use crate::server::QUICK_INTERVAL;
 use crate::support::code;
 
@@ -273,7 +274,13 @@ impl Gap {
     /// session as live, and waited for until it has said hello.
     fn next(self) -> Rig {
         self.server.clock.advance(Duration::from_secs(61));
-        let agent = Rig::spawn(&self.server, &self.address, &self.flags, &self.machine);
+        let note = BeatNote::default();
+        let agent = Rig::spawn(
+            &self.server,
+            &self.address,
+            &self.flags,
+            (&self.machine, &note),
+        );
         let worker = agent.try_worker().expect("the next agent's worker");
         assert_eq!(agent.next_wait(), QUICK_INTERVAL, "the hello");
         let Self {
@@ -289,6 +296,7 @@ impl Gap {
             machine,
             flags,
             address,
+            note,
         }
     }
 }
@@ -305,6 +313,7 @@ fn handed_over(rig: Rig, port: &RecordingPort) -> (Gap, crate::support::Ran) {
         flags,
         address,
         worker,
+        ..
     } = rig;
     let ran = agent.finish();
     // The worker's thread ends when the last handle on its queue is gone, and drops its
@@ -417,8 +426,8 @@ fn an_update_under_an_egress_ceiling_leaves_the_wiring_and_the_next_agent_adopts
 
 /// Asserts that a run whose wiring the next agent cannot take over is not left running
 /// unwired and not hidden: the egress refuses the adoption, the agent removes the run (tears
-/// it down) and reports it, and the server shows its job as it shows a run the agent
-/// lost, never as still running. The server's stop of each lost job reaches the agent by its
+/// it down) and reports it, and the server requeues its job as it requeues a run the agent
+/// lost (the farm's requeue of a job with no policy), never shows it as still running. The server's stop of each lost job reaches the agent by its
 /// dispatch poll, and the agent retires both; stopped then, it drains at the pool's interval
 /// until the server has acknowledged them and exits 0 with nothing left. It catches an agent
 /// that adopts a run with no network, or drops it without saying so, and a drain that ends
@@ -437,7 +446,7 @@ fn a_run_whose_wiring_the_next_agent_cannot_take_over_is_removed_and_reported() 
         let adopt = format!("adopt {container} allow-list 0");
         assert!(port.calls().contains(&adopt), "{:?}", port.calls());
         rig.until(job, |seen| seen.0 != RUNNING);
-        assert_eq!(rig.view(job), ("JOB_STATE_LOST".into(), None));
+        assert_eq!(rig.view(job), ("JOB_STATE_QUEUED".into(), None));
     }
     assert!(
         !port.calls().iter().any(|call| call.starts_with("release")),

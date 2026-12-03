@@ -1,5 +1,5 @@
-//! The attempts of a job through its life: a job without a policy, a resubmit, what a retry
-//! writes and stops, how a placement counts attempts, and how a cancel and a second retry meet
+//! The attempts of a job through its life: a job without a policy (its exit, its requeue), a
+//! resubmit, what a retry writes and stops, how a placement counts attempts, and how a cancel and a second retry meet
 //! a retry.
 
 use std::collections::BTreeMap;
@@ -19,18 +19,20 @@ use crate::suite::{
 };
 use crate::{
     AllocationRecord, AllocationStep, AttemptOutcome, AttemptRecord, AttemptRow, AttemptUsage,
-    Booked, DispatchKind, EndReason, Exclusion, JobFiles, JobRecord, JobSpec, JobState,
-    JobStoreError, RETRY_HOST_BAR, RequeuedFor, ResultReason, StartFailure,
+    Booked, DispatchKind, EndReason, Exclusion, FARM_REQUEUES, JobFiles, JobRecord, JobSpec,
+    JobState, JobStoreError, RETRY_HOST_BAR, RequeuedFor, ResultReason, StartFailure,
 };
 
-/// A job with no retry policy that is placed, runs and exits has one attempt: a retry of it is
-/// refused, its end is the end a job has always had (its state and result), its attempt number
-/// is 1, its history is the one attempt with its host and times, and its attempt row holds that
-/// host and those times, with no row for a second attempt. Catches a job without a policy that
-/// is retried, an end that does not append the attempt it ended, and an attempt row not written
-/// with the end.
-pub fn job_without_a_policy_ends_after_one_attempt<B: Backend>(backend: &B) {
-    let name = "job_without_a_policy_ends_after_one_attempt";
+/// A job with no retry policy that is placed, runs and exits has one attempt: its exit is its own
+/// end, which no requeue follows, so it ends as a job always has (its state and result), its
+/// attempt number is 1, its history is the one attempt with its host and times, and its attempt
+/// row holds that host and those times, with no row for a second attempt; a retry of it once
+/// ended is refused. (The default a farm fault meets, a requeue of the job, is
+/// `a_job_without_a_policy_is_requeued_as_the_same_job_until_four_attempts`.) Catches an exit
+/// that is retried, an end that does not append the attempt it ended, and an attempt row not
+/// written with the end.
+pub fn job_that_exits_ends_after_one_attempt<B: Backend>(backend: &B) {
+    let name = "job_that_exits_ends_after_one_attempt";
     let rig = rig(backend);
     let spec = JobSpec {
         retry: None,
@@ -38,17 +40,6 @@ pub fn job_without_a_policy_ends_after_one_attempt<B: Backend>(backend: &B) {
     };
     let id = running_spec(&rig, "np-job", spec);
     let before = job_of(&rig, &id);
-    let snapshot = rig.snapshot();
-    assert_eq!(
-        rig.jobs.retry_txn(&id, timed_out(), now_of(&rig)),
-        Err(JobStoreError::IllegalTransition {
-            id: id.clone(),
-            from: JobState::Running,
-            to: JobState::Queued,
-        }),
-        "{name}: a retry of a job without a policy"
-    );
-    assert_eq!(rig.snapshot(), snapshot, "{name}: the refusal wrote");
     let ended = rig.jobs.end_job(&id, exited(0)).expect("the exit ends");
     let at = ended.ended_at.expect("an ended job has an end time");
     assert_eq!(ended.state, JobState::Succeeded, "{name}: the state");
@@ -96,6 +87,82 @@ pub fn job_without_a_policy_ends_after_one_attempt<B: Backend>(backend: &B) {
             })
         ),
         "{name}: a retry of an ended job"
+    );
+}
+
+/// A job with no retry policy is requeued as the same job on a farm fault, at once, until it has
+/// run four attempts (`1 + FARM_REQUEUES`): its first three retries are taken, each leaving the
+/// job queued with its id and its original submit time, its attempt number one higher and the
+/// policy's count the same, its next placement not before the time given (no wait); the retry
+/// of its fourth attempt is refused as the move to queued, writing nothing. A job whose policy
+/// is one attempt (the opt-out) is refused at its first. Catches a default that requeues a job
+/// without bound or not at all, one that waits, one that makes a new job of the requeue, and an
+/// opt-out the default overrides.
+pub fn a_job_without_a_policy_is_requeued_as_the_same_job_until_four_attempts<B: Backend>(
+    backend: &B,
+) {
+    let name = "a_job_without_a_policy_is_requeued_as_the_same_job_until_four_attempts";
+    let rig = rig(backend);
+    let spec = JobSpec {
+        retry: None,
+        ..full_spec()
+    };
+    let id = running_spec(&rig, "np-requeue", spec);
+    let submitted = job_of(&rig, &id).submitted_at;
+    for taken in 1..=FARM_REQUEUES {
+        let not_before = now_of(&rig);
+        let queued = rig
+            .jobs
+            .retry_txn(&id, timed_out(), not_before)
+            .expect("a farm fault requeues a job without a policy");
+        assert_eq!(queued.state, JobState::Queued, "{name}: requeue {taken}");
+        assert_eq!(queued.id, id, "{name}: requeue {taken}: the same job");
+        assert_eq!(
+            queued.submitted_at, submitted,
+            "{name}: requeue {taken}: its place"
+        );
+        assert_eq!(
+            queued.attempt.retry_not_before(),
+            Some(not_before),
+            "{name}: requeue {taken}: at once"
+        );
+        rig.jobs
+            .free(&id, EndReason::StartTimeout)
+            .expect("frees the attempt");
+        place_and_run(&rig, &id);
+        assert_eq!(
+            job_of(&rig, &id).attempt.number(),
+            taken + 1,
+            "{name}: requeue {taken}: the attempt number"
+        );
+    }
+    let before = rig.snapshot();
+    assert_eq!(
+        rig.jobs.retry_txn(&id, timed_out(), now_of(&rig)),
+        Err(JobStoreError::IllegalTransition {
+            id: id.clone(),
+            from: JobState::Running,
+            to: JobState::Queued,
+        }),
+        "{name}: the fourth attempt's requeue"
+    );
+    assert_eq!(rig.snapshot(), before, "{name}: the refusal wrote");
+
+    let opt_out = JobSpec {
+        retry: Some(RetryPolicy {
+            max_attempts: 1,
+            initial_backoff: None,
+            max_backoff: None,
+        }),
+        ..full_spec()
+    };
+    let one = running_spec(&rig, "np-opt-out", opt_out);
+    assert!(
+        matches!(
+            rig.jobs.retry_txn(&one, timed_out(), now_of(&rig)),
+            Err(JobStoreError::IllegalTransition { .. })
+        ),
+        "{name}: a policy of one attempt"
     );
 }
 
@@ -272,7 +339,7 @@ pub fn a_resubmit_with_another_policy_conflicts<B: Backend>(backend: &B) {
 }
 
 /// A retry of a running whole-host job that was refused and requeued before (a failed prepare,
-/// a held and a capacity refusal) is one commit that answers, and stores, the job as queued
+/// a held, a capacity and an input refusal) is one commit that answers, and stores, the job as queued
 /// with no host and no placement or start time, no result, its failed prepares and refusals
 /// none, its host's bar of an hour kept (it outlasts the retry's own) and its other bars
 /// kept, its next placement not before the time given, its attempt
@@ -314,6 +381,11 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
     place(&rig);
     start(&rig);
     rig.jobs
+        .requeue_held(&id, refused_as(&rig, RequeuedFor::Input), &history)
+        .expect("an input refusal requeues");
+    place(&rig);
+    start(&rig);
+    rig.jobs
         .transition(&id, JobState::Starting, JobState::Running)
         .expect("starting to running");
     rig.tick();
@@ -325,9 +397,15 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
         (
             before.failed_prepares,
             before.held_refusals.clone(),
-            before.capacity_refusals.clone()
+            before.capacity_refusals.clone(),
+            before.input_refusals.clone()
         ),
-        (1, vec![host("host-a")], vec![host("host-a")]),
+        (
+            1,
+            vec![host("host-a")],
+            vec![host("host-a")],
+            vec![host("host-a")]
+        ),
         "{name}: the job holds no counts to reset"
     );
     let allocation = allocation_of(&rig, &id);
@@ -364,6 +442,7 @@ pub fn a_retry_queues_the_next_attempt_with_its_counts_reset_and_its_host_barred
         ]),
         held_refusals: Vec::new(),
         capacity_refusals: Vec::new(),
+        input_refusals: Vec::new(),
         attempt: first_ended(&before, now, end, true).waiting(not_before),
         queue: {
             let mut queue = before.queue.clone();

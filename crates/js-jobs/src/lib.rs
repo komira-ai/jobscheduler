@@ -29,11 +29,13 @@
 //! A start that a **held host** refused (the agent's code `host-held`: the host is held for
 //! maintenance and made nothing) or that a host refused for **capacity** (the agent's code
 //! `no-capacity`: the job's booking did not fit what the host holds) or that a host refused
-//! while it **fetches the job's bundle** (the agent's code `bundle-pending`) sends its job back
-//! to the queue: [`JobStore::requeue_held`] frees the allocation, keeps the job off the host
-//! with a bar in [`JobRecord::prepare_bars`] and appends the host to
-//! [`JobRecord::held_refusals`] or [`JobRecord::capacity_refusals`] (as [`RequeuedFor`] says;
-//! a bundle-pending refusal to neither), in one transaction, counting no failure.
+//! while it **fetches the job's bundle** (the agent's code `bundle-pending`) or because its
+//! **input provider** did not mount a source of the job within the agent's wait (the agent's
+//! detail `input-unavailable: provider-wait`) sends its job back to the queue:
+//! [`JobStore::requeue_held`] frees the allocation, keeps the job off the host with a bar in
+//! [`JobRecord::prepare_bars`] and appends the host to [`JobRecord::held_refusals`],
+//! [`JobRecord::capacity_refusals`] or [`JobRecord::input_refusals`] (as [`RequeuedFor`] says;
+//! a bundle-pending refusal to none), in one transaction, counting no failure.
 //!
 //! A **taint** is the mark a host-isolation job's placement puts on its host ([`HostTaint`],
 //! reason [`HOST_JOB_TAINT`]): [`JobStore::place`] and [`JobStore::place_with`] write it in the
@@ -164,7 +166,7 @@
 //! begins from indexes that agree. A key under `idx/` this build does not name is left as it
 //! is.
 //!
-//! A job id is 1 to 63 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]), so a
+//! A job id is 1 to 100 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]), so a
 //! key never needs escaping. A minted job id is 128 random bits as 32 lowercase hex digits;
 //! every placement mints a new [`AllocationId`] of 128 bits, so the job id with the
 //! allocation id names one placement.
@@ -226,8 +228,8 @@
 //! | [`JobStore::end_and_unmark`] | as [`JobStore::end_job`] (nothing for an ended job), and delete `mark/<id>` at its version, or check it absent; nothing when the job has ended and has no mark |
 //!
 //! Two reads serve the placement engine: [`JobStore::queued`], every queued job in queue
-//! order ([`queue_order`]: the higher priority first, then the earlier submit, then the job
-//! id), read through the `idx/job/queued/` entries, so the rows of the jobs placed or running
+//! order ([`queue_order`]: the higher priority first, then the earlier submit less the job's
+//! class credit, [`JobClass`], then the job id), read through the `idx/job/queued/` entries, so the rows of the jobs placed or running
 //! are not read; and [`JobStore::live_allocations`], every booked or releasing allocation,
 //! read through the `idx/alloc/host/` entries.
 //!
@@ -248,6 +250,7 @@
 
 mod attempt;
 mod callback;
+mod class;
 mod codec;
 mod error;
 mod ids;
@@ -270,19 +273,22 @@ mod wake;
 pub use ids::ScriptedIds;
 
 pub use attempt::{
-    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage,
-    MAX_ATTEMPT_HISTORY, MAX_HOST_MEMORY_RETRIES, RETRY_HOST_BAR,
+    Attempt, AttemptOutcome, AttemptRecord, AttemptRow, AttemptTrail, AttemptUsage, FARM_REQUEUES,
+    MAX_ATTEMPT_HISTORY, RETRY_HOST_BAR,
 };
 pub use callback::{
     CallbackClaim, CallbackKey, CallbackState, CallbackStatus, JobCallback, KeyDigest,
 };
+pub use class::{CLASS_STEP, JOB_CLASSES, JobClass, MAX_AGE, queue_order_at};
 pub use codec::DecodeError;
 pub use error::JobStoreError;
 pub use ids::{
     AllocationId, ClientName, ClientNameError, DEFAULT_CLIENT_NAME, IdSource, InstanceId, JobId,
     JobIdError, MAX_CLIENT_NAME_LEN, MAX_JOB_ID_LEN, MintError, RandomIds,
 };
-pub use memory_retry::{MemoryEnd, MemoryRetry, after_kill, memory_retry};
+pub use memory_retry::{
+    HostMemoryRetry, MemoryEnd, MemoryRetry, after_kill, host_memory_retry, memory_retry,
+};
 pub use node::{
     AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Orphan,
     Retire, SessionDigest,

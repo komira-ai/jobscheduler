@@ -104,6 +104,8 @@ impl World {
             agent_process: None,
             agent_version: None,
             swap_bytes: None,
+            agent_start_secs: None,
+            silence_limit_ms: None,
         };
         self.jobs.hello_node(&host(host_name), &hello).unwrap()
     }
@@ -429,6 +431,8 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
             agent_process: None,
             agent_version: None,
             swap_bytes: None,
+            agent_start_secs: None,
+            silence_limit_ms: None,
         };
         w.jobs.hello_node(&host(name), &hello).unwrap();
     }
@@ -470,6 +474,8 @@ fn a_host_with_no_claim_is_offered_the_shapes_capacity_without_slack() {
         agent_process: None,
         agent_version: None,
         swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
     };
     w.jobs.hello_node(&host("far-bare"), &hello).unwrap();
     let offered = w.offered().unwrap();

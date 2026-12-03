@@ -15,6 +15,7 @@ use js_types::HostId;
 use super::{BeatContext, JobReply, RowState, serve, unknown_of};
 use crate::agent_api::job_rig::{BOOKED, placed, result, spec, tables_on};
 use crate::job_expiry::JobLimits;
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::metrics::NoMetrics;
 
@@ -26,6 +27,7 @@ fn host() -> HostId {
 
 fn running(job_id: &str) -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: job_id.to_owned(),
         state: HeldState::Running,
         result: None,
@@ -55,12 +57,14 @@ fn beat(
         ceiling: &ceiling,
         host_jobs: false,
         shape: None,
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics: &NoMetrics,
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: JobLimits {
             orphan_after: after,
             ..JobLimits::DEFAULT

@@ -26,6 +26,10 @@ pub(super) struct Record {
     /// The swap size the hello that began this epoch reported, in bytes; `None` for a host
     /// that has not said hello since a restart and for an agent that reports none.
     pub(super) swap_bytes: Option<u64>,
+    /// The agent start time the hello that began this epoch reported, in whole seconds since
+    /// the Unix epoch; `None` for a host that has not said hello since a restart and for an
+    /// agent that reports none.
+    pub(super) agent_start_secs: Option<u64>,
     pub(super) labels: BTreeMap<String, String>,
     /// The run ids the host listed as held in its last hello or heartbeat: runs of the
     /// previous release's lease protocol, which the registry reads and does not answer.
@@ -89,6 +93,7 @@ impl Record {
             seated: Some(seated),
             agent_version: None,
             swap_bytes: None,
+            agent_start_secs: None,
             labels: BTreeMap::new(),
             held: BTreeSet::new(),
             beats: 0,

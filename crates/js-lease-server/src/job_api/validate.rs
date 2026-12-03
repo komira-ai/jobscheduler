@@ -10,16 +10,17 @@
 //! | field | rule | refused as |
 //! |---|---|---|
 //! | `spec` | present | `field: spec` |
-//! | `spec.jobId` | empty (the store mints an id), or 1 to 63 bytes of letters, digits, `.`, `_` and `-` | `field: spec.jobId` |
+//! | `spec.jobId` | empty (the store mints an id), or 1 to 100 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]) | `field: spec.jobId: <fault>`: `is N bytes, more than 100`, or `has a byte other than a letter, a digit, '.', '_' or '-' at offset N`, the offset of the first such byte, which is judged before the length; never the id |
 //! | `spec.image` | `NAME[:TAG]@sha256:<64 hex>`: a tag alone is refused; empty only beside `spec.layers` | `field: spec.image` |
 //! | `spec.command` | with an empty image, an absolute path in normal form ([`js_types::path::absolute`]) | `field: spec.command` |
 //! | `spec.env` | as a start's environment is (`js_agent_wire::check_env`): at most `js_agent_wire::limits::MAX_ENV` entries; each name non-empty, of `[A-Za-z_][A-Za-z0-9_]*`, at most `MAX_ENV_KEY_LEN` bytes and not one the agent owns or that steers the loader, the agent or a shell ([`js_types::env::env_name_reserved`]: `HOME`, `TMPDIR`, `LD_*`, `JS_*`, `IFS` and the rest); each value without NUL; the values and names within the wire's caps | `field: spec.env: invalid-env` |
-//! | `spec.needs` | `whole_host` with no other need; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass` |
+//! | `spec.needs` | `whole_host` with no other need and no host port; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass` |
 //! | `spec.constraints` | `os` empty, `linux` or `macos`; `arch` any name, `aarch64` stored as `arm64`; `exec` a known mode, and not `sandbox-exec` for a job with layers or a host port at a job port of its own; `isaLevel` empty or a level; `osVersion` empty or a whole major version of one to four digits without a leading zero; `xcode` empty or a build id ([`js_agent_wire::is_xcode_build`]: 1 to 32 bytes of letters, digits, `.`, `_` and `-`, the first a letter or digit); `accelerator` keys valid and not contradicting the booked class; `isolation` a known value (unspecified is contained), and not `host` for a job with layers, mounts or host ports | `field: spec.constraints.<name>` |
 //! | `spec.wallLimitSeconds` | present and above 0, and at most the ceiling | the refusals `wall-time-not-positive` and `wall-time-above-ceiling` |
 //! | `spec.network` | a known level | `field: spec.network` |
 //! | `spec.ports` | each port 1 to 65535, no host port twice | `field: spec.ports[i].hostPort`, `spec.ports[i].containerPort` |
 //! | `spec.hostPorts` | the rules of `rootfs` | `field: spec.hostPorts[i].<name>` |
+//! | `spec.native` | `unixSockets` or `localMounts` only for a job that runs natively: it has an image and its mode is `sandbox-exec`, or it names no mode and its `os` is `macos`, once the layers and host ports have decided the mode | `field: spec.native` |
 //! | `spec.files` | as a start's run files are (`js_agent_wire::validate_files`) | `field: spec.files` |
 //! | `spec.labels` | as a lease's labels are (`Labels::from_caller`) | `field: spec.labels` |
 //! | `spec.historyKey` | empty, or 1 to 512 bytes of printable ASCII (`0x20` to `0x7e`), kept as sent ([`HistoryKey`]) | `field: spec.historyKey: bad-length`, `field: spec.historyKey: not-printable-ascii` |
@@ -29,13 +30,20 @@
 //!
 //! The cross-field rules (an empty image, its command, `exec`, `needs.wholeHost` and
 //! `isolation` beside the layers, mounts and host ports) are checked once those fields are, and
-//! before `isolation`. A whole-host job may name none of them (`field: spec.needs`): the
-//! whole-host pass does not hold a job to the hosts that report `layered-rootfs`.
+//! before `isolation`. A whole-host job may carry layers and mounts, and records the same
+//! capabilities as any job with them, so the whole-host pass marks and commits it only on a
+//! host that reports them (`docs/design/whole-host-benchmarks.md`); it may name no host port
+//! (`field: spec.needs`), since that pass does not weigh a host's port ceiling.
 //!
 //! A job with layers, mounts or host ports records `layered-rootfs=true` among its
 //! capabilities and asks admission for it, so it is placed and started only on a host whose
 //! agent reports it; one with layers, or a host port at a job port of its own, records
 //! `exec=container` when it left `exec` unspecified.
+//!
+//! A native job that asks for Unix sockets or for mounts records `unix-sockets=true` or
+//! `local-mounts=true` ([`js_caps::UNIX_SOCKETS`], [`js_caps::LOCAL_MOUNTS`]) among its
+//! capabilities, so it is placed and started only on a host whose agent reports each key, and
+//! a resubmit that leaves one out is another job.
 //!
 //! A job that names a provider for a layer or a mount (`docs/design/mount-providers.md`) also
 //! records `mount-provider.<name>=true` for each distinct provider name
@@ -57,7 +65,7 @@ use std::time::Duration;
 
 use js_agent_wire::{Layer, RunFile, check_env, is_xcode_build, validate_files};
 use js_callback::AddressRule;
-use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, mount_provider_key};
+use js_caps::{FLAG_SET, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, mount_provider_key};
 use js_jobs::{
     Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy,
 };
@@ -65,7 +73,8 @@ use js_proto::v1;
 use js_types::{
     ACCEL_COUNT_KEY, ACCEL_FORM_FACTOR_KEY, ACCEL_INTERCONNECT_KEY, ACCEL_MEMORY_GIB_KEY,
     ACCEL_MODEL_KEY, ACCEL_VENDOR_KEY, AcceleratorNeed, ExecMode, HistoryKey, ImageDigestRef,
-    IsaLevel, Labels, OS_VERSION_KEY, Os, Requirements, Resources, RetryPolicy, normalise_arch,
+    IsaLevel, JobIdFault, Labels, OS_VERSION_KEY, Os, Requirements, Resources, RetryPolicy,
+    normalise_arch,
 };
 // The network level a job asks a host for, by a name of its own: the type's own name followed
 // by a path separator reads as the server's network module to the source scan of design
@@ -73,6 +82,7 @@ use js_types::{
 use js_types::JobNetwork as Reach;
 
 use super::{callback_check, rootfs};
+use crate::job_start::runs_natively;
 
 /// The capability key a job's least ISA level is recorded under: the key a lease request
 /// names it by.
@@ -94,6 +104,8 @@ pub(crate) struct Valid {
 /// Why a submitted job is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fault {
+    /// The client's job id is not a job id, and why (the fault names an offset, never the id).
+    JobId(JobIdFault),
     /// The field, by its JSON name, is not valid.
     Field(&'static str),
     /// The field, by its JSON name, breaks a rule whose code the answer carries: one of the
@@ -157,8 +169,27 @@ pub(crate) fn job(
             Some(ExecMode::SandboxExec) => return Err(Fault::Field("spec.constraints.exec")),
         };
     }
+    let native = spec.native.unwrap_or_default();
+    if native.unix_sockets | native.local_mounts {
+        let os = kept.os.as_deref().and_then(|os| os.parse::<Os>().ok());
+        let natively = image.is_some() & runs_natively(kept.exec, os);
+        if !natively {
+            return Err(Fault::Field("spec.native"));
+        }
+        for (asked, key) in [
+            (native.unix_sockets, UNIX_SOCKETS),
+            (native.local_mounts, LOCAL_MOUNTS),
+        ] {
+            if asked {
+                capabilities.insert(key.to_owned(), FLAG_SET.to_owned());
+            }
+        }
+    }
     if layered {
-        if let Asked::WholeHost(_) = resources {
+        // A whole-host job carries its layers and mounts as any job does, and is held to the
+        // hosts that report them; a host port it may not name, since the whole-host pass does
+        // not weigh a host's port ceiling.
+        if matches!(resources, Asked::WholeHost(_)) & !host_ports.is_empty() {
             return Err(Fault::Field("spec.needs"));
         }
         capabilities.insert(LAYERED_ROOTFS.to_owned(), FLAG_SET.to_owned());
@@ -236,13 +267,13 @@ fn imageless(image: Option<&ImageDigestRef>, command: &str, layers: &[Layer]) ->
     js_types::path::absolute(command).map_err(|_| Fault::Field("spec.command"))
 }
 
-/// The client's id: none when empty, else a job id.
+/// The client's id: none when empty, else a job id, or why the text is not one.
 fn id(text: &str) -> Result<Option<JobId>, Fault> {
     match text.is_empty() {
         true => Ok(None),
         false => JobId::parse(text)
             .map(Some)
-            .map_err(|_| Fault::Field("spec.jobId")),
+            .map_err(|error| Fault::JobId(error.fault)),
     }
 }
 

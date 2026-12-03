@@ -74,7 +74,7 @@ job put back in the queue before a run loses its host and gets a new one, and so
 **A later attempt's prefix.** A job with a retry policy runs again as a new attempt
 ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), section 3.8). Attempt `n ≥ 2` gets
 `P = prefix/H/S/job_id/` (`H/S/job_id/` when the prefix is empty), where `H` is that attempt's host and `S` is the 64 lower-case hex
-digits of the SHA-256 of `job_id "/" n`. A job id is at most 63 bytes, so `S` is never a job id: no job's attempt-1 prefix holds another
+digits of the SHA-256 of `job_id "/" n`. A job id that has a log prefix is at most 63 bytes (a longer id has no live logs), so `S` is never such a job id: no job's attempt-1 prefix holds another
 job's later attempt, and two later attempts differ in `S`. The last segment is still the job id, which the agent requires, and the key
 stays under the host's prefix, which the host's credential covers, so no agent changes. The reader builds an earlier attempt's `P` from
 its host and number, taken from `Job.attempt_history` or, once the history dropped it, from the attempt's own row.
@@ -83,7 +83,7 @@ its host and number, taken from `Job.attempt_history` or, once the history dropp
 most 512 bytes. For a configured prefix of 412 to 476 bytes, an attempt after the first runs without live logs, as a job whose id is
 too long does: its start carries no `log_sink`, and the reader answers `no-live-logs` for it. The server logs a warning at start for
 such a prefix and refuses nothing. The job id is the service's (`js-jobs`
-`JobId`: 1 to 63 bytes of `[A-Za-z0-9._-]`). The agent wire checks an id more loosely (up to 128 bytes, `MAX_ID_LEN`) but requires a
+`JobId`: 1 to 100 bytes of `[A-Za-z0-9._-]`; the log layout and the start's sink take 63 at most, so a longer id has no live logs). The agent wire checks an id more loosely (up to 128 bytes, `MAX_ID_LEN`) but requires a
 leading letter or digit, so a job's prefix is built only for an id of 1 to 63 bytes of that alphabet whose first byte is a letter or a
 digit. Such an id never holds `/` and is never `.` or `..`. A job whose id does not qualify runs without live logs (its start carries
 no `log_sink`).

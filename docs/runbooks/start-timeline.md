@@ -54,17 +54,20 @@ logs `taken`, `admitted`, `dirs`, `provided` (only when it has providers), `reso
 
 A start whose image is still being pulled, or whose providers or file system are being prepared,
 waits between `admitted` and `ready` (`provided` and `resolved` fall in between). The work it waits on wakes the agent's worker
-when it is done, so the wait is the work's own time, not the worker's step interval.
+when it is done, so the wait is the work's own time, not the worker's step interval. An assembly
+the runtime answers at once is taken in the step that asked for it: on a Mac, whose native runtime
+assembles nothing, `resolved`, `ready` and `created` fall in the same step, and `resolved` to
+`ready` is the time it took to ask.
 
 ## The runtime's steps (`runtime`)
 
 The `crun` runtime gives the steps of its create, each the wall clock time (milliseconds since the
 Unix epoch) it was done at; another runtime gives none. In order: `begin` (the lease is named and
-labelled), `recorded` (its sidecar is written and synced), `image` (its image is pinned, made sure
-of, and its config read), `dirs` (its directories made and given to the job's users), `cgroup` (its
-cgroup made, limited and given to the job user), `bundle` (its bundle written), `supervised` (the
-supervisor made its files and said it is ready) and `running` (its sidecar says it runs and its
-network is wired).
+labelled), `recorded` (its sidecar is written, with no sync: see the module `crun::ledger`),
+`image` (its image is pinned, made sure of, and its config read), `dirs` (its directories made and
+given to the job's users), `cgroup` (its cgroup made, limited and given to the job user), `bundle`
+(its bundle written), `supervised` (the supervisor made its files and said it is ready) and
+`running` (its sidecar says it runs and its network is wired).
 
 ## The lookup it waited on (`lookup`)
 
@@ -87,6 +90,35 @@ answer in time refuses the start, which then has no `Started` line.
 For a job start the line's `run_id` is the job's id, so the line joins by that id with the server's
 line of the same job. The stamps are on the node's wall clock: a difference with a time the server
 logged spans two hosts' clocks.
+
+## The line of step durations (`job: start`)
+
+Right after each `Started` line the agent logs one more line for the same start, of `key=value`
+words, with `-` for a figure it does not have:
+
+```text
+js-agent: job: start run=<run> placed_to_received_ms=A-P taken_ms=a admitted_ms=b-a ... created_ms=e-d start_ms=e
+```
+
+- `placed_to_received_ms` is `A - P` (above): two hosts' clocks, so it holds their skew, and it is
+  negative when the node's clock is that far behind the server's.
+- Each `<step>_ms` is how long the step took: from the step before it (from the arrival, for
+  `taken`) to the step, on the agent's clock alone, in the order the steps were done; a step marked
+  before the one before it gives 0.
+- `start_ms` is from the arrival to the last step (`created`).
+
+`grep 'job: start run='` picks these lines out of the journal.
+
+## The server's series (`js_job_start_seconds`)
+
+The server keeps a histogram of each job's start, `js_job_start_seconds{os}`, on its metrics port
+([configuration.md](../design/configuration.md)): from the commit of the job's placement to the
+commit of the heartbeat that first listed it running. Both are stamps of the server's store, so no
+skew between the server and a node is in it; it also holds the time the start took to reach the
+node and the time the running listing took to come back, which no node's line has. A job that ran
+and ended between two heartbeats is never listed running, and is not in it. Its quantiles over a
+window come from the difference of two scrapes, for example
+`histogram_quantile(0.5, sum by (le, os) (increase(js_job_start_seconds_bucket[5m])))`.
 
 ## The cleanup's line (`Cleaned`)
 

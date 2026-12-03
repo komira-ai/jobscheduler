@@ -178,6 +178,7 @@ fn native_job() -> JobSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     });
     spec

@@ -4,9 +4,9 @@
 //! The agent is described by flags and nothing else: no environment variable; its plist names a
 //! flags file ([`FLAGS_FILE`]), which holds only more flags. It does not run at load.
 //! `KeepAlive` holds it while [`GATE`], the host's flags file, exists, which is
-//! launchd's form of the unit's `ConditionPathExists`. The gate is the flags file and not the
-//! join token ([`TOKEN_FILE`]): a Mac joins by hostkeeper's host certificate, which the flags
-//! file names, and has no token; every host has its flags, which name its server and pool. The
+//! launchd's form of the unit's `ConditionPathExists`. The gate is the flags file: a Mac joins
+//! by hostkeeper's host certificate alone, which the flags file names beside its server and
+//! pool, and the plist names no certificate path itself. The
 //! package runs no install script: the update hook bootstraps the plists, and the agent starts
 //! once the host has its flags. launchd then starts it again after every exit, a clean
 //! one included (the agent exits 0 after it has drained), at most once in
@@ -19,6 +19,14 @@
 //! serves many runs at once, each with pipes, log streams, lease files and connections, and the
 //! jobs it starts inherit its limit. The kernel holds the limit to its own per-process
 //! cap (`kern.maxfilesperproc`) where that is lower.
+//!
+//! The agent runs at nice -10 (`Nice`), above the jobs it runs, so a Mac kept busy by its jobs
+//! still takes a start at once: the Mac's form of the `cpu.weight` the Linux agent gives its own
+//! cgroup. A child inherits its parent's nice, so each process the agent starts to run a job puts
+//! a nice below 0 back at 0 before the job runs: the supervisor of a native job (`js-agent`'s
+//! `mac_supervisor`, its `limits` step), and `js-vmm lease`, for itself and the VM helpers it
+//! starts. A job runs at the nice it had before, and nothing caps its threads. `ProcessType` stays unset:
+//! the jobs keep the scheduling they had, and the nice alone puts the agent above them.
 //!
 //! The pf daemon is of another kind: it runs at load and every [`PF_POOL_INTERVAL_SECS`]
 //! seconds, as root, and each run is `js-agent` [`PF_ANCHOR_VERB`] `--flags-file`
@@ -46,9 +54,6 @@ pub const LAUNCH_DAEMONS_DIR: &str = "/Library/LaunchDaemons";
 pub const FLAGS_FILE: &str = "/etc/js-agent/flags";
 /// The path whose existence lets the daemons run: the flags file.
 pub const GATE: &str = FLAGS_FILE;
-/// The join token file the agent's `--token-file` names. A host whose flags name its host
-/// certificate (`--host-cert`, `--host-key`) has none, and the agent then reads none.
-pub const TOKEN_FILE: &str = "/etc/js-agent/token";
 /// Seconds launchd gives the agent to exit after SIGTERM before it kills it (`ExitTimeOut`): the
 /// unit's `TimeoutStopSec`, the drain the agent's default flags ask for, 10 + 10 + 30 s, with room
 /// for the engine calls. `launchctl bootout` returns when the agent has exited, so whatever stops
@@ -56,6 +61,8 @@ pub const TOKEN_FILE: &str = "/etc/js-agent/token";
 pub const AGENT_EXIT_TIMEOUT_SECS: u32 = 120;
 /// The open-files limit, soft and hard, of the agent.
 const OPEN_FILES: u32 = 65536;
+/// The agent's nice value (`Nice`): above the jobs, which run at 0.
+const AGENT_NICE: i32 = -10;
 /// Seconds launchd waits between two starts of a daemon.
 pub const THROTTLE_SECS: u32 = 30;
 /// The label of the daemon that keeps the pool's pf anchor loaded.
@@ -98,8 +105,6 @@ impl Daemon {
         let words = [
             "--flags-file",
             FLAGS_FILE,
-            "--token-file",
-            TOKEN_FILE,
             "--state-root",
             "/var/db/js-agent/state",
             "--scratch-root",
@@ -152,6 +157,7 @@ impl Daemon {
                 "\t<key>{key}</key>\n\t<dict>\n\t\t<key>NumberOfFiles</key>\n\t\t<integer>{OPEN_FILES}</integer>\n\t</dict>"
             );
         }
+        let _ = writeln!(text, "\t<key>Nice</key>\n\t<integer>{AGENT_NICE}</integer>");
         let _ = writeln!(
             text,
             "\t<key>StandardOutPath</key>\n\t<string>{LOG_DIR}/{}.log</string>",

@@ -2,8 +2,8 @@
 //!
 //! A removal ends the container's supervisor if it still runs, deletes the container
 //! (`crun delete`), unmounts its file system, removes its cgroup, its lease directory (the
-//! writable layers) and its temporary directory, its pins and last its sidecar, which is
-//! synced: work that waits on the disk and on other processes. [`Runtime::removing`]
+//! writable layers) and its temporary directory, its pins and last its sidecar: work that
+//! waits on the disk and on other processes. [`Runtime::removing`]
 //! runs it on a thread of the removal pool ([`THREADS`] threads, `js-remove`), so the
 //! lifecycle's worker goes on with every other job, a start among them, while a finished
 //! job's lease is taken apart.

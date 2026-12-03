@@ -6,7 +6,10 @@
 //! host's memory) and how the job came out (`final`: the kill ended the job; `retried-succeeded`
 //! and `retried-failed`: an attempt so killed was run again, and the job then succeeded, or ended
 //! any other way). A job is counted once, at its end, under each kind it met; a job that ends
-//! without such a kill is not counted in the second family. Like every other count of the
+//! without such a kill is not counted in the second family. The kind is the reason the store
+//! recorded: a kill for its host's memory that the server ends the job for as a memory end (the
+//! attempt alone held all it could be booked, [`js_jobs::host_memory_retry()`]) is counted as a
+//! kill at the job's own limit, as the job's result says. Like every other count of the
 //! recorder, both start at zero with the server.
 
 use std::collections::BTreeMap;

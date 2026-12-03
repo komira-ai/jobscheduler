@@ -10,7 +10,7 @@
 //! | `serve` | `ok` | serves again; the `Mount` calls waiting are asked again |
 //! | `unavailable` | `ok` | every call answers `UNAVAILABLE` |
 //! | `restart` | `ok` | answers the `Mount` calls held `UNAVAILABLE`, closes the provider socket, waits the restart pause, forgets every source, binds again |
-//! | `calls` | one line per call answered: `<ms since start> <method> <answer>` | none |
+//! | `calls` | one line per call answered: `<ms since start> <method> <answer>`, and ` <principal>` (`trusted` or `untrusted`) after it for a call whose source names a principal class | none |
 //! | `waiting` | the number of `Mount` calls the stall holds now | none |
 //! | `quit` | `ok` | answers the `Mount` calls held `UNAVAILABLE`, closes both sockets and ends the program |
 //!

@@ -74,6 +74,8 @@ fn full_node() -> NodeRecord {
         agent_process: Some("proc-9".to_owned()),
         agent_version: Some("2.0.1".to_owned()),
         swap_bytes: Some(32 << 30),
+        agent_start_secs: Some(1_700_000_000),
+        silence_limit_ms: None,
         state: NodeState {
             phase: Phase::Draining,
             load: Some(load()),
@@ -104,6 +106,8 @@ fn bare_node() -> NodeRecord {
         agent_process: None,
         agent_version: None,
         swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
         state: NodeState {
             phase: Phase::Serving,
             load: None,
@@ -266,6 +270,7 @@ fn the_node_layout_is_pinned() {
         (13, b"proc-9".to_vec()),
         (14, [number(3), b"2.0.1".to_vec()].concat()),
         (17, [number(3), number(32 << 30)].concat()),
+        (18, [number(3), number(1_700_000_000)].concat()),
     ];
     fields.extend(shape_fields(20, 2000, 4096, 2, "a100", 9, &[b"zone", b"a"]));
     fields.extend(shape_fields(
@@ -333,6 +338,8 @@ fn a_row_with_only_the_required_fields_reads_as_the_defaults() {
             agent_process: None,
             agent_version: None,
             swap_bytes: None,
+            agent_start_secs: None,
+            silence_limit_ms: None,
             state: NodeState {
                 phase: Phase::Quarantined,
                 load: None,
@@ -654,6 +661,117 @@ fn a_swap_size_another_epoch_wrote_reads_as_none() {
     assert_eq!(
         decode_node(&earlier_beat).map(|node| node.swap_bytes),
         Ok(Some(32 << 30))
+    );
+}
+
+// Catches a start time lost, invented or misread by the codec: a row written before the field
+// (the required fields only) reads with none, a record with none writes no tag 18, a record with
+// one (0 included) writes the row's epoch and then the time and reads it back, and a value that
+// is not two u64 (too short for the epoch, or with a time of the wrong width) is refused.
+#[test]
+fn the_agent_start_time_is_optional_and_additive() {
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.agent_start_secs),
+        Ok(None),
+        "a row from before the field"
+    );
+    let mut node = bare_node();
+    assert_eq!(field_of(&node_row(&node), 18), None);
+    for start in [0, 1_700_000_000] {
+        node.agent_start_secs = Some(start);
+        let row = node_row(&node);
+        assert_eq!(
+            field_of(&row, 18),
+            Some([number(1), number(start)].concat())
+        );
+        assert_eq!(decode_node(&row), Ok(node.clone()));
+    }
+    let row = node_row(&node);
+    for bad in [Vec::new(), vec![0; 7], vec![0; 8], vec![0; 15], vec![0; 17]] {
+        assert_eq!(
+            decode_node(&with(&row, 18, &bad)),
+            Err(DecodeError::BadLength { tag: 18 }),
+            "{} bytes",
+            bad.len()
+        );
+    }
+}
+
+// Catches the start time of an earlier session read as that of the agent now in session. A build
+// that does not know tag 18 carries it, so a hello it takes moves the epoch on and leaves the tag
+// as the hello before wrote it: that row reads with no start time, a rewrite of it drops the
+// tag, and a beat such a build applies (the epoch unchanged) leaves the time readable.
+#[test]
+fn an_agent_start_time_another_epoch_wrote_reads_as_none() {
+    let mut node = full_node();
+    node.epoch = 4;
+    node.carried = Carried::default();
+    let ours = node_row(&node);
+    let earlier_hello = with(&ours, 2, &number(5));
+    let read = decode_node(&earlier_hello).expect("a row");
+    assert_eq!((read.epoch, read.agent_start_secs), (5, None));
+    assert_eq!(field_of(&node_row(&read), 18), None, "the rewrite");
+
+    let earlier_beat = with(&ours, 11, &number(99));
+    assert_eq!(
+        decode_node(&earlier_beat).map(|node| node.agent_start_secs),
+        Ok(Some(1_700_000_000))
+    );
+}
+
+// Catches a silence limit lost, invented or misread by the codec: a row written before the
+// field reads with none, a record with none writes no tag 19, a record with one writes the row's
+// epoch and then the limit in milliseconds and reads it back, and a value that is not two u64 is
+// refused.
+#[test]
+fn the_silence_limit_is_optional_and_additive() {
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.silence_limit_ms),
+        Ok(None),
+        "a row from before the field"
+    );
+    let mut node = bare_node();
+    assert_eq!(field_of(&node_row(&node), 19), None);
+    for limit in [0, 1_800_000] {
+        node.silence_limit_ms = Some(limit);
+        let row = node_row(&node);
+        assert_eq!(
+            field_of(&row, 19),
+            Some([number(1), number(limit)].concat())
+        );
+        assert_eq!(decode_node(&row), Ok(node.clone()));
+    }
+    let row = node_row(&node);
+    for bad in [Vec::new(), vec![0; 7], vec![0; 8], vec![0; 15], vec![0; 17]] {
+        assert_eq!(
+            decode_node(&with(&row, 19, &bad)),
+            Err(DecodeError::BadLength { tag: 19 }),
+            "{} bytes",
+            bad.len()
+        );
+    }
+}
+
+// Catches the limit of an earlier welcome read as the promise of the session now held. A build
+// that does not know tag 19 carries it, so a hello it takes moves the epoch on and leaves the tag
+// as the hello before wrote it: that row reads with no limit, a rewrite of it drops the tag, and
+// a beat such a build applies (the epoch unchanged) leaves the limit readable.
+#[test]
+fn a_silence_limit_another_epoch_wrote_reads_as_none() {
+    let mut node = full_node();
+    node.epoch = 4;
+    node.silence_limit_ms = Some(1_800_000);
+    node.carried = Carried::default();
+    let ours = node_row(&node);
+    let earlier_hello = with(&ours, 2, &number(5));
+    let read = decode_node(&earlier_hello).expect("a row");
+    assert_eq!((read.epoch, read.silence_limit_ms), (5, None));
+    assert_eq!(field_of(&node_row(&read), 19), None, "the rewrite");
+
+    let earlier_beat = with(&ours, 11, &number(99));
+    assert_eq!(
+        decode_node(&earlier_beat).map(|node| node.silence_limit_ms),
+        Ok(Some(1_800_000))
     );
 }
 

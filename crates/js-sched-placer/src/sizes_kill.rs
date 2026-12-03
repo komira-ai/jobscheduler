@@ -1,13 +1,15 @@
 //! The runs the kernel ended because their host ran short of memory
 //! (`docs/design/memory-over-time.md`, build step 1b). A job so ended is retried on another host,
-//! and its attempt keeps what it used up to the kill ([`js_jobs::AttemptUsage`]); a job ended so
-//! for the last time keeps it in its result, whose reason is [`ResultReason::HostMemory`].
+//! and its attempt keeps what it used up to the kill ([`js_jobs::AttemptUsage`]); the reason of
+//! such an attempt is [`ResultReason::HostMemory`]. A job's final result has that reason only when a
+//! cancel was asked for before the kill (a cancel wins over the retry); an attempt that held all its
+//! booking when the booking could not grow ends the job as its own memory (`MEMORY`).
 //!
 //! - **Its class is taught it as a held sample,** as a run that swapped is
 //!   ([`Outcome::NodePressureKill`]): its peak (its memory series' when the series is whole, else
 //!   its group's `memory.peak`) plus its swap peak, so its class's next booking is at least that
 //!   peak. The run is taught to the keys any other run of the job is.
-//! - **With profiles kept, it is scored in its class's check 3** ([`js_sizing::HeldOut`],
+//! - **With profiles kept, it is scored in its class's check 3** ([`js_sizing::HeldOutWindow`],
 //!   `JobSizes::memory_curve_of`): a miss when what it held up to the kill, by its memory series
 //!   or by its exact peak (`memory.peak`), whichever is larger, was above what it was charged,
 //!   which is its booking while memory is booked flat. A class with a miss among its last 16

@@ -13,9 +13,11 @@
 //! images asked again and its lookups followed; once the providers have answered, their
 //! directories are bound into the file system and the runtime is asked about that. When the
 //! providers have answered, the lookups are done and no image is left, the assembly, which
-//! puts its writable layers in the directories, is asked for at once. The directories are
-//! made on the worker as they are for any start (local operations on the scratch volume),
-//! and the assembly, whose mounts look up the providers' file systems, runs off it.
+//! puts its writable layers in the directories, is asked for at once, and an answer it gives
+//! at once (a runtime that assembles nothing, as a Mac's) creates the container in that same
+//! step. The directories are made on the worker as they are for any start (local operations
+//! on the scratch volume), and the assembly, whose mounts look up the providers' file
+//! systems, runs off it.
 //!
 //!
 //! The create of the container runs off the worker too, when the runtime can
@@ -32,12 +34,12 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use js_agent_wire::{Isolation, JobSpec};
+use js_agent_wire::{Isolation, JobSpec, refusal};
 
 use super::job::{Given, Phase, Stage, Waiting, run_spec};
 use super::providing::{Follow, Providing, follow};
 use super::timeline::mark_at;
-use super::{Bound, Failure, Lifecycle, runtime_failure};
+use super::{Bound, Failure, Lifecycle, reason, runtime_failure};
 use crate::lifecycle::runtime::{
     Created, FsPrepared, JobFs, Prepared, ResolvedMount, RunHandle, Runtime, RuntimeError, Ticket,
 };
@@ -107,7 +109,7 @@ impl Lifecycle {
         // The providers are asked first, before the images: a provider fetches while the
         // image is pulled and the container made.
         let now = self.clock.now_ms();
-        let providing = match self.provide(&spec.run_id, &given.fs, now, events) {
+        let providing = match self.provide(&spec.run_id, given, now, events) {
             Ok(providing) => providing,
             Err(failure) => {
                 self.settle(spec, Err(failure), (slot, booked), None, events);
@@ -328,32 +330,17 @@ impl Lifecycle {
             }
             Next::Assemble(scratch) => {
                 // Everything the assembly needs is here: it is asked for at once, so a start
-                // that is ending is never asked to assemble, and it waits. An answer it gives
-                // at once is asked again at the next step.
+                // that is ending is never asked to assemble. An answer it gives at once is
+                // taken in this step (a runtime that assembles nothing, as a Mac's, answers
+                // ready at once): the start is created, or fails, now, and waits for neither
+                // the next order nor the step interval; only an assembly under way waits.
                 self.mark(&spec.run_id, "resolved");
-                let _ = self.runtime.assemble_fs(&spec.run_id, now);
-                let waiting = Waiting {
-                    spec,
-                    given,
-                    mounts,
-                    slot,
-                    booked,
-                    tickets: Vec::new(),
-                    phase: Phase::Assembling(scratch),
-                };
-                self.jobs[index].stage = Stage::Preparing(Box::new(waiting));
-            }
-            Next::Begin(scratch) => {
-                let begun = self.begin(
-                    &spec,
-                    &given,
-                    (mounts.clone(), scratch),
-                    (slot, booked),
-                    events,
-                );
-                match begun {
-                    Some(started) => self.settle(&spec, started, (slot, booked), at, events),
-                    None => {
+                match fs_ready(self.runtime.assemble_fs(&spec.run_id, now)) {
+                    Ok(true) => {
+                        let start = (spec, given, mounts, Some(scratch));
+                        self.begin_waiting(index, start, (slot, booked), events);
+                    }
+                    Ok(false) => {
                         let waiting = Waiting {
                             spec,
                             given,
@@ -361,11 +348,16 @@ impl Lifecycle {
                             slot,
                             booked,
                             tickets: Vec::new(),
-                            phase: Phase::Creating,
+                            phase: Phase::Assembling(scratch),
                         };
                         self.jobs[index].stage = Stage::Preparing(Box::new(waiting));
                     }
+                    Err(failure) => self.settle(&spec, Err(failure), (slot, booked), at, events),
                 }
+            }
+            Next::Begin(scratch) => {
+                let start = (spec, given, mounts, scratch);
+                self.begin_waiting(index, start, (slot, booked), events);
             }
             Next::Created(started) => {
                 self.settle(&spec, started, (slot, booked), at, events);
@@ -374,6 +366,40 @@ impl Lifecycle {
                 cause.iter().for_each(|cause| {
                     job.request_stop_for(*cause);
                 });
+            }
+        }
+    }
+
+    /// Creates the container of the waiting start at `index`, whose file system is ready (in
+    /// `scratch` when its directories were made before): it runs, or failed, or waits as
+    /// `starting` in the phase `Creating` while the runtime makes it off the worker.
+    fn begin_waiting(
+        &mut self,
+        index: usize,
+        (spec, given, mounts, scratch): (JobSpec, Given, Vec<ResolvedMount>, Option<PathBuf>),
+        (slot, booked): (u32, u64),
+        events: &mut Vec<Event>,
+    ) {
+        let begun = self.begin(
+            &spec,
+            &given,
+            (mounts.clone(), scratch),
+            (slot, booked),
+            events,
+        );
+        match begun {
+            Some(started) => self.settle(&spec, started, (slot, booked), Some(index), events),
+            None => {
+                let waiting = Waiting {
+                    spec,
+                    given,
+                    mounts,
+                    slot,
+                    booked,
+                    tickets: Vec::new(),
+                    phase: Phase::Creating,
+                };
+                self.jobs[index].stage = Stage::Preparing(Box::new(waiting));
             }
         }
     }
@@ -489,13 +515,21 @@ fn ending(runtime: &mut dyn Runtime, waiting: &Waiting, now: u64) -> Next {
 ///
 /// # Errors
 ///
-/// The runtime refused the start's file system or a call of it failed.
+/// The runtime refused the start's file system or a call of it failed. A refusal
+/// `input-unavailable` carries the runtime's reason after the code, as `reason` gives it (the
+/// host paths in it replaced), so the job's record says what was unavailable; every other code
+/// goes alone.
 fn fs_ready(answer: FsPrepared) -> Result<bool, Failure> {
     match answer {
         FsPrepared::Ready => Ok(true),
         FsPrepared::Pending => Ok(false),
         FsPrepared::Refused(refused) => Err((
-            Cow::Borrowed(refused.code),
+            match refused.code {
+                refusal::INPUT_UNAVAILABLE => {
+                    Cow::Owned(reason::detail(refused.code, &refused.why))
+                }
+                code => Cow::Borrowed(code),
+            },
             code::START_FAILED,
             refused.why,
             false,

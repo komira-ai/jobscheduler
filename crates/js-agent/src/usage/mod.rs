@@ -76,9 +76,9 @@ pub use clock::{MINUTE_USEC, MonotonicClock, UsageClock};
 pub use collect::{Collector, RunningLease};
 pub use flags::SampleFlags;
 pub use host::{
-    HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_STAT, host_cpu, host_nonfile, host_swap_bytes,
-    parse_meminfo_nonfile_bytes, parse_meminfo_swap_total_bytes, parse_meminfo_swap_used_bytes,
-    parse_proc_stat_busy_usec,
+    HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_SELF_STATUS, PROC_STAT, host_cpu, host_nonfile,
+    host_swap_bytes, parse_meminfo_nonfile_bytes, parse_meminfo_swap_total_bytes,
+    parse_meminfo_swap_used_bytes, parse_proc_stat_busy_usec, parse_status_rss_bytes,
 };
 pub use host_sampler::{CpuTicks, HostSampler, HostStatistics, VmPages};
 pub use js_agent_usage::SecondRates;

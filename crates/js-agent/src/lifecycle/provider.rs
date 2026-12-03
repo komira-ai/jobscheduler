@@ -11,7 +11,7 @@
 //! own bounds (the provider wait of a start, the release retries, and the wait after a
 //! failed call before it is sent again) on its own clock.
 
-use js_agent_wire::MountMode;
+use js_agent_wire::{MountMode, PrincipalClass};
 
 /// One call of the provider contract, as the lifecycle names it. The client fills in what
 /// every call carries besides (the agent's id, and `js.` before a run id).
@@ -20,6 +20,13 @@ use js_agent_wire::MountMode;
 /// starts of one run on this agent apart (the same job given to it again): each has its
 /// own, larger than every earlier one, kept in every call of that start, so a provider
 /// that reads it never lets a late `Release` of an earlier start touch a later one's tree.
+///
+/// A `Prepare`, a `Mount` and a `Release` also name the principal class of the start the
+/// source belongs to, the same in every call of one attempt: it is the class the server sent
+/// with the start ([`JobStartSpec::principal`](js_agent_wire::JobStartSpec::principal)), and
+/// `None` for a start that sent none (or a run whose record an agent wrote before it kept
+/// the class), which the provider reads as untrusted. A `Sweep` names no source and carries
+/// none; [`ProviderCall::key`] leaves the class out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderCall {
     /// Begin making the tree of a source of a run, with the ref the job named.
@@ -37,6 +44,9 @@ pub enum ProviderCall {
         /// How the job will use the tree: read-only for a layer, the mount's mode for a
         /// mount.
         mode: MountMode,
+        /// Whether the start's client is trusted, as the server said; `None` when it said
+        /// nothing.
+        principal: Option<PrincipalClass>,
     },
     /// The directory of a prepared source.
     Mount {
@@ -46,6 +56,8 @@ pub enum ProviderCall {
         attempt: u64,
         /// The source's place, as in [`ProviderCall::Prepare`].
         index: u32,
+        /// The start's principal class, as in [`ProviderCall::Prepare`].
+        principal: Option<PrincipalClass>,
     },
     /// Give up a source.
     Release {
@@ -55,6 +67,8 @@ pub enum ProviderCall {
         attempt: u64,
         /// The source's place, as in [`ProviderCall::Prepare`].
         index: u32,
+        /// The start's principal class, as in [`ProviderCall::Prepare`].
+        principal: Option<PrincipalClass>,
     },
     /// Release every source of this agent except those of the runs in `keep`.
     Sweep {
@@ -67,7 +81,8 @@ pub enum ProviderCall {
 
 impl ProviderCall {
     /// What tells two calls apart for a provider: the kind, the run, the attempt and the
-    /// index. A call asked while one with the same key is out is not sent twice.
+    /// index (not the ref, the mode or the principal class). A call asked while one with the
+    /// same key is out is not sent twice.
     #[must_use]
     pub fn key(&self) -> (u8, &str, u64, u32) {
         match self {
@@ -81,11 +96,13 @@ impl ProviderCall {
                 run_id,
                 attempt,
                 index,
+                ..
             } => (1, run_id.as_str(), *attempt, *index),
             Self::Release {
                 run_id,
                 attempt,
                 index,
+                ..
             } => (2, run_id.as_str(), *attempt, *index),
             Self::Sweep { .. } => (3, "", 0, 0),
         }
@@ -105,8 +122,9 @@ pub enum ProviderAnswer {
     Refused(String),
     /// The provider cannot serve the source in its present state (`FAILED_PRECONDITION`: a
     /// source it does not hold as prepared, one prepared with another ref, a tree it will not
-    /// make here), with its reason. Not asked again on this host; another host's provider
-    /// may serve the same request.
+    /// make here), with its reason. Not asked again on this host (but for a source's first
+    /// `Mount` answered so, which the lifecycle asks from the start once, `Prepare` and then
+    /// `Mount`); another host's provider may serve the same request.
     Failed(String),
     /// The provider could not be reached, did not answer within the call's bound, or
     /// answered that it cannot yet (`UNAVAILABLE` and every other failure), with why. The

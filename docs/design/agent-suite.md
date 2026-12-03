@@ -18,7 +18,7 @@ broken agent and that no other scenario does.
 |---|---|---|
 | `StartIsIdempotent` | a repeated Start launches the job once | `StartRunsTwice` |
 | `CancelUntilAbsent` | a Cancel lost on a dropped connection changes nothing; resent while the lease is listed, the lease leaves the listing; a further Cancel is harmless; a Start for the cancelled id does not run (the id is retired) | `CancelKeepsListed`, `ForgetsRetiredIds` |
-| `SilenceKeepsRunningLeases` | after twice the agent's own fence window of silence (a day for an agent with none) the running lease still runs and is not reported fenced; its own end during the silence is reported once the connection is back | `StopsRunningOnSilence` |
+| `SilenceKeepsRunningLeases` | after twice the agent's own fence window of silence (a day for an agent with none) the running lease still runs and is not reported fenced (the scenario holds the agent that is told no silence limit; an agent whose welcome carried one stops its jobs at the bound of [silent-host.md](silent-host.md), which the suite does not yet assert); its own end during the silence is reported once the connection is back | `StopsRunningOnSilence` |
 | `UnackedResultIsResent` | an unacknowledged result is repeated in every heartbeat, including the first on a new connection, and not while the link is down; an acknowledged one is not | `ForgetsUnackedResult` |
 | `RetiredFenceIsRefused` | a fenced Start repeated while its job runs launches it once; one whose fence (the job with its allocation) the agent retired, the job having ended and its result been acknowledged, launches nothing; the same job under a new allocation runs | `RunsRetiredFence`, `FenceKeyedByJobAlone` |
 | `AnsweredResultIsDropped` | a result answered with a verdict the agent knows (accepted, duplicate, stale, mismatch) is not sent again; one answered with a verdict it does not know is; an answer for a lease with no result, or one the agent does not hold, changes nothing | `KeepsRefusedResult`, `DropsUnrecognisedAnswer` |
@@ -35,7 +35,7 @@ broken agent and that no other scenario does.
 How an adapter maps a transport (full text in the module documentation of `agent`):
 
 - The fence window is the transport's own, or none; `SilenceKeepsRunningLeases` waits twice the window, or a day with none. The
-  js-agent's window is its silence bound (`--silence-stop`, 300 s by default), past which it starts nothing new and keeps what runs.
+  js-agent's window is its silence bound (`--silence-stop`, 300 s by default), past which it starts nothing new. It keeps what runs until its job bound, the server's silence limit less its stop grace and 70 s, when its welcome carried one ([silent-host.md](silent-host.md)).
 - A fenced Start is a job start (`job_start`, fenced by the job id with the allocation id); `start` is the start the agent makes of a
   run spec (`Lifecycle::start_spec`), which is keyed by job all the same. Neither carries a validity bound.
 - `launches` is derived: an adapter derives it from the Results and refusals that reached it and from what its job runner was asked
@@ -74,7 +74,7 @@ kinds, and each is tested where it lives:
 - Reconciliation: an absent lease is freed and an unknown one kept, and a lease left out of a heartbeat is absent only once its
   `Start` is due (5.2, graded by session and process as in 4.4). Silence is not absence. Tested in
   `crates/js-sched/tests/sim_f2_failures.rs` and the core suite (`RecoveredLeaseWaitsForItsWorker`, `StoreOutageIsWaitedOut`).
-  The agent's half, that a lease is listed while it is held and silence does not stop it, is `RestartKeepsWhatItHolds` and
+  The agent's half, that a lease is listed while it is held and silence shorter than its job bound does not stop it, is `RestartKeepsWhatItHolds` and
   `SilenceKeepsRunningLeases`.
 - An unknown phase value read as quarantined: the wire's decoding, `crates/js-agent-wire/tests/decode.rs`
   (`unknown_phase_reads_quarantined`).

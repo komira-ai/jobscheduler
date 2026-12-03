@@ -7,6 +7,9 @@
 //! record needs no answer of a provider's to say what to release. A record written before
 //! attempts were counted has none, and is read as attempt 0, which names its sources as they
 //! were named then; an agent before attempts reads a record that has one and skips the field.
+//! Each source also keeps the principal class of the start it was made for (`principal`,
+//! `trusted` or `untrusted`), so that the `Release` after a restart names the class the
+//! `Prepare` named; a record written before has none, and an agent before the field skips it.
 //!
 //! It is written whole (a temporary file, synced, renamed over, the directory synced; the
 //! directory is `0700`, the file `0600`) in the admission that sends the run's first
@@ -22,6 +25,7 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 
+use js_agent_wire::PrincipalClass;
 use serde::{Deserialize, Serialize};
 
 use super::held::{TEMP_SUFFIX, read_capped, write_whole};
@@ -38,14 +42,19 @@ const SUFFIX: &str = ".json";
 /// at most a few dozen bytes each.
 const MAX: u64 = 1 << 20;
 
-/// One source of a run, as the record names it: the provider that makes it and its place
-/// among the run's layers, then its mounts, from 0.
+/// One source of a run, as the record names it: the provider that makes it, its place
+/// among the run's layers, then its mounts, from 0, and the principal class of the start it
+/// was made for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Source {
     /// The provider's name.
     pub(super) provider: String,
     /// The source's place.
     pub(super) index: u32,
+    /// The principal class the start named, which the `Release` names too; absent for a
+    /// start that named none and in a record written before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) principal: Option<PrincipalClass>,
 }
 
 /// A record as its file says it; fields it does not know are ignored.

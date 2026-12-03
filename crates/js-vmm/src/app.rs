@@ -214,7 +214,8 @@ fn vm_run(sys: &dyn System, spec: &Path, err: &mut dyn Write) -> ExitCode {
 }
 
 /// The lease mode: serves the driver of the VMs of `store` (over this machine's own
-/// [`System`], whose VM helper is this binary) until `input` ends.
+/// [`System`], whose VM helper is this binary) until `input` ends. It first puts a nice below
+/// 0, the agent's, back at 0 ([`crate::real::behind_the_agent`]), for itself and the helpers.
 #[cfg(target_os = "macos")]
 fn lease(
     store: &Path,
@@ -222,6 +223,10 @@ fn lease(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
+    if let Err(e) = crate::real::behind_the_agent() {
+        let _ = writeln!(err, "js-vmm lease: the nice: {e}");
+        return ExitCode::FAILURE;
+    }
     let real = crate::real::RealSystem::new();
     let driver = crate::lease_system::SystemDriver::new(real, store.to_owned());
     match js_vm_lease::protocol::serve(&driver, input, out) {

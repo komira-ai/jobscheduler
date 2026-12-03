@@ -1,5 +1,5 @@
-//! What the driver does in its job: write a file with its mode, ask a plain-HTTP route on the
-//! loopback. Each failure says what it was doing. Nothing here needs root: the job is an
+//! What a driver does in its job: write a file with its mode, ask a plain-HTTP route on the
+//! loopback, pick a free port and a random token, wait on the system's clock. Each failure says what it was doing. Nothing here needs root: the job is an
 //! ordinary user, and every file is the job's own.
 
 use std::fs;
@@ -62,4 +62,32 @@ pub fn http_get(addr: SocketAddr, path: &str) -> Result<(u16, String), String> {
         .trim()
         .to_owned();
     Ok((status, body))
+}
+
+/// 32 random bytes from the kernel, in hex: a token of the test's.
+pub fn random_hex() -> String {
+    let mut bytes = [0u8; 32];
+    std::io::Read::read_exact(
+        &mut std::fs::File::open("/dev/urandom").expect("open /dev/urandom"),
+        &mut bytes,
+    )
+    .expect("read /dev/urandom");
+    hex::encode(bytes)
+}
+
+/// A port no one listens on, on the loopback, picked by the kernel.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a free port")
+        .port()
+}
+
+/// Runs `body` with a watch on the system's monotonic clock, probing every
+/// [`js_blackbox::PROBE_EVERY`].
+pub fn watch<R>(body: impl FnOnce(&mut js_blackbox::Watch<'_>) -> R) -> R {
+    let clock = js_system_clock::SystemMonotonic::default();
+    let mut pause = std::thread::sleep;
+    let mut watch = js_blackbox::Watch::new(&clock, &mut pause, js_blackbox::PROBE_EVERY);
+    body(&mut watch)
 }

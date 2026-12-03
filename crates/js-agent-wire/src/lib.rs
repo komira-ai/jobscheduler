@@ -179,8 +179,8 @@
 
 mod caps;
 mod check;
+mod class;
 mod command;
-mod credential;
 pub mod dispatch;
 mod env;
 mod error;
@@ -205,8 +205,8 @@ pub mod sizing;
 pub use caps::{
     Caps, LOG_UPLOAD_CAPABILITY, ONE_JOB_CAPABILITY, ReadModel, bundle_capability, is_xcode_build,
 };
+pub use class::{EGRESS_TARGET_CAPABILITY, EgressClass, PrincipalClass};
 pub use command::{Command, Isolation, JobSpec, Limits, Mount};
-pub use credential::HostCredential;
 pub use dispatch::{
     DISPATCH_CAPABILITY, DISPATCH_PATH, DispatchAck, DispatchKind, DispatchPoll, DispatchReply,
     Dispatched,
@@ -237,7 +237,8 @@ pub use per_job::{
     BookedResources, CPU_SERIES_MAX_POINTS, CPU_SERIES_POINTS_PER_CORE, CpuPeak, CpuSeries,
     CpuThrottle, HELD_BEAT_CAPABILITY, HOST_JOBS_CAPABILITY, HeldJob, JobResult, JobResultAck,
     JobStartSpec, JobUsage, LOAD_ADMISSION_CAPABILITY, MEMORY_SERIES_BYTES_PER_POINT,
-    MEMORY_SERIES_MAX_POINTS, MemorySeries, PER_JOB_CAPABILITY, START_FENCE_CAPABILITY, StopReason,
+    MEMORY_SERIES_MAX_POINTS, MemorySeries, PER_JOB_CAPABILITY, SILENCE_BOUND_CAPABILITY,
+    START_FENCE_CAPABILITY, StopReason,
 };
 pub use platform::{ImagePlatform, check_platform};
 pub use protocol::{PROTOCOL_MAJOR, PROTOCOL_NAME, ProtocolRange};

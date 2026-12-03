@@ -7,6 +7,12 @@ js_jobs{state="running"} 1
 # HELP js_queue_oldest_age_seconds How long the oldest queued job has waited since its submit; 0 with none queued.
 # TYPE js_queue_oldest_age_seconds gauge
 js_queue_oldest_age_seconds 90.064
+# HELP js_queue_oldest_age_seconds_max The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.
+# TYPE js_queue_oldest_age_seconds_max gauge
+js_queue_oldest_age_seconds_max 90.064
+# HELP js_queue_oldest_age_seconds_while_free_cpu The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.
+# TYPE js_queue_oldest_age_seconds_while_free_cpu gauge
+js_queue_oldest_age_seconds_while_free_cpu 0
 # HELP js_callback_pending Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.
 # TYPE js_callback_pending gauge
 js_callback_pending 0
@@ -31,6 +37,75 @@ js_queue_wait_seconds_bucket{le="86400"} 2
 js_queue_wait_seconds_bucket{le="+Inf"} 2
 js_queue_wait_seconds_sum 46
 js_queue_wait_seconds_count 2
+# HELP js_queue_wait_release_seconds How long each placed job of the class release waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.
+# TYPE js_queue_wait_release_seconds histogram
+js_queue_wait_release_seconds_bucket{le="1"} 0
+js_queue_wait_release_seconds_bucket{le="5"} 0
+js_queue_wait_release_seconds_bucket{le="30"} 0
+js_queue_wait_release_seconds_bucket{le="60"} 1
+js_queue_wait_release_seconds_bucket{le="300"} 1
+js_queue_wait_release_seconds_bucket{le="900"} 1
+js_queue_wait_release_seconds_bucket{le="3600"} 1
+js_queue_wait_release_seconds_bucket{le="14400"} 1
+js_queue_wait_release_seconds_bucket{le="86400"} 1
+js_queue_wait_release_seconds_bucket{le="+Inf"} 1
+js_queue_wait_release_seconds_sum 45
+js_queue_wait_release_seconds_count 1
+# HELP js_queue_wait_pr_check_seconds How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.
+# TYPE js_queue_wait_pr_check_seconds histogram
+js_queue_wait_pr_check_seconds_bucket{le="1"} 1
+js_queue_wait_pr_check_seconds_bucket{le="5"} 1
+js_queue_wait_pr_check_seconds_bucket{le="30"} 1
+js_queue_wait_pr_check_seconds_bucket{le="60"} 1
+js_queue_wait_pr_check_seconds_bucket{le="300"} 1
+js_queue_wait_pr_check_seconds_bucket{le="900"} 1
+js_queue_wait_pr_check_seconds_bucket{le="3600"} 1
+js_queue_wait_pr_check_seconds_bucket{le="14400"} 1
+js_queue_wait_pr_check_seconds_bucket{le="86400"} 1
+js_queue_wait_pr_check_seconds_bucket{le="+Inf"} 1
+js_queue_wait_pr_check_seconds_sum 1
+js_queue_wait_pr_check_seconds_count 1
+# HELP js_job_start_seconds How long each job took to start, by the operating system its host reported (linux, macos, or unknown for a host that reported neither): from the commit of its placement to the commit of the heartbeat that first listed it running, both on the server's clock. A job that ran and ended between two heartbeats is not counted.
+# TYPE js_job_start_seconds histogram
+js_job_start_seconds_bucket{os="linux",le="0.05"} 0
+js_job_start_seconds_bucket{os="linux",le="0.1"} 1
+js_job_start_seconds_bucket{os="linux",le="0.25"} 1
+js_job_start_seconds_bucket{os="linux",le="0.5"} 1
+js_job_start_seconds_bucket{os="linux",le="1"} 1
+js_job_start_seconds_bucket{os="linux",le="2.5"} 1
+js_job_start_seconds_bucket{os="linux",le="5"} 2
+js_job_start_seconds_bucket{os="linux",le="10"} 2
+js_job_start_seconds_bucket{os="linux",le="30"} 2
+js_job_start_seconds_bucket{os="linux",le="60"} 2
+js_job_start_seconds_bucket{os="linux",le="+Inf"} 2
+js_job_start_seconds_sum{os="linux"} 3.08
+js_job_start_seconds_count{os="linux"} 2
+js_job_start_seconds_bucket{os="macos",le="0.05"} 0
+js_job_start_seconds_bucket{os="macos",le="0.1"} 0
+js_job_start_seconds_bucket{os="macos",le="0.25"} 0
+js_job_start_seconds_bucket{os="macos",le="0.5"} 0
+js_job_start_seconds_bucket{os="macos",le="1"} 0
+js_job_start_seconds_bucket{os="macos",le="2.5"} 0
+js_job_start_seconds_bucket{os="macos",le="5"} 0
+js_job_start_seconds_bucket{os="macos",le="10"} 0
+js_job_start_seconds_bucket{os="macos",le="30"} 0
+js_job_start_seconds_bucket{os="macos",le="60"} 0
+js_job_start_seconds_bucket{os="macos",le="+Inf"} 1
+js_job_start_seconds_sum{os="macos"} 90
+js_job_start_seconds_count{os="macos"} 1
+js_job_start_seconds_bucket{os="unknown",le="0.05"} 0
+js_job_start_seconds_bucket{os="unknown",le="0.1"} 0
+js_job_start_seconds_bucket{os="unknown",le="0.25"} 0
+js_job_start_seconds_bucket{os="unknown",le="0.5"} 0
+js_job_start_seconds_bucket{os="unknown",le="1"} 0
+js_job_start_seconds_bucket{os="unknown",le="2.5"} 0
+js_job_start_seconds_bucket{os="unknown",le="5"} 0
+js_job_start_seconds_bucket{os="unknown",le="10"} 0
+js_job_start_seconds_bucket{os="unknown",le="30"} 0
+js_job_start_seconds_bucket{os="unknown",le="60"} 0
+js_job_start_seconds_bucket{os="unknown",le="+Inf"} 0
+js_job_start_seconds_sum{os="unknown"} 0
+js_job_start_seconds_count{os="unknown"} 0
 # HELP js_job_start_failures_total Jobs that failed to start, by failure code.
 # TYPE js_job_start_failures_total counter
 js_job_start_failures_total{code="no-capacity"} 1
@@ -41,7 +116,7 @@ js_job_start_failures_total{code="input-unavailable"} 1
 # HELP js_jobs_lost_total Jobs lost with their host or container.
 # TYPE js_jobs_lost_total counter
 js_jobs_lost_total 2
-# HELP js_job_retries_total Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy).
+# HELP js_job_retries_total Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy and however often).
 # TYPE js_job_retries_total counter
 js_job_retries_total{outcome="start-failed"} 3
 js_job_retries_total{outcome="host-lost"} 1
@@ -194,7 +269,7 @@ js_callback_deliveries_total{result="delivered"} 1
 js_callback_deliveries_total{result="abandoned"} 2
 js_callback_deliveries_total{result="failed"} 3
 js_callback_deliveries_total{result="refused-address"} 4
-# HELP js_placement_refusals_total Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet). A job is counted once for each host that refused it, in each pass.
+# HELP js_placement_refusals_total Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet). A job is counted once for each host that refused it, in each pass.
 # TYPE js_placement_refusals_total counter
 js_placement_refusals_total{host="host-a",reason="cpu"} 3
 js_placement_refusals_total{host="host-a",reason="predicted-memory"} 1
@@ -268,27 +343,45 @@ js_request_blocking_tasks_total{route="GetJob"} 1
 # HELP js_placement_pass_duration_seconds How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's and a submit's, run whatever changed) or if-changed (a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed).
 # TYPE js_placement_pass_duration_seconds histogram
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.001"} 0
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.0025"} 0
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.005"} 0
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.01"} 0
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.025"} 1
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.05"} 1
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.1"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="0.25"} 1
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.5"} 1
 js_placement_pass_duration_seconds_bucket{pass="always",le="1"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="2.5"} 1
 js_placement_pass_duration_seconds_bucket{pass="always",le="5"} 1
+js_placement_pass_duration_seconds_bucket{pass="always",le="10"} 1
 js_placement_pass_duration_seconds_bucket{pass="always",le="+Inf"} 1
 js_placement_pass_duration_seconds_sum{pass="always"} 0.02
 js_placement_pass_duration_seconds_count{pass="always"} 1
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.001"} 1
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.0025"} 1
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.005"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.01"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.025"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.05"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.1"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.25"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="0.5"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="1"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="2.5"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="5"} 2
+js_placement_pass_duration_seconds_bucket{pass="if-changed",le="10"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="+Inf"} 2
 js_placement_pass_duration_seconds_sum{pass="if-changed"} 0.004
 js_placement_pass_duration_seconds_count{pass="if-changed"} 2
+# HELP js_placement_pass_jobs_examined_total Queued jobs the placement passes examined, by pass: each pass that ran counts every job queued in the job tables it took, placed or not; an if-changed pass that was skipped, and a pass whose read failed, count none. Over js_placement_pass_duration_seconds_count, the queued jobs a pass examines.
+# TYPE js_placement_pass_jobs_examined_total counter
+js_placement_pass_jobs_examined_total{pass="always"} 5
+js_placement_pass_jobs_examined_total{pass="if-changed"} 3
+# HELP js_placement_pass_jobs_placed_total Queued jobs the placement passes placed, by pass: each placement a pass committed.
+# TYPE js_placement_pass_jobs_placed_total counter
+js_placement_pass_jobs_placed_total{pass="always"} 2
+js_placement_pass_jobs_placed_total{pass="if-changed"} 1
 # HELP js_host_cpu_booked_millicores CPU booked on each host, in thousandths of a core.
 # TYPE js_host_cpu_booked_millicores gauge
 js_host_cpu_booked_millicores{host="host-a"} 9000
@@ -387,6 +480,12 @@ js_host_load_fallback{host="host-b"} 1
 # TYPE js_host_actions_oom_events_total counter
 # HELP js_host_swap_used_bytes The swap in use on each host, from the host's /proc/meminfo (SwapTotal less SwapFree), in bytes, as of its newest reading. Swap is never room: nothing books it. No series for a host that reported none.
 # TYPE js_host_swap_used_bytes gauge
+# HELP js_host_agent_info The version of the agent program running on each host, from the hello of its session: one series of value 1 for each host, by host and version. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_info gauge
+# HELP js_host_agent_start_seconds When the agent program running on each host started, in seconds since the Unix epoch, as its hello reported it. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_start_seconds gauge
+# HELP js_host_agent_rss_bytes The resident memory of the agent program on each host, in bytes (VmRSS of its /proc/self/status), as of its newest reading. No series for a host that reported none, and none for a lost host.
+# TYPE js_host_agent_rss_bytes gauge
 # HELP js_hosts_kept_empty Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.
 # TYPE js_hosts_kept_empty gauge
 js_hosts_kept_empty 0
@@ -453,3 +552,15 @@ js_curve_checks_total{resource="memory",status="not-a-success"} 4
 # TYPE js_curve_overruns_total counter
 js_curve_overruns_total{resource="cpu"} 2
 js_curve_overruns_total{resource="memory"} 1
+# HELP process_cpu_seconds_total The CPU time the server process spent, user and system, in seconds, from its /proc/self/stat.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 3.75
+# HELP process_open_fds The file descriptors the server process holds open, the entries of its /proc/self/fd.
+# TYPE process_open_fds gauge
+process_open_fds 3
+# HELP process_resident_memory_bytes The resident memory of the server process, in bytes, the VmRSS of its /proc/self/status.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 10485760
+# HELP process_start_time_seconds When the server process started, in seconds since the Unix epoch, from the host's boot time and its /proc/self/stat. A change between two scrapes is a restart.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1800000123.45

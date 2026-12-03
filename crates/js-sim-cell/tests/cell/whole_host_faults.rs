@@ -72,13 +72,17 @@ const HELD_SETTLE: Duration = Duration::from_secs(900);
 /// other two jobs succeed, and all three were placed and released). Red for a host booked to
 /// the waiting job while the restarted host's first job still holds it (`whole-host-is-exclusive`, `no-double-booking`), a
 /// booking left behind, or the other host's run cut.
+/// The two long jobs set one attempt (`retry(1)`, the opt-out of the server's default requeue),
+/// so the hello ends the first job's run as the scenario states: with the default, the server
+/// would queue that job again behind the waiting one, and it would succeed on the second
+/// attempt.
 pub fn held_job_restart() -> Scenario {
     let requests = HELD_HOSTS as u32;
     Scenario::new("a_whole_host_job_whose_agent_restarts_after_it_is_placed")
         .scratch(env!("CARGO_TARGET_TMPDIR"))
         .server(pool(HELD_HOSTS))
         .hosts("burst", HELD_HOSTS)
-        .work(requests, Work::whole_host(HELD_BUSY))
+        .work(requests, Work::whole_host(HELD_BUSY).retry(1))
         .at(HELD_ASK_AT, submit_work(1, Work::whole_host(HELD_RUN)))
         .at(HELD_RESTART_AT, replace_agents(agents(0..1)))
         .expect(Expect::all_items_terminal())

@@ -11,12 +11,12 @@ use std::time::Duration;
 use js_jobs::{Capacity, JobId, JobRecord, JobState, NewJob};
 use js_registry::Placer;
 use js_sched::RefusalKind;
-use js_types::{HostId, ManualClock, Resources, Shape, Timestamp};
+use js_types::{HostId, ManualClock, Timestamp};
 
 use super::tests::{NOW_MS, engine_in, live, mode, reading, refusal, walk};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
@@ -64,8 +64,7 @@ fn server(runs: &[JobRecord]) -> SchedPlacer {
         ..CurveSettings::default()
     };
     let placer = SchedPlacer::new(mode(Curves::On), clock).with_curve_settings(curve);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(88_000, 256 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
     for run in runs {
         assert!(
@@ -202,13 +201,12 @@ fn two_servers_placing_on_one_curve_host_at_once_never_book_it_past_its_cpu_room
     assert_eq!(peaks, BTreeMap::from([(host("a"), 83_000)]));
 }
 
-/// A host `a` whose reading shows 40 000 m demanded, holding a job of no class booked 1000 m that
-/// started a minute ago and a job of no class booked 30 000 m placed on it, started a second ago
-/// when `started` says so and not started otherwise.
-fn above_its_booking(started: bool) -> super::Engine {
+/// A host `a` whose reading shows 40 000 m demanded over a window that opened 5 s ago, holding a
+/// job of no class booked 1000 m that started a minute ago and a job of no class booked 30 000 m
+/// placed on it before the window opened, started `fresh_age` ms ago (`None`: not started).
+fn above_its_booking(fresh_age: Option<u64>) -> super::Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     live(&mut engine, "a", ("hot", 1_000), (None, Some(60_000)));
-    let fresh_age = started.then_some(1_000);
     live(&mut engine, "a", ("fresh", 30_000), (None, fresh_age));
     engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
     engine.heard(&host("a"), Some(&reading(2, 40_000)), at(NOW_MS));
@@ -222,13 +220,15 @@ fn above_its_booking(started: bool) -> super::Engine {
 /// larger of that and what the scheduler books beyond the jobs, 0 m past slot 30), so a job that
 /// names 30 000 m is refused as `cpu-curve` at slot 0 with 70 000 m counted (it would have been
 /// placed on 9000 m, on top of the start), and one of 26 800 m, which fills the host to its
-/// 96 800 m at slot 0 and fits every slot after, is placed. Once the job of 30 000 m has started
-/// the reading holds it, and what is beyond both is 9000 m at slot 0. Catches a reading that
-/// nets every live job's charge from it, and one that nets no job's.
+/// 96 800 m at slot 0 and fits every slot after, is placed. Started a second ago, inside the
+/// reading's window, the job of 30 000 m is still charged in full beside the 39 000 m (the
+/// reading holds little of it); started 6 s ago, before the window opened, the reading holds it,
+/// and what is beyond both is 9000 m at slot 0. Catches a reading that nets every live job's
+/// charge from it, one that nets a job started inside its window, and one that nets no job's.
 #[test]
 fn a_job_placed_and_not_started_is_never_netted_away_by_the_reading() {
     let tables = Tables::new();
-    let mut engine = above_its_booking(false);
+    let mut engine = above_its_booking(None);
     let table = engine.table_of(&host("a"), at(NOW_MS));
     assert_eq!((table.residual(0), table.charges[0]), (39_000, 31_000));
     assert_eq!((table.above, table.below), (39_000, 0));
@@ -243,10 +243,17 @@ fn a_job_placed_and_not_started_is_never_netted_away_by_the_reading() {
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&fits), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(fits.id, host("a"))]));
 
-    let engine = above_its_booking(true);
-    let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.residual(0), table.charges[0]), (9_000, 31_000));
-    assert_eq!((table.above, table.below), (9_000, 0));
+    for (age, above) in [(1_000, 39_000), (6_000, 9_000)] {
+        let engine = above_its_booking(Some(age));
+        let table = engine.table_of(&host("a"), at(NOW_MS));
+        let read = (table.residual(0), table.charges[0]);
+        assert_eq!(read, (above, 31_000), "started {age} ms ago");
+        assert_eq!(
+            (table.above, table.below),
+            (above, 0),
+            "started {age} ms ago"
+        );
+    }
 }
 
 /// A host `a` whose reading shows 10 000 m demanded, holding a job of no class booked 30 000 m

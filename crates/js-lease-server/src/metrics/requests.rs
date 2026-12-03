@@ -1,5 +1,6 @@
-//! What the server's requests cost, by route, and how long its placement passes took: the
-//! families a rate of which says where the server's cores go.
+//! What the server's requests cost, by route, and how long its placement passes took with the
+//! queued jobs each examined and placed: the families a rate of which says where the server's
+//! cores go.
 //!
 //! A route is the path template of an HTTP route (such as `/v1/agent/heartbeat`), or the
 //! name of a job service call (such as `GetJob`, over gRPC and the HTTP/JSON gateway alike):
@@ -10,15 +11,16 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::render::{family, label, seconds};
-use super::{Bound, Histogram, JOB_PASS};
+use super::{Bound, Histogram};
 use crate::cost::Bill;
 
-/// The buckets of a request: from a millisecond to ten seconds, past the longest hold of a
-/// heartbeat or a dispatch poll.
+/// The buckets of a request, and of a placement pass: from a millisecond to ten seconds, past
+/// the longest hold of a heartbeat or a dispatch poll.
 const REQUEST: &[Bound] = &[
     Bound {
         upto: Duration::from_millis(1),
@@ -87,6 +89,17 @@ pub(crate) enum PlacementPass {
 /// The placement passes, in the order they are written, as the metric spells them.
 const PLACEMENT_PASSES: [&str; 2] = ["always", "if-changed"];
 
+/// The queued jobs one placement pass examined (every job the job tables it took hold queued;
+/// none for a pass that was skipped or whose read failed) and placed (each placement it
+/// committed).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PassJobs {
+    /// The queued jobs the pass examined.
+    pub(crate) examined: usize,
+    /// The queued jobs the pass placed.
+    pub(crate) placed: usize,
+}
+
 fn pass_slot(pass: PlacementPass) -> usize {
     match pass {
         PlacementPass::Always => 0,
@@ -110,20 +123,31 @@ impl RouteSeen {
     }
 }
 
-/// The requests counted by route, and the placement passes timed by kind.
+/// The requests counted by route, and the placement passes timed by kind, with the queued jobs
+/// they examined and placed.
 #[derive(Debug)]
 pub(crate) struct Requests {
     routes: Mutex<BTreeMap<String, RouteSeen>>,
     passes: [Histogram; 2],
+    examined: [AtomicU64; 2],
+    placed: [AtomicU64; 2],
 }
 
 impl Default for Requests {
     fn default() -> Self {
         Self {
             routes: Mutex::default(),
-            passes: std::array::from_fn(|_| Histogram::new(JOB_PASS)),
+            passes: std::array::from_fn(|_| Histogram::new(REQUEST)),
+            examined: Default::default(),
+            placed: Default::default(),
         }
     }
+}
+
+/// Adds `count` to `counter`.
+fn add(counter: &AtomicU64, count: usize) {
+    let count = u64::try_from(count).unwrap_or(u64::MAX);
+    counter.fetch_add(count, Ordering::Relaxed);
 }
 
 impl Requests {
@@ -143,15 +167,19 @@ impl Requests {
         routes.insert(route.to_owned(), seen);
     }
 
-    /// Times a placement pass of kind `pass` that took `took`.
-    pub(crate) fn placement_pass(&self, pass: PlacementPass, took: Duration) {
-        self.passes[pass_slot(pass)].observe(took);
+    /// Times a placement pass of kind `pass` that took `took`, and counts the queued jobs it
+    /// examined and placed, `jobs`.
+    pub(crate) fn placement_pass(&self, pass: PlacementPass, took: Duration, jobs: PassJobs) {
+        let slot = pass_slot(pass);
+        self.passes[slot].observe(took);
+        add(&self.examined[slot], jobs.examined);
+        add(&self.placed[slot], jobs.placed);
     }
 }
 
 /// Writes the families of `requests` to `out`: the requests, their time, statements and
 /// hand-offs by route (a route with no request yet has no series), and the placement passes'
-/// time by kind.
+/// time and the queued jobs they examined and placed, by kind.
 pub(super) fn write(out: &mut String, requests: &Requests) {
     let routes = requests
         .routes
@@ -190,6 +218,21 @@ pub(super) fn write(out: &mut String, requests: &Requests) {
     family(out, name, "histogram", help);
     for (pass, histogram) in PLACEMENT_PASSES.iter().zip(&requests.passes) {
         series(out, name, ("pass", pass), histogram);
+    }
+    let name = "js_placement_pass_jobs_examined_total";
+    let help = "Queued jobs the placement passes examined, by pass: each pass that ran counts every job queued in the job tables it took, placed or not; an if-changed pass that was skipped, and a pass whose read failed, count none. Over js_placement_pass_duration_seconds_count, the queued jobs a pass examines.";
+    pass_counters(out, (name, help), &requests.examined);
+    let name = "js_placement_pass_jobs_placed_total";
+    let help = "Queued jobs the placement passes placed, by pass: each placement a pass committed.";
+    pass_counters(out, (name, help), &requests.placed);
+}
+
+/// The counter family `name`, with its help, of `counts`, one line for each placement pass.
+fn pass_counters(out: &mut String, (name, help): (&str, &str), counts: &[AtomicU64; 2]) {
+    family(out, name, "counter", help);
+    for (pass, count) in PLACEMENT_PASSES.iter().zip(counts) {
+        let count = count.load(Ordering::Relaxed);
+        let _ = writeln!(out, "{name}{{pass=\"{pass}\"}} {count}");
     }
 }
 

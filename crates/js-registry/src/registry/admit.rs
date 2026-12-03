@@ -266,6 +266,7 @@ impl Registry {
                 seated: None,
                 agent_version: Some(hello.agent_version.clone()),
                 swap_bytes: hello.swap_bytes,
+                agent_start_secs: hello.agent_start_secs,
                 labels: hello.labels.clone(),
                 held,
                 beats: 0,
@@ -291,8 +292,8 @@ impl Registry {
             grace_ms: config.grace_ms(),
             pool: config.name().to_string(),
             session: secret,
-            host_credential: None,
             dispatch_poll: false,
+            silence_limit_ms: None,
         }
     }
 }

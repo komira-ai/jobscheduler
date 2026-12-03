@@ -1,7 +1,8 @@
-//! The negative cases of the three invariants of retry and the completion callback
-//! (`attempts-bounded`, `one-attempt-at-a-time` and `callback-after-the-final-end`, in
-//! [`NEGATIVE_CASES`], which the parent's table check reads with its own), their correct
-//! siblings, and the boundaries of what each reads.
+//! The negative cases of the four invariants of retry, a client's runs again and the
+//! completion callback (`attempts-bounded`, `one-attempt-at-a-time`,
+//! `one-running-job-per-item` and `callback-after-the-final-end`, in [`NEGATIVE_CASES`],
+//! which the parent's table check reads with its own), their correct siblings, and the
+//! boundaries of what each reads.
 
 use js_jobs::{AllocationId, JobId, JobState};
 use js_sim_cell::{CallbackCall, JobReply, JobStartSeen};
@@ -16,6 +17,11 @@ pub(crate) const NEGATIVE_CASES: &[NegativeCase] = &[
     (Invariant::AttemptsBounded, read_past_the_limit),
     (Invariant::OneAttemptAtATime, start_beside_another_host),
     (Invariant::OneAttemptAtATime, start_beside_the_same_host),
+    (
+        Invariant::OneRunningJobPerItem,
+        run_again_beside_the_first_job,
+    ),
+    (Invariant::OneRunningJobPerItem, run_again_on_the_same_host),
     (Invariant::CallbackAfterTheFinalEnd, called_while_queued),
     (Invariant::CallbackAfterTheFinalEnd, called_with_two_ids),
 ];
@@ -81,6 +87,16 @@ fn holding(a: u8) -> AgentTruth {
     AgentTruth::new(capacity()).with_job(job(0), allocation(a), res(1_000, GIB))
 }
 
+/// A job named `name`.
+fn named(name: &str) -> JobId {
+    JobId::parse(name).expect("a job id")
+}
+
+/// A truth of an agent holding the job `name` under allocation `a`.
+fn holding_job(name: &str, a: u8) -> AgentTruth {
+    AgentTruth::new(capacity()).with_job(named(name), allocation(a), res(1_000, GIB))
+}
+
 /// A call the receiver got for job `j` at `at`, with `webhook`, the job's row in `state`.
 fn call(j: u64, at: u64, webhook: &str, state: Option<JobState>) -> CallbackCall {
     CallbackCall {
@@ -122,6 +138,26 @@ pub fn start_beside_the_same_host() -> Observations {
         .with_job_reply(start(0, 2, 500))
 }
 
+/// Host 0 runs item 0's first job, and host 1 its run again under a new id.
+pub fn run_again_beside_the_first_job() -> Observations {
+    Observations::quiet()
+        .at(ms(1_000))
+        .with_agent(host(0), holding_job("sim-job-0", 1))
+        .with_agent(host(1), holding_job("sim-job-0-run-1", 2))
+}
+
+/// Host 0 runs both of item 0's jobs.
+pub fn run_again_on_the_same_host() -> Observations {
+    let both = holding_job("sim-job-0", 1).with_job(
+        named("sim-job-0-run-1"),
+        allocation(2),
+        res(1_000, GIB),
+    );
+    Observations::quiet()
+        .at(ms(1_000))
+        .with_agent(host(0), both)
+}
+
 /// The receiver is called for job 0 at 500 while its row reads queued, between attempts.
 pub fn called_while_queued() -> Observations {
     let queued = call(0, 500, "w-1", Some(JobState::Queued));
@@ -161,7 +197,7 @@ fn a_launch_past_the_limit_is_flagged_once_with_the_job_and_the_limit() {
 }
 
 /// Asserts the boundary: exactly `max_attempts` launches pass and one more fails, for a
-/// policy of 3 and for a job that has none (one attempt). Catches an off-by-one on either
+/// policy of 3 and for a policy of one attempt. Catches an off-by-one on either
 /// side.
 #[test]
 fn exactly_the_limit_of_launches_passes_and_one_more_fails() {
@@ -369,4 +405,94 @@ fn one_webhook_id_to_a_job_and_a_new_one_is_flagged() {
             .with_callback_call(call(0, 600, "w-1", done))
             .with_callback_call(call(1, 700, "w-2", done)),
     );
+}
+
+/// Asserts the text of two jobs of one item running at once, on two hosts and on one, and
+/// that nothing else is flagged. Catches a client's run again that starts beside the first
+/// job's copy and goes unnamed.
+#[test]
+fn two_jobs_of_one_item_running_at_once_are_flagged_with_both_ids_and_hosts() {
+    assert_eq!(
+        found(&run_again_beside_the_first_job()),
+        [
+            "one-running-job-per-item at 1000: item0 runs 2 jobs at once: sim-job-0 on host-0, sim-job-0-run-1 on host-1"
+        ]
+    );
+    assert_eq!(
+        found(&run_again_on_the_same_host()),
+        [
+            "one-running-job-per-item at 1000: item0 runs 2 jobs at once: sim-job-0 on host-0, sim-job-0-run-1 on host-0"
+        ]
+    );
+}
+
+/// Asserts the correct siblings: a run again after the first job's copy is gone (the
+/// agent's truth no longer holds it), jobs of two items at once, one job held by two hosts
+/// (that is `one-allocation-per-job`'s, and one of the hosts dropping it leaves the other
+/// holding it), and a job that is no item's beside an item's.
+/// Catches a check that flags a run again that came after the first ended, or one job
+/// counted as two copies.
+#[test]
+fn a_run_again_after_the_first_job_ended_is_not_flagged() {
+    let mut checker = Checker::new();
+    let first = Observations::quiet()
+        .at(ms(1_000))
+        .with_agent(host(0), holding_job("sim-job-0", 1));
+    none(&checker.step(&first, &Touched::nothing().agent(host(0))));
+    let after = Observations::quiet()
+        .at(ms(2_000))
+        .with_agent(host(0), AgentTruth::new(capacity()))
+        .with_agent(host(1), holding_job("sim-job-0-run-1", 2));
+    let touched = Touched::nothing().agent(host(0)).agent(host(1));
+    none(&checker.step(&after, &touched));
+
+    clear(
+        &Observations::quiet()
+            .at(ms(1_000))
+            .with_agent(host(0), holding_job("sim-job-0", 1))
+            .with_agent(host(1), holding_job("sim-job-1-run-1", 2)),
+    );
+    let twice = Observations::quiet()
+        .at(ms(1_000))
+        .with_agent(host(0), holding_job("sim-job-0", 1))
+        .with_agent(host(1), holding_job("sim-job-0", 2));
+    assert_eq!(flagged(&step_all(&twice)), [Invariant::OneAllocationPerJob]);
+
+    let mut checker = Checker::new();
+    checker.step(&twice, &Touched::everything_in(&twice));
+    let one_left = Observations::quiet()
+        .at(ms(2_000))
+        .with_agent(host(0), holding_job("sim-job-0", 1))
+        .with_agent(host(1), AgentTruth::new(capacity()));
+    let found = checker.step(&one_left, &Touched::nothing().agent(host(1)));
+    assert!(!flagged(&found).contains(&Invariant::OneRunningJobPerItem));
+
+    let mut checker = Checker::new();
+    let foreign = Observations::quiet()
+        .at(ms(1_000))
+        .with_agent(host(0), holding_job("sim-job-0", 1))
+        .with_agent(host(1), holding_job("build-7", 2));
+    none(&checker.step(&foreign, &Touched::everything_in(&foreign)));
+    let gone = Observations::quiet()
+        .at(ms(2_000))
+        .with_agent(host(0), holding_job("sim-job-0", 1))
+        .with_agent(host(1), AgentTruth::new(capacity()));
+    none(&checker.step(&gone, &Touched::nothing().agent(host(1))));
+}
+
+/// Asserts that a copy that outlives the first read is named at the step that finds it and
+/// stops being named once it ends: the run again is flagged while host 0 still runs the
+/// first job, and the step that sees host 0 stop it flags nothing. Catches a copy that
+/// stays counted after its agent dropped it.
+#[test]
+fn the_copy_is_named_until_the_first_job_ends() {
+    let mut checker = Checker::new();
+    let beside = run_again_beside_the_first_job();
+    let found = checker.step(&beside, &Touched::everything_in(&beside));
+    assert_eq!(flagged(&found), [Invariant::OneRunningJobPerItem]);
+    let stopped = Observations::quiet()
+        .at(ms(2_000))
+        .with_agent(host(0), AgentTruth::new(capacity()))
+        .with_agent(host(1), holding_job("sim-job-0-run-1", 2));
+    none(&checker.step(&stopped, &Touched::nothing().agent(host(0))));
 }

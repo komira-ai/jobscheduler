@@ -511,6 +511,8 @@ fn hello_record(
         agent_process: hello.agent_process.clone(),
         agent_version: hello.agent_version.clone(),
         swap_bytes: hello.swap_bytes,
+        agent_start_secs: hello.agent_start_secs,
+        silence_limit_ms: hello.silence_limit_ms,
         state: NodeState {
             phase: hello.phase,
             load: None,

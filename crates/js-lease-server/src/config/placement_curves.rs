@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use clap::Args;
-use js_sched_placer::curves::{CurveHosts, CurveSettings};
+use js_sched_placer::curves::{CurveHosts, CurveSettings, MemoryCurveHosts};
 use js_sched_placer::sizes::{Curves, KindCurves};
 use js_types::HostId;
 
@@ -21,7 +21,8 @@ use crate::error::StartupError;
 
 /// The curve mode of the placement engine: its `mode` (`--placement-curves`, or
 /// `server.placement_curves`) and the `settings` that book under `on` and that `shadow` judges
-/// by (`--curve-hosts`, or `server.curve_hosts`).
+/// by (`--curve-hosts`, or `server.curve_hosts`), with the hosts that book memory by their jobs'
+/// memory curves (`--memory-curve-hosts`, or `server.memory_curve_hosts`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CurveSetting {
     /// `off` unless given.
@@ -45,16 +46,24 @@ pub struct CurveFlags {
     pub curve_hosts: Option<Vec<String>>,
     /// What a job whose class has no CPU curve (no CPU run kept) does with its kind's curve (the
     /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
-    /// `shadow` (the default) also teaches each run to its kind and records with each placement
-    /// the kind curve the job would have booked, booking flat; `on` books that kind curve as a
+    /// `shadow` also teaches each run to its kind and records with each placement the kind curve
+    /// the job would have booked, booking flat; `on` (the default) books that kind curve as a
     /// class curve is booked. Nothing is read under `--placement-curves off`. Needs
     /// `--agent-pool-config`.
-    #[arg(long, default_value = "shadow", value_parser = kind_curves)]
+    #[arg(long, default_value = "on", value_parser = kind_curves)]
     pub placement_kind_curves: KindCurves,
     /// Removed: a job whose class books by its curve waits until its curve fits, however long.
     /// Given with any value, the server refuses to start ([`WAIT_BOUND_REMOVED`]).
     #[arg(long, hide = true, value_name = "SECONDS")]
     pub curve_max_wait_seconds: Option<String>,
+    /// The hosts, among those `--curve-hosts` names (any, without it), that book memory by each
+    /// job's memory curve at its age, slot by slot, under `--placement-curves on` (`docs/design/memory-over-time.md`),
+    /// as host ids separated by commas (or the flag given again). Without the flag every host that
+    /// books by curve does; a list narrows it.
+    /// Refused at start are the names `--curve-hosts` refuses, and a host that a given
+    /// `--curve-hosts` does not name. Read in every mode. Needs `--agent-pool-config`.
+    #[arg(long, value_name = "HOST,...", value_delimiter = ',')]
+    pub memory_curve_hosts: Option<Vec<String>>,
 }
 
 /// Why `--curve-max-wait-seconds` and `server.curve_max_wait_seconds` are refused: the wait
@@ -85,8 +94,8 @@ fn kind_curves(text: &str) -> Result<KindCurves, String> {
         .ok_or_else(|| format!("placement_kind_curves must be off, shadow or on; got {text:?}"))
 }
 
-/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `shadow`
-/// when the key is absent (`None`).
+/// The mode of `server.placement_kind_curves` (`text`, read as the flag reads it): `on` when
+/// the key is absent (`None`).
 pub(crate) fn kinds_of(text: Option<&str>) -> Result<KindCurves, String> {
     text.map_or_else(|| Ok(KindCurves::default()), kind_curves)
 }
@@ -96,9 +105,14 @@ pub(crate) fn kinds_of(text: Option<&str>) -> Result<KindCurves, String> {
 /// a name given twice and a name that is not a host id, the refusal naming it; then a list that
 /// names none.
 pub(crate) fn hosts(names: Option<&[String]>) -> Result<CurveHosts, String> {
-    let Some(names) = names else {
-        return Ok(CurveHosts::default());
-    };
+    match names {
+        None => Ok(CurveHosts::default()),
+        Some(names) => named_hosts(names).map(CurveHosts::new),
+    }
+}
+
+/// The hosts `names` names, refused as [`hosts`] refuses a list that is given.
+fn named_hosts(names: &[String]) -> Result<BTreeSet<HostId>, String> {
     let mut named = BTreeSet::new();
     for name in names {
         if name.is_empty() {
@@ -111,8 +125,32 @@ pub(crate) fn hosts(names: Option<&[String]>) -> Result<CurveHosts, String> {
     }
     match named.is_empty() {
         true => Err("must name at least one".to_owned()),
-        false => Ok(CurveHosts::new(named)),
+        false => Ok(named),
     }
+}
+
+/// The hosts that book memory by their jobs' memory curves, the list of `--memory-curve-hosts` or
+/// `server.memory_curve_hosts`: every curve host when the list is not given (`None`), as
+/// [`MemoryCurveHosts::default`] books every host. A list given is
+/// read and refused as [`hosts`] refuses it; then the first host it names that `curve` does not
+/// book (a non-empty `--curve-hosts` list does not name it) is refused, naming it and
+/// `curve_name`, the flag or the key of that list.
+pub(crate) fn memory_hosts(
+    names: Option<&[String]>,
+    curve: &CurveHosts,
+    curve_name: &str,
+) -> Result<MemoryCurveHosts, String> {
+    let Some(names) = names else {
+        return Ok(MemoryCurveHosts::default());
+    };
+    let named = named_hosts(names)?;
+    if let Some(outside) = named.iter().find(|host| !curve.books(host)) {
+        return Err(format!(
+            "names {:?}, which {curve_name} does not name",
+            outside.as_str()
+        ));
+    }
+    Ok(MemoryCurveHosts::new(named))
 }
 
 /// Refuses the removed `--curve-max-wait-seconds` when `cli` gives it, whatever its value and
@@ -133,11 +171,14 @@ pub(crate) fn of_flags(cli: &Cli) -> Result<CurveSetting, StartupError> {
     let flags = &cli.curve;
     let hosts = hosts(flags.curve_hosts.as_deref())
         .map_err(|said| StartupError::new("--curve-hosts", said))?;
+    let memory_hosts = memory_hosts(flags.memory_curve_hosts.as_deref(), &hosts, "--curve-hosts")
+        .map_err(|said| StartupError::new("--memory-curve-hosts", said))?;
     Ok(CurveSetting {
         mode: cli.placement_curves,
         settings: CurveSettings {
             hosts,
             kinds: flags.placement_kind_curves,
+            memory_hosts,
         },
     })
 }
@@ -179,7 +220,7 @@ mod tests {
         assert_eq!(kind_curves("off"), Ok(KindCurves::Off));
         assert_eq!(kind_curves("shadow"), Ok(KindCurves::Shadow));
         assert_eq!(kind_curves("on"), Ok(KindCurves::On));
-        assert_eq!(kinds_of(None), Ok(KindCurves::Shadow));
+        assert_eq!(kinds_of(None), Ok(KindCurves::On));
         assert_eq!(kinds_of(Some("off")), Ok(KindCurves::Off));
         for bad in ["On", " on", "Shadow", ""] {
             assert_eq!(
@@ -225,6 +266,56 @@ mod tests {
         }
     }
 
+    /// Asserts the memory host list's answers: no list is every host; a list is the hosts it names;
+    /// with no curve list any name is accepted; with a curve list a name inside it is accepted
+    /// and the first name outside it, in id order, is refused by its whole text naming the
+    /// curve list as given; the same refusals as the curve list's (empty name, twice, not a
+    /// host id, empty list) come first. Catches a memory list that books no host when
+    /// absent, a check against the curve list that is skipped when there is none or reads the
+    /// wrong host, and a refusal that does not name the curve list.
+    #[test]
+    fn the_memory_host_list_is_read_like_the_curve_list_and_must_sit_inside_it() {
+        let h1 = HostId::new("h-1").unwrap();
+        let any = CurveHosts::default();
+        let none = memory_hosts(None, &any, "--curve-hosts").unwrap();
+        assert_eq!(none, MemoryCurveHosts::default());
+        assert!(none.books(&h1));
+        assert_eq!(none.named().count(), 0);
+        let named = memory_hosts(Some(list(&["h-9"]).as_slice()), &any, "--curve-hosts").unwrap();
+        assert!(named.books(&HostId::new("h-9").unwrap()));
+        assert!(!named.books(&h1));
+        let curve = hosts(Some(list(&["h-1", "h-2"]).as_slice())).unwrap();
+        let inside = memory_hosts(Some(list(&["h-2"]).as_slice()), &curve, "--curve-hosts");
+        assert!(inside.unwrap().books(&HostId::new("h-2").unwrap()));
+        let outside = list(&["h-3", "h-2", "h-4"]);
+        for (name, said) in [
+            (
+                "--curve-hosts",
+                "names \"h-3\", which --curve-hosts does not name",
+            ),
+            (
+                "server.curve_hosts",
+                "names \"h-3\", which server.curve_hosts does not name",
+            ),
+        ] {
+            let got = memory_hosts(Some(outside.as_slice()), &curve, name);
+            assert_eq!(got, Err(said.to_owned()), "{name}");
+        }
+        let cases = [
+            (list(&["a", ""]), "holds an empty name"),
+            (list(&["a", "a"]), "names \"a\" twice"),
+            (
+                list(&["Host"]),
+                "host id \"Host\" must be 1 to 63 characters of [a-z0-9._-]",
+            ),
+            (Vec::new(), "must name at least one"),
+        ];
+        for (names, said) in cases {
+            let got = memory_hosts(Some(names.as_slice()), &curve, "--curve-hosts");
+            assert_eq!(got, Err(said.to_owned()), "{names:?}");
+        }
+    }
+
     /// The curve setting of the command line `--placement-curves on` and `extra`, or the refusal.
     fn of_line(extra: &[&str]) -> Result<CurveSetting, String> {
         let mut line = vec![
@@ -254,19 +345,35 @@ mod tests {
             mode: Curves::On,
             settings: CurveSettings::default(),
         };
-        assert_eq!(on.settings.kinds, KindCurves::Shadow);
+        assert_eq!(on.settings.kinds, KindCurves::On);
         assert_eq!(none, on);
         let given = of_line(&["--curve-hosts", "h-1"]).unwrap();
         let hosts = CurveHosts::new([HostId::new("h-1").unwrap()].into_iter().collect());
-        assert_eq!(
-            given.settings,
-            CurveSettings {
-                hosts,
-                kinds: KindCurves::Shadow
-            }
-        );
+        let settings = CurveSettings {
+            hosts,
+            kinds: KindCurves::On,
+            memory_hosts: MemoryCurveHosts::default(),
+        };
+        assert_eq!(given.settings, settings);
         let said = of_line(&["--curve-hosts", "h-1,h-1"]).unwrap_err();
         assert_eq!(said, "--curve-hosts: names \"h-1\" twice");
+        let memory = of_line(&["--curve-hosts", "h-1,h-2", "--memory-curve-hosts", "h-2"]);
+        let books = memory.unwrap().settings.memory_hosts;
+        assert!(books.books(&HostId::new("h-2").unwrap()));
+        assert!(!books.books(&HostId::new("h-1").unwrap()));
+        let said = of_line(&["--memory-curve-hosts", "h-1,h-1"]).unwrap_err();
+        assert_eq!(said, "--memory-curve-hosts: names \"h-1\" twice");
+        let outside = [
+            "--curve-hosts",
+            "h-1",
+            "--memory-curve-hosts",
+            "h-3,h-2,h-1",
+        ];
+        let said = of_line(&outside).unwrap_err();
+        assert_eq!(
+            said,
+            "--memory-curve-hosts: names \"h-2\", which --curve-hosts does not name"
+        );
     }
 
     /// Asserts that the removed `--curve-max-wait-seconds` is refused with its whole text naming

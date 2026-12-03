@@ -41,12 +41,16 @@
 //!    (the configured number and one, for the supervisor itself), applies the profile, and
 //!    starts the program, which keeps the responsibility too, so the profile is the fence.
 //!    It says when the job started (its pid and audit session) and how it ended.
-//! 6. The removal ends the run's processes (`native/end.rs`), copies its declared outputs out
+//! 6. The removal ends the run's processes (`native/end.rs`), unmounts every file system
+//!    mounted at or below `exec/` (a run that asked for `local_mounts` may have left some),
+//!    copies its declared outputs out
 //!    of `exec/` into its scratch directory (`native/outputs.rs`), retires its account (every
 //!    process of the uid killed, its record and home deleted, its per-user folder emptied, all
 //!    shown gone) and marks the lease done (`native/remove.rs`). An account the pool cannot
 //!    show gone is held: the removal fails, and the lifecycle treats it as a failed removal.
 //!    Outputs that could not be copied fail it only as [`RuntimeError`] of its outputs.
+//!    The lifecycle has the removal made on a thread of its own (`native/removing.rs`), never
+//!    on its worker.
 //!
 //! A run whose start carried a sink, on a runtime given [`LiveLogs`]
 //! ([`NativeRuntime::with_live_logs`]), has its two log files uploaded while it runs and
@@ -98,7 +102,8 @@
 //! run's processes by the job's audit session and the account's uid (`native/end.rs`), and
 //! every later poll sweeps again until a sweep leaves none; only then is the job's end read
 //! (`native/remove.rs`). The lifecycle holds the wall limit and calls the stop; a silence of
-//! the server (`--silence-stop`) stops no native run that has begun.
+//! the server (`--silence-stop`) stops no native run that has begun, and the job bound (the
+//! server's silence limit less the stop grace and a margin) stops them all.
 //!
 //! The environment of a run is the agent's (the body's own `env`, or the bundle's rules
 //! applied to it, then `TMPDIR` and `JS_FILES_DIR`) with a job start's environment
@@ -117,6 +122,16 @@
 //! (`--native-network`) is `loopback` or above; under the ceiling `off` it has no network at
 //! all (`native/profile.rs`, `level`). A Mac has one loopback for every user, so a job can
 //! reach the host's own services on loopback and the listeners of the other jobs of the Mac.
+//!
+//! # Unix sockets and mounts
+//!
+//! A start at the network level `loopback_unix` gets loopback and, below its own run
+//! directory only, binding and connecting Unix sockets (`native/profile.rs`, `net_of`); the
+//! ceiling `loopback` admits it and the ceiling `off` refuses it (`native/network.rs`). A
+//! start with `local_mounts` may mount a file system at a directory strictly below its run
+//! directory, as its own user, whatever its level; every other run, and every other place,
+//! stays denied mounts. What a run mounted below `exec/` is unmounted when it is removed,
+//! before its outputs are read (`native/remove.rs`).
 //!
 //! A `stage` input is refused `native-unsupported`: this agent keeps no stage trees, and a
 //! job's inputs are mounts of host paths (`docs/design/job-rootfs.md`, D66).
@@ -148,6 +163,7 @@ mod pf;
 mod profile;
 mod put;
 mod remove;
+mod removing;
 mod run;
 mod settings;
 mod start;
@@ -172,8 +188,8 @@ use js_mac_session::full_disk_access::FullDiskAccess;
 use crate::bundle::Placer;
 use crate::egress::NetworkRefusal;
 use crate::lifecycle::{
-    Found, FsPrepared, JobFs, NativeRefusal, OutputsReport, RunHandle, RunSpec, Runtime,
-    RuntimeError, Status,
+    Found, FsPrepared, JobFs, NativeRefusal, OutputsReport, Removal, RunHandle, RunSpec, Runtime,
+    RuntimeError, Status, Wake,
 };
 use crate::logs::LiveLogs;
 use crate::mac_accounts::{Pool, Retired};
@@ -304,12 +320,29 @@ pub struct NativeRuntime {
     /// When a process started, by which a supervisor is known again after a restart
     /// (`native/adopt.rs`).
     start_of: StartOf,
+    /// What unmounts the file systems mounted at or below a run's directory when the run is
+    /// removed ([`NativeRuntime::with_unmounter`]); the pool's by default.
+    unmounter: Unmounter,
+    /// The removals under way off the lifecycle's worker (`native/removing.rs`).
+    removals: removing::Removals,
+    /// The name of the trees root among the mount roots (`--native-trees-root`), under which
+    /// every provider serves ([`NativeRuntime::with_trees_name`]).
+    trees_name: Option<String>,
 }
 
 /// Finds an account's own per-user temporary and cache folders (its uid's, below
 /// `/private/var/folders`), given the account and its home.
 pub type OwnFolders =
     Arc<dyn Fn(&crate::mac_accounts::Account, &Path) -> io::Result<Vec<PathBuf>> + Send + Sync>;
+
+/// Unmounts every file system mounted at or below a directory, the deepest first, and says in
+/// words which mount points it could not unmount.
+pub type Unmounter = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+/// The unmounts of `pool`, which a runtime with no pool has none of ([`Pool::unmount_below`]).
+fn pool_unmounter(pool: Option<Arc<Pool>>) -> Unmounter {
+    Arc::new(move |dir: &Path| pool.as_ref().map_or(Ok(()), |p| p.unmount_below(dir)))
+}
 
 /// A wall clock: milliseconds since the Unix epoch.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -349,7 +382,12 @@ impl NativeRuntime {
         gate(&config)?;
         let adopted = Self::adoptable(&config.journal);
         let pool = accounts::open(&config.accounts, config.full_disk_access, &adopted)?;
-        let own: OwnFolders = Arc::new(crate::mac_accounts::own_folders);
+        // Asked once for each slot: a later account of it has the kept folders checked again.
+        let known = Arc::new(crate::mac_accounts::user_dirs::KnownFolders::default());
+        let own: OwnFolders =
+            Arc::new(move |account: &crate::mac_accounts::Account, home: &Path| {
+                crate::mac_accounts::macos::own_folders_known(&known, account, home)
+            });
         Ok(Self::open_ungated(pool, launcher, config, term)?.with_own_folders(own))
     }
 
@@ -376,7 +414,7 @@ impl NativeRuntime {
     ///
     /// # Errors
     ///
-    /// None today; the signature is that of the other constructors.
+    /// The thread of the removal pool could not be made.
     #[doc(hidden)]
     pub fn open_ungated(
         pool: Option<Arc<Pool>>,
@@ -385,6 +423,8 @@ impl NativeRuntime {
         term: u64,
     ) -> Result<Self, RuntimeError> {
         let journal = Journal::new(&config.journal);
+        let unmounter = pool_unmounter(pool.clone());
+        let removals = removing::Removals::new().map_err(|why| fail(&"the removal pool", &why))?;
         Ok(Self {
             pool,
             launcher,
@@ -413,7 +453,22 @@ impl NativeRuntime {
             series: Series::default(),
             mono_us: system_mono_clock(),
             start_of: Arc::new(crate::mac_supervisor::macos::start_of),
+            unmounter,
+            removals,
+            trees_name: None,
         })
+    }
+
+    /// The same runtime with `name` as the name of the trees root among the mount roots
+    /// (`--native-trees-root`; the root itself is the one `config.mount_roots` marks): every
+    /// provider serves beneath it ([`Runtime::served_roots`]), and it is gone while no file
+    /// system is mounted on it ([`Runtime::gone_roots`]).
+    #[must_use]
+    pub fn with_trees_name(self, name: Option<String>) -> Self {
+        Self {
+            trees_name: name,
+            ..self
+        }
     }
 
     /// The account the last removal retired and what its retirement showed (the processes it
@@ -496,6 +551,15 @@ impl NativeRuntime {
     #[must_use]
     pub fn with_series(self, series: Series) -> Self {
         Self { series, ..self }
+    }
+
+    /// The same runtime, unmounting the file systems below a removed run's directory with
+    /// `unmounter` in place of the pool's. For tests, whose pool is over a fake host and has
+    /// nothing mounted; an agent never calls it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_unmounter(self, unmounter: Unmounter) -> Self {
+        Self { unmounter, ..self }
     }
 
     /// The same runtime, sweeping a run's processes from `table` in place of the Mac's own.
@@ -616,9 +680,19 @@ impl Runtime for NativeRuntime {
     }
 
     /// Ends the run's processes, copies its outputs, retires its account, and only then
-    /// reports outputs that could not be copied (`native/remove.rs`).
+    /// reports outputs that could not be copied (`native/remove.rs`), on the caller's thread.
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
         self.remove_run(id)
+    }
+
+    /// As [`Runtime::remove`], on the thread of the removal pool (`native/removing.rs`).
+    fn removing(&mut self, id: &RunHandle) -> Removal {
+        self.remove_off_worker(id)
+    }
+
+    /// The removal pool rings `wake` once a removal answered.
+    fn set_wake(&mut self, wake: Wake) {
+        self.removals.set_wake(wake);
     }
 
     /// Drops the leases an earlier process left whose job never started (`native/adopt.rs`).
@@ -741,6 +815,23 @@ impl Runtime for NativeRuntime {
 
     fn check_job_fs(&self, fs: &JobFs, host_ports: &[HostPort]) -> Result<(), NativeRefusal> {
         mounts::check(fs, host_ports)
+    }
+
+    /// The trees root while no file system is mounted on it, as the table of mounts says
+    /// ([`crate::native_fs::trees_unmounted`]): it is read at every step, and never the root
+    /// itself, which a provider's file system that hangs would hang.
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        let root = self.config.mount_roots.iter().find(|root| root.trees);
+        let gone = self.trees_name.as_ref().zip(root).and_then(|(name, root)| {
+            let table = crate::mac_accounts::macos::mounted();
+            crate::native_fs::trees_unmounted(&root.path, table).map(|why| (name.clone(), why))
+        });
+        gone.into_iter().collect()
+    }
+
+    /// The trees root: every provider of a Mac serves beneath it.
+    fn served_roots(&self) -> Vec<String> {
+        self.trees_name.iter().cloned().collect()
     }
 
     fn resolve_fs(&mut self, run_id: &str, _image: &str, fs: &JobFs, _now_ms: u64) -> FsPrepared {

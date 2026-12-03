@@ -38,9 +38,9 @@ native jobs run as, kills their processes and starts each job through its own su
 (`docs/design/mac-one-program.md`), so there is no helper program, no socket, no group for a
 socket and no pin of the agent's code hash.
 
-- The agent's plist names `--flags-file /etc/js-agent/flags` and `--token-file
-  /etc/js-agent/token`, and the fixed state root and scratch root. The host's
-  own values (`--server`, `--pool`, `--native-network`, `--native-accounts`,
+- The agent's plist names `--flags-file /etc/js-agent/flags` and the fixed state root
+  and scratch root. The host's own values (`--server`, `--pool`, `--host-cert`,
+  `--host-key`, `--native-network`, `--native-accounts`,
   `--native-account-range`, `--native-account-ready` and the `--native-pf-*` flags) are in
   `/etc/js-agent/flags`, which a per-group configuration package installs. The plist carries
   no server and no pool.
@@ -78,6 +78,10 @@ every exit, at most once in 30 seconds (`ThrottleInterval`). A refusal is read f
 It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
 `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256, and the
 supervisors and jobs it starts inherit the limit.
+It runs at nice -10 (`Nice`), so a Mac its jobs keep busy still takes a start at once. A child
+inherits its parent's nice, so a native job's supervisor, and `js-vmm lease` for a VM job, put
+themselves back at 0 before the job runs: the jobs run at 0, as they did before, and nothing caps
+their threads.
 
 `js-agent.pf-pool` keeps the pool's pf anchor loaded, which the agent checks at its start and
 before every job with the network `on` (see Network). Its plist is fixed too
@@ -100,15 +104,15 @@ installer and points its `current` link at the release, then runs the hook's `cu
 and `cleanup` (`/Library/Application Support/js-agent/bin/js-agent update-hook`), with the
 params of the manifest: the unit
 `js-agent`, the pf job `js-agent.pf-pool`, the state directory above, the release link
-under `/var/lib/hostkeeper/packages/js-agent`, the flags and token files, the state root and
+under `/var/lib/hostkeeper/packages/js-agent`, the flags file, the state root and
 the scratch root (the last names the host setup `prepare` makes, see "Not done yet"). A params
 table of an earlier release that still names `helper_unit` or `socket_group` is accepted and
 those keys are ignored.
 On a first install `prepare` finds no state directory and none of the directories above it
 (the package is not installed yet), and makes them: `js-agent` mode 0755 and `update` mode 0700,
-root's. A Mac joins by hostkeeper's host certificate: the flags file names it (`--host-cert`,
-`--host-key`, hostkeeper's copy under `/var/lib/hostkeeper/identity`), and then no token file is
-needed. The hook cordons and drains the agent, unless the running agent and the staged one both
+root's. A Mac joins by hostkeeper's host certificate alone: the flags file names it (`--host-cert`,
+`--host-key`, hostkeeper's copy under `/var/lib/hostkeeper/identity`: `host.crt` and
+`host.key`), and `prepare` defers a first install whose flags file names none. The hook cordons and drains the agent, unless the running agent and the staged one both
 print `native-handover` on the `stops:` line of `js-agent --version`, the agent's plist does not
 change and the flags file does not turn the VM backend on (`--vm-driver`): then it places no
 cordon and waits for no job, and the cutover writes the file `handover` in the agent's state root
@@ -228,13 +232,15 @@ with the params
 ```
 unit = "js-agent"
 flags_file = "/etc/js-agent/flags"
-token_file = "/etc/js-agent/token"
 state_root = "/var/db/js-agent/state"
 state_dir = "/var/db/js-agent-config"
 cutover_timeout_secs = 420
 verify_timeout_secs = 300
 rollback_timeout_secs = 420
 ```
+
+(A manifest issued before hosts were identified by their certificate alone still names
+`token_file`; the hook accepts the key and ignores it.)
 
 The hook keeps the files the package replaces in `/var/db/js-agent-config/kept` and puts them
 back in `rollback`, as the Linux package's section describes; a first install's copy stays there
@@ -373,7 +379,9 @@ Known limits:
   start (`--native-network: on needs the pf anchor of the pool in force`) until launchd starts it
   again.
 - The package carries no host setup. The update hook's `prepare` makes it on the Mac, as
-  root, from its param `scratch_root`: the agent's state root `/var/db/js-agent/state` and a scratch root
+  root, from its param `scratch_root`, and the agent's start makes whatever of it is missing
+  (the state root, the mount point, the volume with its quota, the scratch root), so a Mac the
+  hook has not set up starts all the same: the agent's state root `/var/db/js-agent/state` and a scratch root
   `/var/db/js-agent/scratch/runs` on an APFS volume of its own (`js-agent-scratch`), as the agent
   requires. The volume is mounted on `/var/db/js-agent/scratch` (root's, 0711), the scratch root's
   parent, so that the bundle store `/var/db/js-agent/scratch/bundles` (made by the agent at its

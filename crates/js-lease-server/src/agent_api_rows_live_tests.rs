@@ -121,6 +121,8 @@ async fn a_hello_whose_row_another_process_took_first_is_host_live() {
         agent_process: Some("proc-a".to_owned()),
         agent_version: None,
         swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
     };
     let other = &world.jobs;
     let between = || {
@@ -129,7 +131,7 @@ async fn a_hello_whose_row_another_process_took_first_is_host_live() {
             .expect("the other server's hello is written first");
     };
     let body = Ok(hello_by("host-a", "proc-b"));
-    let refused = serve_hello(&server.agents, server.who.clone(), None, body, &between).await;
+    let refused = serve_hello(&server.agents, "host-a", body, &between).await;
     let refused = refused.expect_err("refused");
     assert_eq!(said(&refused), (409, "host-live"));
     let row = world.row("host-a");
@@ -139,7 +141,7 @@ async fn a_hello_whose_row_another_process_took_first_is_host_live() {
     );
 
     let body = Ok(hello_by("host-a", "proc-a"));
-    let welcome = serve_hello(&server.agents, server.who.clone(), None, body, &|| ());
+    let welcome = serve_hello(&server.agents, "host-a", body, &|| ());
     let Json(welcome) = welcome.await.expect("the row's own process");
     assert_eq!(welcome.epoch, 2);
     assert_eq!(server.holds("host-a"), Some(2));

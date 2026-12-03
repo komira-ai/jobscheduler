@@ -18,6 +18,8 @@ const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012
 /// A job start with every field set.
 fn start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image: format!("ubuntu:24.04@{DIGEST}"),
@@ -75,6 +77,7 @@ fn job_result() -> JobResult {
 
 fn held_job() -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: "job-1".into(),
         state: HeldState::ExitedUnacked,
         result: Some(job_result()),
@@ -181,6 +184,7 @@ fn job_messages_have_the_documented_wire_form() {
         })
     );
     let running = HeldJob {
+        memory_bytes: None,
         job_id: "job-2".into(),
         state: HeldState::Running,
         result: None,
@@ -372,6 +376,7 @@ fn an_overlong_job_listing_is_refused() {
     let jobs = |n: usize| -> Vec<HeldJob> {
         (0..n)
             .map(|i| HeldJob {
+                memory_bytes: None,
                 job_id: format!("j{i}"),
                 state: HeldState::Running,
                 result: None,
@@ -755,6 +760,7 @@ fn run_body() -> js_agent_wire::RunSpec {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
     }
 }
 

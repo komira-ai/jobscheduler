@@ -15,6 +15,7 @@ pub fn hello(host: &str, shape: &Shape) -> Hello {
         pool: "pool".into(),
         agent_version: "0.1.0".into(),
         swap_bytes: None,
+        agent_start_secs: None,
         instance: None,
         shape: WireShape {
             cpu_millis: resources.cpu_millis(),
@@ -30,7 +31,6 @@ pub fn hello(host: &str, shape: &Shape) -> Hello {
         labels: BTreeMap::new(),
         phase: Phase::Serving,
         held: Vec::new(),
-        accepts_host_credential: false,
         identity: None,
     }
 }

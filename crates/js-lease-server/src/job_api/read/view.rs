@@ -26,6 +26,8 @@
 //! - A layer or a mount from a provider shows its provider's name and its ref as recorded; the
 //!   `mount-provider.<name>` capabilities a submit records beside them have no field and are not
 //!   shown.
+//! - The `unix-sockets` and `local-mounts` capabilities a submit records for a native job are
+//!   shown as its `native` options, which are absent when the job holds neither.
 //! - A job without an image (a root of layers alone) shows an empty image.
 //! - The record keeps every mode, propagation and protocol of a job's mounts and host ports
 //!   in its explicit form, and every host port's job port, as a submit recorded them: they are
@@ -50,7 +52,7 @@
 use std::time::Duration;
 
 use js_agent_wire::{HostPort, JobMount, Layer, MountMode, MountSource, PortProtocol, Propagation};
-use js_caps::XCODE;
+use js_caps::{LOCAL_MOUNTS, UNIX_SOCKETS, XCODE};
 use js_jobs::{
     Attempt, AttemptOutcome, CallbackState, CallbackStatus, Isolation, JobCallback, JobEvent,
     JobRecord, JobResult, JobSpec, JobState, LostCause, Needs, NetworkPolicy, ResourceUsage,
@@ -223,6 +225,16 @@ fn capability(spec: &JobSpec, key: &str) -> Option<String> {
     spec.constraints.capabilities.get(key).cloned()
 }
 
+/// The native options the `unix-sockets` and `local-mounts` capabilities of `spec` state;
+/// `None` when it holds neither.
+fn native(spec: &JobSpec) -> Option<v1::NativeOptions> {
+    let options = v1::NativeOptions {
+        unix_sockets: capability(spec, UNIX_SOCKETS).is_some(),
+        local_mounts: capability(spec, LOCAL_MOUNTS).is_some(),
+    };
+    (options.unix_sockets | options.local_mounts).then_some(options)
+}
+
 /// The accelerator the `accelerator.*` capabilities of `spec` state; `None` when they state
 /// none.
 fn accelerator(spec: &JobSpec) -> Option<v1::Accelerator> {
@@ -349,6 +361,7 @@ fn spec(id: &str, spec: &JobSpec, priority: i32) -> v1::JobSpec {
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect(),
         host_ports: spec.host_ports.iter().map(host_port).collect(),
+        native: native(spec),
         layers: spec.layers.iter().map(layer).collect(),
         mounts: spec.mounts.iter().map(mount).collect(),
         history_key: spec

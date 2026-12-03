@@ -16,7 +16,9 @@ use js_registry::WholeNodeConfig;
 use js_state::{Cond, Store, StoreTime, Txn};
 use js_types::{Clock, JobEventKind};
 
-use super::job_rig::{FakeAgent, Rig, START_MS, spec, starts, stops, whole_over, whole_rig};
+use super::job_rig::{
+    FakeAgent, Rig, START_MS, spec, spec_once, starts, stops, whole_over, whole_rig,
+};
 use crate::job_pass::store_time;
 
 pub(super) const SECOND: Duration = Duration::from_secs(1);
@@ -123,6 +125,21 @@ pub(super) async fn run_share(rig: &Rig, agent: &mut FakeAgent, id: &str, wall_s
 /// job is placed with its allocation, and the agent has been told to prepare.
 pub(super) async fn prepare(rig: &Rig, agent: &mut FakeAgent, id: &str) -> JobId {
     prepare_timed(rig, agent, id).await.0
+}
+
+/// [`prepare`] for a job that asks for one attempt (`spec_once`), which the loss of its host ends
+/// where the farm would requeue a job with no retry policy.
+async fn prepare_once(rig: &Rig, agent: &mut FakeAgent, id: &str) -> JobId {
+    let spec = JobSpec {
+        needs: Needs::WholeHost,
+        wall_limit_secs: 600,
+        ..spec_once()
+    };
+    let job = queue(rig, id, spec);
+    place_all(rig);
+    beat(rig, agent).await;
+    assert_eq!(agent.phase, Phase::Preparing);
+    job
 }
 
 /// [`prepare`], with the time of the beat the agent began preparing at: the beat is the host's
@@ -654,11 +671,13 @@ async fn a_hello_restarts_the_prepare_of_a_placed_whole_host_job() {
 /// job keeps its state and its allocation, whose prepare deadline is not moved, and the host
 /// goes on being named; when the agent restarted and lists nothing, the job is lost and its
 /// allocation freed, and it is not requeued. It catches a hello that restarts the prepare of a
-/// running job, one that requeues it or frees its host, and a loss of a job the host lists.
+/// running job, one that requeues it or frees its host, and a loss of a job the host lists. The
+/// job asks for one attempt (`spec_once`): with no retry policy the farm would requeue it when the
+/// restarted agent loses it.
 #[tokio::test]
 async fn a_hello_does_not_reset_a_running_whole_host_job() {
     let (mut rig, mut agent) = served("whole_hello_running");
-    let job = prepare(&rig, &mut agent, "job-w").await;
+    let job = prepare_once(&rig, &mut agent, "job-w").await;
     agent.report_ready();
     beat(&rig, &mut agent).await;
     assert_eq!(rig.job(&job).state, JobState::Starting);

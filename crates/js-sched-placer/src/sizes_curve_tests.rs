@@ -19,7 +19,8 @@ fn now() -> FarmTime {
     FarmTime::from_millis(5_000_000)
 }
 
-/// A history in mode `curves` over one host of 88 cores (a class books at most 22 of them).
+/// A history in mode `curves` over one host of 88 cores (a class's flat number is at most 22 of
+/// them, its curve at most all 88).
 fn sizes_in(curves: Curves) -> JobSizes {
     let mut sizes = JobSizes::new().with_curves(curves);
     sizes.set_bounds(bounds_of([Capacity::new(88_000, 256 * GIB)]));
@@ -33,7 +34,7 @@ fn bursting() -> Vec<u16> {
 }
 
 /// Asserts the curve a class of 24 runs books under `on`: its mean per
-/// 2 s slot held to a quarter core and to a quarter of the host (22 cores of 88)
+/// 2 s slot held to a quarter core and to the host's cores (22 cores, as its runs used)
 /// at the two slots the burst is in (the seconds 20 to 23), a quarter core in every other slot
 /// and in the slot from 128 s on, which no run's CPU rises in. Catches a curve read in any other
 /// unit, one not held to the least booking, and one that books the slots of another age.
@@ -52,6 +53,33 @@ fn a_class_of_many_runs_books_its_curve_on_the_slots_of_its_burst() {
         .collect();
     assert_eq!(booked, [250, 250, 22_000, 22_000, 250, 250, 250]);
     assert_eq!(curve.peak(), 22_000);
+}
+
+/// Asserts that a curve books what its class's runs used at each slot, above a quarter of the
+/// host, and never more than the largest host's cores: a class whose runs burst to 60 cores
+/// books 60 000 m in its burst slots over hosts of 88 cores, and one whose runs burst to all 88
+/// books 88 000 m (the boundary); over hosts of 16 cores at most, the same class books 16 000 m
+/// there. Its slots outside the burst book a quarter core, as its runs used. Catches a curve held
+/// to a quarter of the host (22 000 m at the burst), which let compiles that use every core fit
+/// four to a host and ask for four times its cores, and a curve booked above every host's cores.
+#[test]
+fn a_curve_books_its_runs_burst_up_to_the_largest_hosts_cores() {
+    for (burst, cores, booked) in [
+        (960, 88_000, 60_000),
+        (1408, 88_000, 88_000),
+        (960, 16_000, 16_000),
+    ] {
+        let tables = Tables::new();
+        let mut sizes = JobSizes::new().with_curves(Curves::On);
+        sizes.set_bounds(bounds_of([Capacity::new(cores, 256 * GIB)]));
+        teach(&mut sizes, &tables, ("wide", 24), &burst_at(20, burst, 140));
+        let job = queued_of(&tables, "next", "wide");
+        let key = JobSizes::key_of(&job);
+        let curve = sizes.curve_of(&key, 750, now()).expect("it has runs");
+        let slots = [9, 10, 11, 12].map(|slot| curve.booking(slot));
+        assert_eq!(slots, [250, booked, booked, 250], "{burst} on {cores}");
+        assert_eq!(curve.peak(), booked, "{burst} on {cores}");
+    }
 }
 
 /// Asserts a class books a curve from its first clean run, not its flat number: the run's burst

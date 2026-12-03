@@ -32,10 +32,12 @@ pub(crate) use claims::{claim, report};
 /// agents of an update on a host with an egress ceiling: the one it stops leaves the runs'
 /// network wiring in place, and the one it starts adopts it; and `in-place`: SIGHUP to the main
 /// process, with a handover request in the state root, hands the runs over and runs the program
-/// again in the same process, so the unit is not stopped and systemd starts nothing.
+/// again in the same process, so the unit is not stopped and systemd starts nothing; and
+/// `drain-bound`: a drain that finds the update hook's bound in the state root stops the runs
+/// once it has passed (see [`crate::lifecycle::drain_bound`]).
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place"
+    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound"
 );
 
 /// The one warning of an agent that runs its jobs through the container engine.
@@ -157,6 +159,18 @@ pub struct Flags {
     /// gid above 0. The agent stays root. Required with the crun runtime, and needs it.
     #[arg(long, value_name = "USER")]
     pub job_user: Option<String>,
+    /// Bytes of memory the kernel keeps for the agent itself, so that it is not reclaimed
+    /// and stalled when the jobs or another process take nearly all of the host's memory:
+    /// written to the `memory.min` of the agent's leaf cgroup, `<unit>/supervisor` (the
+    /// agent and each container's crun supervisor, never a job), when the crun runtime sets
+    /// its cgroups up. The kernel protects the leaf no further than the `memory.min` of the
+    /// unit and of its slice, so set `MemoryMin=` on both to at least this much; the agent
+    /// logs the value at start and warns, naming the cgroup, when one above the leaf holds
+    /// less. At most the host's memory (`MemTotal` of `/proc/meminfo`); by default 0, which
+    /// keeps nothing. No job is limited by it: the leases get no `memory.max`. Needs the crun
+    /// runtime.
+    #[arg(long, value_name = "BYTES")]
+    pub supervisor_memory_min: Option<u64>,
     /// A character device a job of the crun runtime that booked a GPU is given, by its
     /// absolute path below `/dev`; repeatable. A path with `{index}` (`/dev/nvidia{index}`)
     /// is the node of one GPU, given for each GPU index the job booked and for no other; a
@@ -247,11 +261,22 @@ pub struct Flags {
     /// (`--container-bin`) always has network none.
     #[arg(long, value_name = "none|allow-list|open")]
     pub egress: Option<String>,
-    /// An endpoint an `allow-list` job may reach, `IPV4:PORT` or `CIDR:PORT` (TCP; a prefix
-    /// of 24 to 32, outside 169.254.0.0/16 and the pool); repeatable, at most 16; at least
-    /// one is required by `--egress allow-list`, none by `--egress open`.
+    /// An endpoint an `allow-list` job of no class may reach, `IPV4:PORT` or `CIDR:PORT` (TCP;
+    /// a prefix of 24 to 32, outside 169.254.0.0/16 and the pool); repeatable, at most 16; with
+    /// `--egress allow-list` at least one of this and `--egress-target-allow` is required, none
+    /// with `--egress open`.
     #[arg(long, value_name = "IP:PORT")]
     pub egress_allow: Vec<String>,
+    /// An endpoint a job of the class `target` (a build target's job, which the server marks
+    /// in its start) may reach at the level `allow-list`, in place of the `--egress-allow` list,
+    /// which such a job never reaches: `IPV4:PORT` or `CIDR:PORT` (TCP; a prefix of 24 to 32,
+    /// outside 169.254.0.0/16 and the pool); repeatable, at most 16, none by default (a
+    /// `target` job then reaches nothing, resolvers included). The `--egress-dns` resolvers are
+    /// the class's too. An address, never a name. Needs `--egress allow-list` or `open`; with
+    /// `allow-list` at least one of this and `--egress-allow` is required. The hello reports
+    /// the capability `egress-target` under either ceiling.
+    #[arg(long, value_name = "IP:PORT")]
+    pub egress_target_allow: Vec<String>,
     /// A resolver a job with a network may ask (UDP and TCP, port 53), and the only
     /// nameserver of its `/etc/resolv.conf`; an IPv4 address, repeatable, at most 4. Without
     /// one a job resolves no name. Needs `--egress allow-list` or `open`.
@@ -347,12 +372,16 @@ impl Flags {
     /// both builds take, [`crate::host_ports::HostPortFlags`]); `--allow-host-jobs` and
     /// `--egress` above none are refused where the jobs are made ([`HOST_JOBS_NEED_CRUN`]).
     #[must_use]
-    pub fn crun_flags(&self) -> [(&'static str, bool); 7] {
+    pub fn crun_flags(&self) -> Vec<(&'static str, bool)> {
         let [device, mount, env] = self.gpu_flags();
-        [
+        vec![
             ("--crun-bin", self.crun_bin.is_some()),
             ("--image-budget-gib", self.image_budget_gib.is_some()),
             ("--job-user", self.job_user.is_some()),
+            (
+                "--supervisor-memory-min",
+                self.supervisor_memory_min.is_some(),
+            ),
             device,
             mount,
             env,
@@ -395,6 +424,10 @@ impl Flags {
             ("--taint-recheck-ms", self.taint_recheck_ms.is_some()),
             ("--egress", self.egress.is_some()),
             ("--egress-allow", !self.egress_allow.is_empty()),
+            (
+                "--egress-target-allow",
+                !self.egress_target_allow.is_empty(),
+            ),
             ("--egress-dns", !self.egress_dns.is_empty()),
             (
                 "--egress-forward-port",
@@ -581,6 +614,12 @@ pub(crate) fn check(
     let passthrough = crun::GpuPassthrough::from_cli(os, gpus, crun::read_node);
     let passthrough = passthrough.map_err(|why| usage(why.to_string()))?;
     let budget = disk::image_budget_bytes(os.image_budget_gib).map_err(Failure::Usage)?;
+    let memory = || {
+        let text = crate::FileReader::read(services.files, "/proc/meminfo");
+        text.and_then(|text| crate::facts::meminfo_total(&text))
+    };
+    let reserve = supervisor_memory_min(os.supervisor_memory_min, &memory);
+    let reserve = reserve.map_err(Failure::Usage)?;
     let host = services.machine.crun_host();
     let ready = crun_host::start(cli, &host, services.commands);
     let ready = ready.map_err(|why| usage(format!("{why}\n{NOT_READY}")))?;
@@ -590,11 +629,40 @@ pub(crate) fn check(
     let settings = ready
         .settings(image_allow)
         .with_log_file_cap(cli.log_file_cap);
-    let settings = settings.with_image_budget(budget);
+    let settings = settings
+        .with_image_budget(budget)
+        .with_supervisor_memory_min(reserve);
     Ok(Start {
         crun: Some(settings.with_gpus(passthrough)),
         toolkit: None,
     })
+}
+
+/// `--supervisor-memory-min` checked against the host's memory in bytes, which `memory` reads
+/// (`MemTotal` of `/proc/meminfo` on a machine): the bytes to keep for the agent, 0 when the
+/// flag is not given. The memory is read only for a value above 0.
+///
+/// # Errors
+///
+/// The value is above the host's memory, or the host's memory cannot be read; the text names
+/// the flag.
+fn supervisor_memory_min(
+    given: Option<u64>,
+    memory: &dyn Fn() -> Result<u64, String>,
+) -> Result<u64, String> {
+    let Some(bytes) = given.filter(|bytes| *bytes > 0) else {
+        return Ok(0);
+    };
+    let total = memory().map_err(|why| {
+        format!("--supervisor-memory-min: the host's memory cannot be read: {why}")
+    })?;
+    match bytes <= total {
+        true => Ok(bytes),
+        false => Err(format!(
+            "--supervisor-memory-min: {bytes} is above the host's {total} bytes of memory \
+             (MemTotal of /proc/meminfo)"
+        )),
+    }
 }
 
 /// The jobs of a Linux agent, made from the flags of [`Flags`] by [`jobs`].
@@ -782,6 +850,7 @@ fn egress_of(os: &Flags, crun: bool) -> Result<crate::egress::Config, String> {
     let config = Config::from_flags(&Flags {
         mode: os.egress.as_deref(),
         allow: &os.egress_allow,
+        target_allow: &os.egress_target_allow,
         dns: &os.egress_dns,
         forward_ports: &os.egress_forward_port,
         pool: os.egress_pool.as_deref(),
@@ -845,6 +914,10 @@ pub(crate) fn warn(local: &Local, err: &mut dyn Write) {
 /// A run files root must be on a `tmpfs`: a run's files hold secrets that must not reach a
 /// disk.
 pub(crate) const RUN_FILES_ON_TMPFS: bool = true;
+
+/// A `--mount-root-ro` must be there when the agent starts: the crun runtime opens every root
+/// then ([`crate::lifecycle::MountRoots::of_flags`]).
+pub(crate) const READ_ONLY_ROOTS_WAIT: bool = false;
 
 /// The runtime of `build` on the machine itself: `crun` for a crun plan, the container
 /// engine's command line otherwise.
@@ -917,3 +990,7 @@ pub(crate) fn checks(
 /// Why the heartbeat carries no load.
 const NO_ACTIONS_CGROUP: &str =
     "usage: --actions-cgroup is not given: the heartbeat carries no load";
+
+#[cfg(test)]
+#[path = "linux_tests.rs"]
+mod tests;

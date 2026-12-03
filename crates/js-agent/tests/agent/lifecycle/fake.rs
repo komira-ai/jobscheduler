@@ -206,10 +206,10 @@ impl FakeRuntime {
         });
     }
 
-    /// From now on `check_image` refuses every start named by its image with `code` and `why`,
-    /// as the Mac runtime does without a bundle store.
-    pub fn refuse_images(&self, code: &'static str, why: &str) {
-        self.state.borrow_mut().image_refusal = Some((code, why.to_owned()));
+    /// From now on `check_image` refuses every start named by its image with the code and why
+    /// of `refusal`, as a Mac does without a bundle store or while it fetches one; `None`: none.
+    pub fn refuse_images(&self, refusal: Option<(&'static str, &str)>) {
+        self.state.borrow_mut().image_refusal = refusal.map(|(code, why)| (code, why.to_owned()));
     }
 
     /// From now on `check_native` refuses every body with `code` and `why`; the runtime runs
@@ -647,17 +647,7 @@ impl Runtime for FakeRuntime {
     }
 
     fn resolve_fs(&mut self, run_id: &str, image: &str, fs: &JobFs, _now_ms: u64) -> FsPrepared {
-        self.log.borrow_mut().push(format!(
-            "resolve {run_id} ({} layers, {} mounts, image {image:?})",
-            fs.layers.len(),
-            fs.mounts.len()
-        ));
-        self.state
-            .borrow_mut()
-            .looked_up
-            .insert(run_id.to_owned(), fs.clone());
-        let answer = self.script().resolved.get(run_id).cloned();
-        answer.unwrap_or(FsPrepared::Ready)
+        self.resolved(run_id, image, fs)
     }
 
     fn assemble_fs(&mut self, run_id: &str, _now_ms: u64) -> FsPrepared {
@@ -680,6 +670,14 @@ impl Runtime for FakeRuntime {
     fn mounts_of(&self, run_id: &str) -> Option<PathBuf> {
         let state = self.state.borrow();
         Some(state.fs.as_ref()?.mounts.as_ref()?.join(run_id))
+    }
+
+    fn gone_roots(&mut self, _now_ms: u64) -> BTreeMap<String, String> {
+        self.roots_gone_now()
+    }
+
+    fn served_roots(&self) -> Vec<String> {
+        self.roots_served()
     }
 
     fn input_failure(&self, id: &RunHandle) -> Option<String> {

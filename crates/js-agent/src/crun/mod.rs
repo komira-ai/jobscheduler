@@ -67,7 +67,9 @@
 //! lease of this agent's name that no sidecar records. The module `adopt` has the checks, and
 //! [`CrunRuntime::swept`] the [`SweepReport`] of what was done. A sidecar of another agent,
 //! or one that is not well formed, is left alone and reported, so two agents on one host
-//! never remove each other's leases.
+//! never remove each other's leases. The ledger syncs nothing to the disk: a sidecar of this
+//! agent that a host's stop left torn (empty, zeroes or JSON cut short) is not malformed, and
+//! its lease is removed by its name (the module `ledger`, Durability).
 //!
 //! A pass that cannot remove a lease keeps its sidecar, and the next start tries again.
 //! A single leftover is removed by its run id with [`CrunRuntime::remove_orphan`] (and
@@ -222,6 +224,7 @@ mod remove;
 mod rootfs;
 mod settings;
 mod spec;
+mod stop_all;
 #[cfg(test)]
 mod tests;
 mod whereabouts;
@@ -732,9 +735,10 @@ impl Runtime for CrunRuntime {
         if run.try_end().is_some() {
             return Ok(());
         }
-        // A SIGTERM that fails (the container is not made yet, or already over) is not
-        // the stop's failure: the wait below ends at once for a container that is over,
-        // and the kill does the rest for one that is not.
+        // A SIGTERM finds nothing to signal (and succeeds) for a container that is not
+        // made yet or already over: the wait below ends at once for one that is over, and
+        // the kill does the rest for one that is not. One that fails (after a short wait for
+        // a state being removed) is not the stop's failure either.
         // Nor is a `crun kill` that does not answer within the call limit (it is dropped,
         // which kills it): the cgroup kill below does the rest.
         let _ = rt
@@ -750,6 +754,11 @@ impl Runtime for CrunRuntime {
             .map_err(|why| RuntimeError::new(format!("kill the lease's cgroup: {why}")))?;
         rt.block_on(async { tokio::time::timeout(kill_wait, run.wait()).await })
             .map_err(|_| RuntimeError::new(format!("{} still runs after its kill", spec.name)))
+    }
+
+    /// Every container at once, with one grace for all (the module `stop_all`).
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        self.stop_together(ids, grace)
     }
 
     /// Removes the container and everything its lease made on the caller's thread (the

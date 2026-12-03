@@ -144,6 +144,7 @@ fn a_run_beside_an_image_is_refused_on_a_container_agent() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
     });
     spec.os = Some(js_types::Os::Linux);
     spec.arch = Some(js_types::Arch::X86_64);
@@ -178,6 +179,7 @@ fn native_job_is_refused_while_the_agent_has_no_native_runtime() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         network: js_agent_wire::NetworkLevel::Off,
+        local_mounts: false,
         ports: Vec::new(),
     });
     let events = h.start(spec);
@@ -469,9 +471,9 @@ fn a_container_that_vanishes_ends_its_job() {
 }
 
 /// The refused starts `x0`, `x1`, ... the agent holds before its entries reach what a
-/// heartbeat lists: an entry weighs 39 bytes and its id, so `x0` to `x9` take 410, `x10` to
-/// `x99` 3,780, and 474 more of 43 bytes fit the 24,576 the entries may take (24,572 in all).
-const HELD_SHORT: usize = 574;
+/// heartbeat lists: an entry weighs 62 bytes and its id, so `x0` to `x9` take 640, `x10` to
+/// `x99` 5,850, and 274 more of 66 bytes fit the 24,576 the entries may take (24,574 in all).
+const HELD_SHORT: usize = 374;
 
 /// Asserts that starts that are refused cannot grow what the agent holds past what a
 /// heartbeat can list, whatever the wire's count caps allow: of [`MAX_HELD`] refused starts
@@ -498,15 +500,14 @@ fn refused_starts_cannot_outgrow_the_wire_limits() {
     assert_eq!(super::held(&h.life).len(), HELD_SHORT);
     let carried = super::results(&h.life).len();
     assert!(carried > 0 && carried < HELD_SHORT, "{carried}");
-    spec.run_id = "extra".to_owned();
-    spec.lease_id = "lease-extra".to_owned();
-    assert_eq!(names(&h.start(spec.clone())), ["skipped extra Full"]);
+    // `ex` weighs as `x0` does (64 bytes): it fits the room the acknowledgement of `x0`
+    // leaves (66 bytes), and not the 2 bytes left before it.
+    spec.run_id = "ex".to_owned();
+    spec.lease_id = "lease-ex".to_owned();
+    assert_eq!(names(&h.start(spec.clone())), ["skipped ex Full"]);
     assert_eq!(super::held(&h.life).len(), HELD_SHORT);
     h.ack("x0", "ACCEPTED");
-    assert_eq!(
-        names(&h.start(spec)),
-        ["refused extra host-jobs-not-allowed"]
-    );
+    assert_eq!(names(&h.start(spec)), ["refused ex host-jobs-not-allowed"]);
     assert_eq!(super::held(&h.life).len(), HELD_SHORT);
 }
 

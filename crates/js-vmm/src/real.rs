@@ -16,9 +16,26 @@ use crate::spec::{Event, SHUTDOWN_COMMAND, VmSpec};
 use crate::system::{Clock, OfflineFile, Poll, RealClock, Signature, System, VmProcess};
 use crate::{offline, signature, vz};
 
+/// Puts this process's nice back at 0 when it is below 0, and leaves one at or above 0 as it
+/// is (only root may lower it). The macOS agent runs at nice -10 (its plist's `Nice`) to stay
+/// ahead of its jobs, and a child inherits its parent's nice: `lease`, which the agent starts,
+/// calls this first, so it and the VM helpers it starts (`vm-run`, which inherit from it) run
+/// their VM's job at 0, behind the agent, as a native job's supervisor does for its job.
+///
+/// # Errors
+/// The nice could not be read or set.
+pub(crate) fn behind_the_agent() -> std::io::Result<()> {
+    if rustix::process::getpriority_process(None)? < 0 {
+        rustix::process::setpriority_process(None, 0)?;
+    }
+    Ok(())
+}
+
+/// The system that drives the real hypervisor helper, files and clock.
 pub struct RealSystem;
 
 impl RealSystem {
+    /// Makes the real system.
     #[must_use]
     pub fn new() -> Self {
         Self

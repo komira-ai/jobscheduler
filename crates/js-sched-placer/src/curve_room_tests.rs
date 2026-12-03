@@ -15,12 +15,11 @@ use js_types::{HostId, Resources, Shape};
 use super::{LiveJob, leaves_cpu, reading as folded};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
-    burst_at, busy_until, queued_falling_back, queued_of, run_booking, spec_of_class, teach,
-    without_series,
+    burst_at, busy_until, queued_of, run_booking, spec_of_class, teach, without_series,
 };
 
 #[path = "curve_room_fade_tests.rs"]
@@ -32,18 +31,15 @@ mod unread;
 /// The farm time of the walks, in milliseconds.
 pub(super) const NOW_MS: u64 = 5_000_000;
 
-const MIB: u64 = 1 << 20;
+pub(super) const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The cores a host of the tests has, times the slack: 96 800 m.
 const LIMIT: u64 = 96_800;
 
 /// A host of 88 cores and 256 GiB.
-fn shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+pub(super) fn shape() -> Shape {
+    capped_shape(88_000, 256 * GIB)
 }
 
 /// An engine in mode `curves` that books by curve as `curve` says, over the hosts `names`.
@@ -156,7 +152,12 @@ pub(super) fn refusal(
 
 /// Each host of `names`, with three running jobs of 20 000 m with no class (60 000 m) and a job
 /// of `early` a second old; `early` and `late` taught. A job of either, flat, is 1000 m.
-fn bursts(settings: Settings, curve: CurveSettings, names: &[&str], tables: &Tables) -> Engine {
+pub(super) fn bursts(
+    settings: Settings,
+    curve: CurveSettings,
+    names: &[&str],
+    tables: &Tables,
+) -> Engine {
     let mut engine = engine_in(settings, curve, names);
     teach_bursts(&mut engine, tables);
     let early = queued_of(tables, "model", "early");
@@ -435,12 +436,12 @@ fn a_class_with_11_usable_series_books_its_curve_as_with_12() {
 
 /// Asserts the pure parts of the reading as `(booked, above, below)`, each term on its own: what
 /// the scheduler books (every lease and the VMs, with no reading in it) beyond the jobs' flat
-/// numbers (`bookings - flat_sum`); the reading and the VMs beyond the started jobs' charges, and
-/// below the charges of the jobs a reading covers (one of the two is 0); with no usable
+/// numbers (`bookings - flat_sum`); the reading and the VMs beyond the charges of the jobs it holds
+/// (`seen`), and below those of them that book a curve (one of the two is 0); with no usable
 /// reading nothing is below and only the VMs can be above; each term saturates at 0 and at the
-/// top; and the jobs no reading covers yet are never lowered: of 20 started and 6 read, `below`
+/// top; and the jobs no reading covers yet are never lowered: of 20 seen and 6 read, `below`
 /// is 0 with none covered, 4 with 10 covered (10 - 6), 14 with all 20 covered, 0 with 6 covered
-/// (all of it is what is read) and with 5, while `above` (20 started, 6 read: 0; 100 booked, 40
+/// (all of it is what is read) and with 5, while `above` (20 seen, 6 read: 0; 100 booked, 40
 /// flat, 30 read and 5 VMs: 15) and `booked` do not move with what is covered. Catches a term
 /// dropped, two merged, a reading that lowers nothing, a missing reading read as 0 cores busy
 /// (which would show every started job as far below its charge), a subtraction that wraps, and
@@ -465,12 +466,12 @@ fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_j
     assert_eq!(
         folded(10, 40, (Some(3), 3), (20, 20)),
         (0, 0, 14),
-        "20 started and covered, 6 read"
+        "20 seen and covered, 6 read"
     );
     assert_eq!(
         folded(50, 50, (Some(20), 0), (20, 20)),
         (0, 0, 0),
-        "read = started"
+        "read = seen"
     );
     assert_eq!(
         folded(100, 40, (None, 5), (20, 20)),
@@ -498,7 +499,7 @@ fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_j
         assert_eq!(
             folded(10, 40, (Some(3), 3), (20, covered)),
             (0, 0, below),
-            "20 started, {covered} covered, 6 read"
+            "20 seen, {covered} covered, 6 read"
         );
     }
     for covered in [0, 10, 20] {
@@ -516,7 +517,7 @@ fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_j
     assert_eq!(
         folded(0, 0, (Some(0), 0), (top, top)),
         (0, 0, top),
-        "started at the top, all covered"
+        "seen at the top, all covered"
     );
     assert_eq!(
         folded(0, 0, (Some(0), 0), (top, 0)),
@@ -716,12 +717,9 @@ fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits()
 }
 
 /// A host of 16 cores and 64 GiB: 17 600 m under the default slack, below the 22 000 m burst of
-/// `early`, which is held to a quarter of the largest host the engine knows (88 cores).
+/// `early`, which its runs used (22 cores, below the 88 cores of the largest host the engine knows).
 fn small_shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(16_000, 64 * GIB, 0, None).unwrap(), caps)
+    capped_shape(16_000, 64 * GIB)
 }
 
 /// The packed host `a` and the host `s` of [`small_shape`], with a job of no class booking
@@ -782,35 +780,6 @@ fn a_running_jobs_charge_is_held_to_its_hosts_cores() {
     let table = engine.book.tables[&host("s")].clone();
     assert_eq!((table.charges[9], table.charges[10]), (250, 16_000));
     assert_eq!(table.peak(), 16_000);
-}
-
-/// Asserts that a job that names its CPU books it flat (no curve, even of a class that passes its
-/// checks), and that a job whose own class is cold books flat though the class it falls back to
-/// is shaped. Catches a curve applied to a named CPU and a curve read from a fallback class.
-#[test]
-fn only_a_job_that_leaves_its_cpu_at_0_books_the_curve_of_its_own_class() {
-    let tables = Tables::new();
-    let mut engine = bursts(mode(Curves::On), CurveSettings::default(), &["a"], &tables);
-    let named = js_jobs::Needs::Shape(Resources::new(1_000, MIB, 0, None).unwrap());
-    let named = tables.submit_with("named", named, 600);
-    let (placed, _) = walk(&mut engine, std::slice::from_ref(&named), (&["a"], NOW_MS));
-    assert_eq!(
-        placed,
-        BTreeMap::from([(named.id, host("a"))]),
-        "a named CPU books flat"
-    );
-
-    let falling = queued_falling_back(&tables, "falls-back", ("cold", "early"));
-    let (placed, _) = walk(
-        &mut engine,
-        std::slice::from_ref(&falling),
-        (&["a"], NOW_MS),
-    );
-    assert_eq!(
-        placed.get(&falling.id),
-        Some(&host("a")),
-        "its own class is cold: flat"
-    );
 }
 
 /// Asserts which jobs leave their CPU at 0: one that names no CPU (sized from its class), also

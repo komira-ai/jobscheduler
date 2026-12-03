@@ -1,10 +1,12 @@
 //! The operator's metrics: `GET /metrics` in the Prometheus text format (version 0.0.4), on
 //! a listener of its own (`--metrics-listen`, `server.metrics_listen`), off unless given.
 //!
-//! Two kinds of figure are served, and nothing else:
+//! Four kinds of figure are served, and nothing else:
 //!
 //! - **Events**, counted as they happen: each job placed (and how long it waited in the
-//!   queue, from its submit to its placement), each start failure by its code, each job lost,
+//!   queue, from its submit to its placement), each job that first reached running (and how
+//!   long it took from its placement, by its host's operating system, [`start`]), each start
+//!   failure by its code, each job lost,
 //!   each pass over the job tables the server makes itself that failed, so its write did not
 //!   commit (the job pass, a placement, a heartbeat's job listing), how long each job pass
 //!   took, where each pass over the queued jobs took the job tables from (read from the store,
@@ -13,8 +15,9 @@
 //!   provider is called included) and each that failed over (a `capacity` or `quota` refusal,
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
-//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`), and each job start a host's agent
-//!   refused, by host and refusal code, each try of a job's completion callback whose answer was
+//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`, `memory-curve`),
+//!   and each job start a host's agent refused, by host and refusal code, each try of a job's
+//!   completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
 //!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed`,
 //!   `host-lost`, `memory` or `host-memory`), and each job that ended so with no attempt left
@@ -30,10 +33,12 @@
 //!   [`crate::orphans`]), and each request the server answered, by route, with how long it
 //!   took, the store statements it sent and the tasks it ran on the pool for blocking calls
 //!   (`js_requests_total` and its kin, [`crate::cost`]), and how long each placement pass took
-//!   (`js_placement_pass_duration_seconds`, by `pass`), and each job the job store's commits
-//!   ended, whichever path ended it, by its state and reason (`js_jobs_ended_total`) and, for
-//!   one an attempt of which the kernel killed for memory, by the kind of kill and how the job
-//!   came out (`js_job_memory_ends_total`, [`ends`]). A start failure or a loss is
+//!   (`js_placement_pass_duration_seconds`, by `pass`) and the queued jobs it examined and
+//!   placed (`js_placement_pass_jobs_examined_total`, `js_placement_pass_jobs_placed_total`,
+//!   by `pass`, [`PassJobs`]), and each job the job store's commits ended, whichever path
+//!   ended it, by its state and reason (`js_jobs_ended_total`) and, for one an attempt of which
+//!   the kernel killed for memory, by the kind of kill and how the job came out
+//!   (`js_job_memory_ends_total`, [`ends`]). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
@@ -53,7 +58,8 @@
 //!   the placer with the registry's hosts ([`js_sched_placer::place::SchedPlacer::telemetry`]):
 //!   what admission has done (`js_placement_admissions_total` and its kin, `js_placement_decided_total`
 //!   by `key`, `js_load_readings_total` by `result`), how each host is charged, each host's CPU
-//!   pressure and OOM events and the hosts kept empty, the ratios of the runs freed while serving
+//!   pressure and OOM events, its swap in use, its agent's version, start time and memory
+//!   (none of the three for a lost host) and the hosts kept empty, the ratios of the runs freed while serving
 //!   against what they booked (`js_run_*`, histograms with the buckets of
 //!   [`js_sched_placer::telemetry::FIT_BOUNDS_PERMILLE`]) and the checks of those runs
 //!   (`js_curve_checks_total` by `resource` and `status`).
@@ -62,24 +68,39 @@
 //!   takes it, and the job tables are read on the pool for blocking
 //!   calls. The parts are read one after another, not in one transaction: a job placed between
 //!   two reads can show as queued while its booking already counts.
+//! - **Peaks between scrapes**: the longest the oldest queued job had waited, of what each pass
+//!   over the queued jobs found before it placed anything
+//!   ([`js_sched_placer::engine::jobs_oldest`]), kept at its largest and set back by each scrape
+//!   that reads it (`js_queue_oldest_age_seconds_max`, which also takes the scrape's own reading,
+//!   and `js_queue_oldest_age_seconds_while_free_cpu`, of the passes that found an open host
+//!   with room on its booked CPU for that job), so that a wait between two scrapes is not missed.
+//! - **The process's own figures**, read from the host's procfs at each scrape and written
+//!   after the snapshot ([`process`]): the four families of the standard process collector,
+//!   `process_cpu_seconds_total`, `process_open_fds`, `process_resident_memory_bytes` and
+//!   `process_start_time_seconds`, so the server's memory growth and its restarts can be
+//!   measured. They carry no label.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
-//! code, a host's id, a pool's name, a host's mark, a callback's result, a phase of a
+//! code, a host's id, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, an ended job's state and reason, a kind of memory kill and how its job came out, a
 //! decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
-//! placement pass's kind and a bucket bound,
+//! placement pass's kind, a bucket bound and the version an agent reports for itself,
 //! and nothing else. The route takes no
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
+mod class;
 mod ends;
 mod placement;
+mod process;
 mod render;
 mod requests;
 mod scrape;
+mod start;
 mod work;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -88,15 +109,17 @@ use std::time::Duration;
 
 use js_callback::{CallbackAnswer, FailureClass};
 use js_elastic::{Acquired, Refusal, RefusalCode};
-use js_jobs::{JobRecord, StartFailure};
+use js_jobs::{JobClass, JobRecord, StartFailure};
 use js_sched_placer::engine::TablesFrom;
+use js_sched_placer::engine::jobs_oldest::OldestQueued;
 use js_state::{Clock, StoreTime};
-use js_types::{HostId, Monotonic};
+use js_types::{HostId, Monotonic, Os};
 
 use crate::cost::Bill;
 
 pub(crate) use ends::counting_ends;
-pub(crate) use requests::PlacementPass;
+pub(crate) use process::Process;
+pub(crate) use requests::{PassJobs, PlacementPass};
 pub(crate) use scrape::router;
 
 /// Told of each event the metrics count. Called on the paths that make the event happen, so
@@ -104,12 +127,22 @@ pub(crate) use scrape::router;
 pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A queued job was placed, `waited` after it was submitted.
     fn job_placed(&self, waited: Duration);
+    /// [`MetricsSink::job_placed`] for a job of `class` ([`js_jobs::JobRecord::class`]); by
+    /// default the class is not counted.
+    fn job_placed_as(&self, waited: Duration, _class: JobClass) {
+        self.job_placed(waited);
+    }
     /// A job failed to start, for `failure`.
     fn start_failed(&self, failure: StartFailure);
     /// A job was lost.
     fn job_lost(&self);
     /// A pass the server made over the job tables failed, so its write did not commit.
     fn store_write_failed(&self);
+    /// A job first reached running on a host that reported `os` (`None` for one that reported
+    /// no operating system the server knows), `took` after its placement: from the commit of
+    /// its placement to the commit of the heartbeat that first listed it running, both stamps
+    /// of the store's, on the server's clock ([`start`]); by default, nothing is counted.
+    fn job_started(&self, _os: Option<Os>, _took: Duration) {}
     /// A job pass took `took`.
     fn job_pass_took(&self, took: Duration);
     /// A pass over the queued jobs took the job tables `from` there.
@@ -152,8 +185,12 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A request of `route` was answered: it took `took` and spent `bill`; by default,
     /// nothing is counted.
     fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
-    /// A placement pass of kind `pass` took `took`; by default, nothing is counted.
-    fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration) {}
+    /// A placement pass of kind `pass` took `took`, and examined and placed `jobs`; by default,
+    /// nothing is counted.
+    fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration, _jobs: PassJobs) {}
+    /// A pass over the queued jobs found `oldest`, the oldest job of the queue it read, before
+    /// it placed any; by default, nothing is kept.
+    fn oldest_queued(&self, _oldest: OldestQueued) {}
     /// A commit of the job store ended `job`, as the record it wrote says
     /// ([`js_jobs::JobStore::tell_ends`]); by default, nothing is counted.
     fn job_ended(&self, _job: &JobRecord) {}
@@ -252,8 +289,9 @@ fn retry_slot(outcome: RetryOutcome) -> usize {
 const CODE_LABEL_MAX: usize = 64;
 
 /// The label value an agent's refusal `detail` is counted under: its code, the part before the
-/// first `:` (a provider's refusal carries the provider's reason after it), when that is 1 to
-/// [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and `-`, and `other` otherwise.
+/// first `:` (an `input-unavailable`, `provider-refused` or `provider-failed` refusal carries
+/// its reason after it), when that is 1 to [`CODE_LABEL_MAX`] characters of `a-z`, `0-9` and
+/// `-`, and `other` otherwise.
 fn code_label(detail: &str) -> &str {
     let code = detail.split(':').next().unwrap_or_default();
     let plain = (1..=CODE_LABEL_MAX).contains(&code.len())
@@ -279,30 +317,62 @@ impl MetricsSink for NoMetrics {
 }
 
 /// The sink it holds, as the placer's job pass reports to it: each placement it committed,
-/// each whose commit failed, and where the pass took the job tables from.
-pub(crate) struct PassSink<'a>(pub(crate) &'a dyn MetricsSink);
+/// each whose commit failed, and where the pass took the job tables from; and the queued jobs
+/// the pass examined, kept for the caller to tell with the pass's time
+/// ([`MetricsSink::placement_pass_took`]).
+pub(crate) struct PassSink<'a> {
+    sink: &'a dyn MetricsSink,
+    examined: Cell<usize>,
+}
+
+impl<'a> PassSink<'a> {
+    /// Reports to `sink`, with no queued job examined yet.
+    pub(crate) fn new(sink: &'a dyn MetricsSink) -> Self {
+        Self {
+            sink,
+            examined: Cell::new(0),
+        }
+    }
+
+    /// The queued jobs the pass said it examined.
+    pub(crate) fn examined(&self) -> usize {
+        self.examined.get()
+    }
+}
 
 // The pass's trait is named by its path, so that its methods never meet the sink's own in a
 // call here.
 impl js_sched_placer::engine::jobs::PassMetrics for PassSink<'_> {
     fn job_placed(&self, waited: Duration) {
-        self.0.job_placed(waited);
+        self.sink.job_placed(waited);
+    }
+
+    fn job_placed_as(&self, waited: Duration, class: JobClass) {
+        self.sink.job_placed_as(waited, class);
     }
 
     fn store_write_failed(&self) {
-        self.0.store_write_failed();
+        self.sink.store_write_failed();
+    }
+
+    fn jobs_examined(&self, count: usize) {
+        self.examined.set(self.examined.get().saturating_add(count));
     }
 
     fn job_tables(&self, from: TablesFrom) {
-        self.0.job_tables(from);
+        self.sink.job_tables(from);
     }
 
     fn refused(&self, host: &HostId, reason: &'static str) {
-        self.0.placement_refused(host, reason);
+        self.sink.placement_refused(host, reason);
     }
 
     fn queue_status_written(&self) {
-        self.0.queue_status_written();
+        self.sink.queue_status_written();
+    }
+
+    fn oldest_queued(&self, oldest: OldestQueued) {
+        self.sink.oldest_queued(oldest);
     }
 }
 
@@ -641,6 +711,11 @@ fn fails_over(answer: &Acquired) -> bool {
 pub(crate) struct Recorder {
     placed: AtomicU64,
     queue_wait: Histogram,
+    /// The queue waits of the placed jobs of each class, parts of `queue_wait`.
+    class_waits: class::ClassWaits,
+    /// How long each job took from its placement to running, by its host's `os`
+    /// ([`start::START_OS`]).
+    job_start: [Histogram; start::START_OS.len()],
     start_failures: [AtomicU64; 5],
     lost: AtomicU64,
     store_write_failures: AtomicU64,
@@ -661,6 +736,10 @@ pub(crate) struct Recorder {
     /// The queue statuses of unplaced jobs the passes wrote, served with the server's own work
     /// ([`work`]).
     queue_status_writes: AtomicU64,
+    /// The longest wait of the oldest queued job the passes found since the last scrape, in
+    /// microseconds: of every pass, and of the passes that found an open host with booked CPU
+    /// free for it ([`Recorder::take_oldest_queued`]).
+    oldest_queued: [AtomicU64; 2],
     requests: requests::Requests,
 }
 
@@ -669,6 +748,8 @@ impl Default for Recorder {
         Self {
             placed: AtomicU64::new(0),
             queue_wait: Histogram::new(QUEUE_WAIT),
+            class_waits: class::ClassWaits::default(),
+            job_start: start::histograms(),
             start_failures: Default::default(),
             lost: AtomicU64::new(0),
             store_write_failures: AtomicU64::new(0),
@@ -686,6 +767,7 @@ impl Default for Recorder {
             unknown_found: Mutex::default(),
             unknown_guarded: Mutex::default(),
             queue_status_writes: AtomicU64::new(0),
+            oldest_queued: Default::default(),
             requests: requests::Requests::default(),
         }
     }
@@ -695,6 +777,15 @@ impl MetricsSink for Recorder {
     fn job_placed(&self, waited: Duration) {
         self.placed.fetch_add(1, Ordering::Relaxed);
         self.queue_wait.observe(waited);
+    }
+
+    fn job_placed_as(&self, waited: Duration, class: JobClass) {
+        self.job_placed(waited);
+        self.class_waits.observe(waited, class);
+    }
+
+    fn job_started(&self, os: Option<Os>, took: Duration) {
+        self.job_start[start::os_slot(os)].observe(took);
     }
 
     fn start_failed(&self, failure: StartFailure) {
@@ -788,12 +879,35 @@ impl MetricsSink for Recorder {
         self.requests.served(route, took, bill);
     }
 
-    fn placement_pass_took(&self, pass: PlacementPass, took: Duration) {
-        self.requests.placement_pass(pass, took);
+    fn placement_pass_took(&self, pass: PlacementPass, took: Duration, jobs: PassJobs) {
+        self.requests.placement_pass(pass, took, jobs);
+    }
+
+    fn oldest_queued(&self, oldest: OldestQueued) {
+        let micros = u64::try_from(oldest.waited.as_micros()).unwrap_or(u64::MAX);
+        let [any, free] = &self.oldest_queued;
+        any.fetch_max(micros, Ordering::Relaxed);
+        if oldest.cpu_room {
+            free.fetch_max(micros, Ordering::Relaxed);
+        }
     }
 
     fn job_ended(&self, job: &JobRecord) {
         self.ends.count(job);
+    }
+}
+
+impl Recorder {
+    /// The longest wait of the oldest queued job the passes found since this was last taken, of
+    /// every pass and of the passes that found booked CPU free for it, each set back to zero as
+    /// it is read, so a pass that tells one between the two reads is kept for the next take.
+    pub(crate) fn take_oldest_queued(&self) -> [Duration; 2] {
+        let take = |micros: &AtomicU64| Duration::from_micros(micros.swap(0, Ordering::Relaxed));
+        // The slot with room is taken first: a pass between the two takes then raises only
+        // what the next take reads, and never leaves the wait with room above the longest.
+        let [any, free] = &self.oldest_queued;
+        let free = take(free);
+        [take(any), free]
     }
 }
 
@@ -810,63 +924,33 @@ pub(crate) fn rendered(recorder: &Recorder) -> String {
     render::render(&seen, recorder)
 }
 
-impl Recorder {
-    /// The callback answers counted, by result, in the order of [`CALLBACK_RESULTS`].
-    #[cfg(test)]
-    pub(crate) fn callbacks(&self) -> [u64; 4] {
-        self.callbacks
-            .each_ref()
-            .map(|count| count.load(Ordering::Relaxed))
-    }
-
-    /// The starts an agent refused, by host and refusal code label.
-    fn start_refusals(&self) -> BTreeMap<(String, String), u64> {
-        self.start_refusals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The jobs unknown to the store first listed, and the beats the guard held, each by
-    /// host.
-    fn unknown(&self) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
-        let read = |counts: &Mutex<BTreeMap<String, u64>>| {
-            counts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        };
-        (read(&self.unknown_found), read(&self.unknown_guarded))
-    }
-
-    /// The refusals counted, by host and reason.
-    fn refusals(&self) -> BTreeMap<(String, &'static str), u64> {
-        self.refusals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The pools the scaler asked a provider for, each with what it asked.
-    fn acquires(&self) -> BTreeMap<String, Acquires> {
-        self.acquires
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
 #[cfg(test)]
 #[path = "metrics/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "metrics/agent_tests.rs"]
+mod agent_tests;
+
+#[cfg(test)]
+#[path = "metrics/ends_tests.rs"]
+mod ends_tests;
 
 #[cfg(test)]
 #[path = "metrics/events_tests.rs"]
 mod events_tests;
 
 #[cfg(test)]
+#[path = "metrics/oldest_tests.rs"]
+mod oldest_tests;
+
+#[cfg(test)]
 #[path = "metrics/retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "metrics/start_tests.rs"]
+mod start_tests;
 
 #[cfg(test)]
 #[path = "metrics/swap_tests.rs"]
@@ -877,9 +961,13 @@ mod swap_tests;
 mod telemetry_tests;
 
 #[cfg(test)]
-#[path = "metrics/ends_tests.rs"]
-mod ends_tests;
+#[path = "metrics/memory_shadow_tests.rs"]
+mod memory_shadow_tests;
 
 #[cfg(test)]
 #[path = "metrics/orphan_tests.rs"]
 mod orphan_tests;
+
+#[cfg(test)]
+#[path = "metrics/process_tests.rs"]
+mod process_tests;

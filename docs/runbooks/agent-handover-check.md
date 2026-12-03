@@ -39,6 +39,22 @@ verdicts and exit statuses:
 - `js` is on `PATH` (or given with `--js`), and a client token file of the job service is at
   hand.
 
+## Which version runs
+
+The check reads the version from the job service. On a host, three places say it, and agree:
+
+- the start line in the journal: `journalctl -u js-agent-crun | grep 'js-agent: starting'`
+  prints `js-agent: starting <version> pid <pid> (handed over from <previous version>)` for a
+  start that took over from a stop that handed the runs over, `(fresh)` for any other start, and
+  `(handed over from an agent that named no version)` when the agent before it was of a release
+  that does not leave its version. After a handover in place the line is the new program's, in
+  the same process id.
+- `curl http://127.0.0.1:7311/version` on the host (the address of `--health-listen`) answers
+  `version <version>` and `started <unix seconds>`.
+- `js host list` shows the host's agent version and `agent_start_secs`, the same start in Unix
+  seconds, as the agent's last hello gave them; a start later than the roll's means the host
+  runs the new program.
+
 ## Steps
 
 1. With the build running and before the roll starts, start the check, naming each host:

@@ -2,8 +2,9 @@
 //! `/proc/pressure/cpu`, which the per-second series reads.
 
 use js_agent::usage::{
-    HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_STAT, host_cpu, host_nonfile,
+    HostCpu, PROC_CPU_PRESSURE, PROC_MEMINFO, PROC_SELF_STATUS, PROC_STAT, host_cpu, host_nonfile,
     parse_meminfo_nonfile_bytes, parse_meminfo_swap_used_bytes, parse_proc_stat_busy_usec,
+    parse_status_rss_bytes,
 };
 
 use crate::support::FakeFiles;
@@ -128,6 +129,44 @@ fn meminfo_nonfile_table() {
     assert_eq!(parse_meminfo_nonfile_bytes(huge), Some(u64::MAX));
 }
 
+/// The `/proc/meminfo` of a build host of 256 GiB whose jobs hold 180 GiB of anonymous memory
+/// and, beside it, 18 GiB of reclaimable slab (the cached dentries and inodes of the files
+/// they and the jobs before them opened): 38 GiB free, 16 GiB of buffers and page cache of
+/// which 2 GiB is shared memory, and 4 GiB of slab the kernel cannot free. What the kernel
+/// cannot take back is 180 + 2 + 4 = 186 GiB.
+const SLAB_MEMINFO: &str = "MemTotal:       268435456 kB\n\
+                            MemFree:         39845888 kB\n\
+                            Buffers:          1048576 kB\n\
+                            Cached:          15728640 kB\n\
+                            Shmem:            2097152 kB\n\
+                            AnonPages:      188743680 kB\n\
+                            SReclaimable:    18874368 kB\n\
+                            SUnreclaim:       4194304 kB\n";
+
+/// Asserts a host's reclaimable slab is not read as held, as its page cache is not: the host
+/// of [`SLAB_MEMINFO`] reads 186 GiB, its jobs' anonymous memory with the shared memory and
+/// the slab the kernel cannot free, not 204 GiB with the 18 GiB of reclaimable slab; a text
+/// without `SReclaimable`, or with one that is not a number, reads 204 GiB, the slab counted
+/// as held as before; and more reclaimable slab than is left reads 0, never below. Catches the
+/// slab the kernel takes back before it kills anything counted as held, which charges a host
+/// for room its jobs can use.
+#[test]
+fn a_hosts_reclaimable_slab_is_not_held() {
+    let gib = 1024_u64 * 1024 * 1024;
+    assert_eq!(parse_meminfo_nonfile_bytes(SLAB_MEMINFO), Some(186 * gib));
+    let without = SLAB_MEMINFO
+        .lines()
+        .filter(|line| !line.starts_with("SReclaimable:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(parse_meminfo_nonfile_bytes(&without), Some(204 * gib));
+    let garbled = SLAB_MEMINFO.replace("SReclaimable:", "SReclaimable: x");
+    assert_eq!(parse_meminfo_nonfile_bytes(&garbled), Some(204 * gib));
+    let slab_heavy = "MemTotal: 10 kB\nMemFree: 4 kB\nBuffers: 0 kB\nCached: 0 kB\n\
+                      Shmem: 0 kB\nSReclaimable: 9 kB\n";
+    assert_eq!(parse_meminfo_nonfile_bytes(slab_heavy), Some(0));
+}
+
 /// Asserts the host's non-file memory from its files: the number when `/proc/meminfo` reads,
 /// and none when it cannot be read or lacks a line, never a zero. Catches an unreadable file
 /// that reads as an idle host, and a wrong path.
@@ -179,4 +218,31 @@ fn meminfo_swap_used_table() {
     assert_eq!(parse_meminfo_swap_used_bytes(""), None);
     let huge = "SwapTotal: 18446744073709551615 kB\nSwapFree: 0 kB\n";
     assert_eq!(parse_meminfo_swap_used_bytes(huge), Some(u64::MAX));
+}
+
+/// A `/proc/self/status` with the lines around `VmRSS`, which are not it.
+const STATUS: &str = "Name:\tjs-agent\nVmPeak:\t  900000 kB\nVmHWM:\t  300000 kB\n\
+                      VmRSS:\t  123456 kB\nRssAnon:\t   100000 kB\nThreads:\t4\n";
+
+/// Asserts the agent's own resident memory read from `/proc/self/status`: the `VmRSS` line in
+/// bytes (kibibytes times 1024), with or without the `kB` suffix, in any line order, an overflow
+/// saturating, and `None` for a missing line or a value that is not a number. Catches `VmHWM` or
+/// `RssAnon` read as `VmRSS`, kibibytes sent as bytes, and a missing line read as 0.
+#[test]
+fn status_rss_table() {
+    assert_eq!(parse_status_rss_bytes(STATUS), Some(123_456 * 1024));
+    let reversed = STATUS.lines().rev().collect::<Vec<_>>().join("\n");
+    assert_eq!(parse_status_rss_bytes(&reversed), Some(123_456 * 1024));
+    assert_eq!(parse_status_rss_bytes("VmRSS:\t7\n"), Some(7 * 1024));
+    assert_eq!(parse_status_rss_bytes("VmRSS: 0 kB\n"), Some(0));
+    let without = STATUS.replace("VmRSS", "VmRSX");
+    assert_eq!(parse_status_rss_bytes(&without), None);
+    assert_eq!(
+        parse_status_rss_bytes(&STATUS.replace("123456", "many")),
+        None
+    );
+    assert_eq!(parse_status_rss_bytes(""), None);
+    let huge = "VmRSS: 18446744073709551615 kB\n";
+    assert_eq!(parse_status_rss_bytes(huge), Some(u64::MAX));
+    assert_eq!(PROC_SELF_STATUS, "/proc/self/status");
 }

@@ -126,6 +126,8 @@ fn hello_row() -> js_jobs::NodeHello {
         agent_process: None,
         agent_version: None,
         swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
     }
 }
 

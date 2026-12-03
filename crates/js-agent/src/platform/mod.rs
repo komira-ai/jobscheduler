@@ -30,7 +30,7 @@ compile_error!("js-agent builds for Linux (the crun runtime) and macOS (the nati
 /// The flags only a Linux build has (its [`Flags`] there), without the leading `--`. A macOS
 /// build refuses each by name; a test of the Linux build holds the list to the flags clap
 /// knows there.
-pub const LINUX_ONLY: [&str; 31] = [
+pub const LINUX_ONLY: &[&str] = &[
     "allow-host-jobs",
     "allow-fuse-jobs",
     "watch-dir",
@@ -40,6 +40,7 @@ pub const LINUX_ONLY: [&str; 31] = [
     "image-budget-gib",
     "cpu-ceiling",
     "job-user",
+    "supervisor-memory-min",
     "gpu-device",
     "gpu-mount",
     "gpu-env",
@@ -51,6 +52,7 @@ pub const LINUX_ONLY: [&str; 31] = [
     "container-add-host",
     "egress",
     "egress-allow",
+    "egress-target-allow",
     "egress-dns",
     "egress-forward-port",
     "egress-pool",

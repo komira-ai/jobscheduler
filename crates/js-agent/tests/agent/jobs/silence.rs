@@ -19,22 +19,22 @@ use crate::support::{
 };
 
 /// The silence bound of these tests.
-const BOUND: Duration = Duration::from_secs(300);
+pub(super) const BOUND: Duration = Duration::from_secs(300);
 
 /// The bound in milliseconds of the worker's clock.
-const BOUND_MS: u64 = 300_000;
+pub(super) const BOUND_MS: u64 = 300_000;
 
 /// The drain the sessions carry; none of them drains.
-const DRAIN: Drain = Drain {
+pub(super) const DRAIN: Drain = Drain {
     wait: Duration::from_secs(10),
     settle: Duration::from_secs(30),
 };
 
 /// The detail of a start the agent did not make for a silence.
-const SILENCE_STOP: &str = "silence-stop";
+pub(super) const SILENCE_STOP: &str = "silence-stop";
 
 /// A reply that starts these jobs, each with a wall limit of a day, which no test reaches.
-fn starts(runs: &[&str]) -> js_agent_wire::HeartbeatReply {
+pub(super) fn starts(runs: &[&str]) -> js_agent_wire::HeartbeatReply {
     let commands = runs
         .iter()
         .map(|run| {
@@ -51,7 +51,12 @@ fn starts(runs: &[&str]) -> js_agent_wire::HeartbeatReply {
 
 /// A worker that stops starting work after `bound` of silence (stop grace 1 s), with `runs`
 /// running.
-fn silenced(dir: &Scratch, machine: &FakeMachine, bound: Duration, runs: &[&str]) -> Worker {
+pub(super) fn silenced(
+    dir: &Scratch,
+    machine: &FakeMachine,
+    bound: Duration,
+    runs: &[&str],
+) -> Worker {
     let mut plan = plan(dir, machine, STEP_NEVER);
     plan.silence_stop = Some(bound);
     let worker = match Worker::start(plan) {
@@ -66,13 +71,13 @@ fn silenced(dir: &Scratch, machine: &FakeMachine, bound: Duration, runs: &[&str]
 }
 
 /// The runs the runtime was asked to stop, in order.
-fn stopped(machine: &FakeMachine) -> Vec<String> {
+pub(super) fn stopped(machine: &FakeMachine) -> Vec<String> {
     let log = machine.world.log().into_iter();
     log.filter(|line| line.starts_with("stop ")).collect()
 }
 
 /// The note of the next tick, which must be a wait.
-fn tick(session: &mut Session<'_>) -> Option<Note> {
+pub(super) fn tick(session: &mut Session<'_>) -> Option<Note> {
     match session.tick() {
         Step::Wait { note, .. } => note,
         other => panic!("{other:?}"),
@@ -82,7 +87,7 @@ fn tick(session: &mut Session<'_>) -> Option<Note> {
 /// Hands the worker a start of `run` straight, as the dispatch poller does (no answer of
 /// the server with it, so no contact), and says whether the worker took it: `false` when it
 /// refused it `silence-stop`.
-fn takes_a_start(worker: &Worker, run: &str) -> bool {
+pub(super) fn takes_a_start(worker: &Worker, run: &str) -> bool {
     assert_eq!(worker.try_deliver(starts(&[run])), Delivery::Delivered);
     assert!(worker.handle().settle());
     let jobs = worker.snapshot().jobs;
@@ -101,12 +106,12 @@ fn takes_a_start(worker: &Worker, run: &str) -> bool {
 }
 
 /// `n` answers of `answer`, each a fresh copy.
-fn times(n: usize, answer: impl Fn() -> Reply) -> Vec<Reply> {
+pub(super) fn times(n: usize, answer: impl Fn() -> Reply) -> Vec<Reply> {
     (0..n).map(|_| answer()).collect()
 }
 
 /// The last heartbeat sent.
-fn last_beat(sent: &Sent) -> Heartbeat {
+pub(super) fn last_beat(sent: &Sent) -> Heartbeat {
     let sent = sent.borrow();
     let mut beats = sent.iter().rev();
     let last = beats.find(|(path, _)| path == js_agent::HEARTBEAT_PATH);
@@ -115,14 +120,14 @@ fn last_beat(sent: &Sent) -> Heartbeat {
 }
 
 /// The results the last heartbeat sent carried, inside its jobs.
-fn last_results(sent: &Sent) -> Vec<JobResult> {
+pub(super) fn last_results(sent: &Sent) -> Vec<JobResult> {
     let jobs = last_beat(sent).jobs.into_iter();
     jobs.filter_map(|job| job.result).collect()
 }
 
 /// Ticks the session once per `every_ms` for `answers` ticks, settling the worker after
 /// each, and asserts the runtime was asked to stop nothing.
-fn tick_through(
+pub(super) fn tick_through(
     session: &mut Session<'_>,
     machine: &FakeMachine,
     worker: &Worker,

@@ -236,3 +236,18 @@ fn a_vm_at_the_whole_host_memory_on_an_idle_worker_is_admitted() {
     r.submit(vm);
     assert_eq!(starts(&mut r), 1);
 }
+
+/// Catches: a VM let past the flat guard because the caller judges memory on its worker
+/// (`Scheduler::set_memory_judged`): the VM of 16 GiB beside the action charged 20 GiB flat
+/// still waits on the 32 GiB worker when its own operation is judged there, as with no set.
+#[test]
+fn a_vm_on_a_worker_whose_memory_the_caller_judges_keeps_the_flat_guard() {
+    let mut r = vm_worker(LoadConfig::default());
+    r.keyed("p", 1_000, 8 * GIB, warm(1_000, 20 * GIB));
+    assert_eq!(starts(&mut r), 1, "the action is placed");
+    let mut vm = r.request(LeaseKind::Vm, 4_000, 16 * GIB);
+    vm.resources = vm.resources.with_vms(1);
+    let operation = r.submit(vm);
+    r.s.set_memory_judged(operation, [load_rig::w("a")].into_iter().collect());
+    assert_eq!(starts(&mut r), 0);
+}

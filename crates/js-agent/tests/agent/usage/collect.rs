@@ -646,3 +646,24 @@ fn the_load_carries_the_hosts_swap_in_use_when_meminfo_has_it() {
     assert!(rig.run_at(90, &[]).is_empty());
     assert_eq!(rig.load().expect("a load").host_swap_used_bytes, Some(0));
 }
+
+/// Asserts the heartbeat's load carries the agent's own resident memory from the `VmRSS` line
+/// of `/proc/self/status`, in bytes on the wire, and none, with the load still sent, when the
+/// file is missing or has no such line. Catches a load held back for an unreadable status file,
+/// a zero invented for one, and a reading dropped on its way to the wire.
+#[test]
+fn the_load_carries_the_agents_resident_memory_when_its_status_reads() {
+    let mut rig = Rig::windowed();
+    rig.node(0, 100);
+    assert!(rig.run_at(0, &[]).is_empty());
+    let absent = rig.load().expect("a load without a status file");
+    assert_eq!(absent.agent_rss_bytes, None);
+    rig.put("/proc/self/status", "Name:\tjs-agent\nThreads:\t4\n");
+    assert!(rig.run_at(30, &[]).is_empty());
+    let no_line = rig.load().expect("a load with no VmRSS line");
+    assert_eq!(no_line.agent_rss_bytes, None);
+    rig.put("/proc/self/status", "Name:\tjs-agent\nVmRSS:\t  2048 kB\n");
+    assert!(rig.run_at(60, &[]).is_empty());
+    let present = rig.load().expect("a load with a status file");
+    assert_eq!(present.agent_rss_bytes, Some(2048 * 1024));
+}

@@ -34,6 +34,8 @@ block2.workspace = true
 dispatch2.workspace = true
 objc2.workspace = true
 plist.workspace = true
+# The nice of `lease` and the VM helpers it starts (src/real.rs, `behind_the_agent`).
+rustix = { workspace = true, features = ["process"] }
 objc2-foundation = { workspace = true, features = ["NSString", "NSURL", "NSError", "NSArray", "NSData", "NSDictionary", "NSFileHandle", "NSValue", "NSObject", "NSEnumerator", "NSRunLoop", "NSDate", "NSFileManager", "NSProcessInfo"] }
 objc2-virtualization.workspace = true
 

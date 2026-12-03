@@ -21,15 +21,20 @@ use super::super::rig::{Tables, candidate, host, settings, spec_of};
 use crate::engine::Settings;
 use crate::place::SchedPlacer;
 
-/// Counts the writes of a pass that failed; hands no start on.
+/// Counts the writes of a pass that failed, and keeps the counts of queued jobs each pass told
+/// it examined; hands no start on.
 #[derive(Default)]
-struct Failures(Mutex<u32>);
+struct Failures(Mutex<u32>, Mutex<Vec<usize>>);
 
 impl PassMetrics for Failures {
     fn job_placed(&self, _: Duration) {}
 
     fn store_write_failed(&self) {
         *self.0.lock().unwrap() += 1;
+    }
+
+    fn jobs_examined(&self, count: usize) {
+        self.1.lock().unwrap().push(count);
     }
 }
 
@@ -168,6 +173,33 @@ fn a_pass_with_nothing_changed_since_the_last_is_skipped_and_reads_nothing() {
     rig.skipped(&both);
     rig.skipped(&both);
     assert_eq!(rig.placer.passes_skipped(), 2);
+}
+
+/// Asserts that each pass that runs tells its metrics once how many queued jobs its tables
+/// hold, placed or not, and that a skipped pass and one whose read failed tell nothing: three
+/// queued jobs of a host's every core on two hosts, a pass that examines three and places two,
+/// one that examines the one left, two skipped, a pass whose read fails, and one that examines
+/// the two then queued. It catches a pass that counts only what it placed, counts once per
+/// placement, or counts a pass that never examined the queue.
+#[test]
+fn each_pass_that_runs_tells_once_how_many_queued_jobs_it_examined() {
+    let rig = Rig::new();
+    let both = Offered::both();
+    for id in ["one", "two", "three"] {
+        rig.queue_whole_cores(id);
+    }
+    rig.ran(&both, &["one", "two"]);
+    rig.ran(&both, &[]);
+    rig.skipped(&both);
+    rig.skipped(&both);
+    assert_eq!(*rig.failures.1.lock().unwrap(), [3, 1]);
+    rig.queue_whole_cores("four");
+    rig.cordon("c");
+    rig.tables.store.fail_read_after(0);
+    assert!(rig.beat(&both).is_err(), "the read was to fail");
+    assert_eq!(*rig.failures.1.lock().unwrap(), [3, 1]);
+    rig.ran(&both, &[]);
+    assert_eq!(*rig.failures.1.lock().unwrap(), [3, 1, 2]);
 }
 
 /// Asserts that each input of a pass brings the next pass after a heartbeat back, and that

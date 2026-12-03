@@ -16,7 +16,7 @@ use js_agent_wire::Outcome;
 use super::Lifecycle;
 use super::job::{
     Cause, Job, Phase, Stage, cause_detail, cgroup_not_found_taint, check_taint, cleanup_taint,
-    input_failure, outcome,
+    input_failure, memory_now, outcome,
 };
 use super::run_dirs::{DirsRemoval, RunDirs};
 use crate::lifecycle::runtime::{Removal, RunHandle, Runtime, Status, Whereabouts};
@@ -69,6 +69,10 @@ impl Lifecycle {
         }
         match seen {
             Ok(Status::Running) => {
+                // What the run holds now, which the heartbeat lists: the last point of the
+                // memory its runtime has recorded so far, from the samples of its polls.
+                let series = runtime.memory_series(&id);
+                job.memory_now = series.as_ref().and_then(memory_now);
                 // A runtime that puts every container in a group the agent can read, and
                 // cannot name this running container's group (not at the start, not at a
                 // window, not now), may leave the agent blind to it. A group that is missing

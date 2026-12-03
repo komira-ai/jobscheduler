@@ -2,8 +2,10 @@
 //! the Prometheus text format, every family with its `HELP` and `TYPE` lines and in a fixed
 //! order, so the same state renders the same text.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use js_jobs::JobState;
@@ -13,7 +15,7 @@ use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
 
 use super::{
-    AGENT_ROUTES, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
+    AGENT_ROUTES, Acquires, CALLBACK_RESULTS, FAILURE_CODES, Histogram, RETRY_OUTCOMES, Recorder,
     SUBMIT_PHASES, TABLES_FROM,
 };
 use super::{ends, placement, requests};
@@ -111,6 +113,15 @@ pub(crate) struct HostSeen {
     /// The host's swap in use, in bytes, as of its newest reading; `None` for a host that
     /// reported none.
     pub(crate) host_swap_used_bytes: Option<u64>,
+    /// The version of the agent program whose hello began the host's session; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_version: Option<String>,
+    /// When that agent program started, in whole seconds since the Unix epoch; `None` for a
+    /// host that reported none and for a lost host.
+    pub(crate) agent_start_secs: Option<u64>,
+    /// The agent process's own resident memory, in bytes, as of the host's newest reading;
+    /// `None` for a host that reported none and for a lost host.
+    pub(crate) agent_rss_bytes: Option<u64>,
 }
 
 /// What a scrape read: the job tables (`None` without the job service), the hosts, the curve
@@ -193,6 +204,16 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
             "How long the oldest queued job has waited since its submit; 0 with none queued.";
         family(&mut out, oldest, "gauge", help);
         let _ = writeln!(out, "{oldest} {}", seconds(jobs.oldest_queued));
+        let [longest, with_room] = recorder.take_oldest_queued();
+        let name = "js_queue_oldest_age_seconds_max";
+        let help = "The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let longest = longest.max(jobs.oldest_queued);
+        let _ = writeln!(out, "{name} {}", seconds(longest));
+        let name = "js_queue_oldest_age_seconds_while_free_cpu";
+        let help = "The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.";
+        family(&mut out, name, "gauge", help);
+        let _ = writeln!(out, "{name} {}", seconds(with_room));
         let pending = "js_callback_pending";
         let help = "Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.";
         family(&mut out, pending, "gauge", help);
@@ -209,6 +230,13 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         help,
         &recorder.queue_wait,
     );
+    let help = "How long each placed job of the class release waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let release = &recorder.class_waits.release;
+    histogram(&mut out, "js_queue_wait_release_seconds", help, release);
+    let help = "How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let pr_check = &recorder.class_waits.pr_check;
+    histogram(&mut out, "js_queue_wait_pr_check_seconds", help, pr_check);
+    super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";
     family(&mut out, name, "counter", help);
@@ -220,7 +248,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help = "Jobs lost with their host or container.";
     counter(&mut out, "js_jobs_lost_total", help, lost);
     let name = "js_job_retries_total";
-    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy).";
+    let help = "Attempts of jobs that ended in a way that retries and were followed by another, by how they ended: start-failed (a start failure of the host's), host-lost, memory (a kill at the job's own memory limit, run again with more memory outside its retry policy) or host-memory (the kernel ended it for its host's memory, retried whatever the retry policy and however often).";
     family(&mut out, name, "counter", help);
     for (outcome, count) in RETRY_OUTCOMES.iter().zip(&recorder.retries) {
         let count = count.load(Ordering::Relaxed);
@@ -279,7 +307,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet). A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet). A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);
@@ -424,7 +452,10 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
 /// and `on`): how each placement compared with a booking that follows the classes' memory
-/// curves, and each host's projected memory against its readings. Nothing in them is booked.
+/// curves and with one that charges each job its remaining maximum, and each host's projected
+/// memory and remaining-maximum charge against its readings, and the placements the memory charge
+/// admitted under `on` that the shadow refused. They count; the booking by remaining maximum on
+/// the named hosts under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_curve_placements_total";
     let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";
@@ -444,8 +475,33 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
         help,
         view.sooner_ms,
     );
+    let help = "Placements of queued jobs under --placement-curves on that the memory charge admitted on a host whose memory it judges and the memory shadow's per-slot projection refused (counted later too): the two charge a job by one rule, so a count here is a class the shadow books flat (too few scored runs, or a held-out miss) or a defect in one of the two.";
+    counter(
+        out,
+        "js_memory_curve_on_admitted_shadow_refused_total",
+        help,
+        view.on_admitted_shadow_refused,
+    );
+    let name = "js_memory_remaining_max_placements_total";
+    let help = "Placements of queued jobs by how a booking of each running job's remaining maximum memory would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the remaining maximum would not have fitted the host the flat booking chose).";
+    family(out, name, "counter", help);
+    let verdicts = [
+        ("same", view.remaining_same),
+        ("sooner", view.remaining_sooner),
+        ("later", view.remaining_later),
+    ];
+    for (verdict, count) in verdicts {
+        let _ = writeln!(out, "{name}{{verdict=\"{verdict}\"}} {count}");
+    }
+    let help = "The time, summed over the placements counted sooner by the remaining maximum, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
+    counter(
+        out,
+        "js_memory_remaining_max_sooner_milliseconds_total",
+        help,
+        view.remaining_sooner_ms,
+    );
     type Of = fn(&HostMemoryShadow) -> Option<u64>;
-    let per_host: [(&str, &str, &str, Of); 5] = [
+    let per_host: &[(&str, &str, &str, Of)] = &[
         (
             "js_host_memory_projected_bytes",
             "gauge",
@@ -476,8 +532,32 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             "What each host's readings showed beyond the projection, summed over the readings counted in js_host_memory_projection_low_total, in bytes.",
             |seen| Some(seen.short_bytes),
         ),
+        (
+            "js_host_memory_remaining_max_bytes",
+            "gauge",
+            "What each host's live jobs are charged now by their remaining maximum memory (the host's remaining maximum charge), as the last placement walk ended, in bytes; a host with no fresh reading has no line, as it books flat then.",
+            |seen| seen.remaining_bytes,
+        ),
+        (
+            "js_host_memory_remaining_max_checks_total",
+            "counter",
+            "Readings of each host compared with the charge by remaining maximum the walk before them made.",
+            |seen| Some(seen.remaining_checks),
+        ),
+        (
+            "js_host_memory_remaining_max_low_total",
+            "counter",
+            "Readings of each host that showed more memory in use than the charge by remaining maximum the walk before them made.",
+            |seen| Some(seen.remaining_too_low),
+        ),
+        (
+            "js_host_memory_remaining_max_short_bytes_total",
+            "counter",
+            "What each host's readings showed beyond the charge by remaining maximum, summed over the readings counted in js_host_memory_remaining_max_low_total, in bytes.",
+            |seen| Some(seen.remaining_short_bytes),
+        ),
     ];
-    for (name, kind, help, of) in per_host {
+    for &(name, kind, help, of) in per_host {
         family(out, name, kind, help);
         for (host, seen) in &view.hosts {
             if let Some(value) = of(seen) {
@@ -510,10 +590,80 @@ fn curves(out: &mut String, view: &CurveView) {
     ] {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
+    let name = "js_memory_curve_classes";
+    let help = "Job classes with a profile, by whether their memory profile has kept a run: curve (charged their memory curve at their age on the memory curve hosts under `on`) or flat (none kept, charged their flat memory booking).";
+    family(out, name, "gauge", help);
+    let _ = writeln!(
+        out,
+        "{name}{{state=\"curve\"}} {}",
+        view.memory_curve_classes
+    );
+    let _ = writeln!(out, "{name}{{state=\"flat\"}} {}", view.memory_flat_classes);
+    let name = "js_memory_curve_class_checks";
+    let help = "Job classes with a profile that pass each of the six checks of their memory curve (scored, shaped, held_out, exact_peak, series_whole, spread) and all six with the kill window (all); the checks measure the curves and gate none.";
+    family(out, name, "gauge", help);
+    let checks = &view.memory_checks;
+    for (check, classes) in [
+        ("all", checks.all),
+        ("exact_peak", checks.exact_peak),
+        ("held_out", checks.held_out),
+        ("scored", checks.scored),
+        ("series_whole", checks.series_whole),
+        ("shaped", checks.shaped),
+        ("spread", checks.spread),
+    ] {
+        let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
+    }
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));
+    }
+}
+
+impl Recorder {
+    /// The callback answers counted, by result, in the order of [`CALLBACK_RESULTS`].
+    #[cfg(test)]
+    pub(crate) fn callbacks(&self) -> [u64; 4] {
+        self.callbacks
+            .each_ref()
+            .map(|count| count.load(Ordering::Relaxed))
+    }
+
+    /// The starts an agent refused, by host and refusal code label.
+    pub(super) fn start_refusals(&self) -> BTreeMap<(String, String), u64> {
+        self.start_refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The jobs unknown to the store first listed, and the beats the guard held, each by
+    /// host.
+    pub(super) fn unknown(&self) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+        let read = |counts: &Mutex<BTreeMap<String, u64>>| {
+            counts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
+        (read(&self.unknown_found), read(&self.unknown_guarded))
+    }
+
+    /// The refusals counted, by host and reason.
+    pub(super) fn refusals(&self) -> BTreeMap<(String, &'static str), u64> {
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The pools the scaler asked a provider for, each with what it asked.
+    pub(super) fn acquires(&self) -> BTreeMap<String, Acquires> {
+        self.acquires
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }

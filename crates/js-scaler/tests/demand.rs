@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use common::*;
 use js_elastic::Offer;
 use js_scaler::{
-    Action, Blocked, HostFacts, HostState, LaunchMode, Mark, Phase, Settings, State, StoredOffer,
-    step,
+    Action, Blocked, HostFacts, HostMark, HostState, LaunchMode, Phase, Settings, State,
+    StoredOffer, step,
 };
 use js_types::{ExecMode, RequestId};
 
@@ -17,13 +17,13 @@ fn id(text: &str) -> RequestId {
     RequestId::new(text).unwrap()
 }
 
-/// Asserts the first launch writes the records, then mints, then acquires; that the record
-/// holds the stored price, the time of launch and a token that lives `boot_timeout` plus
-/// its margin; and that the same step on the same state and input gives the same answer.
+/// Asserts the first launch writes the records, then acquires; that the record
+/// holds the stored price and the time of launch, and no token expiry; and that the same
+/// step on the same state and input gives the same answer.
 /// It catches an acquire that is not preceded by its records, and a step that reads
 /// anything but its arguments.
 #[test]
-fn one_waiting_request_gets_one_launch_in_the_order_record_mint_acquire() {
+fn one_waiting_request_gets_one_launch_in_the_order_record_acquire() {
     let mut rig = Rig::new(settings("gpu"));
     rig.input.waiting = vec![request("r1")];
     rig.input.entropy = vec![draw(1)];
@@ -31,7 +31,7 @@ fn one_waiting_request_gets_one_launch_in_the_order_record_mint_acquire() {
     let actions = rig.tick(at(0));
     assert_eq!(actions, again_actions);
     assert_eq!(rig.state, again_state);
-    assert_eq!(kinds(&actions), ["Save", "Mint", "Acquire"]);
+    assert_eq!(kinds(&actions), ["Save", "Acquire"]);
     let plan = acquires(&actions).remove(0);
     assert_eq!(plan.pool, "gpu");
     assert_eq!(plan.offer.id, "a10");
@@ -41,17 +41,10 @@ fn one_waiting_request_gets_one_launch_in_the_order_record_mint_acquire() {
         Action::Save(Box::new(rig.state.records.clone()))
     );
     assert_eq!(plan.acquire.as_str(), format!("gpu-{}", draw_text(1)));
-    assert_eq!(
-        actions[1],
-        Action::Mint {
-            host: plan.name.clone(),
-            valid_for: minutes(20)
-        }
-    );
     assert_eq!(rig.phase(0), Phase::Launching);
     assert_eq!(rig.record(0).price_cents_per_hour, 60);
     assert_eq!(rig.record(0).launched_at, at(0));
-    assert_eq!(rig.record(0).token_expires, Some(at(20 * MINUTE)));
+    assert_eq!(rig.record(0).token_expires, None);
 }
 
 /// Asserts that the same request presented again, with the record of its launch in the
@@ -117,7 +110,7 @@ fn a_reserved_request_is_covered_until_the_reservation_is_given_up() {
     let mut rig = Rig::new(settings("gpu"));
     let mut busy = host("h1", "gpu");
     busy.busy = true;
-    busy.mark = Some(Mark::Reserved);
+    busy.mark = Some(HostMark::Reserved);
     rig.input.hosts = vec![busy];
     rig.input.waiting = vec![reserved("r1", "h1")];
     assert!(acquires(&rig.tick(at(0))).is_empty());
@@ -149,7 +142,7 @@ fn a_free_host_covers_one_request() {
     assert_eq!(acquires(&rig.tick(at(5 * SECOND))).len(), 1);
 
     let mut assigned = host("h2", "gpu");
-    assigned.mark = Some(Mark::Reserved);
+    assigned.mark = Some(HostMark::Reserved);
     rig.input.hosts = vec![assigned];
     rig.input.waiting = vec![reserved("r3", "h2")];
     assert!(acquires(&rig.tick(at(10 * SECOND))).is_empty());
@@ -162,7 +155,7 @@ fn a_free_host_covers_one_request() {
 fn a_host_that_cannot_serve_does_not_cover() {
     let breakers: [fn(&mut HostFacts); 7] = [
         |h| h.busy = true,
-        |h| h.mark = Some(Mark::Held),
+        |h| h.mark = Some(HostMark::Held),
         |h| h.state = HostState::Lost,
         |h| h.pool = "other".to_owned(),
         |h| shape(h).cpu_millis = 1000,
@@ -416,7 +409,7 @@ fn a_request_falls_through_to_the_next_pool_and_answers_find_their_own_record() 
     assert_eq!(acquires(&no_fit.tick(at(0)))[0].pool, "second");
 
     let mut failing = two_pools(settings("first"));
-    failing.input.pools[0].health = js_scaler::Health::Failing;
+    failing.input.pools[0].health = js_scaler::Health::Unavailable;
     failing.input.waiting = vec![request("r1")];
     assert_eq!(acquires(&failing.tick(at(0)))[0].pool, "second");
     assert_eq!(failing.state.blocked["first"], Blocked::Unavailable);
@@ -497,9 +490,9 @@ fn a_plan_pool_shows_its_launches_and_makes_none() {
 fn a_pool_that_is_not_ready_launches_nothing() {
     let cases = [
         (js_scaler::Health::Checking, true, Blocked::Checking),
-        (js_scaler::Health::Failing, true, Blocked::Unavailable),
+        (js_scaler::Health::Unavailable, true, Blocked::Unavailable),
         (js_scaler::Health::Available, false, Blocked::ListFailed),
-        (js_scaler::Health::Failing, false, Blocked::Unavailable),
+        (js_scaler::Health::Unavailable, false, Blocked::Unavailable),
     ];
     for (health, listed_ok, expected) in cases {
         let mut rig = Rig::new(settings("gpu"));

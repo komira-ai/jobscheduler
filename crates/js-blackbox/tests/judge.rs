@@ -1,14 +1,17 @@
 //! The judge of the black-box test, on its own: the wait and the hold on a clock the test moves,
-//! the reader of the host list on answers written out here, and the farm's shapes rendered. Nothing here
-//! waits, starts a program or opens a socket.
+//! the reader of the host list on answers written out here, the farm's shapes rendered, the
+//! tmpfiles.d judge, and the install smoke's shapes held to the install page and to what the server
+//! takes. Nothing here waits, starts a program or opens a socket.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use js_blackbox::{
-    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, FARM_POOL, Held, HostSeen, MAC_POOL, OUTAGE,
-    PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, Waited, Watch, arguments, host, render,
+    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, FARM_POOL, Held, HostSeen, INSTALL_POOL,
+    INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL, OUTAGE, PROBE_EVERY, SERVER_ARGS,
+    SESSION_WITHIN, Seen, TMPFILES, WALK, Waited, Watch, arguments, directories, host, render,
+    walk_problems,
 };
 use js_types::Monotonic;
 use serde_json::json;
@@ -353,4 +356,174 @@ fn the_farm_shapes_render_with_the_values_the_black_box_driver_gives() {
         assert!(text.contains("name = \"blackbox\""));
         assert!(text.contains("heartbeat_interval = \"1s\""));
     }
+}
+
+/// A file of the repository, read when the test runs.
+fn repository_file(path: &str) -> String {
+    let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    std::fs::read_to_string(&at).unwrap_or_else(|e| panic!("read {}: {e}", at.display()))
+}
+
+#[test]
+fn a_tmpfiles_file_is_read_as_systemd_reads_its_directory_lines() {
+    // Catches: a later line read over the first (systemd applies the first), or a mode read as
+    // decimal.
+    let text = "# a comment\nd /a 0711 root root -\nd /a 0700 root root -\nf /file 0600 - - -\nd /b rwx root root -\n\nd /c 0750\n";
+    assert_eq!(
+        directories(text),
+        BTreeMap::from([
+            ("/a".to_owned(), Some(0o711)),
+            ("/b".to_owned(), None),
+            ("/c".to_owned(), Some(0o750)),
+        ])
+    );
+}
+
+#[test]
+fn the_packaged_tmpfiles_file_opens_the_walk_and_the_one_of_1013_does_not() {
+    // Catches: komira-ai/jobscheduler#1013's package, whose tmpfiles.d file gave the scratch mount
+    // point 0700, so that no job's ids could reach its run directory, passing the install smoke;
+    // and a sound package failing it.
+    let packaged = repository_file("packaging/js-agent/deb/tmpfiles.conf");
+    assert_eq!(walk_problems(&packaged), Vec::<String>::new());
+    let closed = packaged.replace(
+        "d /var/lib/js-agent/scratch 0711 root root -",
+        "d /var/lib/js-agent/scratch 0700 root root -",
+    );
+    assert_ne!(
+        closed, packaged,
+        "the package declares the scratch mount point 0711"
+    );
+    assert_eq!(
+        walk_problems(&closed),
+        [
+            "/usr/lib/tmpfiles.d/js-agent-crun.conf gives /var/lib/js-agent/scratch mode 0700: a job's ids cannot search it on the way to the run directory (others need x)"
+        ]
+    );
+    assert_eq!(
+        walk_problems(
+            "d /var/lib/js-agent 0701 root root -\nd /var/lib/js-agent/scratch 7x1 root root -\n"
+        ),
+        [
+            "/usr/lib/tmpfiles.d/js-agent-crun.conf gives /var/lib/js-agent/scratch a mode that is not octal",
+            "/usr/lib/tmpfiles.d/js-agent-crun.conf does not declare /var/lib/js-agent/scratch/runs",
+        ]
+    );
+    assert_eq!(WALK.len(), 3);
+    assert_eq!(TMPFILES, "usr/lib/tmpfiles.d/js-agent-crun.conf");
+}
+
+/// The text of the first `<pre>` of the install page that starts with `start`, its tags dropped
+/// and `&lt;`, `&gt;` and `&amp;` read back.
+fn page_block(page: &str, start: &str) -> String {
+    let at = page
+        .find(start)
+        .unwrap_or_else(|| panic!("the install page has no {start:?}"));
+    let rest = &page[at + start.len()..];
+    let block = &rest[..rest.find("</pre>").expect("the block's end")];
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in block.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+#[test]
+fn the_install_smokes_server_and_pool_are_the_install_pages() {
+    // Catches: the install page's "Start the server" changed and the install smoke still running
+    // the old command line or pool, so that a page whose example no longer starts is not seen.
+    let page = repository_file("site/content/install.html");
+    let pool = page_block(
+        &page,
+        "# agent-pool.toml: the pool the agents join</span>\n",
+    );
+    assert_eq!(pool, INSTALL_POOL);
+    assert!(INSTALL_POOL.contains(&format!("name = \"{INSTALL_POOL_NAME}\"\n")));
+
+    let command = page_block(&page, "<span class=\"p\">$</span> js-lease-server ");
+    let page_flags: Vec<&str> = command
+        .split_whitespace()
+        .filter(|w| w.starts_with("--"))
+        .collect();
+    let args = render(
+        INSTALL_SERVER_ARGS,
+        &values(&[
+            ("agent_port", "7300"),
+            ("job_port", "7301"),
+            ("state", "/s/state"),
+            ("client_token", "/s/client-token"),
+            ("pool", "/s/agent-pool.toml"),
+        ]),
+    )
+    .expect("the install page's server arguments");
+    let args = arguments(&args);
+    let shape_flags: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|w| w.starts_with("--"))
+        .collect();
+    assert_eq!(shape_flags, page_flags);
+    // The page's own values where the smoke does not need its own: the ports it shows and the
+    // first start.
+    for pair in [
+        ["--listen", "127.0.0.1:7300"],
+        ["--job-listen", "127.0.0.1:7301"],
+        ["--boot", "initialise"],
+    ] {
+        assert!(command.contains(&pair.join(" ")), "{pair:?} in {command}");
+        assert!(args.windows(2).any(|w| w == pair), "{pair:?}");
+    }
+    // The flags the install smoke adds after the command line, for its agent to be admitted by
+    // its certificate, are the ones the page names beside it, and not on the command line.
+    for flag in ["--tls-cert", "--tls-key", "--agent-client-ca"] {
+        assert!(page.contains(&format!("<code>{flag}</code>")), "{flag}");
+        assert!(!page_flags.contains(&flag), "{flag}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_server_takes_the_install_pages_command_line_and_pool() {
+    // Catches: an install page whose "Start the server" the server refuses (a pool file it cannot
+    // place on, a flag it does not know), which the install smoke would then find on the farm.
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-blackbox-install-page");
+    let put = |name: &str, text: &str, mode: u32| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("mode");
+        path.display().to_string()
+    };
+    let client_token = put(
+        "client-token",
+        "a-client-token-of-at-least-thirty-two-bytes",
+        0o600,
+    );
+    let pool = put("agent-pool.toml", INSTALL_POOL, 0o644);
+    let state = dir.join("state").display().to_string();
+    let args = render(
+        INSTALL_SERVER_ARGS,
+        &values(&[
+            ("agent_port", "7300"),
+            ("job_port", "7301"),
+            ("state", &state),
+            ("client_token", &client_token),
+            ("pool", &pool),
+        ]),
+    )
+    .expect("the install page's server arguments");
+    let mut argv = vec!["js-lease-server".to_owned()];
+    argv.extend(arguments(&args));
+    let cli = js_lease_server::Cli::try_parse_from(argv).expect("the server's flags");
+    js_lease_server::Config::from_cli(cli).expect("the server takes the install page's files");
 }

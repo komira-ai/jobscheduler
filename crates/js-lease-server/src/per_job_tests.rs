@@ -14,21 +14,24 @@ use js_jobs::{
     Booked, CpuPeak, CpuThrottle, JobEnd, JobRecord, JobSpec, JobState, JobStoreError, Needs,
     Output, ResourceUsage, ResultReason, StartFailure,
 };
-use js_state::StoreError;
+use js_state::{Store, StoreError};
 use js_types::{CpuSeries, HostId, MemorySeries, Resources};
 
-use js_state::Store;
-
 use super::{BeatContext, Command, NO_EXIT_CODE, RowState, end_of, serve};
-use crate::agent_api::job_rig::{BOOKED, placed, result, spec, starts, stops, tables};
+use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, starts, stops, tables};
+use crate::job_start::StartClasses;
 use crate::metrics::{MetricsSink, NoMetrics};
 
 fn host() -> HostId {
     HostId::new("host-a").unwrap()
 }
 
+#[path = "per_job_requeue_tests.rs"]
+mod requeue;
+
 fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob {
     HeldJob {
+        memory_bytes: None,
         job_id: job_id.to_owned(),
         state,
         result,
@@ -40,7 +43,7 @@ fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob 
 #[test]
 fn a_retired_id_that_is_no_job_id_is_acknowledged() {
     let (store, jobs) = tables();
-    let long = "x".repeat(70);
+    let long = "x".repeat(101);
     let ceiling = NetworkCeiling::default();
     let before = store.commit_stats().txns;
     let reply = serve(
@@ -50,12 +53,14 @@ fn a_retired_id_that_is_no_job_id_is_acknowledged() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&[], std::slice::from_ref(&long)),
@@ -88,12 +93,14 @@ fn a_listed_state_that_names_no_step_moves_nothing() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&listing, &[]),
@@ -134,12 +141,14 @@ fn a_failed_end_commit_is_an_error() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&listing, &[]),
@@ -181,12 +190,14 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&[], &[]),
@@ -210,12 +221,14 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             ceiling: &ceiling,
             host_jobs: false,
             shape: None,
+            os: None,
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
         (&[], &[]),
@@ -257,12 +270,14 @@ fn a_whole_host_job_is_started_only_once_ready_and_never_stopped_while_preparing
         ceiling: &ceiling,
         host_jobs: false,
         shape: Some(&booked),
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics: &NoMetrics,
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let beat =
@@ -325,7 +340,7 @@ fn done() -> Output {
 }
 
 /// A result of the job `job-a` ending with `outcome` and `exit_code`.
-fn ended(outcome: Outcome, exit_code: Option<i32>) -> JobResult {
+pub(super) fn ended(outcome: Outcome, exit_code: Option<i32>) -> JobResult {
     result("job-a", "00", outcome, exit_code)
 }
 
@@ -561,7 +576,7 @@ fn an_input_failure_on_a_job_that_never_ran_is_ignored() {
 
 /// A sink that records the start failures it is told of, and counts nothing else.
 #[derive(Debug, Default)]
-struct Failures(Mutex<Vec<StartFailure>>);
+pub(super) struct Failures(pub(super) Mutex<Vec<StartFailure>>);
 
 impl MetricsSink for Failures {
     fn job_placed(&self, _: Duration) {}
@@ -577,7 +592,7 @@ impl MetricsSink for Failures {
 
 /// Serves one heartbeat of `host-a` listing `result` for a job, reporting to `metrics`, and
 /// returns the verdict on it.
-fn listed_end(
+pub(super) fn listed_end(
     jobs: &crate::job_store::ServerJobs,
     metrics: &Failures,
     result: JobResult,
@@ -588,12 +603,14 @@ fn listed_end(
         ceiling: &ceiling,
         host_jobs: false,
         shape: None,
+        os: None,
         logs: None,
         polls_dispatch: false,
         metrics,
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let listing = [listed("job-a", HeldState::ExitedUnacked, Some(result))];
@@ -644,7 +661,8 @@ fn an_input_failed_result_fails_the_job_with_the_reason_and_the_code() {
 /// and keeps its code, one with a provider's reason after its code keeps the whole detail as
 /// the agent sent it, and one with no code stores no detail. It catches a refusal of the
 /// host's input counted or shown as the agent's, a code that is not stored, and a reason the
-/// client is not shown.
+/// client is not shown. The job asks for one attempt ([`spec_once`]), so a refusal of the host's
+/// cause ends it, where the farm would requeue a job with no policy (the next test but one).
 #[test]
 fn a_refused_start_is_stored_with_its_code_and_counted() {
     let cases = [
@@ -667,7 +685,7 @@ fn a_refused_start_is_stored_with_its_code_and_counted() {
     ];
     for (detail, failure, stored_detail) in cases {
         let (_store, jobs) = tables();
-        let (job, allocation) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+        let (job, allocation) = placed(&jobs, "job-a", "host-a", spec_once(), BOOKED);
         let mut refusal = result(
             "job-a",
             &allocation.allocation_id.to_string(),

@@ -2,7 +2,7 @@
 //! and reboots.
 //!
 //! One append-only text file, `<state>/accounts`, one record per line, each written with a
-//! single `write` and `fsync`ed before the pool acts on it:
+//! single `write` and synced before the pool acts on it (on macOS a barrier sync: below):
 //!
 //! ```text
 //! made kbf-acct-<n> <uid>
@@ -24,6 +24,16 @@
 //! The next account's number is the highest ever made plus one, so a name is never used
 //! again; the uid of the last `made` record is the one the next uid is chosen after, so a
 //! uid comes back as late as the range allows. No state beyond this file is kept.
+//!
+//! **The sync.** Every record is written ahead of what it names: the account's record and
+//! home, its loan to a job and every file that job writes, its deletion. What a record must
+//! survive is a stop of the host that kept something done after it, and an order on the disk
+//! is what that takes: on macOS the record is synced with `F_BARRIERFSYNC`, which writes it
+//! and orders every later write of the disk after it (a disk that cannot order flushes its
+//! cache, as `F_FULLFSYNC` does). A host's stop that loses a `lent` record loses everything
+//! the job wrote with it, so the account it reads as ready again is as it was. A full flush
+//! (`F_FULLFSYNC`, what `File::sync_all` is on macOS) costs a loan tens of milliseconds and
+//! buys nothing more. Elsewhere the record is synced with `fsync`.
 //!
 //! A crash can leave a last line without its newline. Its action never started (the write
 //! comes first), so on opening the fragment is cut off. Any other line that does not parse,
@@ -208,6 +218,18 @@ fn open_records(path: &Path) -> io::Result<(File, String)> {
     Ok((file, text))
 }
 
+/// Syncs `file` before every later write of the disk (the module's sync).
+#[cfg(target_os = "macos")]
+fn ordered(file: &File) -> io::Result<()> {
+    super::macos::barrier_sync(file)
+}
+
+/// Syncs `file` (the module's sync).
+#[cfg(not(target_os = "macos"))]
+fn ordered(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 /// `need`: `found` is one of `allowed`.
 fn need(n: u64, found: Option<State>, allowed: &[State], what: &str) -> Result<(), String> {
     match found {
@@ -299,14 +321,14 @@ impl Ledger {
         }
     }
 
-    /// Writes `record` and its newline in one `write`, `fsync`s, then applies it. A write or
-    /// sync that fails is rolled back: the file is cut to its committed length (a fragment a
+    /// Writes `record` and its newline in one `write`, syncs it (the module's sync), then
+    /// applies it. A write or sync that fails is rolled back: the file is cut to its committed length (a fragment a
     /// later append would join into a garbage line goes, and so does a complete record the
     /// memory does not know) and synced. When that fails too the ledger is poisoned.
     ///
     /// # Errors
     /// The record does not follow from what the ledger holds (nothing is written), the write
-    /// or the `fsync` failed (nothing changes in memory, and the file is as it was), or the
+    /// or the sync failed (nothing changes in memory, and the file is as it was), or the
     /// ledger is poisoned.
     pub(super) fn append(&mut self, record: &Record) -> io::Result<()> {
         if self.poisoned {
@@ -344,13 +366,13 @@ impl Ledger {
         self.file.write_all(bytes)
     }
 
-    /// Syncs the file.
+    /// Syncs the file: before every later write of the disk (the module's sync).
     fn sync(&mut self) -> io::Result<()> {
         #[cfg(test)]
         if std::mem::take(&mut self.inject.sync) {
             return Err(io::Error::other("injected: the sync failed"));
         }
-        self.file.sync_all()
+        ordered(&self.file)
     }
 
     /// Cuts the file back to its committed length and syncs it.

@@ -19,6 +19,7 @@ use serde_json::Value;
 use super::GUARD;
 use crate::jobs::drain::container_flags;
 use crate::jobs::fake::FakeMachine;
+use crate::jobs::freed;
 use crate::server::{Agent, POOL_RUNS_QUICK_TOML, Server, Spy};
 use crate::support::{Scratch, code, linux_host};
 
@@ -91,10 +92,6 @@ impl Transport for Watched {
             }
         }
         Ok(answer)
-    }
-
-    fn adopt_credential(&mut self, secret: &str) -> Result<(), String> {
-        self.inner.adopt_credential(secret)
     }
 }
 
@@ -214,7 +211,7 @@ fn a_placed_job_reaches_a_polling_agent_through_the_route_and_runs_to_its_end() 
     let machine = Arc::new(FakeMachine::new());
     let agent = Agent::spawn_polling(
         server.url(),
-        server.join_file(),
+        server.identities(),
         &flags,
         linux_host,
         (heartbeats, Arc::new(Watching(shared))),
@@ -321,6 +318,7 @@ fn a_placed_job_reaches_a_polling_agent_through_the_route_and_runs_to_its_end() 
     assert_eq!(carried, Vec::<&Value>::new());
 
     drop(poller);
+    freed(&worker);
     let ran = agent.stop();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }

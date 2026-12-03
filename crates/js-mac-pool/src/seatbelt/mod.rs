@@ -14,10 +14,21 @@
 //!   early and the parameter list is a sane command line.
 //! - A caller cannot build a [`Policy`] except from a [`SlotLayout`] and the agent's
 //!   [`Caps`], and cannot change it except with a [`Narrowing`], which only lowers the
-//!   network, drops a grant or adds a deny, and with a job's host ports
+//!   network, drops a grant or adds a deny, with a job's host ports
 //!   ([`Policy::with_host_ports`]): single loopback ports the run reaches whatever its level,
-//!   which the agent's `--host-port` bounds, never a level.
-//! - The floor is a private constant emitted after every other rule.
+//!   which the agent's `--host-port` bounds, never a level, and with local mounts
+//!   ([`Policy::with_local_mounts`]), which a narrowing never removes.
+//! - The floor is a private constant emitted after every other rule. Mounting a file system
+//!   is denied for every policy, by a rule right before the process-info rules (after the
+//!   network rules and the read denies' socket denies, before the floor). A policy with local
+//!   mounts then allows it below the run directory and denies it again at the run directory
+//!   itself, at each read deny and at each input; which file system is mounted is not the
+//!   profile's to say, and macOS lets a non-root user mount only on a directory it owns.
+//! - Below [`Net::LoopbackUnix`] a run binds and connects no unix socket (the system log, by
+//!   path, excepted). At [`Net::LoopbackUnix`] and [`Net::Remote`] it binds and connects
+//!   unix sockets below the run directory only; a read-denied path below it stays closed
+//!   because its socket denies come after the network rules. [`Net::On`] has no network
+//!   rule.
 //! - A read deny wins over every allow that covers it: the run's write grant, the trees and
 //!   the allow model's reads are emitted before the denies, and a mount grant (emitted
 //!   after them, so that a grant below a denied path opens it) is refused at or above a

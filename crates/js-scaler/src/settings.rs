@@ -18,6 +18,9 @@ pub enum LaunchMode {
 
 /// What the pool's background checks say. Only `Available` lets a launch through; a
 /// pool in any state still scales down.
+///
+/// The lease server's check state (`checks::State`) maps onto this name for name:
+/// `Checking`, `Available` and `Unavailable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
     /// The first full check pass has not finished.
@@ -25,7 +28,7 @@ pub enum Health {
     /// The checks pass.
     Available,
     /// A check fails.
-    Failing,
+    Unavailable,
 }
 
 /// The settings of one elastic pool. Money is in the smallest part of the pool's price
@@ -51,9 +54,6 @@ pub struct Settings {
     /// machine is given up on at this time only if the registry has also not shown its host
     /// on complete views for a third of it (`boot_hold`); see the design, section 6.2.
     pub boot_timeout: Duration,
-    /// How long past `boot_timeout` a join token lives, so a host that boots at the very
-    /// limit still finds its token alive.
-    pub token_margin: Duration,
     /// How long the pool launches nothing after a boot failure or a `denied` or `shape`
     /// refusal.
     pub boot_fail_cooldown: Duration,
@@ -69,7 +69,8 @@ pub struct Settings {
     /// least 1 (a smaller figure is read as 1).
     pub boot_fail_trip_after: u32,
     /// How long an unanswered or unseen acquire is waited for before it is given up on,
-    /// and the least gap between the two clean lists that settle it.
+    /// and the least gap between the two clean lists that settle it. The providers keep a
+    /// separate, shorter hold (600 seconds) for their own `max_machines` cap.
     pub unknown_hold: Duration,
     /// The most launches one step makes.
     pub max_step: usize,
@@ -208,6 +209,10 @@ const LIFETIME_MARGIN: Duration = Duration::from_secs(10 * 60);
 /// The default of [`Settings::prepare_timeout`]: 10 minutes, the registry's default.
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// The default of [`Settings::boot_timeout`]: 15 minutes. It is also the lease server's
+/// default for a pool table without `boot_timeout`.
+pub const BOOT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
 /// The default of [`Settings::boot_fail_cooldown_max`]: 2 hours.
 pub const BOOT_FAIL_COOLDOWN_MAX: Duration = Duration::from_secs(2 * 3600);
 
@@ -219,7 +224,7 @@ pub const BOOT_FAIL_TRIP_AFTER: u32 = 3;
 
 impl Settings {
     /// A pool in `Plan` mode with the design's defaults: `idle` 10 minutes, `boot_timeout`
-    /// 15 minutes, `token_margin` 5 minutes (a token lives 20), `boot_fail_cooldown` 10
+    /// 15 minutes, `boot_fail_cooldown` 10
     /// minutes, `unknown_hold` 30 minutes, `max_step` 1, `quota_backoff` one hour,
     /// `acquire_retry` 60 seconds, `size_tolerance_percent` 10 and `offer_cooldown` one
     /// hour; [`UNNAMED_PROVIDER`], with no
@@ -238,8 +243,7 @@ impl Settings {
             max_spend_per_hour,
             max_spend_per_day,
             idle: Duration::from_secs(10 * 60),
-            boot_timeout: Duration::from_secs(15 * 60),
-            token_margin: Duration::from_secs(5 * 60),
+            boot_timeout: BOOT_TIMEOUT,
             boot_fail_cooldown: Duration::from_secs(10 * 60),
             boot_fail_cooldown_max: BOOT_FAIL_COOLDOWN_MAX,
             boot_fail_trip_after: BOOT_FAIL_TRIP_AFTER,
@@ -345,11 +349,6 @@ impl Settings {
     /// Whether a machine launched at `launched` has reached `max_age` at `now`.
     pub(crate) fn aged(&self, launched: Millis, now: Millis) -> bool {
         self.max_age.is_some_and(|max| now.since(launched) >= max)
-    }
-
-    /// How long the join token of a launch lives: `boot_timeout` plus `token_margin`.
-    pub(crate) fn token_life(&self) -> Duration {
-        self.boot_timeout.saturating_add(self.token_margin)
     }
 
     /// How long a booting machine past `boot_timeout` must have been missing from complete

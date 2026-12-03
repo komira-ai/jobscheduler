@@ -64,6 +64,12 @@ pub struct RunSpec {
     /// The most network the job may use. Absent means none.
     #[serde(default)]
     pub network: NetworkLevel,
+    /// Whether the job may mount a file system at a directory strictly below its own run
+    /// directory, as [`NativeSpec::local_mounts`]: absent and left out when false, and an
+    /// agent from before the field ignores it, so a server sends it only to a host that
+    /// reports `js_caps::LOCAL_MOUNTS`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_mounts: bool,
 }
 
 /// The field names the checks of a body report under.
@@ -160,6 +166,7 @@ impl From<NativeSpec> for RunSpec {
             inputs: native.inputs,
             outputs: native.outputs,
             network: native.network,
+            local_mounts: native.local_mounts,
         }
     }
 }
@@ -174,6 +181,7 @@ impl From<RunSpec> for NativeSpec {
             inputs: run.inputs,
             outputs: run.outputs,
             network: run.network,
+            local_mounts: run.local_mounts,
             // A run declares no ports: the one job definition has no field for them yet.
             ports: Vec::new(),
         }

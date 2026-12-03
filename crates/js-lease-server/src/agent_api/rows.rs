@@ -17,13 +17,11 @@
 //!   token's use and the binding the refused hello committed before the row stand.
 //! - **The pool's cap** counts every server's rows. A hello of a host that has no row is judged
 //!   against it before anything of the hello is written ([`room_in_pool`]): a full pool refuses
-//!   it 403 `pool-full`, with no token used and no binding written. The row's write decides it
+//!   it 403 `pool-full`, with no binding written. The row's write decides it
 //!   again under the pool's admission row, so of two hellos that both found room one is
 //!   written; the other is the 503 of a row that could not be written, as for any row that
-//!   cannot be written: its token's use and its binding were committed before the row's write,
-//!   so a hello with a one-time token that was to be given a host credential cannot use the
-//!   token again (it is issued again), and any other agent's next hello is refused `pool-full`
-//!   before anything of it is written.
+//!   cannot be written: its binding was committed before the row's write, so the agent's next
+//!   hello is refused `pool-full` before anything of it is written.
 //! - **The registry is a cache of the rows.** Before a hello is judged, and before a heartbeat
 //!   whose epoch the registry does not hold is checked, the row and the host's binding are read
 //!   and the session another server's hello wrote is adopted ([`refresh`]): its epoch, the
@@ -57,6 +55,7 @@ use js_types::HostId;
 use tracing::warn;
 
 use super::{Refused, STATE_WRITE_FAILED};
+use crate::admit::reports_silence_bound;
 use crate::agents::{Agents, taints};
 use crate::job_store::ServerJobs;
 use crate::util::blocking;
@@ -101,6 +100,7 @@ pub(crate) async fn refresh(agents: &Arc<Agents>, host: &HostId) -> io::Result<(
             agent_process: record.agent_process,
             agent_version: record.agent_version,
             swap_bytes: record.swap_bytes,
+            agent_start_secs: record.agent_start_secs,
             silent_for: now.since(record.heard_at),
             binding: binding.map(|binding| binding.with_taint(None).with_cordon(None)),
         };
@@ -223,8 +223,7 @@ pub(super) async fn hello_row(
 /// ([`JobStoreError::PoolFull`]), or the row holds a live session of another agent process
 /// ([`JobStoreError::HostLive`]: another server wrote its hello since the refresh): the registry has given up the session it admitted
 /// ([`js_registry::Registry::abandon`]), so no beat of it is taken and the next hello is not
-/// refused `host-live` for it. The token's use and the binding the hello committed before the
-/// row stand.
+/// refused `host-live` for it. The binding the hello committed before the row stands.
 pub(crate) fn record_hello(
     agents: &Agents,
     host: &HostId,
@@ -235,6 +234,11 @@ pub(crate) fn record_hello(
         return Ok(());
     };
     let own = agents.registry.own_host(host);
+    // The limit is promised only to an agent that reports it counts the silence itself, and the
+    // row and the welcome carry the same number ([`crate::job_loss::lose_silent`] reads the row).
+    let silence_limit_ms = reports_silence_bound(&hello.capabilities)
+        .then(|| u64::try_from(agents.job_limits.silence_limit.as_millis()).unwrap_or(u64::MAX));
+    welcome.silence_limit_ms = silence_limit_ms;
     let row = NodeHello {
         session: Some(SessionDigest::new(session_digest(&welcome.session))),
         pool: hello.pool.clone(),
@@ -245,6 +249,8 @@ pub(crate) fn record_hello(
         agent_process: hello.agent_process.clone(),
         agent_version: Some(hello.agent_version.clone()),
         swap_bytes: hello.swap_bytes,
+        agent_start_secs: hello.agent_start_secs,
+        silence_limit_ms,
     };
     let cap = agents.registry.pool_cap(&hello.pool).unwrap_or(usize::MAX);
     // The registry admitted the hello into its pool, so it serves the pool and has its grace.

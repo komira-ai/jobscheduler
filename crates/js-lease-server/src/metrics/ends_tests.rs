@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::Outcome;
-use js_jobs::{
-    AttemptRecord, Booked, EndReason, JobEnd, JobId, JobSpec, JobState, Output, StartFailure,
-};
+use js_jobs::{AttemptRecord, Booked, EndReason, JobEnd, JobId, JobState, Output, StartFailure};
 use js_types::HostId;
 
 use super::*;
-use crate::agent_api::job_rig::{BOOKED, FakeAgent, Rig, clocked_rig, placed, rig, spec};
+use crate::agent_api::job_rig::{
+    BOOKED, FakeAgent, Rig, clocked_rig, placed, rig, spec, spec_once,
+};
 use crate::job_expiry::JobLimits;
 
 /// How long a round of beats steps the clock: below the registry's grace (15 s).
@@ -54,14 +54,6 @@ fn counted(recorder: &Recorder, family: &str) -> Vec<String> {
     lines
 }
 
-/// A job with no retry policy.
-fn once() -> JobSpec {
-    JobSpec {
-        retry: None,
-        ..spec()
-    }
-}
-
 /// One heartbeat of `agent`, and its reply taken.
 async fn beat(rig: &Rig, agent: &mut FakeAgent) {
     let reply = rig.beat(agent).await.unwrap();
@@ -93,7 +85,7 @@ async fn a_lost_job_and_a_host_memory_kill_retried_to_success_count_by_their_end
     let mut agents = [FakeAgent::new("host-0"), FakeAgent::new("host-1")];
     let recorder = metered(&rig);
 
-    let killed = placed(&rig.jobs, "job-killed", "host-0", once(), BOOKED)
+    let killed = placed(&rig.jobs, "job-killed", "host-0", spec_once(), BOOKED)
         .0
         .id;
     run_on(&rig, &mut agents[0], &killed).await;
@@ -117,7 +109,9 @@ async fn a_lost_job_and_a_host_memory_kill_retried_to_success_count_by_their_end
     beat(&rig, &mut agents[1]).await;
     assert_eq!(rig.job(&killed).state, JobState::Succeeded);
 
-    let lost = placed(&rig.jobs, "job-lost", "host-0", once(), BOOKED).0.id;
+    let lost = placed(&rig.jobs, "job-lost", "host-0", spec_once(), BOOKED)
+        .0
+        .id;
     run_on(&rig, &mut agents[0], &lost).await;
     rig.advance(GRACE + Duration::from_secs(1));
     rig.register("host-0", true);

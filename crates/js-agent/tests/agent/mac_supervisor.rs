@@ -169,11 +169,35 @@ mod macos {
         folders: &Folders,
         spec: &SuperviseSpec,
     ) -> (Output, Option<Ready>, Option<ExitRecord>) {
+        supervised_through(folders, spec, &[])
+    }
+
+    // This test binary answers as js-testkit's `kbf-act` when it is run through a link of that
+    // name (`act_link`).
+    js_testkit::act_test_hook!();
+
+    /// A link named `kbf-act` to this test binary, made in `folders`'s root: run through it, the
+    /// binary runs js-testkit's act steps (`nice`, `exec`) instead of the tests.
+    fn act_link(folders: &Folders) -> String {
+        let act = folders.root.join(js_testkit::act::NAME);
+        js_testkit::act::link_self(&act).unwrap();
+        act.display().to_string()
+    }
+
+    /// [`supervised`], with the verb started through the command `through` (`kbf-act nice 5 ;
+    /// exec`).
+    fn supervised_through(
+        folders: &Folders,
+        spec: &SuperviseSpec,
+        through: &[&str],
+    ) -> (Output, Option<Ready>, Option<ExitRecord>) {
         let path = folders.records.join("spec.json");
         fs::write(&path, serde_json::to_string(spec).unwrap()).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let output = Command::new("/bin/sh")
-            .args(["-c", CLEAN_START, "sh", AGENT, VERB, "--spec"])
+            .args(["-c", CLEAN_START, "sh"])
+            .args(through)
+            .args([AGENT, VERB, "--spec"])
             .arg(&path)
             .output()
             .unwrap();
@@ -213,6 +237,35 @@ mod macos {
                 usage: Some(usage),
             }
         );
+    }
+
+    /// A supervisor started at nice 5 (what an agent an operator ran behind other work would
+    /// pass on) starts its job at 5: only a nice below 0, the agent's -10, is put back at 0, and
+    /// one at or above 0 is left, as no user but root may lower it. The test's user cannot go
+    /// below 0; the root test `a_job_runs_at_nice_zero_behind_an_agent_at_minus_ten`
+    /// (`tests/native_privileged/nice.rs`) shows -10 put back at 0. Catches a supervisor that
+    /// sets 0 whatever it inherited, which fails the `limits` step of every job such an agent
+    /// starts.
+    #[test]
+    fn a_nice_at_or_above_zero_is_left_as_the_supervisor_inherited_it() {
+        let folders = Folders::new("supervisor-nice");
+        let act = act_link(&folders);
+        // The job prints its own nice (a sandboxed process may not execute a setuid program
+        // such as `/bin/ps`, whatever its profile allows).
+        let job = spec(&folders, OPEN, &[], &act, &["nice"]);
+        // `kbf-act` sets its nice to 5 with `setpriority`, fails with its reason when that is
+        // refused or the nice it reads back is another, and executes the supervisor in its own
+        // place. The nice is set, not added to the test's own as `/usr/bin/nice -n` adds to it:
+        // a hosted Mac runs its jobs' steps at -10, where `nice -n 5` starts the supervisor at
+        // -5.
+        let (output, _, exit) =
+            supervised_through(&folders, &job, &[&act, "nice", "5", ";", "exec"]);
+        assert_eq!(
+            exit.map(|exit| exit.ended),
+            Some(Ended::Exited(0)),
+            "{output:?}"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "5");
     }
 
     /// A job that kills itself with signal 9: `Signalled(9)`, status 137. Catches a signal read

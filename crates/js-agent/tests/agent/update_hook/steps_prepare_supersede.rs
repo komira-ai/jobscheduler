@@ -254,8 +254,9 @@ fn a_committed_first_install_whose_unit_cannot_be_read_is_kept() {
 
 /// An update to another target that has stopped the previous agent (its commit) and returns the
 /// host to another previous release than this order's is kept, whatever the unit shows, and
-/// nothing is read: only its own `rollback`, with the params it was written under, restores
-/// the agent it stopped, and the detail says so. (One that returns the host to this order's
+/// the host is not shown to run this order's previous release (here the unit is down): only its
+/// own `rollback`, with the params it was written under, restores the agent it stopped, and the
+/// detail says so. (One that returns the host to this order's
 /// previous release is finished or kept as its rollback stands, see steps_stale_record.rs.)
 #[test]
 fn an_update_of_another_target_past_its_stop_is_kept_until_it_is_rolled_back() {
@@ -276,7 +277,80 @@ fn an_update_of_another_target_past_its_stop_is_kept_until_it_is_rolled_back() {
             rig.tmp.path().join("releases/0.1.200").display()
         )),
     );
-    assert_eq!(spy.log(), Vec::<String>::new());
+    // The release link is on the order's previous release, so the unit is read, and is down.
+    assert_eq!(spy.log(), [format!("units.show({UNIT})")]);
+}
+
+/// A first install of another target that moved the link and whose unit is up, under an order of
+/// an update whose previous release the host runs now (the link is on it, the lease server shows
+/// its live session): the host has left that first install, and its record is set aside as
+/// overtaken, bytes kept. The update goes on.
+///
+/// Catches a `prepare` that refuses that record `state_invalid` because its unit is up, though the
+/// agent that runs is the order's previous one.
+#[test]
+fn a_committed_first_install_whose_unit_is_up_is_overtaken_by_an_order_from_the_hosts_release() {
+    let rig = Rig::new("hook-supersede-overtaken-first-install");
+    let mut left = left_record(&rig);
+    left.update.previous = None;
+    left.update.previous_target = None;
+    left.link_moved = true;
+    left.start_issued = true;
+    rig.put_record(&left);
+    rig.world.seed_unit(UNIT, "active", "running");
+    let before = rig.record_bytes().unwrap();
+    let spy = Spy::new(&rig);
+    let done = spy.prepare(&rig);
+
+    let aside = rig
+        .state_dir()
+        .join(format!("record.overtaken-{OLD}-{START}.json"));
+    assert_eq!(done.outcome, Outcome::Success, "{done:?}");
+    let overtaken = format!(
+        "set aside the record of {OLD}, which the host has left: {UNIT} runs 1.3.0 on the previous release {} this order names: moved to {}",
+        rig.params.previous_release.as_ref().unwrap().display(),
+        aside.display()
+    );
+    assert!(
+        done.report
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.starts_with(&overtaken)),
+        "{done:?}"
+    );
+    assert_eq!(fs::read(&aside).unwrap(), before);
+    assert_eq!(rig.record().unwrap().update, rig.fresh_record().update);
+}
+
+/// The first install's rule stays after a force (`updater.after_force = true`): a committed first
+/// install of another target whose unit is up is set aside only on the lease server's word that
+/// the order's previous agent is live. With the host lost there, it is kept, `state_invalid`, as
+/// it was: its rollback would stop the agent it started, which no other order may do.
+///
+/// Catches an after-force check that also sets aside a first install's record.
+#[test]
+fn a_committed_first_install_whose_unit_is_up_is_kept_after_a_force_with_no_live_session() {
+    let mut rig = Rig::new("hook-supersede-first-install-after-force");
+    rig.params.after_force = true;
+    let mut left = left_record(&rig);
+    left.update.previous = None;
+    left.update.previous_target = None;
+    left.link_moved = true;
+    left.start_issued = true;
+    rig.put_record(&left);
+    rig.world.seed_unit(UNIT, "active", "running");
+    rig.world.alter_host(|host| host.state = "lost".to_owned());
+    let before = rig.record_bytes();
+    let spy = Spy::new(&rig);
+    let done = spy.prepare(&rig);
+    refused_as_is(
+        &rig,
+        &done,
+        before.as_ref(),
+        &kept(&format!(
+            "the first install of {OLD} moved the link and {UNIT} is active"
+        )),
+    );
 }
 
 /// A record of another target that breaks a rule of its own (here a mark set without the one
@@ -312,7 +386,7 @@ fn a_record_of_another_target_that_breaks_a_rule_of_its_own_is_refused_as_before
 }
 
 /// A record of another target is set aside only when the new record is about to be written:
-/// a taint, a staged agent of the wrong version, a missing join token and a lease server that
+/// a taint, a staged agent of the wrong version, a missing host certificate and a lease server that
 /// does not answer each end the step with the record where it was and no other file.
 #[test]
 fn a_record_of_another_target_is_kept_when_prepare_ends_before_it_writes() {
@@ -334,11 +408,11 @@ fn a_record_of_another_target_is_kept_when_prepare_ends_before_it_writes() {
     assert_eq!(rig.record_bytes(), before);
     assert_eq!(state_files(&rig), ["record.json"]);
 
-    let rig = Rig::first_install("hook-supersede-order-token");
+    let rig = Rig::first_install("hook-supersede-order-identity");
     rig.put_record(&left_record(&rig));
     let before = rig.record_bytes();
-    let spy = Spy::new(&rig);
-    spy.token.set(super::step_rig::TokenFile::Missing);
+    let mut spy = Spy::new(&rig);
+    spy.host_identity = None;
     let done = spy.prepare(&rig);
     assert_eq!(done.report.reason, Some(Reason::JoinTokenMissing));
     assert_eq!(rig.record_bytes(), before);

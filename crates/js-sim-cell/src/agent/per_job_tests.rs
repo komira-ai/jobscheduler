@@ -34,7 +34,7 @@ fn spec(kind: AgentKind, per_job: Option<&str>) -> AgentSpec {
     AgentSpec {
         host: HostId::new("h000").expect("a host id"),
         pool: "burst".to_owned(),
-        join_token: "join".to_owned(),
+        certificate: Some(HostId::new("h000").expect("a host id")),
         capacity: capacity(),
         capabilities: capabilities.into_iter().collect(),
         labels: BTreeMap::new(),
@@ -69,6 +69,8 @@ fn fresh_io() -> Io {
 /// A start of `job` under `allocation`, its command `command`.
 fn start_of(job: &str, allocation: &str, command: &[&str]) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job.to_owned(),
         allocation_id: allocation.to_owned(),
         image: SIM_RUN_IMAGE.to_owned(),

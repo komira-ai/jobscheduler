@@ -9,7 +9,9 @@
 
 use std::time::Duration;
 
-use js_jobs::{AttemptOutcome, AttemptRecord, Booked, EndReason, JobSpec, JobState, Needs, NewJob};
+use js_jobs::{
+    AttemptOutcome, AttemptRecord, Booked, EndReason, JobClass, JobSpec, JobState, Needs, NewJob,
+};
 use js_registry::Placer;
 use js_types::{ManualClock, QueueCode, Resources, RetryPolicy, Timestamp};
 
@@ -441,4 +443,48 @@ fn a_host_of_an_earlier_attempt_is_chosen_only_when_it_reports_start_fence() {
     assert_eq!(farm.job("r").prepare_bars, before, "the row is not written");
     assert_eq!(farm.pass(late, &["a"], &["a"]), [id("r")]);
     assert_eq!(farm.job("r").host, Some(host("a")));
+}
+
+/// Asserts that a queue holding a job older than `MAX_AGE` is offered in the order at the pass's
+/// time, where the class decides among jobs that have all waited that long: a default-class job
+/// submitted at 0 is ahead of a pull-request check submitted 2000 s later while neither has
+/// waited an hour (the tables' order, offered as it is), and behind it once both have. Catches a
+/// pass that walks the tables' order whatever the jobs' age, so that a job of a lower class that
+/// has waited past the cap keeps a higher class's job behind it for ever.
+#[test]
+fn a_queue_past_the_age_cap_is_ordered_at_the_pass() {
+    let tables = Tables::new();
+    let record = |name: &str, class: JobClass, at_ms: u64| {
+        tables.set_ms(at_ms);
+        let resources = Resources::new(1000, 1 << 30, 0, None).unwrap();
+        let new = NewJob {
+            id: Some(id(name)),
+            spec: spec_of(Needs::Shape(resources), 600),
+            priority: 0,
+            client: None,
+        };
+        tables
+            .jobs
+            .insert_queued_classed(new, class, None)
+            .unwrap()
+            .record
+    };
+    let plain = record("plain", JobClass::Default, 0);
+    let check = record("check", JobClass::PrCheck, 2_000_000);
+    let queued = [plain, check];
+    let open = open_plain(&["a"]);
+    let early = at(2_500_000);
+    assert!(matches!(
+        placeable(&queued, &[], &open, early),
+        Cow::Borrowed(_)
+    ));
+    assert_eq!(
+        ids(&offered_of(&queued, &[], &open, early)),
+        ["plain", "check"]
+    );
+    let late = at(10_000_000);
+    assert_eq!(
+        ids(&offered_of(&queued, &[], &open, late)),
+        ["check", "plain"]
+    );
 }

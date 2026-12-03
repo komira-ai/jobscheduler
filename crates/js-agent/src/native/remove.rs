@@ -18,7 +18,11 @@
 //!   noted; a second stop changes neither. The lifecycle owns the wall limit and calls the
 //!   stop.
 //! - **Removal**, in this order: the run's processes are swept (whether or not the job has
-//!   ended: a process it detached may still write into its folder), its declared outputs copied
+//!   ended: a process it detached may still write into its folder), every file system mounted
+//!   at or below `exec/` unmounted (a run that asked for `local_mounts` may have left some; a
+//!   mount hides what is under its mount point, so this comes before the outputs are read, and
+//!   a failure is logged and goes no further: the retirement unmounts below the home again and
+//!   holds the account if one stays), its declared outputs copied
 //!   out of `exec/` into its scratch directory (once: a removal that is tried again does not
 //!   copy them again), its account retired (every process of the uid killed, the record and
 //!   the home deleted, the per-user folder emptied, all shown gone) and its lease marked done.
@@ -28,15 +32,17 @@
 //!   and holds the account if a process still stays. An account the pool holds fails the
 //!   removal (the run is kept, so a later removal sweeps and tries the retirement again);
 //!   outputs that could not be copied, or a commit that failed, fail it only as
-//!   [`RuntimeError::outputs`], after everything else is done.
+//!   [`RuntimeError::outputs`](crate::lifecycle::RuntimeError::outputs), after everything else
+//!   is done. The lifecycle has it done off its worker, on the removal's own thread
+//!   (`native/removing.rs`).
 
 use std::time::Duration;
 
 use rustix::process::Signal;
 
 use super::run::{Job, exit_of};
-use super::{NativeRuntime, accounts, end, logs, outputs, put};
-use crate::lifecycle::{RunHandle, RuntimeError, Status};
+use super::{NativeRuntime, end, logs};
+use crate::lifecycle::{RunHandle, Status};
 use crate::mac_sweep::ProcessTable;
 use crate::mac_usage::ProcessUsage;
 
@@ -89,51 +95,6 @@ impl NativeRuntime {
         end::signal_group(job, Signal::TERM);
         let grace = u64::try_from(grace.as_millis()).unwrap_or(u64::MAX);
         job.kill_after = Some(now.saturating_add(grace));
-    }
-
-    /// Removes the run `id` (see the module documentation).
-    pub(super) fn remove_run(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
-        let max_file_bytes = self.config.max_file_bytes;
-        let Some(run) = self.runs.get_mut(&id.0) else {
-            let _ = self.journal.done(&id.0);
-            return Ok(());
-        };
-        // First, so nothing the job left writes into its folder while the outputs are copied.
-        // A sweep that is not clean goes on to the retirement, which kills the uid again.
-        if let Some(job) = &run.job {
-            let _ = end::end_processes(&id.0, job, &*self.table);
-        }
-        run.collect(&id.0, max_file_bytes);
-        logs::close(&mut run.logs, &run.scratch);
-        put::commit_run(&mut self.puts, self.put.as_ref(), &id.0, run);
-        if let Some(mut job) = run.job.take() {
-            // A job exists only on a runtime whose pool is open.
-            if let Some(pool) = &self.pool {
-                match accounts::retire(pool, job.account.clone()) {
-                    Ok(retired) => {
-                        // Every process of the account is gone, the supervisor's too: one
-                        // more look reaps it, so the agent keeps no zombie of the run.
-                        let _ = job.supervised.try_exit();
-                        self.last_retired = Some((job.account.name.clone(), retired));
-                    }
-                    Err(why) => {
-                        run.job = Some(job);
-                        return Err(why);
-                    }
-                }
-            }
-        }
-        let run = self.runs.remove(&id.0);
-        let _ = self.journal.done(&id.0);
-        let put = put::end_run(&mut self.puts, &mut self.committed, &id.0);
-        let failed = run.and_then(|run| run.collected).map(|done| done.failed);
-        match failed.unwrap_or_default() {
-            failed if failed.is_empty() => put,
-            failed => Err(RuntimeError::outputs(format!(
-                "outputs not copied: {}",
-                outputs::told(&failed)
-            ))),
-        }
     }
 }
 

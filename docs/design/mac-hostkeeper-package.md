@@ -92,13 +92,12 @@ as owner), any script, and another identifier or version.
   part of the package any more.
   Its `postinstall` verb is gone, with its link and its tests.
 - The agent plist is fixed text, checked for drift, never edited on a host. Its program arguments are
-  `/Library/Application Support/js-agent/bin/js-agent --flags-file /etc/js-agent/flags --token-file
-  /etc/js-agent/token --state-root /var/db/js-agent/state --scratch-root /var/db/js-agent/scratch/runs`
+  `/Library/Application Support/js-agent/bin/js-agent --flags-file /etc/js-agent/flags
+  --state-root /var/db/js-agent/state --scratch-root /var/db/js-agent/scratch/runs`
   (the account pool's flags, `--native-accounts` and `--native-account-range`, are in the flags file); it runs as root, with `RunAtLoad` false, `ThrottleInterval`
-  30, `ExitTimeOut` 120, 65536 open files soft and hard (`SoftResourceLimits` and `HardResourceLimits`, `NumberOfFiles`), and its logs in `.../js-agent/log/js-agent.log` and `js-agent.err.log`. `KeepAlive` is
-  conditional on the flags file `/etc/js-agent/flags` (`PathState`), not on the token: a Mac joins by hostkeeper's
-  host certificate, which the flags file names (`--host-cert`, `--host-key`), and has no token; the agent then reads no
-  `--token-file`. It names no `--server` and no `--pool`: a host's own values (the
+  30, `ExitTimeOut` 120, 65536 open files soft and hard (`SoftResourceLimits` and `HardResourceLimits`, `NumberOfFiles`), nice -10 (`Nice`; a native job's supervisor and a VM job's `js-vmm lease` put themselves back at 0 before the job starts, so the jobs run at 0), and its logs in `.../js-agent/log/js-agent.log` and `js-agent.err.log`. `KeepAlive` is
+  conditional on the flags file `/etc/js-agent/flags` (`PathState`), not on a token: a Mac joins by hostkeeper's
+  host certificate alone, which the flags file names (`--host-cert`, `--host-key`). It names no `--server` and no `--pool`: a host's own values (the
   lease server and its CA, the pool, `--native-network` and its pf flags) are in `/etc/js-agent/flags` and
   `/etc/js-agent/ca.pem`, which this package does not list. They are the group's: a config package per service and
   host group (`js-agent-config-mac-build`, listed in the group after `js-agent`) installs them, as
@@ -122,7 +121,7 @@ as owner), any script, and another identifier or version.
   `unit` `js-agent`, `pf_unit` `js-agent.pf-pool`, `state_dir`
   `/Library/Application Support/js-agent/update`,
   `release_link` `/var/lib/hostkeeper/packages/js-agent/current`, `flags_file` `/etc/js-agent/flags`, `token_file`
-  `/etc/js-agent/token`, `state_root` `/var/db/js-agent/state`, `scratch_root`
+  `/etc/js-agent/token` (a manifest that carries it passes; the key is ignored), `state_root` `/var/db/js-agent/state`, `scratch_root`
   `/var/db/js-agent/scratch/runs`, `runtime` `native`, and the cordon, drain and step bounds of the Linux manifest.
   `scratch_root` is the agent plist's `--scratch-root`; it names the host setup the hook makes (below). The params
   `helper_unit` and `socket_group` of the releases that shipped the root helper are not in the manifest any more; a
@@ -197,7 +196,7 @@ as owner), any script, and another identifier or version.
 Nobody has a root shell on the Macs: everything a Mac needs arrives through hostkeeper, as a package, its files or
 its hook. The flags file and the CA come from the group's config package, above, and the flags file names hostkeeper's
 host certificate and key (`/var/lib/hostkeeper/identity/host.crt` and `host.key`), so a Mac needs no
-`/etc/js-agent/token` (and no instance file: that is for a token minted for a cloud instance). The rest is made by the
+`/etc/js-agent/token` (join tokens are removed). The rest is made by the
 update hook's `prepare`, which hostkeeper runs as root, before it writes its record or cordons the host, on a first
 install and on every update (`crates/js-agent/src/update_hook/step/host_setup.rs`):
 
@@ -222,9 +221,10 @@ install and on every update (`crates/js-agent/src/update_hook/step/host_setup.rs
   grant, which root does not imply) write `/etc/fstab`, and answers any other process with `EPERM`; hostkeeper's
   daemon has no such grant and a Mac without device management has no way to give it one. So the agent mounts the
   volume itself, at each start, before it opens either root (`crates/js-agent/src/lifecycle/scratch_volume.rs`,
-  `mount_at_start`): while the scratch root's parent is on the state root's file system (as after every boot), it finds
-  `js-agent-scratch` in the Data volume's container and mounts it as above, and a start that cannot ends with the
-  reason and is started again by launchd. A boot thus needs nothing that macOS refuses, and `verify` sees the mount:
+  `mount_at_start`): it makes the state root and the mount point when they are missing, and while the scratch root's
+  parent is on the state root's file system (as after every boot, or on a Mac no hook has set up), it finds
+  `js-agent-scratch` in the Data volume's container, or makes it there with the quota above, mounts it as above and
+  makes the scratch root on it; a start that cannot ends with the reason and is started again by launchd. A boot thus needs nothing that macOS refuses, and `verify` sees the mount:
   an agent whose roots share a file system refuses to start, so it says no hello. An earlier release's copy of the
   table beside it (`/etc/fstab.js-agent`) is removed by the setup.
 
@@ -306,7 +306,7 @@ job's `constraints.os_version` (`26`: macOS 26 or newer) is compared with it as 
 - A `Bom` that does not match the payload, an entry not root's or with a setuid bit, a `run` label without its plist,
   or a `PackageInfo` that does not match: `stage` refuses it. `pkg check-macos` refuses the same shapes in CI, before
   the release.
-- No flags file on the Mac, or one that names no host certificate on a Mac with no token: a first install's `prepare`
+- No flags file on the Mac, or one that names no host certificate: a first install's `prepare`
   defers `join_token_missing` (exit 75) having installed nothing, and hostkeeper runs the hook's `rollback` and retries
   later. A later order installs it once the host setup is done.
 - A part of the host setup the hook cannot make (a root, the scratch volume or its mount):
@@ -314,8 +314,9 @@ job's `constraints.os_version` (`26`: macOS 26 or newer) is compared with it as 
   hostkeeper runs the hook's `rollback` (a first install) and retries later. A system call of the setup that macOS
   refuses (`EPERM`) fails `prepare` instead (`host_setup_refused`, exit 1), naming the path and the error, and is not
   retried as if it could pass. `cutover` never starts an agent whose roots share a device.
-- A path or user of the Mac's neighbours that the flags file names is not there: tierstore's mount (a
-  `--mount-root-ro`, the `--native-trees-root`), the directory of its provider socket or its account
+- A path or user of the Mac's neighbours that the flags file names is not there: the parent of tierstore's mount
+  point (a `--mount-root-ro`, the `--native-trees-root`; the mount point itself, and the mount on it, may be absent:
+  the agent then starts with its providers down), the directory of its provider socket or its account
   (`--mount-provider`, `--mount-provider-user`), or its put directory or account (`--native-put-root`,
   `--native-put-user`). Before `prepare` does anything else it runs the agent's own start checks of those flags on
   the host's flags file, and defers `host_setup_missing` (exit 75) naming the flag, with nothing read or written:

@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use js_agent::lifecycle::StateRoot;
-use js_agent::lifecycle::hold::{HOLD_FILE, HOLD_RESUME_FILE, HOLD_TEXT};
-use js_agent::update_hook::step::{self, MaintainEnv};
+use js_agent::lifecycle::hold::{HOLD_EXPIRES, HOLD_FILE, HOLD_RESUME_FILE, HOLD_TEXT};
+use js_agent::update_hook::step::{self, HOLD_SECS, MaintainEnv};
 use js_agent::update_hook::{
     Class, Clock, Cordoned, Done, DrainParams, Facts, Gate, HoldState, Holds, HostReading, Lease,
     LeaseError, NoGate, Outcome, PortError, Reason, Report, Uncordoned, UnitState, Units,
@@ -55,7 +55,6 @@ impl Rig {
         let params = DrainParams {
             unit: UNIT.to_owned(),
             flags_file: root.join("flags"),
-            token_file: root.join("token"),
             state_root,
             cordon_lease_secs: LEASE_SECS,
             defer_retry_secs: RETRY_SECS,
@@ -153,12 +152,19 @@ pub fn environment_failure(reason: Reason, detail: &str) -> Done {
     }
 }
 
-/// The text `drain` writes in the hold file.
+/// The text `drain` writes in the hold file when it writes it at the fake clock's start: the
+/// note, and an expiry [`HOLD_SECS`] after the start.
 pub fn note_text(cordoned_before: bool, facts: Option<&str>) -> String {
+    note_text_expiring(cordoned_before, facts, START_MS / 1000 + HOLD_SECS)
+}
+
+/// The text `drain` writes in the hold file with the expiry `expires_unix`.
+pub fn note_text_expiring(cordoned_before: bool, facts: Option<&str>, expires_unix: u64) -> String {
     let mut text = format!("{HOLD_TEXT}cordoned_before={cordoned_before}\n");
     if let Some(facts) = facts {
         text.push_str(&format!("facts={facts}\n"));
     }
+    text.push_str(&format!("{HOLD_EXPIRES}{expires_unix}\n"));
     text
 }
 

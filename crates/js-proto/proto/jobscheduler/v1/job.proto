@@ -132,11 +132,16 @@ message JobFile {
 
 // A job as the client submits it: one OCI image run to completion (design section 3.2).
 message JobSpec {
-  // The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (design
-  // section 5.3; the service checks it). Submitting the same id with the same job (every
-  // field but the priority) answers from the job already made; the same id with a
-  // different job is refused job-id-conflict. Empty: the service mints one, so a submit
-  // without an id that is repeated after a lost answer makes a second job.
+  // The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (design
+  // section 5.3). The service checks it: a bad id is refused naming spec.jobId and why, the
+  // offset of the first byte outside the alphabet or the length, never the id itself.
+  // Submitting the same id with the same job (every field but the priority) answers from the
+  // job already made, in whatever state it is in: while it is queued or running, the same
+  // job, so the work runs once; once it has ended, the ended job, whose result GetResult
+  // returns to every caller. The same id with a different job is refused job-id-conflict. An
+  // id over 63 bytes runs without live logs (GetLogs answers no-live-logs). Empty: the
+  // service mints one, so a submit without an id that is repeated after a lost answer makes
+  // a second job.
   string job_id = 1;
   // The image, pinned by digest: NAME@sha256:HEX, with an optional tag after the name. The
   // service rejects an image without a digest. Empty only when layers is not: the root is
@@ -170,6 +175,13 @@ message JobSpec {
   // layers or mounts runs only on a host that reports it can give them, and never with host
   // isolation.
   repeated HostPort host_ports = 32;
+  // What the job may do beyond its network level when it runs natively on a Mac (sandbox-exec):
+  // Unix sockets below its run directory, and mounts below it. Absent: neither. A job that does
+  // not run natively on a Mac and sets either is refused naming spec.native. It is part of the
+  // job a same-id resubmit is compared on. A server released before this field skips it and
+  // runs the job with neither; its answer's spec then has no native, which a client that needs
+  // either checks for.
+  NativeOptions native = 33;
   // The files the host writes for the job before it starts.
   repeated JobFile files = 40;
   // The job's priority among queued jobs. 0 when not given. A resubmit that differs from
@@ -211,7 +223,7 @@ message JobSpec {
 // job that sets this can go from a run back to queued, except an attempt killed at its own
 // memory limit, which the service runs again with more memory whatever this says and without
 // counting it in max_attempts (RESULT_REASON_MEMORY), and an attempt the kernel ended for its
-// host's memory, which goes back to queued whatever this says, at most three times, and is not
+// host's memory, which goes back to queued whatever this says, however often, and is not
 // counted against max_attempts either (RESULT_REASON_HOST_MEMORY). In one case two attempts can
 // overlap: a static host an operator removed while it still ran the job.
 message RetryPolicy {
@@ -393,8 +405,12 @@ message Job {
   // begins with the code; text after the code follows a colon, and a reader of the code
   // takes the part before the first one. A start whose mount provider refused or could not
   // serve its tree reads `provider-refused: ` or `provider-failed: ` and the provider's
-  // reason, on one line, each path on the host in it replaced with `<path>`, at most 256
-  // bytes of it.
+  // reason, and a start whose input was unavailable on its host reads `input-unavailable: `
+  // and why (`provider-wait: ` and the provider's last reason for a provider that did not
+  // mount the source in time; the agent's text for a host path that could not be looked up
+  // or reached), each on one line, each path on the host in
+  // it replaced with `<path>`, at most 256 bytes of it. An agent from before the reason was
+  // carried sends the code alone.
   string start_failure_detail = 5;
   // The host the job is placed on, once it is placed. Empty before.
   string host_id = 10;
@@ -555,8 +571,10 @@ enum ResultReason {
   // The kernel ended the job because its host ran short of memory, not for the job's own
   // limit: the fault is the host's. The state is failed. On an attempt, the service queued the
   // job again at once on another host, whatever its retry policy and without counting the
-  // attempt against max_attempts. On a job, it ended failed after three such attempts had been
-  // queued again. A reader of an earlier release reads it as unspecified.
+  // attempt against max_attempts, however often. On a job, it is the end of one whose cancel
+  // was asked for before the kill: a cancel wins over the retry. An attempt that held all its
+  // booking when the booking could not grow ends the job failed with RESULT_REASON_MEMORY. A
+  // reader of an earlier release reads it as unspecified.
   RESULT_REASON_HOST_MEMORY = 6;
 }
 
@@ -754,4 +772,21 @@ message HostPort {
   optional uint32 container_port = 2;
   // Unspecified: TCP.
   PortProtocol protocol = 3;
+}
+
+// What a job that runs natively on a Mac (sandbox-exec) may do beyond its network level, each
+// off by default. A job that does not run natively on a Mac and sets either is refused naming
+// spec.native.
+message NativeOptions {
+  // Bind and connect Unix sockets below the job's own run directory, and no other path, beside
+  // the loopback interface a native job already reaches. A job at a higher network level keeps
+  // that level. A job that sets it is placed only on a host whose agent reports it can give it.
+  // False: none.
+  bool unix_sockets = 1;
+  // Mount a file system (an NFS export served from the host's loopback, a disk image attached
+  // with hdiutil) at a directory strictly below the job's own run directory, as the job's own
+  // user. Everything mounted below the run directory is unmounted when the run ends, before its
+  // outputs are collected. A job that sets it is placed only on a host whose agent reports it
+  // can give it. False: no mount.
+  bool local_mounts = 2;
 }

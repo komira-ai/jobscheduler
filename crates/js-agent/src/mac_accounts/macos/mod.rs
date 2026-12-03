@@ -1,14 +1,15 @@
 //! The macOS implementation of [`AccountHost`]: user records through OpenDirectory's local
 //! node, launchd through `launchctl`, processes through `libproc` and `kill`, and the few
 //! calls on files that only macOS has (the user flags and the ACLs that block a removal, a
-//! rename that does not replace), and the start of a program as an account for
-//! `js-agent __account-cycle`.
+//! rename that does not replace, the mount table and `unmount`), and the start of a program
+//! as an account for `js-agent __account-cycle`.
 //!
 //! Nothing here is reached by the Linux test jobs; the pure decisions it serves are tested
 //! there over a fake host.
 
 mod as_account;
 mod directory;
+mod mounts;
 pub(crate) mod procs;
 #[cfg(test)]
 mod root_tests;
@@ -18,7 +19,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub(super) use as_account::AsAccount;
-pub(crate) use sys::account;
+pub(crate) use mounts::mounted;
+pub(super) use mounts::unmount;
+pub(crate) use sys::{account, barrier_sync};
 pub(super) use sys::{clear_user_flags, rename_excl, strip_acl};
 
 use super::Account;
@@ -37,9 +40,27 @@ use super::host::{
 /// `getconf` could not run as the account or failed, or an answer is not the account's own
 /// folder.
 pub fn own_folders(account: &Account, home: &Path) -> io::Result<Vec<PathBuf>> {
-    let root = Path::new("/private/var/folders");
-    super::user_dirs::folders_via(account, root, &mut |command| {
+    super::user_dirs::folders_via(account, Path::new(FOLDERS), &mut |command| {
         AsAccount.run(account, home, command)
+    })
+}
+
+/// The root of the per-user folders.
+const FOLDERS: &str = "/private/var/folders";
+
+/// [`own_folders`] of `account`, asked only when `known` keeps none of its slot that still
+/// passes the check ([`super::user_dirs::KnownFolders`]): an account of a slot asked before
+/// runs no `getconf`.
+///
+/// # Errors
+/// As [`own_folders`], when it is asked.
+pub(crate) fn own_folders_known(
+    known: &super::user_dirs::KnownFolders,
+    account: &Account,
+    home: &Path,
+) -> io::Result<Vec<PathBuf>> {
+    known.of(account, Path::new(FOLDERS), &mut || {
+        own_folders(account, home)
     })
 }
 

@@ -1,5 +1,6 @@
-//! The stored form of a [`Key`] and of what one class's profiles learned ([`StoredClass`]): what a
-//! server keeps in its state store beside each [`Summary`](crate::Summary)'s own stored form
+//! The stored form of a [`Key`], of what one class's profiles learned ([`StoredClass`]) and of what
+//! its memory checks measured ([`StoredMemoryChecks`]): what a server keeps in its state store
+//! beside each [`Summary`](crate::Summary)'s own stored form
 //! (`codec`), so that the next server books every class from its first pass as the last one did
 //! (`docs/design/sizing.md`, "Where the history lives").
 //!
@@ -14,6 +15,7 @@
 
 use crate::Key;
 use crate::curve::SeriesWindow;
+use crate::memory_checks::HeldOutWindow;
 use crate::memory_curve::HeldOut;
 use crate::profile::{CPU_UNIT, MEMORY_UNIT, Profile};
 
@@ -22,6 +24,9 @@ const KEY_VERSION: u8 = 1;
 
 /// The version byte of a stored [`StoredClass`].
 const CLASS_VERSION: u8 = 1;
+
+/// The version byte of a stored [`StoredMemoryChecks`].
+const MEMORY_CHECKS_VERSION: u8 = 1;
 
 /// The longest text a stored key holds: an instance's or a platform's name.
 const MAX_TEXT: usize = 4096;
@@ -72,6 +77,44 @@ impl StoredClass {
             memory: Profile::read(MEMORY_UNIT, input)?,
             held_out: HeldOut::read(input)?,
             last_ended_ms: input.varint()?,
+        })
+    }
+}
+
+/// What one class's memory checks measured, as a server keeps it beside the class's
+/// [`StoredClass`]: whether each of its last runs recorded a whole memory series (check 5), and how
+/// each did against the memory curve its class had before it (checks 3 and 4). A record of its
+/// own, so a server of a build before it, which reads no such record, keeps the class's profiles.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredMemoryChecks {
+    /// Check 5's window: whether each of the last runs recorded a whole memory series.
+    pub series: SeriesWindow,
+    /// Checks 3 and 4's window: how each of the last runs did against the curve before it.
+    pub scored: HeldOutWindow,
+}
+
+impl StoredMemoryChecks {
+    /// The stored form: a version byte and the two windows in order (the module docs).
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Writer::new(MEMORY_CHECKS_VERSION);
+        self.series.write(&mut out);
+        self.scored.write(&mut out);
+        out.bytes
+    }
+
+    /// The windows `bytes` hold; `None` for anything that is not exactly such a record (the
+    /// module docs).
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        decoded(bytes, Self::read, Self::encode)
+    }
+
+    /// The fields after the version byte.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            series: SeriesWindow::read(input)?,
+            scored: HeldOutWindow::read(input)?,
         })
     }
 }

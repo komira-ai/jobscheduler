@@ -29,7 +29,7 @@ use crate::job_api;
 use crate::job_sizes;
 use crate::listener::{Slots, serve, serve_both};
 use crate::listening::{self, Listening};
-use crate::metrics::{self, Meter, Recorder};
+use crate::metrics::{self, Meter, Process, Recorder};
 use crate::pool::{Pool, Setup};
 use crate::ready::{self, Gate, Phase};
 use crate::scaler::{Parts, Scaler, build};
@@ -363,7 +363,7 @@ async fn start_held<T: Ticker, C: Ticker, R: Ticker>(
             .map(|((listener, addr), (_, recorder))| {
                 let (stop, stopped) = oneshot::channel::<()>();
                 let slots = Arc::new(Slots::new(limits.max_connections));
-                let app = metrics::router(shared.clone(), recorder);
+                let app = metrics::router(shared.clone(), recorder, Process::of_this_process());
                 let serving = serve(listener, None, app, limits, slots, stopped);
                 info!(%addr, "serving the metrics");
                 Port {
@@ -842,10 +842,8 @@ impl Running {
         self.shared.server_store().map(ServerStore::store)
     }
 
-    /// How many times the agent side could not read or write one of its files since the
-    /// server started: the join token file that could not be read again at a tick, the
-    /// file of bindings (or, with a store setting, the store) that could not be written, and
-    /// the credential times a tick could not commit to the store.
+    /// How many times the agent side could not write its file of bindings (or, with a store
+    /// setting, the store) since the server started.
     pub fn agent_errors(&self) -> u64 {
         self.shared.agent_errors()
     }
