@@ -1,7 +1,8 @@
-//! What the host is: its CPUs, memory, GPUs and machine identity, read through two seams.
+//! What the host is: its CPUs, memory, GPUs and machine identity, read through three seams.
 //!
-//! [`CommandRunner`] is the only place a program is started and [`FileReader`] the only
-//! place a file is read, so a test feeds recorded output instead of touching the machine.
+//! [`CommandRunner`] is the only place a program is started, [`FileReader`] the only
+//! place a file is read and [`MetalDevices`] the only place a Mac's Metal devices are
+//! listed, so a test feeds recorded output instead of touching the machine.
 //! Nothing here is invented: a probe that fails or prints something unreadable is an
 //! error, and for the GPU probe (which is allowed to fail) the caller reports no GPU and
 //! says why.
@@ -56,11 +57,14 @@ use js_agent_wire::{GpuDevice, Hello, Phase, ProtocolRange, WireAccelerator, Wir
 use js_mac_session::disclaim::Program;
 use js_types::normalise_arch;
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::container;
 use crate::flags_file::{self, FileFacts};
+
+mod apple;
+
+pub use apple::{MetalDevices, system_metal_devices};
 
 /// The GPU class an Apple GPU is reported under: the alias table's Apple family.
 pub const APPLE_GPU_CLASS: &str = js_caps::APPLE_M;
@@ -609,7 +613,8 @@ pub struct Detected {
     pub warnings: Vec<String>,
 }
 
-/// Detects the CPUs, memory, GPUs and swap.
+/// Detects the CPUs, memory, GPUs and swap. `metal` lists a Mac's Metal devices, which
+/// count as its GPUs when `system_profiler` lists no Apple one.
 ///
 /// # Errors
 ///
@@ -619,6 +624,7 @@ pub fn detect(
     platform: &Platform,
     runner: &dyn CommandRunner,
     files: &dyn FileReader,
+    metal: MetalDevices,
 ) -> Result<Detected, String> {
     let cpu = cpu_millis(runner, thread::available_parallelism)
         .map(|(host, note)| {
@@ -631,7 +637,7 @@ pub fn detect(
     let memory = memory_bytes(platform, runner, files)
         .map(|host| within(platform, host, || container::memory_bytes(files)))
         .map_err(|why| format!("cannot size memory: {why}"));
-    let probed = probe_gpus(platform, runner);
+    let probed = probe_gpus(platform, runner, metal);
     let gpu_warning = probed
         .as_ref()
         .err()
@@ -737,13 +743,17 @@ pub fn free_bytes(runner: &dyn CommandRunner, path: &Path) -> Result<u64, String
         .ok_or_else(|| "df printed no free space for the volume".to_owned())
 }
 
-/// The GPUs of the host: Apple's through `system_profiler` on a Mac, NVIDIA's through
-/// `nvidia-smi` anywhere else.
-fn probe_gpus(platform: &Platform, runner: &dyn CommandRunner) -> Result<Gpus, String> {
+/// The GPUs of the host: Apple's through `system_profiler` on a Mac (or the Metal devices
+/// `metal` lists, when it counts none), NVIDIA's through `nvidia-smi` anywhere else.
+fn probe_gpus(
+    platform: &Platform,
+    runner: &dyn CommandRunner,
+    metal: MetalDevices,
+) -> Result<Gpus, String> {
     let probed = match platform.is_macos() {
         true => runner
             .run(SYSTEM_PROFILER, &["SPDisplaysDataType", "-json"])
-            .and_then(|text| apple(&text)),
+            .and_then(|text| apple::apple(&text, metal)),
         false => runner
             .run(
                 NVIDIA_SMI,
@@ -791,31 +801,6 @@ fn accepted(gpus: Gpus) -> Result<Gpus, String> {
         .validate()
         .map(|()| gpus)
         .map_err(|why| format!("the wire refuses the GPU facts: {why}"))
-}
-
-/// The Apple GPUs in `system_profiler SPDisplaysDataType -json`: one for each display
-/// adapter whose vendor is Apple. A Mac with another vendor's GPU offers none.
-fn apple(text: &str) -> Result<Gpus, String> {
-    serde_json::from_str::<Value>(text)
-        .map_err(|_| "system_profiler printed no JSON".to_owned())
-        .and_then(|json| {
-            json.get("SPDisplaysDataType")
-                .and_then(Value::as_array)
-                .map(|adapters| adapters.iter().filter(|a| is_apple(a)).count() as u64)
-                .ok_or_else(|| "system_profiler printed no SPDisplaysDataType list".to_owned())
-        })
-        .map(|count| Gpus {
-            count,
-            class: (count > 0).then(|| APPLE_GPU_CLASS.to_owned()),
-            devices: Vec::new(),
-        })
-}
-
-fn is_apple(adapter: &Value) -> bool {
-    adapter
-        .get("spdisplays_vendor")
-        .and_then(Value::as_str)
-        .is_some_and(|vendor| vendor.contains("Apple"))
 }
 
 /// The GPUs in `nvidia-smi --query-gpu=index,uuid,name,memory.total

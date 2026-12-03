@@ -179,8 +179,10 @@
 //! the GPUs: `nvidia-smi` on Linux (class derived from the model name, for example
 //! `nvidia-a100-sxm4-80gb`; every GPU must be of one model), and
 //! `system_profiler SPDisplaysDataType -json` on a Mac, where each Apple GPU counts as
-//! one and the class is `apple-m`. A GPU probe that fails, hangs, prints too much or
-//! prints something unreadable offers no GPU and says why on stderr; so do GPU texts the
+//! one and the class is `apple-m` (when it lists no Apple GPU, as in a macOS virtual
+//! machine, each Metal device whose name begins with `Apple` counts instead). A GPU
+//! probe that fails, hangs, prints too much or prints something unreadable offers no
+//! GPU and says why on stderr; so do GPU texts the
 //! wire refuses (a model or UUID that is too long or holds a control character). A GPU
 //! is never invented. The capabilities `os` and `arch` are the platform's. `--gpus 0`
 //! offers none.
@@ -393,8 +395,9 @@ use bundle::{Admission, BundleHost, Settings as BundleSettings, SystemHost};
 pub use cli::{Cli, FactsError, HostIdFlags, resolve_host_id};
 pub use exclusive::{PREPARE_TIMEOUT, Quiesce};
 pub use facts::{
-    APPLE_GPU_CLASS, CommandRunner, Detected, FileReader, Gpus, PROBE_LIMIT, PROBE_OUTPUT_CAP,
-    Platform, Ran, Streams, SystemCommands, SystemFiles, detect, host_id, machine_id,
+    APPLE_GPU_CLASS, CommandRunner, Detected, FileReader, Gpus, MetalDevices, PROBE_LIMIT,
+    PROBE_OUTPUT_CAP, Platform, Ran, Streams, SystemCommands, SystemFiles, detect, host_id,
+    machine_id, system_metal_devices,
 };
 use health::{Health, Route};
 use hold_cordon::{Keeper, Seams as KeeperSeams};
@@ -454,6 +457,8 @@ pub struct Services<'a> {
     pub commands: &'a dyn CommandRunner,
     /// Reads the probes' files.
     pub files: &'a dyn FileReader,
+    /// Lists a Mac's Metal devices for the GPU probe: [`system_metal_devices`] outside a test.
+    pub metal: MetalDevices,
     /// Makes the transport the flags name.
     pub connector: &'a dyn Connector,
     /// Makes the transports of the dispatch poll, which runs on a thread of its own and so
@@ -583,6 +588,7 @@ pub fn main_with(
                 platform: Platform::current(),
                 commands: &SystemCommands::default(),
                 files: &SystemFiles,
+                metal: system_metal_devices,
                 connector: &Dialer,
                 dispatch: &Dialer,
                 jitter: &mut SystemJitter,
@@ -700,9 +706,9 @@ fn execute(
         host: &**host,
         long_values: services.long_bundle_values,
     });
-    let site = services.xcode_site;
-    let mut offer =
-        offer(&cli, platform, commands, files, site, version, store).map_err(Failure::Usage)?;
+    let (site, metal) = (services.xcode_site, services.metal);
+    let mut offer = offer(&cli, platform, commands, files, metal, site, version, store)
+        .map_err(Failure::Usage)?;
     offer.hello.agent_start_secs = running.started_secs;
     offer.warnings.iter().for_each(|warning| {
         let _ = writeln!(err, "js-agent: warning: {warning}");

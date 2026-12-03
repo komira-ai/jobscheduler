@@ -410,6 +410,13 @@ pub struct Host {
     /// Who besides root may own an Xcode app and the directories above it (root, as in
     /// production).
     pub xcode_owner: u32,
+    /// The Metal devices the host lists ([`no_metal`] unless a test sets them).
+    pub metal: js_agent::MetalDevices,
+}
+
+/// A host whose Metal lists no device: every host's own, so no test reads the machine's.
+pub fn no_metal() -> Vec<String> {
+    Vec::new()
 }
 
 impl Host {
@@ -450,6 +457,7 @@ pub fn linux_host() -> Host {
         secret_owner: 0,
         applications: PathBuf::from(js_agent::xcode::APPLICATIONS),
         xcode_owner: 0,
+        metal: no_metal,
     }
 }
 
@@ -469,6 +477,7 @@ pub fn mac_host() -> Host {
         secret_owner: 0,
         applications: PathBuf::from(js_agent::xcode::APPLICATIONS),
         xcode_owner: 0,
+        metal: no_metal,
     }
 }
 
@@ -905,6 +914,7 @@ fn run_polling(
         euid: host.euid,
         ancestors_floor: &host.ancestors_floor,
         secret_owner: host.secret_owner,
+        metal: host.metal,
         xcode_site: host.site(),
     };
     let argv = std::iter::once("js-agent").chain(args.iter().copied());

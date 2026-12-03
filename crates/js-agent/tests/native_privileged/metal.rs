@@ -17,7 +17,9 @@ use std::process::Command;
 use std::sync::{Arc, OnceLock};
 
 use js_agent::lifecycle::Runtime as _;
-use js_agent::{APPLE_GPU_CLASS, Platform, SystemCommands, SystemFiles, detect};
+use js_agent::{
+    APPLE_GPU_CLASS, Platform, SystemCommands, SystemFiles, detect, system_metal_devices,
+};
 use js_bundle::pack_layer;
 use js_oci::Allow;
 use js_testkit::oci_registry::{Artifact, Fixture as Registry};
@@ -198,6 +200,7 @@ fn this_mac_reports_one_apple_gpu_for_each_metal_device() {
         &Platform::current(),
         &SystemCommands::default(),
         &SystemFiles,
+        system_metal_devices,
     )
     .unwrap();
     println!(

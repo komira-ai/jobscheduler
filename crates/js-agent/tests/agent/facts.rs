@@ -22,7 +22,7 @@ use crate::support::{
 #[test]
 fn nvidia_csv_gives_devices_and_a_class() {
     let host = linux_host();
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!(found.cpu_millis, 8000);
     assert_eq!(found.memory_bytes, 32 * 1024 * 1024 * 1024);
     assert_eq!(found.gpus.count, 2);
@@ -42,7 +42,7 @@ fn nvidia_csv_gives_devices_and_a_class() {
 #[test]
 fn the_swap_size_is_swaptotal_and_the_hello_carries_it() {
     let mut host = linux_host();
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!(found.swap_bytes, None);
     let replies = vec![crate::support::welcome(1)];
     let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &host, replies, 1);
@@ -51,7 +51,7 @@ fn the_swap_size_is_swaptotal_and_the_hello_carries_it() {
 
     let swap = format!("{MEMINFO}SwapTotal:      33554432 kB\nSwapFree:       33554432 kB\n");
     host.files = host.files.with("/proc/meminfo", &swap);
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!(found.swap_bytes, Some(32 << 30));
     assert!(found.warnings.is_empty(), "{:?}", found.warnings);
     let replies = vec![crate::support::welcome(1)];
@@ -66,12 +66,12 @@ fn the_swap_size_is_swaptotal_and_the_hello_carries_it() {
         "/proc/meminfo",
         &format!("{MEMINFO}SwapTotal:              0 kB\n"),
     );
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!(found.swap_bytes, Some(0));
 
     let mut mac = mac_host();
     mac.files = mac.files.with("/proc/meminfo", &swap);
-    let found = detect(&mac.platform, &mac.commands, &mac.files).unwrap();
+    let found = detect(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
     assert_eq!(found.swap_bytes, None);
 }
 
@@ -89,7 +89,7 @@ fn the_agent_reports_the_family_the_variant_and_the_minimum_memory() {
 ";
     let mut host = linux_host();
     host.commands = host.commands.with(NVIDIA_CMD, Ok(unequal));
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     let reported = found.gpus.accelerator().unwrap();
     assert_eq!(reported.vendor, "nvidia");
     assert_eq!(reported.model, "nvidia-a100");
@@ -116,7 +116,7 @@ fn the_agent_reports_the_family_the_variant_and_the_minimum_memory() {
 
     let mut mixed = linux_host();
     mixed.commands = mixed.commands.with(NVIDIA_CMD, Ok(NVIDIA_MIXED));
-    let found = detect(&mixed.platform, &mixed.commands, &mixed.files).unwrap();
+    let found = detect(&mixed.platform, &mixed.commands, &mixed.files, mixed.metal).unwrap();
     assert_eq!(found.gpus, js_agent::Gpus::none());
     assert_eq!(found.gpus.accelerator(), None);
     assert!(
@@ -163,7 +163,7 @@ fn the_override_flag_goes_through_the_table() {
 fn no_nvidia_output_is_no_gpu_without_a_warning() {
     let mut host = linux_host();
     host.commands = host.commands.with(NVIDIA_CMD, Ok("\n"));
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!((found.gpus.count, found.gpus.class), (0, None));
     assert!(found.warnings.is_empty());
 }
@@ -191,7 +191,7 @@ fn gpu_probe_failure_reports_zero_and_warns() {
     for (why, output) in bad_outputs {
         let mut host = linux_host();
         host.commands = host.commands.with(NVIDIA_CMD, output);
-        let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         assert_eq!(found.gpus, js_agent::Gpus::none(), "{why}");
         assert_eq!(found.warnings.len(), 1, "{why}");
         assert!(found.warnings[0].starts_with("GPU probe failed ("), "{why}");
@@ -204,7 +204,7 @@ fn gpu_probe_failure_reports_zero_and_warns() {
     for (why, output) in bad_profiles {
         let mut host = mac_host();
         host.commands = host.commands.with(PROFILER_CMD, output);
-        let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         assert_eq!(found.gpus, js_agent::Gpus::none(), "{why}");
         assert_eq!(found.warnings.len(), 1, "{why}");
     }
@@ -232,7 +232,7 @@ fn a_failed_probe_shows_in_the_hello_and_on_stderr() {
 #[test]
 fn an_apple_gpu_is_one_gpu_of_class_apple_m() {
     let host = mac_host();
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!(found.cpu_millis, 10_000);
     assert_eq!(found.memory_bytes, 16 * 1024 * 1024 * 1024);
     assert_eq!(found.gpus.count, 1);
@@ -259,7 +259,7 @@ fn an_apple_gpu_is_one_gpu_of_class_apple_m() {
 #[test]
 fn helpers_are_started_by_absolute_path() {
     for host in [linux_host(), mac_host()] {
-        detect(&host.platform, &host.commands, &host.files).unwrap();
+        detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         machine_id(&host.platform, &host.commands, &host.files).ok();
         let ran = host.commands.ran.borrow();
         assert!(!ran.is_empty());
@@ -282,7 +282,7 @@ fn a_probe_the_runner_gave_up_on_offers_no_gpu() {
     ] {
         let mut host = linux_host();
         host.commands = host.commands.with(NVIDIA_CMD, Err(why));
-        let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         assert_eq!(found.gpus, js_agent::Gpus::none(), "{why}");
         assert_eq!(found.warnings.len(), 1, "{why}");
         assert!(found.warnings[0].contains(why), "{why}");
@@ -378,7 +378,7 @@ fn gpus_are_dropped_only_when_they_are_the_fault() {
 fn a_mac_with_an_amd_gpu_offers_none() {
     let mut host = mac_host();
     host.commands = host.commands.with(PROFILER_CMD, Ok(AMD_MAC));
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!((found.gpus.count, found.gpus.class), (0, None));
     assert!(found.warnings.is_empty());
 }
@@ -430,7 +430,7 @@ fn missing_cpu_or_memory_facts_are_errors() {
     ];
     for (commands, mut host, expected) in cases {
         host.commands = commands;
-        let said = detect(&host.platform, &host.commands, &host.files).unwrap_err();
+        let said = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap_err();
         assert_eq!(said, expected);
     }
 }
@@ -446,7 +446,7 @@ fn a_missing_getconf_falls_back_to_the_standard_count_with_a_warning() {
     let note = "getconf: not found; counted the CPUs with the standard library instead";
     for mut host in [linux_host(), mac_host()] {
         host.commands = host.commands.with(CPU_CMD, Err("getconf: not found"));
-        let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         assert_eq!(found.cpu_millis, counted * 1000);
         assert_eq!(found.warnings, [note]);
     }

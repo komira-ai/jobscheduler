@@ -354,6 +354,7 @@ impl Agent {
                 euid,
                 ancestors_floor: &floor,
                 secret_owner: euid,
+                metal: Vec::new,
                 xcode_site: js_agent::xcode::Site::system(),
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
