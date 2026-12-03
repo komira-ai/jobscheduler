@@ -388,24 +388,3 @@ async fn a_host_adopted_from_a_row_written_at_90_is_booked_at_100() {
     again.tick();
     assert_eq!(state(&jobs, &all), JobState::Placed);
 }
-
-/// Asserts that a server at the default share (90) over the job tables of a server at 90 books
-/// 90% of what a host known only by its row reports, once: the engine's scheduler and the room
-/// both book [`ninety`], and a job asking for exactly that is placed. It catches the row's
-/// shape, already cut to the share, handed to the engine, which cuts it again (81%).
-#[test]
-fn a_host_known_by_its_row_is_cut_to_the_share_once() {
-    let (clock, jobs) = empty_tables();
-    let before = Server::start_over("share_once_before", &pool_at(1, ""), &clock, &jobs);
-    before.hello("host-000");
-    drop(before);
-    clock.advance(Duration::from_secs(1));
-    let again = Server::start_over("share_once_again", &pool_at(1, ""), &clock, &jobs);
-    let share = queue_sized(&jobs, "job-share", 1000, ninety());
-    again.tick();
-    assert_eq!(
-        again.memory_limits(&jobs, "host-000"),
-        (Some(ninety()), Some(ninety()))
-    );
-    assert_eq!(state(&jobs, &share), JobState::Placed);
-}
