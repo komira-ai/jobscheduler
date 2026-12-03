@@ -13,9 +13,10 @@ impl HostView {
     /// The shape the registry places the host on: [`Self::shape`], what the host is booked
     /// at (what it reports), with the `accelerator.*`
     /// capabilities of the host's validated [`Self::claim`] in place of the pool's, so its
-    /// real family, variant facts and measured memory are matched; with
-    /// [`Self::by_hello`], also with the claim's other capabilities that [`Self::shape`]
-    /// does not name. Admission reads a host's facts from it.
+    /// real family, variant facts and measured memory are matched, and with the claim's
+    /// `os_version`, memory cap, Unix sockets and mounts (`unix-sockets`, `local-mounts`) in
+    /// place of the pool's in every pool; with [`Self::by_hello`], also with the claim's other
+    /// capabilities that [`Self::shape`] does not name. Admission reads a host's facts from it.
     #[must_use]
     pub fn placement_shape(&self) -> Shape {
         placement_shape(&self.shape, self.claim.as_ref(), self.by_hello)

@@ -78,7 +78,9 @@ is accepted or whose simulator runtimes change while the agent runs is advertise
 `local-mounts=true`, and the scheduler compares each exactly (`js-caps`). A native job (one that runs a bundle under `sandbox-exec`) asks for
 them in the job API's `JobSpec.native` (`unix_sockets`, `local_mounts`), and the submit records each as the same key among the job's
 capabilities, so the job is placed and started only on a host whose hello reports it, waits while none does, and a same-id resubmit that
-differs in either is another job. A job that does not run natively and sets either is refused `field: spec.native`. The start of a job with
+differs in either is another job. A host is placed by the two keys its last hello reported in every pool, a joined pool (which otherwise
+places a host on the pool's own shape) included, whatever the pool's shape names of them, as it is by its `memory-cap-bytes`; `js host
+list` lists the value the host is placed by. A job that does not run natively and sets either is refused `field: spec.native`. The start of a job with
 `unix_sockets` and no network carries the run's network level `loopback_unix` (the loopback interface and Unix sockets below the run's own
 directory); one with a network keeps its level. The start of a job with `local_mounts` carries `local_mounts: true`: the profile allows
 `mount` of a file system at a directory strictly below the run's directory, as the run's user, and the agent unmounts everything mounted
