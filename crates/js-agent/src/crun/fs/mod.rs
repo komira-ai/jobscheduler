@@ -675,7 +675,12 @@ impl Fs {
             .unwrap_or_default();
         let paths = Arc::clone(&self.paths);
         self.pool.run(now_ms.saturating_add(CHECK_MS), move || {
-            let reopened = |()| open_root(&path).map(drop).map_err(|why| why.to_string());
+            let reopened = |()| {
+                open_root(&path)
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(ToString::to_string)
+            };
             let answered = paths.answers(&path).map_err(|why| why.to_string());
             answered
                 .and_then(reopened)

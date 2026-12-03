@@ -141,8 +141,8 @@ impl MountRoots {
                     "{flag} {name}: the path holds a comma, a colon, a double quote or a control character"
                 ));
             }
-            let as_given = Some(path.clone()).filter(|path| path.is_absolute() & carries(path));
-            given.insert(name.clone(), as_given.unwrap_or_else(|| canonical.clone()));
+            let as_given = Some(path).filter(|path| path.is_absolute() & carries(path));
+            given.insert(name.clone(), as_given.unwrap_or(&canonical).clone());
             if roots.insert(name.clone(), canonical).is_some() {
                 return Err(format!("{flag} {name}: given twice"));
             }
