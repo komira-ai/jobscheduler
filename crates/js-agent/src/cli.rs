@@ -124,11 +124,14 @@ pub struct Cli {
     pub mount_roots: Vec<(String, PathBuf)>,
     /// A directory jobs may mount from read-only, as `name=path`; like `--mount-root`, and
     /// it shares its namespace of names, except that a start with a read-write mount from
-    /// it is refused. Unlike `--mount-root`, it may be on the scratch root's file system
-    /// when `--scratch-quota` is given. May be given more than once. The comparison of file
-    /// systems sees the root's own device only: a scratch device mounted below a root (a
-    /// submount that a recursive bind brings along) is not seen, and the operator must
-    /// see to it that there is none.
+    /// it is refused. Unlike `--mount-root`, it may be on the state root's file system, and
+    /// on the scratch root's when `--scratch-quota` is given; on a Mac it may not be there
+    /// yet (a provider's mount point, another daemon's to make): it is then taken at the
+    /// canonical path of its parent, which must be there, and its last name (on Linux the
+    /// crun runtime opens every root at start, so it must be there). May be given more than
+    /// once. The comparison of file systems sees the root's own device only: a scratch
+    /// device mounted below a root (a submount that a recursive bind brings along) is not
+    /// seen, and the operator must see to it that there is none.
     #[arg(long = "mount-root-ro", value_name = "NAME=PATH", value_parser = named_path)]
     pub mount_roots_ro: Vec<(String, PathBuf)>,
     /// The node-local mount providers (`--mount-provider`, `--mount-provider-user`,
@@ -230,8 +233,9 @@ pub struct Cli {
     /// or lie in, a mount root or the scratch root (a job with a read-write mount could
     /// delete the marker). It must be on a disk of its own: a job that fills a disk the
     /// state root shares makes the marker unwritable. The agent compares the device number
-    /// (`st_dev`) of the state root with that of every mount root and the scratch root and
-    /// refuses to start when one is equal. That is a best-effort guard, not a guarantee: the
+    /// (`st_dev`) of the state root with that of every `--mount-root` and the scratch root
+    /// and refuses to start when one is equal (a `--mount-root-ro` is not compared: a job
+    /// cannot fill it). That is a best-effort guard, not a guarantee: the
     /// engine's data root and the container layers are not compared, and file systems that
     /// share free space under distinct device numbers (btrfs subvolumes, for one) pass it.
     /// The operator provides the separate disk. The taint belongs to this directory, not to
@@ -320,8 +324,9 @@ pub struct Cli {
     /// stops them. The agent announces that it drains at once, takes no new job, and sends
     /// the results of the jobs as they end. Also the longest a hand-over (a stop the update
     /// hook asked for, or a refusal for good) waits for a start, stop or check under way before
-    /// it leaves the runs to the next process. By default the stop grace; at most 3600. Not
-    /// with `--no-jobs`.
+    /// it leaves the runs to the next process. A stop the update hook made with a drain bound
+    /// in the state root stops the jobs once that bound has passed, when it is shorter. By
+    /// default the stop grace; at most 3600. Not with `--no-jobs`.
     #[arg(long, value_name = "SECONDS")]
     pub drain_wait: Option<u64>,
     /// How many seconds the agent goes on starting work when it hears nothing from the
@@ -329,8 +334,11 @@ pub struct Cli {
     /// error or a proxy's empty answer is not): then it starts nothing until it hears the
     /// server again. Each job that waits to start is not started and is reported
     /// `failed_to_start` with the detail `silence-stop`, and so is every start that comes
-    /// meanwhile. Running jobs run on to their own limits and their results are reported once
-    /// the server answers. By default 300; from 1 to 7200; it must be above the stop grace
+    /// meanwhile. Running jobs run on until the job bound (the server's silence limit, which
+    /// its welcome carries, less the stop grace less 70 seconds, counted from the last 200
+    /// welcome or heartbeat answer), when every job is stopped together; with no limit in
+    /// the welcome they run to their own limits. A value above the job bound less a second is
+    /// cut to that, never refused. By default 300; from 1 to 7200; it must be above the stop grace
     /// plus the server's default grace of 15 seconds, and a welcome whose grace plus the stop
     /// grace is not below it ends the agent. There is no value that turns it off. Not with
     /// `--no-jobs`.

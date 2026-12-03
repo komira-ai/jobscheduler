@@ -15,7 +15,7 @@ use js_types::{HostId, Resources, Shape};
 use super::{LiveJob, leaves_cpu, reading as folded};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
@@ -39,10 +39,7 @@ const LIMIT: u64 = 96_800;
 
 /// A host of 88 cores and 256 GiB.
 pub(super) fn shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    capped_shape(88_000, 256 * GIB)
 }
 
 /// An engine in mode `curves` that books by curve as `curve` says, over the hosts `names`.
@@ -722,10 +719,7 @@ fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits()
 /// A host of 16 cores and 64 GiB: 17 600 m under the default slack, below the 22 000 m burst of
 /// `early`, which its runs used (22 cores, below the 88 cores of the largest host the engine knows).
 fn small_shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(16_000, 64 * GIB, 0, None).unwrap(), caps)
+    capped_shape(16_000, 64 * GIB)
 }
 
 /// The packed host `a` and the host `s` of [`small_shape`], with a job of no class booking

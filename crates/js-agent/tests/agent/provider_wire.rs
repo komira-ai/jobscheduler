@@ -37,25 +37,48 @@ fn source() -> (wire::Source, pb::Source) {
         run: "js.job-1".to_owned(),
         index: 2,
         attempt: 3,
+        principal_class: 0,
     };
     let theirs = pb::Source {
         agent: "host-1".to_owned(),
         run: "js.job-1".to_owned(),
         index: 2,
         attempt: 3,
+        principal_class: 0,
     };
     (ours, theirs)
 }
 
 /// Asserts that every request and response the agent writes or reads has the bytes of the
-/// proto's message of the same name, filled (an attempt and a kept attempt included) and
-/// empty, and that each reads the other's.
+/// proto's message of the same name, filled (an attempt, a kept attempt and a source's
+/// principal class, set to each of its values, included) and empty, and that each reads the
+/// other's.
 /// Catches a field number, type or name of the agent's copy that drifts from
 /// `provider.proto`, which a provider built from the proto would read as another field.
 #[test]
 fn the_agents_messages_are_the_protos_to_the_byte() {
     let (ours, theirs) = source();
     same("Source", &ours, &theirs);
+    let classes = [
+        (0, pb::PrincipalClass::Unspecified),
+        (wire::PRINCIPAL_TRUSTED, pb::PrincipalClass::Trusted),
+        (wire::PRINCIPAL_UNTRUSTED, pb::PrincipalClass::Untrusted),
+    ];
+    for (class, protocol) in classes {
+        assert_eq!(class, protocol as i32);
+        let (ours, theirs) = source();
+        same(
+            "Source with a principal class",
+            &wire::Source {
+                principal_class: class,
+                ..ours
+            },
+            &pb::Source {
+                principal_class: protocol as i32,
+                ..theirs
+            },
+        );
+    }
     let modes = [
         (wire::MODE_READ_ONLY, pb::MountMode::ReadOnly),
         (wire::MODE_READ_WRITE, pb::MountMode::ReadWrite),

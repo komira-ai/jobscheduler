@@ -146,10 +146,11 @@ What the server does by itself, and what to check:
   restored store holds included (a stop already in the host's dispatch queue is still handed out), no orphan of it is ended at
   `--max-job-wall`, and the server logs an error and counts it (`js_unknown_listing_guarded_total`): look at the restore before
   anything else. A job the restored store holds, on the host its allocation names, keeps its state and its allocation.
-- **The agents' own limit while the server is down.** The jobs survive the outage of the restore only as long as each agent's
-  `--silence-stop` (300 s by default): an agent that has not heard the server for that long stops every job it holds, before any of
-  the above applies. Keep the server's outage shorter than that, or raise `--silence-stop` on the agents first, until the agent keeps
-  its running jobs through a silence (komira-ai/jobscheduler#1278).
+- **The agents' own limit while the server is down.** The jobs survive the outage of the restore for the server's
+  `server.silence_limit` (30 minutes by default) less each agent's stop grace and 70 s: an agent whose welcome carried that limit and
+  that has heard no 200 welcome or heartbeat for that long stops every job it holds, before any of the above applies. Past
+  `--silence-stop` (300 s by default) it only stops taking new work. Keep the server's outage shorter than that bound; an agent
+  whose welcome carried no limit stops no running job for silence ([silent-host.md](../design/silent-host.md)).
 - **Nothing is booked twice.** Placement rebuilds every host's bookings from the restored allocation table before it places, so a
   host whose restored allocation is live is not placed on beyond it, and a host still running a forgotten job is not counted until it
   stops listing it.

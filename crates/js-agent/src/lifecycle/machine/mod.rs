@@ -3,9 +3,9 @@
 //!
 //! The jobs and what they book are in `job`, a restart in `adopt`, the end of a job
 //! (watching its container and the cleanup in order) in `cleanup`, what a silence of the
-//! server stops (the starts, not the running jobs) in `silence`, the mount providers a
-//! start waits on and a job releases in `providing` and `provided`, and what a heartbeat
-//! carries in `listing`.
+//! server stops in `silence` (the starts) and `job_bound` (the jobs, with the record of the
+//! silence in `silence_record`), the mount providers a start waits on and a job releases in
+//! `providing` and `provided`, and what a heartbeat carries in `listing`.
 
 mod adopt;
 mod cleanup;
@@ -14,6 +14,7 @@ mod exclusive;
 mod handover;
 mod held;
 mod job;
+mod job_bound;
 mod listing;
 mod owed;
 mod pace;
@@ -26,6 +27,7 @@ mod reason;
 mod rootfs;
 mod run_dirs;
 mod silence;
+mod silence_record;
 mod slots;
 mod tails;
 mod timeline;
@@ -137,6 +139,8 @@ pub struct Lifecycle {
     parked_reminded_ms: Option<u64>,
     /// What a silence of the server stops, once it is set (see `silence`).
     silence: Option<silence::Watch>,
+    /// What stops the jobs after a silence, once it is armed (see `job_bound`).
+    job_bound: job_bound::JobBound,
     /// How long a run must be seen with no control group before the host counts as blind
     /// to it ([`Lifecycle::with_blind_wait`]).
     blind_wait: Duration,
@@ -222,9 +226,9 @@ impl Lifecycle {
     /// `job_acks`, stopped by a `JobStop`, and fenced by its job id with its allocation id.
     /// It gives the start nothing a `JobStartSpec` adds beyond the [`JobSpec`] (no
     /// environment, no live-log sink, not a VM, no host ports, no layers or mounts of a job's
-    /// file system, no placement time, no Xcode, no sizing). The start is received at the
-    /// lifecycle's clock now. The jobs are then swept and the held results written down, as
-    /// [`Lifecycle::apply`] does, and the events are returned.
+    /// file system, no placement time, no Xcode, no sizing, no principal class). The start is
+    /// received at the lifecycle's clock now. The jobs are then swept and the held results
+    /// written down, as [`Lifecycle::apply`] does, and the events are returned.
     pub fn start_spec(&mut self, spec: &JobSpec) -> Vec<Event> {
         let received = self.clock.now_ms();
         let mut events = Vec::new();
@@ -294,9 +298,11 @@ impl Lifecycle {
     }
 
     /// Lets the jobs make progress: ends every job that waits to start when the server has
-    /// been silent for the bound ([`Lifecycle::stop_on_silence`]), takes each job that waits
-    /// to start one step on, watches each running container and its wall-time limit, then takes each finished
-    /// job as far through its cleanup as it will go, and tries again to remove the
+    /// been silent for the bound ([`Lifecycle::stop_on_silence`]), stops every job when it has
+    /// been silent for the job bound ([`Lifecycle::stop_jobs_on_silence`]), takes each job
+    /// that waits to start one step on, watches each running container and its wall-time
+    /// limit, then takes each finished job as far through its cleanup as it will go, and
+    /// tries again to remove the
     /// containers no job stands for that could not be removed. Every start is advanced
     /// before any job is watched or cleaned, so a start that waits is never behind another
     /// job's cleanup (its fsyncs, its checks) in the same step; a start that has settled to
@@ -312,6 +318,7 @@ impl Lifecycle {
         // happened, and the agent refuses starts and frees no slot until it is written.
         let _ = self.taint.persist();
         self.watch_silence(&mut events);
+        self.watch_job_bound(&mut events);
         // The jobs are only ever added at the end and a settled start replaces its own entry,
         // so the indexes stay valid from one pass to the next.
         for index in 0..self.jobs.len() {

@@ -161,12 +161,14 @@
 //! age, from the class's first kept run: each start slot books the decayed mean of the runs
 //! that reached it. More runs refine it; the [`Checks`] measure the fit and gate nothing.
 //!
-//! [`Profile::tail_p90`] is the 90th percentile of the runs' peaks after 128 s, which a
-//! memory profile needs: its tail mean is no bound on what a run holds at once. A
-//! [`MemoryCurve`] reads a memory profile into what a job of the class would hold at each slot
-//! of its age, with the margin of the flat memory booking and never above it: once the profile
-//! has scored [`CHECK_RUNS`] runs for the per-slot shadow ([`MemoryCurve::of`]), and from its
-//! first kept run for the booking ([`MemoryCurve::from_first_run`]). Its remaining maximum
+//! [`Profile::tail_p90`] is the load-weighted 90th percentile of the runs' peaks after 128 s (a
+//! memory profile's tail mean is no bound on what a run holds at once); the memory curve does
+//! not read it. A [`MemoryCurve`] reads a memory profile into what a job of the class would hold
+//! at each slot of its age (the 90th percentile by run of what the kept runs held there, as
+//! [`MemoryCurve::ahead`] charges a job at age 0), with the margin of the flat memory booking
+//! and never above it: once the profile has scored [`CHECK_RUNS`] runs for the per-slot shadow
+//! ([`MemoryCurve::of`]), and from its first kept run for the booking
+//! ([`MemoryCurve::from_first_run`]). Its remaining maximum
 //! ([`MemoryCurve::remaining_max`]) is what a job of a given age is charged as still to hold
 //! from then on, the 90th percentile by run of what the kept runs that reached that age still
 //! held: the job service books it on its curve hosts. The six [`MemoryChecks`] (the

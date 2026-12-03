@@ -1,7 +1,7 @@
-//! `cargo xtask gen-job-surface`: the two files it renders, held to goldens for the test
-//! definition `tests/support/surface.proto` and to the checked-in files for the job service;
-//! the commands the js-cli interpreter builds from a rendered table; and the CLI and the
-//! client rendered from one surface.
+//! The job surface js-job-surface renders and `cargo xtask gen-job-surface` writes: the two
+//! files, held to goldens for the test definition `tests/support/surface.proto`; the commands
+//! the js-cli interpreter builds from a rendered table; the CLI and the client rendered from
+//! one surface; and the verb, which writes them into a directory of the caller's.
 //!
 //! On a difference a test prints the text it rendered as one JSON string, so the golden can
 //! be copied from the log exactly.
@@ -11,15 +11,13 @@ use std::path::Path;
 use std::process::Command as Process;
 
 use js_cli::jobs::{Command, Flag, Idempotency, Kind};
+use js_job_surface::{CLI_FILE, CLIENT_FILE, Generated, PAGE, PAGE_FILE, generate};
 use js_testkit::dir::TestDir;
 use prost::Message as _;
 use prost_types::field_descriptor_proto::{Label, Type};
 use prost_types::{DescriptorProto, FileDescriptorSet};
 use syn::{Expr, Item, Lit};
-use xtask::job_surface::{Args, CLI_FILE, CLIENT_FILE, Generated, generate, run};
-
-/// The repository root.
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+use xtask::job_surface::{Args, run};
 
 /// The goldens of the test definition's rendering.
 const GOLDENS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens/job_surface");
@@ -92,60 +90,6 @@ fn generated_output_matches_the_golden() {
     }
 }
 
-/// Asserts that the checked-in client and CLI files are what the generator renders from the
-/// job service js-proto builds, through the verb's own `--check`. It fails when the `.proto`
-/// files change and the files were not rendered again.
-#[test]
-fn generated_files_are_current() {
-    let (code, out, err) = xtask(&["gen-job-surface", "--check", "--out", ROOT]);
-    let want = generate(js_proto::FILE_DESCRIPTOR_SET).expect("the job service renders");
-    assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (
-            Some(0),
-            format!("{CLIENT_FILE} and {CLI_FILE} are current\n").as_str(),
-            ""
-        ),
-        "\n{CLIENT_FILE}: {}\n{CLI_FILE}: {}",
-        shown(&want.client),
-        shown(&want.cli)
-    );
-}
-
-/// A copy of the two checked-in files under `dir`, `change` applied to the text of each.
-fn copied(dir: &TestDir, change: impl Fn(&str, &mut String)) {
-    for path in [CLIENT_FILE, CLI_FILE] {
-        let mut text =
-            std::fs::read_to_string(Path::new(ROOT).join(path)).expect("the checked-in file");
-        change(path, &mut text);
-        let copy = dir.path().join(path);
-        std::fs::create_dir_all(copy.parent().expect("a parent")).expect("the copy's directory");
-        std::fs::write(copy, text).expect("the copy");
-    }
-}
-
-/// Asserts that `--check` against a copy of the files with one byte of the CLI file changed
-/// exits 1 and names that file and only it (T15: the check fails on a stale file).
-#[test]
-fn check_names_the_stale_file() {
-    let dir = scratch("stale");
-    copied(&dir, |path, text| {
-        if path == CLI_FILE {
-            text.replace_range(0..1, "#");
-        }
-    });
-    let root = dir.path().to_str().expect("a UTF-8 path");
-    let (code, out, err) = xtask(&["gen-job-surface", "--check", "--out", root]);
-    assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (
-            Some(1),
-            "",
-            "xtask: not what `cargo xtask gen-job-surface --out .` renders from the job service: crates/js-cli/src/jobs/generated.rs\n"
-        )
-    );
-}
-
 /// Asserts that the verb, given a descriptor file it cannot read or that does not decode,
 /// exits 1 naming the file or the decoding and writes nothing under `--out`.
 #[test]
@@ -180,10 +124,10 @@ fn the_verb_refuses_a_descriptor_it_cannot_use() {
     assert!(!out.exists());
 }
 
-/// Asserts that the verb, given an `--out` it cannot write under (a file), exits 1 naming
-/// the first file it could not write.
+/// Asserts that the verb, given an `--out` it cannot make (it is a file), exits 1 naming it
+/// and writes nothing.
 #[test]
-fn the_verb_names_a_file_it_cannot_write() {
+fn the_verb_names_a_directory_it_cannot_make() {
     let dir = scratch("unwritable");
     let not_a_dir = dir.path().join("not-a-dir");
     std::fs::write(&not_a_dir, b"").expect("the file");
@@ -194,22 +138,20 @@ fn the_verb_names_a_file_it_cannot_write() {
     ]);
     assert_eq!((code, said.as_str()), (Some(1), ""));
     assert!(
-        err.starts_with(&format!(
-            "xtask: cannot write {}: ",
-            not_a_dir.join(CLIENT_FILE).display()
-        )),
+        err.starts_with(&format!("xtask: cannot write {}: ", not_a_dir.display())),
         "{err}"
     );
+    assert_eq!(std::fs::read(&not_a_dir).ok(), Some(Vec::new()));
 }
 
-/// Asserts that the verb, given a descriptor file, writes both files under `--out` (making
-/// their directories) as the generator renders them, and says so.
+/// Asserts that the verb, given a descriptor file, writes the two files as the generator
+/// renders them and the page into `--out` (making it), and names the three files it wrote.
 #[test]
 fn the_verb_writes_both_files_from_a_descriptor() {
     let dir = scratch("write");
     let descriptor = dir.path().join("surface.bin");
     std::fs::write(&descriptor, definition(3).encode_to_vec()).expect("the descriptor file");
-    let out = dir.path().join("out");
+    let out = dir.path().join("out").join("surface");
     let (code, said, err) = xtask(&[
         "gen-job-surface",
         "--descriptor",
@@ -218,17 +160,54 @@ fn the_verb_writes_both_files_from_a_descriptor() {
         out.to_str().expect("UTF-8"),
     ]);
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(said, format!("wrote {CLIENT_FILE} and {CLI_FILE}\n"));
+    assert_eq!(
+        said,
+        format!(
+            "wrote {}, {}, {}\n",
+            out.join(CLIENT_FILE).display(),
+            out.join(CLI_FILE).display(),
+            out.join(PAGE_FILE).display()
+        )
+    );
     let want = rendered(3);
-    let read = |path: &str| std::fs::read_to_string(out.join(path)).expect("a written file");
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a written file");
+    assert_eq!(
+        (read(CLIENT_FILE), read(CLI_FILE), read(PAGE_FILE)),
+        (want.client, want.cli, PAGE.to_owned())
+    );
+}
+
+/// Asserts that the verb, in this process and without `--descriptor`, writes what the
+/// generator renders from the job service js-proto builds, the set the builds of js-client
+/// and js-cli read.
+#[test]
+fn the_verb_renders_the_job_service_by_default() {
+    let dir = scratch("default");
+    let out = dir.path().join("out");
+    let said = run(&Args {
+        descriptor: None,
+        out: out.clone(),
+    })
+    .map_err(|error| error.to_string());
+    assert_eq!(
+        said,
+        Ok(format!(
+            "wrote {}, {}, {}",
+            out.join(CLIENT_FILE).display(),
+            out.join(CLI_FILE).display(),
+            out.join(PAGE_FILE).display()
+        ))
+    );
+    let want = generate(js_proto::FILE_DESCRIPTOR_SET).expect("the job service renders");
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a written file");
     assert_eq!((read(CLIENT_FILE), read(CLI_FILE)), (want.client, want.cli));
 }
 
 /// Asserts that a call added to the definition, and nothing else, becomes a command: the
 /// table of the test definition's first two calls and of all three, each built into commands
 /// by js-cli's interpreter, give the same commands for the first two calls, and the third
-/// command with exactly one flag per leaf of its request. It catches a call that needs
-/// hand-written code and a new call that reorders or alters another command.
+/// command with `--request` and exactly one flag per leaf of its request. It catches a call
+/// that needs hand-written code and a new call that reorders or alters another command.
 #[test]
 fn a_new_rpc_appears_as_a_subcommand() {
     let before = tree(&rendered(2).cli);
@@ -255,6 +234,7 @@ fn a_new_rpc_appears_as_a_subcommand() {
     assert_eq!(
         after["thing shape"].0,
         [
+            "request",
             "thing-id required",
             "size.width",
             "size.height",
@@ -666,43 +646,5 @@ fn the_job_service_requires_eight_flags_and_keys_submit_on_its_id() {
     assert_eq!(
         keyed,
         [("job submit".to_owned(), vec!["spec", "job_id"], vec!["id"])]
-    );
-}
-
-/// Asserts that the verb writes no documentation: under an empty root it writes the two
-/// generated files and nothing else (no `docs/` directory, so no copy of the gateway's
-/// route table), and `--check` there passes on those two files alone; `--check` also passes,
-/// in this process, on the repository's own files.
-#[test]
-fn the_verb_writes_no_page() {
-    let dir = scratch("no-page");
-    let args = |out: &Path, check: bool| Args {
-        descriptor: None,
-        out: out.to_path_buf(),
-        check,
-    };
-    let said = run(&args(dir.path(), false)).map_err(|e| e.to_string());
-    assert_eq!(said, Ok(format!("wrote {CLIENT_FILE} and {CLI_FILE}")));
-    let mut written: Vec<String> = std::fs::read_dir(dir.path())
-        .expect("the root")
-        .map(|entry| {
-            entry
-                .expect("an entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    written.sort();
-    assert_eq!(written, ["crates"]);
-    let said = run(&args(dir.path(), true)).map_err(|e| e.to_string());
-    assert_eq!(
-        said,
-        Ok(format!("{CLIENT_FILE} and {CLI_FILE} are current"))
-    );
-    let current = run(&args(Path::new(ROOT), true)).map_err(|e| e.to_string());
-    assert_eq!(
-        current,
-        Ok(format!("{CLIENT_FILE} and {CLI_FILE} are current"))
     );
 }

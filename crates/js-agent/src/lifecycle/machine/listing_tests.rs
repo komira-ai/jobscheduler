@@ -85,14 +85,23 @@ fn the_largest_result_without_a_tail_fits_the_reserve() {
 }
 
 /// Asserts that the entry [`entry_len`] measures is the longest of any state, for a run and
-/// for a job without its result, at the longest id: `{"run_id":"…","state":"exited_unacked"}`
-/// and its comma, 167 bytes, and 40 at a one-byte id. It catches an entry measured at a shorter state than it can
-/// reach, with which the entries could pass their budget once their jobs end.
+/// for a job without its result, at the longest id: a running job's
+/// `{"job_id":"…","state":"running","memory_bytes":35184372088832}` at the most memory it
+/// lists, and its comma, 190 bytes, and 63 at a one-byte id; a job of any state with no memory,
+/// and a run, weigh less. It catches an entry measured at a shorter state, or with less memory,
+/// than it can reach, with which the entries could pass their budget once their jobs run or end.
 #[test]
 fn an_entry_is_measured_at_its_longest_state() {
     let held = id('r');
-    assert_eq!(entry_len(&held), 167);
+    assert_eq!(entry_len(&held), 190);
     assert_eq!(entry_len("x"), SHORTEST_ENTRY);
+    let running = HeldJob {
+        job_id: held.clone(),
+        state: HeldState::Running,
+        result: None,
+        memory_bytes: Some(limits::MAX_MEMORY_BYTES),
+    };
+    assert_eq!(len_of(&running) + 1, entry_len(&held));
     for state in [
         HeldState::Starting,
         HeldState::Running,
@@ -107,6 +116,7 @@ fn an_entry_is_measured_at_its_longest_state() {
             job_id: held.clone(),
             state,
             result: None,
+            memory_bytes: None,
         };
         assert!(len_of(&run) < entry_len(&held), "{state:?}");
         assert!(len_of(&job) < entry_len(&held), "{state:?}");
@@ -114,7 +124,7 @@ fn an_entry_is_measured_at_its_longest_state() {
 }
 
 /// Asserts the arithmetic of the bound: the body less the load, the envelope and one result
-/// at its largest leaves 24,576 bytes for the entries, 147 at the longest ids. It catches a
+/// at its largest leaves 24,576 bytes for the entries, 129 at the longest ids. It catches a
 /// budget that leaves no room for the result the entries are held back for.
 #[test]
 fn the_entries_leave_the_load_the_envelope_and_one_result() {
@@ -122,5 +132,5 @@ fn the_entries_leave_the_load_the_envelope_and_one_result() {
         LISTED_BUDGET + RESULT_RESERVE + ENVELOPE_MARGIN + limits::MAX_LOAD_BYTES,
         limits::HEARTBEAT_BODY_BUDGET
     );
-    assert_eq!(LISTED_BUDGET / entry_len(&id('r')), 147);
+    assert_eq!(LISTED_BUDGET / entry_len(&id('r')), 129);
 }

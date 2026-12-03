@@ -9,6 +9,10 @@
 //! lifecycle reports the result at its next step. What the agent runs is read from the
 //! runtime.
 //!
+//! The lifecycle also bounds its jobs by the server's silence ([`RealAgent::heard`] stamps the
+//! moment the server was last heard, [`RealAgent::set_silence_limit`] hands it the limit of
+//! each welcome): past the bound it stops every job it holds, as the real agent does.
+//!
 //! The lifecycle is set up as an agent with no host jobs, no mounts, no run files, no
 //! bundle store, no scratch quota and no post-job checks, offering the host's capacity
 //! with GPU devices `0..gpus`. Its scratch and state roots are directories of their own
@@ -33,7 +37,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use js_agent::lifecycle::{
-    Capacity, Config, Lifecycle, MountRoots, NoChecks, ScratchRoot, StateRoot, hold,
+    Capacity, Config, Contact, Lifecycle, MountRoots, NoChecks, ScratchRoot, StateRoot, hold,
 };
 use js_agent_wire::{HeartbeatReply, HeldJob};
 use js_conformance::agent::memory::{Memory, Time};
@@ -51,6 +55,8 @@ const SUCCEEDED: i32 = 0;
 /// One real agent: the lifecycle, the runtime it drives, its clock, and its directories.
 pub(crate) struct RealAgent {
     life: Lifecycle,
+    /// When the server was last heard, as the lifecycle's job bound reads it.
+    heard: Contact,
     runtime: Memory,
     time: Time,
     /// The scratch and state roots, removed after the lifecycle that uses them is gone.
@@ -70,12 +76,13 @@ impl RealAgent {
         let state = private_dir(root, &format!("real-{host}-state"));
         scratch
             .zip(state)
-            .and_then(|dirs| Self::start(dirs, capacity))
+            .and_then(|dirs| Self::start(dirs, capacity, STOP_GRACE))
     }
 
     /// The lifecycle over a new runtime and clock, with `dirs` as its scratch and state
-    /// roots.
-    fn start(dirs: (TestDir, TestDir), capacity: &Resources) -> Option<Self> {
+    /// roots and `stop_grace` as the grace of a stopped container. It bounds its jobs by the
+    /// server's silence, counted on [`RealAgent::heard`].
+    fn start(dirs: (TestDir, TestDir), capacity: &Resources, stop_grace: Duration) -> Option<Self> {
         let scratch = ScratchRoot::open(dirs.0.path()).ok();
         let state = StateRoot::open(dirs.1.path()).ok();
         let mounts = MountRoots::new(&[]).ok();
@@ -95,7 +102,7 @@ impl RealAgent {
             scratch,
             files: None,
             state,
-            stop_grace: STOP_GRACE,
+            stop_grace,
             bundle: None,
             quota: None,
         });
@@ -106,11 +113,16 @@ impl RealAgent {
             let clock = Box::new(time.clone());
             Lifecycle::adopt(config, runtime, Box::new(NoChecks), clock).ok()
         });
-        adopted.map(|(life, _)| Self {
-            life,
-            runtime,
-            time,
-            dirs,
+        adopted.map(|(mut life, _)| {
+            let heard = Contact::default();
+            life.stop_jobs_on_silence(heard.clone());
+            Self {
+                life,
+                heard,
+                runtime,
+                time,
+                dirs,
+            }
         })
     }
 
@@ -125,6 +137,19 @@ impl RealAgent {
     /// The lifecycle's clock reads `now` from here on.
     pub(crate) fn at(&self, now: FarmTime) {
         self.time.0.set(now.as_millis());
+    }
+
+    /// The server was heard at `at`: a 200 answer to a hello or a heartbeat. The lifecycle
+    /// counts the silence that bounds its jobs from the last such moment.
+    pub(crate) fn heard(&self, at: FarmTime) {
+        self.heard.heard(at.as_millis());
+    }
+
+    /// Hands the lifecycle the limit the last welcome carried (`None`: it carried none, and
+    /// no job is stopped for silence). Returns whether the lifecycle took it: it refuses a
+    /// limit its stop grace leaves no room in.
+    pub(crate) fn set_silence_limit(&mut self, limit: Option<Duration>) -> bool {
+        self.life.set_silence_limit(limit).is_ok()
     }
 
     /// The jobs the lifecycle holds, for a heartbeat's `jobs`, each with its result once it
@@ -174,3 +199,7 @@ fn private_dir(root: &Path, name: &str) -> Option<TestDir> {
     let private = fs::Permissions::from_mode(0o700);
     fs::set_permissions(dir.path(), private).ok().map(|()| dir)
 }
+
+#[cfg(test)]
+#[path = "real_tests.rs"]
+mod tests;

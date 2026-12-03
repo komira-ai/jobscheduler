@@ -69,9 +69,11 @@ pub struct NodeLoad {
     #[serde(default)]
     pub active_file_bytes: u64,
     /// The whole host's non-file memory, in bytes: `MemTotal - MemFree - (Buffers + Cached -
-    /// Shmem)` of `/proc/meminfo`, every process's anonymous and kernel memory and the host's
-    /// shared memory and tmpfs, and none of its page cache, which the kernel can drop (on a Mac
-    /// its anonymous pages that are not purgeable, its wired pages and the compressor's). At most
+    /// Shmem) - SReclaimable` of `/proc/meminfo`, every process's anonymous memory, the kernel
+    /// memory the kernel cannot free and the host's shared memory and tmpfs, and none of its
+    /// page cache or reclaimable slab, which the kernel can drop (an agent of an earlier
+    /// release counts the reclaimable slab as held; on a Mac its anonymous pages that are not
+    /// purgeable, its wired pages and the compressor's). At most
     /// [`limits::MAX_MEMORY_BYTES`]. Optional: an agent of an earlier release does not send it,
     /// nor one that could not read the file, and a receiver then reads the host's memory from
     /// `working_set_bytes` ([`NodeLoad::node_memory_bytes`]).

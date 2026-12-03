@@ -211,6 +211,12 @@ pub const MIN_HEARTBEAT_INTERVAL_MS: u64 = 250;
 pub const MAX_HEARTBEAT_INTERVAL_MS: u64 = 60 * 60 * 1000;
 /// Longest grace a welcome may set, in milliseconds (one day).
 pub const MAX_GRACE_MS: u64 = 24 * 60 * 60 * 1000;
+/// Shortest silence limit a welcome may set ([`crate::Welcome::silence_limit_ms`]), in
+/// milliseconds (ten minutes): the server refuses a shorter `server.silence_limit` at load.
+pub const MIN_SILENCE_LIMIT_MS: u64 = 10 * 60 * 1000;
+/// Longest silence limit a welcome may set, in milliseconds (seven days, the longest wall
+/// limit of a job, [`MAX_WALL_MS`]).
+pub const MAX_SILENCE_LIMIT_MS: u64 = MAX_WALL_MS;
 
 /// Most lease ids in a load's `covered` list, and most records in its `clocks` list. A
 /// node of 88 threads has 88 leases at most; an agent with more sends the 96 oldest.

@@ -41,6 +41,7 @@ fn hello() -> NodeHello {
         agent_version: Some("1.2.3".to_owned()),
         swap_bytes: None,
         agent_start_secs: None,
+        silence_limit_ms: None,
     }
 }
 

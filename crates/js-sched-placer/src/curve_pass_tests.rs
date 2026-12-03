@@ -10,12 +10,12 @@ use js_jobs::{
     NewJob,
 };
 use js_registry::Placer;
-use js_types::{ManualClock, Resources, Shape, Timestamp};
+use js_types::{ManualClock, Timestamp};
 
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::Settings;
 use crate::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
@@ -50,8 +50,7 @@ fn placer_in(curves: Curves, curve: CurveSettings) -> (SchedPlacer, ManualClock)
         ..Settings::default()
     };
     let placer = SchedPlacer::new(settings, clock.clone()).with_curve_settings(curve);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(88_000, 256 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
     (placer, clock)
 }

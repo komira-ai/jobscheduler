@@ -984,6 +984,105 @@ is left, so no run can be taken over, and what is on the disk is removed by name
   cold image's `syncfs` still flush the loop device.
 - **The farm measurement after this agent ships.** Read the same 3 hours with `js-start-timeline`.
 
+## Eleventh part: the Mac start's runtime step
+
+### Measured on the Macs (before)
+
+The `Started` lines of the four Macs on js-agent 0.1.562, 2,204 starts over about 25 minutes on
+2026-11-30. Times in ms, p50 / p90 / p99.
+
+| Segment | p50 | p90 | p99 |
+|---|---|---|---|
+| placed to `created` | 281 | 802 | 2,170 |
+| queue (arrival to `taken`) | 6 | 290 | 724 |
+| mount (`dirs` to `provided`) | 50 | 352 | 1,391 |
+| runtime (`ready` to `created`) | 133 | 225 | 268 |
+
+Inside the runtime, as medians of the native runtime's steps (`native/start.rs`): `checked` to
+`bundle-pinned` 17, `bundle-pinned` to `account-lent` 23, `inputs-linked` to `profile-built` 20,
+`supervisor-started` to `job-ready` 60 (p90 165).
+
+### Why, read in the code
+
+The native runtime's start runs on the worker. Four of its waits do work that its reader does not
+need at the start:
+
+- **The lease journal synced each line twice.** `Journal::add` (in `checked` to `bundle-pinned`)
+  and `Journal::started` (after `job-ready`, in no step) each synced the file and its directory.
+  On macOS `File::sync_all` is `F_FULLFSYNC`, a flush of the disk's cache: four flushes a start.
+- **The account ledger flushed the disk's cache for each loan.** `Pool::lend` wrote its `lent`
+  record and synced it with `F_FULLFSYNC`: all of `bundle-pinned` to `account-lent`.
+- **The account's own folders were asked of the system at each start.** `own_folders` ran
+  `getconf DARWIN_USER_TEMP_DIR` and then `getconf DARWIN_USER_CACHE_DIR` as the account, each a
+  fork of the agent and an exec: all of `inputs-linked` to `profile-built`. The answer is the
+  slot's, the same for every account of it, since macOS finds the folder by the uid and the
+  `GeneratedUID` that the slot keeps.
+- **The ready record was looked for every 20 ms.** `Supervised::wait_ready` slept 20 ms between
+  looks, so a job's start was seen up to 20 ms after its supervisor wrote the record (10 ms at the
+  median).
+
+### What this part changes
+
+- A journal's `+` and `=` lines are written with no sync (`native/journal.rs`, its section
+  Durability). A `-` line and a retirement's rewrite stay synced: they come at a run's end.
+- The ledger's records are synced with `F_BARRIERFSYNC` on macOS (`mac_accounts/ledger.rs`, its
+  section The sync); elsewhere with `fsync`, as before.
+- The account's own folders are kept for each slot, by its uid and `GeneratedUID`
+  (`mac_accounts/user_dirs.rs`, `KnownFolders`). A later account of the slot has the kept folders
+  checked again (a directory below `/private/var/folders`, not the root, that the uid owns) and
+  runs no `getconf`. A slot is asked again when a kept folder fails that check. A failed lookup
+  keeps nothing.
+- The ready record is looked for every millisecond (`mac_supervisor/launch.rs`, `PAUSE`).
+
+Inferred from the code, not measured: about 60 to 80 ms of the runtime's 133 ms median. That is
+the journal's four flushes, all but the ordering of the ledger's flush, both `getconf` runs (after
+a slot's first start) and about 10 ms of the wait for the ready record.
+
+### Decisions
+
+- **No sync of the journal at a start.** The crun ledger's reasoning applies (tenth part): a later
+  process of the agent reads the journal from the page cache, and a lease outlives the agent,
+  never the host. After the host stopped, no supervisor is left, so no run is taken back, and the
+  pool's open retires every lent account that no run kept. A `+` line is still written before the
+  loan, so a process that dies between the two leaves a lease to drop.
+- **A barrier, not no sync, for the ledger.** The ledger outlives the host: an account it reads as
+  ready after a reboot is lent to the next job. So a `lent` record must not be lost while anything
+  the job wrote is kept. `F_BARRIERFSYNC` writes the record and orders every later write of the
+  disk after it, so a stop of the host that loses the record loses the job's writes with it. A
+  disk that cannot order writes falls back to a flush. The roll-back of a failed write and the cut
+  of a torn line keep `sync_all`: they are rare and off the start.
+- **Kept folders are checked again, not trusted.** The check is the one `getconf`'s answer had
+  (`user_dirs::checked`: a `canonicalize` and a `stat`, no process). A grant never covers a path
+  that is not the account's own folder now.
+- **A 1 ms pause, not a pipe.** A wake by a pipe would need a descriptor passed to the supervisor
+  and kept from the job. A look is one read of a small file and one `wait4` that does not wait,
+  so a thousand a second for the tens of milliseconds a start waits costs nothing worth the
+  change.
+- **The steps keep their names.** No step is added for the journal's `=` line: with no sync it
+  is one `write`, and a new name would change the runtime's steps in the `Started` line.
+
+### Compatibility and failure modes
+
+- No format changes: the journal's lines, the ledger's records and the supervisor's records are
+  the same. An agent before this part reads what this one wrote, and the other way round.
+- A host's stop can now lose a journal's `+` or `=` line. Its account is retired at the pool's open
+  either way, and its bundle's pins are dropped at the store's open.
+- A host's stop can lose a ledger record only together with everything written after it.
+
+### What is left
+
+- **The supervisor's own start.** `supervisor-started` to `job-ready` less the pause is the exec of
+  the agent's binary, the Seatbelt profile's compile and the job's spawn, timed by no step. A
+  supervisor started while the agent links the inputs, with its spec sent once the profile is
+  built, would take the exec off the path. That is a change of the launch's protocol, a part of its
+  own.
+- **The account's directories and the records' directory** (`folder-made`, the supervisor's
+  `records`): a few `mkdir`s and `chown`s, kept on the start.
+- **The mount tail** (`dirs` to `provided`, p90 352 ms) is the tier store's tree attach on the
+  Mac; its breakdown goes to the tier store's Mac read path.
+- **The measurement after this agent ships.** Read the same lines on the four Macs with
+  `js-start-timeline`.
+
 ## Tests
 
 The tests drive the lifecycle with counted, ordered fakes and an injected clock; none asserts a
@@ -1027,4 +1126,8 @@ behind an order taken before one step) and `pool.rs`'s case of a task that rings
 its loss is there. The tenth part adds `crun/ledger_tests.rs` (a sidecar recorded, rewritten and
 forgotten with no sync of its directory, a torn sidecar removed with its lease, a file that is not a
 torn sidecar of this agent left alone) and `tests/crun_stand_in/sweep.rs` (a lease whose sidecar is
-torn removed with its pin at the open and by its run id).
+torn removed with its pin at the open and by its run id). The eleventh part adds
+`mac_accounts/user_dirs/tests.rs` (a slot's folders asked once and kept for its next account, a
+kept folder that fails its check asked again, a failed lookup keeping nothing),
+`tests/agent/native/journal.rs`'s case of a start's lines written with no sync and its end synced,
+and `mac_supervisor/launch_tests.rs`'s case of the pause between looks.

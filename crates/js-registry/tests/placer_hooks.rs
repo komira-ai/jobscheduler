@@ -1,16 +1,17 @@
 //! What a placer is told of the registry's hosts: a host that says hello
-//! (`Placer::host_up`), an accepted heartbeat with the reading it brought (`Placer::heard`), a
-//! host that is forgotten or given back (`Placer::host_gone`), and what it is asked
-//! (`Placer::holds_work_on`).
+//! (`Placer::host_up`), an accepted heartbeat with the reading it brought (`Placer::heard`) and
+//! what its running jobs hold (`Placer::jobs_memory`), a host that is forgotten or given back
+//! (`Placer::host_gone`), and what it is asked (`Placer::holds_work_on`).
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use js_agent_wire::DEFAULT_GRACE_MS;
 use js_agent_wire::limits::MAX_MEMORY_BYTES;
-use js_agent_wire::{LoadDrops, NodeLoad as Wire};
+use js_agent_wire::{HeldJob, HeldState, LoadDrops, NodeLoad as Wire};
 use js_registry::{DEFAULT_LOST_RETENTION_MS, Placer};
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Shape};
@@ -189,4 +190,77 @@ fn a_placer_that_ignores_gone_hosts_leaves_their_removal_as_it_was() {
     fx.registry.release_host(&a).unwrap();
     assert_eq!(fx.registry.remove(&a), Ok(()));
     assert!(fx.registry.hosts().is_empty());
+}
+
+/// A placer that writes down what each beat told it of its jobs' memory.
+#[derive(Default)]
+struct Jobs {
+    told: Mutex<Vec<(String, BTreeMap<String, u64>)>>,
+}
+
+impl Placer for Jobs {
+    fn jobs_memory(&self, host: &HostId, memory: &BTreeMap<String, u64>) {
+        let told = (host.as_str().to_owned(), memory.clone());
+        self.told.lock().unwrap().push(told);
+    }
+}
+
+/// The job `job_id` listed in `state` with `memory_bytes`.
+fn listed(job_id: &str, state: HeldState, memory_bytes: Option<u64>) -> HeldJob {
+    HeldJob {
+        job_id: job_id.to_owned(),
+        state,
+        result: None,
+        memory_bytes,
+    }
+}
+
+/// Catches: the memory of a job that is not running (one starting, one that ended) handed to
+/// the placer as held now, a running job the agent sent no memory of handed as 0, and a late
+/// beat (its sequence number not newer than one already taken) handing older readings over
+/// newer ones. A beat of `a` listing a running job with 30 GiB, a running one with none, one
+/// starting and one ended (each of those with a figure) tells the placer the first alone; a
+/// beat with no job tells it an empty map; the beat numbered 5 tells it, and the late beat
+/// numbered 4 that follows tells it nothing, though both are accepted.
+#[test]
+fn the_placer_is_told_the_memory_of_the_running_jobs_of_each_beat_that_is_not_late() {
+    let jobs = Arc::new(Jobs::default());
+    let fx = with_placer(config(4), jobs.clone());
+    let epoch = fx.join("a", "t");
+    let beat = |seq: Option<u64>, listing: Vec<HeldJob>| {
+        let heartbeat = js_agent_wire::Heartbeat {
+            seq,
+            jobs: listing,
+            ..fx.heartbeat("a", epoch)
+        };
+        fx.registry.heartbeat(&heartbeat, &cred("t")).unwrap();
+    };
+    beat(
+        None,
+        vec![
+            listed("job-1", HeldState::Running, Some(30 << 30)),
+            listed("job-2", HeldState::Running, None),
+            listed("job-3", HeldState::Starting, Some(1 << 30)),
+            listed("job-4", HeldState::ExitedUnacked, Some(2 << 30)),
+        ],
+    );
+    beat(None, Vec::new());
+    beat(
+        Some(5),
+        vec![listed("job-1", HeldState::Running, Some(31 << 30))],
+    );
+    beat(
+        Some(4),
+        vec![listed("job-1", HeldState::Running, Some(29 << 30))],
+    );
+    let told = std::mem::take(&mut *jobs.told.lock().unwrap());
+    let a = "a".to_owned();
+    assert_eq!(
+        told,
+        [
+            (a.clone(), BTreeMap::from([("job-1".to_owned(), 30 << 30)])),
+            (a.clone(), BTreeMap::new()),
+            (a, BTreeMap::from([("job-1".to_owned(), 31 << 30)])),
+        ]
+    );
 }

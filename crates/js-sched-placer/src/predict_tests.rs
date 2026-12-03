@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, NewJob};
 use js_types::{
-    CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Resources, Shape, Slots,
+    CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Shape, Slots,
 };
 
 use super::LiveJob;
 use super::tests::{live as live_leased, reading};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host, hosts};
+use crate::engine::rig::{Tables, at, capped_shape, host, hosts};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{
@@ -35,8 +35,7 @@ const ROOM: u64 = 20 * GIB;
 
 /// A host of 88 cores and 256 GiB.
 fn shape() -> Shape {
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    capped_shape(88_000, 256 * GIB)
 }
 
 /// An engine in mode `curves` over host `a`, booking by curve on the hosts `named` names (every
@@ -337,12 +336,13 @@ fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
 }
 
 /// Asserts the memory of a prediction: a class with a memory curve is predicted by it in MiB
-/// rounded up slot by slot, one whose memory profile scored too few runs is Unscored with its
-/// flat booking in MiB rounded up, and the host's memory table is predicted in MiB rounded up
-/// when the room holds the host to a capacity (a live job of 12 GiB and 1 byte reads as 12 289
-/// MiB at every slot, with no residual and the 20 480 MiB the room holds) and absent when it
-/// does not. Catches a memory curve in bytes, a rounding down, and a memory table made up for a
-/// host with no capacity.
+/// rounded up slot by slot (its runs' 2 GiB with the margin for the ten slots they reached, and
+/// its flat booking at every slot after, which no run reached), one whose memory profile scored
+/// too few runs is Unscored with its flat booking in MiB rounded up, and the host's memory table
+/// is predicted in MiB rounded up when the room holds the host to a capacity (a live job of 12
+/// GiB and 1 byte reads as 12 289 MiB at every slot, with no residual and the 20 480 MiB the room
+/// holds) and absent when it does not. Catches a memory curve in bytes, a rounding down, a slot
+/// no run reached predicted at 0, and a memory table made up for a host with no capacity.
 #[test]
 fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_up() {
     let tables = Tables::new();
@@ -356,14 +356,13 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     let got = predicted(&decided, "short-next");
     let flat = decided[&short.id].memory_bytes;
     assert_eq!(got.memory.flat_mib, flat.div_ceil(MIB));
-    let key = JobSizes::key_of(&short);
-    let curve = engine
-        .sizes()
-        .memory_curve_of(&key, flat, at(NOW_MS))
-        .unwrap();
-    let mib: Vec<u64> = (0..65)
-        .map(|slot| curve.booking(slot).div_ceil(MIB))
-        .collect();
+    let held = 2_048 * MIB;
+    let margined = (held + held.div_ceil(5) + 128 * MIB).min(flat);
+    let mib = [
+        vec![margined.div_ceil(MIB); 10],
+        vec![flat.div_ceil(MIB); 55],
+    ]
+    .concat();
     let MemoryBasis::Curve(slots) = &got.memory.basis else {
         panic!("{:?}", got.memory.basis)
     };

@@ -1,7 +1,9 @@
 //! The unit a release carries, and whether it differs from the one the previous release
 //! carried: the comparison `prepare` makes so that `cutover` knows whether the agent restarts
 //! on a new unit layout (systemd's `Slice`, `Delegate`, `DelegateSubgroup`, `ExecStart`...) and
-//! waits for the unit's cgroup to empty before it starts.
+//! waits for the unit's cgroup to empty before it starts, and whether the change is one the new
+//! agent takes up at a plain start with the runs left where they are, which lets the update hand
+//! the runs over by stop and start instead of draining (see [`plan_change`]).
 //!
 //! A release directory is read in one of two layouts, told apart by `tree/`:
 //!
@@ -25,6 +27,24 @@
 //! line ending in a backslash joined to the next. The values of one key are compared in order.
 //! A line before the first section or without `=` is ignored, as systemd ignores it. A plist is
 //! compared as the bytes it is.
+//!
+//! A systemd unit's change is taken up at a start when every key that differs is one of these,
+//! and any other change (a key not named here, a plist, an installed unit that is missing) is
+//! not:
+//!
+//! - `Service.MemoryMin`, `Service.MemoryLow`, `Service.MemoryHigh` and `Service.MemoryMax`
+//!   ([`START_KEYS`]): systemd writes them to the unit's cgroup where it is, and they move no
+//!   process and name no root;
+//! - `Service.ExecStart`, when each command line differs only in the flags of [`START_FLAGS`] and
+//!   their values (the flag and the next word, or `flag=value`), the other words the same and in
+//!   the same order and as many command lines on each side. A command line that quotes or escapes
+//!   (`"`, `'` or `\`), or that names such a flag with no value after it (the end of the line or a
+//!   word that starts with `-`), is not split here, and its change is not taken up at a start.
+//!
+//! The layout keys (`Slice`, `Delegate`, `DelegateSubgroup`, `KillMode`, `Type`), every `[Unit]`
+//! and `[Install]` key, and every flag that names a root or a runtime path (`--state-root`,
+//! `--scratch-root`, `--crun-bin` and the rest) stay a restart on a new unit, so the default is
+//! still the drain.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -34,6 +54,16 @@ use super::record::UnitRestart;
 
 /// The name the plan gives to the change when the previous release carries no unit file.
 pub const INSTALLED_MISSING: &str = "(installed unit missing)";
+
+/// The `[Service]` keys whose change the agent takes up at a plain start (see the module header).
+const START_KEYS: [&str; 4] = ["MemoryHigh", "MemoryLow", "MemoryMax", "MemoryMin"];
+
+/// The flags of `ExecStart` whose change the agent takes up at a plain start: each takes a value
+/// and names no root or runtime path (see the module header).
+const START_FLAGS: [&str; 1] = ["--supervisor-memory-min"];
+
+/// The section and the key of the agent's command line.
+const EXEC_START: (&str, &str) = ("Service", "ExecStart");
 
 /// The directory of an archive release that holds its units.
 const UNITS_DIR: &str = "units";
@@ -138,6 +168,26 @@ pub fn plan(
     staged: &Path,
     previous: Option<&Path>,
 ) -> Result<Option<UnitRestart>, PlanError> {
+    Ok(plan_change(manager, unit, staged, previous)?.map(|change| change.restart))
+}
+
+/// A change to the unit (see [`plan`]), and whether the new agent takes all of it up at a
+/// plain start, with the runs left in the unit's cgroup (see the module header).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnitChange {
+    /// What differs, as the record keeps it.
+    pub(crate) restart: UnitRestart,
+    /// Every key that differs is one a start takes up: no layout, root or runtime path changes.
+    pub(crate) at_start: bool,
+}
+
+/// [`plan`], with whether a start takes the change up: what `prepare` decides the hand-over by.
+pub(crate) fn plan_change(
+    manager: Manager,
+    unit: &str,
+    staged: &Path,
+    previous: Option<&Path>,
+) -> Result<Option<UnitChange>, PlanError> {
     let new_path = manager.path_in(staged, unit);
     let new = std::fs::read(&new_path).map_err(|source| PlanError::Staged {
         path: new_path,
@@ -150,8 +200,11 @@ pub fn plan(
     let old = match std::fs::read(&old_path) {
         Ok(old) => old,
         Err(source) if source.kind() == io::ErrorKind::NotFound => {
-            return Ok(Some(UnitRestart {
-                changed: vec![INSTALLED_MISSING.to_owned()],
+            return Ok(Some(UnitChange {
+                restart: UnitRestart {
+                    changed: vec![INSTALLED_MISSING.to_owned()],
+                },
+                at_start: false,
             }));
         }
         Err(source) => {
@@ -161,12 +214,75 @@ pub fn plan(
             });
         }
     };
-    let changed = match manager {
-        Manager::Launchd if old == new => Vec::new(),
-        Manager::Launchd => vec![manager.file_name(unit)],
-        Manager::Systemd => differing_keys(&assignments(&old), &assignments(&new)),
+    let (changed, at_start) = match manager {
+        Manager::Launchd if old == new => (Vec::new(), false),
+        Manager::Launchd => (vec![manager.file_name(unit)], false),
+        Manager::Systemd => {
+            let (old, new) = (assignments(&old), assignments(&new));
+            let keys = differing_keys(&old, &new);
+            let at_start = keys
+                .iter()
+                .all(|key| taken_at_start(key, values(&old, key), values(&new, key)));
+            let changed = keys
+                .into_iter()
+                .map(|(section, key)| format!("{section}.{key}"))
+                .collect();
+            (changed, at_start)
+        }
     };
-    Ok((!changed.is_empty()).then_some(UnitRestart { changed }))
+    Ok((!changed.is_empty()).then_some(UnitChange {
+        restart: UnitRestart { changed },
+        at_start,
+    }))
+}
+
+/// The values `assignments` gives `key`, in order; none when it does not set it.
+fn values<'a>(assignments: &'a Assignments, key: &(String, String)) -> &'a [String] {
+    assignments.get(key).map_or(&[], Vec::as_slice)
+}
+
+/// Whether the change of `key` from the values `old` to `new` (none where the unit does not set
+/// it) is one the agent takes up at a plain start (see the module header).
+fn taken_at_start(key: &(String, String), old: &[String], new: &[String]) -> bool {
+    match (key.0.as_str(), key.1.as_str()) {
+        EXEC_START => same_but_start_flags(old, new),
+        ("Service", name) => START_KEYS.contains(&name),
+        _ => false,
+    }
+}
+
+/// Whether the command lines `old` and `new` are as many and each pair differs only in the flags
+/// of [`START_FLAGS`] and their values.
+fn same_but_start_flags(old: &[String], new: &[String]) -> bool {
+    old.len() == new.len()
+        && old
+            .iter()
+            .zip(new)
+            .all(|(old, new)| match (other_words(old), other_words(new)) {
+                (Some(old), Some(new)) => old == new,
+                _ => false,
+            })
+}
+
+/// The words of the command line `line` without the flags of [`START_FLAGS`] and their values;
+/// `None` when the line quotes or escapes, or names such a flag with no value after it.
+fn other_words(line: &str) -> Option<Vec<&str>> {
+    if line.contains(['"', '\'', '\\']) {
+        return None;
+    }
+    let mut words = line.split_whitespace();
+    let mut kept = Vec::new();
+    while let Some(word) = words.next() {
+        if START_FLAGS.contains(&word) {
+            words.next().filter(|value| !value.starts_with('-'))?;
+        } else if !START_FLAGS.iter().any(|flag| {
+            word.strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+        }) {
+            kept.push(word);
+        }
+    }
+    Some(kept)
 }
 
 /// The assignments of a unit file as `(section, key)` and the values given, in order.
@@ -207,11 +323,11 @@ fn assignments(bytes: &[u8]) -> Assignments {
     found
 }
 
-/// `Section.Key` of every assignment the two lists do not give the same values for, sorted.
-fn differing_keys(old: &Assignments, new: &Assignments) -> Vec<String> {
+/// The `(section, key)` of every assignment the two lists do not give the same values for,
+/// sorted.
+fn differing_keys<'a>(old: &'a Assignments, new: &'a Assignments) -> Vec<&'a (String, String)> {
     let keys: BTreeSet<&(String, String)> = old.keys().chain(new.keys()).collect();
     keys.into_iter()
         .filter(|key| old.get(*key) != new.get(*key))
-        .map(|(section, key)| format!("{section}.{key}"))
         .collect()
 }

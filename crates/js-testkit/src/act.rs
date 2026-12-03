@@ -27,6 +27,13 @@
 //! - `run PROGRAM [ARGS]...`: runs `PROGRAM` (looked up on `PATH` when it has no `/`)
 //!   with the same stdin, stdout, stderr and environment, waits for it, and fails
 //!   unless it exits 0;
+//! - `exec PROGRAM [ARGS]...`: replaces this process with `PROGRAM` (looked up on `PATH`
+//!   when it has no `/`), which keeps its process id, nice, stdin, stdout, stderr and
+//!   environment; no step after it runs, and it fails when `PROGRAM` cannot be executed;
+//! - `nice [N]`: prints the process's nice (`getpriority(2)`); with `N`, sets it to `N`
+//!   with `setpriority(2)` instead, and fails when that is refused or the nice it then reads
+//!   back is another (the kernel holds a nice above its highest at the highest). Only root
+//!   may lower a process's nice;
 //! - `setsid`: makes this process the leader of a new session (fails if it leads a
 //!   process group already);
 //! - `alloc MIB`: touches `MIB` MiB (rounded up to 16 MiB) of distinct, incompressible
@@ -181,6 +188,10 @@ pub(crate) enum Step<'a> {
         args: Vec<&'a str>,
     },
     Run(&'a [String]),
+    /// `exec`: the program and its arguments.
+    Exec(&'a [String]),
+    /// `nice`: print the nice, or with a value set it.
+    Nice(Option<i32>),
     Setsid,
     Alloc(u64),
     Burn(Duration),
@@ -319,6 +330,12 @@ fn step(words: &[String]) -> Result<Step<'_>, Error> {
             args: child(&strs[1..])?,
         },
         ["run", ..] if words.len() > 1 => Step::Run(&words[1..]),
+        ["exec", ..] if words.len() > 1 => Step::Exec(&words[1..]),
+        ["nice"] => Step::Nice(None),
+        ["nice", nice] => Step::Nice(Some(
+            nice.parse()
+                .map_err(|_| Error::Usage(format!("{nice:?} is not a nice")))?,
+        )),
         ["setsid"] => Step::Setsid,
         ["alloc", mib] => Step::Alloc(number(mib)?),
         ["burn", secs] => Step::Burn(seconds(secs)?),
@@ -493,6 +510,19 @@ pub(crate) fn perform(steps: &[Step<'_>]) -> Result<Option<u8>, Error> {
                     return Err(Error::Failed(format!("{} ended: {status}", argv[0])));
                 }
             }
+            Step::Exec(argv) => {
+                let error = Command::new(&argv[0]).args(&argv[1..]).exec();
+                return Err(failed(format!("exec {}", argv[0]))(error));
+            }
+            Step::Nice(None) => write_line(std::io::stdout(), &nice()?.to_string())?,
+            Step::Nice(Some(want)) => {
+                rustix::process::setpriority_process(None, *want)
+                    .map_err(failed(format!("setpriority {want}")))?;
+                let now = nice()?;
+                if now != *want {
+                    return Err(Error::Failed(format!("asked for nice {want}, at {now}")));
+                }
+            }
             Step::Setsid => {
                 rustix::process::setsid().map_err(failed("setsid"))?;
             }
@@ -634,6 +664,11 @@ pub(crate) fn perform(steps: &[Step<'_>]) -> Result<Option<u8>, Error> {
     }
     drop(held);
     Ok(None)
+}
+
+/// This process's nice.
+fn nice() -> Result<i32, Error> {
+    rustix::process::getpriority_process(None).map_err(failed("getpriority"))
 }
 
 /// Returns once `path` exists, looking every 10 ms; fails when it does not within

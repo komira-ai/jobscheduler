@@ -44,7 +44,10 @@
 //! lifecycle's clock is the kernel's time of the input being applied. The fake's
 //! connection calls (`disconnect`, `reconnect`, `contact`, `heartbeat`) have no
 //! counterpart: the real lifecycle learns nothing from a lost answer and keeps no
-//! self-fence. It counts what the fake's node counts.
+//! self-fence. It counts what the fake's node counts. It does bound its jobs by the server's
+//! silence, as the real agent does: its hello reports `silence-bound`, the session stamps
+//! each 200 welcome and 200 heartbeat answer as the moment the server was heard, and each
+//! welcome hands it the limit it carries (`process.rs`).
 //!
 //! # The session
 //!

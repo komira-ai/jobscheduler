@@ -41,7 +41,7 @@ pub struct Sample {
     /// control groups (a Mac) its whole non-file memory, as `host_nonfile_bytes`.
     pub working_set_bytes: u64,
     /// The whole host's non-file memory, in bytes: `MemTotal - MemFree - (Buffers + Cached -
-    /// Shmem)` of `/proc/meminfo` (on a Mac its anonymous pages less the purgeable ones, its
+    /// Shmem) - SReclaimable` of `/proc/meminfo` (on a Mac its anonymous pages less the purgeable ones, its
     /// wired pages and the compressor's). `None` when that file cannot be read or lacks a line; the
     /// rest of the sample stands.
     pub host_nonfile_bytes: Option<u64>,

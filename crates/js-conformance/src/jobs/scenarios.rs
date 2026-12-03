@@ -16,6 +16,12 @@ use crate::Verdict;
 
 pub(super) type Client = JobServiceClient<Channel>;
 
+/// The message of a submit whose job id `bad id!` has a byte outside the alphabet at offset 3.
+const BAD_ID_AT_3: &str = concat!(
+    "field: spec.jobId: has a byte other than a letter, a digit, ",
+    "'.', '_' or '-' at offset 3"
+);
+
 /// One behaviour every job service must have, named in the suite's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scenario {
@@ -613,7 +619,7 @@ async fn errors_are_stable<H: JobHarness>(harness: &mut H, notes: &mut Notes) {
     notes.refused(
         "SubmitJob with a malformed id",
         answer,
-        (Code::InvalidArgument, "field: spec.jobId"),
+        (Code::InvalidArgument, BAD_ID_AT_3),
     );
     for (what, wall) in [("0", Some(0)), ("none", None)] {
         let limited = JobSpec {

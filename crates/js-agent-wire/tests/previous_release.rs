@@ -10,9 +10,9 @@ mod common;
 
 use common::heartbeat;
 use js_agent_wire::{
-    Ack, BookedResources, Command, Heartbeat, HeartbeatReply, HeldJob, HeldState, Hello, Isolation,
-    JobResult, JobResultAck, JobStartSpec, LogGrant, LogGrantState, LogReport, LogSink, Outcome,
-    PER_JOB_CAPABILITY, ResultAck, StartKind,
+    Ack, BookedResources, Command, EgressClass, Heartbeat, HeartbeatReply, HeldJob, HeldState,
+    Hello, Isolation, JobResult, JobResultAck, JobStartSpec, LogGrant, LogGrantState, LogReport,
+    LogSink, Outcome, PER_JOB_CAPABILITY, PrincipalClass, ResultAck, StartKind,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -374,6 +374,8 @@ fn job_start(id: &str) -> Command {
         fuse: false,
         xcode: None,
         sizing: None,
+        egress_class: None,
+        principal: None,
     }))
 }
 
@@ -423,6 +425,7 @@ fn previous_agent_wire_reads_the_new_wire_types_without_error() {
 
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "job-1".into(),
             state: HeldState::ExitedUnacked,
             result: Some(JobResult {
@@ -535,6 +538,7 @@ fn an_old_agent_ignores_log_sink() {
 
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(JobResult {
@@ -594,6 +598,7 @@ fn an_old_agent_ignores_log_sink() {
 fn an_old_server_ignores_input_failure() {
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-43".into(),
             state: HeldState::ExitedUnacked,
             result: Some(JobResult {
@@ -862,6 +867,47 @@ fn a_malformed_sizing_reads_as_absent_and_the_start_runs() {
             memory: js_agent_wire::BookedFrom::Named,
         })
     );
+}
+
+/// Asserts that an agent from before `egress_class` and `principal` reads a reply whose job
+/// start carries both as it reads one without (its ids, command and wall limit intact, the
+/// stop beside it kept), that this version reads the start back with both, and that the two
+/// values are written as `target` and `trusted`. Catches a field an older agent cannot skip,
+/// which would cost it the job start.
+#[test]
+fn an_old_agent_ignores_the_egress_class_and_the_principal() {
+    let Command::JobStart(mut spec) = job_start("build-42") else {
+        unreachable!("job_start makes a job start");
+    };
+    spec.egress_class = Some(EgressClass::Target);
+    spec.principal = Some(PrincipalClass::Trusted);
+    assert_eq!(spec.validate(), Ok(()));
+    let stop = Command::JobStop {
+        job_id: "job-2".into(),
+        reason: None,
+    };
+    let reply = HeartbeatReply {
+        commands: vec![Command::JobStart(spec.clone()), stop.clone()],
+        ..HeartbeatReply::default()
+    };
+    let wire = serde_json::to_value(&reply).unwrap();
+    assert_eq!(wire["commands"][0]["egress_class"], "target");
+    assert_eq!(wire["commands"][0]["principal"], "trusted");
+    let old: previous::JobReply = serde_json::from_value(wire.clone()).unwrap();
+    let previous::JobCommand::JobStart(start) = &old.commands[0] else {
+        panic!("the job start is lost: {:?}", old.commands);
+    };
+    assert_eq!(
+        (start.job_id.as_str(), start.wall_ms, start.command.clone()),
+        ("build-42", 60_000, vec!["make".to_owned()])
+    );
+    assert!(
+        matches!(&old.commands[1], previous::JobCommand::JobStop { job_id } if job_id == "job-2"),
+        "the stop is lost: {:?}",
+        old.commands
+    );
+    let new: HeartbeatReply = serde_json::from_value(wire).unwrap();
+    assert_eq!(new.commands, vec![Command::JobStart(spec), stop]);
 }
 
 /// Asserts that a container start carrying `os` and `arch` (as the job service now sends every

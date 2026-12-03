@@ -52,6 +52,7 @@ pub const LINUX_ONLY: &[&str] = &[
     "container-add-host",
     "egress",
     "egress-allow",
+    "egress-target-allow",
     "egress-dns",
     "egress-forward-port",
     "egress-pool",

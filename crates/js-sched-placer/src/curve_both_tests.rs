@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 use js_jobs::{Booked, Capacity, JobId, JobRecord};
 use js_sched::RefusalKind;
 use js_sizing::CURVE_SLOTS;
+use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
-use js_types::{HostId, Resources, Shape};
 
 use super::tests::NOW_MS;
 use crate::curves::CurveSettings;
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::Curves;
@@ -49,10 +49,7 @@ fn host_a() -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
         ..Settings::default()
     };
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(CurveSettings::default());
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(88_000, 256 * GIB);
     engine.host_up(&host("a"), &shape, at(0));
     let tables = Tables::new();
     teach_both(engine.sizes(), &tables, ("cpu-heavy", 24), (128, 1_024, 60));

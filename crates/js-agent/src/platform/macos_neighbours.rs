@@ -19,8 +19,8 @@ use super::macos::{jobs, node_of_name};
 ///
 /// The first refusal, as the start words it (the text names the flag).
 pub(crate) fn neighbours(cli: &Cli) -> Result<(), String> {
-    let mounts =
-        crate::lifecycle::MountRoots::with_read_only(&cli.mount_roots, &cli.mount_roots_ro)?;
+    let (roots, read_only) = (&cli.mount_roots, &cli.mount_roots_ro);
+    let mounts = crate::lifecycle::MountRoots::of_flags(roots, read_only, true)?;
     jobs(cli, None, &mounts)?;
     let put = PutFlags {
         native_put_root: cli.os.native_put_root.clone(),
