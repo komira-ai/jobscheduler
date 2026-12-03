@@ -79,6 +79,9 @@ impl MountCalls for Calls {
     }
 }
 
+/// A call that names ids (`search` or `give`), and the uid and gid it names.
+type Noted = (&'static str, (u32, u32));
+
 /// The reads of host paths: the kernel's lookups, a search that passes, and a check whose
 /// answer is `gone` (the kernel's when none), which waits for a word when `hold` is set and
 /// panics when `panics` is. The ids each search is made as and each handover gives to are
@@ -88,7 +91,7 @@ struct Paths {
     gone: Option<i32>,
     hold: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     panics: bool,
-    ids: Arc<Mutex<Vec<(&'static str, (u32, u32))>>>,
+    ids: Arc<Mutex<Vec<Noted>>>,
 }
 
 impl Paths {
