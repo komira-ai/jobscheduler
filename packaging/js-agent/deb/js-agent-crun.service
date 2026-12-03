@@ -41,8 +41,8 @@
 #                         so it derives the unit cgroup, and <unit>/actions below it, from it
 #   Slice=                the node's job load is one slice, jobscheduler.slice. The package's
 #                         drop-in for it (/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf,
-#                         from jobscheduler-slice.conf here) gives it MemoryMax=93% and
-#                         MemoryMin=512M: the jobs together leave the rest of the host 7% of its
+#                         from jobscheduler-slice.conf here) gives it MemoryMax=85% and
+#                         MemoryMin=512M: the jobs together leave the rest of the host 15% of its
 #                         memory, so when they outgrow the slice the kernel's OOM killer ends a
 #                         job inside it (the lease's memory.oom.group takes the whole job, which
 #                         the agent reports as a kill for the node's memory) instead of stalling

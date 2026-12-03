@@ -38,7 +38,7 @@ sender that lists `16` and `16.0` is read as listing it once.
 | `sim.ios`, `sim.tvos`, `sim.watchos`, `sim.visionos` | `set_version` | the versions of the available simulator runtimes the ready Xcodes list, one key per platform. See **Xcode**, below |
 | `unix-sockets` | `text` | `true` on a Mac whose agent can run a native job with Unix sockets below its run directory: its `--native-network` ceiling is loopback or above. An operator cannot set it. See **Native options**, below |
 | `local-mounts` | `text` | `true` on a Mac whose agent runs native jobs and can allow one to mount a file system below its own run directory. An operator cannot set it. See **Native options**, below |
-| `memory-cap-bytes` | `text` | the cap the kernel holds a Linux agent and all its jobs to together, in bytes: the lowest `memory.max` of the agent's cgroup and the cgroups above it (the js-agent package's `MemoryMax=93%` on `jobscheduler.slice`); absent with no such limit and on a Mac. The placer judges a host's memory by curve only where it is at or below the host's memory ([memory-over-time.md](memory-over-time.md), section 1); `js host list` lists it. An operator cannot set it and a request cannot name it |
+| `memory-cap-bytes` | `text` | the cap the kernel holds a Linux agent and all its jobs to together, in bytes: the lowest `memory.max` of the agent's cgroup and the cgroups above it (the js-agent package's `MemoryMax=85%` on `jobscheduler.slice`); absent with no such limit and on a Mac. The placer judges a host's memory by curve only where it is at or below the host's memory ([memory-over-time.md](memory-over-time.md), section 1); `js host list` lists it. An operator cannot set it and a request cannot name it |
 | `base_images` | `set_text` | the names of the primed VM base images the host holds (5.14) |
 | `vms` | `count` | the most VMs the host runs at once: the agent's flag, lowered to what its probe allows (hosts.md, section 4) |
 | `virt` | `text` | `none`, `nested` or `bare-metal`: how a VM would run on the host; the provider declares it per launch option and the agent's probe bounds it. Absent is unmet |
@@ -78,7 +78,9 @@ is accepted or whose simulator runtimes change while the agent runs is advertise
 `local-mounts=true`, and the scheduler compares each exactly (`js-caps`). A native job (one that runs a bundle under `sandbox-exec`) asks for
 them in the job API's `JobSpec.native` (`unix_sockets`, `local_mounts`), and the submit records each as the same key among the job's
 capabilities, so the job is placed and started only on a host whose hello reports it, waits while none does, and a same-id resubmit that
-differs in either is another job. A job that does not run natively and sets either is refused `field: spec.native`. The start of a job with
+differs in either is another job. A host is placed by the two keys its last hello reported in every pool, a joined pool (which otherwise
+places a host on the pool's own shape) included, whatever the pool's shape names of them, as it is by its `memory-cap-bytes`; `js host
+list` lists the value the host is placed by. A job that does not run natively and sets either is refused `field: spec.native`. The start of a job with
 `unix_sockets` and no network carries the run's network level `loopback_unix` (the loopback interface and Unix sockets below the run's own
 directory); one with a network keeps its level. The start of a job with `local_mounts` carries `local_mounts: true`: the profile allows
 `mount` of a file system at a directory strictly below the run's directory, as the run's user, and the agent unmounts everything mounted

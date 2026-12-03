@@ -37,7 +37,9 @@
 //! So `H(0)` is never below the reading, and a job that holds more than it is charged shows in
 //! `R`. The reading the placer is given holds no swap in use (the agents report it, but the
 //! registry keeps it beside the load for the hosts listing), so `R` reads the non-file memory
-//! alone.
+//! alone: no page cache, and no reclaimable slab from an agent that leaves it out (the kernel
+//! takes both back before it kills anything), so the dentries and inodes cached for jobs that
+//! have ended charge no host.
 //!
 //! A queued job fits such a host when, at every slot, `H(k) + B(k)` is within the host's
 //! schedulable memory, `B` being its own charge at age 0 ([`js_sizing::MemoryCurve::ahead`]; its

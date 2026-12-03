@@ -79,7 +79,7 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   before it sends none, so its kill stays a plain failure. The agent keeps it with a held result across its restart.
 - `JobResult.memory_series` (`MemorySeries`: `granularity_secs`, `points`, `run_usec` and `partial`), the job's non-file memory over
   its run, sent by an agent started with `--memory-series`: at most 128 points (`MEMORY_SERIES_MAX_POINTS`), each the most of
-  `memory.current - (file - shmem)` of the job's group the agent's about-once-a-second polls saw in `granularity_secs` seconds of
+  `memory.current - (file - shmem) - slab_reclaimable` of the job's group the agent's about-once-a-second polls saw in `granularity_secs` seconds of
   the run, in MiB rounded up (`MEMORY_SERIES_BYTES_PER_POINT`), in order from its start; on a Mac, whose native runtime sends it too,
   the physical footprint of the run's processes together, which counts no file page either. Pairs are combined by their maximum when a
   run outlasts its points, and a span with no sample holds the last sample before it. It is decoded as `cpu_series` is: only a

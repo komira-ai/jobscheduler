@@ -143,24 +143,31 @@ a node it alone set up the agent warns at start that `jobscheduler.slice` keeps 
 
 ## Memory of the jobs together
 
-The same drop-in gives `jobscheduler.slice` `MemoryMax=93%`: the jobs together, with the agent,
-may use 93% of the host's memory, and the other 7% stays for the rest of the host. The value is a
+The same drop-in gives `jobscheduler.slice` `MemoryMax=85%`: the jobs together, with the agent,
+may use 85% of the host's memory, and the other 15% stays for the rest of the host. The value is a
 share because systemd takes no "memory less a reserve"; on a farm node (`MemTotal` 263974932 kB,
 251.7 GiB) the arithmetic is:
 
 | | GiB |
 |---|---|
 | `MemTotal` | 251.7 |
-| `MemoryMax=93%` of `jobscheduler.slice` | 234.1 |
-| left to the rest of the host (7%) | 17.6 |
-| what the scheduler books at most (`memory_schedulable_percent`, default 90%) | 226.6 |
-| room above the bookings before the slice's limit (3%) | 7.6 |
+| `MemoryMax=85%` of `jobscheduler.slice` (`memory.max` 229763780608) | 214.0 |
+| left to the rest of the host (15%) | 37.8 |
+| what the scheduler books at most (`memory_schedulable_percent`, default 90%, of the 214.0 the agent reports as the host's memory) | 192.6 |
+| room above the bookings before the slice's limit | 21.4 |
 
-The 17.6 GiB is for what `system.slice` holds that reclaim cannot take back (on three farm nodes
-at most 10.1 GB of anonymous memory and 4.8 GB of active file cache, mostly the storage daemons),
-hostkeeper (peak 0.7 GB), the network daemons, sshd and the kernel's own memory, and it is at
-least 16 GiB for that reason. The limit is above the bookings, so a job within its booking is never
-ended by it; it is in bytes only, with no CPU setting and no `MemoryHigh=`.
+The 37.8 GiB is for what runs beside the jobs, measured on the build nodes (2026-12-02). At a
+host-wide OOM of a farm node, tierstore (8.4 GiB), SeaweedFS (8.1 GiB) and kbf (7.5 GiB) held
+24 GiB of RSS, the other services about 1 GiB and the kernel's unreclaimable slab 2 GiB: about
+27 GiB, more than the 17.6 GiB the earlier `MemoryMax=93%` left, so the jobs filled the host
+before they reached the slice's limit and the OOM killer ran for the whole host, stalling
+hostkeeper. Peaks seen since are higher: SeaweedFS up to 15.6 + 11.0 GiB on one node, and
+tierstore up to 10.1 GiB with two instances during a switch. The package's test holds the share
+to leave at least 36 GiB of a 251.7 GiB host. The limit is above the bookings, so a job within its
+booking is never ended by it; it is in bytes only, with no CPU setting and no `MemoryHigh=`. A
+`MemoryHigh=` below it would slow every process of the slice, the agent and its crun supervisors
+among them, with reclaim once the jobs passed it, so a host over its bookings would stall its
+builds and its heartbeats instead of ending one job that the job service runs again elsewhere.
 
 When the jobs reach it, the kernel's OOM killer runs inside `jobscheduler.slice`, not for the
 whole host: it ends one job (the lease's `memory.oom.group` takes all its processes), and the
@@ -181,6 +188,14 @@ change the share on a host, write a drop-in of the slice whose name sorts after 
 run `systemctl set-property jobscheduler.slice MemoryMax=<value>`, which writes
 `/etc/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf` (it sorts after the
 package's too) and applies it to the running slice.
+`systemctl set-property --runtime` writes the same file below `/run/systemd/system.control`
+instead: the value applies to the running slice at once and takes precedence over the package's
+drop-in until the host restarts, when it is gone and the drop-in's value applies again. The
+package's drop-in reaches a host with the js-agent `.deb`, which hostkeeper installs; systemd
+reads it at its next reload (the GPU oneshot reloads before every start of the crun unit) or at
+a boot. To see the limit: `systemctl show -p MemoryMax jobscheduler.slice` prints the bytes,
+`cat /sys/fs/cgroup/jobscheduler.slice/memory.max` the same, and `js host list` the host's
+`memory-cap-bytes`.
 
 ## CPU share of the agent
 

@@ -3,8 +3,9 @@
 //! reports as [`JobResult::memory_series`](js_agent_wire::JobResult::memory_series).
 //!
 //! What a sample measures is the runtime's: on Linux the non-file memory of the lease's group
-//! (`crate::crun`'s `memory_series::nonfile_of`: `memory.current - (file - shmem)`, which the
-//! kernel cannot drop, and none of the page cache of the files the job read); on a Mac the
+//! (`crate::crun`'s `memory_series::nonfile_of`: `memory.current - (file - shmem) -
+//! slab_reclaimable`, which the kernel cannot drop, and none of the page cache of the files the
+//! job read or of the slab the kernel can free); on a Mac the
 //! physical footprint of the run's processes together ([`crate::mac_usage`]), which counts no
 //! file page either.
 //!
