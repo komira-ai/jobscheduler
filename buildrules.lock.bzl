@@ -71,7 +71,7 @@ MANIFEST_SHA256 = {
     "crates/js-vmm/Cargo.toml": "a4c8987e1d5bad06446556bd0834673b63282193f1813355c621ea432c290432",
     "crates/js-watch/Cargo.toml": "f139f50c867f59d99b9fc0ed7b6db62787d401b8c2fd6a5b47b169f31d754f98",
     "crates/js-whole/Cargo.toml": "67f70d45b8312c682d13a1f53c64d1dbdc4683e4ee45021afbb00904ede777b3",
-    "crates/xtask/Cargo.toml": "bf1ebfc22a2506700e177f0463483f90f0d208bb3bae7d494411cc356171ca17",
+    "crates/xtask/Cargo.toml": "0e1bfda7c614819112f29de283a558b09d2fd146b6530eeffa32f9a740f96f96",
     "rust-toolchain.toml": "e3a213e0d222e94d213cafbc20932eb3f76c643b4dd63756acf95192df2aa310",
 }
 
