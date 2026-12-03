@@ -388,3 +388,43 @@ async fn a_host_adopted_from_a_row_written_at_90_is_booked_at_100() {
     again.tick();
     assert_eq!(state(&jobs, &all), JobState::Placed);
 }
+
+/// The lines the start of a server named `name` over the agent pool `pool` logs that say the
+/// share of each host's memory its placement engine books.
+fn share_logged(name: &str, pool: &str) -> Vec<String> {
+    let (clock, jobs) = empty_tables();
+    let lines = crate::api::rig::Lines::default();
+    crate::api::rig::process_sink();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let server = Server::start_over(name, pool, &clock, &jobs);
+    drop(guard);
+    drop(server);
+    let text = lines.take();
+    let message = "the placement engine books this share of the memory each host reports";
+    let logged = text.lines().filter(|line| line.contains(message));
+    logged
+        .map(|line| line[line.find(message).unwrap()..].to_owned())
+        .collect()
+}
+
+/// Asserts that a server's start logs, once, the share of each host's memory its placement
+/// engine books, as the pool sets it: 100 for a pool at `memory_schedulable_percent = 100`, and
+/// 90 for a pool that sets none. It catches a start that does not say the share, and one that
+/// says another share than the engine is given (the default where the pool sets 100).
+#[test]
+fn a_start_logs_the_share_the_engine_books() {
+    let message = "the placement engine books this share of the memory each host reports";
+    let full = pool_at(1, "memory_schedulable_percent = 100");
+    assert_eq!(
+        share_logged("share_logged_full", &full),
+        [format!("{message} memory_schedulable_percent=100")]
+    );
+    assert_eq!(
+        share_logged("share_logged_default", &pool_at(1, "")),
+        [format!("{message} memory_schedulable_percent=90")]
+    );
+}
