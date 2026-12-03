@@ -397,11 +397,13 @@ fn the_scan_of_stored_bindings_returns_the_readable_ones() {
 
 /// Asserts what a read offers of the capacity and load admission of a host by what its hello
 /// claimed: a host whose claim lacks `load-admission` is offered with `load_admission` false,
-/// the smaller of the pool's shape and its claim on each axis without the CPU slack, and the
-/// quota default its claim reports; a host whose claim reports it is offered with
-/// `load_admission` true, the slacked capacity of the pool's shape and no quota default when
-/// its claim reports none. It catches a host packed by load that its agent refuses by the
-/// summed bookings, and a booking that leaves out the disk its agent books.
+/// what its claim reports on each axis without the CPU slack, and the quota default its claim
+/// reports; a host whose claim reports it is offered with `load_admission` true, the slacked
+/// capacity of its claim and no quota default when its claim reports none. Each host's memory
+/// is its claim's cut to the pool's percent (90, the default), though its row was written with
+/// the pool's whole 16 GiB. It catches a host packed by load that its agent refuses by the
+/// summed bookings, a booking that leaves out the disk its agent books, and a capacity read
+/// from the share the row was written at rather than the pool's.
 #[test]
 fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     let w = world("rows_admission", false);
@@ -440,9 +442,10 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     let old = &offered.open[&host("far-old")];
     assert!(!old.load_admission);
     assert_eq!(old.quota_disk_bytes, Some(3 * GIB));
+    let ninety = js_types::MemoryPercent::POOL_DEFAULT;
     let booked = Capacity {
         cpu_millis: 4000,
-        memory_bytes: 8 * GIB,
+        memory_bytes: ninety.of(8 * GIB),
         disk_bytes: 0,
         accelerators: 0,
     };
@@ -452,7 +455,7 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     assert_eq!(new.quota_disk_bytes, None);
     let slacked = Capacity {
         cpu_millis: 8800,
-        memory_bytes: 16 * GIB,
+        memory_bytes: ninety.of(16 * GIB),
         ..booked
     };
     assert_eq!(new.capacity, Some(slacked));
