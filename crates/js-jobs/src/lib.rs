@@ -305,9 +305,9 @@ pub use result::{
     ResourceUsage, ResultReason, Retention, RetentionError, SWEEP_BATCH, sweep,
 };
 pub use store::{
-    Backfill, Beside, CordonWrite, FailedPrepare, FreedPage, HeldRequeue, Inserted, JobPage,
-    JobStore, MAX_PAGE, MINT_TRIES, MOST_TABLE_CHANGES, NewJob, Placement, RequeuedFor, Row,
-    SCHEMA_VERSION, SizesHead, SizesPage, SizesWrite, Step, StoredHead, TableChanges,
+    Backfill, Beside, CordonWrite, EndTold, FailedPrepare, FreedPage, HeldRequeue, Inserted,
+    JobPage, JobStore, MAX_PAGE, MINT_TRIES, MOST_TABLE_CHANGES, NewJob, Placement, RequeuedFor,
+    Row, SCHEMA_VERSION, SizesHead, SizesPage, SizesWrite, Step, StoredHead, TableChanges,
     UncordonWrite, Written, queue_order,
 };
 pub use wake::{CHANNELS, HOST_CHANNEL, QUEUE_CHANNEL, Wake};

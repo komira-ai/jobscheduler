@@ -81,6 +81,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let (allocation, allocation_version) = self.allocation_row(id)?;
         let now = self.store.now()?;
         let mut txn = Txn::new();
+        let fresh = !job.state.is_ended();
         let job = if job.state.is_ended() {
             job
         } else {
@@ -122,6 +123,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         if !txn.ops().is_empty() {
             self.commit(id, txn)?;
         }
+        self.told_end(fresh, &job);
         Ok((job, allocation))
     }
 }

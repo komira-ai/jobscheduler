@@ -117,9 +117,8 @@ pub(crate) struct Agents {
     /// How long a claim of a periodic duty ([`js_jobs::JobStore::claim_duty`]) keeps the other
     /// servers off it, in milliseconds; zero claims every tick ([`Agents::set_duty_period`]).
     duty_period_ms: AtomicU64,
-    /// Where the job side's events are counted ([`crate::metrics`]); set once, at start, when
-    /// the server serves its metrics, and counting nothing until then.
-    meter: OnceLock<Meter>,
+    /// Where the job side's events are counted, the job store's ends too ([`Agents::set_meter`]).
+    meter: Arc<OnceLock<Meter>>,
     /// The gate of the server's pass over the queued jobs ([`Agents::place_jobs`]): one pass
     /// at a time, from its read of the open hosts to its last taint.
     pub(crate) placing: Mutex<()>,
@@ -313,6 +312,7 @@ fn placed_in(
     if let Some((jobs, flag)) = jobs.as_ref().zip(restore_flag) {
         restore_cordons(jobs, &registry, flag)?;
     }
+    let meter = Arc::default();
     let agents = Agents {
         registry,
         clients,
@@ -322,7 +322,7 @@ fn placed_in(
         host_writes: tokio::sync::Mutex::new(()),
         errors: AtomicU64::new(0),
         usage,
-        jobs,
+        jobs: jobs.map(|jobs| crate::metrics::counting_ends(jobs, &meter)),
         job_feed,
         job_state,
         usage_in_job_store: in_store,
@@ -334,7 +334,7 @@ fn placed_in(
         silence_floor: Default::default(),
         cpu_slack: load.cpu_slack,
         duty_period_ms: AtomicU64::new(0),
-        meter: OnceLock::new(),
+        meter,
         placing: Mutex::default(),
         poller: Poller::default(),
         wakes: Wakes::default(),
@@ -400,7 +400,7 @@ impl Agents {
             silence_floor: Default::default(),
             cpu_slack: CpuSlack::default(),
             duty_period_ms: AtomicU64::new(0),
-            meter: OnceLock::new(),
+            meter: Arc::default(),
             placing: Mutex::default(),
             poller: Poller::default(),
             wakes: Wakes::default(),
@@ -430,7 +430,7 @@ impl Agents {
     #[cfg(test)]
     pub(crate) fn with_jobs(self, jobs: Arc<ServerJobs>) -> Self {
         Self {
-            jobs: Some(jobs),
+            jobs: Some(crate::metrics::counting_ends(jobs, &self.meter)),
             ..self
         }
     }
