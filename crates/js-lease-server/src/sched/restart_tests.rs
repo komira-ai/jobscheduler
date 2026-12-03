@@ -19,7 +19,7 @@ use js_jobs::{Booked, JobId, JobSpec, JobState, Needs, NewJob, Retention};
 use js_registry::Credential;
 use js_state::ManualClock as StoreClock;
 use js_testkit::dir::TestDir;
-use js_types::{HostId, Resources};
+use js_types::{Clock, HostId, Resources};
 use serde_json::json;
 
 use super::engine_rig::{GIB, reading};
@@ -312,8 +312,9 @@ fn empty_tables() -> (Arc<StoreClock>, Arc<ServerJobs>) {
 /// Asserts that a server started with its pool at `memory_schedulable_percent = 100` holds a
 /// host that reports [`MEMORY`] to all of it: the room the pass holds a placement to (the limit
 /// of the flat booked-memory test and of the memory-curve test) and the engine's scheduler both
-/// book [`MEMORY`], and a job asking for all of it is placed. It catches either side cut to
-/// another share than the pool's.
+/// book [`MEMORY`], and a job asking for all of it is placed. A host this server took the hello
+/// of was booked so before the fix too: this guards that path while the restart tests below
+/// change the room's source.
 #[test]
 fn a_start_at_100_percent_books_all_a_host_reports() {
     let (clock, jobs) = empty_tables();
