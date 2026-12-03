@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use js_api_gateway::Rpc;
 use js_jobs::{JobId, NewJob};
 use js_proto::v1::ListPoolsRequest;
 use js_registry::{PoolConfig, Registry, SequentialSessions};
@@ -238,8 +239,7 @@ async fn the_port_routes_by_content_type() {
 /// over both transports: each of them answers neither `UNIMPLEMENTED` nor 501, and every
 /// other call of the service definition answers `UNIMPLEMENTED` over gRPC and 501
 /// `unimplemented` over the gateway. It catches a list that names a call the server does not
-/// serve yet, or leaves out one it serves, so the served calls `docs/http-gateway.md` names
-/// (rendered from the list) are the server's.
+/// serve yet, or leaves out one it serves.
 #[tokio::test]
 async fn the_served_calls_are_the_ones_the_server_serves() {
     let dir = scratch("served");
@@ -282,6 +282,33 @@ async fn the_served_calls_are_the_ones_the_server_serves() {
             route.template
         );
     }
+}
+
+/// The calls of `routes` that `served` leaves out, in the order of the routes.
+fn unserved(routes: &[js_api_gateway::Route], served: &[Rpc]) -> Vec<&'static str> {
+    routes
+        .iter()
+        .map(|route| route.rpc.name())
+        .filter(|name| !served.iter().any(|rpc| rpc.name() == *name))
+        .collect()
+}
+
+/// Asserts that [`SERVED_CALLS`] holds the call of every route of the gateway, which is what
+/// `docs/http-gateway.md` says by hand ("The server serves every call of the service"), so a
+/// call dropped from the list fails here until the page is changed with it. On fixtures: a
+/// copy of the list without `GetUsage` is refused naming `GetUsage` and only it, and an empty
+/// list naming every call.
+#[test]
+fn every_call_of_the_service_is_served() {
+    let routes = js_api_gateway::ROUTES;
+    assert_eq!(unserved(routes, &SERVED_CALLS), Vec::<&str>::new());
+    let without: Vec<Rpc> = SERVED_CALLS
+        .into_iter()
+        .filter(|rpc| *rpc != Rpc::GetUsage)
+        .collect();
+    assert_eq!(unserved(routes, &without), ["GetUsage"]);
+    let every: Vec<&str> = routes.iter().map(|route| route.rpc.name()).collect();
+    assert_eq!(unserved(routes, &[]), every);
 }
 
 /// The 400 body the gateway answers for a refused `field`.

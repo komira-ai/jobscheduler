@@ -31,8 +31,9 @@ futures-util.workspace = true
 hex.workspace = true
 # `channels check-apt` runs the agent's own start check of the job user on the installed system.
 js-agent = { path = "../js-agent" }
-# `gen-gateway-page` renders the route table of docs/http-gateway.md from the gateway's routes,
-# and its served paragraph from the calls the lease server serves.
+# The gateway's routes, which the route list of docs/http-gateway.md must name
+# (tests/gateway_page.rs) and every `/v1/` route the operator docs name must be one of
+# (tests/doc_refs.rs).
 js-api-gateway = { path = "../js-api-gateway" }
 # `agent-handover-check` runs the check of this crate (docs/runbooks/agent-handover-check.md).
 js-handover-check = { path = "../js-handover-check" }

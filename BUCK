@@ -10,12 +10,6 @@ export_file(
     mode = "reference",
     visibility = ["PUBLIC"],
 )
-export_file(
-    name = "docs/http-gateway.md",
-    src = "docs/http-gateway.md",
-    mode = "reference",
-    visibility = ["PUBLIC"],
-)
 
 # The black-box tests of a release: the published bytes (the .debs, the macOS package, the server
 # image) started and driven from outside. release.yml's job `blackbox`, the gate before the farm,
