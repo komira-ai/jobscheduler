@@ -80,7 +80,8 @@ fn swap(dir: &TestDir, to: &str) {
 /// tree; with the link swapped to the mount `b`, the next lookup finds `b`'s tree, and `a`'s is
 /// missing; with the link leading nowhere (a provider between its mounts), the lookup is
 /// refused naming the root, the root is not ready, and a probe of it finds it ready once the
-/// link leads to a mount again.
+/// link leads to a mount again; a root whose path cannot be opened for another reason (a link
+/// that loops) refuses the start and is not taken for a gone mount.
 #[test]
 fn each_lookup_opens_its_root_through_the_path_given() {
     let dir = scratch("fs-alias");
@@ -109,6 +110,21 @@ fn each_lookup_opens_its_root_through_the_path_given() {
         ))
     );
     assert_eq!(fs_.gone_now().clone(), gone(&[("tier", nowhere)]));
+    swap(&dir, "b");
+    assert_eq!(fs_.gone_roots(0).len(), 1, "the probe is asked");
+    let back = until(|| Some(fs_.gone_roots(0)).filter(BTreeMap::is_empty));
+    assert_eq!(back, BTreeMap::new());
+    swap(&dir, "tier");
+    let looped = looked_up(&mut fs_, "looped", &two);
+    assert!(
+        matches!(&looped, FsPrepared::Refused(why) if why.why.contains("os error 40")),
+        "{looped:?}"
+    );
+    assert_eq!(
+        fs_.gone_now().clone(),
+        BTreeMap::new(),
+        "a loop is not a gone mount"
+    );
     swap(&dir, "b");
     let back = until(|| Some(fs_.gone_roots(0)).filter(BTreeMap::is_empty));
     assert_eq!(back, BTreeMap::new());
@@ -223,4 +239,26 @@ fn a_probe_that_does_not_answer_in_time_is_followed_until_it_answers() {
         until(|| Some(fs_.gone_roots(much_later)).filter(|now| *now == expected)),
         expected
     );
+}
+
+/// Catches one lost tree taken for a lost mount: a provider that lost a tree answers `EIO` for
+/// it alone, so a lookup answered `EIO` beneath a root whose own path still answers refuses its
+/// start and leaves the root ready, for the starts of every other tree.
+#[test]
+fn an_eio_beneath_a_root_that_answers_is_the_tree_s_alone() {
+    let dir = scratch("fs-gone-one-tree");
+    let paths = Paths {
+        lookups: Some(libc::EIO),
+        ..Paths::default()
+    };
+    let (mut fs_, _) = open(&dir, paths);
+    let tree = dir.path().join("ro/tree");
+    assert_eq!(
+        looked_up(&mut fs_, "lost", &tree),
+        unavailable(format!(
+            "the host path {} (root ro): tree: Input/output error (os error 5)",
+            tree.display()
+        ))
+    );
+    assert_eq!(fs_.gone_roots(0), BTreeMap::new());
 }

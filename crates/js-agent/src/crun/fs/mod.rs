@@ -24,9 +24,11 @@
 //!    holds no root from one start to the next: a mount provider that mounts its file system
 //!    again (a switch to a new instance, a crash, a restart, or an alias swapped to another
 //!    mount) is found by the next start, and the runs that already have their file systems
-//!    keep what they were given. A root that cannot be opened, or beneath which a lookup was
-//!    answered `ENOTCONN`, `EIO` or `ESTALE` (its file system has gone: a FUSE mount whose
-//!    server died), is not ready ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
+//!    keep what they were given. A root whose path is missing, is not a directory or has gone
+//!    when a lookup opens it, or beneath which a lookup was answered `ENOTCONN` or `ESTALE`
+//!    (its file system has gone: a FUSE mount whose server died), or `EIO` while its own path
+//!    does not answer either (an `EIO` for one tree is that tree's), is not ready
+//!    ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
 //!    touching nothing of it, until it is ready again. It is probed on the other pool, at once
 //!    and then every [`PROBE_MS`], one probe at a time (one not answered within [`CHECK_MS`]
 //!    is reported so and followed until it answers): the root's path must answer
@@ -55,7 +57,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::{AsFd as _, OwnedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use js_agent_wire::{Layer, limits, refusal};
@@ -713,35 +715,59 @@ fn open_source(
             why: format!("{}: the root is not ready: {why}", host_path()),
         });
     }
-    let root = open_root(&root).map_err(|why| {
-        let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
-        unready.insert(name.clone(), why.to_string());
+    let opened_root = open_root(&root).map_err(|why| {
+        if let ResolveError::Unavailable { source, .. } = &why
+            && missing_root(source)
+        {
+            let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
+            unready.insert(name.clone(), why.to_string());
+        }
         refusal_of(&host_path(), why)
     })?;
-    let opened = paths.open_beneath(root.as_fd(), &rest).map_err(|why| {
-        note_gone(gone, &name, &why);
-        refusal_of(&host_path(), why)
-    })?;
+    let at = (paths, gone, root.as_path(), name.as_str());
+    let opened = paths
+        .open_beneath(opened_root.as_fd(), &rest)
+        .map_err(|why| {
+            note_gone(at, &why);
+            refusal_of(&host_path(), why)
+        })?;
     match sub_path {
         None => Ok(opened),
         Some(sub_path) => paths
             .open_beneath(opened.as_fd(), &sub_path)
             .map_err(|why| {
-                note_gone(gone, &name, &why);
+                note_gone(at, &why);
                 let named = format!("the sub_path {} of {}", sub_path.display(), host_path());
                 refusal_of(&named, why)
             }),
     }
 }
 
-/// Writes the root `name` to `gone`, with the kernel's answer, when `why`, the answer of a
-/// lookup beneath it, says its file system has gone ([`kernel::unreadable`]).
-fn note_gone(gone: &Gone, name: &str, why: &ResolveError) {
+/// Whether `why`, the kernel's answer to opening a root by its path, says the root is not
+/// there to serve from: missing or not a directory (a provider between its mounts, or an alias
+/// that leads nowhere), or a file system that has gone ([`kernel::unreadable`], or `ENODEV`).
+/// Any other answer (no descriptor left, no memory, a signal) is the agent's own and makes no
+/// root not ready.
+fn missing_root(why: &std::io::Error) -> bool {
+    let missing = matches!(
+        why.raw_os_error(),
+        Some(libc::ENOENT | libc::ENOTDIR | libc::ENODEV)
+    );
+    missing | kernel::unreadable(why)
+}
+
+/// Writes the root `name` (at `root`, its path as given) to `gone`, with the kernel's answer,
+/// when `why`, the answer of a lookup beneath it, says its file system has gone
+/// ([`kernel::unreadable`]). `EIO` may be one tree's alone (a provider that lost it answers
+/// so for that tree only), so it counts only when the root's own path does not answer either
+/// ([`PathCalls::answers`]).
+fn note_gone((paths, gone, root, name): (&dyn PathCalls, &Gone, &Path, &str), why: &ResolveError) {
     if let ResolveError::Unavailable { source, .. } = why
         && kernel::unreadable(source)
+        && (source.raw_os_error() != Some(libc::EIO) || paths.answers(root).is_err())
     {
-        let mut held = gone.lock().unwrap_or_else(PoisonError::into_inner);
-        held.insert(name.to_owned(), source.to_string());
+        let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
+        unready.insert(name.to_owned(), source.to_string());
     }
 }
 

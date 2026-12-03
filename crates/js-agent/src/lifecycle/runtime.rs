@@ -858,7 +858,7 @@ pub trait Runtime {
     }
 
     /// The mount roots (`--mount-root`, `--mount-root-ro`) that cannot serve now, by name, each
-    /// with why: a Mac's trees root (`--native-trees-root`) that is not mounted. Asked at every
+    /// with why: a Mac's trees root that is not mounted, a crun root that has gone. Asked at every
     /// step, `now_ms` on the lifecycle's clock; the answer of that step stands for every start
     /// admitted in it, and the next step asks again, so a root that comes back serves the next
     /// start with no restart. The default finds none.
