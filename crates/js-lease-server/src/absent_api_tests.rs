@@ -147,6 +147,9 @@ async fn a_hello_during_the_settlement_is_a_moved_row() {
             phase: js_agent_wire::Phase::Serving,
             agent_process: None,
             agent_version: None,
+            swap_bytes: None,
+            agent_start_secs: None,
+            silence_limit_ms: None,
         };
         other.hello_node(&host, &hello).unwrap();
     });

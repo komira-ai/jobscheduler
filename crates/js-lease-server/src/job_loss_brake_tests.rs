@@ -204,6 +204,9 @@ fn hello(jobs: &ServerJobs, host: &HostId) {
         phase: js_agent_wire::Phase::Serving,
         agent_process: None,
         agent_version: None,
+        swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
     };
     jobs.hello_node(host, &hello).unwrap();
 }
