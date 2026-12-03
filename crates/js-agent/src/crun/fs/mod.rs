@@ -675,13 +675,11 @@ impl Fs {
             .unwrap_or_default();
         let paths = Arc::clone(&self.paths);
         self.pool.run(now_ms.saturating_add(CHECK_MS), move || {
-            let failed = |why: String| format!("{}: {why}", path.display());
-            paths
-                .answers(&path)
-                .map_err(|why| failed(why.to_string()))?;
-            open_root(&path)
-                .map(drop)
-                .map_err(|why| failed(why.to_string()))
+            let reopened = |()| open_root(&path).map(drop).map_err(|why| why.to_string());
+            let answered = paths.answers(&path).map_err(|why| why.to_string());
+            answered
+                .and_then(reopened)
+                .map_err(|why| format!("{}: {why}", path.display()))
         })
     }
 }
@@ -716,9 +714,8 @@ fn open_source(
         });
     }
     let opened_root = open_root(&root).map_err(|why| {
-        if let ResolveError::Unavailable { source, .. } = &why
-            && missing_root(source)
-        {
+        let kernel = std::error::Error::source(&why).and_then(|source| source.downcast_ref());
+        if kernel.is_some_and(missing_root) {
             let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
             unready.insert(name.clone(), why.to_string());
         }

@@ -11,6 +11,14 @@ use js_agent_wire::Heartbeat;
 use js_types::HostId;
 use support::*;
 
+/// A beat of host `a` as a test sends it: its sequence number, the list it carries (none: the
+/// field left out), and the list the registry holds after it.
+type Beat = (
+    u64,
+    Option<&'static [&'static str]>,
+    &'static [&'static str],
+);
+
 /// A beat of host `a` in `epoch` with the sequence number `seq` and the list `down`.
 fn saying(fx: &Fixture, epoch: u64, seq: u64, down: Option<&[&str]>) -> Heartbeat {
     Heartbeat {
@@ -41,7 +49,7 @@ fn a_beat_s_list_replaces_the_held_one_until_a_hello() {
     let fx = fixture(2);
     let epoch = fx.join("a", "t");
     assert_eq!(fx.registry.providers_down(), held(&[]));
-    let beats: [(u64, Option<&[&str]>, &[&str]); 6] = [
+    let beats: [Beat; 6] = [
         (1, Some(&["tierstore"]), &["tierstore"]),
         (2, None, &["tierstore"]),
         (1, Some(&["cache"]), &["tierstore"]),
@@ -58,6 +66,7 @@ fn a_beat_s_list_replaces_the_held_one_until_a_hello() {
             "{seq} {down:?}"
         );
     }
+    fx.pass_grace();
     fx.join("a", "t");
     assert_eq!(fx.registry.providers_down(), held(&[]));
 }
@@ -70,6 +79,7 @@ fn a_refused_beat_changes_no_report() {
     let first = fx.join("a", "t");
     let beat = saying(&fx, first, 1, Some(&["tierstore"]));
     fx.registry.heartbeat(&beat, &cred("t")).unwrap();
+    fx.pass_grace();
     let second = fx.join("a", "t");
     let late = saying(&fx, first, 2, Some(&["tierstore"]));
     assert!(fx.registry.heartbeat(&late, &cred("t")).is_err());
