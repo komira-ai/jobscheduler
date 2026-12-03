@@ -120,8 +120,8 @@ use js_types::{HostId, Monotonic, Os};
 
 use crate::cost::Bill;
 
-use histogram::Histogram;
 pub(crate) use ends::counting_ends;
+use histogram::Histogram;
 pub(crate) use process::Process;
 pub(crate) use requests::{PassJobs, PlacementPass};
 pub(crate) use scrape::router;
