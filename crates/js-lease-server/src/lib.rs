@@ -485,8 +485,8 @@
 //! # Who may do what
 //!
 //! The server is single-tenant: there is one client token, and so one trust domain. Whoever
-//! holds it can list every host and read every pool, reset a pool's brake, and settle
-//! the jobs of a host that has no `node/` row (which ends them). Share the
+//! holds it can list every host and read every pool, and reset a pool's brake. It can also
+//! settle the jobs of a host that has no `node/` row, which ends them. Share the
 //! token only with parties that trust each other with every host of the pool. The job
 //! service has its own clients and roles (see "The job service").
 //!
