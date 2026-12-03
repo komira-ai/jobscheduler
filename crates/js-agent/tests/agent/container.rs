@@ -25,7 +25,7 @@ fn in_cgroup(path: &str, files: &[(&str, &str)]) -> Host {
 }
 
 fn found(host: &Host) -> (u64, u64) {
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     (found.cpu_millis, found.memory_bytes)
 }
 
@@ -181,7 +181,7 @@ fn cgroup_v1_is_warned_about_and_only_then() {
         if let Some(text) = text {
             host.files = host.files.with("/proc/self/cgroup", text);
         }
-        let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         found.warnings
     };
     let expected = [

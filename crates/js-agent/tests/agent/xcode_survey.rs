@@ -357,6 +357,7 @@ fn the_offer_holds_the_ready_xcodes_by_the_real_path_of_their_apps() {
         &host.platform,
         &runner,
         &host.files,
+        host.metal,
         host.site(),
         "0",
         None,

@@ -48,7 +48,8 @@ use js_update_hook::peek;
 use crate::Login;
 use crate::cli::{Cli, parse_agent_flags, resolve_host_id};
 use crate::facts::{
-    CommandRunner, FileReader, Platform, SystemCommands, SystemFiles, detect, host_id, machine_id,
+    CommandRunner, FileReader, MetalDevices, Platform, SystemCommands, SystemFiles, detect,
+    host_id, machine_id, system_metal_devices,
 };
 use crate::flags_file::{self, FileFacts};
 use crate::lifecycle::StateRoot;
@@ -588,7 +589,7 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
 /// Mac that gains an Xcode gives a different line. Off a Mac the line has no `xcode` part and
 /// nothing is listed. Whether an Xcode is ready, and its simulator runtimes
 /// ([`crate::xcode::survey`]), are not part of the line: a change in those is advertised when
-/// the agent next starts.
+/// the agent next starts. `metal` lists a Mac's Metal devices, as for the agent ([`detect`]).
 ///
 /// # Errors
 /// A fact cannot be read (see [`detect`]).
@@ -596,8 +597,9 @@ pub fn host_facts(
     platform: &Platform,
     runner: &dyn CommandRunner,
     files: &dyn FileReader,
+    metal: MetalDevices,
 ) -> Result<String, String> {
-    let detected = detect(platform, runner, files)?;
+    let detected = detect(platform, runner, files, metal)?;
     let (os_version, _) = crate::os_version::report(platform, runner);
     let devices: Vec<String> = detected
         .gpus
@@ -628,7 +630,8 @@ pub fn host_facts(
     Ok(line)
 }
 
-/// [`Facts`] on a machine: [`host_facts`] of `platform`, read through `runner` and `files`.
+/// [`Facts`] on a machine: [`host_facts`] of `platform`, read through `runner`, `files` and
+/// `metal`.
 pub struct SystemFacts<'a> {
     /// The platform the facts are read on.
     pub platform: Platform,
@@ -636,11 +639,13 @@ pub struct SystemFacts<'a> {
     pub runner: &'a dyn CommandRunner,
     /// Reads the files the facts are read from.
     pub files: &'a dyn FileReader,
+    /// Lists a Mac's Metal devices: [`system_metal_devices`] outside a test.
+    pub metal: MetalDevices,
 }
 
 impl Facts for SystemFacts<'_> {
     fn read(&self) -> Result<String, String> {
-        host_facts(&self.platform, self.runner, self.files)
+        host_facts(&self.platform, self.runner, self.files, self.metal)
     }
 }
 
@@ -689,6 +694,7 @@ pub fn run_maintain(
         platform: Platform::current(),
         runner: &commands,
         files: &SystemFiles,
+        metal: system_metal_devices,
     };
     let env = MaintainEnv {
         lease: &lease,

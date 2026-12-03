@@ -21,7 +21,8 @@ use crate::bundle::{BundleHost, Settings, hello_capabilities, report, reserve_by
 use crate::cli::{Cli, resolve_host_id};
 use crate::disk::{ImageReserve, image_budget_bytes, image_reserve_bytes};
 use crate::facts::{
-    self, CommandRunner, FileReader, GIB, Platform, detect, free_bytes, host_id, machine_id,
+    self, CommandRunner, FileReader, GIB, MetalDevices, Platform, detect, free_bytes, host_id,
+    machine_id,
 };
 use crate::identity;
 use crate::os_version;
@@ -221,23 +222,26 @@ pub struct StoreView<'a> {
 /// [`crate::bundle`]), and the disk it offers (the
 /// shape's `disk_bytes` and `disk-gib`) leaves out the unused part of the store's budget:
 /// `floor((free - max(0, budget - used) - low_water) / GiB)`. A Linux host whose cgroup path
-/// limits its memory reports the limit as `memory-cap-bytes` ([`memory_cap`]).
+/// limits its memory reports the limit as `memory-cap-bytes` ([`memory_cap`]). `metal` lists a
+/// Mac's Metal devices for the GPU probe ([`detect`]).
 ///
 /// # Errors
 ///
 /// A fact cannot be detected, a flag raises what was detected, the host id cannot be
 /// made, or the signed identity of `--identity-source` cannot be read (the text names the
 /// source and the URL). The text names the flag when a flag is at fault.
+#[allow(clippy::too_many_arguments)] // Reason: one argument per seam of the machine, as `detect` takes them.
 pub fn offer(
     cli: &Cli,
     platform: &Platform,
     runner: &dyn CommandRunner,
     files: &dyn FileReader,
+    metal: MetalDevices,
     site: crate::xcode::Site<'_>,
     agent_version: &str,
     store: Option<StoreView<'_>>,
 ) -> Result<PreparedHello, String> {
-    let detected = detect(platform, runner, files)?;
+    let detected = detect(platform, runner, files, metal)?;
     let gpus = capped("--gpus", cli.gpus, detected.gpus.count)?;
     let cpu_millis = capped("--cpu-millis", cli.cpu_millis, detected.cpu_millis)?;
     let memory_bytes = capped("--memory-bytes", cli.memory_bytes, detected.memory_bytes)?;
