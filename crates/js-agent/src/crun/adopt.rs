@@ -50,6 +50,12 @@
 //! the same and marked as one that lost them, which the lifecycle stops. A container whose
 //! state `crun` read and that names no usable pid is ending: nothing is offered.
 //!
+//! An adopted run holds the container user of its slot: a start of another run in that slot
+//! is refused while it stands. A run an earlier release started runs as slot 0's id whatever
+//! its slot (that release ran every job as it), but holds its own slot's user all the same:
+//! held as slot 0's, it would refuse every start the lifecycle gives slot 0 until it ended.
+//! Until the runs of that release have ended, a job of slot 0 shares its host id with them.
+//!
 //! An adopted run stands as a run this process started, with the start time the sidecar
 //! recorded (wall clock), so the lifecycle reads how long it has run and holds it to the rest
 //! of its wall-time limit. The wall limit is enforced only while an agent runs: the time a
@@ -80,6 +86,7 @@ use std::fs;
 use std::path::{Component, Path};
 
 use js_agent_wire::HostPort;
+use js_contain::ActionUser;
 use js_contain::cgroup::LeaseCgroup;
 use js_contain::oci::{
     ExitRecord, end_supervisor, exit_record_path, read_exit_record, recorded_supervisor,
@@ -536,8 +543,16 @@ impl CrunRuntime {
         network: Option<(JobNetwork, Vec<PortMap>)>,
     ) -> Run {
         let lease = self.oci.lease_dirs(&entry.name);
+        // The user of its slot (see the module docs). A lifecycle books no slot past the
+        // last; one would read as slot 0's.
+        let user = ActionUser::of_slot(fields.booked.slot).unwrap_or_default();
         Run {
-            spec: adopted_spec(&entry.name, fields.image_digest, &lease, cgroup.name()),
+            spec: adopted_spec(
+                &entry.name,
+                fields.image_digest,
+                &lease,
+                (cgroup.name(), user),
+            ),
             labels: entry.labels.clone(),
             lease,
             backstop: cgroup.parent_ooms().ok(),

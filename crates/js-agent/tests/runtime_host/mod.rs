@@ -6,7 +6,10 @@
 //!
 //! [`RuntimeHost`] gives the runtime a cgroup tree of its own (this process in its leaf
 //! `supervisor`, the leases' cgroups in `actions`), a store that holds a busybox image and its
-//! kept config, and a directory `runs` where each run's scratch directory is made. Dropped, it
+//! kept config, and a directory `runs` where each run's scratch directory is made (and, when
+//! the setup asks for it, a run files root `files` the job's ids can search, as the agent's
+//! is on a node: [`RuntimeHost::files`]). Each run it specifies is in a slot of its own, so
+//! runs that stand at once run as host ids of their own. Dropped, it
 //! removes every run it holds, moves this process back to the cgroup it came from and removes
 //! the tree; each guard is in place before the step it undoes, so a failed setup is undone too.
 //! The files under the work directory are the caller's to remove.
@@ -17,6 +20,7 @@ use std::io;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -24,7 +28,7 @@ use js_agent::crun::{
     CgroupSettings, CrunRuntime, CrunSettings, EgressPort, HostPorts, config_dir, oci_config,
 };
 use js_agent::egress::{Config, Egress};
-use js_agent::lifecycle::{Body, RunSpec, Runtime as _};
+use js_agent::lifecycle::{Body, DirLayout, FilesRoot, RunSpec, Runtime as _};
 use js_contain::oci::image::{FetchError, ImageSource, PinnedImage};
 use js_types::JobNetwork;
 
@@ -110,6 +114,9 @@ pub struct Setup<'a> {
     /// before the run is staged, as the lifecycle does. Otherwise the runtime makes it in the
     /// store.
     pub leases_beside: bool,
+    /// Whether the runtime has a run files root (`files` in the work directory, `0711`, in
+    /// the layout of the rootless runtime, [`DirLayout::Searchable`]), as the agent has.
+    pub run_files: bool,
 }
 
 /// A cgroup subtree this process made and moved into: dropped, it moves the process back to
@@ -164,6 +171,15 @@ fn own_cgroup() -> Result<PathBuf, String> {
 pub struct RuntimeHost {
     /// The runtime, as the agent opens it.
     pub runtime: CrunRuntime,
+    /// The runtime's run files root, when the setup asked for one: a run's files are written
+    /// here, and the runtime gives them to the run's job as it makes the run.
+    #[allow(
+        dead_code,
+        reason = "the launch measurement opens no run files root and never reads it"
+    )]
+    pub files: Option<FilesRoot>,
+    /// The slot of the next run [`RuntimeHost::spec`] makes.
+    slots: AtomicU32,
     image: String,
     runs: PathBuf,
     /// The network every run asks for: the ceiling of the egress the runtime was opened with
@@ -232,6 +248,16 @@ impl RuntimeHost {
             oci.leases_in = Some(runs.clone());
         }
         let port = egress.map(|egress| -> Arc<dyn EgressPort> { Arc::new(egress.clone()) });
+        let files = match setup.run_files {
+            true => {
+                let root = work.join("files");
+                at("make", &root, mkdir(&root, 0o711))?;
+                let opened = FilesRoot::open_with(&root, DirLayout::Searchable);
+                let at_root = |why| format!("open the run files root {}: {why}", root.display());
+                Some(opened.map_err(at_root)?)
+            }
+            false => None,
+        };
         let settings = CrunSettings {
             oci,
             scratch: store,
@@ -242,7 +268,7 @@ impl RuntimeHost {
             },
             host_id: host_id.to_owned(),
             pull_threads: 1,
-            files: None,
+            files: files.clone(),
             egress: port,
             gpus: None,
             image_budget: None,
@@ -257,6 +283,8 @@ impl RuntimeHost {
             .map_err(|why| format!("open the crun runtime: {why}"))?;
         Ok(Self {
             runtime,
+            files,
+            slots: AtomicU32::new(0),
             image: format!("local/busybox@sha256:{hex}"),
             runs,
             network: egress.map_or(JobNetwork::None, |egress| egress.config().mode().level()),
@@ -286,7 +314,7 @@ impl RuntimeHost {
     }
 
     /// The run `run_id` of `script` (run by `sh -c` in the image), its scratch directory
-    /// made; the job sees it at `/scratch`.
+    /// made; the job sees it at `/scratch`. It is in the slot after the last run's.
     ///
     /// # Errors
     ///
@@ -294,6 +322,7 @@ impl RuntimeHost {
     pub fn spec(&self, run_id: &str, script: &str) -> Result<RunSpec, String> {
         let scratch = self.runs.join(run_id);
         at("make", &scratch, mkdir(&scratch, 0o700))?;
+        let slot = self.slots.fetch_add(1, Ordering::Relaxed) % js_contain::ActionUser::SLOTS;
         Ok(RunSpec {
             run_id: run_id.to_owned(),
             body: Body::Container {
@@ -308,7 +337,7 @@ impl RuntimeHost {
             mounts: Vec::new(),
             scratch,
             files: None,
-            slot: 0,
+            slot,
             isolation: js_agent_wire::Isolation::Contained,
             fuse: false,
             bundle: None,

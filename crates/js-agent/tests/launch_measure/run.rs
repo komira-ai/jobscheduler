@@ -175,6 +175,7 @@ fn measure(flags: &Flags) -> Result<String, String> {
         job_user: flags.job_user,
         daemon: &daemon,
         leases_beside: true,
+        run_files: false,
     };
     let allow = [ALLOWED.to_owned()];
     let allow_list = Config::from_flags(&EgressFlags {

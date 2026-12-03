@@ -136,7 +136,9 @@ fn a_run_is_made_started_read_and_removed() {
         );
     }
 
-    let (job, job_id) = ((node.uid, node.gid), (SUB_UID + 1000, SUB_GID + 1000));
+    // The job's host ids: its slot's container user's.
+    let id_of = 1000 + spec.slot;
+    let (job, job_id) = ((node.uid, node.gid), (SUB_UID + id_of, SUB_GID + id_of));
     let own = |path: std::path::PathBuf, (uid, gid): (u32, u32)| (path, uid, gid);
     assert_eq!(
         given(&node.dir)[before..],
@@ -400,7 +402,7 @@ fn the_files_of_a_run_are_given_to_the_job() {
     let mut spec = node.spec("r8-exit");
     spec.files = Some(dir.clone());
     let id = runtime.create_and_start(&spec).expect("started");
-    let ids = (SUB_UID + 1000, SUB_GID + 1000);
+    let ids = (SUB_UID + 1000 + spec.slot, SUB_GID + 1000 + spec.slot);
     let given = given(&files_dir);
     assert!(given.contains(&(dir.join("token"), ids.0, ids.1)));
     assert!(given.contains(&(dir.clone(), ids.0, ids.1)));

@@ -4,19 +4,63 @@
 
 use std::path::{Path, PathBuf};
 
-/// The uid and gid a job runs as inside its container: a fixed unprivileged id, as an
-/// job runs on a worker that does not give it root. Rootless, the namespace maps
-/// container ids `0..65536` to the daemon user's subordinate range, so this id is
-/// subordinate id 1000 of that range, and permission checks are real: a mode-0 file is
-/// refused, a directory the job does not own cannot be written.
+/// The uid and gid the job of slot 0 runs as inside its container, and the first of the
+/// ids of the slots ([`ActionUser`]): an unprivileged id, as a job runs on a worker that
+/// does not give it root. Rootless, the namespace maps container ids `0..65536` to the
+/// daemon user's subordinate range, so this id is subordinate id 1000 of that range, and
+/// permission checks are real: a mode-0 file is refused, a directory the job does not own
+/// cannot be written.
 pub const ACTION_ID: u32 = 1000;
 
-/// The owner, in the setup namespace ([`crate::oci::Mapping::Setup`]), of a lease's overlay
-/// directories while its container may run: [`ACTION_ID`] there, which is
-/// `ACTION_ID + 1` (the setup namespace maps the daemon user to 0 and the range from 1).
-/// The container cannot write under a directory whose owner it does not map, or does not
-/// run as, so without this the job could write nothing under the exec root (the
-/// overlay refuses with `EACCES`).
+/// The uid and gid one job runs as inside its container: [`ACTION_ID`] plus the job's slot
+/// on the node, so two jobs that run at once (which hold two slots) run as two ids, and on
+/// the host as two subordinate ids of the job user's range (`sub_uid + ACTION_ID + slot`,
+/// [`Oci::container_ids`](crate::oci::Oci::container_ids)). What one job owns, a job of
+/// another slot reaches as "others" only: a run's `0400` file or `0500` directory is closed
+/// to it, whatever its mounts and its path.
+///
+/// Every slot's id is one id of the same mapping, so the image's tree, unpacked once for
+/// every lease, reads the same in each. The ids of the slots, `ACTION_ID..ACTION_ID +`
+/// [`ActionUser::SLOTS`], do not overlap, and are below `nobody` (65534). The value is
+/// always one of them: the constructors refuse any other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ActionUser {
+    slot: u32,
+}
+
+impl ActionUser {
+    /// How many slots have an id: as many jobs as an agent holds at once.
+    pub const SLOTS: u32 = 4096;
+
+    /// The user of slot `slot`; none for a slot of [`ActionUser::SLOTS`] or more.
+    #[must_use]
+    pub const fn of_slot(slot: u32) -> Option<Self> {
+        if slot < Self::SLOTS {
+            Some(Self { slot })
+        } else {
+            None
+        }
+    }
+
+    /// The slot.
+    #[must_use]
+    pub const fn slot(self) -> u32 {
+        self.slot
+    }
+
+    /// The uid and gid in the container: [`ACTION_ID`] plus the slot.
+    #[must_use]
+    pub const fn id(self) -> u32 {
+        ACTION_ID + self.slot
+    }
+}
+
+/// The owner, in the setup namespace ([`crate::oci::Mapping::Setup`]), of the overlay
+/// directories of a lease of slot 0 while its container may run: [`ACTION_ID`] there, which
+/// is `ACTION_ID + 1` (the setup namespace maps the daemon user to 0 and the range from 1;
+/// a slot's job is [`ActionUser::id`] plus 1 there). The container cannot write under a directory
+/// whose owner it does not map, or does not run as, so without this the job could write
+/// nothing under the exec root (the overlay refuses with `EACCES`).
 pub const CONTAINER_OWNER: &str = "1001:1001";
 
 /// The owner, in the same namespace, of the overlay directories once the container has
@@ -180,6 +224,9 @@ pub struct ContainerSpec {
     /// of any contained job.
     /// Not allowed with [`Isolation::Host`]: a host container sees the host's own devices.
     pub fuse: bool,
+    /// The user the job runs as in its container: its slot's ([`ActionUser`]). A host
+    /// container ([`Isolation::Host`]) runs as root whatever this says.
+    pub user: ActionUser,
     /// The ports of the container's loopback whose listeners, made by the daemon in the
     /// container's network namespace, the init waits for before it starts the program
     /// (`js-init --wait-listen`, for at most [`LISTEN_WAIT_SECS`](crate::oci::LISTEN_WAIT_SECS)):
@@ -270,6 +317,26 @@ pub(crate) mod tests {
     fn the_container_owner_is_the_action_id_in_the_setup_namespace() {
         let setup = ACTION_ID + 1;
         assert_eq!(CONTAINER_OWNER, format!("{setup}:{setup}"));
+        let first = ActionUser::default().id() + 1;
+        assert_eq!(CONTAINER_OWNER, format!("{first}:{first}"));
+    }
+
+    /// Catches two slots sharing a container id (two jobs that run at once would be one
+    /// user to each other), and a slot whose id leaves the slots' block (it would reach
+    /// `nobody`, 65534, or the image's own ids above it).
+    #[test]
+    fn each_slot_runs_as_an_id_of_its_own_and_the_ids_end_with_the_slots() {
+        let first = ActionUser::default();
+        assert_eq!((first.slot(), first.id()), (0, ACTION_ID));
+        assert_eq!(ActionUser::of_slot(0), Some(first));
+        let last = ActionUser::of_slot(ActionUser::SLOTS - 1).expect("the last slot");
+        assert_eq!(last.id(), ACTION_ID + 4095);
+        assert!(last.id() < 65_534, "below nobody");
+        assert_eq!(ActionUser::of_slot(ActionUser::SLOTS), None);
+        assert_eq!(ActionUser::of_slot(u32::MAX), None);
+        let seven = ActionUser::of_slot(7).expect("slot 7");
+        assert_eq!((seven.slot(), seven.id()), (7, 1007));
+        assert_ne!(seven.id(), ActionUser::of_slot(8).expect("slot 8").id());
     }
 
     pub(crate) fn spec() -> ContainerSpec {
@@ -336,6 +403,7 @@ pub(crate) mod tests {
             ],
             devices: Vec::new(),
             fuse: false,
+            user: ActionUser::default(),
             listen_ports: Vec::new(),
         }
     }

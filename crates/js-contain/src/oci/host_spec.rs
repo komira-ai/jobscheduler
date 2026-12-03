@@ -8,7 +8,7 @@
 //! | id mappings             | onto the job user's subordinate range           | none (no user namespace)                              |
 //! | `root`                  | the image's unpacked root, read-only            | the host's `/`, as it is mounted                      |
 //! | `mounts`                | `/proc`, `/dev`, the overlay, the binds, ...    | none: a mount would change the host's mount namespace |
-//! | `process.user`          | 1000:1000 in the user namespace                 | 0:0, the host's root                                  |
+//! | `process.user`          | its slot's id (`1000 + slot`) in the namespace  | 0:0, the host's root                                  |
 //! | capabilities            | none                                            | every capability                                      |
 //! | seccomp, masked paths   | the pinned profile and lists                    | none                                                  |
 //! | `noNewPrivileges`       | true                                            | false (a host job may run a set-uid program)          |

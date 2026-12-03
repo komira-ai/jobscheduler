@@ -22,15 +22,23 @@ Examples use `jsjob` as the job user, `e2e` as the pool, and `<work>`, a directo
 
 ## 1. The rule this run depends on: `fs.owner` is the job's host uid (LR5)
 
-**The tree's `fs.owner` must be the host ids a job runs as: `sub_uid + 1000` and `sub_gid + 1000`, where `sub_uid` and
+**The tree's `fs.owner` must be the host ids a job of slot 0 runs as: `sub_uid + 1000` and `sub_gid + 1000`, where `sub_uid` and
 `sub_gid` are the first ids of the job user's subordinate ranges.** On this node that is
 `fs.owner = "<sub_uid + 1000>:<sub_gid + 1000>"` in `tierstore fs`'s `[fs]` table.
 
+**Those are the ids of slot 0's jobs only.** Each slot's job runs as a host user of its own: the job of slot `s` is
+`sub_uid + 1000 + s` (`ActionUser`, `crates/js-contain/src/container.rs`), so a job of another slot is not `fs.owner`.
+It reads a tree (its directories are 0755 and its files 0644), but it cannot write over one (a layered root over a tree,
+a copy-on-write mount) or into a put directory (0700): the assembly's check refuses a source it cannot search as
+`input-unavailable`, and a write over a tree's directory fails `EACCES`. One `fs.owner` serves the writes of one slot
+until `tierstore fs` presents each caller its own ids or the agent's id-mapped mounts (build item 14 of `job-rootfs.md`)
+are built.
+
 Why, in the order a job meets it:
 
-- A job runs as id 1000 of its own user namespace, which the agent maps to the job user's subordinate range (id 0 to
-  `sub_uid`, id 1000 to `sub_uid + 1000`; `Oci::container_ids`, `crates/js-contain/src/oci/lease.rs`). The job user's
-  own uid is not mapped in that namespace.
+- A job runs as id `1000 + slot` of its own user namespace, which the agent maps to the job user's subordinate range
+  (id 0 to `sub_uid`, id 1000 to `sub_uid + 1000`, slot 0's; `Oci::container_ids`, `crates/js-contain/src/oci/lease.rs`).
+  The job user's own uid is not mapped in that namespace.
 - `tierstore fs` presents every file and directory of a tree, and every directory and file of its put directory, as
   owned by `fs.owner`, and it mounts with `default_permissions`, so the kernel checks those modes against the caller's
   host ids. A tree's directories are 0755 and its files 0644 (0755 when executable); a put directory is 0700.
@@ -97,7 +105,7 @@ stage_dir = "/var/cache/tierstore/put-stage"
 
 `fill_socket` and `cache_path` are the node tierstore's `local_cache.fill_socket` and `local_cache.path`. The mount is
 at `/run/tierstore/fs` (the default `fs.mountpoint`), with `allow_other`, which tierstore always sets: the agent reads
-the trees as root, and the job reads and writes as `sub_uid + 1000`. The unit starts only when its marker `/var/lib/tierstore/run-fs-a` exists, which nothing writes yet: create it, start the
+the trees as root, and the job reads and writes as `sub_uid + 1000 + slot`. The unit starts only when its marker `/var/lib/tierstore/run-fs-a` exists, which nothing writes yet: create it, start the
 unit (`systemctl start tierstore-fs@a`), and
 check that `systemctl status tierstore-fs@a` says it is running and that its journal names the mode
 (`tierstore fs: kernel offers ... mode=...`).
@@ -283,7 +291,7 @@ in CI measures it.
 
 | What you see | What it means |
 |---|---|
-| `js job get` shows `job.state: failed-to-start` and `job.start_failure: input-unavailable`, its detail `input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)`, and the agent's refusal reads `the job cannot reach the source of /out: Permission denied (os error 13)` | `fs.owner` is not `sub_uid + 1000:sub_gid + 1000` (section 1) |
+| `js job get` shows `job.state: failed-to-start` and `job.start_failure: input-unavailable`, its detail `input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)`, and the agent's refusal reads `the job cannot reach the source of /out: Permission denied (os error 13)` | `fs.owner` is not `sub_uid + 1000:sub_gid + 1000` (section 1), or the job is not in slot 0 and writes into a put directory (section 1) |
 | The job's write under `/e2e` or `/work` fails `Permission denied` | the same: the tree's directories are not the job's |
 | `job.start_failure: agent-refused`, detail `input-not-allowed` | a host path is under no root, or the read-write mount is under `--mount-root-ro` |
 | `mv: can't rename '/out/result.part': I/O error` or `Device or resource busy` | the upload did not finish within `fs.put.commit_deadline_secs`; the file stays staged, and the same `mv` may be tried again while the job runs |

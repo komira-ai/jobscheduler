@@ -2,6 +2,7 @@
 //! the cgroup and the image of one test.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -107,6 +108,8 @@ pub struct CrunSubject {
     image: String,
     crun: Rc<RefCell<CrunRuntime>>,
     settings: CrunSettings,
+    /// The slot of each run id asked for ([`Subject::slot`]), in the order asked.
+    slots: BTreeMap<String, u32>,
 }
 
 /// A subject for the test `name`.
@@ -184,6 +187,7 @@ fn subject_in(name: &str, parent: &Path, beside: bool) -> CrunSubject {
         image,
         crun: Rc::new(RefCell::new(crun)),
         settings,
+        slots: BTreeMap::new(),
     }
 }
 
@@ -320,6 +324,11 @@ impl Subject for CrunSubject {
     fn prepared(&mut self) {
         let prepared = self.crun.borrow().wait_prepared(&self.image);
         assert_eq!(prepared, Prepared::Ready);
+    }
+
+    fn slot(&mut self, run_id: &str) -> u32 {
+        let next = u32::try_from(self.slots.len()).expect("a slot");
+        *self.slots.entry(run_id.to_owned()).or_insert(next)
     }
 
     fn scratch(&mut self, run_id: &str) -> PathBuf {

@@ -274,9 +274,9 @@ fn the_seccomp_filter_is_resolved_for_no_capabilities() {
 }
 
 /// Catches the default process limit left where one job's forks could fail another's
-/// (the kernel counts it per user and every job is the same subordinate id): the
-/// default is high enough that the lease's `pids.max` is the bound, and a caller's
-/// choice is kept.
+/// (the kernel counts it per host user, and a job of an earlier release, adopted, runs as
+/// the same subordinate id as slot 0's): the default is high enough that the lease's
+/// `pids.max` is the bound, and a caller's choice is kept.
 #[test]
 fn the_default_process_limit_is_high_so_pids_max_is_the_bound() {
     assert_eq!(NPROC_HIGH, 4_194_304);

@@ -202,16 +202,18 @@ root-owned directory with a file in it, and to `..`, one level down as well; `re
 root delete them and the targets keep their content, owner and mode). A 0700 secrets directory therefore stays 0700, and is bound from
 a path the job's ids can reach.
 
-The modes keep out other users, not another run: every crun run is handed its files as the same
-job ids (the job user's first subordinate id plus the container's user), so a run that could name
-another run's file would own it. What keeps one run's secret from another is that each container
-is bound its own run's directory at `/run/js-files` and nothing else of the files root, the files
-root lies in no mount root, and each container has a pid namespace of its own, so
+The modes keep out another run as well as other users: each crun run is handed its files as the
+host ids of its slot's container user (the job user's first subordinate id plus `1000 + slot`), so
+no two runs that stand at once own each other's files (see "Residual risk"). Besides, each
+container is bound its own run's directory at `/run/js-files` and nothing else of the files root,
+the files root lies in no mount root, and each container has a pid namespace of its own, so
 `/proc/<pid>/root` reaches no other container's mounts. Proven over a real `crun` by
 `crun_runtime::files::secret_of_job_a_unreadable_by_job_b` (two runs at once; the second reads its
 own secret, lists only its own file, finds neither the first run's directory nor the files root by
-their host paths, and the first run's secret is in nothing it printed). A per-run user is not built
-(see "Residual risk").
+their host paths, and the first run's secret is in nothing it printed), and, with the first run's
+directory bound into the second, by
+`per_run_uid::a_job_cannot_open_the_secret_file_of_another_run_bound_into_it` and
+`per_run_uid::a_secret_file_widened_to_0444_is_still_refused_to_another_run`.
 
 Shape differences: B calls `hand_over` itself (it is root). A cannot give files to a subordinate
 id without `CAP_CHOWN`; A hands the directory over through `js-contain`'s give helper (the same
@@ -281,7 +283,7 @@ the AppArmor control below. The first proves:
 
 - the user namespace maps container ids `0..65536` onto the **job user's** subordinate range
   (`/proc/self/uid_map` inside reads `0 <first id of that range> 65536`, one line, root unmapped),
-  the job is the unprivileged id 1000 with no capability (`CapEff` zero), and the files `crun`
+  the job is the unprivileged id 1000 (slot 0's; the job of slot `s` is `1000 + s`) with no capability (`CapEff` zero), and the files `crun`
   makes for the lease belong to the job user;
 - `Oci::new` accepts a root-owned scratch root of mode `0711` and refuses a `0700` one
   (`NotSearchable`); and a root daemon without the new `OciConfig::job_user` is refused explicitly
@@ -330,7 +332,7 @@ second hand-over (`delegate()` chowns nothing, there is no `delegate_for_job`); 
 | `crun` and every helper command (`EnvScrub` hook, `Crun::*`) | the daemon user is the one that runs `crun` | `OciConfig::job_user` makes `Crun` drop to the job user (groups, gid, uid, then a clean environment) in `pre_exec` for every command | proven (`every_crun_command_of_a_root_daemon_...`) |
 | `Oci::new` `search_check` | every ancestor of scratch is searchable by others (the container's ids are not the daemon's) | holds with a `0711` root; `0700` is refused | proven; the layout rule (`DirLayout::Searchable`) is the minimal change |
 | `newuidmap`/`newgidmap` (`id_tool`) | `crun`, running as an unprivileged user, maps its ids through the setuid tools | `crun` runs as the job user, so it does exactly that | proven (the test runs them) |
-| Lease directory ownership; the "give" helper container (`helper::give_job`, `Mapping::Setup`) | files the daemon user owns are given to the job's ids from a user namespace that maps both | root `chown`s the lease directories to the job user and the job-written directories to subordinate id 1000 directly; no helper container is needed. The give/clean helpers stay usable | proven for the give (the test does it); the clean (`remove_dir`) is root `unlinkat`, unchanged |
+| Lease directory ownership; the "give" helper container (`helper::give_job`, `Mapping::Setup`) | files the daemon user owns are given to the job's ids from a user namespace that maps both | root `chown`s the lease directories to the job user and the job-written directories to the subordinate id of the job's slot (`1000 + slot`) directly; no helper container is needed. The give/clean helpers stay usable | proven for the give (the test does it); the clean (`remove_dir`) is root `unlinkat`, unchanged |
 | Cgroup delegation (`delegate::delegate`, `cgroup`) | the daemon owns its delegated subtree and `crun` (the same user) moves the container into `<lease>/ctr`; the kernel needs write on the common ancestor's `cgroup.procs` | the job user needs the agent root's `cgroup.procs`, the helpers' cgroup and each lease's cgroup (`JOB_OWNED_FILES`), not `cgroup.kill`, and a root daemon sits in a leaf. A unit's `Delegate=yes` gives the subtree to the unit's `User=`, root here; `delegate()` chowns nothing, `CrunRuntime` does the hand-over (above) | proven by the stand-in tests of the agent (`opening_gives_the_job_user_only_the_cgroup_file_crun_moves_processes_with` and the lease's file set in `runs`); the container test here chowns by hand |
 | Keeper (`keeper.rs`) | a process of the daemon's own binary, run as the daemon user, writes `cgroup.kill` of the lease when the daemon dies | started with `Keeper::watch_as(.., Oci::job_drop())` it runs as the job user, and then can write only a `kill` file the caller gave it; nothing in js-contain or the agent gives `cgroup.kill`, and `CrunRuntime` starts no keeper | the drop is proven (`the_keeper_of_a_root_daemon_...`); a keeper that kills a lease the agent no longer lives to kill needs its caller to hand over that one file, an open item of whoever wires it |
 | Unpack and helper containers (`helper::unpack_job`, `Mapping::Setup`) | id 0 of the helper namespace is the daemon user | id 0 is the job user, because they are started through the same hook; the helpers' working directory is given to the job user by descriptor (`give_to_job_user`); the root daemon makes the stage `0700`, sets `0755` and gives it by descriptor to the helper's id (the first id of the job user's subordinate range), in a `0711` store directory, so no other account can write it | the pull is proven (`crun_root` `pull`: the published directory belongs to that id and a stranger can neither list the store nor change the image directory); the drop is proven for the helper run (`every_crun_command_of_a_root_daemon_...` calls `unpack_layers`) and for the keeper (`the_keeper_of_a_root_daemon_...`) |
@@ -379,17 +381,27 @@ under B-as-built `crun` runs as the non-root job user, and the restriction does 
   installs, or, as a last resort and a decision for the owner, relaxing the sysctl, which weakens every
   process on the node.
 
-**Residual risk: one identity for all jobs.** Every job runs as the same host user with the same
-subordinate id range. Two host uids are involved. The files `hand_over` gives away (the run directory and
-its files) are owned by the **job user's own uid** (`OciConfig::job_user`), and the container's processes
-run as **`sub_uid + 1000`** of the job user's range (container id 1000, the `ACTION_ID`), a different host
-uid that exists in no password file. Both are the same for every job, so `hand_over` and the `0500`
-mode protect a run's files from other host users, but not from another concurrent job that escapes its mount
-namespace: that job has the same host uids. What bounds the damage then is the path a job would have to guess:
-run ids are not random. The lease server mints them as `run-<term>-<count>` (`mint_run_id`,
-`crates/js-lease-server/src/agents.rs`), a boot counter and a count that only grows, so they are guessable
-and are no secret; the root's `0711` mode (no listing) and the job's mount namespace are the only things that
-hide another run's name. A per-job user or a per-job subordinate range would close it and is not part of B.
+**Residual risk: one identity for all jobs (closed: one host user per slot).** Two host uids are involved. The
+job user's own uid (`OciConfig::job_user`) runs `crun` and owns each lease's directory, and is the same for every
+job. The job itself runs as a host uid of its own: every container maps container ids 0 to 65535 onto the job
+user's subordinate range, and runs its job as container id `1000 + slot` (`ActionUser`,
+`crates/js-contain/src/container.rs`), so the job of slot `s` is host uid `sub_uid + 1000 + s` (and gid
+`sub_gid + 1000 + s`; `Oci::container_ids`). A node's slots are 0 to 4095, so the ids stay below the range's
+`nobody` (65534) and no two slots' ids meet; the hosts' subordinate ranges are unchanged (65536 ids). A job holds no
+`CAP_SETUID` in its namespace (no capability at all, or `CAP_SYS_ADMIN` alone for a job given the FUSE device) and
+runs with no-new-privileges (a set-id program gives it nothing), so it cannot become another slot's id. The files `hand_over` gives away (the run directory, `0500`, and its files, `0400`), the run's scratch
+directory and the writable directories of its lease are given to the run's own host uid, so the job of another run
+that escapes its mount namespace is not their owner: it cannot open them, whatever their mode (the directory is
+`0500` and its owner's alone). The runtime refuses a start whose slot's user another run holds (a run it holds, an
+adopted one among them, or a create or removal under way). A run an earlier release started runs as slot 0's id
+whatever its slot, but holds its own slot's user: held as slot 0's, it would refuse every start the lifecycle gives
+slot 0 until it ended. So until the runs of that release have ended after an upgrade, a job of slot 0 shares its host
+id with them, as every job did before. **CI** (`agent-egress`, real `crun`, in
+`crates/js-agent/tests/egress/per_run_uid.rs`): `two_runs_at_once_run_as_two_host_uids_of_their_slots`,
+`a_job_cannot_open_the_secret_file_of_another_run_bound_into_it`,
+`a_secret_file_widened_to_0444_is_still_refused_to_another_run`. What stays: run ids are guessable
+(`run-<term>-<count>`, `mint_run_id`, `crates/js-lease-server/src/agents.rs`), and the job user's own uid, which
+every `crun` runs as, is still one for all jobs; an escape to it is an escape to `crun`'s account, not a job's.
 
 Besides these: the pulls (`js-oci`) run as the job user, not in the root process. The image store's
 source in the agent and in `js-agent image-pull` is `JobFetch` (`crates/js-agent/src/image/fetch.rs`):

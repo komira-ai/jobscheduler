@@ -9,7 +9,10 @@
 //!
 //! - the lease directory and its `root`, `upper`, `work` and `rw/home` directories, made
 //!   `0755` by the agent and given to the job user (the account `crun` keeps its state and
-//!   log as) or to the job's own host id (what the job writes). The agent's lease directory
+//!   log as) or to the job's own host id (what the job writes: the host id of its slot's
+//!   container user, `ActionUser`, so no two runs that stand at once share one; a start is
+//!   refused while another run, or a create or removal under way, holds the user of its
+//!   slot). The agent's lease directory
 //!   is `.lease-<name>` in the scratch root, beside the run's own directory
 //!   ([`Runtime::lease_dir`]), and the lifecycle puts it under the run's project quota, so one
 //!   bound covers `/scratch`, `/work` and `/root`; a runtime opened without
@@ -32,7 +35,8 @@
 //!   out of [`JOB_OWNED_FILES`]: only the agent ends a container through it (a stop's kill,
 //!   a removal), and a job user able to write it could end the lease from the host side.
 //! - the run's scratch directory, given to the job's host id and bound at `/scratch`; the
-//!   run's mounts, and its files at `/run/js-files` read-only, are bound after it;
+//!   run's mounts, and its files at `/run/js-files` read-only (the directory `0500` and
+//!   each file `0400`, the job's host id their owner), are bound after it;
 //! - a bundle of the image's unpacked root (read-only; the assembled root, writable, for a
 //!   start with layers), an overlay of an empty input root at `/work` (unless a mount takes
 //!   its place), where the job starts, the image config's program with the run's arguments
@@ -829,8 +833,8 @@ impl Runtime for CrunRuntime {
         self.resolve(run_id, image, fs, now_ms)
     }
 
-    fn assemble_fs(&mut self, run_id: &str, now_ms: u64) -> FsPrepared {
-        self.assemble(run_id, now_ms)
+    fn assemble_fs(&mut self, run_id: &str, slot: u32, now_ms: u64) -> FsPrepared {
+        self.assemble(run_id, slot, now_ms)
     }
 
     fn discard_fs(&mut self, run_id: &str) -> Result<(), RuntimeError> {

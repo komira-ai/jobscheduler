@@ -237,6 +237,9 @@ pub struct Node {
     pub uid: u32,
     pub gid: u32,
     pub digest: String,
+    /// The slot of each run id [`Node::spec`] was asked for, in the order asked: a run's
+    /// container user is its slot's, and runs that stand at once hold users of their own.
+    slots: std::sync::Mutex<BTreeMap<String, u32>>,
 }
 
 /// A test that ends with a run still standing (passed or failed) leaves no process: the node,
@@ -349,6 +352,7 @@ impl Node {
             uid,
             gid,
             digest,
+            slots: std::sync::Mutex::default(),
         }
     }
 
@@ -425,10 +429,15 @@ impl Node {
         format!("registry.example/job:1@{}", self.digest)
     }
 
-    /// A run `run_id` of the image, with the argument `--go`.
+    /// A run `run_id` of the image, with the argument `--go`, in the slot of its own the
+    /// node gives the run id (the same each time it is asked).
     pub fn spec(&self, run_id: &str) -> RunSpec {
         let scratch = self.dir.join("runs").join(run_id);
         std::fs::create_dir_all(&scratch).expect("scratch");
+        let mut slots = self.slots.lock().expect("slots");
+        let next = u32::try_from(slots.len()).expect("a slot");
+        let slot = *slots.entry(run_id.to_owned()).or_insert(next);
+        drop(slots);
         RunSpec {
             run_id: run_id.to_owned(),
             body: Body::Container {
@@ -443,7 +452,7 @@ impl Node {
             mounts: Vec::new(),
             scratch,
             files: None,
-            slot: 0,
+            slot,
             isolation: js_agent_wire::Isolation::Contained,
             fuse: false,
             bundle: None,

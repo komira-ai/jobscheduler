@@ -3,10 +3,10 @@
 //! ([`js_agent::lifecycle::DirLayout::Searchable`]), handed to the job by the runtime, and
 //! bound read-only at `/run/js-files`.
 //!
-//! Every crun run is the same job ids on the host (the job user's first subordinate id plus
-//! the container's user), so the modes of a run's files keep out other users, not another
-//! run. What keeps one run's secret from another is that each container is bound its own
-//! run's directory only, sees none of the files root, and has a pid namespace of its own, so
+//! Each crun run is the host ids of its slot's container user (the job user's first
+//! subordinate id plus `1000 + slot`), and the subject gives each run id a slot of its own, so
+//! the two runs here are two host users. Besides, each container is bound its own run's
+//! directory only, sees none of the files root, and has a pid namespace of its own, so
 //! `/proc/<pid>/root` reaches no other container's mounts. The test reads the secrets from
 //! inside two containers at once and looks for the first run's from the second.
 

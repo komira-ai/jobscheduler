@@ -521,6 +521,7 @@ fn container() -> ContainerSpec {
         }],
         devices: Vec::new(),
         fuse: false,
+        user: js_contain::ActionUser::default(),
         mounted_root: None,
         listen_ports: Vec::new(),
     }

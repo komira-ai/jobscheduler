@@ -650,7 +650,7 @@ impl Runtime for FakeRuntime {
         self.resolved(run_id, image, fs)
     }
 
-    fn assemble_fs(&mut self, run_id: &str, _now_ms: u64) -> FsPrepared {
+    fn assemble_fs(&mut self, run_id: &str, _slot: u32, _now_ms: u64) -> FsPrepared {
         self.log.borrow_mut().push(format!("assemble {run_id}"));
         let answer = self.script().assembled.get(run_id).cloned();
         answer.unwrap_or(FsPrepared::Ready)

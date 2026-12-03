@@ -20,7 +20,7 @@ use js_agent_wire::{JobMount, Layer, MountMode, MountSource, Propagation, refusa
 use js_contain::job_fs::{Attributes, MountCalls, ResolveError};
 use serde_json::{Value, json};
 
-use crate::node::{LONG, NoImages, Node};
+use crate::node::{LONG, NoImages, Node, SUB_GID, SUB_UID};
 
 /// The mounts' calls, recorded; nothing is mounted, and an unmount fails while
 /// `stuck` says so.
@@ -79,15 +79,27 @@ impl MountCalls for Calls {
     }
 }
 
+/// A call that names ids (`search` or `give`), and the uid and gid it names.
+type Noted = (&'static str, (u32, u32));
+
 /// The reads of host paths: the kernel's lookups (each answered `lookups_gone` when set, as
 /// beneath a mount that died), a search that passes, and a check whose answer is `gone` (the
 /// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is.
+/// The ids each search is made as and each handover gives to are recorded in `ids` (`search`
+/// or `give`, and the uid and gid); nothing is given away.
 #[derive(Debug, Default)]
 struct Paths {
     gone: Option<i32>,
     lookups_gone: Option<i32>,
     hold: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     panics: bool,
+    ids: Arc<Mutex<Vec<Noted>>>,
+}
+
+impl Paths {
+    fn noted(&self, call: &'static str, ids: (u32, u32)) {
+        self.ids.lock().expect("ids").push((call, ids));
+    }
 }
 
 impl PathCalls for Paths {
@@ -100,7 +112,8 @@ impl PathCalls for Paths {
             None => Kernel.open_beneath(dir, rest),
         }
     }
-    fn search_as(&self, _: &Path, _: (u32, u32)) -> io::Result<()> {
+    fn search_as(&self, _: &Path, ids: (u32, u32)) -> io::Result<()> {
+        self.noted("search", ids);
         Ok(())
     }
     fn answers(&self, dir: &Path) -> io::Result<()> {
@@ -114,7 +127,8 @@ impl PathCalls for Paths {
         }
     }
     /// Nothing is given away: the node's ids are not the test's to give.
-    fn give_at(&self, _: BorrowedFd<'_>, _: &std::ffi::OsStr, _: (u32, u32)) -> io::Result<()> {
+    fn give_at(&self, _: BorrowedFd<'_>, _: &std::ffi::OsStr, ids: (u32, u32)) -> io::Result<()> {
+        self.noted("give", ids);
         Ok(())
     }
 }
@@ -201,7 +215,7 @@ fn prepare(runtime: &mut CrunRuntime, spec: &RunSpec, fs: &JobFs) -> FsPrepared 
     std::fs::create_dir_all(&lease).expect("the lease directory");
     let tmp = runtime.tmp_dir(&run).expect("beside the runs");
     std::fs::create_dir_all(&tmp).expect("the job's temporary directory");
-    settled(|| runtime.assemble_fs(&run, 5000))
+    settled(|| runtime.assemble_fs(&run, spec.slot, 5000))
 }
 
 /// The pins of the lease `name` in the node's store.
@@ -277,6 +291,49 @@ fn a_layered_run_is_made_over_its_assembled_root_and_removed_with_its_mounts() {
     assert_eq!(calls.of("detach"), detached);
     assert!(!mounts.exists());
     assert!(pins(&node, &id.0).is_empty());
+}
+
+/// Proves the assembly of a run's file system is made for the container user of the run's
+/// slot: for a run in slot 6, its mount's source is searched as the slot's host ids
+/// (`sub_uid + 1006`, `sub_gid + 1006`) and as no other, the writable layer of its root is
+/// given to them, and what else is given goes to the container's root (`sub_uid`, `sub_gid`)
+/// or to the job user (the overlays' work directories), never to slot 0's ids. Catches an
+/// assembly that makes the job's places for slot 0's user, which a job of another slot
+/// could not write, and whose sources it was checked against as another job.
+#[test]
+fn a_runs_assembly_searches_and_gives_as_the_user_of_its_slot() {
+    let node = Node::new("layered-slot");
+    let calls = Arc::new(Calls::default());
+    let paths = Paths::default();
+    let ids = paths.ids.clone();
+    let mut runtime = open(settings(&node, &calls, paths));
+    let spec = RunSpec {
+        slot: 6,
+        ..node.spec("l1-slot")
+    };
+    let fs = job_fs(&node);
+    assert_eq!(prepare(&mut runtime, &spec, &fs), FsPrepared::Ready);
+    let (job, root) = ((SUB_UID + 1006, SUB_GID + 1006), (SUB_UID, SUB_GID));
+    let user = (node.uid, node.gid);
+    let ids = ids.lock().expect("ids").clone();
+    let of = |call: &str| -> Vec<(u32, u32)> {
+        let made = ids.iter().filter(|(made, _)| *made == call);
+        made.map(|(_, as_ids)| *as_ids).collect()
+    };
+    let searched = of("search");
+    assert!(
+        !searched.is_empty(),
+        "the mount's source is searched: {ids:?}"
+    );
+    assert!(searched.iter().all(|ids| *ids == job), "{ids:?}");
+    let given = of("give");
+    assert!(given.contains(&job), "the root's writable layer: {ids:?}");
+    assert!(given.contains(&user), "the work directories: {ids:?}");
+    assert!(
+        given.iter().all(|ids| [job, root, user].contains(ids)),
+        "{ids:?}"
+    );
+    runtime.discard_fs("l1-slot").expect("discarded");
 }
 
 /// Proves the start of a layered run gives the stamps of the lookup it waited on once,
@@ -565,7 +622,7 @@ fn a_runtime_refuses_what_it_cannot_give() {
     let refused = |answer: FsPrepared| matches!(answer, FsPrepared::Failed(_));
     assert!(refused(plain.resolve_fs("r1", "", &fs, 5000)));
     assert!(!plain.ends_held(&RunHandle("r1".to_owned())));
-    assert!(refused(plain.assemble_fs("r1", 5000)));
+    assert!(refused(plain.assemble_fs("r1", 0, 5000)));
     assert_eq!(plain.discard_fs("r1"), Ok(()));
     assert_eq!(plain.mounts_of("r1"), None);
     assert!(plain.check_layer_image(&node.image()).is_err());
@@ -821,7 +878,7 @@ fn the_lookups_and_the_assembly_ring_the_wake_when_they_answer() {
     std::fs::create_dir_all(&lease).expect("the lease directory");
     let tmp = runtime.tmp_dir(&run).expect("beside the runs");
     std::fs::create_dir_all(&tmp).expect("the job's temporary directory");
-    let assembled = rung_until(&mut || runtime.assemble_fs(&run, 5000));
+    let assembled = rung_until(&mut || runtime.assemble_fs(&run, spec.slot, 5000));
     assert_eq!(assembled, FsPrepared::Ready);
     runtime.discard_fs(&run).expect("discarded");
 }

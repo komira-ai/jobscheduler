@@ -350,7 +350,7 @@ fn every_host_question_is_the_other_runtimes() {
     let fs = JobFs::default();
     fake.resolve_answers("run-1", FsPrepared::Pending);
     assert_eq!(with.resolve_fs("run-1", "", &fs, 0), FsPrepared::Pending);
-    assert_eq!(with.assemble_fs("run-1", 0), FsPrepared::Ready);
+    assert_eq!(with.assemble_fs("run-1", 0, 0), FsPrepared::Ready);
     assert_eq!(with.discard_fs("run-1"), Ok(()));
     assert_eq!(
         with.mounts_of("run-1"),

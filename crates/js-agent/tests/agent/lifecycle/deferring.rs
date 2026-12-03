@@ -316,8 +316,8 @@ impl Runtime for Deferring {
     fn resolve_fs(&mut self, run_id: &str, image: &str, fs: &JobFs, now_ms: u64) -> FsPrepared {
         self.inner.resolve_fs(run_id, image, fs, now_ms)
     }
-    fn assemble_fs(&mut self, run_id: &str, now_ms: u64) -> FsPrepared {
-        self.inner.assemble_fs(run_id, now_ms)
+    fn assemble_fs(&mut self, run_id: &str, slot: u32, now_ms: u64) -> FsPrepared {
+        self.inner.assemble_fs(run_id, slot, now_ms)
     }
     fn discard_fs(&mut self, run_id: &str) -> Result<(), RuntimeError> {
         self.inner.discard_fs(run_id)

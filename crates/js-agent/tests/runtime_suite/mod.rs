@@ -141,6 +141,13 @@ pub trait Subject {
     /// A new directory for the run `run_id`'s scratch, as the runtime wants it.
     fn scratch(&mut self, run_id: &str) -> PathBuf;
 
+    /// The slot of the run `run_id`: 0 unless the runtime runs each slot's job as a user
+    /// of its own and refuses a slot another run holds, as the crun runtime does; then each
+    /// run id has a slot of its own.
+    fn slot(&mut self, _run_id: &str) -> u32 {
+        0
+    }
+
     /// The directory the run `run_id` opens its ready pipe in, made (with the pipe) before
     /// the run starts. It is mounted at `/mnt/sync/<run_id>`.
     fn sync(&mut self, run_id: &str) -> PathBuf;
@@ -232,7 +239,7 @@ pub fn spec_of(s: &mut dyn Subject, run_id: &str, program: Program) -> RunSpec {
         }],
         scratch: s.scratch(run_id),
         files: None,
-        slot: 0,
+        slot: s.slot(run_id),
         isolation: js_agent_wire::Isolation::Contained,
         fuse: false,
         bundle: None,
