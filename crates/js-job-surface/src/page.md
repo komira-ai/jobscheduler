@@ -76,19 +76,13 @@ the crate docs of js-cli ("`js call` and `--request`").
    `crates/js-cli/tests/cli/goldens/job_help/` and `job_surface.json`), and add the call's
    server side. When the server starts serving a call, add it to
    `js_lease_server::SERVED_CALLS` (`crates/js-lease-server/src/job_api/wiring.rs`, whose test
-   fails when the list and what the server serves differ) and render the gateway's page again
-   (`cargo xtask gen-gateway-page --root .`).
+   fails when the list and what the server serves differ, and another when it leaves out a
+   call of the service). Name the call's route in the route list of `docs/http-gateway.md`.
 
-`cargo xtask gen-gateway-page` writes two blocks of `docs/http-gateway.md`, each between its
-marker lines (`<!-- gen-gateway-page routes begin -->` and `... end -->`, and the same for
-`served`): the
-route table, from `js_api_gateway::ROUTES` (which the gateway's build reads from the
-`google.api.http` options), and the paragraph that says which calls the server serves, from
-`SERVED_CALLS`. The rest of the page is hand-written.
-
-`cargo test -p xtask --test gateway_page` runs `cargo xtask gen-gateway-page --check --root .`,
-which fails when a block of the page is not what the routes and the served calls render or
-its markers are missing, so a change to either without rendering the page again is red in CI.
+`docs/http-gateway.md` is hand-written: no generator writes any of it.
+`cargo test -p xtask --test gateway_page` fails when the route list of its `Routes` section
+leaves out a route of `js_api_gateway::ROUTES` (which the gateway's build reads from the
+`google.api.http` options) or names one the gateway does not have.
 `cargo test -p xtask --test generated_files` fails when a generated file is checked in (a file
 that carries a marker generators write, outside the exclusions it lists, each with its reason)
 or when a file this generator renders is in the tree again.

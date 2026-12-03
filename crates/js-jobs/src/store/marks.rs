@@ -196,6 +196,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let (job, version) = self.job_row(id)?;
         let key = keys::mark(id);
         let mark = self.store.get(&key)?;
+        let fresh = !job.state.is_ended();
         let (txn, job) = if job.state.is_ended() {
             (Txn::new(), job)
         } else {
@@ -207,6 +208,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             None => txn.check(key, Cond::Absent),
         };
         self.commit(id, txn)?;
+        self.told_end(fresh, &job);
         Ok(job)
     }
 

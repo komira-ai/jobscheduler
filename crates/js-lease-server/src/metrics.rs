@@ -35,8 +35,11 @@
 //!   (`js_requests_total` and its kin, [`crate::cost`]), and how long each placement pass took
 //!   (`js_placement_pass_duration_seconds`, by `pass`) and the queued jobs it examined and
 //!   placed (`js_placement_pass_jobs_examined_total`, `js_placement_pass_jobs_placed_total`,
-//!   by `pass`, [`PassJobs`]), and the job passes the brake on mass absence held ([`absent`]).
-//!   A start failure or a loss is
+//!   by `pass`, [`PassJobs`]), and each job the job store's commits ended, whichever path
+//!   ended it, by its state and reason (`js_jobs_ended_total`) and, for one an attempt of which
+//!   the kernel killed for memory, by the kind of kill and how the job came out
+//!   (`js_job_memory_ends_total`, [`ends`]), and the job passes the brake on mass absence held
+//!   ([`absent`]). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
@@ -80,7 +83,8 @@
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
-//! submit, a decision key, a reading's result, a resource, a check's status, a memory-shadow
+//! submit, an ended job's state and reason, a kind of memory kill and how its job came out, a
+//! decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
 //! placement pass's kind, a bucket bound and the version an agent reports for itself,
 //! and nothing else. The route takes no
@@ -89,6 +93,7 @@
 
 mod absent;
 mod class;
+mod ends;
 mod histogram;
 mod placement;
 mod process;
@@ -107,7 +112,7 @@ use std::time::Duration;
 
 use js_callback::{CallbackAnswer, FailureClass};
 use js_elastic::{Acquired, Refusal, RefusalCode};
-use js_jobs::{JobClass, StartFailure};
+use js_jobs::{JobClass, JobRecord, StartFailure};
 use js_sched_placer::engine::TablesFrom;
 use js_sched_placer::engine::jobs_oldest::OldestQueued;
 use js_state::{Clock, StoreTime};
@@ -116,6 +121,7 @@ use js_types::{HostId, Monotonic, Os};
 use crate::cost::Bill;
 
 use histogram::Histogram;
+pub(crate) use ends::counting_ends;
 pub(crate) use process::Process;
 pub(crate) use requests::{PassJobs, PlacementPass};
 pub(crate) use scrape::router;
@@ -192,6 +198,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A job pass's brake on mass absence held `held` hosts, 0 when it did not hold
     /// ([`crate::job_loss::brakes`]); by default, nothing is counted.
     fn absent_brake(&self, _held: usize) {}
+    /// A commit of the job store ended `job`, as the record it wrote says
+    /// ([`js_jobs::JobStore::tell_ends`]); by default, nothing is counted.
+    fn job_ended(&self, _job: &JobRecord) {}
 }
 
 /// An agent route whose body is read whole and held to the cap: the label of
@@ -679,6 +688,8 @@ pub(crate) struct Recorder {
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
     retries: [AtomicU64; RETRY_OUTCOMES.len()],
     attempts_exhausted: AtomicU64,
+    /// The ends of jobs, by state and reason, and those after a kill for memory ([`ends`]).
+    ends: ends::Ends,
     callbacks: [AtomicU64; 4],
     submit_phases: [Histogram; 6],
     bodies_too_large: [AtomicU64; 2],
@@ -712,6 +723,7 @@ impl Default for Recorder {
             start_refusals: Mutex::default(),
             retries: Default::default(),
             attempts_exhausted: AtomicU64::new(0),
+            ends: ends::Ends::default(),
             callbacks: Default::default(),
             submit_phases: std::array::from_fn(|_| Histogram::new(SUBMIT_PHASE)),
             bodies_too_large: Default::default(),
@@ -847,6 +859,10 @@ impl MetricsSink for Recorder {
     fn absent_brake(&self, held: usize) {
         self.absent.held(held);
     }
+
+    fn job_ended(&self, job: &JobRecord) {
+        self.ends.count(job);
+    }
 }
 
 impl Recorder {
@@ -876,52 +892,6 @@ pub(crate) fn rendered(recorder: &Recorder) -> String {
     render::render(&seen, recorder)
 }
 
-impl Recorder {
-    /// The callback answers counted, by result, in the order of [`CALLBACK_RESULTS`].
-    #[cfg(test)]
-    pub(crate) fn callbacks(&self) -> [u64; 4] {
-        self.callbacks
-            .each_ref()
-            .map(|count| count.load(Ordering::Relaxed))
-    }
-
-    /// The starts an agent refused, by host and refusal code label.
-    fn start_refusals(&self) -> BTreeMap<(String, String), u64> {
-        self.start_refusals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The jobs unknown to the store first listed, and the beats the guard held, each by
-    /// host.
-    fn unknown(&self) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
-        let read = |counts: &Mutex<BTreeMap<String, u64>>| {
-            counts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        };
-        (read(&self.unknown_found), read(&self.unknown_guarded))
-    }
-
-    /// The refusals counted, by host and reason.
-    fn refusals(&self) -> BTreeMap<(String, &'static str), u64> {
-        self.refusals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The pools the scaler asked a provider for, each with what it asked.
-    fn acquires(&self) -> BTreeMap<String, Acquires> {
-        self.acquires
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
 #[cfg(test)]
 #[path = "metrics/tests.rs"]
 mod tests;
@@ -929,6 +899,10 @@ mod tests;
 #[cfg(test)]
 #[path = "metrics/agent_tests.rs"]
 mod agent_tests;
+
+#[cfg(test)]
+#[path = "metrics/ends_tests.rs"]
+mod ends_tests;
 
 #[cfg(test)]
 #[path = "metrics/events_tests.rs"]

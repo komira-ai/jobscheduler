@@ -298,27 +298,3 @@ fn the_job_service_routes_pass_the_checks() {
         ]
     );
 }
-
-/// Asserts that the route table of `docs/http-gateway.md` is `ROUTES`, row for row, so the
-/// page cannot fall behind the options.
-#[test]
-fn the_docs_list_every_route() {
-    let page = include_str!("../../../docs/http-gateway.md");
-    let rows: Vec<String> = js_api_gateway::ROUTES
-        .iter()
-        .map(|route| {
-            format!(
-                "| `{} {}` | `{}` | {} |",
-                route.verb.as_str(),
-                route.template,
-                route.rpc.name(),
-                route.status
-            )
-        })
-        .collect();
-    let documented: Vec<&str> = page
-        .lines()
-        .filter(|line| line.starts_with("| `GET ") || line.starts_with("| `POST "))
-        .collect();
-    assert_eq!(documented, rows);
-}
