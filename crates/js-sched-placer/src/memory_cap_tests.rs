@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, Capacity, JobRecord};
+use js_sched::MemoryPercent;
 use js_sizing::CURVE_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
@@ -52,23 +53,29 @@ fn capped() -> Option<String> {
     Some(HOST.to_string())
 }
 
-/// A host of 88 cores and [`HOST`] whose agent reports `cap` as its memory cap (`None`: no cap).
-fn shape(cap: Option<&str>) -> Shape {
+/// A host of 88 cores and `memory` whose agent reports `cap` as its memory cap (`None`: no cap).
+fn shape(memory: u64, cap: Option<&str>) -> Shape {
     let mut caps: BTreeMap<String, String> = [("arch".to_owned(), "x86_64".to_owned())].into();
     caps.extend(cap.map(|cap| (CAP_KEY.to_owned(), cap.to_owned())));
-    Shape::new(Resources::new(88_000, HOST, 0, None).unwrap(), caps)
+    Shape::new(Resources::new(88_000, memory, 0, None).unwrap(), caps)
 }
 
 /// An engine in mode `curves` (every curve host books memory by curve unless a cap says
-/// otherwise) over `hosts`, each with the cap it reports, taught `compile`.
+/// otherwise) over `hosts` of [`HOST`], each with the cap it reports, taught `compile`.
 fn world(curves: Curves, hosts: &[(&str, Option<String>)]) -> (Engine, Tables) {
     let settings = Settings {
         curves,
         ..Settings::default()
     };
+    world_of(settings, HOST, hosts)
+}
+
+/// An engine built with `settings` over `hosts`, each told as a host of `memory` with the cap it
+/// reports, taught `compile`.
+fn world_of(settings: Settings, memory: u64, hosts: &[(&str, Option<String>)]) -> (Engine, Tables) {
     let mut engine = Engine::build(settings, at(0)).with_curve_settings(CurveSettings::default());
     for (name, cap) in hosts {
-        engine.host_up(&host(name), &shape(cap.as_deref()), at(0));
+        engine.host_up(&host(name), &shape(memory, cap.as_deref()), at(0));
     }
     let tables = Tables::new();
     let small = vec![8_400; 60];
@@ -109,12 +116,22 @@ fn queue(tables: &Tables, first: usize, count: usize) -> Vec<JobRecord> {
 fn walk(
     engine: &mut Engine,
     hosts: &[&str],
+    queued: (&[JobRecord], u64),
+) -> (BTreeMap<String, usize>, Vec<Booked>) {
+    walk_within(engine, hosts, queued, HOST)
+}
+
+/// [`walk`] with each host held to `memory` of memory.
+fn walk_within(
+    engine: &mut Engine,
+    hosts: &[&str],
     (queued, seq): (&[JobRecord], u64),
+    memory: u64,
 ) -> (BTreeMap<String, usize>, Vec<Booked>) {
     let offer = OpenHost {
         capacity: Some(Capacity {
             cpu_millis: 88_000,
-            memory_bytes: HOST,
+            memory_bytes: memory,
             disk_bytes: 0,
             accelerators: 0,
         }),
@@ -227,5 +244,55 @@ fn only_a_readable_cap_at_or_below_the_hosts_memory_lets_curves_judge_it() {
         let queued = queue(&tables, 1, 10);
         let (taken, _) = walk(&mut engine, &["a"], (&queued, 1));
         assert_eq!(taken["a"], expected, "{curves:?} {cap:?}");
+    }
+}
+
+/// The memory of a production Linux host as its agent reports it, and the shape the server tells
+/// the engine of it: 251 388 604 416 bytes, whole.
+const WHOLE: u64 = 251_388_604_416;
+
+/// What the pool's 90% books of [`WHOLE`], which the room holds the host to: 226 249 743 974.4,
+/// rounded down. Taken back up by the percent it is 251 388 604 415, a byte short of [`WHOLE`].
+const CUT: u64 = 226_249_743_974;
+
+/// Asserts the case of a host as the server tells the engine of one in production: a pool that
+/// books 90% of each host (the engine's setting), a host told at its whole memory [`WHOLE`] and
+/// held by the room to its 90% share [`CUT`], whose agent reports its whole memory as its jobs'
+/// cap. Of ten queued jobs that each book 47 GiB flat and are charged under 10 GiB by their
+/// class's curve it takes all ten by its curve, though its share holds 4 by their flat bookings
+/// (188 GiB; 5 would be 235 GiB). It keeps the flat test (takes 4) when its cap is a byte above
+/// its whole memory, when it reports none and when it reports a value that is no number; a cap
+/// of exactly its whole memory, which a memory rebuilt from the cut share by the percent would
+/// put one byte above it, is judged by curve.
+/// Catches a cap compared with the 90% share the engine books in place of the whole memory the
+/// share is cut from, under which every production Linux host, whose agent caps its jobs at its
+/// whole memory, was judged by the flat memory test.
+#[test]
+fn a_host_capped_at_its_whole_memory_under_a_90_percent_share_is_judged_by_curve() {
+    assert_eq!(MemoryPercent::new(90).unwrap().of_bytes(WHOLE), CUT);
+    assert_eq!(CUT * 100 / 90, WHOLE - 1);
+    assert_eq!(CUT / FLAT, 4);
+    const { assert!(10 * CURVE + GIB <= CUT) };
+    let settings = |curves| Settings {
+        curves,
+        memory: MemoryPercent::new(90).unwrap(),
+        ..Settings::default()
+    };
+    let cases = [
+        (Curves::On, Some(WHOLE.to_string()), 10),
+        (Curves::On, Some((WHOLE + 1).to_string()), 4),
+        (Curves::On, Some("lots".to_owned()), 4),
+        (Curves::On, None, 4),
+        (Curves::Shadow, Some(WHOLE.to_string()), 4),
+    ];
+    for (curves, cap, expected) in cases {
+        let (mut engine, tables) = world_of(settings(curves), WHOLE, &[("a", cap.clone())]);
+        let queued = queue(&tables, 1, 10);
+        let (taken, booked) = walk_within(&mut engine, &["a"], (&queued, 1), CUT);
+        assert_eq!(taken["a"], expected, "{curves:?} {cap:?}");
+        assert_eq!(
+            booked.iter().map(memory_of).collect::<Vec<_>>(),
+            vec![FLAT; expected]
+        );
     }
 }

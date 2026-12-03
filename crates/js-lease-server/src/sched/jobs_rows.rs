@@ -117,16 +117,16 @@ struct Seen<'a> {
     engine: Option<&'a Shape>,
 }
 
-/// The shape the engine places the host of `row` as: the pool's booking with the claim's
-/// accelerator facts, as the registry tells the engine at a hello. `None` for a row with no
-/// booked shape, or of a pool this server does not serve.
+/// The shape the engine places the host of `row` as: the shape the registry tells the engine
+/// at a hello of the row's claim ([`js_registry::Registry::told_shape_in`]), the host's whole
+/// reported memory among it, which the engine cuts to the pool's percent itself. `None` for a
+/// row with no booked shape, or of a pool this server does not serve.
 fn engine_shape(agents: &Agents, row: &NodeRow) -> Option<Shape> {
     let record = &row.record;
-    let shape = record.shape.as_ref()?;
+    // A row with no booked shape places no host; the shape told is built from the claim.
+    record.shape.as_ref()?;
     let claim = record.claim.as_ref();
-    agents
-        .registry
-        .placement_shape_in(&record.pool, shape, claim)
+    agents.registry.told_shape_in(&record.pool, claim)
 }
 
 /// The row's view of a host, placed by the engine as `engine` ([`engine_shape`]): open when the
