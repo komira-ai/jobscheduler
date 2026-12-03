@@ -239,6 +239,14 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help =
         "Jobs that ended in a way that retries with no attempt left under their retry policy.";
     counter(&mut out, "js_job_attempts_exhausted_total", help, exhausted);
+    let held = recorder.absent_brakes.load(Ordering::Relaxed);
+    let help = "Job passes that ended no job for absence because more than one host, and more than half of the hosts that hold a live allocation, had no node row.";
+    counter(&mut out, "js_absent_brake_passes_total", help, held);
+    let name = "js_absent_brake_hosts";
+    let help = "The hosts with no node row that the brake on mass absence kept from settlement at this server's last job pass; 0 while it does not hold.";
+    family(&mut out, name, "gauge", help);
+    let braked = recorder.absent_braked.load(Ordering::Relaxed);
+    let _ = writeln!(out, "{name} {braked}");
     let failed = recorder.store_write_failures.load(Ordering::Relaxed);
     let help = "Passes over the job tables the server makes itself (the job pass, a placement, a heartbeat's job listing) that failed, so their write did not commit.";
     counter(&mut out, "js_store_write_failures_total", help, failed);

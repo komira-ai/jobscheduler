@@ -23,7 +23,10 @@
 //!   section 4), and how long each phase of each `SubmitJob` call took
 //!   (`js_submit_phase_seconds`, by `phase`, [`SubmitPhase`]), and each hello or heartbeat
 //!   refused 413 `body-too-large` for a body over the cap (`js_agent_bodies_too_large_total`,
-//!   by `route`, [`AgentRoute`]). A start failure or a loss is
+//!   by `route`, [`AgentRoute`]), and each job pass that the brake on mass absence held
+//!   (`js_absent_brake_passes_total`, [`crate::job_loss::brakes`]), with the hosts it held at
+//!   this server's last job pass (`js_absent_brake_hosts`, a gauge, 0 while it does not hold;
+//!   a server that does not claim the pass's period leaves it as its last claimed pass set it). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
@@ -126,6 +129,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// An agent's request on `route` was refused 413 `body-too-large`, its body over the cap;
     /// by default, nothing is counted.
     fn agent_body_too_large(&self, _route: AgentRoute) {}
+    /// A job pass settled the hosts read absent, the brake on mass absence holding `held` of
+    /// them (`crate::job_loss::brakes`), 0 when it did not hold; by default, nothing is counted.
+    fn absent_brake(&self, _held: usize) {}
 }
 
 /// An agent route whose body is read whole and held to the cap: the label of
@@ -618,6 +624,10 @@ pub(crate) struct Recorder {
     callbacks: [AtomicU64; 4],
     submit_phases: [Histogram; 6],
     bodies_too_large: [AtomicU64; 2],
+    /// The job passes the brake on mass absence held.
+    absent_brakes: AtomicU64,
+    /// The hosts the brake held at the last job pass of this server: 0 when it did not hold.
+    absent_braked: AtomicU64,
     /// The queue statuses of unplaced jobs the passes wrote, served with the server's own work
     /// ([`work`]).
     queue_status_writes: AtomicU64,
@@ -642,6 +652,8 @@ impl Default for Recorder {
             callbacks: Default::default(),
             submit_phases: std::array::from_fn(|_| Histogram::new(SUBMIT_PHASE)),
             bodies_too_large: Default::default(),
+            absent_brakes: AtomicU64::new(0),
+            absent_braked: AtomicU64::new(0),
             queue_status_writes: AtomicU64::new(0),
         }
     }
@@ -726,6 +738,13 @@ impl MetricsSink for Recorder {
     fn agent_body_too_large(&self, route: AgentRoute) {
         self.bodies_too_large[route_slot(route)].fetch_add(1, Ordering::Relaxed);
     }
+
+    fn absent_brake(&self, held: usize) {
+        self.absent_brakes
+            .fetch_add(u64::from(held > 0), Ordering::Relaxed);
+        let held = u64::try_from(held).unwrap_or(u64::MAX);
+        self.absent_braked.store(held, Ordering::Relaxed);
+    }
 }
 
 /// The text a scrape of no job tables and no hosts answers, with the events `recorder` counted.
@@ -748,6 +767,15 @@ impl Recorder {
         self.callbacks
             .each_ref()
             .map(|count| count.load(Ordering::Relaxed))
+    }
+
+    /// The job passes the brake on mass absence held, and the hosts it held at the last pass.
+    #[cfg(test)]
+    pub(crate) fn absent_brakes(&self) -> (u64, u64) {
+        (
+            self.absent_brakes.load(Ordering::Relaxed),
+            self.absent_braked.load(Ordering::Relaxed),
+        )
     }
 
     /// The starts an agent refused, by host and refusal code label.

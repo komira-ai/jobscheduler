@@ -49,6 +49,12 @@ js_job_retries_total{outcome="host-lost"} 1
 # HELP js_job_attempts_exhausted_total Jobs that ended in a way that retries with no attempt left under their retry policy.
 # TYPE js_job_attempts_exhausted_total counter
 js_job_attempts_exhausted_total 2
+# HELP js_absent_brake_passes_total Job passes that ended no job for absence because more than one host, and more than half of the hosts that hold a live allocation, had no node row.
+# TYPE js_absent_brake_passes_total counter
+js_absent_brake_passes_total 3
+# HELP js_absent_brake_hosts The hosts with no node row that the brake on mass absence kept from settlement at this server's last job pass; 0 while it does not hold.
+# TYPE js_absent_brake_hosts gauge
+js_absent_brake_hosts 3
 # HELP js_store_write_failures_total Passes over the job tables the server makes itself (the job pass, a placement, a heartbeat's job listing) that failed, so their write did not commit.
 # TYPE js_store_write_failures_total counter
 js_store_write_failures_total 1

@@ -105,14 +105,14 @@ fn only_an_absent_host_loses_its_jobs_and_frees_its_allocations() {
             ("host-b", Ok(Seen::Present)),
         ]));
         assert_eq!(
-            lose_absent(&jobs, &provider, &NoMetrics).unwrap(),
+            lose_absent(&jobs, &provider, &NoMetrics).unwrap().lost,
             Vec::<JobId>::new()
         );
         assert_eq!(states(&jobs, &running).1, AllocationStep::Booked);
     }
 
     let provider = Provider(BTreeMap::from([("host-a", Ok(Seen::Absent))]));
-    let lost = lose_absent(&jobs, &provider, &NoMetrics).unwrap();
+    let lost = lose_absent(&jobs, &provider, &NoMetrics).unwrap().lost;
     assert_eq!(lost, [cancelled.clone(), running.clone()]);
     let freed = (AllocationStep::Freed, Some(EndReason::HostAbsent));
     assert_eq!(states(&jobs, &running), (JobState::Lost, freed.0, freed.1));
@@ -130,7 +130,7 @@ fn only_an_absent_host_loses_its_jobs_and_frees_its_allocations() {
         (JobState::Running, AllocationStep::Booked, None)
     );
     assert_eq!(
-        lose_absent(&jobs, &provider, &NoMetrics).unwrap(),
+        lose_absent(&jobs, &provider, &NoMetrics).unwrap().lost,
         Vec::<JobId>::new()
     );
 }
@@ -172,7 +172,9 @@ fn a_row_that_comes_back_between_the_read_and_the_write_ends_nothing() {
     };
     let before = rows(&jobs);
 
-    let lost = lose_absent(&jobs, &Returning(&jobs), &NoMetrics).unwrap();
+    let lost = lose_absent(&jobs, &Returning(&jobs), &NoMetrics)
+        .unwrap()
+        .lost;
     assert_eq!(lost, Vec::<JobId>::new());
     assert_eq!(
         rows(&jobs),
@@ -184,7 +186,7 @@ fn a_row_that_comes_back_between_the_read_and_the_write_ends_nothing() {
     }
 
     let provider = Provider(BTreeMap::from([("host-a", Ok(Seen::Absent))]));
-    let lost = lose_absent(&jobs, &provider, &NoMetrics).unwrap();
+    let lost = lose_absent(&jobs, &provider, &NoMetrics).unwrap().lost;
     assert_eq!(lost, [placed, running]);
 }
 

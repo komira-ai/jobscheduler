@@ -21,7 +21,12 @@
 //!    allocation is read once, from its `node/` row; a host that has none, which the provider's
 //!    removal of it left ([`Rows`]), has its allocations freed and its jobs lost, or queued for
 //!    their next attempt when their retry policy leaves one, each in a commit that checks the
-//!    row is still absent (design `multi-instance.md`, G6).
+//!    row is still absent (design `multi-instance.md`, G6). Every host is read before any is
+//!    settled: when more than one host, and more than half of the hosts that hold a live
+//!    allocation, read absent, the store's rows are wrong rather than the hosts, and the pass
+//!    settles none of them (the brake, [`job_loss::brakes`]): it logs them at error, counts
+//!    the pass and sets the gauge of held hosts, until rows come back or an operator settles
+//!    a host by name ([`job_loss::settle_absent`]).
 //!
 //! After the passes, whether they succeeded or not, the tick trims the job store's change feed to its newest
 //! `--job-feed-retention` changes ([`crate::job_store::FeedTrim`]); a failed trim is logged
@@ -81,10 +86,13 @@ pub(crate) struct Passed {
     pub(crate) deleted: Vec<JobId>,
     /// The jobs lost because the provider read their host absent.
     pub(crate) lost: Vec<JobId>,
+    /// The hosts read absent that the brake on mass absence kept from settlement
+    /// ([`job_loss::brakes`]), in id order; holding them changes nothing.
+    pub(crate) braked: Vec<HostId>,
 }
 
 impl Passed {
-    /// Whether the pass changed nothing.
+    /// Whether the pass changed nothing (hosts the brake held are no change).
     fn is_empty(&self) -> bool {
         self.unprepared.is_empty()
             & self.expired.is_empty()
@@ -109,12 +117,13 @@ pub(crate) fn run(
     let unprepared = job_whole::expire_prepares(jobs, rules, now, metrics)?;
     let expired = job_expiry::expire(jobs, limits, now, metrics)?;
     let deleted = jobs.tick()?;
-    let lost = job_loss::lose_absent(jobs, observer, metrics)?;
+    let job_loss::AbsentPass { lost, braked } = job_loss::lose_absent(jobs, observer, metrics)?;
     Ok(Passed {
         unprepared,
         expired,
         deleted,
         lost,
+        braked,
     })
 }
 
@@ -269,3 +278,7 @@ mod clock_tests;
 #[cfg(test)]
 #[path = "job_pass_forget_tests.rs"]
 mod forget_tests;
+
+#[cfg(test)]
+#[path = "job_pass_brake_tests.rs"]
+mod brake_tests;

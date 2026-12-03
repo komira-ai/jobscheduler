@@ -205,7 +205,7 @@ impl Shared {
     }
 }
 
-/// The router of the host listing, join, brake, usage and status routes: `/healthz` open,
+/// The router of the host listing, join, brake, absent-host settlement, usage and status routes: `/healthz` open,
 /// everything else behind the bearer token. With `with_agents` the agent routes are served too (one port
 /// for everything, as without `server.agent_listen`); without it they are served by
 /// [`agent_router`] on a port of their own and answer 404 here.
@@ -230,6 +230,14 @@ pub(crate) fn router(shared: Arc<Shared>, with_agents: bool) -> Router {
     };
     let app = match &shared.scaler {
         Some(scaler) => app.merge(crate::brake_api::router(shared.clone(), scaler.clone())),
+        None => app,
+    };
+    let app = match &shared.agents.jobs {
+        Some(jobs) => app.merge(crate::absent_api::router(
+            shared.clone(),
+            shared.agents.clone(),
+            jobs.clone(),
+        )),
         None => app,
     };
     match shared.usage() {

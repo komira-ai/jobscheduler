@@ -38,6 +38,20 @@
 //! frees it then, the job being queued. On the second way the host's listing frees it, as it
 //! frees a lost job's. Every other job is lost as before.
 //!
+//! **The brake on mass absence** ([`brakes`]). A pass that reads more than one host absent, and
+//! more than half of the hosts that hold a live allocation, ends nothing for absence: no host
+//! of a healthy store loses its row that way (a hello rewrites a row in place; only a forget of
+//! a host that holds nothing, a retire, and the scaler's cloud-confirmed removal delete one),
+//! so such a reading says the store lost its `node/` rows (a table restored without them, a
+//! migration that moved one row family and not the other), not that the hosts went. The pass
+//! logs one error line with the counts and the hosts and tells `metrics` how many hosts it
+//! held ([`MetricsSink::absent_brake`]); the hosts keep their jobs and allocations as they are.
+//! The brake holds for as long as a pass reads that share absent and releases by itself when
+//! rows come back and the share falls under the rule; no clock releases it. An operator
+//! settles a held host by name ([`settle_absent`], `POST /v1/hosts/{host}/absent/settle`,
+//! `docs/runbooks/absent-rows.md`). A single absent host is never held, so a farm of one host
+//! is never braked, and one host lost among many is settled as before.
+//!
 //! **Silence ends nothing.** No rule here, or anywhere in the job pass, compares how long a host
 //! has been silent with a duration: a host that goes silent for good and is never read absent
 //! keeps its jobs as they are and their allocations booked (design section 6.3; question 25,
@@ -49,7 +63,7 @@ use std::collections::BTreeSet;
 
 use js_jobs::{AllocationRecord, JobEnd, JobId, JobState, JobStoreError, NodeRow};
 use js_types::HostId;
-use tracing::info;
+use tracing::{error, info};
 
 use crate::job_alloc::{self, Freed};
 use crate::job_retry::{self, Next, Settled};
@@ -78,14 +92,36 @@ pub(crate) trait Observe {
     fn observe(&self, host: &HostId, row: &RowRead) -> Result<Seen, String>;
 }
 
+/// What the first way of the module docs did in one pass.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct AbsentPass {
+    /// The jobs it made lost.
+    pub(crate) lost: Vec<JobId>,
+    /// The hosts read absent whose allocations the brake kept ([`brakes`]), in id order:
+    /// empty unless it held.
+    pub(crate) braked: Vec<HostId>,
+}
+
+/// Whether a pass that read `absent` hosts absent, of the `holding` hosts that hold a live
+/// allocation, holds its settlement (the brake of the module docs): more than one host, and
+/// more than half of `holding`. One absent host is the case the settlement exists for, and on
+/// a farm of one host it is the only one; exactly half of an even farm is not held, so of two
+/// hosts one may be settled and both are held.
+pub(crate) fn brakes(absent: usize, holding: usize) -> bool {
+    absent > 1 && absent * 2 > holding
+}
+
 /// Settles the live allocations of each host `observer` reads absent (the first way of the
 /// module docs), one commit per allocation (two for a job it retries: the retry, then the
-/// free), and returns the jobs it made lost. Each host that holds a live allocation is read
-/// once, its row first; only [`Seen::Absent`] of a row that could be read changes anything,
-/// and every commit for the host checks its row is still as read (at its version, or absent).
-/// A commit that finds the row moved ends the host's settlement for this pass and loses
-/// nothing more of it; the other hosts are settled as usual. Each job it loses or retries is
-/// told to `metrics` as its commit lands, with a loss whose retry policy had no attempt left.
+/// free), unless the brake holds, and returns what it did. Each host that holds a live
+/// allocation is read once, its row first, and every host is read before any is settled; only
+/// [`Seen::Absent`] of a row that could be read changes anything, and every commit for the
+/// host checks its row is still as read (at its version, or absent). A commit that finds the
+/// row moved ends the host's settlement for this pass and loses nothing more of it; the other
+/// hosts are settled as usual. When [`brakes`] holds for the hosts read absent, nothing is
+/// settled: the hosts are logged at error and returned in [`AbsentPass::braked`]. `metrics` is
+/// told how many hosts the brake held (0 when it did not), and each job lost or retried as its
+/// commit lands, with a loss whose retry policy had no attempt left.
 ///
 /// # Errors
 /// The first [`JobStoreError`] of a read or a commit, other than the moved row; what was
@@ -94,14 +130,32 @@ pub(crate) fn lose_absent(
     jobs: &ServerJobs,
     observer: &dyn Observe,
     metrics: &dyn MetricsSink,
-) -> Result<Vec<JobId>, JobStoreError> {
+) -> Result<AbsentPass, JobStoreError> {
     let live = jobs.live_allocations()?;
     let hosts: BTreeSet<&HostId> = live.iter().map(|allocation| &allocation.host).collect();
+    let holding = hosts.len();
+    let absent: Vec<(&HostId, ServerJobs)> = hosts
+        .into_iter()
+        .filter_map(|host| absent_view(jobs, observer, host).map(|view| (host, view)))
+        .collect();
+    if brakes(absent.len(), holding) {
+        let braked: Vec<HostId> = absent.into_iter().map(|(host, _)| host.clone()).collect();
+        let names: Vec<&str> = braked.iter().map(HostId::as_str).collect();
+        error!(
+            absent = braked.len(),
+            holding,
+            hosts = ?names,
+            "most hosts that hold allocations have no node row: the store's rows are wrong, not the hosts, so no job is ended for absence; settle a host that is gone with POST /v1/hosts/{{host}}/absent/settle"
+        );
+        metrics.absent_brake(braked.len());
+        return Ok(AbsentPass {
+            lost: Vec::new(),
+            braked,
+        });
+    }
+    metrics.absent_brake(0);
     let mut lost = Vec::new();
-    for host in hosts {
-        let Some(settling) = absent_view(jobs, observer, host) else {
-            continue;
-        };
+    for (host, settling) in absent {
         let on_host = live.iter().filter(|live| live.host == *host);
         match lose_each(&settling, on_host, metrics, &mut lost) {
             Err(JobStoreError::NodeMoved { .. }) => {
@@ -110,7 +164,52 @@ pub(crate) fn lose_absent(
             settled => settled?,
         }
     }
-    Ok(lost)
+    Ok(AbsentPass {
+        lost,
+        braked: Vec::new(),
+    })
+}
+
+/// What an operator's settlement of one host found ([`settle_absent`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Settlement {
+    /// The host has a `node/` row: it is not absent, and nothing was settled.
+    Present,
+    /// The host has no row and holds no live allocation: nothing to settle.
+    NothingHeld,
+    /// The host had no row; these of its jobs were lost (a job retried is not among them).
+    Lost(Vec<JobId>),
+}
+
+/// An operator's settlement of `host` alone, whatever the brake reads (the release of the
+/// module docs): when the host has no `node/` row, each of its live allocations is settled as
+/// the pass settles an absent host's, through the view guarded on the row being absent, and
+/// each job lost or retried is told to `metrics`. A host with a row is [`Settlement::Present`]
+/// and nothing is written.
+///
+/// # Errors
+/// The first [`JobStoreError`] of a read or a commit, [`JobStoreError::NodeMoved`] when the
+/// host's row came back during the settlement (what was committed before it stays, and the
+/// host's first listing judges the rest).
+pub(crate) fn settle_absent(
+    jobs: &ServerJobs,
+    host: &HostId,
+    metrics: &dyn MetricsSink,
+) -> Result<Settlement, JobStoreError> {
+    if jobs.read_node(host)?.is_some() {
+        return Ok(Settlement::Present);
+    }
+    let live: Vec<AllocationRecord> = jobs
+        .live_on(host)?
+        .into_iter()
+        .map(|(live, _)| live)
+        .collect();
+    if live.is_empty() {
+        return Ok(Settlement::NothingHeld);
+    }
+    let mut lost = Vec::new();
+    lose_each(&jobs.guarded_absent(host), live.iter(), metrics, &mut lost)?;
+    Ok(Settlement::Lost(lost))
 }
 
 /// The view of `jobs` the allocations of `host` are settled through when `observer` reads it
@@ -192,3 +291,7 @@ pub(crate) fn lose_unlisted(
 #[cfg(test)]
 #[path = "job_loss_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "job_loss_brake_tests.rs"]
+mod brake_tests;
