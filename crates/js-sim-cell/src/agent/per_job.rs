@@ -316,6 +316,7 @@ impl PerJob {
         for (job, placed) in &self.jobs {
             if unacked.contains(job.as_str()) {
                 listing.held.push(HeldJob {
+                    memory_bytes: None,
                     job_id: job.to_string(),
                     state: HeldState::ExitedUnacked,
                     result: Some(self.result(job, placed)),
@@ -323,6 +324,7 @@ impl PerJob {
                 listing.results.insert(job.clone());
             } else if running.contains(job.as_str()) {
                 listing.held.push(HeldJob {
+                    memory_bytes: None,
                     job_id: job.to_string(),
                     state: HeldState::Running,
                     result: None,

@@ -264,7 +264,9 @@ The lease server's agent pool configuration gains a pool the Macs meet: `capabil
 "arm64", layered-rootfs = "true" }` and `exec = "sandbox-exec"`. A joined pool places a host by the capabilities it
 names, so a job with mounts (which asks for `layered-rootfs`, as kbf's macOS action jobs do) is placed on a Mac only
 when the pool names it; every native agent of a release that takes mounts reports it, and one that does not is refused
-at its hello. The pool may also name a least `os_version`; a host is placed by the version its hello reports. The
+at its hello. The pool may also name a least `os_version`; a host is placed by the version its hello reports, and by
+the `unix-sockets` and `local-mounts` its hello reports (`docs/design/capabilities.md`, "Native options"), which the
+pool need not name. The
 Macs' pool names `os_version = "26"` (`docs/design/mac-runtime.md`, section 5). The Macs must reach its agent listener.
 
 ## The accounts of native jobs
@@ -314,8 +316,9 @@ job's `constraints.os_version` (`26`: macOS 26 or newer) is compared with it as 
   hostkeeper runs the hook's `rollback` (a first install) and retries later. A system call of the setup that macOS
   refuses (`EPERM`) fails `prepare` instead (`host_setup_refused`, exit 1), naming the path and the error, and is not
   retried as if it could pass. `cutover` never starts an agent whose roots share a device.
-- A path or user of the Mac's neighbours that the flags file names is not there: tierstore's mount (a
-  `--mount-root-ro`, the `--native-trees-root`), the directory of its provider socket or its account
+- A path or user of the Mac's neighbours that the flags file names is not there: the parent of tierstore's mount
+  point (a `--mount-root-ro`, the `--native-trees-root`; the mount point itself, and the mount on it, may be absent:
+  the agent then starts with its providers down), the directory of its provider socket or its account
   (`--mount-provider`, `--mount-provider-user`), or its put directory or account (`--native-put-root`,
   `--native-put-user`). Before `prepare` does anything else it runs the agent's own start checks of those flags on
   the host's flags file, and defers `host_setup_missing` (exit 75) naming the flag, with nothing read or written:

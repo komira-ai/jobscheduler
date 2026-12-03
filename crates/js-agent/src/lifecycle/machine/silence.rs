@@ -1,31 +1,30 @@
 //! What the agent does after a silence of the server (`--silence-stop`): once it has heard
-//! nothing for the bound it stops starting work and keeps the work that runs.
+//! nothing for the bound it stops starting work.
 //!
 //! - Every job it holds that waits to start (it took the start; no container runs yet) is
 //!   ended as a `JobStop` ends one that waits: nothing is made, its fence is retired, and its
 //!   result says `failed_to_start` with the detail
-//!   [`detail::SILENCE_STOP`](crate::lifecycle::detail::SILENCE_STOP). Such a job is the one
-//!   kind a server can end while the host lives: the start timeout of a placed or starting job
-//!   (the lease server's `job_expiry`) ends the attempt, and may hand the job to another attempt
-//!   once this host lets it go. The server reads the code as the host's (a refusal with a code
-//!   that names no fault of the job), so the job's retry policy may place it again.
+//!   [`detail::SILENCE_STOP`](crate::lifecycle::detail::SILENCE_STOP). The server reads the
+//!   code as the host's (a refusal with a code that names no fault of the job), so the job's
+//!   retry policy may place it again.
 //! - Every start that reaches the lifecycle while the silence lasts is refused with the same
 //!   code (see `Lifecycle::admit`), so nothing new begins on a host whose reports reach no
 //!   server.
 //! - A job whose container create is under way (the phase `Creating`: the runtime makes and
 //!   starts it off the worker, and cannot be told to stop short of it) counts as running:
-//!   its container is made, runs and is reported `running`.
-//! - A job whose container runs is left alone: it runs to its own limits (its wall limit, a
-//!   stop or cancel the server sends once it is heard again), and its result waits in the
-//!   state root until the server acknowledges it. The server never places a job again for
-//!   its host's silence: past its own `server.silence_limit` (10 minutes by default) it ends
-//!   the job `lost` and keeps its room booked, never retrying it, and it tells the host to
-//!   stop the job once it hears it again (the lease server's `job_loss`). Stopping a running
-//!   job here would lose the work and protect nothing.
+//!   its container is made, runs and is reported `running`, and is stopped at the job bound
+//!   like any other.
+//! - A job whose container runs is left alone by this bound: it runs to its own limits (its
+//!   wall limit, a stop or cancel the server sends once it is heard again), and its result
+//!   waits in the state root until the server acknowledges it. What ends it for a silence is
+//!   the job bound `A`, which the server's silence limit sets (`job_bound`): at `A` every job
+//!   is stopped, and without a limit none is. The server ends a silent host's jobs `lost` at
+//!   its own limit and keeps their room booked, so the agent stops them before that.
 //!
 //! The silence counts from the last [`Contact`] the session stamped, or from the moment the
 //! watch began when there has been none; the waiting jobs are ended once for each silence,
-//! and a contact ends it.
+//! and a contact ends it. The bound is `--silence-stop`, or `A` less a second when a limit is
+//! set and that is less (`JobBound::intake_ms`).
 //!
 //! The agent's stop of every job for its own end (a drain past its wait, a wind-down after
 //! a refusal for good) is here too ([`Lifecycle::stop_for_host`]): its results say `killed`
@@ -43,7 +42,7 @@ use crate::lifecycle::{Contact, Event, code};
 /// What the lifecycle keeps to stop starting work after a silence.
 pub(super) struct Watch {
     /// The bound, in milliseconds of the lifecycle's clock.
-    bound_ms: u64,
+    pub(super) bound_ms: u64,
     /// When the server was last heard.
     contact: Contact,
     /// When the watch began, on the clock: the silence counts from here until the first
@@ -80,27 +79,35 @@ impl Lifecycle {
     pub(super) fn silenced(&self) -> Option<u64> {
         let watch = self.silence.as_ref()?;
         let (silent, _) = watch.silence_at(self.clock.now_ms());
-        (silent >= watch.bound_ms).then_some(silent)
+        let bound = self
+            .job_bound
+            .intake_ms(watch.bound_ms, self.config.stop_grace);
+        (silent >= bound).then_some(silent)
     }
 
     /// At every step, before the jobs are watched: when the server has been silent for the
-    /// bound, every job that waits to start is asked to end for the silence (a cause already
-    /// set stays), once for this silence, its fence is retired, and a finding says so. The
-    /// end itself is made when the same step then advances the job, as for a `JobStop`. A job
-    /// whose container runs, or whose create is under way, is not touched.
+    /// bound (`--silence-stop`, or `A` less a second when that is less), every job that waits
+    /// to start is asked to end for the silence (a cause already set stays), once for this
+    /// silence, its fence is retired, and a finding says so. The end itself is made when the
+    /// same step then advances the job, as for a `JobStop`. A job whose container runs, or
+    /// whose create is under way, is not touched here (the job bound stops it,
+    /// `Lifecycle::stop_jobs_on_silence`).
     pub(super) fn watch_silence(&mut self, events: &mut Vec<Event>) {
         let now = self.clock.now_ms();
         let Self {
             silence,
             jobs,
             retired,
+            job_bound,
+            config,
             ..
         } = self;
         let Some(watch) = silence else {
             return;
         };
         let (silent, since) = watch.silence_at(now);
-        if silent < watch.bound_ms || watch.stopped_for == Some(since) {
+        let bound = job_bound.intake_ms(watch.bound_ms, config.stop_grace);
+        if silent < bound || watch.stopped_for == Some(since) {
             return;
         }
         watch.stopped_for = Some(since);

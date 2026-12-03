@@ -129,6 +129,7 @@ impl Registry {
                 claim: node.claim,
                 load: load::Kept::default(),
                 agent_process: node.agent_process,
+                providers_down: BTreeSet::new(),
             },
         );
         let listed = state.book.shape_of(host).cloned();

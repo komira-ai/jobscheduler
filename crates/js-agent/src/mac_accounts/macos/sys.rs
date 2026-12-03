@@ -19,6 +19,23 @@ use super::super::host::{CommandOutput, PrintAnswer, UserRecord};
 /// list.
 const PRIVACY_DIR: &str = "/Library/Application Support/com.apple.TCC";
 
+/// Syncs `file` with `F_BARRIERFSYNC`: its data is written, and every later write of the
+/// disk is ordered after it; a disk that cannot order flushes its cache instead
+/// (`F_FULLFSYNC`). A file system that refuses the call (`ENOTSUP`, `ENOTTY`) gets the full
+/// sync of [`std::fs::File::sync_all`].
+///
+/// # Errors
+/// The call failed (its `errno`), or the full sync it fell back to did.
+pub(crate) fn barrier_sync(file: &std::fs::File) -> io::Result<()> {
+    use nix::errno::Errno as NixErrno;
+    use nix::fcntl::{FcntlArg, fcntl};
+    match fcntl(file, FcntlArg::F_BARRIERFSYNC) {
+        Ok(_) => Ok(()),
+        Err(NixErrno::ENOTSUP | NixErrno::ENOTTY) => file.sync_all(),
+        Err(errno) => Err(io::Error::from(errno)),
+    }
+}
+
 /// Lists [`PRIVACY_DIR`] (opens the directory and reads one entry name: no file in it is
 /// opened and no database is read).
 pub(super) fn full_disk_access() -> io::Result<()> {

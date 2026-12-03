@@ -247,7 +247,7 @@ depend on which instance runs it or how many run it at once. Pulling from the qu
      instance whose advance of the duty's row commits runs it for the period.
    No step elects, leases, counts instances or relies on being the only process. An instance that dies at any point leaves no
    lock or lease that another must clear by a timeout, except the dispatch claims it held, which expire (section 0.1): its transaction committed or it did not. (A host that falls silent
-   keeps its jobs, as today: silence settles nothing (`jobscheduler-design.md` section 6.3, question 25), and a host is settled
+   keeps its allocations: silence settles nothing, though past the silence limit its jobs end lost (`jobscheduler-design.md` section 6.3, question 25; [silent-host.md](silent-host.md)), and a host is settled
    only once its row is gone, which no instance's hold decides.)
 3. **Time is the database's.** A time that one instance writes and another compares (a deadline, an expiry, a due time, a
    last-heard time) is read from the store's clock (`Store::now`, the database's `now()`), never from the process clock. The
@@ -387,7 +387,7 @@ and decides nothing shared). Paths are under `crates/`.
 | The job pass (queue expiry, prepare expiry, retention, loss) runs once per period | `js-lease-server/src/job_pass.rs:186-187`, `js-jobs/src/store/duties.rs:42-58` | a due-time claim; each end in the pass is `Cond::Version` (`js-jobs/src/store/ending.rs:94-103`) | Built |
 | The time the pass and the duty claims compare | `js-lease-server/src/job_pass.rs:197` (`jobs.now()`), `js-jobs/src/store/duties.rs:46-52` | the store's clock, read once per pass and inside `claim_duty`; `job_pass.rs:176` (`began`) is the pass's own duration | Built (#938) |
 | Times stored in host rows (the binding's cordon end; the join-token and credential expiry times are gone with G3) | `js-lease-server/src/agents_cordon.rs:133` | the binding's cordon end is stored on the store's clock (#938, `agent_state.rs` `Skew`); with the job service the cordon itself is a store row `cordon/<host>` whose time to live is the store's (`js-jobs/src/store/cordons.rs:123-128`), so only the binding's copy of the end (`agents_cordon.rs:127`) and the registry's cordon use the process clock | Built (G2, G3) |
-| A removed host's jobs are lost (settlement) | `js-lease-server/src/job_loss.rs` (`lose_absent`, `absent_view`), `js-lease-server/src/job_pass.rs` (`Rows`; the pass is always claimed), `js-jobs/src/store/guard.rs` (`guarded_absent`), `js-lease-server/src/job_alloc.rs` (`lose_on_absent`) | the claimed job pass reads each host that holds a live allocation from its `node/` row: a host with no row (only the scaler's removal of a host whose machine the cloud confirmed gone deletes a row that still holds work) is absent, and each of its allocations is ended in a commit that checks the row still absent, so a hello landing meanwhile is a conflict that loses nothing; a host with a row keeps its jobs however long it is silent | Built (G6) |
+| A removed host's jobs are lost (settlement) | `js-lease-server/src/job_loss.rs` (`lose_absent`, `absent_view`, `brakes`, `settle_absent`), `js-lease-server/src/absent_api.rs`, `js-lease-server/src/job_pass.rs` (`Rows`; the pass is always claimed), `js-jobs/src/store/guard.rs` (`guarded_absent`), `js-lease-server/src/job_alloc.rs` (`lose_on_absent`) | the claimed job pass reads each host that holds a live allocation from its `node/` row: a host with no row (only the scaler's removal of a host whose machine the cloud confirmed gone deletes a row that still holds work) is absent, and each of its allocations is ended in a commit that checks the row still absent, so a hello landing meanwhile is a conflict that loses nothing; a host with a row keeps its jobs however long it is silent; when more than one host, and more than half of the hosts that hold a live allocation, read absent, the pass settles none of them (the brake), and an operator settles a held host by name | Built (G6) |
 | `taint/<host>` rows are dropped once kept | `js-jobs/src/store/taints.rs:76` (`drop_taints`) | each row is deleted at `Cond::Version` of the read, and only while it still names the job whose taint the binding now holds; a row another host job wrote since is left, and a commit that loses a row's version reads the rows again | Built (G7) |
 | The scaler runs a step | `js-lease-server/src/server.rs:658` (`ScalerLoop::spawn`), `:689` (`scaler.tick()`), `js-lease-server/src/scaler/mod.rs:189` | every instance with an elastic pool runs its own loop, with no claim | Designed (G9) |
 | The scaler's records and unremoved hosts | `js-lease-server/src/scaler/kept.rs:51` | read at start, written whole at `Cond::Any`: two scalers overwrite each other | Designed (G9) |
@@ -452,13 +452,24 @@ host reads.
   `jobscheduler-design.md` section 6.3 has it: a host that holds a live allocation and has no `node/<host>` row is absent. Only a
   removal deletes a row that still holds work, the scaler's once the cloud confirmed the machine gone (`scaler/live.rs`
   `remove`, `live_marks.rs` `forget_removed`); a silent host's row is forgotten only once it holds nothing
-  (`forget_silent_nodes`), so a silent host keeps its jobs however long it is silent (question 25: silence alone is never
+  (`forget_silent_nodes`), so a silent host keeps its allocations however long it is silent (question 25: silence ends its jobs lost at the limit, but is never
   absence). Each live allocation of an absent host is ended in a transaction that also checks `node/<host>` still absent
   (`JobStore::guarded_absent`), so a hello that lands meanwhile makes the settlement a conflict and nothing more of the host is
   lost; its first listing then judges the rest. The registry's `gone` map is gone, and the job pass no longer bypasses its
   claim: a host is settled the same way whichever instance served it last, or whether that instance is still running. G6's
   tests: a host with a live allocation and no row is lost once, by the pass that claims the period; a silent host with a row
   keeps its jobs; a row that comes back between the read and the write ends nothing.
+- **The brake on mass absence** (G6, Built): the pass reads every host that holds a live allocation before it settles any. When
+  more than one host, and more than half of those hosts, read absent (a host whose row could not be read counts among the
+  hosts, not among the absent), the pass settles none of them (`job_loss::brakes`, `lose_absent`): a hello rewrites a row in
+  place and only a forget of a host that holds nothing, a retire and the scaler's removal delete one, so such a reading is a
+  store that lost its `node/` rows (a restore, a migration), not hosts that went. The pass logs one error line with the counts
+  and the hosts, counts the pass (`js_absent_brake_passes_total`) and sets the gauge of held hosts (`js_absent_brake_hosts`);
+  the held hosts keep their jobs and allocations. Nothing is stored: each pass judges again, so the brake releases by itself at
+  the first pass whose share falls under the rule, and the hosts still absent then are settled by it; no clock releases it. An
+  operator settles one held host by name with `POST /v1/hosts/{host}/absent/settle` (client token; `job_loss::settle_absent`,
+  each commit checking the row still absent, as the pass's). A farm of one host is never held (one absent host is never
+  held); of two hosts, one absent is settled and both are held. The runbook is `docs/runbooks/absent-rows.md`.
 
 ## 6. Decisions already taken for js-server
 
@@ -567,7 +578,7 @@ overlap from this repository's side; the stop grace is the deployment's.
   every host its placer holds a job allocation on, and `jobscheduler-design.md` section 6.3 (question 25) makes that the
   accepted limit. What filled the local `gone` map was the scaler's removal of a host whose machine the cloud confirmed gone,
   which also deletes `node/<host>`; so the row's absence is that removal, read alike on every instance. Settling by `heard_at`
-  would reverse question 25. Every beat still sets `heard_at = now()` in its own UPDATE (G15), which the listings, `HostLive`
+  would settle on silence, which question 25 does not do: silence ends a job lost and keeps its room booked. Every beat still sets `heard_at = now()` in its own UPDATE (G15), which the listings, `HostLive`
   and the forgetting of rows that hold nothing read.
 - **`PoolFull` takes a row lock per pool, and only for a host new to the pool.** That serializes exactly the hellos that can
   overrun the cap, with no counter to keep in step.
@@ -628,10 +639,10 @@ on every update now, whatever section 9 has built.
 
 An agent whose connection was closed or refused retries with its backoff. Today the instance it reaches holds no session for it, so a
 beat is answered `409 unknown-host` or `403 session-mismatch` and the agent says hello there (`js-agent/src/session.rs:32-45`); after G15 it serves the beat from the `node/` row and no hello is repeated.
-Its jobs run on throughout: an agent keeps its running jobs through any silence of the server, and stops only starting work once it
+Its jobs run on throughout: an agent keeps its running jobs through a silence of the server that is shorter than its job bound, and stops only starting work once it
 has heard no answer for `--silence-stop` (300 s by default, `js-agent/src/cli.rs`), far more than the drain hold and drain timeout
-(25 s); any answer an instance writes, a refusal included, is hearing it. On the server's side silence ends no job before the
-server's `silence_limit` (10 minutes by default) and frees nothing before grace plus retention ([absence.md](absence.md)).
+(25 s); any answer an instance writes, a refusal included, is hearing it for that bound. The job bound, at which the agent stops every job it holds, is the server's `silence_limit` less its stop grace and 70 s, counted only from a 200 welcome or heartbeat ([silent-host.md](silent-host.md)). On the server's side silence ends no job before the
+server's `silence_limit` (30 minutes by default) and frees nothing before grace plus retention ([absence.md](absence.md)).
 
 **The update, by the two rules of section 0.1.** Heartbeats, the job API and dispatch go through the edge to any instance, old or
 new, all the time; nothing is routed by version, and no state lives in an instance.

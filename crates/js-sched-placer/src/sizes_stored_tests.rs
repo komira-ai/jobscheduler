@@ -16,14 +16,14 @@ use js_sizing::{
 };
 use js_state::fake::Fake;
 use js_state::{Cond, Store as _, StoreTime, Txn};
-use js_types::{ManualClock, Resources, Shape, Timestamp};
+use js_types::{ManualClock, Timestamp};
 
 use super::super::curve_rig::{burst_at, failed, queued_of, teach, teach_memory};
 use super::super::tests::{GIB, Quiet, booked, exited, finish_at, pass, runs, submit};
 use super::super::{BRIDGE_PAGES, Curves, JobSizes, Teaching, day_of};
 use super::{CLASS, LoadedSizes, MEMORY_CHECKS, SUMMARY, row_name};
 use crate::engine::Settings;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
 
 /// The farm time of the placers: after every run the tests record.
@@ -40,8 +40,7 @@ fn row_key(name: &str) -> String {
 /// A placer in mode `curves` over the host `a` of 88 cores and 256 GiB.
 fn placer_in(curves: Curves) -> SchedPlacer {
     let placer = hostless(curves);
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(88_000, 256 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
     placer
 }
@@ -256,8 +255,7 @@ fn nothing_is_written_before_a_host_is_known_or_by_a_pass_that_changed_nothing()
         .place_jobs(&tables.jobs, &BTreeMap::new(), (&Quiet, &Quiet))
         .unwrap();
     assert_eq!(tables.jobs.sizes_head().unwrap(), None, "no host known");
-    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    let shape = Shape::new(Resources::new(8000, 16 * GIB, 0, None).unwrap(), caps);
+    let shape = capped_shape(8000, 16 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
     pass(&placer, &tables);
     let written = head_of(&tables);

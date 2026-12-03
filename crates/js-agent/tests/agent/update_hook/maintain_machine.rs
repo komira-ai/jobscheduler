@@ -342,7 +342,7 @@ fn mac_without_gpu() -> Host {
 #[test]
 fn the_facts_of_a_linux_host_name_its_gpus_and_devices() {
     let host = linux_host();
-    let line = host_facts(&host.platform, &host.commands, &host.files).unwrap();
+    let line = host_facts(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     assert_eq!(
         line,
         "os=linux arch=x86_64 os_version= cpu_millis=8000 memory_bytes=34359738368 gpus=2 \
@@ -352,7 +352,7 @@ fn the_facts_of_a_linux_host_name_its_gpus_and_devices() {
     );
     let mut bare = linux_host();
     bare.commands = bare.commands.with(NVIDIA_CMD, Err("no driver"));
-    let bare_line = host_facts(&bare.platform, &bare.commands, &bare.files).unwrap();
+    let bare_line = host_facts(&bare.platform, &bare.commands, &bare.files, bare.metal).unwrap();
     assert_eq!(
         bare_line,
         "os=linux arch=x86_64 os_version= cpu_millis=8000 memory_bytes=34359738368 gpus=0 \
@@ -368,7 +368,7 @@ fn the_facts_of_a_linux_host_name_its_gpus_and_devices() {
 #[test]
 fn the_facts_of_a_mac_carry_its_os_version() {
     let mac = mac_host();
-    let line = host_facts(&mac.platform, &mac.commands, &mac.files).unwrap();
+    let line = host_facts(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
     assert_eq!(
         line,
         format!(
@@ -379,10 +379,10 @@ fn the_facts_of_a_mac_carry_its_os_version() {
     );
     let mut old = mac_host();
     old.commands = old.commands.with(OS_VERSION_CMD, Err("sysctl: not found"));
-    let line = host_facts(&old.platform, &old.commands, &old.files).unwrap();
+    let line = host_facts(&old.platform, &old.commands, &old.files, old.metal).unwrap();
     assert!(line.starts_with("os=macos arch=aarch64 os_version= cpu_millis=10000 "));
     let none = mac_without_gpu();
-    let line = host_facts(&none.platform, &none.commands, &none.files).unwrap();
+    let line = host_facts(&none.platform, &none.commands, &none.files, none.metal).unwrap();
     assert_eq!(
         line,
         "os=macos arch=aarch64 os_version=26 cpu_millis=10000 memory_bytes=17179869184 gpus=0 \
@@ -402,7 +402,7 @@ fn the_facts_of_a_mac_name_its_xcodes_and_change_when_one_is_installed() {
         mac.files,
         &[("Xcode-16.4.app", "16F6"), ("Xcode-16.2.app", "16C5032a")],
     );
-    let line = host_facts(&mac.platform, &mac.commands, &mac.files).unwrap();
+    let line = host_facts(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
     assert!(
         line.ends_with(" gpu_devices= xcode=16C5032a,16F6"),
         "{line}"
@@ -415,13 +415,13 @@ fn the_facts_of_a_mac_name_its_xcodes_and_change_when_one_is_installed() {
             ("Xcode-26.app", "17A100"),
         ],
     );
-    let later = host_facts(&mac.platform, &mac.commands, &mac.files).unwrap();
+    let later = host_facts(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
     assert!(later.ends_with(" xcode=16C5032a,16F6,17A100"), "{later}");
     assert_ne!(line, later);
 
     let mut linux = linux_host();
     linux.files = with_installed(linux.files, &[("Xcode-16.2.app", "16C5032a")]);
-    let line = host_facts(&linux.platform, &linux.commands, &linux.files).unwrap();
+    let line = host_facts(&linux.platform, &linux.commands, &linux.files, linux.metal).unwrap();
     assert!(!line.contains("xcode"), "{line}");
 }
 
@@ -435,13 +435,14 @@ fn facts_that_cannot_be_detected_are_an_error_with_the_reason() {
     host.files = host.files.without("/proc/meminfo");
     let said = "cannot size memory: /proc/meminfo: No such file or directory";
     assert_eq!(
-        host_facts(&host.platform, &host.commands, &host.files),
+        host_facts(&host.platform, &host.commands, &host.files, host.metal),
         Err(said.to_owned())
     );
     let facts = SystemFacts {
         platform: host.platform.clone(),
         runner: &host.commands,
         files: &host.files,
+        metal: host.metal,
     };
     assert_eq!(facts.read(), Err(said.to_owned()));
 
@@ -450,9 +451,10 @@ fn facts_that_cannot_be_detected_are_an_error_with_the_reason() {
         platform: good.platform.clone(),
         runner: &good.commands,
         files: &good.files,
+        metal: good.metal,
     };
     assert_eq!(
         facts.read(),
-        host_facts(&good.platform, &good.commands, &good.files)
+        host_facts(&good.platform, &good.commands, &good.files, good.metal)
     );
 }

@@ -31,6 +31,17 @@
 //!   order starts from, or stop the agent that runs. Any of those reads that fails keeps the
 //!   record.
 //!
+//!   After a force (`updater.after_force = true` in the params, which hostkeeper sets on every
+//!   step of the next update after a force until the hook has run one to an exit), an update
+//!   past its stop is overtaken on less: the params name a previous version and release, the
+//!   release link is on that release, and an in-place record has no request left. The unit
+//!   and the lease server are not read, and the record may return the host to this order's
+//!   previous release or to another: the force chose the release that runs, and the agent it
+//!   started may not be live (the release may be what this order replaces), so the previous
+//!   agent's hello that the record's `rollback` waits for may never come. When one of
+//!   those three fails, the record is judged as without the key. A first install's record is
+//!   judged as without the key too: its rollback would stop the agent it started.
+//!
 //! The step's last line names the file. A cordon the record marked as its own is left to lapse
 //! within one lease: the new update finds it in force and, not knowing it as its own, neither
 //! renews nor lifts it.
@@ -67,6 +78,9 @@ pub(super) enum Aside {
     RolledBack,
     /// The host has left it: it runs the previous release this order names.
     Overtaken,
+    /// A force has left it: the release link is on the previous release this order names, and
+    /// the params say a force switched the package (`updater.after_force`).
+    Forced,
 }
 
 /// Holds a loaded record to the rules: `Ok(None)` for a record of this update, `Ok(Some(_))` for
@@ -94,6 +108,9 @@ pub(super) fn judge(
             Some(why) => Err(refuse(Some(why))),
         };
     };
+    if params.after_force && starts_from(env, params, record).is_some() {
+        return Ok(Some(Aside::Forced));
+    }
     match left(env, params, record, previous) {
         None => Ok(Some(Aside::RolledBack)),
         Some(_) if !returns_to_order(record, params) && overtaken(env, params, record) => {
@@ -137,21 +154,30 @@ fn first_install_up(env: &Env<'_>, record: &Record) -> Option<String> {
 }
 
 /// Whether the host already is what the order starts from, though `record` of another target
-/// holds it: the params name a previous version and release, the release link is on that
-/// release, the record's unit is active, a record that hands the runs over in place has no
-/// request left, and the lease server shows a live session of that version. Read in this order,
-/// stopping at the first that fails; a read that fails is not proof.
+/// holds it: [`starts_from`], then the record's unit is active and the lease server shows a live
+/// session of the previous version. Read in this order, stopping at the first that fails; a read
+/// that fails is not proof.
 fn overtaken(env: &Env<'_>, params: &Params, record: &Record) -> bool {
+    starts_from(env, params, record).is_some_and(|version| {
+        matches!(env.ports.units.show(&record.update.unit), Ok(state) if matches!(life(&state), Life::Up))
+            && shows_session_of(env, params, version)
+    })
+}
+
+/// The previous version the params name, when the host is on the release the order starts
+/// from: the params name a previous version and release, the release link is on that release,
+/// and a record that hands the runs over in place has no request left. Read in this order,
+/// stopping at the first that fails; a read that fails is not proof (`None`).
+fn starts_from<'p>(env: &Env<'_>, params: &'p Params, record: &Record) -> Option<&'p str> {
     let (Some(version), Some(release)) = (
         params.previous_version.as_deref(),
         params.previous_release.as_deref(),
     ) else {
-        return false;
+        return None;
     };
-    matches!(linked(env, &params.release_link, release), Ok(true))
-        && matches!(env.ports.units.show(&record.update.unit), Ok(state) if matches!(life(&state), Life::Up))
-        && (!record.in_place || matches!(in_place::pending(env), Ok(false)))
-        && shows_session_of(env, params, version)
+    (matches!(linked(env, &params.release_link, release), Ok(true))
+        && (!record.in_place || matches!(in_place::pending(env), Ok(false))))
+    .then_some(version)
 }
 
 /// Whether the lease server shows the host live with a session of agent `version` on the runtime
@@ -335,6 +361,18 @@ pub(super) fn set_aside(
                     .clone()
                     .unwrap_or_default()
                     .display()
+            ),
+        ),
+        Aside::Forced => (
+            "overtaken",
+            format!(
+                "set aside the record of {target}, which a force has left: the release link is on the previous release {} ({}) this order names",
+                params
+                    .previous_release
+                    .clone()
+                    .unwrap_or_default()
+                    .display(),
+                params.previous_version.as_deref().unwrap_or_default()
             ),
         ),
     };

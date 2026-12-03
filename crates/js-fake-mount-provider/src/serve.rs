@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use js_proto::provider::v1::mount_provider_server::{MountProvider, MountProviderServer};
 use js_proto::provider::v1::{
-    MountRequest, MountResponse, PrepareRequest, PrepareResponse, ReleaseRequest, ReleaseResponse,
-    Source, SweepRequest, SweepResponse,
+    MountRequest, MountResponse, PrepareRequest, PrepareResponse, PrincipalClass, ReleaseRequest,
+    ReleaseResponse, Source, SweepRequest, SweepResponse,
 };
 use tokio::net::UnixListener;
 use tokio::sync::{Notify, oneshot, watch};
@@ -71,6 +71,20 @@ impl Shared {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Makes `call` on the store, and notes `principal`, the principal class of the call's
+    /// source, on the call the store recorded of it (none when it is waiting).
+    pub(crate) fn answered<T>(
+        &self,
+        principal: Option<&'static str>,
+        call: impl FnOnce(&mut Store) -> T,
+    ) -> T {
+        let mut store = self.store();
+        let before = store.recorded();
+        let answer = call(&mut store);
+        store.note(before, principal);
+        answer
+    }
+
     /// Wakes the calls the store made wait, to be asked again.
     pub(crate) fn changed(&self) {
         self.changed.notify_waiters();
@@ -115,6 +129,17 @@ fn key(source: Option<Source>) -> Key {
     (source.agent, source.run, source.index)
 }
 
+/// The principal class a request's source names, as the control socket's `calls` words it:
+/// none for a source that names none (or a request that has no source), which is what an
+/// agent from before the field sends.
+fn principal(source: Option<&Source>) -> Option<&'static str> {
+    source.and_then(|source| match source.principal_class() {
+        PrincipalClass::Unspecified => None,
+        PrincipalClass::Trusted => Some("trusted"),
+        PrincipalClass::Untrusted => Some("untrusted"),
+    })
+}
+
 /// The gRPC status of a refusal.
 fn status(refusal: Refusal) -> Status {
     match refusal {
@@ -148,10 +173,10 @@ impl MountProvider for Service {
     ) -> Result<Response<PrepareResponse>, Status> {
         let request = request.into_inner();
         let at = self.0.now_ms();
-        let answer = self
-            .0
-            .store()
-            .prepare(at, key(request.source), &request.r#ref);
+        let class = principal(request.source.as_ref());
+        let answer = self.0.answered(class, |store| {
+            store.prepare(at, key(request.source), &request.r#ref)
+        });
         answer
             .map(|()| Response::new(PrepareResponse {}))
             .map_err(status)
@@ -161,7 +186,9 @@ impl MountProvider for Service {
         &self,
         request: Request<MountRequest>,
     ) -> Result<Response<MountResponse>, Status> {
-        let key = key(request.into_inner().source);
+        let source = request.into_inner().source;
+        let class = principal(source.as_ref());
+        let key = key(source);
         let at = self.0.now_ms();
         let deadline = tokio::time::Instant::now() + self.0.wait;
         let cuts = self.0.cuts.load(Ordering::SeqCst);
@@ -170,9 +197,11 @@ impl MountProvider for Service {
             let changed = self.0.changed.notified();
             let waited = tokio::time::Instant::now() >= deadline;
             if self.0.cuts.load(Ordering::SeqCst) != cuts {
-                return Err(status(self.0.store().cut_mount(at)));
+                let cut = self.0.answered(class, |store| store.cut_mount(at));
+                return Err(status(cut));
             }
-            let answer = self.0.store().mount(at, &key, waited);
+            let mount = |store: &mut Store| store.mount(at, &key, waited);
+            let answer = self.0.answered(class, mount);
             match answer.map_err(status)? {
                 Mounted::Placed(relative) => return place(&self.0.root, &relative),
                 Mounted::Wait => {
@@ -187,9 +216,11 @@ impl MountProvider for Service {
         &self,
         request: Request<ReleaseRequest>,
     ) -> Result<Response<ReleaseResponse>, Status> {
-        let key = key(request.into_inner().source);
+        let source = request.into_inner().source;
+        let class = principal(source.as_ref());
+        let key = key(source);
         let at = self.0.now_ms();
-        let answer = self.0.store().release(at, &key);
+        let answer = self.0.answered(class, |store| store.release(at, &key));
         answer
             .map(|()| Response::new(ReleaseResponse {}))
             .map_err(status)

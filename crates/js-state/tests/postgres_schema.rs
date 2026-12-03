@@ -506,6 +506,60 @@ fn a_migration_waits_for_the_schema_lock_for_as_long_as_it_is_told() {
     assert!(again.ran.is_empty(), "{again:?}");
 }
 
+/// The sessions of the database at `url` that wait for an advisory lock (the schema lock).
+fn waiting_for_the_schema_lock(url: &str) -> i64 {
+    let mut client = Client::connect(url, NoTls).expect("connects");
+    client
+        .query_one(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            &[],
+        )
+        .expect("the query runs")
+        .get(0)
+}
+
+/// Catches two installers that both found version 1 pending and then queued for the schema
+/// lock: the one that gets it second finds the version recorded, rolls back, and answers
+/// that it ran nothing, at the version it read. The test holds the lock until the server
+/// shows both waiting, so the two always overlap, which
+/// `installers_that_race_apply_a_migration_once` leaves to the threads' timing.
+///
+/// Catches: the second installer running the migration again (a duplicate key on
+/// `schema_version`, or `CREATE TABLE` already existing), and one that reports a version it
+/// did not run.
+#[test]
+fn an_installer_that_waited_while_another_applied_runs_nothing() {
+    let s = Scratch::new();
+    let holder = LockHolder::take(&s.url());
+    let first = apply_in_thread(s.config(), schema::embedded(), 1, Duration::from_secs(60));
+    let second = apply_in_thread(s.config(), schema::embedded(), 1, Duration::from_secs(60));
+    let mut polls = 0;
+    while waiting_for_the_schema_lock(&s.url()) < 2 {
+        polls += 1;
+        assert!(
+            polls < 3000,
+            "the two installers never both waited for the lock"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    holder.release();
+
+    let mut outcomes: Vec<(Option<u32>, u32, Vec<u32>)> = [first, second]
+        .into_iter()
+        .map(|rx| {
+            let out = rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("it ends once the lock is free")
+                .expect("it applies");
+            (out.from, out.to, out.ran)
+        })
+        .collect();
+    outcomes.sort();
+    assert_eq!(outcomes, [(None, 0, vec![]), (None, 1, vec![1])]);
+    assert_eq!(s.query("SELECT version FROM schema_version").len(), 1);
+}
+
 /// Catches the wait covering the schema lock only: the old child holds a long read on `kv`
 /// (the table migration N+1 alters, N the newest this build embeds), so the `ALTER` would
 /// queue for an exclusive lock and stall every query behind it. It must give up as `Busy`,

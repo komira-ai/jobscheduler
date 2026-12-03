@@ -723,7 +723,7 @@ async fn get_job_of_an_unknown_id_is_not_found() {
     assert_eq!(refusal(rig.get_logs("swept-1").await), unknown());
 
     let bad = (Code::InvalidArgument, "field: jobId".to_owned());
-    let long = "x".repeat(64);
+    let long = "x".repeat(101);
     for text in ["", "has space", long.as_str()] {
         let request = |job_id: &str| GetJobRequest {
             job_id: job_id.to_owned(),

@@ -372,6 +372,8 @@ fn run_spec(run: &str) -> JobSpec {
 /// A job start of `job` under `allocation`.
 fn job_start(job: &str, allocation: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job.into(),
         allocation_id: allocation.into(),
         image: IMAGE.into(),

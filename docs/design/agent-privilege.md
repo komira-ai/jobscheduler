@@ -202,6 +202,19 @@ root-owned directory with a file in it, and to `..`, one level down as well; `re
 root delete them and the targets keep their content, owner and mode). A 0700 secrets directory therefore stays 0700, and is bound from
 a path the job's ids can reach.
 
+The modes keep out another run as well as other users: each crun run is handed its files as the
+host ids of its slot's container user (the job user's first subordinate id plus `1000 + slot`), so
+no two runs that stand at once own each other's files (see "Residual risk"). Besides, each
+container is bound its own run's directory at `/run/js-files` and nothing else of the files root,
+the files root lies in no mount root, and each container has a pid namespace of its own, so
+`/proc/<pid>/root` reaches no other container's mounts. Proven over a real `crun` by
+`crun_runtime::files::secret_of_job_a_unreadable_by_job_b` (two runs at once; the second reads its
+own secret, lists only its own file, finds neither the first run's directory nor the files root by
+their host paths, and the first run's secret is in nothing it printed), and, with the first run's
+directory bound into the second, by
+`per_run_uid::a_job_cannot_open_the_secret_file_of_another_run_bound_into_it` and
+`per_run_uid::a_secret_file_widened_to_0444_is_still_refused_to_another_run`.
+
 Shape differences: B calls `hand_over` itself (it is root). A cannot give files to a subordinate
 id without `CAP_CHOWN`; A hands the directory over through `js-contain`'s give helper (the same
 helper container that gives the lease directories) and removes it through `Oci::remove_dir`,

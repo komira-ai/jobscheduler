@@ -322,6 +322,37 @@ fn a_committed_first_install_whose_unit_is_up_is_overtaken_by_an_order_from_the_
     assert_eq!(rig.record().unwrap().update, rig.fresh_record().update);
 }
 
+/// The first install's rule stays after a force (`updater.after_force = true`): a committed first
+/// install of another target whose unit is up is set aside only on the lease server's word that
+/// the order's previous agent is live. With the host lost there, it is kept, `state_invalid`, as
+/// it was: its rollback would stop the agent it started, which no other order may do.
+///
+/// Catches an after-force check that also sets aside a first install's record.
+#[test]
+fn a_committed_first_install_whose_unit_is_up_is_kept_after_a_force_with_no_live_session() {
+    let mut rig = Rig::new("hook-supersede-first-install-after-force");
+    rig.params.after_force = true;
+    let mut left = left_record(&rig);
+    left.update.previous = None;
+    left.update.previous_target = None;
+    left.link_moved = true;
+    left.start_issued = true;
+    rig.put_record(&left);
+    rig.world.seed_unit(UNIT, "active", "running");
+    rig.world.alter_host(|host| host.state = "lost".to_owned());
+    let before = rig.record_bytes();
+    let spy = Spy::new(&rig);
+    let done = spy.prepare(&rig);
+    refused_as_is(
+        &rig,
+        &done,
+        before.as_ref(),
+        &kept(&format!(
+            "the first install of {OLD} moved the link and {UNIT} is active"
+        )),
+    );
+}
+
 /// A record of another target that breaks a rule of its own (here a mark set without the one
 /// it follows from, and a unit that is not the hook's) is not one this hook wrote: it is
 /// refused as before, with no word of superseding.

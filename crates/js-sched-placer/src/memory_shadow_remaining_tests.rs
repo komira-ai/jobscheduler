@@ -18,7 +18,7 @@ use js_types::{HostId, Resources, Shape};
 use super::super::curve_room::LiveJob;
 use crate::curves::{CurveSettings, HostMemoryShadow};
 use crate::engine::jobs::OpenHost;
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{capture_targets, queued_of, teach_memory};
@@ -42,10 +42,7 @@ const NAMED: u64 = 10 * GIB;
 
 /// A host of 88 cores and 256 GiB: the scheduler never refuses a job of these tests.
 fn shape() -> Shape {
-    let caps = [("arch".to_owned(), "x86_64".to_owned())]
-        .into_iter()
-        .collect();
-    Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    capped_shape(88_000, 256 * GIB)
 }
 
 /// An engine in mode `curves` over host `a`.

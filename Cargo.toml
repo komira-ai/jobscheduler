@@ -62,6 +62,8 @@ nix = { version = "0.31.3", default-features = false }
 # macOS only (js-vmm, js-agent): the Objective-C runtime and the Foundation binding.
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+# macOS only (js-agent): Metal, for the list of the machine's GPUs.
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std"] }
 # macOS only (js-agent): OpenDirectory, for the accounts of native jobs.
 objc2-open-directory = { version = "0.3.2", default-features = false, features = ["std"] }
 # macOS only (js-vmm): the Virtualization bindings.

@@ -61,7 +61,7 @@ fn a_job_past_its_peak_is_charged_less_than_flat() {
 
 /// Asserts the sparse end: the first 24 runs end at 20 s and two last to 30 s holding 1500 MiB
 /// there, so slots 10 to 14 are reached by two runs. A job at 24 s is charged those runs' own
-/// value with the margin (1628 MiB), not flat, while the booking there stays flat; a run that
+/// value with the margin (1628 MiB), not flat, as the booking there is; a run that
 /// held 3500 MiB is charged flat there, never above it, while a new job is charged the 3728 MiB
 /// that 24 of the 26 runs held (the two heavier runs are under one in ten); and `reach` reads 2
 /// there, 26 at slot 0, and the tail slot for a slot past it. Catches a sparse slot charged flat,
@@ -76,7 +76,7 @@ fn a_slot_one_to_three_runs_reached_is_charged_their_own_value_at_most_flat() {
     assert_eq!(c.reach(0), 26);
     assert_eq!(c.reach(12), 2);
     assert_eq!(c.reach(TAIL_SLOT + 9), c.reach(TAIL_SLOT));
-    assert_eq!(c.booking(12), 4 * GIB);
+    assert_eq!(c.booking(12), margined(1500));
     assert_eq!(c.present(24_000), margined(1500));
     assert_eq!(c.remaining_max(24_000), margined(1500));
     assert_eq!(c.present(4_000), margined(1000));

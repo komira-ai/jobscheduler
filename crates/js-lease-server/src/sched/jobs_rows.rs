@@ -18,6 +18,10 @@
 //! there, is put on the registry's record of the host when the record holds no taint yet, and
 //! returned with the pass's own taints, so that its binding is written and the row deleted
 //! ([`Agents::keep_taints`]) as for a host job this server placed.
+//!
+//! Each open host carries the mount providers its agent reports down, as this server's
+//! registry holds them ([`js_registry::Registry::providers_down`]), so that a job naming one is
+//! not placed there: a host held by another server's registry carries none.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -117,16 +121,16 @@ struct Seen<'a> {
     engine: Option<&'a Shape>,
 }
 
-/// The shape the engine places the host of `row` as: the pool's booking with the claim's
-/// accelerator facts, as the registry tells the engine at a hello. `None` for a row with no
-/// booked shape, or of a pool this server does not serve.
+/// The shape the engine places the host of `row` as: the shape the registry tells the engine
+/// at a hello of the row's claim ([`js_registry::Registry::told_shape_in`]), the host's whole
+/// reported memory among it, which the engine cuts to the pool's percent itself. `None` for a
+/// row with no booked shape, or of a pool this server does not serve.
 fn engine_shape(agents: &Agents, row: &NodeRow) -> Option<Shape> {
     let record = &row.record;
-    let shape = record.shape.as_ref()?;
+    // A row with no booked shape places no host; the shape told is built from the claim.
+    record.shape.as_ref()?;
     let claim = record.claim.as_ref();
-    agents
-        .registry
-        .placement_shape_in(&record.pool, shape, claim)
+    agents.registry.told_shape_in(&record.pool, claim)
 }
 
 /// The row's view of a host, placed by the engine as `engine` ([`engine_shape`]): open when the
@@ -236,6 +240,7 @@ impl Agents {
             .into_iter()
             .map(|view| (view.id.clone(), view))
             .collect();
+        let mut down = self.registry.providers_down();
         let mut offered = Offered::default();
         for (host, taint) in taints {
             let taint_of = |job: &JobId| Taint {
@@ -304,6 +309,7 @@ impl Agents {
                 capacity: Some(capacity),
                 quota_disk_bytes: capabilities.and_then(quota_default),
                 start_fence: capabilities.is_some_and(reports_start_fence),
+                providers_down: down.remove(host).unwrap_or_default(),
             };
             offered.open.insert(host.clone(), offer);
         }

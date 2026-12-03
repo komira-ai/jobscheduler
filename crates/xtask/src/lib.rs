@@ -138,16 +138,15 @@
 //!   --before <commit> --attempt <n> --github-output <file>` ([`queue_run`]): whether a push to
 //!   main takes the result of the merge queue's run that passed the same tree, instead of running
 //!   the jobs again.
-//! - `gen-job-surface --out <dir> [--descriptor <path>] [--check]` ([`job_surface`]): the job
-//!   commands of `js` and the methods of `js_client::jobs::JobClient`, rendered from the job
-//!   service's descriptor set into the two checked-in files, and the generated blocks of
-//!   `docs/http-gateway.md` (its route table and the paragraph that says which calls the
-//!   server serves); `--check` fails naming a file that is not current (docs/job-surface.md).
-//! - `gen-report [--root <dir>] [--check]` ([`report`]): the generated table of the technical
-//!   report, `docs/report/jobscheduler.html` (the section 8 rows of the design and the scenarios
-//!   of `docs/simulation.md` that cover them); `--check` also fails on a crate, path, test,
-//!   constant or metric the report quotes that the tree does not have. The test
-//!   `cargo test -p xtask --test report` runs the check on this tree.
+//! - `gen-job-surface --out <dir> [--descriptor <path>]` ([`job_surface`]): the job commands
+//!   of `js`, the methods of `js_client::jobs::JobClient` and the page that says how they are
+//!   generated, rendered from the job service's descriptor set by js-job-surface into a
+//!   directory outside the source tree, to read them. The builds of js-client and js-cli write
+//!   the same files into their own output directories.
+//! - `check-report [--root <dir>]` ([`report`]): fails on a crate, path, anchor, test,
+//!   constant or metric the technical report, `docs/report/jobscheduler.html`, quotes that the
+//!   tree does not have, and writes nothing. The test `cargo test -p xtask --test report` runs
+//!   it on this tree.
 //! - [`doc_refs`]: every `js` command the runbooks show and every `/v1/` route they and
 //!   `docs/http-gateway.md` name exists, used by the `doc_refs` test rather than a verb:
 //!   `cargo test -p xtask --test doc_refs`.
@@ -290,9 +289,9 @@ pub enum Error {
     /// The machine image recipes could not be made.
     #[error("image-recipe: {0}")]
     Image(#[from] image::Error),
-    /// The job surface could not be generated, or the checked-in files are not current.
+    /// The job surface could not be generated or written.
     #[error(transparent)]
-    JobSurface(#[from] job_surface::GenError),
+    JobSurface(#[from] job_surface::Error),
     /// The report's generated block could not be written, or the report does not hold to the
     /// tree.
     #[error(transparent)]
@@ -499,12 +498,11 @@ enum Verb {
     /// Merge the raw coverage profiles at the top of a directory into one indexed profile,
     /// with the toolchain's llvm-profdata.
     MergeProfiles(merge_profiles::Args),
-    /// Render the job commands of js and the job client's methods from the job service's
-    /// descriptor set, or with `--check` fail when the checked-in files differ.
+    /// Render the job commands of js, the job client's methods and their page from the job
+    /// service's descriptor set into a directory outside the source tree.
     GenJobSurface(job_surface::Args),
-    /// Render the technical report's table of section 8 rows and their scenarios, or with
-    /// `--check` fail when it is stale or the report quotes what the tree does not have.
-    GenReport(report::Args),
+    /// Fail when the technical report quotes what the tree does not have.
+    CheckReport(report::Args),
     /// Write the build descriptions of the linux-x86_64 and linux-arm64 machine images, and the
     /// cloud-init seed that builds each one (no network: every archive is pinned).
     ImageRecipe(image::Args),
@@ -733,7 +731,7 @@ fn run(cli: Cli) -> Result<String, Error> {
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),
         Verb::MergeProfiles(args) => Ok(merge_profiles::run(&args)?),
         Verb::GenJobSurface(args) => Ok(job_surface::run(&args)?),
-        Verb::GenReport(args) => Ok(report::run(&args)?),
+        Verb::CheckReport(args) => Ok(report::run(&args)?),
         Verb::ImageRecipe(args) => Ok(image::run(&args)?),
         Verb::Channels { verb } => Ok(channels::run(verb)?.join("\n")),
         Verb::Pkg { verb } => Ok(match verb {

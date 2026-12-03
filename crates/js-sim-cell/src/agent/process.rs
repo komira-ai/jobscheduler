@@ -10,6 +10,13 @@
 //! lease, so every hello and heartbeat lists no run (`held`) and sends no run result
 //! (`results`), and an acknowledgement of a run's result in a reply is ignored.
 //!
+//! A real agent bounds its jobs by the server's silence: its hello reports the capability
+//! [`SILENCE_BOUND_CAPABILITY`], a 200 welcome or a 200 heartbeat answer is the moment it
+//! last heard the server (no other answer is), and each welcome hands its lifecycle the
+//! limit it carries. A welcome whose limit the lifecycle refuses (the agent's stop grace
+//! leaves it no room) is read as a welcome that does not validate. A fake agent reports
+//! no such capability and stops no job for silence.
+//!
 //! The whole-host handshake ([`Exclusive`]) is the session's, for both agents: neither
 //! knows it. The phase of every hello and heartbeat, its ready report and its refusal come
 //! from it, and a reply's `exclusive` is handed to it before the reply's commands.
@@ -19,8 +26,8 @@ use std::time::Duration;
 
 use js_agent::{BASE, REQUEST_LIMIT};
 use js_agent_wire::{
-    Ack, Command, Heartbeat, HeartbeatReply, Hello, ProtocolRange, RETRY_AFTER_CAP, Welcome,
-    WireShape, refusal,
+    Ack, Command, Heartbeat, HeartbeatReply, Hello, ProtocolRange, RETRY_AFTER_CAP,
+    SILENCE_BOUND_CAPABILITY, Welcome, WireShape, refusal,
 };
 use js_jobs::JobId;
 use js_types::Resources;
@@ -251,6 +258,10 @@ impl Process {
     }
 
     fn hello(&mut self, spec: &AgentSpec, io: &mut Io) {
+        let mut capabilities = spec.capabilities.clone();
+        if self.real.is_some() {
+            capabilities.insert(SILENCE_BOUND_CAPABILITY.to_owned(), "true".to_owned());
+        }
         let hello = Hello {
             agent_process: Some(self.id.clone()),
             protocol: ProtocolRange::THIS,
@@ -261,7 +272,7 @@ impl Process {
             agent_start_secs: None,
             instance: spec.instance.clone(),
             shape: WireShape::from_resources(&spec.capacity),
-            capabilities: spec.capabilities.clone(),
+            capabilities,
             gpu_devices: Vec::new(),
             labels: spec.labels.clone(),
             phase: self.exclusive.phase(),
@@ -315,6 +326,7 @@ impl Process {
             exclusive_refused: refused,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: listing.held.clone(),
             retired_jobs: listing.retired.clone(),
             log_grant_state: None,
@@ -370,11 +382,13 @@ impl Process {
     fn welcomed(&mut self, body: &str, hello_interval: Duration, io: &mut Io) {
         let welcome = serde_json::from_str::<Welcome>(body)
             .ok()
-            .filter(|welcome| welcome.validate().is_ok());
+            .filter(|welcome| welcome.validate().is_ok())
+            .filter(|welcome| self.take_silence_limit(welcome));
         let Some(welcome) = welcome else {
             io.bump(Counter::ReplyInvalid);
             return io.arm_tick(hello_interval);
         };
+        self.heard(io.now);
         let interval = Duration::from_millis(welcome.heartbeat_interval_ms);
         self.session = Some(Session {
             epoch: welcome.epoch,
@@ -387,9 +401,28 @@ impl Process {
         io.arm_tick(interval);
     }
 
+    /// Hands a real agent's lifecycle the limit `welcome` carries (none clears it); returns
+    /// whether it took it. A fake agent has no lifecycle and takes any.
+    fn take_silence_limit(&mut self, welcome: &Welcome) -> bool {
+        let limit = welcome.silence_limit_ms.map(Duration::from_millis);
+        self.real
+            .as_mut()
+            .is_none_or(|real| real.set_silence_limit(limit))
+    }
+
+    /// The server was heard at `at`: a real agent's lifecycle counts its job bound from it.
+    fn heard(&self, at: FarmTime) {
+        if let Some(real) = &self.real {
+            real.heard(at);
+        }
+    }
+
     fn beat_answered(&mut self, answer: Answer, spec: &AgentSpec, io: &mut Io) {
         match answer.status {
-            200 => self.read(answer.id, answer.body, &spec.capacity, io),
+            200 => {
+                self.heard(io.now);
+                self.read(answer.id, answer.body, &spec.capacity, io);
+            }
             409 => {
                 if is_code(&answer.body, refusal::UNKNOWN_HOST) {
                     io.bump(Counter::UnknownHost);

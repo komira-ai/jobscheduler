@@ -15,7 +15,8 @@
 //!
 //! The fake does not tell the attempts of a run apart: a call is scripted, and logged, by its
 //! kind, run and index, as a provider that does not read attempts sees it. The attempt of
-//! every call sent is kept beside the log ([`FakeProviders::attempts`]).
+//! every call sent is kept beside the log ([`FakeProviders::attempts`]), and so is the
+//! principal class it named ([`FakeProviders::principals`]).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -25,7 +26,7 @@ use std::rc::Rc;
 
 use js_agent::lifecycle::{Config, Lifecycle, MountRoots, ProviderAnswer, ProviderCall, Providers};
 use js_agent_wire::{
-    HeldState, JobMount, JobStartSpec, Layer, MountMode, MountSource, Propagation,
+    HeldState, JobMount, JobStartSpec, Layer, MountMode, MountSource, PrincipalClass, Propagation,
 };
 
 use super::fake::{FakeRuntime, Log, ManualClock};
@@ -62,6 +63,8 @@ struct State {
     lost: ProviderAnswer,
     /// Each call sent, as its log line, with its attempt (a sweep: each kept run's).
     attempts: Vec<(String, Vec<u64>)>,
+    /// Each call sent, as its log line, with the principal class it named (a sweep: none).
+    principals: Vec<(String, Option<PrincipalClass>)>,
 }
 
 /// The providers of a test: the names the agent was given, and what each call is answered.
@@ -79,6 +82,7 @@ pub fn prepare(run_id: &str, index: u32, reference: &str, mode: MountMode) -> Pr
         index,
         reference: reference.to_owned(),
         mode,
+        principal: None,
     }
 }
 
@@ -88,6 +92,7 @@ pub fn mount(run_id: &str, index: u32) -> ProviderCall {
         run_id: run_id.to_owned(),
         attempt: 0,
         index,
+        principal: None,
     }
 }
 
@@ -97,6 +102,7 @@ pub fn release(run_id: &str, index: u32) -> ProviderCall {
         run_id: run_id.to_owned(),
         attempt: 0,
         index,
+        principal: None,
     }
 }
 
@@ -122,6 +128,16 @@ fn attempts_of(call: &ProviderCall) -> Vec<u64> {
     }
 }
 
+/// The principal class `call` names: its own, none for a sweep.
+fn principal_of(call: &ProviderCall) -> Option<PrincipalClass> {
+    match call {
+        ProviderCall::Prepare { principal, .. }
+        | ProviderCall::Mount { principal, .. }
+        | ProviderCall::Release { principal, .. } => *principal,
+        ProviderCall::Sweep { .. } => None,
+    }
+}
+
 /// What a call is answered when nothing is scripted: it succeeds, but for `Mount`, which has
 /// no directory to give.
 fn default_answer(call: &ProviderCall) -> ProviderAnswer {
@@ -141,6 +157,7 @@ impl FakeProviders {
             held: None,
             lost: not_prepared(),
             attempts: Vec::new(),
+            principals: Vec::new(),
         };
         Self {
             state: Rc::new(RefCell::new(state)),
@@ -226,6 +243,17 @@ impl FakeProviders {
             .collect()
     }
 
+    /// The principal class named by each call sent whose log line begins `provider <kind> `, in
+    /// order (none for a call that named none).
+    pub fn principals(&self, kind: &str) -> Vec<Option<PrincipalClass>> {
+        let prefix = format!("provider {kind} ");
+        let state = self.state.borrow();
+        let sent = state.principals.iter();
+        sent.filter(|(line, _)| line.starts_with(&prefix))
+            .map(|(_, principal)| *principal)
+            .collect()
+    }
+
     /// What the log says of a call that was sent.
     fn line(&self, provider: &str, call: &ProviderCall) -> String {
         match call {
@@ -282,7 +310,10 @@ impl Providers for FakeProviders {
             let line = self.line(provider, call);
             self.log.borrow_mut().push(line.clone());
             let attempts = attempts_of(call);
-            self.state.borrow_mut().attempts.push((line, attempts));
+            let principal = principal_of(call);
+            let mut state = self.state.borrow_mut();
+            state.principals.push((line.clone(), principal));
+            state.attempts.push((line, attempts));
         }
         let mut state = self.state.borrow_mut();
         let (_, _, run, index) = key_of(provider, call);

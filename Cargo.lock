@@ -1159,8 +1159,10 @@ dependencies = [
  "js-update-hook",
  "js-vm-lease",
  "libc",
+ "nix 0.31.3",
  "objc2",
  "objc2-foundation",
+ "objc2-metal",
  "objc2-open-directory",
  "plist",
  "prost",
@@ -1321,6 +1323,7 @@ dependencies = [
  "hyper",
  "js-client",
  "js-conformance",
+ "js-job-surface",
  "js-proto",
  "js-testkit",
  "prost",
@@ -1341,6 +1344,7 @@ dependencies = [
  "hyper-util",
  "js-agent-wire",
  "js-conformance",
+ "js-job-surface",
  "js-proto",
  "js-testkit",
  "nix 0.31.3",
@@ -1512,6 +1516,17 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "js-job-surface"
+version = "0.1.0"
+dependencies = [
+ "js-proto",
+ "js-testkit",
+ "prost",
+ "prost-types",
+ "thiserror",
 ]
 
 [[package]]
@@ -2453,6 +2468,17 @@ dependencies = [
  "bitflags",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-metal"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -4240,11 +4266,13 @@ dependencies = [
  "js-client",
  "js-elastic",
  "js-handover-check",
+ "js-job-surface",
  "js-lease-server",
  "js-mac-provision",
  "js-oci",
  "js-proto",
  "js-testkit",
+ "js-types",
  "js-update-hook",
  "lzma-rs",
  "md-5",

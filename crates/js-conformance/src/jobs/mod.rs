@@ -62,7 +62,8 @@
 //!   `NOT_FOUND` `unknown-job`.
 //! - Every refusal has its stable code and message: `NOT_FOUND` `unknown-job` for an id no
 //!   job has, `INVALID_ARGUMENT` `field: jobId` for a malformed id in a read or cancel,
-//!   `INVALID_ARGUMENT` `field: spec.jobId` for one in a submit, `INVALID_ARGUMENT`
+//!   `INVALID_ARGUMENT` `field: spec.jobId: <fault>` for one in a submit (the fault names the
+//!   length or the offset of the first byte outside the alphabet, never the id), `INVALID_ARGUMENT`
 //!   `field: spec` for a submit without a spec, and `INVALID_ARGUMENT` with the refusal
 //!   `WALL_TIME_NOT_POSITIVE` for a wall limit that is absent or 0.
 //! - The job records the name of the client that submitted it ([`JobHarness::client_name`],

@@ -13,7 +13,7 @@ use axum::http::{Request, Response};
 use js_sim_cell::server::CLIENT_TOKEN;
 use js_sim_cell::{
     CallKind, ClientEvent, ClientPort, Front, HowEnded, ItemId, JobFront, SIM_RUN_IMAGE,
-    ServerSpec, Shape, Work,
+    ServerSpec, Shape, Work, item_of_job,
 };
 use js_types::sched::FarmTime;
 use js_types::{HostId, Resources};
@@ -64,7 +64,7 @@ impl ClientPort for Scripted {
 /// Polls `front` at `at` (virtual milliseconds) with `answers` as the server's, which must
 /// all be taken; returns the events heard, the calls made and their bodies.
 fn poll(
-    front: &mut JobFront,
+    front: &mut dyn Front,
     at: u64,
     answers: Vec<(u16, Value)>,
 ) -> (Vec<ClientEvent>, Vec<String>, Vec<Value>) {
@@ -415,4 +415,64 @@ fn each_kind_of_call_has_its_own_name() {
     let kinds = [CallKind::Queue, CallKind::Read, CallKind::Cancel];
     let names: Vec<&str> = kinds.into_iter().map(CallKind::name).collect();
     assert_eq!(names, ["queue", "read", "cancel"]);
+}
+
+/// Asserts that a front made by `JobFront::rerunning_lost` hears no end for an item whose
+/// job reads lost: the same poll reports the placement and the start it read, no terminal;
+/// at the next poll it submits the same work under the id `sim-job-0-run-1` (the same image
+/// and the same one argument), reads that job, and reports the new host; and when that job
+/// succeeds the item ends `Succeeded` and is released, with the item's own number still
+/// naming it. Catches a lost job reported to the client as the item's end, a run again
+/// under the old id (which the service would answer as the same lost job), and a body of
+/// the new job that is not the item's work.
+#[test]
+fn a_rerunning_front_submits_a_lost_job_again_under_a_new_id_and_hears_no_end() {
+    let spec = ServerSpec::registered_pool("burst", Shape::gpu_host(), 1);
+    let mut front = JobFront::rerunning_lost().make(&spec);
+    front.submit(ItemId(0), &Work::run_for(RUN), FarmTime::default());
+
+    let lost = vec![accepted(), job("JOB_STATE_LOST", Some("h000"), true)];
+    let (heard, calls, first) = poll(&mut *front, 0, lost);
+    assert_eq!(heard, [placed(), ClientEvent::Started]);
+    assert_eq!(calls, ["POST /v1/jobs", "GET /v1/jobs/sim-job-0"]);
+
+    let again = vec![accepted(), job("JOB_STATE_RUNNING", Some("h001"), true)];
+    let (heard, calls, second) = poll(&mut *front, POLL_MS, again);
+    let other = ClientEvent::Placed {
+        host: HostId::new("h001").expect("a host id"),
+    };
+    assert_eq!(heard, [other]);
+    assert_eq!(calls, ["POST /v1/jobs", "GET /v1/jobs/sim-job-0-run-1"]);
+    assert_eq!(second[0]["spec"]["jobId"], "sim-job-0-run-1");
+    let mut same = second[0].clone();
+    same["spec"]["jobId"] = first[0]["spec"]["jobId"].clone();
+    assert_eq!(same, first[0]);
+
+    let done = vec![job("JOB_STATE_SUCCEEDED", Some("h001"), true), result()];
+    let (heard, calls, _) = poll(&mut *front, 2 * POLL_MS, done);
+    assert_eq!(
+        heard,
+        [terminal(HowEnded::Succeeded), ClientEvent::Released]
+    );
+    assert_eq!(
+        calls,
+        [
+            "GET /v1/jobs/sim-job-0-run-1",
+            "GET /v1/jobs/sim-job-0-run-1/result"
+        ]
+    );
+    assert_eq!(front.next_poll(), None, "the item is done");
+}
+
+/// Asserts that a job id names its item whether it is the item's first job or a run again of
+/// it, and that an id of neither shape names none. Catches a run again counted as no item's,
+/// which the invariant of one running job per item and the cordon's reading of a cancel would
+/// then skip.
+#[test]
+fn a_job_id_names_its_item_whether_the_job_is_the_first_or_a_run_again() {
+    assert_eq!(item_of_job("sim-job-7"), Some(ItemId(7)));
+    assert_eq!(item_of_job("sim-job-7-run-2"), Some(ItemId(7)));
+    assert_eq!(item_of_job("sim-job-x"), None);
+    assert_eq!(item_of_job("sim-job-x-run-1"), None);
+    assert_eq!(item_of_job("other-7"), None);
 }

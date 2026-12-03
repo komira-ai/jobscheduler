@@ -4,11 +4,12 @@
 //! order and compute the taint by the same [`taint_after`], so the two cannot answer
 //! differently for one state.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::PoisonError;
 
 use js_agent_wire::refusal as refusal_code;
-use js_agent_wire::{Heartbeat, HeartbeatReply, Outcome, Taint};
+use js_agent_wire::{Heartbeat, HeartbeatReply, HeldState, Outcome, Taint};
 use js_provider::HostBook;
 use js_types::HostId;
 use js_types::Timestamp;
@@ -64,8 +65,31 @@ pub(super) fn agent_made(taint: &Taint) -> bool {
 /// (`tainted`) in it is older than the word the registry holds, and is not acted on. A beat
 /// without a sequence number (an agent that predates it) is never overtaken, and one taken
 /// when the session had no sequence number yet overtakes nothing.
-fn overtaken(record: &Record, heartbeat: &Heartbeat) -> bool {
+pub(super) fn overtaken(record: &Record, heartbeat: &Heartbeat) -> bool {
     matches!((heartbeat.seq, record.last_seq), (Some(seq), Some(last)) if seq <= last)
+}
+
+/// The mount providers `record`'s host holds down once it has taken `heartbeat`: the list the
+/// beat carries ([`Heartbeat::providers_down`]), which replaces the one held; the one held for a
+/// beat that carries none (nothing changed) and for a late one ([`overtaken`]), whose list is
+/// older than the one held.
+pub(super) fn providers_down_after(record: &Record, heartbeat: &Heartbeat) -> BTreeSet<String> {
+    match &heartbeat.providers_down {
+        Some(down) if !overtaken(record, heartbeat) => down.iter().cloned().collect(),
+        _ => record.providers_down.clone(),
+    }
+}
+
+/// What each job `heartbeat` lists as running holds now, in bytes, by job id, as the agent
+/// reported it ([`js_agent_wire::HeldJob::memory_bytes`]): a job in another state, or one
+/// reported with no memory, is left out.
+pub(super) fn jobs_memory(heartbeat: &Heartbeat) -> BTreeMap<String, u64> {
+    let running = heartbeat
+        .jobs
+        .iter()
+        .filter(|job| job.state == HeldState::Running);
+    let held = running.filter_map(|job| Some((job.job_id.clone(), job.memory_bytes?)));
+    held.collect()
 }
 
 /// Whether `heartbeat` ends the taint `record` holds, in one of two ways. The agent says it
@@ -330,6 +354,7 @@ mod tests {
             exclusive_refused: None,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: Vec::new(),
             retired_jobs: Vec::new(),
             log_grant_state: None,

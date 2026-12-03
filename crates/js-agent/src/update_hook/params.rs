@@ -3,10 +3,10 @@
 //! The package manifest's `[params]` table is opaque to the updater: it checks that every value
 //! is a scalar and writes the table to a file. The file is TOML, a flat table of scalars. The
 //! updater adds reserved keys ([`PROMOTION_CEILING_KEY`], the staged and previous release, the
-//! versions and [`ARTIFACT_DIGEST_KEY`]). The keys the manifest gives are [`KEYS`]; every one is
-//! required, and any other scalar key is ignored (so a table of an earlier release that still
-//! names `helper_unit` or `socket_group`, the retired root helper's job and socket group, is
-//! read as it is without them):
+//! versions, [`ARTIFACT_DIGEST_KEY`] and, after a force, [`AFTER_FORCE_KEY`]). The keys the
+//! manifest gives are [`KEYS`]; every one is required, and any other scalar key is ignored (so a
+//! table of an earlier release that still names `helper_unit` or `socket_group`, the retired
+//! root helper's job and socket group, is read as it is without them):
 //!
 //! - `unit`, `state_dir`, `runtime` and the five `*_timeout_secs` and `verify_deadline_secs`:
 //!   the [`Settings`] (the unit the hook manages, its record's directory, the runtime the agent
@@ -58,6 +58,13 @@ pub use js_update_hook::POLL_SECS;
 /// The shortest cordon lease: three polls, so that a renewal (due when less than half of it is
 /// left) always has polls to be made in.
 pub const MIN_CORDON_LEASE_SECS: u64 = 3 * POLL_SECS;
+
+/// The reserved key that says a force switched the package since the hook last ran a step to its
+/// exit: `true` on every step of the next update after a force, until the hook has run one of
+/// them to an exit; absent (read as `false`) otherwise. A force chose the release that runs, so
+/// `prepare` sets aside a record of another target that the force has left without asking the
+/// lease server for the agent's session (see `step::supersede`).
+pub const AFTER_FORCE_KEY: &str = "updater.after_force";
 
 /// The reserved key: the digest of the verified artifact, `sha256:` and 64 lowercase hex
 /// digits. The updater sets it for every step.
@@ -176,6 +183,9 @@ pub enum ParamsError {
     /// The artifact digest is not `sha256:` and 64 lowercase hex digits.
     #[error("params key {0:?} must be sha256: and 64 lowercase hex digits")]
     NotDigest(String),
+    /// A key this hook reads as a boolean is not one.
+    #[error("params key {0:?} must be true or false")]
+    NotBoolean(String),
     /// A key that must be positive is zero.
     #[error("params key {0:?} must not be zero")]
     Zero(String),
@@ -293,6 +303,9 @@ pub struct Params {
     /// on a file system apart from the state root's, mounted on its parent. Only a launchd host
     /// is set up so.
     pub scratch_root: Option<PathBuf>,
+    /// Whether a force switched the package since the hook last ran a step to its exit
+    /// (`updater.after_force`); `false` when the key is absent.
+    pub after_force: bool,
 }
 
 impl Params {
@@ -343,6 +356,7 @@ impl Params {
             previous_version: string_of(&table, PREVIOUS_VERSION_KEY)?,
             state_root: required_path(&table, STATE_ROOT_KEY)?,
             scratch_root: None,
+            after_force: boolean(&table, AFTER_FORCE_KEY)?.unwrap_or(false),
         };
         let scratch_root = scratch_root_of(&table, &params.state_root)?;
         Ok(Params {
@@ -507,6 +521,18 @@ pub(super) fn seconds(table: &toml::Table, key: &str) -> Result<Option<u64>, Par
                 .as_integer()
                 .and_then(|n| u64::try_from(n).ok())
                 .ok_or_else(|| ParamsError::NotSeconds(key.to_owned()))
+        })
+        .transpose()
+}
+
+/// `key` as a boolean; `None` when it is absent.
+fn boolean(table: &toml::Table, key: &str) -> Result<Option<bool>, ParamsError> {
+    table
+        .get(key)
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| ParamsError::NotBoolean(key.to_owned()))
         })
         .transpose()
 }

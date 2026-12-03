@@ -1,4 +1,4 @@
-//! [`Fs`]: the directory of the runs' mounts and the roots opened when the agent starts, the
+//! [`Fs`]: the directory of the runs' mounts and the roots checked when the agent starts, the
 //! lookups of host paths on the pool, an assembly asked once and taken once, a discard, and
 //! the check after a job, with the fakes of [`super::tests`].
 
@@ -19,7 +19,7 @@ use crate::pool::Poll;
 use crate::pool::THREADS;
 
 /// The file systems of a test: the mounts in `dir`, the roots `data` (read-write) and `ro`.
-fn open(dir: &TestDir, paths: Paths) -> (Fs, Arc<Mounts>) {
+pub(super) fn open(dir: &TestDir, paths: Paths) -> (Fs, Arc<Mounts>) {
     let (data, ro) = (dir.path().join("data"), dir.path().join("ro"));
     for root in [&data, &ro] {
         fs::create_dir_all(root.join("tree/sub")).expect("a root");

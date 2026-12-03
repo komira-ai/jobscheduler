@@ -21,10 +21,17 @@
 //!    allocation is read once, from its `node/` row; a host that has none, which the provider's
 //!    removal of it left ([`Rows`]), has its allocations freed and its jobs lost, or queued for
 //!    their next attempt when their retry policy leaves one, each in a commit that checks the
-//!    row is still absent (design `multi-instance.md`, G6).
+//!    row is still absent (design `multi-instance.md`, G6). Every host is read before any is
+//!    settled: when more than one host, and more than half of the hosts that hold a live
+//!    allocation, read absent, the store's rows are wrong rather than the hosts, and the pass
+//!    settles none of them (the brake, [`job_loss::brakes`]): it logs them at error, counts
+//!    the pass and sets the gauge of held hosts, until rows come back or an operator settles
+//!    a host by name ([`job_loss::settle_absent`]).
 //! 3. **End the jobs of a host silent past the limit** ([`job_loss::lose_silent`]): a host
-//!    whose `node/` row was last heard the server's `silence_limit` (10 minutes by default) or
-//!    more before `now` has its placed, starting and running jobs ended as lost, with the cause
+//!    whose `node/` row was last heard the limit the row holds (the server's `silence_limit`,
+//!    30 minutes by default, as its last welcome sent it to an agent that reports
+//!    `silence-bound`; a row without one is never judged) or more before `now` has its placed,
+//!    starting and running jobs ended as lost, with the cause
 //!    `host-silent` and no retry, their allocations moved to releasing, not freed. It comes
 //!    after the second step, so a host both absent and silent is settled as absent.
 //!
@@ -44,7 +51,8 @@
 //! server's [`SilenceFloor`]: the store's time when this server's pass first read the store's
 //! clock after the server booted or after a pass that failed. A host is never judged silent for
 //! a time no server could hear it or the store could not be read: after any such outage each
-//! host has the whole limit to be heard again. See [`crate::job_loss`] for why no job runs
+//! host has the whole limit to be heard again. The agent stops its own jobs before the limit,
+//! so by the time the pass ends a host's jobs the agent has stopped them. See [`crate::job_loss`] for why no job runs
 //! twice.
 //!
 //! The pass holds each queue-wait and start deadline to at least the job's deadline floor,
@@ -93,10 +101,13 @@ pub(crate) struct Passed {
     pub(crate) lost: Vec<JobId>,
     /// The jobs lost because their host was silent past the server's `silence_limit`.
     pub(crate) silent: Vec<JobId>,
+    /// The hosts read absent that the brake on mass absence kept from settlement
+    /// ([`job_loss::brakes`]), in id order: counted in the pass's log line, not a change.
+    pub(crate) braked: Vec<HostId>,
 }
 
 impl Passed {
-    /// Whether the pass changed nothing.
+    /// Whether the pass changed nothing (hosts the brake held are no change).
     fn is_empty(&self) -> bool {
         self.unprepared.is_empty()
             & self.expired.is_empty()
@@ -123,15 +134,15 @@ pub(crate) fn run(
     let unprepared = job_whole::expire_prepares(jobs, rules, now, metrics)?;
     let expired = job_expiry::expire(jobs, limits, now, metrics)?;
     let deleted = jobs.tick()?;
-    let lost = job_loss::lose_absent(jobs, observer, metrics)?;
-    let silence = (limits.silence_limit, floor);
-    let silent = job_loss::lose_silent(jobs, silence, now, metrics)?;
+    let job_loss::AbsentPass { lost, braked } = job_loss::lose_absent(jobs, observer, metrics)?;
+    let silent = job_loss::lose_silent(jobs, floor, now, metrics)?;
     Ok(Passed {
         unprepared,
         expired,
         deleted,
         lost,
         silent,
+        braked,
     })
 }
 
@@ -243,6 +254,7 @@ impl Agents {
                         deleted = passed.deleted.len(),
                         lost = passed.lost.len(),
                         silent = passed.silent.len(),
+                        braked = passed.braked.len(),
                         "the job pass ended or deleted jobs"
                     );
                 }
@@ -316,3 +328,7 @@ mod forget_tests;
 #[cfg(test)]
 #[path = "job_pass_silence_tests.rs"]
 mod silence_tests;
+
+#[cfg(test)]
+#[path = "job_pass_brake_tests.rs"]
+mod brake_tests;

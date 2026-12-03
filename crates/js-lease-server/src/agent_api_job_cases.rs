@@ -26,6 +26,8 @@ async fn a_start_is_resent_until_listed() {
     let mut agent = FakeAgent::new("host-a");
     let id = rig.place("job-a", "host-a");
     let expected = JobStartSpec {
+        egress_class: None,
+        principal: Some(js_agent_wire::PrincipalClass::Untrusted),
         job_id: "job-a".to_owned(),
         allocation_id: rig.allocation(&id).allocation_id.to_string(),
         image: image(),
@@ -104,7 +106,7 @@ async fn a_listed_job_the_store_holds_no_record_of_is_kept_and_a_lost_one_is_sto
         agent.hold(id, &allocation, HeldState::Running);
         lost.push(job);
     }
-    let long = "x".repeat(70);
+    let long = "x".repeat(101);
     agent.hold("ghost", "00", HeldState::Running);
     agent.hold(&long, "00", HeldState::Starting);
     let before = rig.commits();
@@ -567,6 +569,48 @@ async fn a_job_naming_a_provider_is_started_only_on_a_host_that_reports_it() {
     let sent = starts(&reply);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].job_id, fitting.id.to_string());
+}
+
+/// The heartbeat of `agent`'s host listing `down` as its providers down (`None`: the field left
+/// out), answered by the route, then the placement pass it pokes.
+async fn beat_down(rig: &super::job_rig::Rig, agent: &FakeAgent, down: Option<&[&str]>) {
+    let mut sent = rig.heartbeat(agent, None);
+    sent.providers_down = down.map(|names| names.iter().map(|name| (*name).to_owned()).collect());
+    let body = Bytes::from(serde_json::to_vec(&sent).unwrap());
+    rig.beat_body(body, None).await.unwrap();
+    crate::poller::poked_pass(&rig.agents).await;
+}
+
+/// A host whose agent reports its provider `tierstore` down (its mount answered `ENOTCONN`)
+/// takes no job that names `tierstore` while a job that names none is placed on it; a beat that
+/// leaves the field out keeps the report; a beat that lists no provider ends it, and the waiting
+/// job is placed there then. It catches a server that goes on placing provider jobs on a host
+/// whose mount is dead (each start fails `input-unavailable`), one that closes the whole host for
+/// it, and one that reads an unchanged beat as the provider serving again.
+#[tokio::test]
+async fn a_host_whose_provider_is_down_takes_no_job_naming_it_until_it_serves_again() {
+    let mut rig = placing_rig("provider_down");
+    rig.register_mount_providers("host-c", &["tierstore"]);
+    let agent = FakeAgent::new("host-c");
+    beat_down(&rig, &agent, Some(&["tierstore"])).await;
+    let queue = |id: &str, spec: js_jobs::JobSpec| {
+        let id = Some(JobId::parse(id).unwrap());
+        let new = NewJob {
+            id,
+            spec,
+            priority: 0,
+            client: None,
+        };
+        rig.jobs.insert_queued(new).unwrap().record.id
+    };
+    let provided = queue("job-p", provider_spec(&["tierstore"]));
+    let plain = queue("job-q", spec());
+    beat_down(&rig, &agent, None).await;
+    assert_eq!(rig.allocation(&plain).host.as_str(), "host-c");
+    assert_eq!(rig.job(&provided).state, JobState::Queued);
+    assert!(rig.jobs.get_allocation(&provided).unwrap().is_none());
+    beat_down(&rig, &agent, Some(&[])).await;
+    assert_eq!(rig.allocation(&provided).host.as_str(), "host-c");
 }
 
 /// A job spec that names the Xcode build `build`, as a submit records it.

@@ -82,13 +82,15 @@ impl MountCalls for Calls {
 /// A call that names ids (`search` or `give`), and the uid and gid it names.
 type Noted = (&'static str, (u32, u32));
 
-/// The reads of host paths: the kernel's lookups, a search that passes, and a check whose
-/// answer is `gone` (the kernel's when none), which waits for a word when `hold` is set and
-/// panics when `panics` is. The ids each search is made as and each handover gives to are
-/// recorded in `ids` (`search` or `give`, and the uid and gid); nothing is given away.
+/// The reads of host paths: the kernel's lookups (each answered `lookups_gone` when set, as
+/// beneath a mount that died), a search that passes, and a check whose answer is `gone` (the
+/// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is.
+/// The ids each search is made as and each handover gives to are recorded in `ids` (`search`
+/// or `give`, and the uid and gid); nothing is given away.
 #[derive(Debug, Default)]
 struct Paths {
     gone: Option<i32>,
+    lookups_gone: Option<i32>,
     hold: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     panics: bool,
     ids: Arc<Mutex<Vec<Noted>>>,
@@ -102,7 +104,13 @@ impl Paths {
 
 impl PathCalls for Paths {
     fn open_beneath(&self, dir: BorrowedFd<'_>, rest: &Path) -> Result<OwnedFd, ResolveError> {
-        Kernel.open_beneath(dir, rest)
+        match self.lookups_gone {
+            Some(errno) => Err(ResolveError::Unavailable {
+                path: rest.to_owned(),
+                source: io::Error::from_raw_os_error(errno),
+            }),
+            None => Kernel.open_beneath(dir, rest),
+        }
     }
     fn search_as(&self, _: &Path, ids: (u32, u32)) -> io::Result<()> {
         self.noted("search", ids);
@@ -404,6 +412,39 @@ fn a_root_of_layers_alone_runs_its_command_with_the_default_path() {
     assert!(pins(&node, &id.0).is_empty());
     runtime.wait_ended(&id);
     runtime.remove(&id).expect("removed");
+}
+
+/// Proves a lookup answered `ENOTCONN` beneath a mount root (a FUSE mount whose server died)
+/// refuses the start `input-unavailable` and makes the root gone for the runtime, named with
+/// the kernel's answer, and that a runtime whose roots answer has none gone. Catches a dead
+/// mount the runtime keeps to itself, so the agent takes every start that needs it.
+#[test]
+fn a_lookup_answered_enotconn_makes_its_root_gone() {
+    let node = Node::new("layered-gone");
+    let calls = Arc::new(Calls::default());
+    let mut runtime = open(settings(&node, &calls, Paths::default()));
+    assert!(runtime.gone_roots(5000).is_empty());
+    drop(runtime);
+    let dead = Paths {
+        lookups_gone: Some(libc::ENOTCONN),
+        ..Paths::default()
+    };
+    let mut runtime = open(settings(&node, &calls, dead));
+    let spec = node.job("l6-gone", 60_000);
+    let Body::Container { image, .. } = &spec.body else {
+        panic!("a container");
+    };
+    let fs = job_fs(&node);
+    let refused = settled(|| runtime.resolve_fs(&spec.run_id, image, &fs, 5000));
+    assert!(
+        matches!(&refused, FsPrepared::Refused(why) if why.code == refusal::INPUT_UNAVAILABLE),
+        "{refused:?}"
+    );
+    let gone = runtime.gone_roots(5000);
+    assert_eq!(
+        gone.get("data").map(String::as_str),
+        Some("Transport endpoint is not connected (os error 107)")
+    );
 }
 
 /// Proves a run whose job did not succeed is held as running until each of its sources has

@@ -109,7 +109,7 @@ impl Lifecycle {
         // The providers are asked first, before the images: a provider fetches while the
         // image is pulled and the container made.
         let now = self.clock.now_ms();
-        let providing = match self.provide(&spec.run_id, &given.fs, now, events) {
+        let providing = match self.provide(&spec.run_id, given, now, events) {
             Ok(providing) => providing,
             Err(failure) => {
                 self.settle(spec, Err(failure), (slot, booked), None, events);

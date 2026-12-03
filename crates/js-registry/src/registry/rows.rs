@@ -90,4 +90,17 @@ impl Registry {
         let config = self.pool_at(self.pool_named(pool)?);
         Some(config.row_shape(booked, claim))
     }
+
+    /// The shape the placer is told of a host of the pool named `pool` whose last hello claimed
+    /// `claim` and that the registry knows by its row alone: the shape a hello or an adoption
+    /// here tells it ([`crate::Placer::host_up`]), with the memory the book lists (the host's
+    /// whole reported memory when the pool books it whole, the placer holding the host to its
+    /// percent) and not the cut that [`Registry::placement_shape_in`] places a job against. So
+    /// the placer holds the same shape of a host whichever way it learned of it, and judges the
+    /// memory cap its agent reports ([`js_caps::MEMORY_CAP_BYTES`]) against the same memory.
+    /// `None` for a pool this registry does not serve.
+    pub fn told_shape_in(&self, pool: &str, claim: Option<&Shape>) -> Option<Shape> {
+        let config = self.pool_at(self.pool_named(pool)?);
+        Some(config.told_shape(claim))
+    }
 }

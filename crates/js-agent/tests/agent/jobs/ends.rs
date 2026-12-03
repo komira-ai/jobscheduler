@@ -234,6 +234,7 @@ fn stops_in(world: &World) -> usize {
 fn running(run: &str) -> Snapshot {
     Snapshot {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: run.to_owned(),
             state: HeldState::Running,
             result: None,

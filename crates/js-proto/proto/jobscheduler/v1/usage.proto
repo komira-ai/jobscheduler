@@ -136,10 +136,11 @@ message CpuSeries {
 
 // A job's non-file memory over its run: at most 128 points, each the most the job held over
 // granularity_secs seconds of its run, in order from its start. Non-file memory is what the
-// job's control group held that the kernel cannot drop to make room: its anonymous and kernel
-// memory, its shared memory and its tmpfs pages (memory.current less the file pages that are
-// not shared memory, from memory.stat), and none of the page cache of the files it read, which
-// the kernel can drop. On a Mac it is the physical footprint of the job's processes together.
+// job's control group held that the kernel cannot drop to make room: its anonymous memory, the
+// kernel memory the kernel cannot free, its shared memory and its tmpfs pages (memory.current
+// less the file pages that are not shared memory and less slab_reclaimable, from memory.stat),
+// and none of the page cache of the files it read or of its reclaimable slab, which the kernel
+// can drop (an agent of an earlier release counts the reclaimable slab as held). On a Mac it is the physical footprint of the job's processes together.
 // The agent samples it about once a second. A run starts at one second a point; each time it
 // outlasts its points, neighbouring points are combined in pairs by their maximum and the
 // granularity doubles, so the largest point is the most any sample saw. The last point covers

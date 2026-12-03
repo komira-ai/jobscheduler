@@ -25,7 +25,7 @@ fn in_cgroup(path: &str, files: &[(&str, &str)]) -> Host {
 }
 
 fn found(host: &Host) -> (u64, u64) {
-    let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
     (found.cpu_millis, found.memory_bytes)
 }
 
@@ -105,6 +105,70 @@ fn the_containers_own_limit_wins_when_it_is_the_lowest() {
     assert_eq!(found(&host), (500, GIB / 2));
 }
 
+/// The `memory-cap-bytes` capability of the first hello an agent on `host` sends (`None`: the
+/// hello reports none), and whether the agent started.
+fn reported_cap(host: &Host) -> Option<String> {
+    let (ran, sent, _) = run_scripted(&["--host-id", "boxed"], host, vec![welcome(1)], 1);
+    assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+    let cap = &sent.borrow()[0].1["capabilities"]["memory-cap-bytes"];
+    cap.as_str().map(str::to_owned)
+}
+
+/// Asserts the memory cap the hello reports: an agent in `jobscheduler.slice` capped at
+/// 234 GiB (its own unit uncapped) reports `memory-cap-bytes` as those bytes, and the lowest
+/// limit on its path when two cgroups have one; with no limit (`max`), a limit that is no
+/// number, no cgroup files, cgroup v1, or on a Mac (which reads no cgroup) it reports none; and
+/// an operator's `--capability memory-cap-bytes=...` ends the start. It catches a host whose
+/// jobs the kernel holds to a cap the placer never hears of (so it keeps the flat test there),
+/// and one whose jobs nothing holds that reports a cap (so the placer would lift the guard).
+#[test]
+fn the_hello_reports_the_lowest_memory_limit_on_the_agents_path_as_its_memory_cap() {
+    let unit = "/jobscheduler.slice/js-agent-crun.service";
+    let slice_cap = (234 * GIB).to_string();
+    let slice = in_cgroup(
+        unit,
+        &[
+            ("/jobscheduler.slice/memory.max", &format!("{slice_cap}\n")),
+            (
+                "/jobscheduler.slice/js-agent-crun.service/memory.max",
+                "max\n",
+            ),
+        ],
+    );
+    assert_eq!(reported_cap(&slice), Some(slice_cap));
+    let lower = in_cgroup(
+        unit,
+        &[
+            ("/jobscheduler.slice/memory.max", "2147483648\n"),
+            ("/memory.max", "1073741824\n"),
+        ],
+    );
+    assert_eq!(reported_cap(&lower), Some(GIB.to_string()));
+    for text in ["max\n", "lots\n", ""] {
+        let open = in_cgroup(unit, &[("/jobscheduler.slice/memory.max", text)]);
+        assert_eq!(reported_cap(&open), None, "{text:?}");
+    }
+    assert_eq!(reported_cap(&linux_host()), None);
+    let mut v1 = linux_host();
+    v1.files = v1
+        .files
+        .with("/proc/self/cgroup", "12:memory:/docker/abc\n")
+        .with("/sys/fs/cgroup/memory.max", "1073741824\n");
+    assert_eq!(reported_cap(&v1), None);
+    let mut mac = mac_host();
+    mac.files = mac
+        .files
+        .with("/proc/self/cgroup", "0::/\n")
+        .with("/sys/fs/cgroup/memory.max", "1073741824\n");
+    assert_eq!(reported_cap(&mac), None);
+    let args = ["--host-id", "boxed", "--capability", "memory-cap-bytes=1"];
+    let (ran, sent, _) = run_scripted(&args, &linux_host(), vec![welcome(1)], 1);
+    assert_eq!(ran.status(), crate::support::code(2));
+    let said = "--capability: memory-cap-bytes is detected and cannot be set";
+    assert!(ran.err.contains(said), "{}", ran.err);
+    assert!(sent.borrow().is_empty());
+}
+
 /// Asserts that a process in cgroup v1 (version 1 lines and no `0::` line) gets a warning
 /// that its limits are not read, and the host's totals; that a hybrid file with a `0::`
 /// line, a pure version 2 file, an absent file and an empty one say nothing; and that a
@@ -117,7 +181,7 @@ fn cgroup_v1_is_warned_about_and_only_then() {
         if let Some(text) = text {
             host.files = host.files.with("/proc/self/cgroup", text);
         }
-        let found = detect(&host.platform, &host.commands, &host.files).unwrap();
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
         found.warnings
     };
     let expected = [

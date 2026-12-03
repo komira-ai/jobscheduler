@@ -129,6 +129,44 @@ fn meminfo_nonfile_table() {
     assert_eq!(parse_meminfo_nonfile_bytes(huge), Some(u64::MAX));
 }
 
+/// The `/proc/meminfo` of a build host of 256 GiB whose jobs hold 180 GiB of anonymous memory
+/// and, beside it, 18 GiB of reclaimable slab (the cached dentries and inodes of the files
+/// they and the jobs before them opened): 38 GiB free, 16 GiB of buffers and page cache of
+/// which 2 GiB is shared memory, and 4 GiB of slab the kernel cannot free. What the kernel
+/// cannot take back is 180 + 2 + 4 = 186 GiB.
+const SLAB_MEMINFO: &str = "MemTotal:       268435456 kB\n\
+                            MemFree:         39845888 kB\n\
+                            Buffers:          1048576 kB\n\
+                            Cached:          15728640 kB\n\
+                            Shmem:            2097152 kB\n\
+                            AnonPages:      188743680 kB\n\
+                            SReclaimable:    18874368 kB\n\
+                            SUnreclaim:       4194304 kB\n";
+
+/// Asserts a host's reclaimable slab is not read as held, as its page cache is not: the host
+/// of [`SLAB_MEMINFO`] reads 186 GiB, its jobs' anonymous memory with the shared memory and
+/// the slab the kernel cannot free, not 204 GiB with the 18 GiB of reclaimable slab; a text
+/// without `SReclaimable`, or with one that is not a number, reads 204 GiB, the slab counted
+/// as held as before; and more reclaimable slab than is left reads 0, never below. Catches the
+/// slab the kernel takes back before it kills anything counted as held, which charges a host
+/// for room its jobs can use.
+#[test]
+fn a_hosts_reclaimable_slab_is_not_held() {
+    let gib = 1024_u64 * 1024 * 1024;
+    assert_eq!(parse_meminfo_nonfile_bytes(SLAB_MEMINFO), Some(186 * gib));
+    let without = SLAB_MEMINFO
+        .lines()
+        .filter(|line| !line.starts_with("SReclaimable:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(parse_meminfo_nonfile_bytes(&without), Some(204 * gib));
+    let garbled = SLAB_MEMINFO.replace("SReclaimable:", "SReclaimable: x");
+    assert_eq!(parse_meminfo_nonfile_bytes(&garbled), Some(204 * gib));
+    let slab_heavy = "MemTotal: 10 kB\nMemFree: 4 kB\nBuffers: 0 kB\nCached: 0 kB\n\
+                      Shmem: 0 kB\nSReclaimable: 9 kB\n";
+    assert_eq!(parse_meminfo_nonfile_bytes(slab_heavy), Some(0));
+}
+
 /// Asserts the host's non-file memory from its files: the number when `/proc/meminfo` reads,
 /// and none when it cannot be read or lacks a line, never a zero. Catches an unreadable file
 /// that reads as an idle host, and a wrong path.
