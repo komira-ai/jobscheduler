@@ -25,7 +25,7 @@ use crate::node::{LONG, NoImages, Node, SUB_GID, SUB_UID};
 /// The mounts' calls, recorded; nothing is mounted, and an unmount fails while
 /// `stuck` says so.
 #[derive(Debug, Default)]
-struct Calls(Mutex<Vec<String>>, AtomicBool);
+pub(crate) struct Calls(Mutex<Vec<String>>, AtomicBool);
 
 impl Calls {
     fn note(&self, line: String) -> io::Result<()> {
@@ -80,20 +80,23 @@ impl MountCalls for Calls {
 }
 
 /// A call that names ids (`search` or `give`), and the uid and gid it names.
-type Noted = (&'static str, (u32, u32));
+pub(crate) type Noted = (&'static str, (u32, u32));
 
 /// The reads of host paths: the kernel's lookups (each answered `lookups_gone` when set, as
 /// beneath a mount that died), a search that passes, and a check whose answer is `gone` (the
 /// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is.
 /// The ids each search is made as and each handover gives to are recorded in `ids` (`search`
-/// or `give`, and the uid and gid); nothing is given away.
+/// or `give`, and the uid and gid); nothing is given away. With `searchable_only_by` set, a
+/// search as any other ids is refused `EACCES`, as the kernel refuses a `0700` directory
+/// (a put directory of `tierstore fs`) to all but its owner.
 #[derive(Debug, Default)]
-struct Paths {
+pub(crate) struct Paths {
     gone: Option<i32>,
     lookups_gone: Option<i32>,
     hold: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     panics: bool,
-    ids: Arc<Mutex<Vec<Noted>>>,
+    pub(crate) ids: Arc<Mutex<Vec<Noted>>>,
+    pub(crate) searchable_only_by: Option<(u32, u32)>,
 }
 
 impl Paths {
@@ -114,7 +117,10 @@ impl PathCalls for Paths {
     }
     fn search_as(&self, _: &Path, ids: (u32, u32)) -> io::Result<()> {
         self.noted("search", ids);
-        Ok(())
+        match self.searchable_only_by {
+            Some(owner) if owner != ids => Err(io::Error::from_raw_os_error(libc::EACCES)),
+            _ => Ok(()),
+        }
     }
     fn answers(&self, dir: &Path) -> io::Result<()> {
         assert!(!self.panics, "a check that panics");
@@ -136,10 +142,19 @@ impl PathCalls for Paths {
 /// The settings of a runtime on `node` that gives layers: its leases beside the runs, its
 /// mounts in `mounts`, the root `data`, and the registry of the node's image allowed.
 fn settings(node: &Node, calls: &Arc<Calls>, paths: Paths) -> CrunSettings {
+    settings_over(node.settings("/root"), node, calls, paths)
+}
+
+/// [`settings`] over the settings `base` of a runtime on `node`.
+pub(crate) fn settings_over(
+    mut settings: CrunSettings,
+    node: &Node,
+    calls: &Arc<Calls>,
+    paths: Paths,
+) -> CrunSettings {
     let data = node.dir.join("data");
     std::fs::create_dir_all(data.join("layer")).expect("a layer");
     std::fs::create_dir_all(data.join("sdk/bin")).expect("a mount's source");
-    let mut settings = node.settings("/root");
     settings.oci.leases_in = Some(node.dir.join("runs"));
     settings.fs = Some(FsSettings {
         dir: node.dir.join("mounts"),
@@ -152,13 +167,13 @@ fn settings(node: &Node, calls: &Arc<Calls>, paths: Paths) -> CrunSettings {
 }
 
 /// A runtime of `settings`.
-fn open(settings: CrunSettings) -> CrunRuntime {
+pub(crate) fn open(settings: CrunSettings) -> CrunRuntime {
     CrunRuntime::open_with(settings, Arc::new(NoImages), Node::hooks(LONG, LONG)).expect("opens")
 }
 
 /// The layers and mounts of a start: the host path `data/layer` and the node's image as
 /// layers, and `data/sdk` read-only at `/opt/sdk`.
-fn job_fs(node: &Node) -> JobFs {
+pub(crate) fn job_fs(node: &Node) -> JobFs {
     let data = node.dir.join("data");
     JobFs {
         layers: vec![
@@ -196,7 +211,7 @@ fn settled(mut what: impl FnMut() -> FsPrepared) -> FsPrepared {
 
 /// Prepares the file system `fs` of `spec` as the lifecycle does: its host paths looked up,
 /// its lease directory made beside its scratch directory, then its assembly.
-fn prepare(runtime: &mut CrunRuntime, spec: &RunSpec, fs: &JobFs) -> FsPrepared {
+pub(crate) fn prepare(runtime: &mut CrunRuntime, spec: &RunSpec, fs: &JobFs) -> FsPrepared {
     let Body::Container { image, .. } = &spec.body else {
         panic!("a container");
     };
@@ -233,7 +248,7 @@ fn pins(node: &Node, name: &str) -> Vec<String> {
 }
 
 /// The bundle's config of the container `id`.
-fn bundle(node: &Node, id: &RunHandle) -> Value {
+pub(crate) fn bundle(node: &Node, id: &RunHandle) -> Value {
     let dir = node.dir.join("runs").join(format!(".lease-{}", id.0));
     let text = std::fs::read_to_string(dir.join("bundle/config.json")).expect("the bundle");
     serde_json::from_str(&text).expect("a config")

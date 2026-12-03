@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::node::{LONG, NoImages, Node, SUB_GID, SUB_UID, given};
 
 /// The run `run_id` of `node` in the slot `slot`.
-fn in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
+pub(crate) fn in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
     RunSpec {
         slot,
         ..node.spec(run_id)
@@ -25,7 +25,7 @@ fn in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
 }
 
 /// The job `run_id` of `node` in the slot `slot`, booked so that a restart adopts it.
-fn job_in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
+pub(crate) fn job_in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
     let mut spec = node.job(run_id, 600_000);
     spec.slot = slot;
     spec.labels.insert(label::SLOT.to_owned(), slot.to_string());
@@ -33,7 +33,7 @@ fn job_in_slot(node: &Node, run_id: &str, slot: u32) -> RunSpec {
 }
 
 /// The bundle of the lease `name`, as JSON.
-fn bundle_of(node: &Node, name: &str) -> Value {
+pub(crate) fn bundle_of(node: &Node, name: &str) -> Value {
     let path = node.lease_of(name).join("bundle/config.json");
     let text = std::fs::read_to_string(&path).expect("the bundle");
     serde_json::from_str(&text).expect("json")
@@ -48,7 +48,7 @@ fn refused(runtime: &mut CrunRuntime, spec: &RunSpec) -> String {
 }
 
 /// Waits for the run `id` to end and removes it.
-fn ended_and_removed(runtime: &mut CrunRuntime, id: &RunHandle) {
+pub(crate) fn ended_and_removed(runtime: &mut CrunRuntime, id: &RunHandle) {
     runtime.wait_ended(id);
     runtime.remove(id).expect("removed");
 }

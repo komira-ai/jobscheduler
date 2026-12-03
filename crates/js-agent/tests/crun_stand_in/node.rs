@@ -390,6 +390,12 @@ impl Node {
         }
     }
 
+    /// The settings of a runtime on this node as an agent started with no flag of the job's
+    /// container user opens it, with the agent's cgroup `root`.
+    pub fn settings_by_default(&self, root: &str) -> CrunSettings {
+        self.settings(root)
+    }
+
     /// The hooks: nothing is given away, the clock reads 5000, the monotonic clock stands still
     /// (so a run's CPU has no peak: no time passes), the waits are as given, and the `/proc` of
     /// the node is [`elsewhere`]'s. A supervisor a removal ends by force is waited for until it
@@ -412,6 +418,14 @@ impl Node {
     /// A runtime on this node whose waits are long.
     pub fn open(&self) -> CrunRuntime {
         self.open_with(Self::hooks(LONG, LONG), Arc::new(NoImages))
+    }
+
+    /// A runtime on this node whose waits are long, opened from
+    /// [`Node::settings_by_default`].
+    pub fn open_by_default(&self) -> CrunRuntime {
+        let settings = self.settings_by_default("/root");
+        let hooks = Self::hooks(LONG, LONG);
+        CrunRuntime::open_with(settings, Arc::new(NoImages), hooks).expect("opens")
     }
 
     /// A runtime whose wait after a kill is spent at once.
