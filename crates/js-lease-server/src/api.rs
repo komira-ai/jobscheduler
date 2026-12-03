@@ -204,10 +204,10 @@ impl Shared {
     }
 }
 
-/// The router of the host listing, orphan, brake, absent-host settlement, usage and status routes: `/healthz` open,
-/// everything else behind the bearer token. With `with_agents` the agent routes are served too (one port
-/// for everything, as without `server.agent_listen`); without it they are served by
-/// [`agent_router`] on a port of their own and answer 404 here.
+/// The router of the host listing, orphan, brake, absent-host settlement, usage and status
+/// routes: `/healthz` open, everything else behind the bearer token. With `with_agents` the
+/// agent routes are served too (one port for everything, as without `server.agent_listen`);
+/// without it they are served by [`agent_router`] on a port of their own and answer 404 here.
 pub(crate) fn router(shared: Arc<Shared>, with_agents: bool) -> Router {
     let guarded = Router::new()
         .route("/v1/hosts", get(hosts))

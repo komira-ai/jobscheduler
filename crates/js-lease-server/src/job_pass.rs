@@ -102,7 +102,7 @@ pub(crate) struct Passed {
     /// The jobs lost because their host was silent past the server's `silence_limit`.
     pub(crate) silent: Vec<JobId>,
     /// The hosts read absent that the brake on mass absence kept from settlement
-    /// ([`job_loss::brakes`]), in id order; holding them changes nothing.
+    /// ([`job_loss::brakes`]), in id order: counted in the pass's log line, not a change.
     pub(crate) braked: Vec<HostId>,
 }
 
@@ -254,6 +254,7 @@ impl Agents {
                         deleted = passed.deleted.len(),
                         lost = passed.lost.len(),
                         silent = passed.silent.len(),
+                        braked = passed.braked.len(),
                         "the job pass ended or deleted jobs"
                     );
                 }

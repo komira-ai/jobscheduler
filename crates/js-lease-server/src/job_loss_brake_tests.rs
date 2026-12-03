@@ -76,8 +76,7 @@ fn lost_of(jobs: &ServerJobs, ids: &[JobId]) -> Vec<JobId> {
 // The rule at its boundaries. One absent host is never held, whatever the farm (a farm of one
 // host is never held); two or more are held only when they are more than half of the hosts
 // that hold an allocation: of two hosts both, of ten six, never five. Catches a rule that
-// holds one host, one that holds exactly half, one that counts the absent hosts against all
-// hosts rather than those that hold work, and one that lets most hosts through.
+// holds one host, one that holds exactly half, and one that lets most hosts through.
 #[test]
 fn the_brake_holds_more_than_one_host_and_more_than_half() {
     let cases = [
@@ -261,6 +260,26 @@ fn an_operator_settlement_that_meets_a_hello_ends_nothing() {
     assert!(
         matches!(moved, js_jobs::JobStoreError::NodeMoved { .. }),
         "{moved:?}"
+    );
+    assert_eq!(
+        lost_of(&jobs, std::slice::from_ref(&job.id)),
+        Vec::<JobId>::new()
+    );
+}
+
+// An operator's settlement whose read of the host's allocations fails, after the read of its
+// row found none: the error is the store's, and the host's job keeps its state. Catches a
+// settlement that answers a failed read as nothing held, or settles on what it did not read.
+#[test]
+fn an_operator_settlement_whose_read_fails_ends_nothing() {
+    let (store, jobs) = tables();
+    let job = placed(&jobs, "job-a", "host-a", spec(), BOOKED).0;
+    store.fail_read_after(1);
+    let host = HostId::new("host-a").unwrap();
+    let failed = settle_absent(&jobs, &host, &NoMetrics).unwrap_err();
+    assert!(
+        !matches!(failed, js_jobs::JobStoreError::NodeMoved { .. }),
+        "{failed:?}"
     );
     assert_eq!(
         lost_of(&jobs, std::slice::from_ref(&job.id)),
