@@ -176,6 +176,11 @@ async fn fixture(name: &str) -> Fixture {
     }
     (0..2).for_each(|_| recorder.start_refused(&host_a, "no-capacity"));
     recorder.start_refused(&host_b, "input-not-allowed");
+    // Two passes held by the brake, then one not, then one holding three hosts: the counter
+    // counts the held passes, and the gauge is the last pass's.
+    [4, 2, 0, 3]
+        .into_iter()
+        .for_each(|held| recorder.absent_brake(held));
     recorder.agent_body_too_large(AgentRoute::Hello);
     (0..2).for_each(|_| recorder.agent_body_too_large(AgentRoute::Heartbeat));
     recorder.unknown_jobs_found(&host_a, 3);

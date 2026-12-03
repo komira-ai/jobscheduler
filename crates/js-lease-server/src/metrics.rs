@@ -38,7 +38,8 @@
 //!   by `pass`, [`PassJobs`]), and each job the job store's commits ended, whichever path
 //!   ended it, by its state and reason (`js_jobs_ended_total`) and, for one an attempt of which
 //!   the kernel killed for memory, by the kind of kill and how the job came out
-//!   (`js_job_memory_ends_total`, [`ends`]). A start failure or a loss is
+//!   (`js_job_memory_ends_total`, [`ends`]), and the job passes the brake on mass absence held
+//!   ([`absent`]). A start failure or a loss is
 //!   counted as the end of a job, so an attempt that
 //!   retries counts as a retry and not as a start failure or a loss. Each is counted as
 //!   its commit lands, so a pass that fails later still counts what it ended. The paths that count them call
@@ -90,8 +91,10 @@
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
+mod absent;
 mod class;
 mod ends;
+mod histogram;
 mod placement;
 mod process;
 mod render;
@@ -118,6 +121,7 @@ use js_types::{HostId, Monotonic, Os};
 use crate::cost::Bill;
 
 pub(crate) use ends::counting_ends;
+use histogram::Histogram;
 pub(crate) use process::Process;
 pub(crate) use requests::{PassJobs, PlacementPass};
 pub(crate) use scrape::router;
@@ -191,6 +195,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A pass over the queued jobs found `oldest`, the oldest job of the queue it read, before
     /// it placed any; by default, nothing is kept.
     fn oldest_queued(&self, _oldest: OldestQueued) {}
+    /// A job pass's brake on mass absence held `held` hosts, 0 when it did not hold
+    /// ([`crate::job_loss::brakes`]); by default, nothing is counted.
+    fn absent_brake(&self, _held: usize) {}
     /// A commit of the job store ended `job`, as the record it wrote says
     /// ([`js_jobs::JobStore::tell_ends`]); by default, nothing is counted.
     fn job_ended(&self, _job: &JobRecord) {}
@@ -591,51 +598,6 @@ const SUBMIT_PHASE: &[Bound] = &[
     },
 ];
 
-/// A histogram of durations over fixed buckets: how many fell in each (not yet cumulative;
-/// the last slot is above every bound) and their sum in microseconds.
-#[derive(Debug)]
-struct Histogram {
-    bounds: &'static [Bound],
-    counts: Vec<AtomicU64>,
-    sum_micros: AtomicU64,
-}
-
-impl Histogram {
-    fn new(bounds: &'static [Bound]) -> Self {
-        Self {
-            bounds,
-            counts: (0..=bounds.len()).map(|_| AtomicU64::new(0)).collect(),
-            sum_micros: AtomicU64::new(0),
-        }
-    }
-
-    fn observe(&self, value: Duration) {
-        let mut bounds = self.bounds.iter();
-        let slot = bounds.position(|bound| value <= bound.upto);
-        let slot = slot.unwrap_or(self.bounds.len());
-        self.counts[slot].fetch_add(1, Ordering::Relaxed);
-        let micros = u64::try_from(value.as_micros()).unwrap_or(u64::MAX);
-        self.sum_micros.fetch_add(micros, Ordering::Relaxed);
-    }
-
-    /// Each bound's `le` with how many fell at or below it, then the count of all of them and
-    /// their sum in microseconds.
-    fn read(&self) -> (Vec<(&'static str, u64)>, u64, u64) {
-        let mut seen = 0;
-        let below = self.bounds.iter().zip(&self.counts).map(|(bound, count)| {
-            seen += count.load(Ordering::Relaxed);
-            (bound.le, seen)
-        });
-        let below: Vec<_> = below.collect();
-        let above: u64 = self
-            .counts
-            .iter()
-            .map(|count| count.load(Ordering::Relaxed))
-            .sum();
-        (below, above, self.sum_micros.load(Ordering::Relaxed))
-    }
-}
-
 /// The start failure codes, in the order they are written, as the job service spells them.
 const FAILURE_CODES: [&str; 5] = [
     "no-capacity",
@@ -733,6 +695,7 @@ pub(crate) struct Recorder {
     bodies_too_large: [AtomicU64; 2],
     unknown_found: Mutex<BTreeMap<String, u64>>,
     unknown_guarded: Mutex<BTreeMap<String, u64>>,
+    absent: absent::AbsentBrake,
     /// The queue statuses of unplaced jobs the passes wrote, served with the server's own work
     /// ([`work`]).
     queue_status_writes: AtomicU64,
@@ -766,6 +729,7 @@ impl Default for Recorder {
             bodies_too_large: Default::default(),
             unknown_found: Mutex::default(),
             unknown_guarded: Mutex::default(),
+            absent: absent::AbsentBrake::default(),
             queue_status_writes: AtomicU64::new(0),
             oldest_queued: Default::default(),
             requests: requests::Requests::default(),
@@ -890,6 +854,10 @@ impl MetricsSink for Recorder {
         if oldest.cpu_room {
             free.fetch_max(micros, Ordering::Relaxed);
         }
+    }
+
+    fn absent_brake(&self, held: usize) {
+        self.absent.held(held);
     }
 
     fn job_ended(&self, job: &JobRecord) {

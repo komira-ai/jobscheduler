@@ -485,7 +485,8 @@
 //! # Who may do what
 //!
 //! The server is single-tenant: there is one client token, and so one trust domain. Whoever
-//! holds it can list every host and read every pool, and reset a pool's brake. Share the
+//! holds it can list every host and read every pool, and reset a pool's brake. It can also
+//! settle the jobs of a host that has no `node/` row, which ends them. Share the
 //! token only with parties that trust each other with every host of the pool. The job
 //! service has its own clients and roles (see "The job service").
 //!
@@ -497,6 +498,7 @@
 //! | `GET /healthz` | 200 `ok`, no token; 503 `tick loop stopped` once the tick loop has stopped; else 503 `store unreachable` while the tick's store paths have failed for `--store-unreachable-after` (until a tick's store work succeeds) |
 //! | `GET /v1/pools` | 200 `{pools: [{name, kind, network, exec, launch, memory {configured_bytes, schedulable_percent, bookable_bytes}, state, reasons, credentials, network_check, instances, blocked, no_offer, last_launch, machines {host, state, offer, zone, price_cents_per_hour, provider_id}, orphans, last_tick_ms, scaler, next_launch}], warnings, store}`; `store` is `{consecutive_failures, failing_since_ms, last_error, last_ok_ms, latency_ms, lock, unreachable_after_ms, unreachable, alerts}`, the health of the tick's store paths, `last_error` a kind (`disconnected`, `failed`, `stale_cursor`) and never an error's text, `lock` `none`, or `held` for a SQLite store's file lock, `alerts` by key; `state` is `checking` (no pass yet), `available` or `unavailable`; `provider_checks` is the provider's own checks of the last pass, each `{name, ok, reason, note, checked_at_ms}`; `next_launch` holds the launch plan with every secret printed as `***`; no token, on `server.listen` only, and not served (404) when that is not a private address, nor to a peer that is not a private address (an IPv4-mapped IPv6 peer counts as its IPv4 form) |
 //! | `POST /v1/pools/{pool}/brake/reset` | 202 `{pool, reset: "requested"}`; 401; 404 for another pool |
+//! | `POST /v1/hosts/{host}/absent/settle` | 200 `{host, lost}` (the host has no `node/` row; its live allocations settled now, as the job pass settles an absent host's, also while the brake on mass absence holds); 401; 404 `unknown-host` (no job service, or no host id) or `nothing-held`; 409 `host-present` or `row-moved`; 503 `state-write-failed` |
 //! | `GET /status` | 200 the same data as a page; same rules |
 //!
 //! An unknown route is a 404 (the lease and run routes of earlier releases among them), a
@@ -790,6 +792,7 @@
 //! `--agent-client-ca` it reads that file again too, and takes the pair and the CA together
 //! or neither.
 
+mod absent_api;
 mod admit;
 mod agent_api;
 mod agent_pool;
