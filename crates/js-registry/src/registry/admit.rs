@@ -280,6 +280,7 @@ impl Registry {
                 claim,
                 load: load::Kept::default(),
                 agent_process: hello.agent_process.clone(),
+                providers_down: BTreeSet::new(),
             },
         );
         // The placer sees the host as the book lists it.

@@ -44,6 +44,12 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   absent from an agent that predates it and from a session that runs no jobs), `exclusive_ready`,
   `exclusive_refused`, `load` (`NodeLoad`, telemetry: a malformed one reads as absent; it may carry the per-second lists `second_cpu_millis` and `second_cpu_pressure_some_permille`, and `host_swap_used_bytes`, the host's swap in use, `SwapTotal - SwapFree` of the same `/proc/meminfo` reading as `host_nonfile_bytes`, which `/metrics` lists as `js_host_swap_used_bytes`; absent from an older agent and a Mac's, ignored by an older server), `agent_rss_bytes` (the agent process's own resident memory in bytes, `VmRSS` of `/proc/self/status`, at most `MAX_MEMORY_BYTES`, which `/metrics` lists as `js_host_agent_rss_bytes`; absent from an older agent, one that could not read it and a Mac's, ignored by an older server), `disk_gib`, and the per-job lists `jobs`
   (`HeldJob`, each with its `JobResult`) and `retired_jobs`, and `seq` (the beat's sequence in its session: raised for every heartbeat the agent sends, a retry included, starting at 1 after each welcome; a server applies a beat only when its `seq` is newer than the newest it applied; absent from an older agent, ignored by an older server).
+  - `providers_down`: the mount providers whose file system the agent finds gone (a lookup of a directory one answered failed
+    `ENOTCONN`, `EIO` or `ESTALE` beneath its mount root, and no probe of the root has answered since), the whole list, replacing the one
+    the server holds, empty once every provider serves again; at most 64 provider names, none twice. Absent means unchanged since the last
+    list the server took (none, at a hello): the agent sends a list that names a provider in every beat, and the empty one until a beat that
+    carried it is answered. The server places no job that names a provider of the list on the host; a server applies the list of a late beat (`seq`) not at all. Absent
+    from an older agent, ignored by an older server.
 - `HeartbeatReply`: `commands`, `result_acks` (`ResultAck`), `taint_ack`, `taint_cleared_ack`, `host_taint` (the taint the server holds for
   the host once it has taken the beat, informational, absent when it holds none), `exclusive`, and the per-job lists `job_acks`
   (`JobResultAck`), `retired_acks` and `unknown_jobs` (the listed jobs the server holds no record of, which it does not stop and the agent

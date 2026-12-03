@@ -433,6 +433,18 @@ impl Providing {
         }
     }
 
+    /// Tells `attached` the mount root each source's directory lies beneath, by its provider
+    /// ([`Attached::learn`]): a root that has gone takes those providers down.
+    fn teach(&self, attached: &mut Attached, roots: &MountRoots) {
+        let found = self.sources.iter().filter_map(|source| {
+            let beneath = roots.beneath(source.path.as_deref()?)?;
+            Some((source.provider.as_str(), beneath.name))
+        });
+        for (provider, root) in found {
+            attached.learn(provider, root);
+        }
+    }
+
     /// Replaces each source by the directory its provider answered, in place, so that the
     /// start's sources keep their order: a layer becomes a host path layer, a mount a mount of
     /// a host path.
@@ -490,6 +502,7 @@ pub(super) fn follow(
         Err(failure) => Follow::Fail(failure),
         Ok(false) => Follow::Go,
         Ok(true) => {
+            part.teach(attached, roots);
             part.bind(&mut waiting.given.fs);
             *providing = None;
             Follow::Bound

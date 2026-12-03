@@ -177,6 +177,11 @@ pub(super) struct Paths {
     pub(super) given: Option<Mutex<Gives>>,
     /// How many opens beneath a directory were made, shared with the test that counts them.
     pub(super) opens: Arc<AtomicUsize>,
+    /// While it holds an error, every open beneath a directory and every check is answered
+    /// it, as by a file system that has gone; shared with the test, which ends it.
+    pub(super) gone: Arc<Mutex<Option<i32>>>,
+    /// Every open beneath a directory is answered this error, when set; a check is not.
+    pub(super) lookups: Option<i32>,
 }
 
 impl Paths {
@@ -229,6 +234,13 @@ impl PathCalls for Paths {
         self.opens.fetch_add(1, Ordering::SeqCst);
         wait_at(self.gate.as_ref());
         wait_at(self.lookup_gate.as_ref());
+        let gone = *self.gone.lock().expect("gone");
+        if let Some(errno) = gone.or(self.lookups) {
+            return Err(ResolveError::Unavailable {
+                path: rest.to_owned(),
+                source: io::Error::from_raw_os_error(errno),
+            });
+        }
         Kernel.open_beneath(dir, rest)
     }
 
@@ -243,6 +255,9 @@ impl PathCalls for Paths {
     fn answers(&self, dir: &Path) -> io::Result<()> {
         wait_at(self.gate.as_ref());
         wait_at(self.check_gate.as_ref());
+        if let Some(errno) = *self.gone.lock().expect("gone") {
+            return Err(io::Error::from_raw_os_error(errno));
+        }
         match self.answer {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Kernel.answers(dir),

@@ -42,6 +42,7 @@ fn beat(h: &Harness) -> Heartbeat {
         exclusive_refused: None,
         load: Some(full_load()),
         disk_gib: Some(limits::MAX_DISK_GIB),
+        providers_down: None,
         jobs: h.life.held_jobs(),
         retired_jobs: h.life.retired_jobs(),
         log_grant_state: None,

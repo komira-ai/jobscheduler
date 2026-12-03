@@ -172,7 +172,9 @@ pub mod code {
     /// again since it started.
     pub const PROVIDER_BACKOFF: &str = "provider-backoff";
     /// A mount provider is down: a mount root it serves beneath is not there to serve from
-    /// (a Mac's trees root, `--native-trees-root`, that is not mounted), so each start that
+    /// (a Mac's trees root, `--native-trees-root`, that is not mounted; on the crun runtime a
+    /// root that cannot be opened, or beneath which a lookup was answered `ENOTCONN`, `EIO` or
+    /// `ESTALE`, until a probe of it answers), so the heartbeats name it and each start that
     /// names the provider fails `input-unavailable` at once, without asking it. One when it
     /// goes down: the message names the provider, the root and why.
     pub const PROVIDER_DOWN: &str = "provider-down";

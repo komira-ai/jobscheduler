@@ -63,6 +63,12 @@ pub struct OpenHost {
     /// apart, so it may take a later attempt of a job it held an earlier one of. `false`, the
     /// default: such a job is kept off it ([`crate::engine`]'s `jobs_retry`).
     pub start_fence: bool,
+    /// The mount providers the host's agent reports down
+    /// ([`js_agent_wire::Heartbeat::providers_down`]): a job that books a share of a host and
+    /// whose layers or mounts name one (its `mount-provider.<name>` capability) is not placed
+    /// on the host; a job that books the whole host is not held to it. Empty, the default:
+    /// every provider its hello reports serves.
+    pub providers_down: BTreeSet<String>,
 }
 
 /// What a job of `booked` books on a host whose agent books `quota_disk_bytes` for a job that

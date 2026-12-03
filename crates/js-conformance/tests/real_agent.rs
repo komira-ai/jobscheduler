@@ -140,6 +140,7 @@ impl Agent {
             exclusive_refused: None,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: self.life.held_jobs(),
             retired_jobs: self.life.retired_jobs(),
             log_grant_state: None,

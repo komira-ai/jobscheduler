@@ -43,7 +43,12 @@
 //!   [`Runtime::served_roots`], learnt when the providers are attached). A start that names a
 //!   provider down fails at once, `input-unavailable` (`providing`); one that names it after
 //!   the root came back is served, with no restart of the agent. The change either way is one
-//!   finding (`provider-down`, `provider-serves`).
+//!   finding (`provider-down`, `provider-serves`). On the crun runtime a root is gone while it
+//!   cannot be opened, or a lookup beneath it was answered `ENOTCONN`, `EIO` or `ESTALE`, until
+//!   a probe of its path answers; a provider serves beneath each root of a directory it
+//!   answered, learnt when a start's sources are bound (`providing`). Each heartbeat names the
+//!   providers down ([`Lifecycle::providers_down`]), and the server places no job that names
+//!   one on this host until a heartbeat no longer does.
 
 use std::collections::{BTreeMap, BTreeSet};
 

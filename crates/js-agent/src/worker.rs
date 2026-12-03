@@ -402,6 +402,8 @@ pub struct Snapshot {
     pub retired_jobs: Vec<String>,
     /// The ids among `jobs` whose checks found the taint: they leave with it alone.
     pub blocked: Vec<String>,
+    /// The mount providers the agent finds down ([`Lifecycle::providers_down`]), by name.
+    pub providers_down: Vec<String>,
 }
 
 impl Snapshot {
@@ -414,6 +416,7 @@ impl Snapshot {
             jobs: life.held_jobs(),
             retired_jobs: life.retired_jobs(),
             blocked: life.blocked(),
+            providers_down: life.providers_down(),
         }
     }
 

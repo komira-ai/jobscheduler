@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use js_caps::{MOUNT_PROVIDER_PREFIX, is_mount_provider_key};
 use js_jobs::{Booked, Isolation, JobId, JobRecord, Needs};
 use js_sched::{Prediction, Request};
 use js_types::sched::FarmTime;
@@ -27,6 +28,10 @@ pub(super) struct Walker {
     pub(super) network: JobNetwork,
     /// The host ports the job declares, sorted, each once.
     pub(super) host_ports: Vec<u16>,
+    /// The mount providers the job's layers and mounts name (its `mount-provider.<name>`
+    /// capabilities): a host that reports one of them down ([`crate::room::OpenHost`]'s
+    /// `providers_down`) does not take it.
+    pub(super) providers: BTreeSet<String>,
     pub(super) wall: Duration,
     pub(super) charge: Prediction,
     /// The CPU curve the job books by when it leaves its CPU at 0 and its class has a curve
@@ -76,6 +81,7 @@ pub(super) fn walker(job: &JobRecord, now: FarmTime) -> Option<Walker> {
         },
         network: job_network(job.spec.network),
         host_ports: ports.into_iter().collect(),
+        providers: providers_of(job),
         wall: Duration::from_secs(job.spec.wall_limit_secs),
         charge,
         curve: None,
@@ -83,4 +89,15 @@ pub(super) fn walker(job: &JobRecord, now: FarmTime) -> Option<Walker> {
         cpu_basis: js_types::CpuBasis::NoProfile,
         kind_curve: None,
     })
+}
+
+/// The names of the mount providers `job` requires: its capabilities of the form
+/// `mount-provider.<name>`, with the prefix taken off.
+fn providers_of(job: &JobRecord) -> BTreeSet<String> {
+    let keys = job.spec.constraints.capabilities.keys();
+    let names = keys.filter(|key| is_mount_provider_key(key));
+    names
+        .filter_map(|key| key.strip_prefix(MOUNT_PROVIDER_PREFIX))
+        .map(str::to_owned)
+        .collect()
 }
