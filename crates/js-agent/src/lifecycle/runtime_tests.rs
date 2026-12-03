@@ -70,7 +70,7 @@ fn a_runtime_that_gives_no_layers_prepares_nothing() {
     assert!(bare.binds_named_mounts());
     let fs = JobFs::default();
     assert_eq!(bare.resolve_fs("r1", "", &fs, 0), FsPrepared::Ready);
-    assert_eq!(bare.assemble_fs("r1", 0, 0), FsPrepared::Ready);
+    assert_eq!(bare.assemble_fs("r1", 0), FsPrepared::Ready);
     assert_eq!(bare.discard_fs("r1"), Ok(()));
     assert_eq!(bare.mounts_of("r1"), None);
     assert_eq!(bare.input_failure(&id), None);

@@ -34,7 +34,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use js_contain::ActionUser;
 use js_contain::cgroup::LeaseCgroup;
 use js_contain::container::ContainerSpec;
 use js_contain::oci::image::PinnedImage;
@@ -60,9 +59,6 @@ use crate::pool::{Pending, Poll, Pool};
 /// turn in the order they were begun.
 pub(super) const THREADS: usize = 4;
 
-// Each slot's job runs as a container user of its own: every slot of the lifecycle has one.
-const _: () = assert!(crate::lifecycle::SLOTS <= ActionUser::SLOTS);
-
 /// What a thread of the create pool answers: the made run and how its start went, or the
 /// failure of its make and the sidecar that was recorded for it, if one was.
 type Answer = Result<(Run, Result<(), RuntimeError>), Unmade>;
@@ -71,12 +67,11 @@ type Answer = Result<(Run, Result<(), RuntimeError>), Unmade>;
 /// apart what the make left by it.
 type Unmade = (Fault, Option<Box<Entry>>);
 
-/// The creates under way: by lease name, the answer to come, the sidecar the worker takes
-/// the lease apart by when the thread never answers, and the container user the run is
-/// made to run as.
+/// The creates under way: by lease name, the answer to come and the sidecar the worker
+/// takes the lease apart by when the thread never answers.
 pub(super) struct Creates {
     pool: Pool,
-    under_way: BTreeMap<String, (Pending<Answer>, Entry, ActionUser)>,
+    under_way: BTreeMap<String, (Pending<Answer>, Entry)>,
 }
 
 impl Creates {
@@ -99,12 +94,6 @@ impl Creates {
     /// Whether a create of the lease `name` is under way.
     pub(super) fn holds(&self, name: &str) -> bool {
         self.under_way.contains_key(name)
-    }
-
-    /// The lease of a create under way whose run is made to run as `user`, if one is.
-    fn holding(&self, user: ActionUser) -> Option<&str> {
-        let mut held = self.under_way.iter().filter(|(_, (_, _, of))| *of == user);
-        held.next().map(|(name, _)| name.as_str())
     }
 }
 
@@ -144,8 +133,6 @@ pub(super) struct Head {
     given: String,
     args: Vec<String>,
     image: PinnedImage,
-    /// The user the job runs as in its container: its slot's.
-    user: ActionUser,
     gpu: gpu::Wiring,
     assembled: Option<Assembled>,
     /// The stamps of the lookup of a host path the start waited on, for
@@ -221,14 +208,14 @@ impl CrunRuntime {
             Ok(head) => head,
             Err(why) => return Created::Done(Err(why)),
         };
-        let (name, entry, user) = (head.name.clone(), head.entry.clone(), head.user);
+        let (name, entry) = (head.name.clone(), head.entry.clone());
         let (maker, spec) = (self.maker(), spec.clone());
         let pending = self.creates.pool.run(u64::MAX, move || {
             let mut run = maker.make(&spec, head)?;
             let started = maker.start(&mut run);
             Ok((run, started))
         });
-        self.creates.under_way.insert(name, (pending, entry, user));
+        self.creates.under_way.insert(name, (pending, entry));
         Created::Pending
     }
 
@@ -236,13 +223,13 @@ impl CrunRuntime {
     /// books (and removed again when its start failed) and the create is forgotten.
     pub(super) fn poll_off_worker(&mut self, run_id: &str) -> Created {
         let name = container_name(&self.host_id, run_id).unwrap_or_default();
-        let Some((pending, entry, user)) = self.creates.under_way.remove(&name) else {
+        let Some((pending, entry)) = self.creates.under_way.remove(&name) else {
             let why = format!("no create of {run_id} is under way");
             return Created::Done(Err(RuntimeError::new(why)));
         };
         let answer = match pending.poll(0) {
             Poll::Waiting => {
-                self.creates.under_way.insert(name, (pending, entry, user));
+                self.creates.under_way.insert(name, (pending, entry));
                 return Created::Pending;
             }
             Poll::Answered(answer) => answer,
@@ -292,16 +279,6 @@ impl CrunRuntime {
         {
             return Err(Fault::InUse(spec.run_id.clone()));
         }
-        // The slot's user is the run's alone while it runs: refused while another run of
-        // the books (an adopted one among them), a create or a removal under way holds it.
-        let user = ActionUser::of_slot(spec.slot).ok_or(Fault::Slot(spec.slot))?;
-        if let Some(holder) = self.holder_of(user) {
-            return Err(Fault::UserHeld {
-                slot: spec.slot,
-                id: user.id(),
-                holder: holder.to_owned(),
-            });
-        }
         // What the run's assembly made of its layers and mounts: the run's removal unmounts
         // it, or, for a run that is not made, the lifecycle's discard (`Runtime::discard_fs`).
         let taken = self.fs.as_mut().and_then(|fs| fs.take(&spec.run_id));
@@ -336,7 +313,6 @@ impl CrunRuntime {
             given: given.clone(),
             args: args.clone(),
             image,
-            user,
             gpu,
             assembled,
             lookup,
@@ -344,16 +320,6 @@ impl CrunRuntime {
             entry,
             marks: vec![("begin", now)],
         })
-    }
-
-    /// The lease whose run holds the container user `user`: a run in the books (an adopted
-    /// one among them) of its slot, a create under way of one, or a removal under way of one,
-    /// whose processes may still run as it.
-    fn holder_of(&self, user: ActionUser) -> Option<&str> {
-        let held = self.runs.iter().find(|(_, run)| run.spec.user == user);
-        held.map(|(name, _)| name.as_str())
-            .or_else(|| self.creates.holding(user))
-            .or_else(|| self.removals.holding(user))
     }
 
     /// Puts what a make answered in the books: the run, removed again when its start failed;
@@ -413,7 +379,6 @@ impl Maker {
             given,
             args,
             image,
-            user,
             gpu,
             assembled,
             lookup,
@@ -433,7 +398,7 @@ impl Maker {
             spec,
             (&given, &image),
             (&args, assembled.as_ref()),
-            (&name, user, gpu),
+            (&name, gpu),
             &mut marks,
         );
         let (container, lease, cgroup): (ContainerSpec, LeaseDirs, LeaseCgroup) =

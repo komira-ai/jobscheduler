@@ -177,7 +177,6 @@ impl ContainerHost {
             mounts: Vec::new(),
             devices: Vec::new(),
             fuse: false,
-            user: js_contain::ActionUser::default(),
             mounted_root: None,
             listen_ports: Vec::new(),
         }
@@ -344,18 +343,6 @@ pub struct RuntimeHost {
 impl RuntimeHost {
     /// The runtime for `label`, wired by `egress`.
     pub fn new(label: &str, egress: &Egress) -> Self {
-        Self::open(label, Some(egress), false)
-    }
-
-    /// The runtime for `label` with no egress (its jobs have loopback only) and a run files
-    /// root ([`runtime_host::RuntimeHost::files`]).
-    pub fn with_files(label: &str) -> Self {
-        Self::open(label, None, true)
-    }
-
-    /// The runtime for `label`, wired by `egress` when there is one, with a run files root
-    /// when `run_files` is set.
-    fn open(label: &str, egress: Option<&Egress>, run_files: bool) -> Self {
         // Below `/tmp`, where every directory above can be searched by the job user.
         let work = TestDir::under(std::env::temp_dir(), &format!("js-r-{label}"));
         fs::set_permissions(work.path(), fs::Permissions::from_mode(0o755)).unwrap();
@@ -369,14 +356,13 @@ impl RuntimeHost {
             job_user: job_user(),
             daemon: Path::new(env!("CARGO_BIN_EXE_js-agent")),
             leases_beside: false,
-            run_files,
         };
         let host = runtime_host::RuntimeHost::open(
             label,
             &format!("egress-{label}"),
             work.path(),
             &setup,
-            egress,
+            Some(egress),
         )
         .unwrap_or_else(|why| panic!("a root agent opens the runtime: {why}"));
         Self { host, _work: work }

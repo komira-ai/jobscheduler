@@ -61,7 +61,7 @@ mod test_dir;
 pub use cgroup::{LeasePolicy, SwapKill, cpu_weight, memory_max};
 pub use cgroup_usage::{CgroupUsage, NumaNodeBytes};
 pub use container::{
-    ActionUser, ContainerLimits, ContainerSpec, Dirs, Ended, HostMount, Isolation, SharedMount,
+    ContainerLimits, ContainerSpec, Dirs, Ended, HostMount, Isolation, SharedMount,
 };
 pub use cpu_ceiling::{CpuCeiling, CpuCeilingError};
 pub use delegate::Capacity;

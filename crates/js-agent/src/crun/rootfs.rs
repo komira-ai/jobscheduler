@@ -8,17 +8,16 @@
 use std::path::{Path, PathBuf};
 
 use js_agent_wire::{Layer, limits, refusal};
-use js_contain::ActionUser;
 use js_contain::container::ContainerSpec;
 use js_contain::oci::Oci;
 use js_contain::oci::image::published_root;
 use tokio::runtime::Runtime as TokioRuntime;
 
+use super::CrunRuntime;
 use super::fs::{Assembled, Fs, Owners};
 use super::ledger::{Failed, Reason, Removed, SweepReport};
 use super::pull::Images;
 use super::spec::pinned;
-use super::{CrunRuntime, Fault};
 use crate::cli_runtime::container_name;
 use crate::lifecycle::{Exit, FsPrepared, JobFs, RuntimeError, Status};
 use crate::pool::{Pending, Poll};
@@ -109,14 +108,9 @@ impl CrunRuntime {
     }
 
     /// [`Runtime::assemble_fs`](crate::lifecycle::Runtime::assemble_fs): at the first call,
-    /// the images are pinned for the lease and the assembly asked for, what it makes the
-    /// job's given to the container user of the run's slot `slot`.
-    pub(super) fn assemble(&mut self, run_id: &str, slot: u32, now: u64) -> FsPrepared {
-        let asked = match ActionUser::of_slot(slot) {
-            Some(user) => self.ask_assembly(run_id, user),
-            None => Err(Fault::Slot(slot).to_string()),
-        };
-        if let Err(why) = asked {
+    /// the images are pinned for the lease and the assembly asked for.
+    pub(super) fn assemble(&mut self, run_id: &str, now: u64) -> FsPrepared {
+        if let Err(why) = self.ask_assembly(run_id) {
             return FsPrepared::Failed(RuntimeError::new(why));
         }
         match self.fs_of(run_id) {
@@ -126,12 +120,11 @@ impl CrunRuntime {
     }
 
     /// Pins the images of the run `run_id`, whose host paths are open, and asks for its
-    /// assembly, for a job that runs as `user`; nothing for a run whose assembly was asked
-    /// for, or that is not prepared.
-    fn ask_assembly(&mut self, run_id: &str, user: ActionUser) -> Result<(), String> {
+    /// assembly; nothing for a run whose assembly was asked for, or that is not prepared.
+    fn ask_assembly(&mut self, run_id: &str) -> Result<(), String> {
         let owners = Owners {
             root: self.subordinate_ids(),
-            job: self.oci.container_ids(user),
+            job: self.oci.container_ids(),
             user: self.oci.job_ids(),
         };
         let Self {

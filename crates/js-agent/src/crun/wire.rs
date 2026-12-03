@@ -7,12 +7,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use js_contain::OciConfig;
 use js_contain::container::ACTION_ID;
 use js_contain::delegate::{self, PROC_SELF_CGROUP};
 use js_contain::job_fs::MountCalls;
 use js_contain::oci::RESOLV_CONF;
 use js_contain::subids::IdFiles;
-use js_contain::{ActionUser, OciConfig};
 
 use super::adopt::report_lines;
 use super::dirs::cgroup_dir;
@@ -339,8 +339,7 @@ impl CrunRuntime {
     /// ids are mapped onto.
     #[must_use]
     pub fn subordinate_ids(&self) -> (u32, u32) {
-        // Slot 0's user is id `ACTION_ID` of the ranges.
-        let (uid, gid) = self.oci.container_ids(ActionUser::default());
+        let (uid, gid) = self.oci.container_ids();
         (uid - ACTION_ID, gid - ACTION_ID)
     }
 }

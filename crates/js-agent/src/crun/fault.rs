@@ -2,7 +2,6 @@
 
 use std::io;
 
-use js_contain::ActionUser;
 use js_contain::oci::JobError;
 
 use super::gpu;
@@ -29,16 +28,6 @@ pub(super) enum Fault {
     Name(String),
     #[error("a container of run {0} exists")]
     InUse(String),
-    #[error(
-        "slot {0} has no container user: a node runs its jobs in slots 0 to {last}",
-        last = ActionUser::SLOTS - 1
-    )]
-    Slot(u32),
-    #[error(
-        "the container user of slot {slot} (id {id}) is not free: the run of lease {holder} \
-         runs as it"
-    )]
-    UserHeld { slot: u32, id: u32, holder: String },
     #[error("this runtime has no run files directory")]
     NoFiles,
     #[error(transparent)]

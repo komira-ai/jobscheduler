@@ -86,7 +86,9 @@ type Noted = (&'static str, (u32, u32));
 /// beneath a mount that died), a search that passes, and a check whose answer is `gone` (the
 /// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is.
 /// The ids each search is made as and each handover gives to are recorded in `ids` (`search`
-/// or `give`, and the uid and gid); nothing is given away.
+/// or `give`, and the uid and gid); nothing is given away. With `searchable_only_by` set, a
+/// search as any other ids is refused `EACCES`, as the kernel refuses a `0700` directory
+/// (a put directory of `tierstore fs`) to all but its owner.
 #[derive(Debug, Default)]
 struct Paths {
     gone: Option<i32>,
@@ -94,6 +96,7 @@ struct Paths {
     hold: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     panics: bool,
     ids: Arc<Mutex<Vec<Noted>>>,
+    searchable_only_by: Option<(u32, u32)>,
 }
 
 impl Paths {
@@ -114,7 +117,10 @@ impl PathCalls for Paths {
     }
     fn search_as(&self, _: &Path, ids: (u32, u32)) -> io::Result<()> {
         self.noted("search", ids);
-        Ok(())
+        match self.searchable_only_by {
+            Some(owner) if owner != ids => Err(io::Error::from_raw_os_error(libc::EACCES)),
+            _ => Ok(()),
+        }
     }
     fn answers(&self, dir: &Path) -> io::Result<()> {
         assert!(!self.panics, "a check that panics");
@@ -215,7 +221,7 @@ fn prepare(runtime: &mut CrunRuntime, spec: &RunSpec, fs: &JobFs) -> FsPrepared 
     std::fs::create_dir_all(&lease).expect("the lease directory");
     let tmp = runtime.tmp_dir(&run).expect("beside the runs");
     std::fs::create_dir_all(&tmp).expect("the job's temporary directory");
-    settled(|| runtime.assemble_fs(&run, spec.slot, 5000))
+    settled(|| runtime.assemble_fs(&run, 5000))
 }
 
 /// The pins of the lease `name` in the node's store.
@@ -293,47 +299,63 @@ fn a_layered_run_is_made_over_its_assembled_root_and_removed_with_its_mounts() {
     assert!(pins(&node, &id.0).is_empty());
 }
 
-/// Proves the assembly of a run's file system is made for the container user of the run's
-/// slot: for a run in slot 6, its mount's source is searched as the slot's host ids
-/// (`sub_uid + 1006`, `sub_gid + 1006`) and as no other, the writable layer of its root is
-/// given to them, and what else is given goes to the container's root (`sub_uid`, `sub_gid`)
-/// or to the job user (the overlays' work directories), never to slot 0's ids. Catches an
-/// assembly that makes the job's places for slot 0's user, which a job of another slot
-/// could not write, and whose sources it was checked against as another job.
+/// Proves that a run of slot 3 whose mount at `/out` is a put directory only `sub_uid + 1000`
+/// and `sub_gid + 1000` can search (as `tierstore fs` presents one, mode `0700`, to every
+/// caller but its `fs.owner`) is assembled: its source is searched as those ids and as no
+/// other, the root's writable layer is given to them, and the run is made, its job as
+/// container id 1000, with `/out` bound. Catches the start refused `input-unavailable` ("the
+/// job cannot reach the source of /out: Permission denied"), as every kbf job outside slot 0
+/// was while the job of each slot ran as `1000 + slot`.
 #[test]
-fn a_runs_assembly_searches_and_gives_as_the_user_of_its_slot() {
-    let node = Node::new("layered-slot");
+fn a_put_directory_only_id_1000_can_search_is_mounted_for_a_job_of_slot_3() {
+    let node = Node::new("layered-put");
     let calls = Arc::new(Calls::default());
-    let paths = Paths::default();
-    let ids = paths.ids.clone();
-    let mut runtime = open(settings(&node, &calls, paths));
-    let spec = RunSpec {
-        slot: 6,
-        ..node.spec("l1-slot")
+    let shared = (SUB_UID + 1000, SUB_GID + 1000);
+    let paths = Paths {
+        searchable_only_by: Some(shared),
+        ..Paths::default()
     };
-    let fs = job_fs(&node);
+    let ids = Arc::clone(&paths.ids);
+    let mut runtime = open(settings(&node, &calls, paths));
+    let put = node.dir.join("data/put");
+    std::fs::create_dir_all(&put).expect("the put directory");
+    let mut fs = job_fs(&node);
+    fs.mounts = vec![JobMount {
+        source: MountSource::HostPath {
+            path: put.display().to_string(),
+        },
+        target: "/out".to_owned(),
+        mode: MountMode::ReadWrite,
+        sub_path: None,
+        no_exec: false,
+        propagation: Propagation::Private,
+    }];
+    let spec = RunSpec {
+        slot: 3,
+        ..node.spec("l1-put")
+    };
     assert_eq!(prepare(&mut runtime, &spec, &fs), FsPrepared::Ready);
-    let (job, root) = ((SUB_UID + 1006, SUB_GID + 1006), (SUB_UID, SUB_GID));
-    let user = (node.uid, node.gid);
-    let ids = ids.lock().expect("ids").clone();
-    let of = |call: &str| -> Vec<(u32, u32)> {
+    let named = |call: &str| -> Vec<(u32, u32)> {
+        let ids = ids.lock().expect("ids");
         let made = ids.iter().filter(|(made, _)| *made == call);
         made.map(|(_, as_ids)| *as_ids).collect()
     };
-    let searched = of("search");
+    assert_eq!(named("search"), [shared]);
+    let given = named("give");
     assert!(
-        !searched.is_empty(),
-        "the mount's source is searched: {ids:?}"
+        given.contains(&shared),
+        "the root's writable layer: {given:?}"
     );
-    assert!(searched.iter().all(|ids| *ids == job), "{ids:?}");
-    let given = of("give");
-    assert!(given.contains(&job), "the root's writable layer: {ids:?}");
-    assert!(given.contains(&user), "the work directories: {ids:?}");
+    let id = runtime.create_and_start(&spec).expect("started");
+    let config = bundle(&node, &id);
+    assert_eq!(config["process"]["user"], json!({"uid": 1000, "gid": 1000}));
+    let bound = config["mounts"].as_array().expect("mounts");
     assert!(
-        given.iter().all(|ids| [job, root, user].contains(ids)),
-        "{ids:?}"
+        bound.iter().any(|mount| mount["destination"] == "/out"),
+        "{config}"
     );
-    runtime.discard_fs("l1-slot").expect("discarded");
+    runtime.wait_ended(&id);
+    runtime.remove(&id).expect("removed");
 }
 
 /// Proves the start of a layered run gives the stamps of the lookup it waited on once,
@@ -622,7 +644,7 @@ fn a_runtime_refuses_what_it_cannot_give() {
     let refused = |answer: FsPrepared| matches!(answer, FsPrepared::Failed(_));
     assert!(refused(plain.resolve_fs("r1", "", &fs, 5000)));
     assert!(!plain.ends_held(&RunHandle("r1".to_owned())));
-    assert!(refused(plain.assemble_fs("r1", 0, 5000)));
+    assert!(refused(plain.assemble_fs("r1", 5000)));
     assert_eq!(plain.discard_fs("r1"), Ok(()));
     assert_eq!(plain.mounts_of("r1"), None);
     assert!(plain.check_layer_image(&node.image()).is_err());
@@ -878,7 +900,7 @@ fn the_lookups_and_the_assembly_ring_the_wake_when_they_answer() {
     std::fs::create_dir_all(&lease).expect("the lease directory");
     let tmp = runtime.tmp_dir(&run).expect("beside the runs");
     std::fs::create_dir_all(&tmp).expect("the job's temporary directory");
-    let assembled = rung_until(&mut || runtime.assemble_fs(&run, spec.slot, 5000));
+    let assembled = rung_until(&mut || runtime.assemble_fs(&run, 5000));
     assert_eq!(assembled, FsPrepared::Ready);
     runtime.discard_fs(&run).expect("discarded");
 }
