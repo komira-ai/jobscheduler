@@ -42,8 +42,11 @@ mod server;
 #[path = "driver/standin.rs"]
 mod standin;
 
-/// The variable `pg_run` names its Postgres server in (a URL of the server's Unix socket).
-const POSTGRES_URL: &str = "JS_SERVER_BLACKBOX_POSTGRES";
+/// The variable `pg_run` names its Postgres server in (a URL of the server's Unix socket):
+/// the one the repository's Postgres tests read their test server from (js-testkit's
+/// `database::URL_VAR`), set by the test's fixture and never by an operator. `pg_run` hands its
+/// server over in a variable alone (`--url-env`).
+const POSTGRES_URL: &str = "KBF_TEST_POSTGRES_URL";
 
 /// The flag of the driver's run under `pg_run`.
 const UNDER_POSTGRES: &str = "--under-postgres";
@@ -172,8 +175,8 @@ fn inner(root: &std::path::Path) -> ExitCode {
 /// certificates and a scratch directory.
 #[cfg(target_os = "linux")]
 fn context(root: &std::path::Path) -> Result<Ctx, String> {
-    // The test harness's setting, set by pg_run, not a setting of the server: the URL of the
-    // private Postgres server it started for this run.
+    // The test fixture's hand-over, set by pg_run, not a setting of the server or the driver:
+    // the URL of the private Postgres server it started for this run.
     let url = std::env::var(POSTGRES_URL)
         .map_err(|_| format!("{POSTGRES_URL} is not set: the driver runs under pg_run"))?;
     let pg = pg::Pg::from_url(&url)?;

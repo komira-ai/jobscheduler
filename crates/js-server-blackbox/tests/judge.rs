@@ -670,8 +670,12 @@ fn ar_members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     members
 }
 
-/// The entries of the gzip'd tar `gz`: path, kind, mode, owner, time, and contents or target.
-fn tar_entries(gz: &[u8]) -> Vec<(String, char, u32, (u64, u64, u64), Vec<u8>)> {
+/// One entry of a tar as the tests compare it: path, kind (`d`, `f` or `l`), mode, (uid, gid,
+/// mtime), and contents or link target.
+type TarEntry = (String, char, u32, (u64, u64, u64), Vec<u8>);
+
+/// The entries of the gzip'd tar `gz`.
+fn tar_entries(gz: &[u8]) -> Vec<TarEntry> {
     let mut archive = tar::Archive::new(GzDecoder::new(gz));
     let mut out = Vec::new();
     for entry in archive.entries().expect("a tar") {
