@@ -1,0 +1,95 @@
+load("//:buildrules.bzl", "cargo_package")
+load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load(":defs.bzl", "released_tarball", "repack", "scenario")
+
+cargo_package(path = ".")
+
+# Ubuntu 24.04 (`noble-20260917`), the linux-amd64 manifest: the build farm's one base image.
+UBUNTU = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b"
+
+# The packer: the binary `js-server-blackbox-pack` (tests/bin/pack.rs).
+program(
+    name = "packer",
+    exe = bin_unit("js-server-blackbox", "js-server-blackbox-pack"),
+)
+
+# The released js-lease-server, the component under test: the newest release when these tests
+# were written. A run of another release passes its tarball in its place:
+# `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+# -c blackbox.js_lease_server_size=...`.
+released_tarball(
+    name = "server_tarball",
+    url = "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.609/js-lease-server-0.1.609-x86_64-unknown-linux-musl.tar.gz",
+    sha256 = "09cb832074e03ac4a209b99f039b049610b2e106f532fb5c0fae1b1457ef447b",
+    size = 11815678,
+    candidate = "js_lease_server",
+)
+
+repack(
+    name = "server_deb",
+    package = "js-server-blackbox-server",
+    packer = ":packer",
+    prefix = "opt/js-server-blackbox/server",
+    strip = 1,
+    tarball = ":server_tarball",
+)
+
+# The server's store: PostgreSQL 16.16, the self-contained x86_64 Linux build of
+# theseus-rs/postgresql-binaries (its libraries found beside its programs).
+released_tarball(
+    name = "postgres_tarball",
+    url = "https://github.com/theseus-rs/postgresql-binaries/releases/download/16.16.0/postgresql-16.16.0-x86_64-unknown-linux-gnu.tar.gz",
+    sha256 = "f668fbc685cdcb71d6a82f57035bed7d97b059e2d8a1d3adf317ec36c5e861d2",
+    size = 39431025,
+    candidate = "postgres",
+)
+
+repack(
+    name = "postgres_deb",
+    package = "js-server-blackbox-postgres",
+    packer = ":packer",
+    prefix = "opt/js-server-blackbox/postgres",
+    strip = 1,
+    tarball = ":postgres_tarball",
+)
+
+# The driver of each scenario: the binary `js-server-blackbox-driver` (tests/bin/driver.rs).
+[
+    scenario(
+        name = "{}_driver".format(name),
+        exe = bin_unit("js-server-blackbox", "js-server-blackbox-driver"),
+        scenario = name,
+    )
+    for name in ["placer", "restart"]
+]
+
+# The black-box tests of the released server's placement (src/lib.rs, "The pass conditions";
+# docs/release.md). `buck2 test` runs each on the build farm: the two packages are unpacked onto
+# the farm's base image, with no root, and the driver runs the scenario in it.
+#
+# `placer`: bookings follow the taught curves at every placement of three bursts (a heavy-tail
+# CPU class, a bimodal memory class, a young class).
+blackbox_test(
+    name = "placer",
+    image = UBUNTU,
+    packages = [
+        ":postgres_deb",
+        ":server_deb",
+    ],
+    driver = ":placer_driver",
+    visibility = ["PUBLIC"],
+)
+
+# `restart`: the classes booked by curve, and one class's booking, are the same at the first
+# readiness after a SIGTERM and a start over the same store as before it.
+blackbox_test(
+    name = "restart",
+    image = UBUNTU,
+    packages = [
+        ":postgres_deb",
+        ":server_deb",
+    ],
+    driver = ":restart_driver",
+    visibility = ["PUBLIC"],
+)

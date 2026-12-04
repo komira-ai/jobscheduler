@@ -1,0 +1,61 @@
+[package]
+name = "js-server-blackbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The black-box contract tests of the released js-lease-server's placement (BUCK): the released
+# server's tarball, and a Postgres of its own, each repacked as a Debian package and unpacked onto
+# the build farm's base image, and a driver (tests/bin/driver.rs) that starts the server with the
+# farm's command line as a child process over that Postgres, plays stand-in agents over the real
+# agent wire, and submits jobs over the job service's gateway. The library is what the driver
+# judges by: the replay profile of each job class, the bounds the server's bookings are held to
+# at every placement, the reader of the server's metrics and the packer that turns a release's
+# tarball into a package the farm job takes. Its own tests (tests/judge.rs) run everywhere.
+
+# The driver (tests/bin/driver.rs), which the two blackbox_test targets run. Not shipped.
+[[bin]]
+name = "js-server-blackbox-driver"
+path = "tests/bin/driver.rs"
+
+# The packer (tests/bin/pack.rs): a release's tarball as a Debian package, a build action of the
+# blackbox_test targets. Not shipped.
+[[bin]]
+name = "js-server-blackbox-pack"
+path = "tests/bin/pack.rs"
+
+[dependencies]
+# The farm's command line and pool files, what fills them in, and the wait on an injected clock.
+js-blackbox = { path = "../js-blackbox" }
+# The packer's reading of a gzip'd tarball and writing of the package's members.
+flate2.workspace = true
+tar.workspace = true
+
+# Everything the driver uses besides the library is for Linux alone, where the farm job runs.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The job service's gateway (a bearer token) and the agent wire (a host certificate).
+js-client = { path = "../js-client" }
+# The system's monotonic clock, given to the wait.
+js-system-clock = { path = "../js-system-clock" }
+# The scratch directory, and the children (the server, Postgres) stopped when the driver ends.
+js-testkit = { path = "../js-testkit" }
+hex.workspace = true
+# The test CA, the server's certificate and the hosts' certificates.
+rcgen.workspace = true
+# The SIGTERM of the server's restart.
+rustix = { workspace = true, features = ["process"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.buildrules]
+# The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
+# does not run its tests as build actions: the driver is run by the blackbox_test targets, and
+# ci.yml runs tests/judge.rs with the workspace, its coverage job measuring the library.
+
+[package.metadata.buildrules.actions]
+ci = ["fmt", "lint"]
