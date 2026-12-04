@@ -15,7 +15,8 @@ publish.workspace = true
 # reader of the job service's host list, and the farm's flag and command-line shapes (farm/) with
 # what fills them in. Its own tests (tests/judge.rs) run everywhere. A second blackbox_test,
 # `install_smoke` (driver tests/bin/install_smoke.rs), is a clean install of the same package as the
-# install page has a user make one; its shapes are in install/.
+# install page has a user make one; its shapes are in install/. A third, `update_hook` (driver
+# tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it.
 
 # The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
 [[bin]]
@@ -27,6 +28,12 @@ path = "tests/bin/driver.rs"
 [[bin]]
 name = "js-blackbox-install-smoke"
 path = "tests/bin/install_smoke.rs"
+
+# The driver of the update hook's test (tests/bin/update_hook.rs), which the blackbox_test
+# `update_hook` runs; also the stand-in of systemctl the hook runs there. Not shipped.
+[[bin]]
+name = "js-blackbox-update-hook"
+path = "tests/bin/update_hook.rs"
 
 [dependencies]
 # The monotonic clock the wait reads.
@@ -45,8 +52,13 @@ js-lease-server = { path = "../js-lease-server" }
 # The scratch directory, and the switch in front of the server that makes it unreachable.
 js-testkit = { path = "../js-testkit" }
 hex.workspace = true
+# The driver's own user and mount namespaces (the hosts file it binds, the update hook's root),
+# and the SIGTERM of the agent's stop.
+nix = { workspace = true, features = ["sched", "signal"] }
 # The test CA, the server's certificate and the host's certificate.
 rcgen.workspace = true
+# The stand-in that answers the agent with errors in the server's place, over the server's TLS.
+rustls.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
 [lints]

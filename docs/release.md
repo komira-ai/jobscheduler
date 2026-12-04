@@ -822,25 +822,64 @@ same release, which it runs in its own process with the control host's command l
 (`crates/js-blackbox/farm/js-server.args`: TLS on every listener, hosts admitted by their certificates,
 the store a SQLite file in place of Postgres; the test's own arguments are the SQLite store's and
 a pool of its own, which the agent joins, since an agent that runs no job reports none of the
-capabilities the farm's pools ask for), behind a TCP switch it can cut. It reads the job service's host list and the agent's health route, and says
-`PASS`, `FAIL` or `NOT RUN` for each scenario:
+capabilities the farm's pools ask for), behind a TCP router that can cut the agent off or send it
+to a stand-in that answers in the server's place (the server's certificate, one status and a
+coded body for every request). The agent reaches the server by a name that is in no file of the
+image: the driver first makes a user and a mount namespace of its own (its user mapped to root
+there) and binds a hosts file of its own over the job's read-only /etc/hosts in them, which names
+the server, so that it can take the name away while the agent runs. It reads the job service's
+host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario:
 
 | Scenario | Passes when |
 |---|---|
 | J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
 | The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
 | The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
+| `server-errors`: the server answers 503 (`state-write-failed`) for 6 s, then 404 (`not-found`) for 6 s | through each and until the host is in a session again (within 60 s), the agent does not exit, every listing of the hosts answers and none shows the host lost (the spans are shorter than the 15 s grace by more than a heartbeat on each side and the agent's longest wait between two tries), and the stand-in answered at least one request of each |
+| `server-busy`: the server answers 503 (`session-unavailable`) for 25 s, longer than the grace | the agent does not exit, the stand-in answered at least one request, and the agent is in a session within the 15 s grace of the server's answering again |
+| `name-not-found`: the server's name taken out of the hosts file after the agent reached it, and the server restarted | the agent does not exit, at least one listing is read after the restart and none shows the host lost, until the host is in a session again (within 60 s), the name still not found |
 
-What the farm's job cannot hold yet: the server's name not found after the first contact (the
-job's /etc/hosts and /etc/resolv.conf are read-only mounts and the released agent, a static program,
-reads nothing else, so the driver names the server `localhost` and cannot take the name away), a
-job of the agent (its crun runtime needs root, so the agent
+The package is pinned at 0.1.609, the newest release when these scenarios were written.
+
+What the farm's job cannot hold yet: a restart of the agent without the host listed lost (an
+agent that runs no job never hands its process over to the next one, so the restarted agent is
+refused `host-live` until the grace passes; komira-ai/jobscheduler#1284's hand-over is the job
+runtime's, which needs root), a job of the agent (its crun runtime needs root, so the agent
 runs no job and refuses the farm's job runtime flags, kept in
-`crates/js-blackbox/farm/js-agent-jobs.flags`), an update of the agent from one package to the next
-(the runner puts one package at each path), and the server's image (no container runtime).
+`crates/js-blackbox/farm/js-agent-jobs.flags`), so a job killed on the server's errors cannot show,
+an update of the agent from one package to the next (the runner puts one package at each path),
+and the server's image (no container runtime).
 
 The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
 build of that suite (`buck2 build`) runs no `blackbox_test`.
+
+## The black-box test of the update hook
+
+`//crates/js-blackbox:update_hook` is a third `blackbox_test` of the same package (pinned as
+`released_blackbox`'s is, and replaced the same way). Its driver, the binary
+`js-blackbox-update-hook` (`crates/js-blackbox/tests/bin/update_hook.rs`), runs the package's own
+`js-agent update-hook` steps as hostkeeper runs them, in hostkeeper's place, against a running
+agent of the package (`--no-jobs`) in a session with this repository's js-lease-server. It lays
+out what a host gives the hook below the image's /var/lib (the previous and the staged release,
+the release link, the state directory, the agent's state root, the host's flags file and the
+params of an update) in a user namespace of its own where the job's user is root (the hook holds
+its state directory to be root's), and puts a stand-in of systemd's `systemctl` at
+/usr/bin/systemctl (a copy of the driver, which writes each request down; the driver stops the
+agent with SIGTERM for a stop and starts the agent of the release the link names for a start,
+and says systemd 255). The runner puts one package at each path, so the previous release's agent
+is the package's own program, named in the params as the target's version with `-previous`.
+
+| Scenario | Passes when |
+|---|---|
+| `mount-root-missing` | with the host's flags naming a mount root that is not there (`--mount-root-ro=trees=...`), `prepare` exits 75 with `host_setup_missing` naming `--mount-root-ro trees`, leaves no record and no cordon, asks systemd for nothing, the running agent is still in a session, and stopped and started again it is in a session within 60 s |
+| `memory-only-unit-change` | with the staged unit differing only in `MemoryMin=` and `--supervisor-memory-min`, `prepare` exits 0 saying the cutover hands the jobs over by a stop and a start with no cordon and no drain, for `Service.MemoryMin`; its record is a hand-over with no cordon, the server lists none, and nothing is asked of systemd; `rollback` then exits 0 and leaves no record |
+| `server-call-hangs` | with every call to the lease server hanging (the flags name a port that takes the connection and never answers) and an update that drains, `prepare` exits 75 with `lease_unreachable`, class `environment`, naming the params' `defer_retry_secs` (240) for its next try, while a call of its was seen hanging; the server lists no cordon, and `rollback` with the server back exits 0 and leaves no record |
+| `exec-start-change-drains-under-the-update-bound` | with the staged unit's `ExecStart` changed (`--stop-grace`), `prepare` exits 0 saying the unit changes, its record places the cordon and drains under the update's own bound (`bounded_drain`), and the server lists the cordon; `cutover` exits 0 having stopped the unit once, the drain bound file holding at the stop a bound of more than 0 and at most 300 s (never the agent's `drain_wait_secs`, 3600), the file gone once the unit is down, and the new agent started; `verify` and `cleanup` exit 0, the cordon lifted and no record left |
+
+What it cannot hold yet: the same update on a Mac under launchd with no tierstore mount (its
+cutover and rollback), since a black-box job on the farm's Macs runs as an account that is not
+root and the hook's launchd job is root's; and a job of the agent running through the update.
+It is not in the suite `//:blackbox` yet.
 
 ## The install smoke
 

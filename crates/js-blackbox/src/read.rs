@@ -12,6 +12,9 @@ pub struct HostSeen {
     pub state: String,
     /// The version its agent reported, empty when left out.
     pub agent_version: String,
+    /// Whether it is cordoned: the answer names when its cordon ends (`cordonExpiresAtMs`),
+    /// which it leaves out for a host with none.
+    pub cordoned: bool,
 }
 
 /// The host `id` of a `GET /v1/hosts` answer, or `None` when it is not listed (or the answer
@@ -25,6 +28,7 @@ pub fn host(list: &Value, id: &str) -> Option<HostSeen> {
         .map(|h| HostSeen {
             state: text_or(h, "state", "HOST_STATE_UNSPECIFIED"),
             agent_version: text_or(h, "agentVersion", ""),
+            cordoned: h.get("cordonExpiresAtMs").is_some(),
         })
 }
 

@@ -1,9 +1,11 @@
 //! The driver: given the root the blackbox runner unpacked the released js-agent `.deb` onto,
-//! it starts the server, the switch in front of it and the agent, runs each scenario and holds it
-//! to its pass condition (the constants of `js_blackbox`), and says `PASS`, `FAIL` or `NOT RUN`
-//! for each. The scenarios run in order on one agent and one server, each from a host in a
-//! session; J1 is the start of every other, so when it fails the rest are reported not run. The
-//! driver exits 1 when any scenario did not pass: the blackbox test is its status.
+//! it starts the server, the router in front of it, the stand-in that answers in its place while
+//! a fault lasts, and the agent, runs each scenario and holds it to its pass condition (the
+//! constants of `js_blackbox`), and says `PASS`, `FAIL` or `NOT RUN` for each. The scenarios run
+//! in order on one agent and one server, each from a host in a session; J1 is the start of every
+//! other, so when it fails the rest are reported not run. The driver exits 1 when any scenario
+//! did not pass: the blackbox test is its status. The scenarios of the server's errors, its
+//! busy span and its name not found are in faults.rs.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -14,37 +16,44 @@ use js_blackbox::{
 };
 use js_client::Client;
 use js_testkit::dir::TestDir;
-use js_testkit::switch::Switch;
-use tokio::runtime::Runtime;
 
-use crate::agent::{self, Agent, HOST_ID};
+use crate::agent::{self, Agent, HOST_ID, NAMED_SERVER};
+use crate::faults::{name_not_found, server_busy, server_errors};
 use crate::host::watch;
+use crate::namespace::Hosts;
 use crate::pki::{ca, host_identity, server_identity};
+use crate::router::Router;
 use crate::server::{Files, Server};
+use crate::stub::Answering;
 
 /// What every scenario works on.
-struct Rig {
-    agent: Agent,
-    server: Server,
-    files: Files,
+pub struct Rig {
+    pub agent: Agent,
+    pub server: Server,
+    pub files: Files,
     /// The forwarder in front of the server's agent port, which the agent reaches the server by.
-    switch: Switch,
+    pub router: Router,
+    /// The stand-in the router sends the agent to while the server's errors last.
+    pub stub: Answering,
+    /// The hosts file that names the server ([`NAMED_SERVER`]) for the agent.
+    pub hosts: Hosts,
     /// The job service's client.
     client: Client,
     /// J1: how long after its start the agent was in a session, or why not.
     session: Result<Duration, String>,
-    /// The switch's runtime, kept for as long as the switch forwards.
-    _runtime: Runtime,
 }
 
 /// A scenario: what it found wrong, if anything.
 type Scenario = fn(&mut Rig) -> Result<(), String>;
 
 /// The scenarios, in the order they run.
-const SCENARIOS: [(&str, Scenario); 3] = [
+const SCENARIOS: [(&str, Scenario); 6] = [
     ("j1", j1),
     ("server-unreachable", server_unreachable),
     ("server-restart", server_restart),
+    ("server-errors", server_errors),
+    ("server-busy", server_busy),
+    ("name-not-found", name_not_found),
 ];
 
 /// Runs the scenarios against the agent the package put under `root`.
@@ -77,20 +86,19 @@ pub fn run(root: &Path) -> ExitCode {
 }
 
 impl Rig {
-    /// Mints the certificates, starts the server and the switch, and starts the agent, measuring
-    /// how long it takes to be in a session.
+    /// Mints the certificates, names the server in the hosts file, starts the server, the router
+    /// and the stand-in, and starts the agent, measuring how long it takes to be in a session.
     fn start(root: &Path, scratch: &Path) -> Rig {
         let (program, version) = agent::program(root);
+        let hosts = Hosts::bind(scratch, NAMED_SERVER);
         let ca = ca();
         let identity = host_identity(&ca);
-        let (server_pem, server_key_pem) = server_identity();
+        let server_id = server_identity();
+        let (server_pem, server_key_pem) = (server_id.pem.clone(), server_id.key_pem.clone());
         let files = Files::write(scratch, &ca.pem(), (&server_pem, &server_key_pem));
         let server = Server::start(&files);
-        let runtime = Runtime::new().expect("the switch's runtime");
-        let switch = runtime.block_on(Switch::start(std::net::SocketAddr::from((
-            [127, 0, 0, 1],
-            files.agent_port,
-        ))));
+        let router = Router::start(files.agent_addr());
+        let stub = Answering::start(&server_id.der, &server_id.key_der);
         let client = Client::connect(
             &format!("https://127.0.0.1:{}", files.job_port),
             &files.client_token,
@@ -104,23 +112,24 @@ impl Rig {
             scratch,
             &server_pem,
             (&identity.0, &identity.1),
-            switch.addr.port(),
+            router.addr.port(),
         );
         let mut rig = Rig {
             agent,
             server,
             files,
-            switch,
+            router,
+            stub,
+            hosts,
             client,
             session: Err("not measured".to_owned()),
-            _runtime: runtime,
         };
         rig.session = rig.in_session(SESSION_WITHIN);
         rig
     }
 
     /// The host as the job service lists it, or why it cannot be read.
-    fn host(&self) -> Result<HostSeen, String> {
+    pub fn host(&self) -> Result<HostSeen, String> {
         let reply = self
             .client
             .get("/v1/hosts")
@@ -133,7 +142,7 @@ impl Rig {
 
     /// Whether the host is in a session: listed live with the package's version, and the
     /// agent's health route 200.
-    fn session_now(&self) -> Seen {
+    pub fn session_now(&self) -> Seen {
         match (self.host(), self.agent.healthy()) {
             (Ok(h), Ok(())) if h.state == LIVE && h.agent_version == self.agent.version => {
                 Seen::Yes
@@ -143,7 +152,7 @@ impl Rig {
     }
 
     /// Waits up to `limit` for the host to be in a session: how long it took, or why not.
-    fn in_session(&self, limit: Duration) -> Result<Duration, String> {
+    pub fn in_session(&self, limit: Duration) -> Result<Duration, String> {
         watch(|w| w.until(limit, &mut || self.session_now())).within(
             &format!("in a session with js-agent {}", self.agent.version),
             limit,
@@ -151,7 +160,7 @@ impl Rig {
     }
 
     /// The start of every scenario after J1: the host in a session.
-    fn steady(&self) -> Result<(), String> {
+    pub fn steady(&self) -> Result<(), String> {
         self.in_session(SESSION_WITHIN)
             .map(|_| ())
             .map_err(|e| format!("not in a session to start from: {e}"))
@@ -169,14 +178,14 @@ fn j1(rig: &mut Rig) -> Result<(), String> {
     Ok(())
 }
 
-/// The server is unreachable for 60 s (the switch in front of its agent port closes every
+/// The server is unreachable for 60 s (the router in front of its agent port closes every
 /// connection and takes no new one): the agent is back in a session within 30 s of the server's
 /// return.
 fn server_unreachable(rig: &mut Rig) -> Result<(), String> {
     rig.steady()?;
-    rig.switch.cut();
+    rig.router.cut();
     let outage = watch(|w| w.hold(OUTAGE, &mut || Ok::<(), String>(())));
-    rig.switch.restore();
+    rig.router.to(rig.files.agent_addr());
     outage.kept("the outage")?;
     let back = rig
         .in_session(BACK_WITHIN)
