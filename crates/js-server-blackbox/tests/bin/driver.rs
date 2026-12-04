@@ -129,6 +129,10 @@ pub struct Ctx {
     pub scratch: std::path::PathBuf,
 }
 
+/// A scenario: run against the context, it gives what broke (empty when it passed).
+#[cfg(target_os = "linux")]
+type Scenario = fn(&Ctx) -> Outcome;
+
 /// Runs every scenario against the server under `root`, with the Postgres server `pg_run`
 /// named, and fails when any one failed.
 #[cfg(target_os = "linux")]
@@ -140,7 +144,7 @@ fn inner(root: &std::path::Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let scenarios: [(&str, fn(&Ctx) -> Outcome); 3] = [
+    let scenarios: [(&str, Scenario); 3] = [
         ("Q1 queue order by class", q1::run),
         ("Q2 backfill under load", q2::run),
         ("Q3 the store's cost", q3::run),

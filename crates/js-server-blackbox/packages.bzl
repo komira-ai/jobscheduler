@@ -18,7 +18,7 @@ server_deb = rule(
     attrs = {
         # The release archive of `js-lease-server` (a `pinned_file`).
         "archive": attrs.dep(),
-        "_pack": attrs.exec_dep(default = ":pack", providers = [RunInfo]),
+        "_pack": attrs.exec_dep(default = "//crates/js-server-blackbox:pack", providers = [RunInfo]),
     },
 )
 
@@ -37,6 +37,6 @@ postgres_deb = rule(
     attrs = {
         "pg_run": attrs.dep(default = "buildrules//rules/postgres:pg_run"),
         "prefix": attrs.dep(default = "buildrules//rules/postgres:prefix"),
-        "_pack": attrs.exec_dep(default = ":pack", providers = [RunInfo]),
+        "_pack": attrs.exec_dep(default = "//crates/js-server-blackbox:pack", providers = [RunInfo]),
     },
 )

@@ -24,14 +24,14 @@ const BIG: &str = "big";
 /// The small jobs' memory.
 const SMALL_MEMORY: u64 = 64 << 20;
 
+/// The small jobs placed on each host, each with when it was placed (`placedAtMs`).
+type SmallsByHost = BTreeMap<String, Vec<(String, u64)>>;
+
 /// What the job service shows placed after a pass: the big job's host, and the small jobs on
 /// each host with when each was placed.
-fn read(
-    server: &Server,
-    pass: u64,
-) -> Result<(Tick, BTreeMap<String, Vec<(String, u64)>>), String> {
+fn read(server: &Server, pass: u64) -> Result<(Tick, SmallsByHost), String> {
     let mut big_host = None;
-    let mut smalls: BTreeMap<String, Vec<(String, u64)>> = BTreeMap::new();
+    let mut smalls = SmallsByHost::new();
     for job in server.live_jobs()? {
         let id = job["id"].as_str().unwrap_or_default();
         let host = job["hostId"].as_str().unwrap_or_default().to_owned();
