@@ -308,7 +308,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet). A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);

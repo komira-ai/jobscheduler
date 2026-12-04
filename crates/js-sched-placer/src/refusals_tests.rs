@@ -383,7 +383,7 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
     ]);
     let refused = super::Refused {
         hosts: BTreeMap::from([(host("a"), kinds)]),
-        dropped: 0,
+        ..super::Refused::default()
     };
     assert!(!refused.is_empty());
     let told = Told::default();
@@ -509,7 +509,12 @@ fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
     assert_eq!(decided.len(), 1);
     assert_eq!(decided[0].1, host("c"));
     let told = Told::default();
-    e.take_refused().announce(&told);
+    let refused = e.take_refused();
+    assert!(
+        !refused.is_empty(),
+        "a book with a provider down is not empty"
+    );
+    refused.announce(&told);
     let logged = lines.take();
     let said: Vec<&str> = logged
         .lines()

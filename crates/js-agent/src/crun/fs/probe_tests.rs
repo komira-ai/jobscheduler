@@ -25,7 +25,8 @@ const EIO: &str = "Input/output error (os error 5)";
 /// ready by an `EIO` beneath it and its own path (the check numbered 0), the first probe (check
 /// 1) never answers, and the root serves again; the root is said not ready, its probe late, up
 /// to [`PROBE_MS`] after that probe was asked, with no other probe asked; the probe asked then
-/// finds the root answering and makes it ready, and a lookup beneath it succeeds.
+/// finds the root answering and makes it ready, and a lookup beneath it succeeds. When the first
+/// probe answers at last, the root stays ready and no probe is followed any more.
 #[test]
 fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() {
     let dir = scratch("fs-probe-lost");
@@ -48,6 +49,8 @@ fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() 
     assert_eq!(checks.load(Ordering::SeqCst), 3, "one more probe");
     assert_eq!(looked_up(&mut fs_, "back", &tree), FsPrepared::Ready);
     drop(go);
+    let followed = || Some(fs_.gone_roots(10 + PROBE_MS)).filter(|_| fs_.probes.is_empty());
+    assert_eq!(until(followed), BTreeMap::new());
 }
 
 /// Catches a root kept not ready once a probe has answered it gone: with the root `ro` made not

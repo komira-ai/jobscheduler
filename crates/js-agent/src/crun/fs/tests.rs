@@ -187,6 +187,8 @@ pub(super) struct Paths {
     pub(super) hold_check: Option<(usize, Gate)>,
     /// How many checks were made, shared with the test that counts them.
     pub(super) checks: Arc<AtomicUsize>,
+    /// The check of this number (counted from 0) panics, as a thread lost to a fault does.
+    pub(super) panic_check: Option<usize>,
 }
 
 impl Paths {
@@ -271,6 +273,7 @@ impl PathCalls for Paths {
 
     fn answers(&self, dir: &Path) -> io::Result<()> {
         let number = self.checks.fetch_add(1, Ordering::SeqCst);
+        assert_ne!(self.panic_check, Some(number), "a check that panics");
         wait_at(self.gate.as_ref());
         wait_at(self.check_gate.as_ref());
         let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
