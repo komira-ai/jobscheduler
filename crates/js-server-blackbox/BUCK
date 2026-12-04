@@ -1,7 +1,7 @@
 load("//:buildrules.bzl", "cargo_package")
 load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
 load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
-load(":defs.bzl", "released_tarball", "repack", "scenario")
+load(":defs.bzl", "released_tarball", "repack")
 
 cargo_package(path = ".")
 
@@ -54,14 +54,17 @@ repack(
     tarball = ":postgres_tarball",
 )
 
-# The driver of each scenario: the binary `js-server-blackbox-driver` (tests/bin/driver.rs).
-[
-    scenario(
-        name = "{}_driver".format(name),
-        exe = bin_unit("js-server-blackbox", "js-server-blackbox-driver"),
-        scenario = name,
-    )
-    for name in ["placer", "restart"]
+# The driver of each test: the binaries `js-server-blackbox-placer` and
+# `js-server-blackbox-restart` (tests/bin/placer.rs, tests/bin/restart.rs).
+program(
+    name = "placer_driver",
+    exe = bin_unit("js-server-blackbox", "js-server-blackbox-placer"),
+)
+
+program(
+    name = "restart_driver",
+    exe = bin_unit("js-server-blackbox", "js-server-blackbox-restart"),
+)
 ]
 
 # The black-box tests of the released server's placement (src/lib.rs, "The pass conditions";

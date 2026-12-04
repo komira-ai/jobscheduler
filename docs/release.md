@@ -848,9 +848,10 @@ build of that suite (`buck2 build`) runs no `blackbox_test`.
 of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
 release tarball (pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
 PostgreSQL 16, pinned there too), each written again as a Debian package by the target's packer
-(`tests/bin/pack.rs`), are unpacked onto the farm's base image. The driver, the binary
-`js-server-blackbox-driver` (`tests/bin/driver.rs`), runs with the scenario and the root as its
-arguments; the test is its exit status. A run of another release passes its tarball in place of
+(`tests/bin/pack.rs`), are unpacked onto the farm's base image. The test's driver, the binary
+`js-server-blackbox-placer` or `js-server-blackbox-restart` (`tests/bin/placer.rs`,
+`tests/bin/restart.rs`, sharing `tests/bin/driver/`), runs with the root as its one argument; the
+test is its exit status. A run of another release passes its tarball in place of
 the pin with `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
 -c blackbox.js_lease_server_size=...`.
 

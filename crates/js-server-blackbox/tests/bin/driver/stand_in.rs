@@ -25,8 +25,11 @@ use serde_json::{Value, json};
 use crate::host::http_get;
 use crate::server::POOL;
 
-/// The most ended jobs one heartbeat reports, so a beat stays well inside the wire's body bound.
-const EXITS_PER_BEAT: usize = 200;
+/// The most ended jobs one heartbeat reports. A result is about 450 bytes and a running job
+/// about 85, and the server refuses a beat over 64 KiB
+/// (`js_agent_wire::limits::HEARTBEAT_BODY_BUDGET`): 50 results and the at most 300 jobs a host
+/// of this test holds at once stay far inside it.
+const EXITS_PER_BEAT: usize = 50;
 
 /// How long a stand-in waits between beats when the server gave it no interval (before its
 /// first welcome), and between hellos the server refused.

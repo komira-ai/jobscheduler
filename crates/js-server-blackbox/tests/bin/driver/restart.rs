@@ -25,8 +25,9 @@ const FILL_BEFORE: u32 = 6_000;
 /// holds more than 16,384 runs.
 const FILL_AFTER: u32 = 11_000;
 
-/// How many filler jobs are submitted at once.
-const WAVE: u32 = 2_000;
+/// How many filler jobs are submitted at once: few enough that no host holds more than its
+/// stand-in's heartbeat can list.
+const WAVE: u32 = 300;
 
 /// The classes a restart must keep the curves of, and the runs each has.
 const KEPT: std::ops::RangeInclusive<u8> = 1..=6;

@@ -322,7 +322,7 @@ fn a_bimodal_job_is_booked_between_its_heavy_peak_and_that_peak_with_its_margin(
 fn a_host_whose_jobs_peaks_pass_its_bookable_memory_is_a_breach() {
     let mut ledger = Ledger::new();
     let fits = booked(1000, 36 * GIB);
-    // The five heavy jobs (146 GiB) and ten light ones (80.6 GiB) fit; the eleventh light one
+    // The five heavy jobs (146 GiB) and ten light ones (80 GiB) fit; the eleventh light one
     // passes 230.4 GiB.
     for i in 0..15 {
         assert_eq!(
@@ -681,8 +681,8 @@ fn a_tarball_is_repacked_below_the_prefix_as_a_debian_package() {
     );
 }
 
-/// What the packer refuses, each named: what is not a gzip'd tarball, an entry outside the
-/// package, a link to an absolute path or to nothing, a hard link to no file before it, and an
+/// What the packer refuses, each named: what is not a gzip'd tarball, a prefix that climbs out
+/// of the root, an entry outside the package, a link to an absolute path or to nothing, a hard link to no file before it, and an
 /// entry of another kind.
 #[test]
 fn the_packer_refuses_what_would_land_outside_the_package_or_cannot_be_unpacked() {
@@ -690,6 +690,13 @@ fn the_packer_refuses_what_would_land_outside_the_package_or_cannot_be_unpacked(
         repack(b"not a tarball", 0, "opt", "p")
             .unwrap_err()
             .starts_with("the tarball: ")
+    );
+    let mut tar = Builder::new(Vec::new());
+    raw(&mut tar, "top/", EntryType::Directory, "", b"");
+    assert!(
+        repack(&gz(tar), 1, "../opt", "p")
+            .unwrap_err()
+            .starts_with("the package: ")
     );
     let refused = |name: &str, kind: EntryType, link: &str| {
         let mut tar = Builder::new(Vec::new());

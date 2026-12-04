@@ -13,7 +13,7 @@
 //! dated [`MTIME`], so the same tarball gives the same package.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use flate2::Compression;
@@ -36,7 +36,7 @@ enum Entry {
 ///
 /// # Errors
 ///
-/// One line naming the entry, or the read, that failed.
+/// One line naming the entry, or the read or the write, that failed.
 pub fn repack(
     tarball: &[u8],
     strip: usize,
@@ -44,18 +44,19 @@ pub fn repack(
     package: &str,
 ) -> Result<Vec<u8>, String> {
     let entries = read(tarball, strip)?;
-    let data = gzip(&data_tar(&entries, Path::new(prefix))?)?;
+    write(&entries, Path::new(prefix), package).map_err(|e| format!("the package: {e}"))
+}
+
+/// The package of `entries` under `prefix`, named `package`.
+fn write(entries: &[(PathBuf, Entry)], prefix: &Path, package: &str) -> io::Result<Vec<u8>> {
+    let data = gzip(&data_tar(entries, prefix)?)?;
     let control = format!(
         "Package: {package}\nVersion: 0\nArchitecture: amd64\nMaintainer: komira-ai <noreply@komira.com>\nDescription: {package}, unpacked by a black-box test\n"
     );
     let mut tar = Builder::new(Vec::new());
     let mut header = header(EntryType::Regular, 0o644, control.len() as u64);
-    tar.append_data(&mut header, "./control", control.as_bytes())
-        .map_err(|e| format!("the control member: {e}"))?;
-    let control = gzip(
-        &tar.into_inner()
-            .map_err(|e| format!("the control member: {e}"))?,
-    )?;
+    tar.append_data(&mut header, "./control", control.as_bytes())?;
+    let control = gzip(&tar.into_inner()?)?;
     let mut ar = b"!<arch>\n".to_vec();
     for (name, bytes) in [
         ("debian-binary", &b"2.0\n"[..]),
@@ -72,13 +73,10 @@ fn read(tarball: &[u8], strip: usize) -> Result<Vec<(PathBuf, Entry)>, String> {
     let mut archive = Archive::new(GzDecoder::new(tarball));
     let mut out: Vec<(PathBuf, Entry)> = Vec::new();
     let mut files: BTreeMap<PathBuf, (u32, Vec<u8>)> = BTreeMap::new();
-    let entries = archive.entries().map_err(|e| format!("the tarball: {e}"))?;
+    let entries = archive.entries().map_err(broken)?;
     for entry in entries {
-        let mut entry = entry.map_err(|e| format!("the tarball: {e}"))?;
-        let raw = entry
-            .path()
-            .map_err(|e| format!("an entry's path: {e}"))?
-            .into_owned();
+        let mut entry = entry.map_err(broken)?;
+        let raw = entry.path().map_err(broken)?.into_owned();
         let kind = entry.header().entry_type();
         let Some(path) = below(&raw, strip)? else {
             continue;
@@ -88,9 +86,7 @@ fn read(tarball: &[u8], strip: usize) -> Result<Vec<(PathBuf, Entry)>, String> {
             EntryType::Directory => Entry::Directory { mode },
             EntryType::Regular => {
                 let mut bytes = Vec::new();
-                entry
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| format!("{}: {e}", raw.display()))?;
+                entry.read_to_end(&mut bytes).map_err(broken)?;
                 files.insert(path.clone(), (mode, bytes.clone()));
                 Entry::File { mode, bytes }
             }
@@ -130,11 +126,16 @@ fn read(tarball: &[u8], strip: usize) -> Result<Vec<(PathBuf, Entry)>, String> {
     Ok(out)
 }
 
+/// A read of the tarball that failed.
+fn broken(e: io::Error) -> String {
+    format!("the tarball: {e}")
+}
+
 /// The target an entry of a link names.
 fn link_of<R: Read>(entry: &tar::Entry<'_, R>, raw: &Path) -> Result<PathBuf, String> {
     entry
         .link_name()
-        .map_err(|e| format!("{}: {e}", raw.display()))?
+        .map_err(broken)?
         .map(std::borrow::Cow::into_owned)
         .ok_or_else(|| format!("{}: a link that names nothing", raw.display()))
 }
@@ -158,35 +159,32 @@ fn below(path: &Path, strip: usize) -> Result<Option<PathBuf>, String> {
 }
 
 /// The data member's tar: the prefix's directories, then every entry below it.
-fn data_tar(entries: &[(PathBuf, Entry)], prefix: &Path) -> Result<Vec<u8>, String> {
+fn data_tar(entries: &[(PathBuf, Entry)], prefix: &Path) -> io::Result<Vec<u8>> {
     let mut tar = Builder::new(Vec::new());
     let mut made = PathBuf::from(".");
     for part in prefix.components() {
         made.push(part);
         let mut header = header(EntryType::Directory, 0o755, 0);
-        tar.append_data(&mut header, &made, std::io::empty())
-            .map_err(|e| format!("{}: {e}", made.display()))?;
+        tar.append_data(&mut header, &made, io::empty())?;
     }
     for (path, entry) in entries {
         let at = made.join(path);
-        let written = match entry {
+        match entry {
             Entry::Directory { mode } => {
                 let mut header = header(EntryType::Directory, *mode, 0);
-                tar.append_data(&mut header, &at, std::io::empty())
+                tar.append_data(&mut header, &at, io::empty())?;
             }
             Entry::File { mode, bytes } => {
                 let mut header = header(EntryType::Regular, *mode, bytes.len() as u64);
-                tar.append_data(&mut header, &at, bytes.as_slice())
+                tar.append_data(&mut header, &at, bytes.as_slice())?;
             }
             Entry::Link { target } => {
                 let mut header = header(EntryType::Symlink, 0o777, 0);
-                tar.append_link(&mut header, &at, target)
+                tar.append_link(&mut header, &at, target)?;
             }
-        };
-        written.map_err(|e| format!("{}: {e}", at.display()))?;
+        }
     }
     tar.into_inner()
-        .map_err(|e| format!("the data member: {e}"))
 }
 
 /// A header of `kind` owned by `root`, with `mode` and `size`, dated [`MTIME`].
@@ -202,10 +200,10 @@ fn header(kind: EntryType, mode: u32, size: u64) -> Header {
 }
 
 /// `bytes` gzip'd.
-fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+fn gzip(bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut out = GzEncoder::new(Vec::new(), Compression::default());
-    out.write_all(bytes).map_err(|e| format!("gzip: {e}"))?;
-    out.finish().map_err(|e| format!("gzip: {e}"))
+    out.write_all(bytes)?;
+    out.finish()
 }
 
 /// Appends the `ar` member `name` holding `bytes` to `ar`: a 60-byte header (the name, the time,

@@ -1,7 +1,6 @@
 """The rules of the black-box tests of the released js-lease-server (BUCK): a release's gzip'd
 tarball pinned, or passed in its place by a release (`released_tarball`); that tarball written
-again as a Debian package by the packer (`repack`), which a `blackbox_test` unpacks; and the driver
-with the scenario it runs (`scenario`)."""
+again as a Debian package by the packer (`repack`), which a `blackbox_test` unpacks."""
 
 load("@buildrules//rules/blackbox:checks.bzl", "candidate_keys", "check_candidate")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
@@ -45,19 +44,5 @@ repack = rule(
         "strip": attrs.int(),
         # The gzip'd tarball.
         "tarball": attrs.source(),
-    },
-)
-
-def _scenario_impl(ctx):
-    exe = ctx.attrs.exe[DefaultInfo].default_outputs[0]
-    return [DefaultInfo(default_output = exe), RunInfo(args = cmd_args(exe, ctx.attrs.scenario))]
-
-scenario = rule(
-    impl = _scenario_impl,
-    attrs = {
-        # The driver's build unit (js-blackbox's `bin_unit`).
-        "exe": attrs.dep(),
-        # The scenario the driver runs, its first argument: the runner adds the root after it.
-        "scenario": attrs.string(),
     },
 )

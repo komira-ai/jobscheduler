@@ -9,17 +9,22 @@ publish.workspace = true
 
 # The black-box contract tests of the released js-lease-server's placement (BUCK): the released
 # server's tarball, and a Postgres of its own, each repacked as a Debian package and unpacked onto
-# the build farm's base image, and a driver (tests/bin/driver.rs) that starts the server with the
+# the build farm's base image, and a driver (tests/bin/driver/) that starts the server with the
 # farm's command line as a child process over that Postgres, plays stand-in agents over the real
 # agent wire, and submits jobs over the job service's gateway. The library is what the driver
 # judges by: the replay profile of each job class, the bounds the server's bookings are held to
 # at every placement, the reader of the server's metrics and the packer that turns a release's
 # tarball into a package the farm job takes. Its own tests (tests/judge.rs) run everywhere.
 
-# The driver (tests/bin/driver.rs), which the two blackbox_test targets run. Not shipped.
+# The drivers of the two blackbox_test targets, `placer` and `restart` (tests/bin/placer.rs and
+# tests/bin/restart.rs, which share tests/bin/driver/). Not shipped.
 [[bin]]
-name = "js-server-blackbox-driver"
-path = "tests/bin/driver.rs"
+name = "js-server-blackbox-placer"
+path = "tests/bin/placer.rs"
+
+[[bin]]
+name = "js-server-blackbox-restart"
+path = "tests/bin/restart.rs"
 
 # The packer (tests/bin/pack.rs): a release's tarball as a Debian package, a build action of the
 # blackbox_test targets. Not shipped.

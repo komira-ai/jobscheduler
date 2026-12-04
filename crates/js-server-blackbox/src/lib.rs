@@ -3,9 +3,10 @@
 //! The tests are the Buck2 targets `//crates/js-server-blackbox:placer` and
 //! `//crates/js-server-blackbox:restart`, `blackbox_test`s of buildrules (its `rules/blackbox`):
 //! the released server's tarball and a Postgres, each repacked as a Debian package ([`repack`]),
-//! are unpacked onto the build farm's base image, and the driver (tests/bin/driver.rs) starts the
-//! server as a child process with the control host's command line (js-blackbox's
-//! `SERVER_ARGS`, with the farm's pool files) over that Postgres. The driver plays three
+//! are unpacked onto the build farm's base image, and the target's driver (tests/bin/placer.rs or
+//! tests/bin/restart.rs, sharing tests/bin/driver/) starts the server as a child process with the
+//! control host's command line (js-blackbox's `SERVER_ARGS`, with the farm's pool files) over that
+//! Postgres. The driver plays three
 //! stand-in agents over the real agent wire, each a host of fixed cores and memory
 //! ([`profile::HOSTS`]) that runs no job: told to start one, it holds it for as long as the job's
 //! run lasts and then reports the CPU and memory that run measured, from the replay profile
