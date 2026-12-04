@@ -461,9 +461,10 @@ fn a_cpu_curve_refusal_is_spelled_in_millicores() {
 /// could run the job but for it, is refused the job as `provider-down`, and the pass says so
 /// on the host's line as it says the scheduler's refusals, naming the job and the providers
 /// down there that it names: `provider-down x1 (latest job j1: tierstore down on the host)`,
-/// and tells the metrics the refusal by host and reason. A host that reports the provider down
-/// but could not run the job anyway (too small for it), and one with every provider serving, are
-/// not refused for it. Catches a host kept off every job for a provider down with no line that
+/// and tells the metrics the refusal by host and reason. The refusal itself is one debug line,
+/// as each of the scheduler's is: `job=j1 host=a reason="provider-down" detail=tierstore down on
+/// the host`. A host that reports the provider down but could not run the job anyway (too small
+/// for it), and one with every provider serving, are not refused for it. Catches a host kept off every job for a provider down with no line that
 /// says so (the host stays live and its jobs go elsewhere in silence).
 #[test]
 fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
@@ -471,6 +472,7 @@ fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
     let lines = Lines::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(lines.clone())
+        .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .without_time()
         .with_target(false)
@@ -521,11 +523,19 @@ fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
         .filter(|line| line.contains("a host refused queued jobs in this pass"))
         .collect();
     assert_eq!(said.len(), 1, "{logged}");
+    assert!(said[0].starts_with(" INFO "), "{}", said[0]);
     assert!(said[0].contains("host=a"), "{}", said[0]);
     assert!(
         said[0].contains("refusals=provider-down x1 (latest job j1: tierstore down on the host)"),
         "{}",
         said[0]
     );
+    let each: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("a host refused a queued job"))
+        .collect();
+    let line = "DEBUG a host refused a queued job job=j1 host=a reason=\"provider-down\" \
+                detail=tierstore down on the host";
+    assert_eq!(each, [line], "{logged}");
     assert_eq!(*told.0.lock().unwrap(), [(host("a"), "provider-down")]);
 }
