@@ -38,7 +38,8 @@ fn read(
         if id == BIG {
             big_host = Some(host);
         } else if id.starts_with("small-") {
-            let at = number(&job["times"]["placedAtMs"]).unwrap_or(0);
+            let at = number(&job["times"]["placedAtMs"])
+                .ok_or(format!("{id} is placed and has no placed time: {job}"))?;
             smalls.entry(host).or_default().push((id.to_owned(), at));
         }
     }
@@ -134,7 +135,10 @@ pub fn run(ctx: &Ctx) -> Outcome {
             started = Some(Started { host, pass: seen });
         }
     }
-    let big_at = number(&server.job(BIG)?["times"]["placedAtMs"]).unwrap_or(u64::MAX);
+    let big = server.job(BIG)?;
+    // A big job still queued has no placed time: every small job then counts as ahead of it,
+    // and `bound_kept` names the job still queued first.
+    let big_at = number(&big["times"]["placedAtMs"]).unwrap_or(u64::MAX);
     let (_, smalls) = read(&server, seen)?;
     let ahead: Vec<String> = smalls
         .get(&held)

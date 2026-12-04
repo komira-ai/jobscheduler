@@ -15,7 +15,7 @@ use js_server_blackbox::cost::{
     HEARTBEAT_STATEMENTS, HEARTBEATS, IDS_PER_HEARTBEAT, QUEUE_STATUS_WRITES, STORE_CALL_THREADS,
     SUBMIT_STATEMENTS, SUBMITS, Submits, Window, submit_breaks, window_breaks,
 };
-use js_server_blackbox::deb::{Control, DebError, Entry, archive_member, deb};
+use js_server_blackbox::deb::{Control, DebError, Entry, archive_member, deb, parents};
 use js_server_blackbox::metrics::{NotASample, Scrape};
 use js_server_blackbox::order::{CLASS_STEP_MS, Class, Placement, order_breaks};
 
@@ -872,4 +872,20 @@ fn an_archive_that_is_not_gzip_or_tar_is_refused() {
     let refused =
         archive_member(&gz.finish().expect("gzip"), "js-lease-server").expect_err("refused");
     assert!(matches!(refused, DebError::Io(_)), "{refused:?}");
+}
+
+#[test]
+fn the_directories_of_a_path_come_outermost_first() {
+    let dir = |path: &str| Entry::Dir {
+        path: path.to_owned(),
+    };
+    assert_eq!(
+        parents("usr/lib/js-server-blackbox/pg_run"),
+        [
+            dir("usr"),
+            dir("usr/lib"),
+            dir("usr/lib/js-server-blackbox")
+        ]
+    );
+    assert_eq!(parents("control"), Vec::<Entry>::new());
 }

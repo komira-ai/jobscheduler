@@ -59,7 +59,7 @@ impl Scrape {
         let value = self.get(series)?;
         let whole = value >= 0.0 && value.fract() == 0.0 && value <= 9.0e15;
         // A whole number below 2^53, so the conversion is exact.
-        whole.then(|| value as u64)
+        whole.then_some(value as u64)
     }
 
     /// How much the count `series` rose from `before` to this scrape: `None` when either

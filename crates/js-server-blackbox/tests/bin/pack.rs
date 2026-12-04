@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use js_server_blackbox::deb::{Control, Entry, archive_member, deb};
+use js_server_blackbox::deb::{Control, Entry, archive_member, deb, parents};
 
 /// What a wrong command line says.
 const USAGE: &str = "usage: js-server-blackbox-pack server --archive FILE --out FILE | postgres --prefix DIR --pg-run FILE --out FILE";
@@ -57,16 +57,6 @@ fn main() -> ExitCode {
 /// Reads `path`.
 fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// The directories of `path` (`a/b/c` gives `a` and `a/b`), each a directory entry.
-fn parents(path: &str) -> Vec<Entry> {
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..parts.len())
-        .map(|n| Entry::Dir {
-            path: parts[..n].join("/"),
-        })
-        .collect()
 }
 
 /// Writes the package of `control` holding `entries` to `out`.

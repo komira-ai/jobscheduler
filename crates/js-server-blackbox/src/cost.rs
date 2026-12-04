@@ -6,8 +6,8 @@
 //! call starts a thread of its own (the server burned 8-9 cores starting 10,400 threads a
 //! second when each statement did). The server counts all three on `/metrics`; a release from
 //! before the counters has none, so the threads are also counted from outside: the thread ids
-//! the system handed out over the window ([`Window::ids_taken`]), which a thread a statement
-//! raises by one a statement.
+//! the system handed out over the window ([`Window::ids_taken`]): a server that starts a thread
+//! for each statement takes one id for each statement.
 //!
 //! Every pass condition is a count; none is a time.
 

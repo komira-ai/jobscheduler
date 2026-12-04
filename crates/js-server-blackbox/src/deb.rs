@@ -25,7 +25,7 @@ pub enum DebError {
     /// The release archive holds no regular file of that name.
     #[error("the release archive holds no file named {0}")]
     NoMember(String),
-    /// An entry cannot be put into a package (its path is absolute or climbs out).
+    /// An entry cannot be put into a package (its path climbs out with a `..`).
     #[error("{path} cannot be put into a package: {why}")]
     Entry {
         /// The entry's path.
@@ -74,6 +74,18 @@ impl Entry {
             Entry::Dir { path } | Entry::File { path, .. } | Entry::Link { path, .. } => path,
         }
     }
+}
+
+/// The directories that hold `path`, outermost first, each a directory entry: `a/b/c` gives
+/// `a` and `a/b`, and a path of one component gives none.
+#[must_use]
+pub fn parents(path: &str) -> Vec<Entry> {
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len())
+        .map(|n| Entry::Dir {
+            path: parts[..n].join("/"),
+        })
+        .collect()
 }
 
 /// What a package's `control` file says.
@@ -151,8 +163,7 @@ fn member(out: &mut Vec<u8>, name: &str, data: &[u8]) {
 ///
 /// # Errors
 ///
-/// [`DebError::Entry`] for an entry whose path cannot be in an archive (absolute, or with a
-/// `..`).
+/// [`DebError::Entry`] for an entry whose path cannot be in an archive (one with a `..`).
 pub fn deb(control: &Control, entries: &[Entry]) -> Result<Vec<u8>, DebError> {
     let text = format!(
         "Package: {}\nVersion: {}\nArchitecture: amd64\nMaintainer: komira-ai/jobscheduler\nDescription: {}\n",

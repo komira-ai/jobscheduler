@@ -43,6 +43,10 @@ const IMAGE: &str = "registry.example/blackbox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaa
 /// stops answering, never a pass condition.
 const REQUEST_LIMIT: Duration = Duration::from_secs(120);
 
+/// The longest the driver waits for the server to say it listens before it ends it: a guard for
+/// a server that hangs at start, never a pass condition.
+const START_LIMIT: Duration = Duration::from_secs(120);
+
 /// One GiB.
 pub const GIB: u64 = 1 << 30;
 
@@ -317,6 +321,12 @@ impl Server {
     /// until it says it is listening (or ends, which is the failure, with the end of its
     /// output).
     pub fn start(ctx: &Ctx, files: Files) -> Result<Server, String> {
+        let jobs = agent(&ctx.pki.server, None)?;
+        let plain = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(REQUEST_LIMIT))
+            .build()
+            .into();
         let log_path = files.dir.join("server.log");
         let log =
             fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
@@ -326,40 +336,37 @@ impl Server {
             .stderr(log)
             .spawn()
             .map_err(|e| format!("the server cannot be started: {e}"))?;
-        let stdout = child.stdout.take().ok_or("the server's output")?;
-        let mut lines = BufReader::new(stdout).lines();
-        let listening = lines.by_ref().map_while(Result::ok).any(|line| {
-            println!("server: {line}");
-            line.starts_with("listening on")
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            return Err("the server's output cannot be read".to_owned());
+        };
+        // Its output, line by line, for as long as it runs, so that the pipe never fills.
+        let (said, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                println!("server: {line}");
+                let _ = said.send(line);
+            }
         });
+        // A guard against a server that neither listens nor exits, never a pass condition.
+        let listening = loop {
+            match heard.recv_timeout(START_LIMIT) {
+                Ok(line) if line.starts_with("listening on") => break true,
+                Ok(_) => {}
+                Err(_) => break false,
+            }
+        };
         if !listening {
+            let _ = child.kill();
             let status = child.wait().map_err(|e| e.to_string())?;
             let said = fs::read_to_string(&log_path).unwrap_or_default();
-            let tail: String = said
-                .lines()
-                .rev()
-                .take(20)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join("\n");
+            let tail: Vec<&str> = said.lines().rev().take(20).collect();
+            let tail: Vec<&str> = tail.into_iter().rev().collect();
             return Err(format!(
-                "the server did not start ({status}); it said:\n{tail}"
+                "the server did not start listening ({status}); it said:\n{}",
+                tail.join("\n")
             ));
         }
-        // The rest of its output, so that the pipe never fills.
-        std::thread::spawn(move || {
-            lines
-                .map_while(Result::ok)
-                .for_each(|line| println!("server: {line}"))
-        });
-        let jobs = agent(&ctx.pki.server, None)?;
-        let plain = Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(REQUEST_LIMIT))
-            .build()
-            .into();
         Ok(Server {
             pid: child.id(),
             child,

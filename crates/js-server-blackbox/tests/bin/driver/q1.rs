@@ -63,10 +63,7 @@ pub fn run(ctx: &Ctx) -> Outcome {
     }
     server.submit(&release, "release-00", Q1_HOST_CPU, GIB)?;
     classes.insert("release-00".to_owned(), Class::Release);
-    println!(
-        "q1: {} pr-check jobs, then one release job, queued behind {BLOCKER}",
-        Q1_CHECKS
-    );
+    println!("q1: {Q1_CHECKS} pr-check jobs, then one release job, queued behind {BLOCKER}");
     let mut placed = Vec::new();
     let mut current = BLOCKER.to_owned();
     while placed.len() < classes.len() {
