@@ -185,7 +185,7 @@ impl Rig {
 
     /// Runs the hook's `step`, serving the stand-in of systemd while it runs.
     fn step(&mut self, step: &str) -> Ran {
-        self.step_watching(step, &mut || {})
+        self.step_watching(step, &mut |_| {})
     }
 
     /// [`Rig::step`], calling `watch` at every look too.
@@ -222,12 +222,27 @@ impl Rig {
     }
 }
 
-/// `text` with `from` put to `to`, which it must hold once.
-fn changed(text: &str, from: &str, to: &str) -> Result<String, String> {
-    match text.matches(from).count() {
-        1 => Ok(text.replacen(from, to, 1)),
+/// `text` (a unit or a flags file) with `from` put to `to` on its one line that starts with `key`
+/// (comments that name `from` are left alone), where `from` must stand once.
+fn changed(text: &str, key: &str, from: &str, to: &str) -> Result<String, String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let at: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].starts_with(key))
+        .collect();
+    let [at] = at.as_slice() else {
+        return Err(format!("{} lines start with `{key}`, not one", at.len()));
+    };
+    match lines[*at].matches(from).count() {
+        1 => Ok(lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| match i == *at {
+                true => line.replacen(from, to, 1),
+                false => (*line).to_owned(),
+            })
+            .collect()),
         n => Err(format!(
-            "the package's unit holds `{from}` {n} times, not once"
+            "the `{key}` line holds `{from}` {n} times, not once"
         )),
     }
 }
@@ -235,9 +250,10 @@ fn changed(text: &str, from: &str, to: &str) -> Result<String, String> {
 /// The package's unit with only its memory keys changed: `MemoryMin=` and the
 /// `--supervisor-memory-min` of its `ExecStart`, both from 512 MiB to 1 GiB.
 fn memory_only(unit: &str) -> Result<String, String> {
-    let unit = changed(unit, "\nMemoryMin=512M\n", "\nMemoryMin=1G\n")?;
+    let unit = changed(unit, "MemoryMin=", "MemoryMin=512M", "MemoryMin=1G")?;
     changed(
         &unit,
+        "ExecStart=",
         "--supervisor-memory-min 536870912",
         "--supervisor-memory-min 1073741824",
     )
@@ -246,16 +262,16 @@ fn memory_only(unit: &str) -> Result<String, String> {
 /// The package's unit with its `ExecStart` changed in a flag a start does not take up with the
 /// runs left where they are: `--stop-grace 120` made 60.
 fn exec_start_changed(unit: &str) -> Result<String, String> {
-    changed(unit, "--stop-grace 120", "--stop-grace 60")
+    changed(unit, "ExecStart=", "--stop-grace 120", "--stop-grace 60")
 }
 
-/// H2 (a). The host's flags name a mount root that is not there (tierstore's mount, which the
+/// The host's flags name a mount root that is not there (tierstore's mount, which the
 /// agent's start checks), and the next release is staged: `prepare` defers (exit 75,
 /// `host_setup_missing`, naming `--mount-root-ro trees`), and leaves no record and no cordon,
 /// stops nothing (no request to systemd), and the running agent is still in a session; stopped
 /// and started again, the old agent is in a session again within [`SESSION_WITHIN`]. Catches a
 /// release whose `prepare` lets the cutover stop the running agent for one that refuses to start
-/// on the host's flags (I25).
+/// on the host's flags.
 fn mount_root_missing(rig: &mut Rig) -> Result<(), String> {
     let trees = rig.update.work.join("tierstore-fs");
     rig.update
@@ -290,12 +306,12 @@ fn mount_root_missing(rig: &mut Rig) -> Result<(), String> {
     Ok(())
 }
 
-/// H2 (b). The staged unit differs from the installed one only in `MemoryMin=` and
+/// The staged unit differs from the installed one only in `MemoryMin=` and
 /// `--supervisor-memory-min`: `prepare` succeeds with no cordon and no drain, and says the cutover
 /// hands the runs over by stopping the unit and starting it on the new one (its record says
 /// `handover`, places no cordon, and the server lists none); nothing is asked of systemd but its
 /// version. `rollback` then ends the update with no record left. Catches a release that drains a
-/// host for a change of the agent's memory protection alone (I46).
+/// host for a change of the agent's memory protection alone.
 fn memory_only_unit_change(rig: &mut Rig) -> Result<(), String> {
     rig.update.stage_unit(&memory_only(&rig.unit_text)?);
     let ran = rig.step("prepare");
@@ -327,21 +343,21 @@ fn memory_only_unit_change(rig: &mut Rig) -> Result<(), String> {
     Ok(())
 }
 
-/// H3. Every call to the lease server hangs (the host's flags name a port that takes the
+/// Every call to the lease server hangs (the host's flags name a port that takes the
 /// connection and never answers, not even the TLS handshake), and the update drains (its
 /// `ExecStart` changes): `prepare` does not wait on the call: it ends deferred (exit 75,
 /// `lease_unreachable`, class `environment`), naming the params' retry bound
 /// ([`DEFER_RETRY_SECS`]) for its next try, while a call it made was seen hanging; the server
 /// lists no cordon. With the server's flags back, `rollback` ends the update with no record left.
 /// Catches a release whose step fails (exit 1) when the lease server does not answer, which
-/// hostkeeper does not try again (I22).
+/// hostkeeper does not try again.
 fn server_call_hangs(rig: &mut Rig) -> Result<(), String> {
     rig.update.stage_unit(&exec_start_changed(&rig.unit_text)?);
     let (from, to) = (
         format!("{NAMED_SERVER}:{}\n", rig.agent_port),
         format!("{NAMED_SERVER}:{}\n", rig.hang.addr.port()),
     );
-    let hanging = changed(&rig.agent_flags, &from, &to)?;
+    let hanging = changed(&rig.agent_flags, "--server=", &from, &to)?;
     rig.update.write_flags(&hanging);
     let mut seen = 0u32;
     let ran = rig.step_watching("prepare", &mut |hang| seen = seen.max(hang.hanging()));
@@ -383,14 +399,14 @@ fn server_call_hangs(rig: &mut Rig) -> Result<(), String> {
     Ok(())
 }
 
-/// H2 (c). The staged unit's `ExecStart` differs in a flag a start does not take up: `prepare`
+/// The staged unit's `ExecStart` differs in a flag a start does not take up: `prepare`
 /// drains (its detail says the unit changes, the record places the cordon and drains under the
 /// update's own bound, and the server lists the cordon); the cutover asks the agent it stops to
 /// end its drain at the update's bound, which the drain bound file holds at the stop: at most
 /// [`UPDATE_DRAIN_SECS`] and more than 0, never the agent's own `drain_wait_secs`
 /// ([`DRAIN_WAIT_SECS`]); the file is gone once the unit is down, and the new agent is started.
 /// `verify` then sees it in a session and `cleanup` lifts the cordon and ends the update with no
-/// record. Catches a release whose update drains for as long as the agent's own drain wait (I46).
+/// record. Catches a release whose update drains for as long as the agent's own drain wait.
 fn exec_start_change(rig: &mut Rig) -> Result<(), String> {
     rig.update.stage_unit(&exec_start_changed(&rig.unit_text)?);
     let ran = rig.step("prepare");

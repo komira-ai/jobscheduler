@@ -256,7 +256,7 @@ pub fn run(hook: &Path, update: &Update, step: &str, look: &mut dyn FnMut()) -> 
     let line = stdout
         .trim_end()
         .lines()
-        .last()
+        .next_back()
         .unwrap_or_default()
         .to_owned();
     let report = serde_json::from_str(&line).unwrap_or(Value::Null);

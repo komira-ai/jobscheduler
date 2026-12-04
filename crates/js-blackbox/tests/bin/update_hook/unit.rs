@@ -11,7 +11,8 @@
 //!   prints the unit as;
 //! - `requests`: one line for each call that asks for a change (`stop`, `start`, `kill`), which
 //!   the stand-in only writes down; the driver ([`Unit::serve`]) does it, as systemd would, and
-//!   then sets `active`.
+//!   then sets `active`. A `start` then waits, as `systemctl start` does, until the unit is
+//!   active (at most [`START_LOOKS`] looks, within the hook's own limit on a call).
 //!
 //! A call the stand-in does not know is written down as `unknown: ...` and exits 1, so a
 //! scenario that holds the list of calls sees it.
@@ -30,6 +31,14 @@ pub const STATE: &str = "/var/lib/js-blackbox-systemctl";
 
 /// Where the hook runs `systemctl` from.
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
+
+/// How many looks, [`START_LOOK`] apart, a `start` makes for the unit to be active before it
+/// fails as `systemctl start` of a unit that did not come up does: a ceiling, not a pass
+/// condition (the driver serves a request within one of its own looks).
+const START_LOOKS: u32 = 80;
+
+/// The pause between two looks of a `start`.
+const START_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// What the stand-in says it is: the systemd of the farm's Ubuntu 24.04, which starts a service's
 /// first process outside the unit's own cgroup (older than 258), so an update whose agents hand
@@ -50,7 +59,14 @@ pub fn stand_in(args: &[String]) -> ExitCode {
             }
         }
         ["show", "--property=TasksCurrent", "--value", _] => print("0\n"),
-        ["stop" | "start" | "kill", ..] => note(state, &args.join(" ")),
+        ["start", ..] => match note(state, &args.join(" ")) {
+            Ok(()) => started(state),
+            Err(e) => unwritten(&e),
+        },
+        ["stop" | "kill", ..] => match note(state, &args.join(" ")) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => unwritten(&e),
+        },
         _ => {
             let _ = note(state, &format!("unknown: {}", args.join(" ")));
             ExitCode::FAILURE
@@ -63,20 +79,32 @@ fn print(text: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Waits, as `systemctl start` does, until the driver has started the unit.
+fn started(state: &Path) -> ExitCode {
+    for _ in 0..START_LOOKS {
+        let active = fs::read_to_string(state.join("active")).unwrap_or_default();
+        if active.trim() == "active" {
+            return ExitCode::SUCCESS;
+        }
+        std::thread::sleep(START_LOOK);
+    }
+    eprintln!("systemctl (the black-box stand-in): the unit was not started");
+    ExitCode::FAILURE
+}
+
 /// Writes `line` down at the end of the requests.
-fn note(state: &Path, line: &str) -> ExitCode {
-    let written = OpenOptions::new()
+fn note(state: &Path, line: &str) -> std::io::Result<()> {
+    OpenOptions::new()
         .append(true)
         .create(true)
         .open(state.join("requests"))
-        .and_then(|mut file| writeln!(file, "{line}"));
-    match written {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("systemctl (the black-box stand-in): {e}");
-            ExitCode::FAILURE
-        }
-    }
+        .and_then(|mut file| writeln!(file, "{line}"))
+}
+
+/// A request that could not be written down fails.
+fn unwritten(e: &std::io::Error) -> ExitCode {
+    eprintln!("systemctl (the black-box stand-in): {e}");
+    ExitCode::FAILURE
 }
 
 /// The unit as the driver keeps it: the requests it has served, and what each stop found.
@@ -143,6 +171,10 @@ impl Unit {
                     );
                     self.stops.push(bound);
                     self.set_active(false);
+                }
+                // A start of a running unit does nothing, as systemd's does not.
+                "start" if agent.exited().is_none() => {
+                    println!("driver: systemctl {request}: the unit runs already");
                 }
                 "start" => {
                     agent.restart_with(&link.join("bin/js-agent"));
