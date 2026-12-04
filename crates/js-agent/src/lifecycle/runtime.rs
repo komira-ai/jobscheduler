@@ -156,11 +156,11 @@ pub struct RunSpec {
     /// Container or host. The backend decides what a host job gets; the lifecycle only
     /// carries the field.
     pub isolation: Isolation,
-    /// Whether the job is given the FUSE device: `/dev/fuse` and `CAP_SYS_ADMIN` of its own
-    /// user namespace, with io_uring allowed. Set by a job start that asks for it
-    /// ([`JobStartSpec::fuse`](js_agent_wire::JobStartSpec::fuse)) and was admitted only
-    /// where the agent was started with `--allow-fuse-jobs`; only the crun runtime gives it.
+    /// Whether the job is given the FUSE device and `CAP_SYS_ADMIN` of its own user namespace,
+    /// io_uring allowed (a start's `fuse`, admitted only under `--allow-fuse-jobs`); crun only.
     pub fuse: bool,
+    /// The FUSE device alone, no capability (a start's `fuse_device`, `--allow-fuse-device`).
+    pub fuse_device: bool,
     /// The network level the job was admitted at: never above the runtime's
     /// [`Runtime::network_ceiling`]. A backend that wires networks gives the container that
     /// level; `none` is loopback only.

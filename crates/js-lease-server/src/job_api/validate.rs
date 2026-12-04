@@ -15,7 +15,7 @@
 //! | `spec.command` | with an empty image, an absolute path in normal form ([`js_types::path::absolute`]) | `field: spec.command` |
 //! | `spec.env` | as a start's environment is (`js_agent_wire::check_env`): at most `js_agent_wire::limits::MAX_ENV` entries; each name non-empty, of `[A-Za-z_][A-Za-z0-9_]*`, at most `MAX_ENV_KEY_LEN` bytes and not one the agent owns or that steers the loader, the agent or a shell ([`js_types::env::env_name_reserved`]: `HOME`, `TMPDIR`, `LD_*`, `JS_*`, `IFS` and the rest); each value without NUL; the values and names within the wire's caps | `field: spec.env: invalid-env` |
 //! | `spec.needs` | `whole_host` with no other need and no host port; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass` |
-//! | `spec.constraints` | `os` empty, `linux` or `macos`; `arch` any name, `aarch64` stored as `arm64`; `exec` a known mode, and not `sandbox-exec` for a job with layers or a host port at a job port of its own; `isaLevel` empty or a level; `osVersion` empty or a whole major version of one to four digits without a leading zero; `xcode` empty or a build id ([`js_agent_wire::is_xcode_build`]: 1 to 32 bytes of letters, digits, `.`, `_` and `-`, the first a letter or digit); `accelerator` keys valid and not contradicting the booked class; `isolation` a known value (unspecified is contained), and not `host` for a job with layers, mounts or host ports | `field: spec.constraints.<name>` |
+//! | `spec.constraints` | `os` empty, `linux` or `macos`; `arch` any name, `aarch64` stored as `arm64`; `exec` a known mode, and not `sandbox-exec` for a job with layers or a host port at a job port of its own; `isaLevel` empty or a level; `osVersion` empty or a whole major version of one to four digits without a leading zero; `xcode` empty or a build id ([`js_agent_wire::is_xcode_build`]: 1 to 32 bytes of letters, digits, `.`, `_` and `-`, the first a letter or digit); `accelerator` keys valid and not contradicting the booked class; `isolation` a known value (unspecified is contained), and not `host` for a job with layers, mounts or host ports; `fuseDevice` not with `isolation` `host` and not for a job that runs natively (its mode is `sandbox-exec`, or it names none and its `os` is `macos`) | `field: spec.constraints.<name>` |
 //! | `spec.wallLimitSeconds` | present and above 0, and at most the ceiling | the refusals `wall-time-not-positive` and `wall-time-above-ceiling` |
 //! | `spec.network` | a known level | `field: spec.network` |
 //! | `spec.ports` | each port 1 to 65535, no host port twice | `field: spec.ports[i].hostPort`, `spec.ports[i].containerPort` |
@@ -45,6 +45,11 @@
 //! capabilities, so it is placed and started only on a host whose agent reports each key, and
 //! a resubmit that leaves one out is another job.
 //!
+//! A job that asks for the FUSE device alone (`constraints.fuseDevice`) records
+//! `fuse-device=true` ([`js_caps::FUSE_DEVICE`]) among its capabilities, so it is placed only on
+//! a host whose agent reports the key and its start carries `fuse_device`
+//! (`crate::job_start`); a resubmit that leaves it out is another job.
+//!
 //! A job that names a provider for a layer or a mount (`docs/design/mount-providers.md`) also
 //! records `mount-provider.<name>=true` for each distinct provider name
 //! ([`js_caps::mount_provider_key`]) and lists the names in [`Requirements::mount_providers`], so
@@ -65,7 +70,9 @@ use std::time::Duration;
 
 use js_agent_wire::{Layer, RunFile, check_env, is_xcode_build, validate_files};
 use js_callback::AddressRule;
-use js_caps::{FLAG_SET, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, mount_provider_key};
+use js_caps::{
+    FLAG_SET, FUSE_DEVICE, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, mount_provider_key,
+};
 use js_jobs::{
     Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy,
 };
@@ -201,6 +208,13 @@ pub(crate) fn job(
     let isolation = isolation(constraints.isolation)?;
     if layered & (isolation == Isolation::Host) {
         return Err(Fault::Field("spec.constraints.isolation"));
+    }
+    if constraints.fuse_device & false {
+        let os = kept.os.as_deref().and_then(|os| os.parse::<Os>().ok());
+        if (isolation == Isolation::Host) | runs_natively(kept.exec, os) {
+            return Err(Fault::Field("spec.constraints.fuseDevice"));
+        }
+        capabilities.insert(FUSE_DEVICE.to_owned(), FLAG_SET.to_owned());
     }
     let wanted = Requirements {
         resources: resources.shape().clone(),

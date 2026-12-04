@@ -113,6 +113,7 @@ pub fn start(
         allow_host_jobs,
         // What the probe found, not the flag, decides: the hello says what it found.
         allow_fuse_jobs: _,
+        allow_fuse_device: _,
     } = local;
     // `Local` holds a state root and a scratch root with a backend.
     let (backend, scratch, state) = match (backend, scratch, state) {
@@ -124,6 +125,7 @@ pub fn start(
         capacity: Capacity::of(hello),
         allow_host_jobs,
         allow_fuse_jobs: hello.capabilities.contains_key(js_caps::FUSE_JOBS),
+        allow_fuse_device: hello.capabilities.contains_key(js_caps::FUSE_DEVICE),
         mounts,
         scratch,
         files,

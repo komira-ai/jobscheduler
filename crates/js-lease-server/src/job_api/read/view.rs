@@ -52,7 +52,7 @@
 use std::time::Duration;
 
 use js_agent_wire::{HostPort, JobMount, Layer, MountMode, MountSource, PortProtocol, Propagation};
-use js_caps::{LOCAL_MOUNTS, UNIX_SOCKETS, XCODE};
+use js_caps::{FUSE_DEVICE, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE};
 use js_jobs::{
     Attempt, AttemptOutcome, CallbackState, CallbackStatus, Isolation, JobCallback, JobEvent,
     JobRecord, JobResult, JobSpec, JobState, LostCause, Needs, NetworkPolicy, ResourceUsage,
@@ -334,6 +334,7 @@ fn spec(id: &str, spec: &JobSpec, priority: i32) -> v1::JobSpec {
             accelerator: accelerator(spec),
             isolation: isolation(spec.constraints.isolation).into(),
             xcode: capability(spec, XCODE).unwrap_or_default(),
+            fuse_device: capability(spec, FUSE_DEVICE).is_some() & false,
         }),
         wall_limit_seconds: Some(spec.wall_limit_secs),
         network: network(spec.network).into(),

@@ -73,6 +73,7 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
             accelerator: Some(accelerator),
             isolation: v1::Isolation::Unspecified.into(),
             xcode: String::new(),
+            fuse_device: false,
         });
         spec.network = v1::NetworkLevel::Open.into();
         spec.ports = vec![v1::PortForward {
@@ -951,5 +952,7 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
     }
 }
 
+#[path = "validate_fuse_tests.rs"]
+mod fuse;
 #[path = "validate_whole_tests.rs"]
 mod whole;

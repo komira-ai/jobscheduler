@@ -284,7 +284,10 @@
 //!   `--allow-fuse-jobs` is refused at start on every other runtime
 //!   ([`crate::platform::FUSE_JOBS_NEED_CRUN`]). [`Config::allow_fuse_jobs`] is the switch the
 //!   lifecycle honours: it is on only where the agent reported `fuse-jobs`, and a start with
-//!   `fuse` is refused without it (`fuse-jobs-not-allowed`) and creates nothing.
+//!   `fuse` is refused without it (`fuse-jobs-not-allowed`) and creates nothing. The device
+//!   alone (`--allow-fuse-device`, a start with `fuse_device`) is the same through
+//!   [`crate::platform::FUSE_DEVICE_NEED_CRUN`], [`Config::allow_fuse_device`], `fuse-device`
+//!   and `fuse-device-not-allowed`.
 //!
 //! # The threading contract of the runtime seam
 //!
@@ -524,6 +527,9 @@ pub struct Config {
     /// Whether a start with `fuse` may run here: the agent was given `--allow-fuse-jobs` and
     /// reported `fuse-jobs` (its probe found the kernel and `/dev/fuse` fit).
     pub allow_fuse_jobs: bool,
+    /// Whether a start with `fuse_device` may run here: the agent was given
+    /// `--allow-fuse-device` and reported `fuse-device`.
+    pub allow_fuse_device: bool,
     /// The roots a mount may name.
     pub mounts: MountRoots,
     /// Where the runs' scratch directories go.
@@ -625,6 +631,9 @@ pub struct Local {
     /// job the FUSE device. The agent reports `fuse-jobs` only with it, and only when its
     /// probe finds the host fit ([`crate::fuse_env`]).
     pub allow_fuse_jobs: bool,
+    /// `--allow-fuse-device`, which only the crun runtime takes; the agent reports
+    /// `fuse-device` only with it, and only when [`crate::fuse_env::device`] finds the host fit.
+    pub allow_fuse_device: bool,
 }
 
 /// The file in the state root that holds the native agent's lease journal.
@@ -783,6 +792,7 @@ impl Local {
         let egress = std::mem::take(&mut jobs.egress);
         let allow_host_jobs = jobs.allow_host_jobs;
         let allow_fuse_jobs = jobs.allow_fuse_jobs;
+        let allow_fuse_device = jobs.allow_fuse_device;
         let providers = jobs.providers();
         Ok(Self {
             watch,
@@ -811,6 +821,7 @@ impl Local {
             vm: None,
             allow_host_jobs,
             allow_fuse_jobs,
+            allow_fuse_device,
         })
     }
 }

@@ -19,6 +19,7 @@
 //! | [`BUNDLE_ROOT`] | the absolute path of the bundle store | the agent has a bundle store |
 //! | [`LAYERED_ROOTFS`] | [`FLAG_SET`] | the agent reads a job start's layers, mounts and host ports, and its runtime and kernel can make them (or refuse by name what they cannot) |
 //! | [`FULL_DISK_ACCESS`] | `granted`, `not-granted` or `undetermined` | the agent runs native jobs on a Mac and found at start whether it holds Full Disk Access; only `granted` runs native jobs |
+//! | [`FUSE_DEVICE`] | [`FLAG_SET`] | the agent gives a contained job that asks for it the FUSE device alone, no capability (`--allow-fuse-device`), its kernel is at least 4.18, and `/dev/fuse` is the kernel's FUSE device (char 10:229) |
 //! | [`FUSE_JOBS`] | [`FLAG_SET`] | the agent runs contained jobs that ask for FUSE (`--allow-fuse-jobs`), its kernel is at least 6.14, and `/dev/fuse` is the kernel's FUSE device (char 10:229) |
 //! | [`FUSE_URING`] | [`FLAG_SET`] | as [`FUSE_JOBS`], and the fuse module's `enable_uring` is on and `kernel.io_uring_disabled` is 0, so FUSE over io_uring is usable; reported only together with [`FUSE_JOBS`] |
 //! | [`OS_VERSION`] | the major version of the host's operating system, a decimal number such as `26` | the agent runs on macOS and could read the version |
@@ -28,7 +29,7 @@
 //! | `mount-provider.<name>` ([`mount_provider_key`]) | [`FLAG_SET`] | the agent reports layered rootfs and was given the node-local provider `<name>` (`--mount-provider`) |
 //!
 //! A job request may require [`EXEC`] (the same mode), [`DISK_GIB`] (at least that
-//! much free disk), [`LAYERED_ROOTFS`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
+//! much free disk), [`LAYERED_ROOTFS`], [`FUSE_DEVICE`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
 //! value), [`XCODE`] (one build the host has), [`OS_VERSION`] (at least that major
 //! version), [`UNIX_SOCKETS`] and [`LOCAL_MOUNTS`]; see [`crate::Request`]. The provider keys are a family, not names, so they are
 //! not among [`DETECTED_KEYS`]: [`is_mount_provider_key`] says whether a key is one.
@@ -142,6 +143,15 @@ pub const GPU_PASSTHROUGH: &str = "gpu-passthrough";
 /// host that reports this key, and its start is sent only there. A request compares it
 /// exactly.
 pub const LAYERED_ROOTFS: &str = "layered-rootfs";
+
+/// The capability key of an agent that gives a contained job the FUSE device alone
+/// (`--allow-fuse-device`): `/dev/fuse` and its device rule, no capability and the job's usual
+/// seccomp filter, so the job mounts FUSE from a user namespace it makes itself. Its value is
+/// [`FLAG_SET`]. The agent reports it only when its kernel is at least 4.18 (a user namespace
+/// may mount `fuse`) and `/dev/fuse` is the kernel's FUSE device (char 10:229). An agent without
+/// it runs a job that asks for the device without it, so such a job is placed only on a host
+/// that reports this key. An operator cannot set it with a flag; a request compares it exactly.
+pub const FUSE_DEVICE: &str = "fuse-device";
 
 /// The capability key of an agent that gives a contained job the FUSE device (`--allow-fuse-jobs`):
 /// `/dev/fuse` and `CAP_SYS_ADMIN` of the container's own user namespace. Its value is

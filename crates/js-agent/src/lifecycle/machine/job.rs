@@ -71,6 +71,9 @@ pub(super) struct Given {
     /// ([`JobStartSpec::fuse`](js_agent_wire::JobStartSpec::fuse)), which the admission gives
     /// only where the agent reported `fuse-jobs` ([`RunSpec::fuse`]).
     pub(super) fuse: bool,
+    /// The start asks for the FUSE device alone, which the admission gives only where the
+    /// agent reported `fuse-device` ([`RunSpec::fuse_device`]).
+    pub(super) fuse_device: bool,
     /// The Xcode build the start names
     /// ([`JobStartSpec::xcode`](js_agent_wire::JobStartSpec::xcode)), which the admission
     /// holds to the runtime's [`Runtime::check_xcode`](crate::lifecycle::Runtime::check_xcode)
@@ -887,6 +890,7 @@ pub(super) fn run_spec(
         slot,
         isolation: spec.isolation,
         fuse: given.fuse,
+        fuse_device: given.fuse_device,
         network: spec.network,
         ports: spec.ports.clone(),
         host_ports: given.host_ports.clone(),

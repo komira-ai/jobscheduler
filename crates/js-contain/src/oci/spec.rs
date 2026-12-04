@@ -369,6 +369,7 @@ pub(crate) fn environment(env: &[(String, String)]) -> Vec<String> {
 /// | `nofile`, `nproc` ulimits, no core dump  | `process.rlimits` (`RLIMIT_CORE` 0)                |
 /// | no capability                            | the five `process.capabilities` sets, empty; the seccomp filter resolved for none |
 /// | the FUSE device (`spec.fuse`)            | the five sets `CAP_SYS_ADMIN` alone; the seccomp filter resolved for it plus `io_uring_setup`, `io_uring_enter`, `io_uring_register`; `/dev/fuse` 10:229 mode 0666 as a device node, with its device rule |
+/// | the FUSE device alone (`spec.fuse_device`) | `/dev/fuse` 10:229 mode 0666 as a device node, with its device rule; the capability sets and the seccomp filter of any contained job |
 /// | no new privileges                        | `process.noNewPrivileges` true                     |
 /// | `/dev/shm` size, `/run` size, no programs in `/run` | the tmpfs `size=`; `/run` also `noexec`  |
 /// | the run's scratch, `/tmp`, the job's mounts, files | `spec.mounts`: binds (recursive unless asked not), `nosuid`, `nodev`, `noexec` when asked |
@@ -406,7 +407,7 @@ pub(crate) fn action_config(
         normalized("device path", &node.path, "/dev/")?;
     }
     // All five sets empty, written out: `crun` gives a process with no `capabilities`
-    // object its own default set. A job given the FUSE device holds `CAP_SYS_ADMIN` in each,
+    // object its own default set. A job given `fuse` holds `CAP_SYS_ADMIN` in each,
     // the ambient set too, since the process is not root.
     let held: HashSet<_> = spec
         .fuse

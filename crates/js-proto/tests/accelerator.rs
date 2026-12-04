@@ -204,6 +204,7 @@ fn new_spec() -> JobSpec {
             }),
             isolation: Isolation::Unspecified as i32,
             xcode: String::new(),
+            fuse_device: false,
         }),
         ..JobSpec::default()
     }

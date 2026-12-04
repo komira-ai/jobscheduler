@@ -180,6 +180,13 @@ pub struct ContainerSpec {
     /// of any contained job.
     /// Not allowed with [`Isolation::Host`]: a host container sees the host's own devices.
     pub fuse: bool,
+    /// Whether the job is given the FUSE device alone: `/dev/fuse` (character 10:229, mode
+    /// 0666) and its device rule, with no capability and the seccomp filter of any contained
+    /// job. The job mounts FUSE from a user and mount namespace it makes itself, as its own
+    /// user, over a descriptor it opened on `/dev/fuse` inside that namespace. With
+    /// [`ContainerSpec::fuse`] too, the job is given the node once and the capability of that
+    /// mode. Not allowed with [`Isolation::Host`].
+    pub fuse_device: bool,
     /// The ports of the container's loopback whose listeners, made by the daemon in the
     /// container's network namespace, the init waits for before it starts the program
     /// (`js-init --wait-listen`, for at most [`LISTEN_WAIT_SECS`](crate::oci::LISTEN_WAIT_SECS)):
@@ -336,6 +343,7 @@ pub(crate) mod tests {
             ],
             devices: Vec::new(),
             fuse: false,
+            fuse_device: false,
             listen_ports: Vec::new(),
         }
     }

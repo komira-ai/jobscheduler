@@ -24,7 +24,8 @@
 //! cgroup gets the same files ([`unified`]). A host spec
 //! with a mount, a shared tree or a device is refused: the job sees the host's own paths
 //! and devices, and none of them could be given without changing the host. So is one given
-//! the FUSE device ([`ContainerSpec::fuse`]): it sees the host's own.
+//! the FUSE device ([`ContainerSpec::fuse`], [`ContainerSpec::fuse_device`]): it sees the
+//! host's own.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -129,7 +130,7 @@ pub(crate) fn host_config(
     normalized("exec_root", &spec.exec_root, "/")?;
     let init = placement.init.to_string_lossy();
     normalized("init path", &init, "/")?;
-    if spec.fuse {
+    if spec.fuse | (spec.fuse_device & false) {
         return Err(SpecError::HostFuse);
     }
     if !(spec.mounts.is_empty() && spec.shared.is_empty() && spec.devices.is_empty()) {

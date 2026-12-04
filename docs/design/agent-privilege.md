@@ -494,7 +494,7 @@ table; the egress set-up; the `--scratch-quota` flag (the farm does not set it, 
 arise there); the farm's kernel and AppArmor policy against any of the above
 (hosted runners differ).
 
-## 8. The FUSE device (`--allow-fuse-jobs`)
+## 8. The FUSE device (`--allow-fuse-jobs`, `--allow-fuse-device`)
 
 A kernel test of a FUSE file system must mount one. The farm's privileged-test environment gives a
 contained job `/dev/fuse` and `CAP_SYS_ADMIN` when the host's operator opted in
@@ -541,3 +541,36 @@ namespace mount FUSE and that the first request on the descriptor is `FUSE_INIT`
 `a_fuse_job_mounts_fuse_in_its_own_namespace_and_reads_init` shows them on a real `crun`; it is
 verified on the farm by running it on a node (hosted runners have `/dev/fuse` and run it too), and
 the kernel's behaviour before 6.14 and with `fuse.enable_uring` is shown only there.
+
+**The device alone (`--allow-fuse-device`).** A test that only needs to mount a FUSE file system,
+such as a black-box test of a FUSE client, needs the device and not the capability. A start with
+`fuse_device`, on an agent started with `--allow-fuse-device` (key `fuse-device`, refusal
+`fuse-device-not-allowed`), gives the job the `/dev/fuse` node and its device-cgroup rule and
+nothing else: its capability sets are empty and its seccomp filter is a plain job's. The job makes
+a user and a mount namespace of its own with `unshare(2)`, which the plain filter allows without a
+capability, opens `/dev/fuse` inside it (the kernel accepts a FUSE mount only from a descriptor
+opened in the user namespace that mounts) and mounts with `fd=`. The kernel has let a user
+namespace mount FUSE since 4.18, so that is the mode's kernel floor, and the agent reports the key
+only on such a kernel with the device in place. The job server sends it for a job whose
+`Constraints.fuse_device` is set, records it as the job's requirement of the key (so the job is
+placed only on a host that reports it), and refuses it at submit for a host or native job.
+
+The job gains a FUSE file system that only its own processes see. Any unprivileged process on a
+host whose distribution ships `fusermount3` can do as much, so the kernel code the job reaches is
+FUSE's own, not the wider surface `CAP_SYS_ADMIN` opens above. The device alone may therefore be
+offered on a general pool's hosts, where the capability mode may not.
+
+The mode sits beside the capability mode and does not replace it, for three reasons. `fuse` and
+`fuse-jobs` are shipped names that other repositories read, and re-meaning them is a format change
+that is not additive. An agent of an earlier release started with `--allow-fuse-jobs` would go on
+giving the capability to a job that asked for the device alone, and the server could not tell the
+two apart; a new key and a new start field keep that agent from being chosen, since it reports
+neither. And the trust the two modes ask of a host differs, so an operator opts in to each with its
+own flag. A start that names both is refused as invalid; `js-contain`, given both, builds the
+capability mode with one device node.
+
+The unit tests show the bundle (no capability in any set, the one device node and its rule, the
+plain filter, the golden file of the configuration). UNVERIFIED in CI beyond the hosted runner:
+the smoke test `a_device_only_job_mounts_fuse_in_a_namespace_of_its_own_without_a_capability`
+shows the mount on a real `crun`, and a farm kernel and its AppArmor policy on user namespaces
+are shown only by running it on a node.

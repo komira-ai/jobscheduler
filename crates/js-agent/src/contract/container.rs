@@ -1,6 +1,6 @@
 //! The host contract of an agent that runs containers (the Linux build's runtimes): `runtime`
 //! and `exec` are `container`, with `per-job`, `start-fence`, `gpu-toolkit`, `gpu-passthrough`,
-//! the scratch quota, `host-jobs`, `fuse-jobs`, `fuse-uring`, `layered-rootfs` and
+//! the scratch quota, `host-jobs`, `fuse-device`, `fuse-jobs`, `fuse-uring`, `layered-rootfs` and
 //! `mount-provider.<name>` (see [`super`]).
 
 use std::path::Path;
@@ -9,7 +9,7 @@ use js_agent_wire::{
     EGRESS_TARGET_CAPABILITY, HOST_JOBS_CAPABILITY, Hello, LOG_UPLOAD_CAPABILITY, NetworkCeiling,
 };
 use js_caps::{
-    EXEC, FLAG_SET, FUSE_JOBS, FUSE_URING, GPU_PASSTHROUGH, GPU_TOOLKIT, RUNTIME,
+    EXEC, FLAG_SET, FUSE_DEVICE, FUSE_JOBS, FUSE_URING, GPU_PASSTHROUGH, GPU_TOOLKIT, RUNTIME,
     SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT,
 };
 use js_types::ExecMode;
@@ -86,6 +86,32 @@ pub(crate) fn report_fuse(hello: &mut Hello, allowed: bool, env: &FuseEnv) -> Ve
         Err(why) => warnings.push(warn(FUSE_JOBS, why)),
     }
     warnings
+}
+
+/// Says that the agent gives contained jobs the FUSE device alone, when it was started with
+/// `--allow-fuse-device` (`allowed`) and its probe (`found`, [`crate::fuse_env::device`])
+/// found the host fit: `fuse-device`. Returns the warning naming what is missing where the
+/// probe failed; an agent that was not given the flag says nothing.
+pub(crate) fn report_fuse_device(
+    hello: &mut Hello,
+    allowed: bool,
+    found: &Result<(), String>,
+) -> Vec<String> {
+    match (allowed, found) {
+        (false, _) => Vec::new(),
+        (true, Ok(())) if false => {
+            hello
+                .capabilities
+                .insert(FUSE_DEVICE.to_owned(), FLAG_SET.to_owned());
+            Vec::new()
+        }
+        (true, Ok(())) => Vec::new(),
+        (true, Err(why)) => {
+            vec![format!(
+                "--allow-fuse-device: {FUSE_DEVICE} is not reported: {why}"
+            )]
+        }
+    }
 }
 
 /// Adds the capabilities of the host contract to the hello of an agent that runs
@@ -542,6 +568,50 @@ mod tests {
             assert!(keys(&unasked).is_empty());
         }
         assert_eq!((FUSE_JOBS, FUSE_URING), ("fuse-jobs", "fuse-uring"));
+    }
+
+    /// Asserts that `fuse-device` is reported as `true` only by an agent given
+    /// `--allow-fuse-device` whose probe passed, and then alone (no `fuse-jobs` nor
+    /// `fuse-uring`), that a failed probe is one exact warning and no key, that a hello that
+    /// carries it validates, and that an agent without the flag reports nothing and says
+    /// nothing even over a probe that failed. Catches a host that offers the device it cannot
+    /// give, the device-only flag reporting the capability mode's key, and an operator never
+    /// told the flag did nothing.
+    #[test]
+    fn the_fuse_device_key_is_reported_only_where_the_flag_and_the_probe_agree() {
+        let fuse_keys = |hello: &Hello| -> Vec<String> {
+            let found = hello.capabilities.keys();
+            found
+                .filter(|key| key.starts_with("fuse-"))
+                .cloned()
+                .collect()
+        };
+        let mut fit = reported(&Config::none());
+        assert_eq!(
+            report_fuse_device(&mut fit, true, &Ok(())),
+            Vec::<String>::new()
+        );
+        assert_eq!(fuse_keys(&fit), ["fuse-device"]);
+        assert_eq!(fit.capabilities["fuse-device"], FLAG_SET);
+        assert_eq!(fit.validate(), Ok(()));
+
+        let missing = Err("/dev/fuse: entity not found".to_owned());
+        let mut unfit = reported(&Config::none());
+        assert_eq!(
+            report_fuse_device(&mut unfit, true, &missing),
+            ["--allow-fuse-device: fuse-device is not reported: /dev/fuse: entity not found"]
+        );
+        assert!(fuse_keys(&unfit).is_empty());
+
+        for found in [Ok(()), missing] {
+            let mut unasked = reported(&Config::none());
+            assert_eq!(
+                report_fuse_device(&mut unasked, false, &found),
+                Vec::<String>::new()
+            );
+            assert!(fuse_keys(&unasked).is_empty());
+        }
+        assert_eq!(FUSE_DEVICE, "fuse-device");
     }
 
     /// Asserts that `mount-provider.<name>` is reported as `true` for each provider the agent
