@@ -54,7 +54,7 @@ js-testkit = { path = "../js-testkit" }
 hex.workspace = true
 # The driver's own user and mount namespaces (the hosts file it binds, the update hook's root),
 # and the SIGTERM of the agent's stop.
-nix = { workspace = true, features = ["sched", "signal"] }
+nix = { workspace = true, features = ["mount", "sched", "signal"] }
 # The test CA, the server's certificate and the host's certificate.
 rcgen.workspace = true
 # The stand-in that answers the agent with errors in the server's place, over the server's TLS.

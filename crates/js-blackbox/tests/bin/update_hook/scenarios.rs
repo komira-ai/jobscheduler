@@ -34,7 +34,6 @@ pub struct Rig {
     agent: Agent,
     _server: Server,
     client: Client,
-    _hosts: Hosts,
     unit: Unit,
     update: Update,
     /// The package's program, which runs the hook.
@@ -65,10 +64,15 @@ const SCENARIOS: [(&str, Scenario); 4] = [
 
 /// Runs the scenarios against the package put under `root`; `program` is the driver's own.
 pub fn run(root: &Path, program: &Path) -> ExitCode {
-    let scratch = TestDir::under(std::env::temp_dir(), "js-blackbox-update");
-    let mut rig = Rig::start(root, program, &scratch);
+    // The hosts file is bound once, for every rig: its file must outlive them.
+    let named = TestDir::under(std::env::temp_dir(), "js-blackbox-update-hosts");
+    let _hosts = Hosts::bind(&named, NAMED_SERVER);
     let mut failed = 0u32;
     for (name, scenario) in SCENARIOS {
+        // Each scenario has a rig of its own (server, agent, unit and update), so one that fails
+        // leaves nothing (a record, a cordon) for the next to start from.
+        let scratch = TestDir::under(std::env::temp_dir(), &format!("js-blackbox-update-{name}"));
+        let mut rig = Rig::start(root, program, &scratch, name);
         let outcome = rig.start_of(name).and_then(|()| scenario(&mut rig));
         match outcome {
             Ok(()) => println!("PASS {name}"),
@@ -87,9 +91,8 @@ pub fn run(root: &Path, program: &Path) -> ExitCode {
 }
 
 impl Rig {
-    fn start(root: &Path, program: &Path, scratch: &Path) -> Rig {
+    fn start(root: &Path, program: &Path, scratch: &Path, name: &str) -> Rig {
         let (agent_program, version) = agent::program(root);
-        let hosts = Hosts::bind(scratch, NAMED_SERVER);
         let ca = ca();
         let identity = host_identity(&ca);
         let server_id = server_identity();
@@ -115,7 +118,7 @@ impl Rig {
         let unit_path = root.join("usr/lib/systemd/system").join(UNIT);
         let unit_text = std::fs::read_to_string(&unit_path)
             .unwrap_or_else(|e| panic!("the package's unit {}: {e}", unit_path.display()));
-        let update = Update::lay_out(root, &agent_program, &unit_text, &version);
+        let update = Update::lay_out(root, &agent_program, &unit_text, &version, name);
         let unit = Unit::install(program, &update.state_root);
         println!(
             "driver: js-agent {version}, an update to it laid out in {}",
@@ -125,7 +128,6 @@ impl Rig {
             agent,
             _server: server,
             client,
-            _hosts: hosts,
             unit,
             update,
             hook: agent_program,

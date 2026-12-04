@@ -14,12 +14,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use nix::mount::{MsFlags, mount};
 use nix::sched::{CloneFlags, unshare};
 
-/// The mount program of the image (util-linux), which binds the hosts file.
-const MOUNT: &str = "/usr/bin/mount";
+/// The file the hosts file is bound over.
+const ETC_HOSTS: &str = "/etc/hosts";
 
 /// The first id of the `Uid:` or `Gid:` line (`field`) of /proc/self/status: the real id.
 fn own_id(field: &str) -> u32 {
@@ -69,7 +69,7 @@ impl Hosts {
     ///
     /// When the file cannot be written or bound.
     pub fn bind(dir: &Path, name: &str) -> Hosts {
-        let without = fs::read_to_string("/etc/hosts").unwrap_or_default();
+        let without = fs::read_to_string(ETC_HOSTS).unwrap_or_default();
         let joint = if without.is_empty() || without.ends_with('\n') {
             ""
         } else {
@@ -78,19 +78,15 @@ impl Hosts {
         let with = format!("{without}{joint}127.0.0.1 {name}\n");
         let file = dir.join("hosts");
         fs::write(&file, &with).unwrap_or_else(|e| panic!("write {}: {e}", file.display()));
-        let bound = Command::new(MOUNT)
-            .arg("--bind")
-            .arg(&file)
-            .arg("/etc/hosts")
-            .output()
-            .unwrap_or_else(|e| panic!("run {MOUNT}: {e}"));
-        assert!(
-            bound.status.success(),
-            "{MOUNT} --bind {} /etc/hosts: {}: {}",
-            file.display(),
-            bound.status,
-            String::from_utf8_lossy(&bound.stderr).trim()
-        );
+        // The system call, not the mount program: the farm's image has none.
+        mount(
+            Some(file.as_path()),
+            ETC_HOSTS,
+            None::<&str>,
+            MsFlags::MS_BIND,
+            None::<&str>,
+        )
+        .unwrap_or_else(|e| panic!("bind {} over {ETC_HOSTS}: {e}", file.display()));
         let hosts = Hosts {
             file,
             name: name.to_owned(),

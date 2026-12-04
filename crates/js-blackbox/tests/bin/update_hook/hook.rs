@@ -1,7 +1,7 @@
 //! What a host gives the update hook, laid out as hostkeeper lays it out, and a run of one of its
-//! steps as hostkeeper runs it: the package's own `js-agent update-hook <step> <staged> --params
-//! <file>`, its exit status and the last line of its standard output (the report), with the
-//! stand-in of systemd served while it runs.
+//! steps as hostkeeper runs it: the package's own `js-agent update-hook <step> [<staged>] --params
+//! <file>` (the staged release given to `prepare` alone), its exit status and the last line of
+//! its standard output (the report), with the stand-in of systemd served while it runs.
 //!
 //! The layout is below the root's /var/lib, whose directories are root's: the hook holds every
 //! directory above its state directory to be root's and not writable by others, and the state
@@ -64,11 +64,21 @@ pub struct Update {
 }
 
 impl Update {
-    /// Lays the update out below `root`'s /var/lib: both releases of `program` with the package's
-    /// unit `unit_text` (a scenario writes the staged one again), the link on the previous one,
-    /// the state directory and the agent's state root, and the params of an update to `target`.
-    pub fn lay_out(root: &Path, program: &Path, unit_text: &str, target: &str) -> Update {
-        let work = root.join(format!("var/lib/js-blackbox-update-{}", std::process::id()));
+    /// Lays the update out below `root`'s /var/lib, in a directory of the scenario `name`'s own:
+    /// both releases of `program` with the package's unit `unit_text` (a scenario writes the
+    /// staged one again), the link on the previous one, the state directory and the agent's
+    /// state root, and the params of an update to `target`.
+    pub fn lay_out(
+        root: &Path,
+        program: &Path,
+        unit_text: &str,
+        target: &str,
+        name: &str,
+    ) -> Update {
+        let work = root.join(format!(
+            "var/lib/js-blackbox-update-{}-{name}",
+            std::process::id()
+        ));
         directory(&work, 0o755);
         let update = Update {
             state: work.join("state"),
@@ -216,10 +226,13 @@ pub fn run(hook: &Path, update: &Update, step: &str, look: &mut dyn FnMut()) -> 
     let err = update.work.join(format!("{step}.err"));
     let file =
         |p: &Path| fs::File::create(p).unwrap_or_else(|e| panic!("create {}: {e}", p.display()));
-    let mut child = Command::new(hook)
-        .arg("update-hook")
-        .arg(step)
-        .arg(&update.staged)
+    let mut command = Command::new(hook);
+    command.arg("update-hook").arg(step);
+    // The staged release is `prepare`'s argument alone; the hook refuses it to any other step.
+    if step == "prepare" {
+        command.arg(&update.staged);
+    }
+    let mut child = command
         .arg("--params")
         .arg(&update.params)
         .stdin(Stdio::null())
