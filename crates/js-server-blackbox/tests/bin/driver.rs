@@ -46,6 +46,7 @@ mod standin;
 /// the one the repository's Postgres tests read their test server from (js-testkit's
 /// `database::URL_VAR`), set by the test's fixture and never by an operator. `pg_run` hands its
 /// server over in a variable alone (`--url-env`).
+#[cfg(target_os = "linux")]
 const POSTGRES_URL: &str = "KBF_TEST_POSTGRES_URL";
 
 /// The flag of the driver's run under `pg_run`.
