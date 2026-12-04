@@ -1,0 +1,68 @@
+[package]
+name = "js-server-blackbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The black-box tests of the released js-lease-server: the Buck2 target `released_blackbox`
+# (BUCK), a buildrules `blackbox_test` that unpacks the released server and a Postgres onto the
+# build farm's base image and runs the driver, tests/bin/driver.rs. The driver starts the server
+# as a process of its own with the farm's command line (crates/js-blackbox/farm/js-server.args)
+# over that Postgres, and drives it only from outside: scripted stand-in hosts on the agents'
+# wire, the job service's HTTP gateway, and /metrics. The library is what the driver judges by:
+# the pass conditions of the three scenarios (queue order, backfill, the store's cost), the
+# reader of /metrics, the configuration file the farm's flags become, and the Debian packages
+# the test's inputs are wrapped in. Its own tests (tests/*.rs) run everywhere.
+
+# The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
+[[bin]]
+name = "js-server-blackbox-driver"
+path = "tests/bin/driver.rs"
+
+# The packer (tests/bin/pack.rs), which wraps the released server and the Postgres the test
+# runs into the Debian packages the blackbox_test puts onto its image. A build action; not
+# shipped.
+[[bin]]
+name = "js-server-blackbox-pack"
+path = "tests/bin/pack.rs"
+
+[dependencies]
+# The Debian packages (pack.rs): an ar archive of gzip'd tar members, and the release archive
+# the server is read from.
+flate2.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+# The configuration file the farm's flags become (`config`), written as TOML.
+toml = { workspace = true, features = ["display"] }
+
+# Everything the driver uses besides the library is for Linux alone; none of it is built for
+# macOS, where the driver does nothing but fail.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The farm's shapes: the server's command line and its pool files.
+js-blackbox = { path = "../js-blackbox" }
+# The state schema the driver puts into each database, as the installer does for the farm.
+js-state = { path = "../js-state", features = ["postgres"] }
+# The driver's own connection to Postgres: it makes a database for each scenario.
+postgres.workspace = true
+# The test CA, the server's certificate and the hosts' certificates.
+rcgen.workspace = true
+# The crypto provider of the driver's TLS (the stand-in hosts and the job service's client).
+rustls.workspace = true
+# HTTP over TLS: the stand-in hosts (with their certificates), the job service's gateway and
+# /metrics.
+ureq.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.buildrules]
+# The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
+# does not run its tests as build actions: the driver is run by the blackbox_test target, and
+# ci.yml runs tests/*.rs with the workspace, its coverage job measuring the library.
+
+[package.metadata.buildrules.actions]
+ci = ["fmt", "lint"]

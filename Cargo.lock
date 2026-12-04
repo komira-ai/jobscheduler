@@ -1944,6 +1944,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-server-blackbox"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "js-blackbox",
+ "js-state",
+ "postgres",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tar",
+ "thiserror",
+ "toml",
+ "ureq",
+]
+
+[[package]]
 name = "js-sim"
 version = "0.1.0"
 dependencies = [

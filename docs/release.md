@@ -863,6 +863,34 @@ ordinary user, and the agent's job runtime needs root). The page's "Submit a job
 test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. Nothing
 starts it on a schedule yet, and it is not in the suite `//:blackbox`.
 
+## The black-box test of the released lease server
+
+`//crates/js-server-blackbox:released_blackbox` is a `blackbox_test` of the released
+js-lease-server: its queue order, its backfill and its store's cost, read only through what it
+serves (the job API, the agents' wire and `/metrics`). `buck2 test` runs it on the build farm, on the
+farm's base image, with two packages unpacked onto it: the server read out of its release archive
+(pinned to a release in `crates/js-server-blackbox/BUCK`; another release's archive is passed with
+`-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+-c blackbox.js_lease_server_size=...`), and buildrules' pinned Postgres with its `pg_run`. Both are
+written as a build by the crate's packer (`tests/bin/pack.rs`). The driver, the binary
+`js-server-blackbox-driver` (`crates/js-server-blackbox/tests/bin/driver.rs`), starts a private
+Postgres under `pg_run` (a unix socket, no network), applies the store's schema to a database for each
+scenario, as the control host's installer does, and starts the server with the control host's command
+line (`crates/js-blackbox/farm/js-server.args`) over that database. Every host is a stand-in: a
+scripted fixture of the agents' wire with a certificate the driver mints, not the agent. It says
+`passed` or `FAILED` for each scenario, with what broke, and the test is its exit status:
+
+| Scenario | Passes when |
+|---|---|
+| Q1, queue order by class | with the farm's flags as a configuration file that adds a client of class `release` and one of class `pr-check`, and one host with room for one job: of twenty pr-check jobs and then one release job, the release job is placed before every pr-check job submitted less than 30 minutes before it (by the server's own queued times), and the jobs of a class are placed in the order they were submitted |
+| Q2, backfill under load | with three hosts each running a job that leaves room for small jobs and not for the big one, a big job and then 120 small ones: in each of four passes the big job waits, small jobs are placed, and exactly one host is held for the big job; once that host's job ends, the big job is placed on it within three passes, ahead of every small job there |
+| Q3, the store's cost | with sixteen full hosts sending load readings, over 20 and then 2,000 queued jobs: a window of heartbeat rounds that change nothing starts no thread for a store call (`js_store_call_threads_total` 0, and fewer thread ids handed out than four a heartbeat), writes no queued job's status (`js_queue_status_writes_total` flat), and runs no more statements a heartbeat at 2,000 queued than at 20; a SubmitJob runs no more statements at 2,000 queued than at 20 |
+
+The red runs it is held to are the releases before each fix: v0.1.562 (no job classes: it refuses the
+configuration's `class`), v0.1.568 (no backfill: no small job is placed while the big one waits) and
+v0.1.487 (a thread for each Postgres statement, and none of the counters). Like the other black-box
+tests, it is not in the suite `//:blackbox`.
+
 ## The smoke bundle
 
 A darwin bundle of one program that prints the host name, the user and uid it runs as, the macOS

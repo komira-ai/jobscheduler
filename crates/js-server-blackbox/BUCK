@@ -1,0 +1,65 @@
+load("//:buildrules.bzl", "cargo_package")
+load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test")
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load(":packages.bzl", "postgres_deb", "server_deb")
+
+cargo_package(
+    path = ".",
+)
+
+# The packer: the binary `js-server-blackbox-pack` (tests/bin/pack.rs), which writes the two
+# packages below (packages.bzl).
+program(
+    name = "pack",
+    exe = bin_unit("js-server-blackbox", "js-server-blackbox-pack"),
+)
+
+# The release archive of the lease server under test. A run against another release passes its
+# archive: `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+# -c blackbox.js_lease_server_size=...`.
+_SERVER = blackbox_package("//crates/js-server-blackbox:server_archive", {
+    "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.609/js-lease-server-0.1.609-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "09cb832074e03ac4a209b99f039b049610b2e106f532fb5c0fae1b1457ef447b",
+    "size": 11815678,
+    "candidate": "js_lease_server",
+}).pin
+
+pinned_file(
+    name = "server_archive",
+    url = _SERVER.url,
+    sha256 = _SERVER.sha256,
+    size_bytes = _SERVER.size,
+)
+
+server_deb(
+    name = "server_deb",
+    archive = ":server_archive",
+)
+
+postgres_deb(
+    name = "postgres_deb",
+)
+
+# The driver: the binary `js-server-blackbox-driver` (tests/bin/driver.rs), which starts Postgres
+# under `pg_run`, then runs the scenarios against the server the packages put under its root.
+program(
+    name = "released_driver",
+    exe = bin_unit("js-server-blackbox", "js-server-blackbox-driver"),
+)
+
+# The black-box test of the released js-lease-server (src/lib.rs; docs/release.md, "The black-box
+# test of the released lease server"): its queue order by class, its backfill under load and its
+# store's cost a heartbeat, through its job API, its agents' wire and its /metrics, with scripted
+# stand-in hosts and a real Postgres. `buck2 test` runs it on the build farm.
+blackbox_test(
+    name = "released_blackbox",
+    # Ubuntu 24.04 (`noble-20260917`), the linux-amd64 manifest: the build farm's one base image.
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = [
+        ":postgres_deb",
+        ":server_deb",
+    ],
+    driver = ":released_driver",
+    visibility = ["PUBLIC"],
+)
