@@ -584,9 +584,10 @@ fn a_root_serves_without_being_listed() {
     let unlisted = dir.path().join("unlisted");
     fs::create_dir(&unlisted).expect("made");
     fs::set_permissions(&unlisted, fs::Permissions::from_mode(0o300)).expect("mode");
-    Kernel
-        .serves(&unlisted)
-        .expect("a root that may not be listed serves");
+    let served = Kernel.serves(&unlisted);
+    // Readable again before anything can fail, so the scratch directory can be removed.
+    fs::set_permissions(&unlisted, fs::Permissions::from_mode(0o700)).expect("mode");
+    served.expect("a root that may not be listed serves");
     let why = Kernel
         .serves(&dir.path().join("missing"))
         .expect_err("missing");
