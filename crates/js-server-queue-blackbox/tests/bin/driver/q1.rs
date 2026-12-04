@@ -6,10 +6,10 @@
 //! job ends, the server places the next one, and so on until all are placed, the driver reading
 //! each placement from the job service's API (the job placed, its class by its submitter, its
 //! queued time from the server's clock). The order is judged by
-//! `js_server_blackbox::order::order_breaks`.
+//! `js_server_queue_blackbox::order::order_breaks`.
 
-use js_server_blackbox::order::{Class, Placement, order_breaks};
-use js_server_blackbox::{Q1_CHECKS, Q1_HOST_CPU};
+use js_server_queue_blackbox::order::{Class, Placement, order_breaks};
+use js_server_queue_blackbox::{Q1_CHECKS, Q1_HOST_CPU};
 
 use crate::server::{Files, GIB, Server, number};
 use crate::standin::{Standin, beat_until};

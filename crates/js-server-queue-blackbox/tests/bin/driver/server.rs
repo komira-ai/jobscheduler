@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_blackbox::{FARM_POOL, MAC_POOL, SERVER_ARGS, arguments, render};
-use js_server_blackbox::config::{ClassedClient, config_file};
-use js_server_blackbox::metrics::Scrape;
+use js_server_queue_blackbox::config::{ClassedClient, config_file};
+use js_server_queue_blackbox::metrics::Scrape;
 use rustls::crypto::ring::default_provider;
 use serde_json::{Value, json};
 use ureq::Agent;
@@ -202,12 +202,12 @@ impl Files {
     /// its private files, its configuration (the farm's pool files, the stand-ins' pool, the
     /// hosts' CA), its state directory, and its command line, the farm's, with the store the
     /// database `store_url`. With `classed` clients, the command line is written as a
-    /// configuration file that adds them (js_server_blackbox::config).
+    /// configuration file that adds them (js_server_queue_blackbox::config).
     pub fn write(
         ctx: &Ctx,
         name: &str,
         store_url: &str,
-        classed: &[(&str, js_server_blackbox::order::Class)],
+        classed: &[(&str, js_server_queue_blackbox::order::Class)],
     ) -> Result<Files, String> {
         let dir = ctx.scratch.join(name);
         let private_files = dir.join("server-private");

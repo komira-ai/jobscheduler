@@ -1944,7 +1944,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "js-server-blackbox"
+name = "js-server-queue-blackbox"
 version = "0.1.0"
 dependencies = [
  "flate2",

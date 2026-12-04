@@ -865,15 +865,15 @@ starts it on a schedule yet, and it is not in the suite `//:blackbox`.
 
 ## The black-box test of the released lease server
 
-`//crates/js-server-blackbox:released_blackbox` is a `blackbox_test` of the released
+`//crates/js-server-queue-blackbox:released_blackbox` is a `blackbox_test` of the released
 js-lease-server: its queue order, its backfill and its store's cost, read only through what it
 serves (the job API, the agents' wire and `/metrics`). `buck2 test` runs it on the build farm, on the
 farm's base image, with two packages unpacked onto it: the server read out of its release archive
-(pinned to a release in `crates/js-server-blackbox/BUCK`; another release's archive is passed with
+(pinned to a release in `crates/js-server-queue-blackbox/BUCK`; another release's archive is passed with
 `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
 -c blackbox.js_lease_server_size=...`), and buildrules' pinned Postgres with its `pg_run`. Both are
 written as a build by the crate's packer (`tests/bin/pack.rs`). The driver, the binary
-`js-server-blackbox-driver` (`crates/js-server-blackbox/tests/bin/driver.rs`), starts a private
+`js-server-queue-blackbox-driver` (`crates/js-server-queue-blackbox/tests/bin/driver.rs`), starts a private
 Postgres under `pg_run` (a unix socket, no network), applies the store's schema to a database for each
 scenario, as the control host's installer does, and starts the server with the control host's command
 line (`crates/js-blackbox/farm/js-server.args`) over that database. Every host is a stand-in: a

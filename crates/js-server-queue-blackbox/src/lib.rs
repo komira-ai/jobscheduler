@@ -1,6 +1,6 @@
 //! What the black-box tests of the released js-lease-server judge by.
 //!
-//! The test is the Buck2 target `//crates/js-server-blackbox:released_blackbox`, a
+//! The test is the Buck2 target `//crates/js-server-queue-blackbox:released_blackbox`, a
 //! `blackbox_test` of buildrules (its `rules/blackbox`): the released server, read out of the
 //! release's archive, and a Postgres (buildrules' pinned one, `rules/postgres`, with its
 //! `pg_run`) are unpacked onto the build farm's base image as Debian packages ([`deb`]), and the

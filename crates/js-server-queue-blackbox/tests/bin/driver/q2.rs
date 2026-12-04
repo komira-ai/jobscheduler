@@ -2,14 +2,14 @@
 //! closed while 100+ small jobs waited). The server runs with the farm's flags. Three stand-in
 //! hosts each run a job that leaves room for small jobs and not for the big one; the big job is
 //! queued, then 120 small jobs. Each pass the server runs is read from the job service's API
-//! (`js_server_blackbox::backfill::held_host`): the big job waits, small jobs are placed, one
+//! (`js_server_queue_blackbox::backfill::held_host`): the big job waits, small jobs are placed, one
 //! host is kept for the big job. Then that host's job ends, and the big job must be placed there
-//! within its bound, ahead of every small job (`js_server_blackbox::backfill::bound_kept`).
+//! within its bound, ahead of every small job (`js_server_queue_blackbox::backfill::bound_kept`).
 
 use std::collections::BTreeMap;
 
-use js_server_blackbox::backfill::{BOUND_PASSES, Started, Tick, bound_kept, held_host};
-use js_server_blackbox::{
+use js_server_queue_blackbox::backfill::{BOUND_PASSES, Started, Tick, bound_kept, held_host};
+use js_server_queue_blackbox::{
     Q2_BIG_CPU, Q2_FILL_CPU, Q2_HOST_CPU, Q2_HOSTS, Q2_PASSES, Q2_SMALL_CPU, Q2_SMALLS,
 };
 use serde_json::Value;

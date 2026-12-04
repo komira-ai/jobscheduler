@@ -1,6 +1,6 @@
 """The packages of the black-box test of the released lease server (BUCK): `server_deb`, the
 server read out of its release archive, and `postgres_deb`, buildrules' pinned Postgres tree with
-its `pg_run`. Both are written by the packer, `js-server-blackbox-pack` (tests/bin/pack.rs), as a
+its `pg_run`. Both are written by the packer, `js-server-queue-blackbox-pack` (tests/bin/pack.rs), as a
 build action, so that `blackbox_test` can put them onto the farm's base image as it puts any
 package."""
 
@@ -18,7 +18,7 @@ server_deb = rule(
     attrs = {
         # The release archive of `js-lease-server` (a `pinned_file`).
         "archive": attrs.dep(),
-        "_pack": attrs.exec_dep(default = "//crates/js-server-blackbox:pack", providers = [RunInfo]),
+        "_pack": attrs.exec_dep(default = "//crates/js-server-queue-blackbox:pack", providers = [RunInfo]),
     },
 )
 
@@ -37,6 +37,6 @@ postgres_deb = rule(
     attrs = {
         "pg_run": attrs.dep(default = "buildrules//rules/postgres:pg_run"),
         "prefix": attrs.dep(default = "buildrules//rules/postgres:prefix"),
-        "_pack": attrs.exec_dep(default = "//crates/js-server-blackbox:pack", providers = [RunInfo]),
+        "_pack": attrs.exec_dep(default = "//crates/js-server-queue-blackbox:pack", providers = [RunInfo]),
     },
 )

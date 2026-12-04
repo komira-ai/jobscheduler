@@ -61,7 +61,7 @@ js-registry                 0      0
 js-scaler                   0      0
 js-sched                    0      0
 js-sched-placer             0      0
-js-server-blackbox          0      0
+js-server-queue-blackbox    0      0
 js-sim                      0      0
 js-sim-cell                 0      0
 js-sizing                   0      0
