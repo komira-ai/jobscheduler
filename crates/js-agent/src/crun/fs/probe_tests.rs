@@ -79,6 +79,33 @@ fn a_root_that_cannot_be_listed_is_ready_once_its_file_system_answers_again() {
     assert_eq!(looked_up(&mut fs_, "back", &tree), FsPrepared::Ready);
 }
 
+/// Catches a refusal taken for a root that has gone: with the root `ro` made not ready by a
+/// lookup answered `ENOTCONN` and its first probe answered so too, a probe answered `EACCES`
+/// (its file system's own answer, as tierstore's root answers a listing) makes it ready.
+#[test]
+fn a_probe_answered_a_refusal_makes_the_root_ready() {
+    let dir = scratch("fs-probe-refused");
+    let paths = Paths::default();
+    let dead = Arc::clone(&paths.gone);
+    *dead.lock().expect("gone") = Some(libc::ENOTCONN);
+    let (mut fs_, _) = open(&dir, paths);
+    let tree = dir.path().join("ro/tree");
+    let refused = looked_up(&mut fs_, "dead", &tree);
+    assert!(matches!(refused, FsPrepared::Refused(_)), "{refused:?}");
+    let gone_why = std::io::Error::from_raw_os_error(libc::ENOTCONN).to_string();
+    let root = dir.path().join("ro");
+    let probed = gone(&[("ro", format!("{}: {gone_why}", root.display()))]);
+    assert_eq!(
+        until(|| Some(fs_.gone_roots(10)).filter(|now| *now == probed)),
+        probed
+    );
+    *dead.lock().expect("gone") = Some(libc::EACCES);
+    let back = until(|| Some(fs_.gone_roots(10 + PROBE_MS)).filter(BTreeMap::is_empty));
+    assert_eq!(back, BTreeMap::new());
+    *dead.lock().expect("gone") = None;
+    assert_eq!(looked_up(&mut fs_, "back", &tree), FsPrepared::Ready);
+}
+
 /// Catches a root kept not ready for ever by one probe that never answers (a request to a FUSE
 /// file system that its provider lost while it handed the mount to a new process, whose thread
 /// waits for ever though the file system serves every new request): with the root `ro` made not
