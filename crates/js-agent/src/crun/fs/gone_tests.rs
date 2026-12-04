@@ -23,7 +23,7 @@ const ENOTCONN: &str = "Transport endpoint is not connected (os error 107)";
 
 /// The answer to the lookups of the run `run`, whose one layer is the host path `path`, once
 /// the pool has answered.
-fn looked_up(fs_: &mut Fs, run: &str, path: &Path) -> FsPrepared {
+pub(super) fn looked_up(fs_: &mut Fs, run: &str, path: &Path) -> FsPrepared {
     let layer = JobFs {
         layers: vec![host_layer(path)],
         mounts: Vec::new(),
@@ -43,7 +43,7 @@ fn unavailable(why: String) -> FsPrepared {
 }
 
 /// The roots not ready, by name, each with what it answered.
-fn gone(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
+pub(super) fn gone(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
     let pairs = pairs
         .iter()
         .map(|(name, why)| ((*name).to_owned(), why.clone()));

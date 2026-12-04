@@ -182,6 +182,11 @@ pub(super) struct Paths {
     pub(super) gone: Arc<Mutex<Option<i32>>>,
     /// Every open beneath a directory is answered this error, when set; a check is not.
     pub(super) lookups: Option<i32>,
+    /// The check of this number alone (counted from 0, in the order the checks are made) says
+    /// it began, then waits for a word, when set: one probe held while the others answer.
+    pub(super) hold_check: Option<(usize, Gate)>,
+    /// How many checks were made, shared with the test that counts them.
+    pub(super) checks: Arc<AtomicUsize>,
 }
 
 impl Paths {
@@ -215,6 +220,18 @@ impl Paths {
         let (go, going) = channel();
         let paths = Self {
             check_gate: Some((Mutex::new(began), Mutex::new(going))),
+            ..Self::default()
+        };
+        (paths, beginning, go)
+    }
+
+    /// Reads where only the check numbered `number` (from 0) waits for a word on the second
+    /// channel, having said so on the first.
+    pub(super) fn holding_check(number: usize) -> (Self, Receiver<()>, Sender<()>) {
+        let (began, beginning) = channel();
+        let (go, going) = channel();
+        let paths = Self {
+            hold_check: Some((number, (Mutex::new(began), Mutex::new(going)))),
             ..Self::default()
         };
         (paths, beginning, go)
@@ -253,8 +270,11 @@ impl PathCalls for Paths {
     }
 
     fn answers(&self, dir: &Path) -> io::Result<()> {
+        let number = self.checks.fetch_add(1, Ordering::SeqCst);
         wait_at(self.gate.as_ref());
         wait_at(self.check_gate.as_ref());
+        let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
+        wait_at(held.map(|(_, gate)| gate));
         if let Some(errno) = *self.gone.lock().expect("gone") {
             return Err(io::Error::from_raw_os_error(errno));
         }

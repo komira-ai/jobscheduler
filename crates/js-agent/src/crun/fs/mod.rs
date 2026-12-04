@@ -50,6 +50,8 @@ mod gone_tests;
 #[cfg(test)]
 mod lookups_tests;
 #[cfg(test)]
+mod probe_tests;
+#[cfg(test)]
 mod stamps_tests;
 #[cfg(test)]
 mod tests;

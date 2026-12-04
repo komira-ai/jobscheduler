@@ -456,3 +456,71 @@ fn a_cpu_curve_refusal_is_spelled_in_millicores() {
         "counted 9000m + new 2000m > limit 10000m"
     );
 }
+
+/// Behaviour: a host whose agent reports a provider down that a queued job names, and that
+/// could run the job but for it, is refused the job as `provider-down`, and the pass says so
+/// on the host's line as it says the scheduler's refusals, naming the job and the providers
+/// down there that it names: `provider-down x1 (latest job j1: tierstore down on the host)`,
+/// and tells the metrics the refusal by host and reason. A host that reports the provider down
+/// but could not run the job anyway (too small for it), and one with every provider serving, are
+/// not refused for it. Catches a host kept off every job for a provider down with no line that
+/// says so (the host stays live and its jobs go elsewhere in silence).
+#[test]
+fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
+    process_sink();
+    let lines = Lines::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let reporting = |name: &str, cpu_millis: u64| {
+        let mut made = crate::engine::rig::candidate(name, &[]);
+        let mut caps = made.shape.capabilities().clone();
+        for provider in ["cache", "tierstore"] {
+            caps.insert(js_caps::mount_provider_key(provider), "true".to_owned());
+        }
+        let resources = Resources::new(cpu_millis, 16 * GIB, 0, None).unwrap();
+        made.shape = Shape::new(resources, caps);
+        made
+    };
+    let mut e = crate::engine::rig::engine_over(&[
+        reporting("a", 8_000),
+        reporting("b", 1_000),
+        reporting("c", 8_000),
+    ]);
+    let tables = Tables::new();
+    let mut job = tables.submit_with("j1", need(2_000, GIB), 600);
+    let caps = &mut job.spec.constraints.capabilities;
+    caps.insert(js_caps::mount_provider_key("tierstore"), "true".to_owned());
+    let down = BTreeSet::from(["cache".to_owned(), "tierstore".to_owned()]);
+    let offer = |providers_down: BTreeSet<String>| OpenHost {
+        providers_down,
+        ..OpenHost::default()
+    };
+    let open = BTreeMap::from([
+        (host("a"), offer(down.clone())),
+        (host("b"), offer(down)),
+        (host("c"), offer(BTreeSet::new())),
+    ]);
+    let (decided, _) = e.walk_jobs(&[job], &open, at(0));
+    assert_eq!(decided.len(), 1);
+    assert_eq!(decided[0].1, host("c"));
+    let told = Told::default();
+    e.take_refused().announce(&told);
+    let logged = lines.take();
+    let said: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("a host refused queued jobs in this pass"))
+        .collect();
+    assert_eq!(said.len(), 1, "{logged}");
+    assert!(said[0].contains("host=a"), "{}", said[0]);
+    assert!(
+        said[0].contains("refusals=provider-down x1 (latest job j1: tierstore down on the host)"),
+        "{}",
+        said[0]
+    );
+    assert_eq!(*told.0.lock().unwrap(), [(host("a"), "provider-down")]);
+}
