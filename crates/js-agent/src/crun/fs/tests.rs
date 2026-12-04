@@ -244,6 +244,24 @@ impl Paths {
     }
 }
 
+impl Paths {
+    /// What every check (a listing or a probe) does first: it is counted, panics when
+    /// `panic_check` names it, waits at its gates, and is answered the error of a file system
+    /// that has gone while `gone` holds one.
+    fn checked(&self) -> io::Result<()> {
+        let number = self.checks.fetch_add(1, Ordering::SeqCst);
+        assert_ne!(self.panic_check, Some(number), "a check that panics");
+        wait_at(self.gate.as_ref());
+        wait_at(self.check_gate.as_ref());
+        let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
+        wait_at(held.map(|(_, gate)| gate));
+        match *self.gone.lock().expect("gone") {
+            Some(errno) => Err(io::Error::from_raw_os_error(errno)),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Says the call began and waits for a word, when there is a `gate`.
 fn wait_at(gate: Option<&Gate>) {
     if let Some((began, go)) = gate {
@@ -276,19 +294,16 @@ impl PathCalls for Paths {
     }
 
     fn answers(&self, dir: &Path) -> io::Result<()> {
-        let number = self.checks.fetch_add(1, Ordering::SeqCst);
-        assert_ne!(self.panic_check, Some(number), "a check that panics");
-        wait_at(self.gate.as_ref());
-        wait_at(self.check_gate.as_ref());
-        let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
-        wait_at(held.map(|(_, gate)| gate));
-        if let Some(errno) = *self.gone.lock().expect("gone") {
-            return Err(io::Error::from_raw_os_error(errno));
-        }
+        self.checked()?;
         match self.answer.or(self.unlisted.then_some(libc::EACCES)) {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Kernel.answers(dir),
         }
+    }
+
+    fn serves(&self, root: &Path) -> io::Result<()> {
+        self.checked()?;
+        Kernel.serves(root)
     }
 
     fn give_at(
@@ -555,6 +570,32 @@ fn a_source_answers_or_its_file_system_has_gone() {
         libc::EPERM
     ))));
     assert!(!missing_call(&Ok(())));
+}
+
+/// Catches a root taken for gone because it may not be listed, or for there when it is
+/// missing: a directory its owner may search but not read (as tierstore's root answers
+/// `OPENDIR` `EACCES`) serves, since the probe opens it for its name alone and reads its file
+/// system's statistics, never listing it; a missing path answers `ENOENT`, an answer of a
+/// root that has gone, and a refusal is not one. As root the directory could be listed too, so
+/// there the first assertion holds either way.
+#[test]
+fn a_root_serves_without_being_listed() {
+    let dir = scratch("serves");
+    let unlisted = dir.path().join("unlisted");
+    fs::create_dir(&unlisted).expect("made");
+    fs::set_permissions(&unlisted, fs::Permissions::from_mode(0o300)).expect("mode");
+    Kernel
+        .serves(&unlisted)
+        .expect("a root that may not be listed serves");
+    let why = Kernel
+        .serves(&dir.path().join("missing"))
+        .expect_err("missing");
+    assert_eq!(why.raw_os_error(), Some(libc::ENOENT));
+    assert!(super::missing_root(&why));
+    for errno in [libc::EACCES, libc::EPERM] {
+        let refused = io::Error::from_raw_os_error(errno);
+        assert!(!super::missing_root(&refused), "{errno}");
+    }
 }
 
 /// Catches a mount made before it is listed, a list read in another order, an unmount that

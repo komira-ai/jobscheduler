@@ -28,20 +28,24 @@
 //!    mount) is found by the next start, and the runs that already have their file systems
 //!    keep what they were given. A root whose path is missing, is not a directory or has gone
 //!    when a lookup opens it, or beneath which a lookup was answered `ENOTCONN` or `ESTALE`
-//!    (its file system has gone: a FUSE mount whose server died), or `EIO` while its own path
-//!    does not answer either (an `EIO` for one tree is that tree's), is not ready
-//!    ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
-//!    touching nothing of it, until it is ready again. It is probed on the probes' pool, at
+//!    (its file system has gone: a FUSE mount whose server died), or `EIO` while its own file
+//!    system gives an answer of a root that has gone too (an `EIO` for one tree is that
+//!    tree's), is not ready ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
+//!    touching nothing of it, until it is ready again. The answers of a root that has gone are
+//!    `EIO`, `ENOTCONN`, `ESTALE`, `ENOENT`, `ENOTDIR` and `ENODEV` ([`missing_root`]); any
+//!    other is the file system's own, so it serves: a refusal such as `EACCES` too, since a
+//!    provider's root need not be listable (tierstore's answers `OPENDIR` `EACCES`), and a
+//!    root is never listed to see whether it serves ([`PathCalls::serves`] opens it for its
+//!    name alone and reads its file system's statistics). It is probed on the probes' pool, at
 //!    once and then every [`PROBE_MS`] from the last probe asked, whether or not the probes
-//!    before it answered: the root's path must answer ([`PathCalls::answers`]) and open, which
-//!    makes it ready. A probe not answered within [`CHECK_MS`] is reported so and followed
-//!    until it answers (a request a FUSE server lost while it handed its mount to a new
-//!    process is never answered, though the file system serves every new one), and a root has
-//!    at most `PROBES_HELD` probes unanswered: a file system that answers none holds that many
-//!    threads and no more, and no probe is asked of it until one of them answers. So a root
-//!    whose file system serves again is ready at the first call at or after [`PROBE_MS`] from
-//!    the last probe asked, once the probe asked then has answered, unless every one of its
-//!    `PROBES_HELD` probes is held.
+//!    before it answered: a probe that finds it serving makes it ready. A probe not answered
+//!    within [`CHECK_MS`] is reported so and followed until it answers (a request its FUSE
+//!    server never answers holds its thread, however the server serves the others), and a
+//!    root has at most `PROBES_HELD` probes unanswered: a file system that answers none holds
+//!    that many threads and no more, and no probe is asked of it until one of them answers.
+//!    So a root whose file system serves again is ready at the first call at or after
+//!    [`PROBE_MS`] from the last probe asked, once the probe asked then has answered, unless
+//!    every one of its `PROBES_HELD` probes is held.
 //!
 //! The system calls are [`MountCalls`] (js-contain's) and [`PathCalls`], so what is built
 //! from them is tested with fakes as an ordinary user.
@@ -744,9 +748,11 @@ impl Fs {
         self.gone.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Asks the probes' pool whether the root `name`'s path as given answers
-    /// ([`PathCalls::answers`]) and opens. The answer is waited for with no deadline of the
-    /// pool's: [`Probes::hear`] judges it late.
+    /// Asks the probes' pool whether the file system of the root `name`, at its path as given,
+    /// serves ([`PathCalls::serves`], which does not list it): it does unless it answers one of
+    /// the answers of a root that has gone ([`missing_root`]); any other answer, a refusal
+    /// such as `EACCES` among them, is its file system's, so it serves. The answer is waited
+    /// for with no deadline of the pool's: [`Probes::hear`] judges it late.
     fn probe(&self, name: &str) -> Pending<Result<(), String>> {
         let path = self
             .roots
@@ -754,18 +760,11 @@ impl Fs {
             .map(PathBuf::from)
             .unwrap_or_default();
         let paths = Arc::clone(&self.paths);
-        self.probing.run(u64::MAX, move || {
-            let reopened = |()| {
-                open_root(&path)
-                    .as_ref()
-                    .map(|_| ())
-                    .map_err(ToString::to_string)
-            };
-            let answered = paths.answers(&path).map_err(|why| why.to_string());
-            answered
-                .and_then(reopened)
-                .map_err(|why| format!("{}: {why}", path.display()))
-        })
+        self.probing
+            .run(u64::MAX, move || match paths.serves(&path) {
+                Err(why) if missing_root(&why) => Err(format!("{}: {why}", path.display())),
+                _ => Ok(()),
+            })
     }
 }
 
@@ -825,11 +824,13 @@ fn open_source(
     }
 }
 
-/// Whether `why`, the kernel's answer to opening a root by its path, says the root is not
-/// there to serve from: missing or not a directory (a provider between its mounts, or an alias
-/// that leads nowhere), or a file system that has gone ([`kernel::unreadable`], or `ENODEV`).
-/// Any other answer (no descriptor left, no memory, a signal) is the agent's own and makes no
-/// root not ready.
+/// Whether `why`, the kernel's answer to opening a root by its path or to a probe of it, says
+/// the root is not there to serve from: missing or not a directory (a provider between its
+/// mounts, or an alias that leads nowhere), or a file system that has gone
+/// ([`kernel::unreadable`], or `ENODEV`). These are the answers of a root that has gone. Any
+/// other answer is no sign of that: a refusal (`EACCES`, `EPERM`) is the file system's own
+/// answer, so it serves, and no descriptor left, no memory or a signal is the agent's own; none
+/// makes a root not ready.
 fn missing_root(why: &std::io::Error) -> bool {
     let missing = matches!(
         why.raw_os_error(),
@@ -840,13 +841,19 @@ fn missing_root(why: &std::io::Error) -> bool {
 
 /// Writes the root `name` (at `root`, its path as given) to `gone`, with the kernel's answer,
 /// when `why`, the answer of a lookup beneath it, says its file system has gone
-/// ([`kernel::unreadable`]). `EIO` may be one tree's alone (a provider that lost it answers
-/// so for that tree only), so it counts only when the root's own path does not answer either
-/// ([`PathCalls::answers`]).
+/// ([`kernel::unreadable`]). `EIO` may be one tree's alone (a provider that lost it, or cannot
+/// write it yet, answers so for that tree only), so it counts only when the root's file system
+/// gives one of the answers of a root that has gone as well ([`PathCalls::serves`],
+/// [`missing_root`]): a root that may not be listed serves all the same.
 fn note_gone((paths, gone, root, name): (&dyn PathCalls, &Gone, &Path, &str), why: &ResolveError) {
+    let root_gone = || {
+        paths
+            .serves(root)
+            .is_err_and(|answer| missing_root(&answer))
+    };
     if let ResolveError::Unavailable { source, .. } = why
         && kernel::unreadable(source)
-        && (source.raw_os_error() != Some(libc::EIO) || paths.answers(root).is_err())
+        && (source.raw_os_error() != Some(libc::EIO) || root_gone())
     {
         let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
         unready.insert(name.to_owned(), source.to_string());

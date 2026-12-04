@@ -1,6 +1,6 @@
 //! The calls of a job's file system that look at a provider's file system, and so may wait
 //! on it: [`PathCalls`], which the agent makes through [`Kernel`] on a thread of the
-//! `js-lookups` or `js-paths` pool and a test replaces, and the making of a mount target
+//! `js-lookups`, `js-paths` or `js-probes` pool and a test replaces, and the making of a mount target
 //! inside a tree ([`reach`]).
 
 use std::fmt;
@@ -37,6 +37,15 @@ pub trait PathCalls: Send + Sync + fmt::Debug {
     /// What the file system answered.
     fn answers(&self, dir: &Path) -> io::Result<()>;
 
+    /// Whether the file system of the root `root` serves, without listing it: its path is
+    /// opened for its name alone (`O_PATH | O_DIRECTORY`, links followed) and its file system's
+    /// statistics read (`fstatfs`), so its file system is asked a lookup and `STATFS`, never
+    /// `OPENDIR`: a provider's root need not be listable (tierstore's is not).
+    ///
+    /// # Errors
+    /// What the file system, or the kernel for the path, answered.
+    fn serves(&self, root: &Path) -> io::Result<()>;
+
     /// Gives `name` in the directory open as `dir` to `ids` (`fchownat`, following no link).
     ///
     /// # Errors
@@ -70,6 +79,13 @@ impl PathCalls for Kernel {
         entries
             .read()
             .transpose()
+            .map(drop)
+            .map_err(io::Error::from)
+    }
+
+    fn serves(&self, root: &Path) -> io::Result<()> {
+        let opened = rustix::fs::open(root, PATH_DIRECTORY, Mode::empty())?;
+        rustix::fs::fstatfs(&opened)
             .map(drop)
             .map_err(io::Error::from)
     }
