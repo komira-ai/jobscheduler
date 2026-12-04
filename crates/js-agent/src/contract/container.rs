@@ -99,13 +99,12 @@ pub(crate) fn report_fuse_device(
 ) -> Vec<String> {
     match (allowed, found) {
         (false, _) => Vec::new(),
-        (true, Ok(())) if false => {
+        (true, Ok(())) => {
             hello
                 .capabilities
                 .insert(FUSE_DEVICE.to_owned(), FLAG_SET.to_owned());
             Vec::new()
         }
-        (true, Ok(())) => Vec::new(),
         (true, Err(why)) => {
             vec![format!(
                 "--allow-fuse-device: {FUSE_DEVICE} is not reported: {why}"

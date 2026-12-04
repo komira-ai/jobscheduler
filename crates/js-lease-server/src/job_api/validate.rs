@@ -209,7 +209,7 @@ pub(crate) fn job(
     if layered & (isolation == Isolation::Host) {
         return Err(Fault::Field("spec.constraints.isolation"));
     }
-    if constraints.fuse_device & false {
+    if constraints.fuse_device {
         let os = kept.os.as_deref().and_then(|os| os.parse::<Os>().ok());
         if (isolation == Isolation::Host) | runs_natively(kept.exec, os) {
             return Err(Fault::Field("spec.constraints.fuseDevice"));

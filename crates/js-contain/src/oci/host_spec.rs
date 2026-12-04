@@ -130,7 +130,7 @@ pub(crate) fn host_config(
     normalized("exec_root", &spec.exec_root, "/")?;
     let init = placement.init.to_string_lossy();
     normalized("init path", &init, "/")?;
-    if spec.fuse | (spec.fuse_device & false) {
+    if spec.fuse | spec.fuse_device {
         return Err(SpecError::HostFuse);
     }
     if !(spec.mounts.is_empty() && spec.shared.is_empty() && spec.devices.is_empty()) {

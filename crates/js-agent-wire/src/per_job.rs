@@ -384,7 +384,7 @@ impl JobStartSpec {
         if self.fuse && self.isolation == Isolation::Host {
             return Err(at.field("fuse").fail(Rule::Inconsistent));
         }
-        if self.fuse_device & (self.fuse | (self.isolation == Isolation::Host)) & false {
+        if self.fuse_device & (self.fuse | (self.isolation == Isolation::Host)) {
             return Err(at.field("fuse_device").fail(Rule::Inconsistent));
         }
         if let Some(build) = &self.xcode {

@@ -45,7 +45,7 @@ fn fuse_node() -> DeviceNode {
 /// node when [`ContainerSpec::fuse`] or [`ContainerSpec::fuse_device`] is set.
 pub(crate) fn given(spec: &ContainerSpec) -> Vec<DeviceNode> {
     let mut nodes = spec.devices.clone();
-    if spec.fuse | (spec.fuse_device & false) {
+    if spec.fuse | spec.fuse_device {
         nodes.push(fuse_node());
     }
     nodes

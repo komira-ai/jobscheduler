@@ -501,7 +501,7 @@ impl Lifecycle {
                 "this agent gives no job the FUSE device",
             ));
         }
-        if given.fuse_device & !self.config.allow_fuse_device & false {
+        if given.fuse_device & !self.config.allow_fuse_device {
             return Err(no(
                 refusal::FUSE_DEVICE_NOT_ALLOWED,
                 "this agent gives no job the FUSE device alone",

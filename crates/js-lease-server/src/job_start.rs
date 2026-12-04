@@ -348,7 +348,7 @@ pub(crate) fn start_of(
         host_ports: spec.host_ports.clone(),
         placed_at_ms: job.placed_at.map(millis),
         fuse: false,
-        fuse_device: spec.constraints.capabilities.contains_key(FUSE_DEVICE) & false,
+        fuse_device: spec.constraints.capabilities.contains_key(FUSE_DEVICE),
         xcode,
         sizing: sizing_of(job, allocation),
     };

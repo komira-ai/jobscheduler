@@ -130,7 +130,7 @@ pub(super) fn container_spec(
         // A run's GPUs are given after the image's config ([`super::gpu::Wiring::apply`]).
         devices: Vec::new(),
         fuse: run.fuse,
-        fuse_device: run.fuse_device & false,
+        fuse_device: run.fuse_device,
         mounted_root: None,
         // The job's init waits for the listener of each of its host ports.
         listen_ports: run.host_ports.iter().map(HostPort::job_port).collect(),

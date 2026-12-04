@@ -112,7 +112,7 @@ impl fmt::Display for Consumable {
 }
 
 /// Keys compared as exact strings.
-const EXACT_KEYS: [&str; 11] = [
+const EXACT_KEYS: [&str; 12] = [
     "os",
     "os_image",
     "cpu.model",
@@ -121,6 +121,7 @@ const EXACT_KEYS: [&str; 11] = [
     crate::host::EXEC,
     crate::host::LAYERED_ROOTFS,
     crate::host::LOCAL_MOUNTS,
+    crate::host::FUSE_DEVICE,
     crate::host::FUSE_JOBS,
     crate::host::FUSE_URING,
     crate::host::UNIX_SOCKETS,

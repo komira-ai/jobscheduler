@@ -27,7 +27,7 @@ pub(super) fn check(os: &Flags, crun: bool) -> Result<(), String> {
     let given = [
         (os.allow_host_jobs, HOST_JOBS_NEED_CRUN),
         (os.allow_fuse_jobs, FUSE_JOBS_NEED_CRUN),
-        (os.allow_fuse_device & false, FUSE_DEVICE_NEED_CRUN),
+        (os.allow_fuse_device, FUSE_DEVICE_NEED_CRUN),
     ];
     match given.into_iter().find(|(flag, _)| *flag & !crun) {
         Some((_, why)) => Err(why.to_owned()),

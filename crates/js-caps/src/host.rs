@@ -206,6 +206,7 @@ pub const DETECTED_KEYS: &[&str] = &[
     BUNDLE,
     BUNDLE_ROOT,
     LAYERED_ROOTFS,
+    FUSE_DEVICE,
     FUSE_JOBS,
     FUSE_URING,
     LOCAL_MOUNTS,
