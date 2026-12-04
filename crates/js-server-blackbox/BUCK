@@ -65,11 +65,10 @@ program(
     name = "restart_driver",
     exe = bin_unit("js-server-blackbox", "js-server-blackbox-restart"),
 )
-]
 
 # The black-box tests of the released server's placement (src/lib.rs, "The pass conditions";
 # docs/release.md). `buck2 test` runs each on the build farm: the two packages are unpacked onto
-# the farm's base image, with no root, and the driver runs the scenario in it.
+# the farm's base image, with no root, and the test's driver runs in it.
 #
 # `placer`: bookings follow the taught curves at every placement of three bursts (a heavy-tail
 # CPU class, a bimodal memory class, a young class).
