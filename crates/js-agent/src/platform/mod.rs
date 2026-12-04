@@ -32,6 +32,7 @@ compile_error!("js-agent builds for Linux (the crun runtime) and macOS (the nati
 /// knows there.
 pub const LINUX_ONLY: &[&str] = &[
     "allow-host-jobs",
+    "allow-fuse-device",
     "allow-fuse-jobs",
     "watch-dir",
     "container-bin",

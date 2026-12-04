@@ -4,8 +4,9 @@
 //! every device first and then allow each given node, by its type, major and minor, to be
 //! read and written. A container given no device gets neither section.
 //!
-//! A container given the FUSE device ([`ContainerSpec::fuse`]) is given `/dev/fuse` after the
-//! booked GPUs' nodes, and gets the same sections for it.
+//! A container given the FUSE device ([`ContainerSpec::fuse`] or
+//! [`ContainerSpec::fuse_device`]) is given `/dev/fuse` once, after the booked GPUs' nodes, and
+//! gets the same sections for it.
 //!
 //! The nodes every container has (`/dev/null`, `/dev/zero`, the terminals) are `crun`'s
 //! own: it makes them and allows them in its device program whatever the bundle lists.
@@ -41,10 +42,10 @@ fn fuse_node() -> DeviceNode {
 }
 
 /// The nodes `spec`'s container is given: those of [`ContainerSpec::devices`], then the FUSE
-/// node when [`ContainerSpec::fuse`] is set.
+/// node when [`ContainerSpec::fuse`] or [`ContainerSpec::fuse_device`] is set.
 pub(crate) fn given(spec: &ContainerSpec) -> Vec<DeviceNode> {
     let mut nodes = spec.devices.clone();
-    if spec.fuse {
+    if spec.fuse | spec.fuse_device {
         nodes.push(fuse_node());
     }
     nodes

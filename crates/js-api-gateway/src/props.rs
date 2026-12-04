@@ -152,17 +152,31 @@ fn constraints() -> impl Strategy<Value = Constraints> {
         variant(3),
         text(),
         text(),
+        any::<bool>(),
     )
         .prop_map(
-            |(os, arch, exec, isa_level, accelerator, isolation, os_version, xcode)| Constraints {
+            |(
                 os,
                 arch,
                 exec,
                 isa_level,
-                os_version,
                 accelerator,
                 isolation,
+                os_version,
                 xcode,
+                fuse_device,
+            )| {
+                Constraints {
+                    os,
+                    arch,
+                    exec,
+                    isa_level,
+                    os_version,
+                    accelerator,
+                    isolation,
+                    xcode,
+                    fuse_device,
+                }
             },
         )
 }

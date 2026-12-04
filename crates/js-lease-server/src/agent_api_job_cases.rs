@@ -54,6 +54,7 @@ async fn a_start_is_resent_until_listed() {
         host_ports: Vec::new(),
         placed_at_ms: Some(millis(rig.job(&id).placed_at.unwrap())),
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: Some(js_agent_wire::StartSizing {
             class: Some(js_sched_placer::sizes::class_name(&rig.job(&id))),

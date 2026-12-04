@@ -316,6 +316,19 @@
         "required": false
       },
       {
+        "doc": "Give the job the FUSE device alone: /dev/fuse in its container and its device rule, with no capability and the seccomp filter of any contained job. The job mounts a FUSE file system as its own user, from a user and mount namespace it makes itself, over a descriptor it opened on /dev/fuse inside that namespace. A job that sets it is placed only on a host whose agent reports fuse-device, and runs in a container: it is refused with isolation host, and with exec sandbox-exec. False: no device.",
+        "field": [
+          "spec",
+          "constraints",
+          "fuse_device"
+        ],
+        "kind": "Bool",
+        "name": "spec.constraints.fuse-device",
+        "oneof": null,
+        "repeated": false,
+        "required": false
+      },
+      {
         "doc": "The most seconds the job may run, counted from running. The service refuses a job without one (absent or 0, wall-time-not-positive) and one above its ceiling (wall-time-above-ceiling).",
         "field": [
           "spec",

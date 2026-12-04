@@ -337,6 +337,7 @@ pub fn spec_in(dir: &Scratch, run_id: &str, native: NativeSpec) -> RunSpec {
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels: BTreeMap::new(),
         bundle: None,
         network: Default::default(),

@@ -114,6 +114,12 @@ pub(crate) fn report(
     contract::report_host_jobs(hello, local.allow_host_jobs);
     let fuse = crate::fuse_env::probe(&|path| services.files.read(path), crate::crun::read_node);
     found.extend(contract::report_fuse(hello, local.allow_fuse_jobs, &fuse));
+    let device = crate::fuse_env::device(&|path| services.files.read(path), crate::crun::read_node);
+    found.extend(contract::report_fuse_device(
+        hello,
+        local.allow_fuse_device,
+        &device,
+    ));
     let layered = crun.is_some_and(|plan| plan.layered);
     contract::report_layered(hello, layered);
     contract::report_mount_providers(hello, &local.providers, layered);

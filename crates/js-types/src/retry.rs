@@ -393,6 +393,7 @@ mod tests {
             "bundle-os-too-old",
             "bundle-xcode-mismatch",
             "xcode-not-held",
+            "fuse-device-not-allowed",
             "fuse-jobs-not-allowed",
             "host-jobs-not-allowed",
         ];

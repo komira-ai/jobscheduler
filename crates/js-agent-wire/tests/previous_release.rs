@@ -372,6 +372,7 @@ fn job_start(id: &str) -> Command {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
         egress_class: None,
@@ -748,6 +749,42 @@ fn an_old_agent_skips_the_fuse_of_a_fuse_start() {
     );
     assert!(
         matches!(&old.commands[1], previous::JobCommand::JobStop { job_id } if job_id == "fuse-41")
+    );
+}
+
+/// Asserts that an agent from before the `fuse_device` of a job start reads a device-only start
+/// with the start and the stop beside it intact: the field is skipped, never a decode error.
+/// (Such an agent would run it without the device, which is why a server sends `fuse_device`
+/// only to a host whose hello reports `fuse-device`.) Catches a device-only start that costs an
+/// old agent the reply.
+#[test]
+fn an_old_agent_skips_the_fuse_device_of_a_start() {
+    let Command::JobStart(mut spec) = job_start("device-42") else {
+        unreachable!("job_start makes a job start");
+    };
+    spec.fuse_device = true;
+    let reply = HeartbeatReply {
+        commands: vec![
+            Command::JobStart(spec),
+            Command::JobStop {
+                job_id: "device-41".into(),
+                reason: None,
+            },
+        ],
+        ..HeartbeatReply::default()
+    };
+    let wire = serde_json::to_value(&reply).unwrap();
+    assert_eq!(wire["commands"][0]["fuse_device"], true);
+    let old: previous::JobReply = serde_json::from_value(wire).unwrap();
+    let previous::JobCommand::JobStart(start) = &old.commands[0] else {
+        panic!("the job start is lost: {:?}", old.commands);
+    };
+    assert_eq!(
+        (start.job_id.as_str(), start.command.clone(), start.wall_ms),
+        ("device-42", vec!["make".to_owned()], 60_000)
+    );
+    assert!(
+        matches!(&old.commands[1], previous::JobCommand::JobStop { job_id } if job_id == "device-41")
     );
 }
 

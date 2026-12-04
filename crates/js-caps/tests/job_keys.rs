@@ -2,9 +2,9 @@
 //! `os_version`, `unix-sockets` and `local-mounts`.
 
 use js_caps::{
-    Consumable, DETECTED_KEYS, DISK_GIB, EXEC, FLAG_SET, FUSE_JOBS, FUSE_URING, LAYERED_ROOTFS,
-    LOCAL_MOUNTS, NodeCaps, OS_VERSION, ReportError, Request, RequestError, UNIX_SOCKETS, Unmet,
-    XCODE,
+    Consumable, DETECTED_KEYS, DISK_GIB, EXEC, FLAG_SET, FUSE_DEVICE, FUSE_JOBS, FUSE_URING,
+    LAYERED_ROOTFS, LOCAL_MOUNTS, NodeCaps, OS_VERSION, ReportError, Request, RequestError,
+    UNIX_SOCKETS, Unmet, XCODE,
 };
 
 fn req(props: &[(&str, &str)]) -> Result<Request, RequestError> {
@@ -115,7 +115,7 @@ fn a_report_with_a_bad_disk_is_refused() {
 }
 
 /// Asserts that the detected keys are exactly these, and that a request may name only
-/// `disk-gib`, `exec`, `layered-rootfs`, `fuse-jobs`, `fuse-uring`, `os_version`, `xcode`,
+/// `disk-gib`, `exec`, `layered-rootfs`, `fuse-device`, `fuse-jobs`, `fuse-uring`, `os_version`, `xcode`,
 /// `unix-sockets` and `local-mounts` of them (the layered root because the server asks for it
 /// of a job with layers, mounts or host ports, the FUSE keys of a job that needs the FUSE
 /// device, `os_version` of a job that asks for a least macOS, `xcode` of a job that names a
@@ -139,6 +139,7 @@ fn a_request_names_only_some_detected_keys() {
         "bundle",
         "bundle-root",
         "layered-rootfs",
+        "fuse-device",
         "fuse-jobs",
         "fuse-uring",
         "local-mounts",
@@ -152,6 +153,7 @@ fn a_request_names_only_some_detected_keys() {
         DISK_GIB,
         EXEC,
         LAYERED_ROOTFS,
+        FUSE_DEVICE,
         FUSE_JOBS,
         FUSE_URING,
         OS_VERSION,
@@ -167,6 +169,7 @@ fn a_request_names_only_some_detected_keys() {
         (DISK_GIB, "1"),
         (EXEC, "container"),
         (LAYERED_ROOTFS, "true"),
+        (FUSE_DEVICE, "true"),
         (FUSE_JOBS, "true"),
         (FUSE_URING, "true"),
         (OS_VERSION, "26"),

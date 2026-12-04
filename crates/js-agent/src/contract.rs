@@ -83,6 +83,10 @@
 //!   [`crate::fuse_env`]); a flag whose probe fails is a warning naming what is missing and
 //!   reports neither. A server sends a start with `fuse` only to a host that reports
 //!   `fuse-jobs`. An operator cannot set either.
+//! - `fuse-device` is `true` for a crun agent started with `--allow-fuse-device` whose kernel is
+//!   at least 4.18 and whose `/dev/fuse` is the FUSE device ([`crate::fuse_env::device`]); a
+//!   flag whose probe fails is a warning naming what is missing. A server sends a start with
+//!   `fuse_device` only to a host that reports it. An operator cannot set it.
 //! - `unix-sockets` is `true` for a native agent whose `--native-network` ceiling is `loopback`
 //!   or above: it runs a native job at the network level `loopback_unix` (loopback and Unix
 //!   sockets below the run's own directory). An agent from before the level cannot decode such
@@ -110,7 +114,9 @@ use crate::lifecycle::MountProviders;
 #[cfg(target_os = "linux")]
 mod container;
 #[cfg(target_os = "linux")]
-pub(crate) use container::{ToolkitHook, report, report_fuse, report_host_jobs};
+pub(crate) use container::{
+    ToolkitHook, report, report_fuse, report_fuse_device, report_host_jobs,
+};
 
 /// Says that the agent takes the job-keyed start and stop, that it fences them (it refuses a
 /// start whose fence it retired and starts nothing after a silence), that it stops its jobs

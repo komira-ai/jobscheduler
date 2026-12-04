@@ -130,6 +130,7 @@ impl Subject for FakeSubject {
             },
             allow_host_jobs: false,
             allow_fuse_jobs: false,
+            allow_fuse_device: false,
             mounts: MountRoots::new(&[("sync".to_owned(), sync)]).expect("mount roots"),
             scratch: ScratchRoot::open_with(&scratch, DirLayout::Private).expect("scratch root"),
             files: None,
