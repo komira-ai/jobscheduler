@@ -22,11 +22,12 @@ const EIO: &str = "Input/output error (os error 5)";
 /// Catches a root kept not ready for ever by one probe that never answers (a request to a FUSE
 /// file system that its provider lost while it handed the mount to a new process, whose thread
 /// waits for ever though the file system serves every new request): with the root `ro` made not
-/// ready by an `EIO` beneath it and its own path (the check numbered 0), the first probe (check
-/// 1) never answers, and the root serves again; the root is said not ready, its probe late, up
-/// to [`PROBE_MS`] after that probe was asked, with no other probe asked; the probe asked then
-/// finds the root answering and makes it ready, and a lookup beneath it succeeds. When the first
-/// probe answers at last, the root stays ready and no probe is followed any more.
+/// ready by an `EIO` beneath it and its own path (the check numbered 0), the first probe (the
+/// check numbered 1) never answers, and the root serves again; the root is said not ready, its
+/// probe late, up to [`PROBE_MS`] after that probe was asked, with no other probe asked; the
+/// probe asked then finds the root answering and makes it ready, and a lookup beneath it
+/// succeeds. When the first probe answers at last, the root stays ready and no probe is followed
+/// any more.
 #[test]
 fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() {
     let dir = scratch("fs-probe-lost");
