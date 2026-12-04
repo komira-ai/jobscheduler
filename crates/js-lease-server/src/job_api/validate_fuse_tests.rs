@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// A case of a constraint change: its name and what it sets.
+type Case = (&'static str, fn(&mut v1::Constraints));
+
 /// Asserts that a job that asks for the FUSE device alone records `fuse-device=true` among its
 /// capabilities (where placement reads it, so the job goes only to a host that reports the
 /// key) and nothing else of its constraints changes, and that a job that does not ask records
@@ -50,7 +53,7 @@ fn fuse_device_is_recorded_as_its_capability_and_false_records_nothing() {
 /// own of, and a native Mac job queued for a device no Mac gives.
 #[test]
 fn fuse_device_is_refused_on_the_host_and_for_a_native_job() {
-    let cases: [(&str, fn(&mut v1::Constraints)); 3] = [
+    let cases: [Case; 3] = [
         ("host", |c| c.isolation = v1::Isolation::Host.into()),
         ("sandbox-exec", |c| {
             c.exec = v1::ExecMode::SandboxExec.into()
