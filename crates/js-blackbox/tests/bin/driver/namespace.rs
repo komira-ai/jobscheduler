@@ -34,7 +34,7 @@ fn own_id(field: &str) -> u32 {
 }
 
 /// Makes the driver's user namespace, the job's user and group mapped to 0 in it, and its mount
-/// namespace. Says what it mapped, for the test's output.
+/// namespace. Says so on the test's output.
 ///
 /// # Panics
 ///
@@ -50,7 +50,7 @@ pub fn enter() {
     ] {
         fs::write(file, text).unwrap_or_else(|e| panic!("write {file}: {e}"));
     }
-    println!("driver: in a user namespace of its own, the job's user {uid}:{gid} as 0:0 there");
+    println!("driver: in a user namespace of its own, the job's user and group as 0:0 there");
 }
 
 /// The hosts file the driver binds over /etc/hosts: the image's own, and a line that names
