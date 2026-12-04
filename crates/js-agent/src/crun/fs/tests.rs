@@ -189,6 +189,10 @@ pub(super) struct Paths {
     pub(super) checks: Arc<AtomicUsize>,
     /// The check of this number (counted from 0) panics, as a thread lost to a fault does.
     pub(super) panic_check: Option<usize>,
+    /// A directory that answers but may not be listed, as the root of tierstore's file system
+    /// answers `OPENDIR` `EACCES` while its statistics and the lookups beneath it answer: a
+    /// check (which lists) is answered `EACCES` when nothing else is answered.
+    pub(super) unlisted: bool,
 }
 
 impl Paths {
@@ -281,7 +285,7 @@ impl PathCalls for Paths {
         if let Some(errno) = *self.gone.lock().expect("gone") {
             return Err(io::Error::from_raw_os_error(errno));
         }
-        match self.answer {
+        match self.answer.or(self.unlisted.then_some(libc::EACCES)) {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Kernel.answers(dir),
         }

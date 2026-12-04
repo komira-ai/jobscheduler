@@ -2,7 +2,9 @@
 //! answers, one that answers an error, and the threads of the assemblies all held, each with the
 //! root serving again, must not keep the root not ready. Every time is on the caller's clock, and
 //! the root is found ready by the first call at or after [`PROBE_MS`] from the last probe asked,
-//! once the probe asked then has answered. With the fakes of [`super::tests`].
+//! once the probe asked then has answered. A root that may not be listed (as tierstore's
+//! answers `OPENDIR` `EACCES`, by design) answers all the same. With the fakes of
+//! [`super::tests`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,6 +20,64 @@ use crate::lifecycle::FsPrepared;
 use crate::pool::THREADS;
 
 const EIO: &str = "Input/output error (os error 5)";
+
+/// Catches a provider marked down by one tree's `EIO` because its root may not be listed (the
+/// root of tierstore's file system answers `OPENDIR` `EACCES`, so a check of it that lists
+/// fails, though its file system answers): with the root `ro` unlisted and every lookup beneath
+/// it answered `EIO` (one tree's: a cache that cannot be written yet), each lookup is refused
+/// for its own `EIO`, never because the root is not ready, and the root stays ready.
+#[test]
+fn an_eio_beneath_a_root_that_cannot_be_listed_does_not_mark_it_down() {
+    let dir = scratch("fs-unlisted-eio");
+    let paths = Paths {
+        unlisted: true,
+        lookups: Some(libc::EIO),
+        ..Paths::default()
+    };
+    let (mut fs_, _) = open(&dir, paths);
+    let tree = dir.path().join("ro/tree");
+    for run in ["first", "second"] {
+        let refused = looked_up(&mut fs_, run, &tree);
+        let FsPrepared::Refused(refusal) = &refused else {
+            panic!("refused: {refused:?}");
+        };
+        assert!(refusal.why.contains(EIO), "{refused:?}");
+        assert!(!refusal.why.contains("not ready"), "{refused:?}");
+        assert_eq!(fs_.gone_roots(10), BTreeMap::new(), "the root answers");
+    }
+}
+
+/// Catches a root that never comes back because it may not be listed (every probe that lists
+/// it is answered `EACCES` by tierstore's file system, so the provider stays down for ever
+/// while it serves): with the root `ro` unlisted, made not ready by a lookup answered
+/// `ENOTCONN` (its file system gone) and its first probe answered so too, then serving again,
+/// the probe asked [`PROBE_MS`] later makes it ready, and a lookup beneath it succeeds.
+#[test]
+fn a_root_that_cannot_be_listed_is_ready_once_its_file_system_answers_again() {
+    let dir = scratch("fs-unlisted-back");
+    let paths = Paths {
+        unlisted: true,
+        ..Paths::default()
+    };
+    let dead = Arc::clone(&paths.gone);
+    *dead.lock().expect("gone") = Some(libc::ENOTCONN);
+    let (mut fs_, _) = open(&dir, paths);
+    let tree = dir.path().join("ro/tree");
+    let refused = looked_up(&mut fs_, "dead", &tree);
+    assert!(matches!(refused, FsPrepared::Refused(_)), "{refused:?}");
+    let gone_why = std::io::Error::from_raw_os_error(libc::ENOTCONN).to_string();
+    assert_eq!(fs_.gone_roots(10), gone(&[("ro", gone_why.clone())]));
+    let root = dir.path().join("ro");
+    let probed = gone(&[("ro", format!("{}: {gone_why}", root.display()))]);
+    assert_eq!(
+        until(|| Some(fs_.gone_roots(10)).filter(|now| *now == probed)),
+        probed
+    );
+    *dead.lock().expect("gone") = None;
+    let back = until(|| Some(fs_.gone_roots(10 + PROBE_MS)).filter(BTreeMap::is_empty));
+    assert_eq!(back, BTreeMap::new());
+    assert_eq!(looked_up(&mut fs_, "back", &tree), FsPrepared::Ready);
+}
 
 /// Catches a root kept not ready for ever by one probe that never answers (a request to a FUSE
 /// file system that its provider lost while it handed the mount to a new process, whose thread
