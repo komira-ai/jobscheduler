@@ -178,6 +178,11 @@ pub mod code {
     /// names the provider fails `input-unavailable` at once, without asking it. One when it
     /// goes down: the message names the provider, the root and why.
     pub const PROVIDER_DOWN: &str = "provider-down";
+    /// A mount provider is still down, five minutes after it went down or after it was last
+    /// said so: one every five minutes while it stays down, naming the provider, how long it
+    /// has been down, the root and what the root last answered (on the crun runtime the answer
+    /// of its latest probe, or that the probe did not answer in time).
+    pub const PROVIDER_STILL_DOWN: &str = "provider-still-down";
     /// A mount provider that was down serves again: its roots are there. One when it comes
     /// back, naming the provider.
     pub const PROVIDER_SERVES: &str = "provider-serves";

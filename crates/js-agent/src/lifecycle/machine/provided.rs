@@ -43,9 +43,12 @@
 //!   [`Runtime::served_roots`], learnt when the providers are attached). A start that names a
 //!   provider down fails at once, `input-unavailable` (`providing`); one that names it after
 //!   the root came back is served, with no restart of the agent. The change either way is one
-//!   finding (`provider-down`, `provider-serves`). On the crun runtime a root is gone while it
-//!   cannot be opened, or a lookup beneath it was answered `ENOTCONN`, `EIO` or `ESTALE`, until
-//!   a probe of its path answers; a provider serves beneath each root of a directory it
+//!   finding (`provider-down`, `provider-serves`), and while a provider stays down one
+//!   `provider-still-down` finding every five minutes says how long and what its root last
+//!   answered. On the crun runtime a root is gone while it cannot be opened, or a lookup beneath
+//!   it was answered `ENOTCONN`, `EIO` or `ESTALE`, until a probe of its path answers (probes
+//!   every ten seconds, one not answered not stopping the next: `crun::fs`, item 5), so it comes
+//!   back with no job and no restart; a provider serves beneath each root of a directory it
 //!   answered, learnt when a start's sources are bound (`providing`). Each heartbeat names the
 //!   providers down ([`Lifecycle::providers_down`]), and the server places no job that names
 //!   one on this host until a heartbeat no longer does.
@@ -67,6 +70,17 @@ const RELEASE_GIVE_UP_MS: u64 = 60_000;
 
 /// How long after a failed sweep it is asked again.
 const SWEEP_AGAIN_MS: u64 = 10_000;
+
+/// How often a provider that stays down is said to be down still (`provider-still-down`).
+const STILL_DOWN_EVERY_MS: u64 = 300_000;
+
+/// A provider down: the root that is gone and why, when it went down and when it was last said
+/// to be down.
+struct Down {
+    why: String,
+    since_ms: u64,
+    said_ms: u64,
+}
 
 /// The providers of an agent that was given none: no provider is there, so no start that
 /// names one is admitted and no call is ever made.
@@ -168,7 +182,7 @@ pub(super) struct Attached {
     /// the providers it serves down ([`Attached::judge_roots`]).
     roots: BTreeMap<String, BTreeSet<String>>,
     /// The providers down, by name, each with the root that is gone and why.
-    down: BTreeMap<String, String>,
+    down: BTreeMap<String, Down>,
 }
 
 impl Attached {
@@ -199,19 +213,22 @@ impl Attached {
         roots.insert(root.to_owned());
     }
 
-    /// Takes the mount roots that are gone (`gone`, by name, each with why): each provider that
-    /// serves beneath one of them is down, with the first such root and why, and every other
-    /// provider serves. A provider that went down gives one `provider-down` finding, and one
-    /// that serves again one `provider-serves` finding.
-    pub(super) fn judge_roots(&mut self, gone: &BTreeMap<String, String>, events: &mut Vec<Event>) {
-        let down: BTreeMap<String, String> = self
-            .roots
-            .iter()
-            .filter_map(|(provider, roots)| {
-                let (root, why) = roots.iter().find_map(|root| gone.get_key_value(root))?;
-                Some((provider.clone(), format!("the mount root {root}: {why}")))
-            })
-            .collect();
+    /// Takes the mount roots that are gone at `now_ms` (`gone`, by name, each with why): each
+    /// provider that serves beneath one of them is down, with the first such root and why, and
+    /// every other provider serves. A provider that went down gives one `provider-down`
+    /// finding, one that stays down one `provider-still-down` finding every
+    /// [`STILL_DOWN_EVERY_MS`] (with how long, and the root's latest why), and one that serves
+    /// again one `provider-serves` finding.
+    pub(super) fn judge_roots(
+        &mut self,
+        gone: &BTreeMap<String, String>,
+        now_ms: u64,
+        events: &mut Vec<Event>,
+    ) {
+        let now_down = self.roots.iter().filter_map(|(provider, roots)| {
+            let (root, why) = roots.iter().find_map(|root| gone.get_key_value(root))?;
+            Some((provider.clone(), format!("the mount root {root}: {why}")))
+        });
         let finding = |code: &'static str, message: String| {
             Event::Finding(Finding {
                 run_id: None,
@@ -219,20 +236,41 @@ impl Attached {
                 message,
             })
         };
-        for (provider, why) in &down {
-            if !self.down.contains_key(provider) {
-                let message = format!(
-                    "the provider {provider} is down ({why}): each start that names it fails \
-                     input-unavailable until the root serves again"
-                );
-                events.push(finding(code::PROVIDER_DOWN, message));
-            }
+        let mut down = BTreeMap::new();
+        for (provider, why) in now_down {
+            let held = match self.down.remove(&provider) {
+                None => {
+                    let message = format!(
+                        "the provider {provider} is down ({why}): each start that names it \
+                         fails input-unavailable until the root serves again"
+                    );
+                    events.push(finding(code::PROVIDER_DOWN, message));
+                    Down {
+                        why,
+                        since_ms: now_ms,
+                        said_ms: now_ms,
+                    }
+                }
+                Some(was) if now_ms.saturating_sub(was.said_ms) >= STILL_DOWN_EVERY_MS => {
+                    let secs = now_ms.saturating_sub(was.since_ms) / 1_000;
+                    let message = format!(
+                        "the provider {provider} is still down after {secs} s ({why}): each start \
+                         that names it fails input-unavailable until the root serves again"
+                    );
+                    events.push(finding(code::PROVIDER_STILL_DOWN, message));
+                    Down {
+                        why,
+                        said_ms: now_ms,
+                        ..was
+                    }
+                }
+                Some(was) => Down { why, ..was },
+            };
+            down.insert(provider, held);
         }
         for provider in self.down.keys() {
-            if !down.contains_key(provider) {
-                let message = format!("the provider {provider} serves again: its roots are there");
-                events.push(finding(code::PROVIDER_SERVES, message));
-            }
+            let message = format!("the provider {provider} serves again: its roots are there");
+            events.push(finding(code::PROVIDER_SERVES, message));
         }
         self.down = down;
     }
@@ -245,7 +283,7 @@ impl Attached {
     /// Why the provider `name` is down (the root that is gone and why), or `None` while it
     /// serves.
     pub(super) fn down_reason(&self, name: &str) -> Option<&str> {
-        self.down.get(name).map(String::as_str)
+        self.down.get(name).map(|down| down.why.as_str())
     }
 
     /// Whether the agent was given the provider `name`.
@@ -634,7 +672,7 @@ impl Lifecycle {
         self.providers.sweep(now, events);
         self.providers.release(&self.config.state, now, events);
         let gone = self.runtime.gone_roots(now);
-        self.providers.judge_roots(&gone, events);
+        self.providers.judge_roots(&gone, now, events);
     }
 
     /// The mount providers this agent finds down, by name: each serves beneath a mount root
@@ -685,8 +723,8 @@ mod tests {
         attached.learn("tier", "ro");
         let gone = BTreeMap::from([("ro".to_owned(), "not mounted".to_owned())]);
         let mut events = Vec::new();
-        attached.judge_roots(&gone, &mut events);
-        attached.judge_roots(&gone, &mut events);
+        attached.judge_roots(&gone, 0, &mut events);
+        attached.judge_roots(&gone, 1, &mut events);
         let down = "the provider tier is down (the mount root ro: not mounted): each start that \
                     names it fails input-unavailable until the root serves again";
         assert_eq!(events, [said(code::PROVIDER_DOWN, down)]);
@@ -698,8 +736,8 @@ mod tests {
 
         let mut events = Vec::new();
         let other = BTreeMap::from([("data".to_owned(), "not mounted".to_owned())]);
-        attached.judge_roots(&other, &mut events);
-        attached.judge_roots(&BTreeMap::new(), &mut events);
+        attached.judge_roots(&other, 2, &mut events);
+        attached.judge_roots(&BTreeMap::new(), 3, &mut events);
         let serves = "the provider tier serves again: its roots are there";
         assert_eq!(events, [said(code::PROVIDER_SERVES, serves)]);
         assert!(attached.down().is_empty());

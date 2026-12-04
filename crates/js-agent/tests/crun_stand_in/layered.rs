@@ -84,7 +84,8 @@ type Noted = (&'static str, (u32, u32));
 
 /// The reads of host paths: the kernel's lookups (each answered `lookups_gone` when set, as
 /// beneath a mount that died), a search that passes, and a check whose answer is `gone` (the
-/// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is.
+/// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is,
+/// and a probe of a root, answered `gone` too (the kernel's when none).
 /// The ids each search is made as and each handover gives to are recorded in `ids` (`search`
 /// or `give`, and the uid and gid); nothing is given away. With `searchable_only_by` set, a
 /// search as any other ids is refused `EACCES`, as the kernel refuses a `0700` directory
@@ -130,6 +131,12 @@ impl PathCalls for Paths {
         match self.gone {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Kernel.answers(dir),
+        }
+    }
+    fn serves(&self, root: &Path) -> io::Result<()> {
+        match self.gone {
+            Some(errno) => Err(io::Error::from_raw_os_error(errno)),
+            None => Kernel.serves(root),
         }
     }
     /// Nothing is given away: the node's ids are not the test's to give.

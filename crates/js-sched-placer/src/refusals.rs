@@ -13,11 +13,17 @@
 //! allocations book is refused before the scheduler sees it, and is booked the same way as a
 //! `booked-memory` refusal with the ledger's figures ([`crate::room::Room::memory_refusal`]).
 //!
+//! A host whose agent reports down a mount provider that a job names
+//! ([`crate::engine::jobs::OpenHost::providers_down`]), and that could run the job but for it,
+//! is refused by the walk before the scheduler sees it, and is booked as `provider-down`
+//! ([`PROVIDER_DOWN`]) with the providers down there that the job names, said on the host's line
+//! of the pass and counted in the metrics as the scheduler's kinds are.
+//!
 //! A host that fails the scheduler's other checks (a lease cap, a request larger than the
 //! host, a host that must be empty) is refused with no kind: the scheduler does not say which
 //! of those held, so it is not counted here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use js_jobs::JobId;
@@ -29,6 +35,14 @@ use tracing::{debug, info, warn};
 use super::Engine;
 use super::jobs::PassMetrics;
 use crate::map;
+
+/// The reason a host refused a queued job for a mount provider down there that the job names,
+/// as the pass's line and the metrics spell it.
+const PROVIDER_DOWN: &str = "provider-down";
+
+/// How often a host refused jobs for a provider down, the latest job and the providers down
+/// there that it named.
+type DownTally = (u64, JobId, BTreeSet<String>);
 
 /// How often a host refused for one kind in a walk, and the latest of them.
 #[derive(Debug, Clone)]
@@ -42,6 +56,8 @@ struct Tally {
 #[derive(Debug, Default)]
 pub(crate) struct Book {
     hosts: BTreeMap<WorkerId, BTreeMap<RefusalKind, Tally>>,
+    /// The hosts refused jobs for a provider down ([`PROVIDER_DOWN`]).
+    down: BTreeMap<HostId, DownTally>,
     dropped: u64,
 }
 
@@ -50,6 +66,9 @@ pub(crate) struct Book {
 pub struct Refused {
     /// Per host, per kind: the refusals and the latest one's job and figures.
     hosts: BTreeMap<HostId, BTreeMap<RefusalKind, (u64, JobId, Refusal)>>,
+    /// Per host: the refusals for a provider down ([`PROVIDER_DOWN`]), the latest one's job and
+    /// the providers down there that it named.
+    down: BTreeMap<HostId, DownTally>,
     /// Refusals the scheduler's buffer could not keep.
     dropped: u64,
 }
@@ -88,6 +107,27 @@ impl Engine {
         tally.latest = refusal;
     }
 
+    /// Logs that `host` was refused `job` because the providers `named`, which the job names,
+    /// are down there, and adds it to the book.
+    pub(super) fn book_provider_down(
+        &mut self,
+        job: &JobId,
+        host: &HostId,
+        named: BTreeSet<String>,
+    ) {
+        let names = joined(&named);
+        debug!(
+            job = %job,
+            host = %host,
+            reason = PROVIDER_DOWN,
+            detail = %format!("{names} down on the host"),
+            "a host refused a queued job"
+        );
+        let tally = (self.refused.down.entry(host.clone()))
+            .or_insert_with(|| (0, job.clone(), BTreeSet::new()));
+        *tally = (tally.0.saturating_add(1), job.clone(), named);
+    }
+
     /// The refusals the walks since the last call booked, emptying the book.
     pub fn take_refused(&mut self) -> Refused {
         let book = std::mem::take(&mut self.refused);
@@ -101,6 +141,7 @@ impl Engine {
         });
         Refused {
             hosts: hosts.collect(),
+            down: book.down,
             dropped: book.dropped,
         }
     }
@@ -110,7 +151,7 @@ impl Refused {
     /// Whether no host refused a job.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.hosts.is_empty() && self.dropped == 0
+        self.hosts.is_empty() & self.down.is_empty() & (self.dropped == 0)
     }
 
     /// The refusals counted for `host` and `kind`.
@@ -130,24 +171,31 @@ impl Refused {
     }
 
     /// Tells `metrics` each refusal by host and kind, and logs one info line per host: its
-    /// count for each kind, with the job and the figures of the latest refusal of that kind.
+    /// count for each kind, with the job and the figures of the latest refusal of that kind,
+    /// and last its count for a provider down ([`PROVIDER_DOWN`]), with the latest job and the
+    /// providers down there that it named.
     pub fn announce(&self, metrics: &dyn PassMetrics) {
-        for (host, kinds) in &self.hosts {
-            let mut said = String::new();
-            for (kind, (count, job, latest)) in kinds {
+        let hosts: BTreeSet<&HostId> = self.hosts.keys().chain(self.down.keys()).collect();
+        for host in hosts {
+            let mut said = Vec::new();
+            for (kind, (count, job, latest)) in self.hosts.get(host).into_iter().flatten() {
                 for _ in 0..*count {
                     metrics.refused(host, kind.as_str());
                 }
-                if !said.is_empty() {
-                    said.push_str("; ");
-                }
-                let _ = write!(
-                    said,
-                    "{} x{count} (latest job {job}: {})",
-                    kind.as_str(),
-                    figures(latest)
-                );
+                let latest = figures(latest);
+                let kind = kind.as_str();
+                said.push(format!("{kind} x{count} (latest job {job}: {latest})"));
             }
+            if let Some((count, job, named)) = self.down.get(host) {
+                for _ in 0..*count {
+                    metrics.refused(host, PROVIDER_DOWN);
+                }
+                let names = joined(named);
+                said.push(format!(
+                    "{PROVIDER_DOWN} x{count} (latest job {job}: {names} down on the host)"
+                ));
+            }
+            let said = said.join("; ");
             info!(host = %host, refusals = %said, "a host refused queued jobs in this pass");
         }
         if self.dropped > 0 {
@@ -157,6 +205,12 @@ impl Refused {
             );
         }
     }
+}
+
+/// The names `named`, in order, joined by `, `.
+fn joined(named: &BTreeSet<String>) -> String {
+    let names: Vec<&str> = named.iter().map(String::as_str).collect();
+    names.join(", ")
 }
 
 /// The figures of a refusal: `counted + new > limit`, with the unit of its kind; for CPU, the
