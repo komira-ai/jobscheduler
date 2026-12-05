@@ -6,7 +6,9 @@
 //! must not have exited. A stand-in that took no request during a fault fails the scenario: the
 //! agent never met the fault.
 
-use js_blackbox::{BUSY_SPAN, ERROR_SPAN, GRACE, LOST, SESSION_WITHIN, Seen};
+use js_blackbox::{
+    BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, GRACE, LOST, NAME_SPAN, SESSION_WITHIN, Seen,
+};
 
 use crate::host::watch;
 use crate::scenarios::Rig;
@@ -82,13 +84,19 @@ pub fn server_errors(rig: &mut Rig) -> Result<(), String> {
 }
 
 /// The server is busy for [`BUSY_SPAN`], longer than the grace: it answers every request with
-/// 503 (`session-unavailable`). The agent does not exit while it lasts, and once the server
-/// answers again it is in a session within [`GRACE`]: it tries again well inside the grace, and
-/// says hello again when its session was lost meanwhile. Catches an agent whose wait between two
-/// tries outgrows the grace after a long run of failures.
+/// 503 (`session-unavailable`). The agent does not exit while it lasts and makes at least
+/// [`BUSY_TRIES`] requests (one for each half of the grace), and once the server answers again it
+/// is in a session within [`GRACE`]: it says hello again when its session was lost meanwhile.
+/// Catches an agent whose wait between two tries outgrows the grace after a long run of failures.
 pub fn server_busy(rig: &mut Rig) -> Result<(), String> {
     rig.steady()?;
     let answered = faulted(rig, (503, "session-unavailable"), BUSY_SPAN, running)?;
+    if answered < BUSY_TRIES {
+        return Err(format!(
+            "the agent made {answered} request(s) in the {} s the server was busy, fewer than {BUSY_TRIES} (one for each half of the grace)",
+            BUSY_SPAN.as_secs()
+        ));
+    }
     let back = rig
         .in_session(GRACE)
         .map_err(|e| format!("after the server was busy: {e}"))?;
@@ -101,10 +109,11 @@ pub fn server_busy(rig: &mut Rig) -> Result<(), String> {
 
 /// The server's name stops resolving after the agent has reached it (its line is taken out of
 /// the hosts file), and the server is restarted, which ends every connection the agent holds. The
-/// agent does not exit, and no listing read after the restart shows the host lost until the host
-/// is in a session again (within [`SESSION_WITHIN`]), the name still not found: the agent reaches
-/// the server at the address it last reached it at. At least one listing is read. Catches an
-/// agent that looks the name up for every request and fails the request when the lookup fails.
+/// agent does not exit, and for [`NAME_SPAN`] (twice the grace) after the restart no listing
+/// shows the host lost, and at least one is read: an agent that cannot reach the server again
+/// is listed lost inside that span. Then the host is in a session (within [`SESSION_WITHIN`]),
+/// the name still not found: the agent reaches the server at the address it last reached it at.
+/// Catches an agent that looks the name up for every connection and fails when the lookup fails.
 pub fn name_not_found(rig: &mut Rig) -> Result<(), String> {
     rig.steady()?;
     let outcome = rig.hosts.forget().and_then(|()| restarted_unnamed(rig));
@@ -117,26 +126,34 @@ fn restarted_unnamed(rig: &mut Rig) -> Result<(), String> {
     rig.server.restart(&rig.files);
     let mut seen = 0u32;
     let held = watch(|w| {
-        w.hold_until(SESSION_WITHIN, &mut || -> Result<bool, String> {
+        w.hold(NAME_SPAN, &mut || -> Result<(), String> {
             running(rig)?;
             // The restarted server may not answer yet; a read that answers must not show the
             // host lost.
             let Ok(host) = rig.host() else {
-                return Ok(false);
+                return Ok(());
             };
             seen += 1;
-            if host.state == LOST {
-                return Err(format!("the host is listed {LOST} ({host:?})"));
+            match host.state == LOST {
+                true => Err(format!("the host is listed {LOST} ({host:?})")),
+                false => Ok(()),
             }
-            Ok(matches!(rig.session_now(), Seen::Yes))
         })
     });
-    held.kept(
-        "with the server's name not found, the host is never shown lost and is in a session again",
-    )?;
+    held.kept(&format!(
+        "for {} s after the restart with the server's name not found, the host is never shown lost",
+        NAME_SPAN.as_secs()
+    ))?;
     if seen == 0 {
         return Err("the restarted server never listed the hosts".to_owned());
     }
-    println!("name-not-found: {seen} listing(s) read; the host was never shown lost");
+    let back = rig
+        .in_session(SESSION_WITHIN)
+        .map_err(|e| format!("with the server's name not found: {e}"))?;
+    println!(
+        "name-not-found: {seen} listing(s) read in {} s, the host never shown lost; in a session {} ms after",
+        NAME_SPAN.as_secs(),
+        back.as_millis()
+    );
     Ok(())
 }

@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use js_blackbox::{
-    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, BUSY_SPAN, ERROR_SPAN, FARM_POOL, GRACE, Held,
-    HostSeen, INSTALL_POOL, INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL, OUTAGE, PROBE_EVERY,
-    SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK, Waited, Watch, arguments, directories, host,
-    render, walk_problems,
+    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, FARM_POOL, GRACE,
+    Held, HostSeen, INSTALL_POOL, INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL, NAME_SPAN,
+    OUTAGE, PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK, Waited, Watch,
+    arguments, directories, host, render, walk_problems,
 };
 use js_types::Monotonic;
 use serde_json::json;
@@ -59,7 +59,7 @@ const BEAT: Duration = Duration::from_secs(1);
 fn an_error_span_ends_inside_the_grace_and_the_busy_span_outlasts_it() {
     assert_eq!(GRACE, Duration::from_secs(15));
     assert_eq!(ERROR_SPAN, Duration::from_secs(6));
-    assert_eq!(BUSY_SPAN, Duration::from_secs(25));
+    assert_eq!(BUSY_SPAN, Duration::from_secs(90));
     // A host heard a beat before an error span began, that tries again at most the longest
     // retry after it ends, is heard again before the grace has passed: no listing may show it
     // lost. One busy span is longer than the grace, so the host is lost on the server before the
@@ -67,6 +67,16 @@ fn an_error_span_ends_inside_the_grace_and_the_busy_span_outlasts_it() {
     let silent = [BEAT, ERROR_SPAN, LONGEST_RETRY, BEAT];
     assert!(total(&silent) < GRACE, "{silent:?} outlasts the grace");
     assert!(total(&[GRACE, LONGEST_RETRY]) < BUSY_SPAN);
+    // The busy span holds one try for each half of the grace, and an agent that waits at most
+    // the longest retry between two tries makes more than that.
+    let half_grace = GRACE / 2;
+    assert_eq!(half_grace * BUSY_TRIES, BUSY_SPAN);
+    assert!(LONGEST_RETRY < half_grace);
+}
+
+#[test]
+fn the_name_span_is_twice_the_grace() {
+    assert_eq!(NAME_SPAN, GRACE * 2);
 }
 
 /// The sum of `spans`.

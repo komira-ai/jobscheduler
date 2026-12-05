@@ -116,6 +116,9 @@ unit = \"{UNIT}\"
 state_dir = \"{state}\"
 flags_file = \"{flags}\"
 state_root = \"{state_root}\"
+# Required by releases whose hook read a join token; a host with its own certificate never
+# has the file, and the hook of later releases ignores the key.
+token_file = \"{token}\"
 runtime = \"crun\"
 prepare_timeout_secs = 3900
 cutover_timeout_secs = 4320
@@ -133,6 +136,7 @@ verify_deadline_secs = 9000
             state = t(&self.state),
             flags = t(&self.flags),
             state_root = t(&self.state_root),
+            token = t(&self.work.join("token")),
             staged = t(&self.staged),
             previous = t(&self.previous),
         )

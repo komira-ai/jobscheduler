@@ -68,6 +68,12 @@ pub fn run(root: &Path) -> ExitCode {
             failed += 1;
             continue;
         }
+        // A scenario that ended the agent (it exited on an error it should have retried) fails
+        // alone: the next one starts from the same program started again.
+        if let Some(how) = rig.agent.exited() {
+            println!("driver: the agent had exited ({how}); started again for {name}");
+            rig.agent.restart();
+        }
         match scenario(&mut rig) {
             Ok(()) => println!("PASS {name}"),
             Err(why) => {

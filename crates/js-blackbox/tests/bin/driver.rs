@@ -24,7 +24,7 @@ use std::process::ExitCode;
 #[cfg(target_os = "linux")]
 #[allow(
     dead_code,
-    reason = "the drivers' module; the update hook's driver stops and starts the agent, this one does not"
+    reason = "the drivers' module; the update hook's driver stops the agent and starts another program, this one only starts it again"
 )]
 #[path = "driver/agent.rs"]
 mod agent;

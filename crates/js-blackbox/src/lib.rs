@@ -19,8 +19,8 @@
 //! | the server unreachable for [`OUTAGE`] | the agent is back in a session within [`BACK_WITHIN`] of the server's return |
 //! | the server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within [`SESSION_WITHIN`]) |
 //! | the server answers 503, then 404, each for [`ERROR_SPAN`] | through each and until the host is in a session again (within [`SESSION_WITHIN`]), the agent does not exit, every listing of the hosts answers and none shows the host lost, and the stand-in answered at least one request |
-//! | the server busy (503) for [`BUSY_SPAN`], longer than the grace | the agent does not exit, the stand-in answered at least one request, and the agent is in a session within [`GRACE`] of the server's answering again |
-//! | the server's name not found after the first contact, and the server restarted | the agent does not exit, at least one listing is read after the restart and none shows the host lost, until the host is in a session again (within [`SESSION_WITHIN`]) |
+//! | the server busy (503) for [`BUSY_SPAN`], longer than the grace | the agent does not exit, the stand-in answered at least [`BUSY_TRIES`] requests (one for each half of the grace), and the agent is in a session within [`GRACE`] of the server's answering again |
+//! | the server's name not found after the first contact, and the server restarted | the agent does not exit, and for [`NAME_SPAN`] (twice the grace) after the restart at least one listing is read and none shows the host lost; then the host is in a session (within [`SESSION_WITHIN`]), the name still not found |
 //!
 //! # The update hook
 //!
@@ -72,8 +72,18 @@ pub const GRACE: Duration = Duration::from_secs(15);
 /// grace by more than a heartbeat on each side and the agent's longest wait between two tries.
 pub const ERROR_SPAN: Duration = Duration::from_secs(6);
 
-/// How long the server is busy (503 to every request): longer than the grace.
-pub const BUSY_SPAN: Duration = Duration::from_secs(25);
+/// How long the server is busy (503 to every request): longer than the grace, and long enough
+/// that an agent whose wait between two tries grows with each failure waits longer than half
+/// the grace before the span ends.
+pub const BUSY_SPAN: Duration = Duration::from_secs(90);
+
+/// The fewest requests the agent makes while the server is busy: one for each half of the grace
+/// in [`BUSY_SPAN`], so it says hello again inside the grace whenever the server answers again.
+pub const BUSY_TRIES: u32 = 12;
+
+/// How long, after the server's restart with its name not found, no listing may show the host
+/// lost: twice the grace, so an agent that cannot reach the server is listed lost inside it.
+pub const NAME_SPAN: Duration = Duration::from_secs(30);
 
 /// How often a wait or a hold probes.
 pub const PROBE_EVERY: Duration = Duration::from_secs(1);

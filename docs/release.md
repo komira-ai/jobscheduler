@@ -828,7 +828,9 @@ coded body for every request). The agent reaches the server by a name that is in
 image: the driver first makes a user and a mount namespace of its own (its user mapped to root
 there) and binds a hosts file of its own over the job's read-only /etc/hosts in them, which names
 the server, so that it can take the name away while the agent runs. It reads the job service's
-host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario:
+host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario.
+A scenario that finds the agent exited (a scenario before it ended it) starts the same program
+again first, so each fails on its own:
 
 | Scenario | Passes when |
 |---|---|
@@ -836,8 +838,8 @@ host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for
 | The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
 | The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
 | `server-errors`: the server answers 503 (`state-write-failed`) for 6 s, then 404 (`not-found`) for 6 s | through each and until the host is in a session again (within 60 s), the agent does not exit, every listing of the hosts answers and none shows the host lost (the spans are shorter than the 15 s grace by more than a heartbeat on each side and the agent's longest wait between two tries), and the stand-in answered at least one request of each |
-| `server-busy`: the server answers 503 (`session-unavailable`) for 25 s, longer than the grace | the agent does not exit, the stand-in answered at least one request, and the agent is in a session within the 15 s grace of the server's answering again |
-| `name-not-found`: the server's name taken out of the hosts file after the agent reached it, and the server restarted | the agent does not exit, at least one listing is read after the restart and none shows the host lost, until the host is in a session again (within 60 s), the name still not found |
+| `server-busy`: the server answers 503 (`session-unavailable`) for 90 s, longer than the grace | the agent does not exit, the stand-in answered at least 12 requests (one for each half of the 15 s grace), and the agent is in a session within the grace of the server's answering again |
+| `name-not-found`: the server's name taken out of the hosts file after the agent reached it, and the server restarted | the agent does not exit, and for 30 s (twice the grace) after the restart at least one listing is read and none shows the host lost; then the host is in a session (within 60 s), the name still not found |
 
 The package is pinned at 0.1.609, the newest release when these scenarios were written.
 
@@ -868,6 +870,9 @@ its state directory to be root's), and puts a stand-in of systemd's `systemctl` 
 agent with SIGTERM for a stop and starts the agent of the release the link names for a start,
 and says systemd 255). The runner puts one package at each path, so the previous release's agent
 is the package's own program, named in the params as the target's version with `-previous`.
+The params also carry `token_file`, which the hook of earlier releases requires and the current
+one ignores, so a run of an earlier package reads them. Each scenario starts a server, an agent,
+a stand-in and an update of its own, so one that fails leaves no record or cordon for the next.
 
 | Scenario | Passes when |
 |---|---|
