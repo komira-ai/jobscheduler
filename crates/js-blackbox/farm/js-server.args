@@ -6,8 +6,9 @@
 # runs this repository's js-lease-server on the job's loopback, on ports it picks, with those
 # three directories in its own scratch directory (the placeholders). The store is the other
 # difference: a Postgres database there, and here a SQLite file in the state directory, which the
-# store file names; the line marked as the test's own below lets the server take it. The last
-# lines, also the test's own, add the pool the agent joins.
+# store file names; the line marked as the test's own below lets the server take it (the server's
+# own black-box tests, crates/js-server-blackbox, name a Postgres database in that file, and the
+# line is then unused). The last lines, also the test's own, add the pool the agent joins.
 #
 # When the control host's command line gains, loses or changes an argument, change this file in
 # the same way.

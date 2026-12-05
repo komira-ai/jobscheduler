@@ -138,15 +138,17 @@
 //! - **A restart loses no running job.** [`Lifecycle::adopt`] finds the containers the
 //!   agent labelled, before the first heartbeat of the new process, and lists them first,
 //!   so the server never sees a gap that would make it run the work twice. A labelled
-//!   container no job can stand for (bad or repeated labels, a booking outside the offer
-//!   or beside one already taken over, a number of jobs beyond what a heartbeat can
-//!   list, or a keying label other than `job`, as on a container an older release's run
-//!   start made) is stopped and removed by its own id and recorded as a [`Finding`]. One that
+//!   container no job can stand for (bad or repeated labels, a GPU not offered or held by
+//!   a job already taken over, a number of jobs beyond what a heartbeat can list, or a
+//!   keying label other than `job`, as on a container an older release's run start made)
+//!   is stopped and removed by its own id and recorded as a [`Finding`]. One that
 //!   cannot be removed holds what its labels say it booked (the whole offer when they do
 //!   not say) and is stopped and removed again at every step, so nothing is left running
-//!   with nothing booked for it. Containers are taken over in the order of their age
-//!   (those that have exited first, then the longest running), so an offer lowered since
-//!   the last start evicts the newest jobs that no longer fit.
+//!   with nothing booked for it. CPU, memory and disk refuse none: the job service packs
+//!   a host by measured load, so the bookings of the running jobs may add up past the
+//!   offer, and they are all kept. Containers are taken over in the order of their age
+//!   (those that have exited first, then the longest running), so of two on one GPU the
+//!   newer is evicted.
 //!
 //! - **A scratch quota bounds the run before anything is written** (`--scratch-quota`, see
 //!   [`RunQuota`]). A run books its own `disk_bytes` or the quota's default (the number the

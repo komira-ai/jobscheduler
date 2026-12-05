@@ -855,6 +855,34 @@ and the server's image (no container runtime).
 The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
 build of that suite (`buck2 build`) runs no `blackbox_test`.
 
+## The black-box tests of the released server's placement
+
+`//crates/js-server-blackbox:placer` and `//crates/js-server-blackbox:restart` are `blackbox_test`s
+of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
+release tarball (pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
+PostgreSQL 16, pinned there too), each written again as a Debian package by the target's packer
+(`tests/bin/pack.rs`), are unpacked onto the farm's base image. The test's driver, the binary
+`js-server-blackbox-placer` or `js-server-blackbox-restart` (`tests/bin/placer.rs`,
+`tests/bin/restart.rs`, sharing `tests/bin/driver/`), runs with the root as its one argument; the
+test is its exit status. A run of another release passes its tarball in place of
+the pin with `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+-c blackbox.js_lease_server_size=...`.
+
+The driver starts the released server as a child process with the control host's command line
+(`crates/js-blackbox/farm/js-server.args`) over the Postgres, which it starts beside it, and is
+everything else the server talks to: three stand-in agents on the agent wire (hosts of 88 cores and
+256 GiB that run nothing and report, when each job's run is over, the CPU and memory its replay
+profile says it measured), and the client that submits jobs on the job service's gateway. No other
+program of this repository runs.
+
+| Test | Passes when |
+|---|---|
+| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most four young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the server's own fullest booked CPU slot of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
+
+`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
+targets are not in the suite `//:blackbox`, as the agent's are not.
+
 ## The black-box test of the update hook
 
 `//crates/js-blackbox:update_hook` is a third `blackbox_test` of the same package (pinned as

@@ -265,19 +265,12 @@ pub(super) struct Booking {
 }
 
 impl Booking {
-    /// Whether this booking fits beside `used` in what `offered` has: the CPU, memory and
-    /// disk within what is left, and every GPU offered and not used.
-    pub(super) fn fits(&self, offered: &Capacity, used: &Capacity) -> bool {
-        [
-            self.cpu_millis <= offered.cpu_millis.saturating_sub(used.cpu_millis),
-            self.memory_bytes <= offered.memory_bytes.saturating_sub(used.memory_bytes),
-            self.disk_bytes <= offered.disk_bytes.saturating_sub(used.disk_bytes),
-            self.gpus
-                .iter()
-                .all(|gpu| offered.gpus.contains(gpu) && !used.gpus.contains(gpu)),
-        ]
-        .into_iter()
-        .all(|ok| ok)
+    /// Whether every GPU of this booking is offered in `offered` and not in `used`: the
+    /// one fit a job taken over is held to (see `adoptable`).
+    pub(super) fn gpus_fit(&self, offered: &Capacity, used: &Capacity) -> bool {
+        self.gpus
+            .iter()
+            .all(|gpu| offered.gpus.contains(gpu) && !used.gpus.contains(gpu))
     }
 
     /// What the labels of a container say it booked: the CPU, memory and GPU labels are present and readable, the disk label is a number when there is one, and no GPU is
