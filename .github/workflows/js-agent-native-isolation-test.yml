@@ -3,7 +3,7 @@
 # (crates/js-agent/tests/native_isolation/, the Mac part `#[ignore]`) opens the agent's account
 # pool with one slot and runs through the agent's supervisor (the js-agent binary shipped beside
 # the test binary), has run A leave things behind as its account (files, a process, a keychain item, a defaults key, a launchd
-# agent, System V and POSIX shared memory (which the profile refuses), semaphores, a message queue), ends the run as the
+# agent, System V and POSIX shared memory (the profile refuses the POSIX one), System V and POSIX semaphores (the profile refuses the POSIX one's name), a message queue), ends the run as the
 # agent does (its account retired), and has run B, a fresh account on the same uid, look for them. It needs root, makes a user and
 # changes the machine: an operator runs it once on a provisioned Mac that has no other use.
 # Download the artifact, check SHA256SUMS, copy both binaries into one directory, chmod +x them

@@ -13,7 +13,9 @@
 //! POSIX shared memory objects and named semaphores are listed by no interface of macOS
 //! (they have names but no directory), so a deletion cannot find one to remove, and one
 //! lasts until it is unlinked or the Mac restarts. The job profile's floor denies creating
-//! shared memory; a named semaphore a job left stays, and holds a count, not data.
+//! shared memory, and creating a named semaphore under any name but Python
+//! `multiprocessing`'s prefix `/mp-`; a semaphore a job left under that prefix stays, and holds
+//! a count, not data.
 
 use super::host::AccountHost;
 
