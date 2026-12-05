@@ -11,9 +11,11 @@ on every pull request from a branch of this repository (not a fork's, not Depend
 of it is required, and a build farm outage turns it red and holds nothing.
 
 One use of it holds the release back. `release.yml` calls `farm.yml` as its job `blackbox`, the
-gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`):
-the last step builds that target in place of `//:ci`, with the same setup and `local: 0`, and the
-release tells the fleet about itself only when it passed ([release.md](release.md), step 8a). So
+gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
+and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
+last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci`, with
+the same setup and `local: 0` (a build of a test target runs no test), and the release tells the
+fleet about itself only when every test passed ([release.md](release.md), step 8a). So
 while the build farm cannot be reached, a release is published but not deployed; re-run its failed
 jobs once the farm answers.
 

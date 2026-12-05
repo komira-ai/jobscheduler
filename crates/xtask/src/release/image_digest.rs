@@ -39,7 +39,7 @@ mod tests;
 const TARGET: Target = Target::X86_64;
 
 /// The release asset that lists the SHA-256 of every other.
-const SUMS: &str = "SHA256SUMS";
+pub(super) const SUMS: &str = "SHA256SUMS";
 
 /// Why `release image-digest` gave no digest.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -110,7 +110,7 @@ pub struct DigestArgs {
 }
 
 /// The lowercase hex SHA-256 of `bytes`.
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -125,7 +125,7 @@ fn is_hex64(text: &str) -> bool {
 /// # Errors
 /// [`Error::Sums`] for a line that is not of that form; [`Error::NotListedOnce`] when no line or
 /// more than one names `name`.
-fn listed_digest(sums: &str, name: &str) -> Result<String, Error> {
+pub(super) fn listed_digest(sums: &str, name: &str) -> Result<String, Error> {
     let mut found = Vec::new();
     for (at, line) in sums.lines().enumerate() {
         let parsed = line
@@ -204,7 +204,7 @@ fn manifest_digest(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// Reads `path`.
-fn read(path: &Path) -> Result<Vec<u8>, Error> {
+pub(super) fn read(path: &Path) -> Result<Vec<u8>, Error> {
     std::fs::read(path).map_err(|e| io_error(path, &e).into())
 }
 
@@ -215,13 +215,7 @@ fn read(path: &Path) -> Result<Vec<u8>, Error> {
 /// or the output that cannot be written; the other variants for a release whose files are not as
 /// the module docs say.
 pub fn run(args: &DigestArgs) -> Result<String, Error> {
-    let repo_ok = args
-        .repo
-        .split_once('/')
-        .is_some_and(|(owner, name)| is_name(owner) && is_name(name));
-    if !repo_ok {
-        return Err(Error::BadRepo(args.repo.clone()));
-    }
+    check_repo(&args.repo)?;
     let image = file_name(args.version, TARGET);
     let bundle = format!("{image}.sigstore.json");
     let sums = read(&args.dist.join(SUMS))?;
@@ -249,12 +243,35 @@ pub fn run(args: &DigestArgs) -> Result<String, Error> {
     );
     let lines = format!("digest={digest}\nimage-url={base}/{image}\nbundle-url={base}/{bundle}");
     if let Some(output) = &args.output {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(output)
-            .and_then(|mut file| writeln!(file, "{lines}"))
-            .map_err(|e| io_error(output, &e))?;
+        append(output, &lines)?;
     }
     Ok(lines)
+}
+
+/// Refuses `repo` unless it is `<owner>/<name>` of plain names, as it is written into addresses.
+///
+/// # Errors
+/// [`Error::BadRepo`].
+pub(super) fn check_repo(repo: &str) -> Result<(), Error> {
+    let ok = repo
+        .split_once('/')
+        .is_some_and(|(owner, name)| is_name(owner) && is_name(name));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::BadRepo(repo.to_owned()))
+    }
+}
+
+/// Appends `lines` and a newline to `output` (on Actions, `GITHUB_OUTPUT`), creating it.
+///
+/// # Errors
+/// [`Error::Release`] when the file cannot be opened or written.
+pub(super) fn append(output: &Path, lines: &str) -> Result<(), Error> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(output)
+        .and_then(|mut file| writeln!(file, "{lines}"))
+        .map_err(|e| io_error(output, &e).into())
 }

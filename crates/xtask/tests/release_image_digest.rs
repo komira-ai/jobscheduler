@@ -1,5 +1,7 @@
 //! `cargo xtask release image-digest`, run as the built binary: the three lines it prints for an
 //! image `release image` wrote, and its exit statuses (1 for a refusal, 2 for flags clap rejects).
+//! Then `cargo xtask release blackbox-package`, which reads the same published files for the
+//! release's js-agent package, the same way.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -83,4 +85,48 @@ fn the_digest_of_the_image_release_image_wrote() {
     );
     assert_eq!(usage.status.code(), Some(2));
     assert_eq!(usage.stdout, b"");
+}
+
+/// Asserts that, for a release's amd64 js-agent package listed in `SHA256SUMS`, `release
+/// blackbox-package` exits 0 and prints the release's address of the package, its SHA-256 and its
+/// size; and that a package that is not the listed file exits 1 with the reason on stderr and
+/// nothing on stdout.
+#[test]
+fn the_package_the_black_box_tests_are_run_on() {
+    let dir = TestDir::under(env!("CARGO_TARGET_TMPDIR"), "release-blackbox-package");
+    let package = "js-agent_4.5.6_amd64.deb";
+    let bytes = b"!<arch>\nthe package";
+    std::fs::write(dir.join(package), bytes).expect("package");
+    let digest = hex::encode(Sha256::digest(bytes));
+    std::fs::write(dir.join("SHA256SUMS"), format!("{digest}  {package}\n")).expect("sums");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["release", "blackbox-package", "--dist"])
+            .arg(&*dir)
+            .args(["--repo", "komira-ai/jobscheduler", "--version", VERSION])
+            .output()
+            .expect("run xtask")
+    };
+    let out = run();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).expect("utf-8"),
+        format!(
+            "url=https://github.com/komira-ai/jobscheduler/releases/download/v4.5.6/{package}\nsha256={digest}\nsize={}\n",
+            bytes.len()
+        )
+    );
+
+    std::fs::write(dir.join(package), b"other").expect("package");
+    let refused = run();
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(refused.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        format!(
+            "xtask: {package} has sha256 {}, not the {digest} SHA256SUMS lists\n",
+            hex::encode(Sha256::digest(b"other"))
+        )
+    );
 }
