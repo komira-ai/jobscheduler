@@ -305,9 +305,9 @@ the same hosts had held 7 to 29 jobs. The percentile charges a new job what nine
 - **A job that holds more than its charge shows in its host's reading, and in its own report.** A job's present
   figure (what the shadow's curve says it holds now) is held to at most its remaining maximum, so the residual `R`
   of section 5 takes in, in full, whatever the host holds beyond its jobs' charges. Under `on` a job that reports
-  holding more than its row is charged that at every slot ahead, up to its flat booking, and its class's next job
-  at its tail slot (section 3): `R` alone would carry the excess once, now, and charge the slots ahead and the
-  class's next job the old row again. The 10% of a host that is never booked, the host memory
+  holding more than its row is charged that at every slot ahead, whatever its flat booking, and so is every job of
+  its class as young or younger at the slots where it will be in its tail, queued or running (section 3): `R`
+  alone would carry the excess once, now, and charge the slots ahead and the class's other jobs the old row again. The 10% of a host that is never booked, the host memory
   kill's retry on another host and the retry with more memory of a job killed at its own limit (section 3, build
   step 1) cover the large job placed at a small job's charge.
 - Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at the
@@ -350,7 +350,7 @@ work queued on idle hosts. The charge is now a row, `MemoryCurve::ahead(age)`
 - **A job in the tail,** or one whose own slot no kept run reached, is charged its remaining maximum at every
   slot: the tail percentile, or the flat booking.
 - **Never above the remaining maximum** at any slot, so the row's largest figure is the old charge; under `on`, a
-  job that reports holding more is charged that instead, never above its flat booking (section 3).
+  job that reports holding more is charged that instead, whatever its flat booking (section 3).
 
 **The host's charge.** At each slot `k`, `H(k) = S(k) + L + R`: `S(k)` the sum of the running jobs' figures at
 slot `k`, `L` and `R` held at every slot (section 3). A job with no curve, or that names its memory, adds its flat
@@ -392,7 +392,9 @@ share a host; jobs whose peaks would meet are refused.
 - **One rule, two tables.** The shadow books a queued job by the row of a job at age 0 and projects a running job by
   its row ahead, as this page charges them, whatever the class's runs (alike or mixed, a slot one run reached or
   many), with the same two floors of what jobs report holding (section 3): a running job at least what it holds
-  now, and a queued job at its tail slot at least what its class's jobs in their tail hold. Its table is its own: built from its readings, its residual measured against every live job's figure now
+  now, and a job of a class, queued or running, at the slots where it will be in its tail at least what its
+  class's jobs in their tail and at least as old hold. Its table is its own: built from its readings, its residual
+  measured against what every live job holds now (its report, else its figure now)
   (a job placed since the reading included) and with no `L` (the reading holds the leases' memory).
 - **Where they still differ.** The shadow reads a class's curve only once its profile has scored 16 runs and while
   its held-out check passes, and books the class flat before then; this charge reads it from the first kept run. Its
@@ -429,26 +431,44 @@ From the first defence to the last.
    - `S` is the sum of the running jobs' charges, taken at each slot ahead: `S(k)`, so `H(k) = S(k) + L + R`
      (section 2). Each job's row is its by-run 90th percentile at that slot, so a job past its peak adds less at
      the slots before and after it.
-     - A running job is charged at every slot at least what it holds now, never above its flat booking. The
+     - A running job is charged at every slot at least what it holds now, whatever its flat booking. The
        heartbeat lists each running job with what it holds (`memory_bytes`, the last point of the memory series
        its runtime records), and a report counts while at most 15 s old and from the job's own host. A class
        learns a larger population only when its runs end, which takes a quarter of an hour for the longest, so
        until then its running jobs are what shows it. A job with no fresh report (an agent from before the field,
-       a runtime that records no memory) is charged its row.
+       a runtime that records no memory) is charged its row and its class's floor (below).
+     - The flat booking holds neither figure: it is learned from the runs that ended, as the row is, so a class
+       whose live jobs outgrow its history shows it in their reports alone. MEASURED on the farm (komira's Mojo
+       compiles of one target): the class's 538 ended runs peaked at 10.8 GiB at most and booked 12,800 MiB flat,
+       and a group of its compiles that began later grew to 19 to 22 GiB and had not ended 20 minutes in. Held to
+       the flat booking, their reports charged the class's next jobs 12,800 MiB at their tail; one host that books
+       219,119 MiB took ten of them in two minutes and its jobs' slice sat at its cap with memory pressure full at
+       97%.
    - `L` is the leases on the host that are not jobs, at the flat memory cost js-sched charges them.
      - Action leases and VMs can share a host with jobs: the registry's placer places a lease seeing the job
        allocations (`crates/js-sched-placer/src/jobs.rs:107-108`, INFERRED from that).
      - A whole-machine lease or a whole-host job holds the whole host, so it never shares one.
-   - `R` is what the host's non-file memory plus its swap in use shows beyond `sum_j M_j(0) + L`, never below 0.
-     - `M_j(0)` is each job's figure at its present slot, the row's slot 0 (0 for a job not yet started), with
-       what it reports holding taken in as above; never above the job's flat booking.
+   - `R` is what the host's non-file memory plus its swap in use shows beyond what its jobs hold in it and `L`,
+     never below 0.
+     - What a job holds in it is what the job reports holding by a fresh report, else `M_j(0)`, its figure at its
+       present slot, the row's slot 0; 0 for a job not yet started, or started since the reading.
+     - A job that holds less than its figure now is netted of what it holds. Netted of its figure, the difference
+       would be taken off `R`, which is held at every slot, and so given out at the slots where the job grows to its
+       row: a compile of the farm's case holds about 512 MiB in its first seconds against a figure of 5.8 GiB, and
+       five of them gave the next walk 27 GiB at every slot ahead.
      - It is the shadow's residual with swap added, read by this page's rule. A job's present figure is its row's
        slot 0, so `H` is never below the measured use plus swap.
    - A job fits when `H(k) + its age-0 row(k) <= the host's schedulable memory` at every slot `k`; the first slot
-     over refuses it as `memory-curve`. At its tail slot (from 128 s on) its row is at least what the live job of
-     its class at least 128 s old that holds the most reports holding, on any host, never above its own flat
-     booking: the class's next job is charged what its running jobs have grown to. Neither this nor the floor of a
-     running job sees a burst of a class placed before any of its jobs has grown. `R` and `L` are held at every slot: what the host holds beyond its jobs now
+     over refuses it as `memory-curve`. At its tail slot (from 128 s on) its row is at least its class's floor for
+     age 0.
+   - **The class's floor.** For a job of age `a`, the most that a live job of its class at least `a` old and at
+     least 128 s old reports holding, on any host. Such a job is a run of the class that reached `a` and still runs,
+     so a job of age `a` may come to hold what it holds, as the remaining maximum counts the runs that ended. Every
+     job of the class is charged at least its floor at every slot at which it will be in its tail: a queued job at
+     its tail slot, a job placed and not started the same (so its charge does not fall when it is placed), a running
+     job from the slot where it reaches 128 s, and one already in its tail at every slot. A job older than every
+     reporting job of its class is not raised by them: they say nothing of a run that reached its age. Neither this
+     nor the floor of a running job sees a burst of a class placed before any of its jobs has grown. `R` and `L` are held at every slot: what the host holds beyond its jobs now
      is assumed to stay.
    - Swap is added because swapped pages have left the non-file figure.
    - A placed job that has not started yet is charged its age-0 row, so it counts before it uses anything.
