@@ -1,7 +1,9 @@
 //! The server's one third-party neighbour, its store: a Postgres (the theseus-rs build of
 //! PostgreSQL 16, repacked under `opt/js-server-blackbox/postgres` by the target's packer), a
 //! cluster of its own in the driver's scratch directory, listening on a free loopback port and on
-//! no socket file, every connection from the loopback trusted.
+//! no socket file, every connection from the loopback trusted. The server never makes its
+//! schema: on a host the installer does, and here the driver stands in for it, applying the
+//! migrations js-state embeds ([`install_schema`]).
 
 use std::fs::File;
 use std::path::Path;
@@ -9,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use js_blackbox::Seen;
+use js_state::postgres::{PostgresConfig, schema};
 use js_testkit::reaped::{Reaped, spawn};
 
 use crate::host::{free_port, watch};
@@ -96,9 +99,16 @@ impl Postgres {
         })
         .within("the store taking connections", UP_WITHIN)
         .unwrap_or_else(|e| panic!("{e}\n{}", std::fs::read_to_string(&log).unwrap_or_default()));
-        Postgres {
-            _child: child,
-            url: format!("postgres://postgres@127.0.0.1:{port}/postgres?sslmode=disable"),
-        }
+        let url = format!("postgres://postgres@127.0.0.1:{port}/postgres?sslmode=disable");
+        install_schema(&url);
+        Postgres { _child: child, url }
     }
+}
+
+/// Makes the store's schema in the database `url` names, as the installer's `setup` does: every
+/// migration js-state embeds, applied in order.
+fn install_schema(url: &str) {
+    let config = PostgresConfig::parse(url).unwrap_or_else(|e| panic!("the store's URL: {e}"));
+    schema::apply(&config, &schema::embedded(), schema::latest())
+        .unwrap_or_else(|e| panic!("the store's schema: {e}"));
 }

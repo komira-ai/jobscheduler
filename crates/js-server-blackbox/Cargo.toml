@@ -50,6 +50,9 @@ js-testkit = { path = "../js-testkit" }
 hex.workspace = true
 # The test CA, the server's certificate and the hosts' certificates.
 rcgen.workspace = true
+# The installer's part, which the driver stands in for: the store's schema, made by the
+# migrations the server's release embeds, before the server's first start.
+js-state = { path = "../js-state", features = ["postgres"] }
 # The SIGTERM of the server's restart.
 rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true

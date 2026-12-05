@@ -26,8 +26,8 @@ impl Gateway {
 
     /// Submits the job `name`, under its class's history key: sized by the server when `needs`
     /// is `None` (the needs sent as zero), and otherwise booked `needs` (thousandths of a core,
-    /// bytes of memory). A job the service already holds (a submit whose answer was lost) counts
-    /// as submitted.
+    /// bytes of memory). The service answers a new job `201`; a job it already holds (a submit
+    /// whose answer was lost, `409`) counts as submitted.
     pub fn submit(&self, name: &JobName, needs: Option<(u64, u64)>) -> Result<(), String> {
         let (cpu, memory) = needs.unwrap_or((0, 0));
         let id = name.id();
@@ -44,7 +44,7 @@ impl Gateway {
             .post("/v1/jobs", &body)
             .map_err(|e| format!("submit {id}: {e}"))?;
         match reply.status {
-            200 | 409 => Ok(()),
+            200..=299 | 409 => Ok(()),
             status => Err(format!("submit {id}: {status} {}", reply.body)),
         }
     }
