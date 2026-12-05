@@ -57,18 +57,19 @@ pub enum Error {
         /// The line.
         text: String,
     },
-    /// `SHA256SUMS` does not list the image exactly once.
+    /// `SHA256SUMS` does not list the file read (the image, or `release blackbox-package`'s
+    /// package) exactly once.
     #[error("{SUMS} lists {name} {times} times, not once")]
     NotListedOnce {
-        /// The image's file name.
+        /// The file's name.
         name: String,
         /// How many lines name it.
         times: usize,
     },
-    /// The image is not the file `SHA256SUMS` lists.
+    /// The file read (the image, or the package) is not the file `SHA256SUMS` lists.
     #[error("{name} has sha256 {actual}, not the {listed} {SUMS} lists")]
     NotTheListedFile {
-        /// The image's file name.
+        /// The file's name.
         name: String,
         /// The digest `SHA256SUMS` gives.
         listed: String,

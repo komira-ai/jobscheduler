@@ -481,8 +481,8 @@ fn the_package_is_read_from_the_published_files_with_no_permission() {
 fn the_black_box_target_is_named_in_one_place() {
     let text = workflow();
     let twice = text.replacen(
-        "      target: //:blackbox\n",
-        "      target: //:blackbox\n\n  other:\n    runs-on: ubuntu-24.04\n    env:\n      SUITE: //:blackbox\n    steps:\n      - run: echo \"$SUITE\"\n",
+        "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n",
+        "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n\n  other:\n    runs-on: ubuntu-24.04\n    env:\n      SUITE: //:blackbox\n    steps:\n      - run: echo \"$SUITE\"\n",
         1,
     );
     assert_ne!(twice, text);
