@@ -9,12 +9,17 @@
 use js_server_queue_blackbox::cost::{Submits, Window, submit_breaks, window_breaks};
 use js_server_queue_blackbox::{Q3_HOST_CPU, Q3_HOSTS, Q3_LONG, Q3_ROUNDS, Q3_SHORT, Q3_SUBMITS};
 
-use crate::server::{Files, GIB, Server};
-use crate::standin::{Standin, beat_all, beat_passes, beat_until};
+use crate::server::{Files, GIB, PASSES, Server};
+use crate::standin::{Standin, beat_all, beat_passes, beat_rounds, beat_until};
 use crate::{Ctx, Outcome};
 
 /// The passes run before a window, so that every queued job's status is written once.
 const SETTLE_PASSES: u64 = 3;
+
+/// The heartbeat rounds a window waits in their place on a server that does not count its
+/// passes (a release from before the count): one pass a tick, a tick a second, a round a second,
+/// and two more for a pass that ran long.
+const SETTLE_ROUNDS: u32 = 5;
 
 /// How many submits go between two rounds of heartbeats while the queue is filled, so that no
 /// host goes unheard for its grace.
@@ -48,7 +53,14 @@ fn fill(server: &Server, hosts: &mut [Standin], from: u64, to: u64) -> Result<()
 /// A window of [`Q3_ROUNDS`] rounds of heartbeats at `queued` queued jobs, after the passes
 /// have settled.
 fn window(server: &Server, hosts: &mut [Standin], queued: u64) -> Result<Window, String> {
-    beat_passes(server, hosts, SETTLE_PASSES)?;
+    if server.scrape()?.count(PASSES).is_some() {
+        beat_passes(server, hosts, SETTLE_PASSES)?;
+    } else {
+        println!(
+            "q3: the server does not count its passes; {SETTLE_ROUNDS} rounds of heartbeats settle them"
+        );
+        beat_rounds(hosts, SETTLE_ROUNDS)?;
+    }
     let before = server.scrape()?;
     let first = next_id()?;
     for _ in 0..Q3_ROUNDS {

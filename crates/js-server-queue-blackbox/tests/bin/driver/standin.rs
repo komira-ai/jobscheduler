@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use ureq::Agent;
 
 use crate::Ctx;
-use crate::server::{STANDIN_POOL, Server, agent, call, standin_pool};
+use crate::server::{PASSES, STANDIN_POOL, Server, agent, call, standin_pool};
 
 /// A job the host holds.
 struct Held {
@@ -247,13 +247,29 @@ pub fn beat_until(
 }
 
 /// Beats every host of `hosts` until the server's count of passes has risen by at least
-/// `passes` from when it was called, and returns the count.
+/// `passes` from when it was called, and returns the count. A server whose `/metrics` never
+/// shows the count (a release from before it) is named as such when the wait gives up.
 pub fn beat_passes(server: &Server, hosts: &mut [Standin], passes: u64) -> Result<u64, String> {
     let from = server.passes()?;
     let mut now = from;
-    beat_until(hosts, "the server's passes", |_| {
+    let waited = beat_until(hosts, "the server's passes", |_| {
         now = server.passes()?;
         Ok(now >= from + passes)
-    })?;
-    Ok(now)
+    });
+    match waited {
+        Err(why) if server.scrape()?.count(PASSES).is_none() => Err(format!(
+            "{why}: the server's /metrics has no {PASSES}, so its passes cannot be read one by one (a release from before the count)"
+        )),
+        waited => waited.map(|()| now),
+    }
+}
+
+/// Beats every host of `hosts` once a [`BEAT_EVERY`], `rounds` times: the pace of a wait whose
+/// end the server cannot show.
+pub fn beat_rounds(hosts: &mut [Standin], rounds: u32) -> Result<(), String> {
+    for _ in 0..rounds {
+        beat_all(hosts)?;
+        std::thread::sleep(BEAT_EVERY);
+    }
+    Ok(())
 }
