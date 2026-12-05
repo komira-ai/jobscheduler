@@ -9,15 +9,15 @@ use std::io::Read;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use js_server_queue_blackbox::backfill::{BOUND_PASSES, Started, Tick, bound_kept, held_host};
-use js_server_queue_blackbox::config::{ClassedClient, ConfigError, config_file};
-use js_server_queue_blackbox::cost::{
+use js_queue_blackbox::backfill::{BOUND_PASSES, Started, Tick, bound_kept, held_host};
+use js_queue_blackbox::config::{ClassedClient, ConfigError, config_file};
+use js_queue_blackbox::cost::{
     HEARTBEAT_STATEMENTS, HEARTBEATS, IDS_PER_HEARTBEAT, QUEUE_STATUS_WRITES, STORE_CALL_THREADS,
     SUBMIT_STATEMENTS, SUBMITS, Submits, Window, submit_breaks, window_breaks,
 };
-use js_server_queue_blackbox::deb::{Control, DebError, Entry, archive_member, deb, parents};
-use js_server_queue_blackbox::metrics::{NotASample, Scrape};
-use js_server_queue_blackbox::order::{CLASS_STEP_MS, Class, Placement, order_breaks};
+use js_queue_blackbox::deb::{Control, DebError, Entry, archive_member, deb, parents};
+use js_queue_blackbox::metrics::{NotASample, Scrape};
+use js_queue_blackbox::order::{CLASS_STEP_MS, Class, Placement, order_breaks};
 
 // ---- metrics ---------------------------------------------------------------------------------
 
@@ -884,12 +884,8 @@ fn the_directories_of_a_path_come_outermost_first() {
         path: path.to_owned(),
     };
     assert_eq!(
-        parents("usr/lib/js-server-queue-blackbox/pg_run"),
-        [
-            dir("usr"),
-            dir("usr/lib"),
-            dir("usr/lib/js-server-queue-blackbox")
-        ]
+        parents("usr/lib/js-queue-blackbox/pg_run"),
+        [dir("usr"), dir("usr/lib"), dir("usr/lib/js-queue-blackbox")]
     );
     assert_eq!(parents("control"), Vec::<Entry>::new());
 }

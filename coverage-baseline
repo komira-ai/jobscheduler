@@ -57,11 +57,11 @@ js-provider                 0      0
 js-provider-ec2             0      0
 js-provider-gce             0      0
 js-provider-lambdalabs      0      0
+js-queue-blackbox           0      0
 js-registry                 0      0
 js-scaler                   0      0
 js-sched                    0      0
 js-sched-placer             0      0
-js-server-queue-blackbox    0      0
 js-sim                      0      0
 js-sim-cell                 0      0
 js-sizing                   0      0

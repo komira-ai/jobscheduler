@@ -1,14 +1,14 @@
 //! The driver of the black-box tests of the released js-lease-server: the program the Buck2
-//! target `//crates/js-server-queue-blackbox:released_blackbox` (a buildrules `blackbox_test`, BUCK
+//! target `//crates/js-queue-blackbox:released_blackbox` (a buildrules `blackbox_test`, BUCK
 //! beside Cargo.toml) runs once the blackbox runner has unpacked the test's two packages onto
 //! the build farm's base image: the released server (`usr/bin/js-lease-server`) and the
-//! Postgres the test runs, with buildrules' `pg_run` (under `usr/lib/js-server-queue-blackbox`). The
+//! Postgres the test runs, with buildrules' `pg_run` (under `usr/lib/js-queue-blackbox`). The
 //! runner calls it with one argument, the root the packages were put onto (`/` on the farm);
 //! the test is its exit status.
 //!
 //! It runs itself again under `pg_run`, which starts a private Postgres server, names it in
 //! [`POSTGRES_URL`], runs the program it is given and stops the server after it. Under it, each
-//! scenario (q1.rs, q2.rs, q3.rs; the pass conditions are the library's, `js_server_queue_blackbox`)
+//! scenario (q1.rs, q2.rs, q3.rs; the pass conditions are the library's, `js_queue_blackbox`)
 //! gets a database of its own and a server process of its own, started with the farm's command
 //! line, and drives it from outside: stand-in hosts (standin.rs), the job service's gateway and
 //! `/metrics` (server.rs). Every scenario runs, and the test fails when any one does.
@@ -53,7 +53,7 @@ const POSTGRES_URL: &str = "KBF_TEST_POSTGRES_URL";
 const UNDER_POSTGRES: &str = "--under-postgres";
 
 /// What a run that is not the blackbox runner's says.
-const NOT_THE_RUNNER: &str = "js-server-queue-blackbox-driver: usage: js-server-queue-blackbox-driver ROOT (an absolute path); the black-box test is the Buck2 target //crates/js-server-queue-blackbox:released_blackbox, run with `buck2 test` on the build farm";
+const NOT_THE_RUNNER: &str = "js-queue-blackbox-driver: usage: js-queue-blackbox-driver ROOT (an absolute path); the black-box test is the Buck2 target //crates/js-queue-blackbox:released_blackbox, run with `buck2 test` on the build farm";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn outer(_root: &std::path::Path) -> ExitCode {
-    eprintln!("js-server-queue-blackbox-driver: the black-box test runs on Linux only");
+    eprintln!("js-queue-blackbox-driver: the black-box test runs on Linux only");
     ExitCode::FAILURE
 }
 
@@ -86,7 +86,7 @@ fn outer(root: &std::path::Path) -> ExitCode {
     let me = match std::env::current_exe() {
         Ok(me) => me,
         Err(e) => {
-            eprintln!("js-server-queue-blackbox-driver: cannot name its own program: {e}");
+            eprintln!("js-queue-blackbox-driver: cannot name its own program: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -101,11 +101,11 @@ fn outer(root: &std::path::Path) -> ExitCode {
     match status {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(status) => {
-            eprintln!("js-server-queue-blackbox-driver: the run under pg_run ended {status}");
+            eprintln!("js-queue-blackbox-driver: the run under pg_run ended {status}");
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("js-server-queue-blackbox-driver: pg_run cannot be run: {e}");
+            eprintln!("js-queue-blackbox-driver: pg_run cannot be run: {e}");
             ExitCode::FAILURE
         }
     }
@@ -141,7 +141,7 @@ fn inner(root: &std::path::Path) -> ExitCode {
     let ctx = match context(root) {
         Ok(ctx) => ctx,
         Err(e) => {
-            eprintln!("js-server-queue-blackbox-driver: {e}");
+            eprintln!("js-queue-blackbox-driver: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -185,8 +185,7 @@ fn context(root: &std::path::Path) -> Result<Ctx, String> {
     let url = std::env::var(POSTGRES_URL)
         .map_err(|_| format!("{POSTGRES_URL} is not set: the driver runs under pg_run"))?;
     let pg = pg::Pg::from_url(&url)?;
-    let scratch =
-        std::env::temp_dir().join(format!("js-server-queue-blackbox.{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("js-queue-blackbox.{}", std::process::id()));
     std::fs::create_dir_all(&scratch)
         .map_err(|e| format!("the scratch directory {}: {e}", scratch.display()))?;
     // Which process namespace the run is in: the thread ids Q3 counts are this namespace's.

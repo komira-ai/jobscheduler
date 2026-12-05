@@ -8,10 +8,10 @@ use postgres::config::Host;
 use postgres::{Client, Config, NoTls};
 
 /// Where the Postgres package puts `pg_run`, under the root.
-pub const PG_RUN: &str = "usr/lib/js-server-queue-blackbox/pg_run";
+pub const PG_RUN: &str = "usr/lib/js-queue-blackbox/pg_run";
 
 /// Where the Postgres package puts the Postgres tree `pg_run` runs, under the root.
-pub const PREFIX: &str = "usr/lib/js-server-queue-blackbox/postgres";
+pub const PREFIX: &str = "usr/lib/js-queue-blackbox/postgres";
 
 /// The run's Postgres server.
 pub struct Pg {

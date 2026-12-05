@@ -1,5 +1,5 @@
 [package]
-name = "js-server-queue-blackbox"
+name = "js-queue-blackbox"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,14 +19,14 @@ publish.workspace = true
 
 # The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
 [[bin]]
-name = "js-server-queue-blackbox-driver"
+name = "js-queue-blackbox-driver"
 path = "tests/bin/driver.rs"
 
 # The packer (tests/bin/pack.rs), which wraps the released server and the Postgres the test
 # runs into the Debian packages the blackbox_test puts onto its image. A build action; not
 # shipped.
 [[bin]]
-name = "js-server-queue-blackbox-pack"
+name = "js-queue-blackbox-pack"
 path = "tests/bin/pack.rs"
 
 [dependencies]

@@ -4,10 +4,10 @@
 //! job and send a load reading in every heartbeat. Over a short queue and then a long one, a
 //! window of heartbeat rounds that change nothing and a few SubmitJob calls are measured from
 //! `/metrics` and from the thread ids the system handed out (a thread the driver starts before
-//! and after each window), and judged by `js_server_queue_blackbox::cost`.
+//! and after each window), and judged by `js_queue_blackbox::cost`.
 
-use js_server_queue_blackbox::cost::{Submits, Window, submit_breaks, window_breaks};
-use js_server_queue_blackbox::{Q3_HOST_CPU, Q3_HOSTS, Q3_LONG, Q3_ROUNDS, Q3_SHORT, Q3_SUBMITS};
+use js_queue_blackbox::cost::{Submits, Window, submit_breaks, window_breaks};
+use js_queue_blackbox::{Q3_HOST_CPU, Q3_HOSTS, Q3_LONG, Q3_ROUNDS, Q3_SHORT, Q3_SUBMITS};
 
 use crate::server::{Files, GIB, PASSES, Server};
 use crate::standin::{Standin, beat_all, beat_passes, beat_rounds, beat_until};
@@ -81,18 +81,17 @@ fn window(server: &Server, hosts: &mut [Standin], queued: u64) -> Result<Window,
         window.ids_taken,
         window.after.rise(
             &window.before,
-            js_server_queue_blackbox::cost::HEARTBEAT_STATEMENTS
+            js_queue_blackbox::cost::HEARTBEAT_STATEMENTS
         ),
         window
             .after
-            .rise(&window.before, js_server_queue_blackbox::cost::HEARTBEATS),
-        window.after.rise(
-            &window.before,
-            js_server_queue_blackbox::cost::QUEUE_STATUS_WRITES
-        ),
+            .rise(&window.before, js_queue_blackbox::cost::HEARTBEATS),
         window
             .after
-            .count(js_server_queue_blackbox::cost::STORE_CALL_THREADS),
+            .rise(&window.before, js_queue_blackbox::cost::QUEUE_STATUS_WRITES),
+        window
+            .after
+            .count(js_queue_blackbox::cost::STORE_CALL_THREADS),
     );
     Ok(window)
 }
@@ -104,8 +103,8 @@ fn submits(server: &Server, hosts: &mut [Standin], queued: u64) -> Result<Submit
     let after = server.scrape()?;
     println!(
         "q3: {queued} queued: SubmitJob statements {:?} of {:?} calls",
-        after.rise(&before, js_server_queue_blackbox::cost::SUBMIT_STATEMENTS),
-        after.rise(&before, js_server_queue_blackbox::cost::SUBMITS),
+        after.rise(&before, js_queue_blackbox::cost::SUBMIT_STATEMENTS),
+        after.rise(&before, js_queue_blackbox::cost::SUBMITS),
     );
     Ok(Submits {
         queued,

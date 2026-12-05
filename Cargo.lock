@@ -1878,6 +1878,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-queue-blackbox"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "js-blackbox",
+ "js-state",
+ "postgres",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tar",
+ "thiserror",
+ "toml",
+ "ureq",
+]
+
+[[package]]
 name = "js-registry"
 version = "0.1.0"
 dependencies = [
@@ -1941,23 +1958,6 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "js-server-queue-blackbox"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "js-blackbox",
- "js-state",
- "postgres",
- "rcgen",
- "rustls",
- "serde_json",
- "tar",
- "thiserror",
- "toml",
- "ureq",
 ]
 
 [[package]]

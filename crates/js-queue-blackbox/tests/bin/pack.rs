@@ -2,27 +2,27 @@
 //! `packages.bzl` (beside Cargo.toml):
 //!
 //! ```text
-//! js-server-queue-blackbox-pack server --archive FILE --out FILE
-//! js-server-queue-blackbox-pack postgres --prefix DIR --pg-run FILE --out FILE
+//! js-queue-blackbox-pack server --archive FILE --out FILE
+//! js-queue-blackbox-pack postgres --prefix DIR --pg-run FILE --out FILE
 //! ```
 //!
 //! `server` reads `js-lease-server` out of a release's archive and writes the package that
 //! holds it at `usr/bin/js-lease-server`; `postgres` writes the package that holds the Postgres
-//! tree `pg_prefix` made under `usr/lib/js-server-queue-blackbox/postgres` (files, directories and
-//! links as they are) and `pg_run` at `usr/lib/js-server-queue-blackbox/pg_run`. The packages are
-//! written by the library (`js_server_queue_blackbox::deb`). A wrong command line is exit 2, a
+//! tree `pg_prefix` made under `usr/lib/js-queue-blackbox/postgres` (files, directories and
+//! links as they are) and `pg_run` at `usr/lib/js-queue-blackbox/pg_run`. The packages are
+//! written by the library (`js_queue_blackbox::deb`). A wrong command line is exit 2, a
 //! failure exit 1.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use js_server_queue_blackbox::deb::{Control, Entry, archive_member, deb, parents};
+use js_queue_blackbox::deb::{Control, Entry, archive_member, deb, parents};
 
 /// What a wrong command line says.
-const USAGE: &str = "usage: js-server-queue-blackbox-pack server --archive FILE --out FILE | postgres --prefix DIR --pg-run FILE --out FILE";
+const USAGE: &str = "usage: js-queue-blackbox-pack server --archive FILE --out FILE | postgres --prefix DIR --pg-run FILE --out FILE";
 
 /// Where the Postgres package puts its files.
-const POSTGRES_HOME: &str = "usr/lib/js-server-queue-blackbox";
+const POSTGRES_HOME: &str = "usr/lib/js-queue-blackbox";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -41,14 +41,14 @@ fn main() -> ExitCode {
             out,
         ] => postgres(Path::new(prefix), Path::new(pg_run), Path::new(out)),
         _ => {
-            eprintln!("js-server-queue-blackbox-pack: {USAGE}");
+            eprintln!("js-queue-blackbox-pack: {USAGE}");
             return ExitCode::from(2);
         }
     };
     match made {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("js-server-queue-blackbox-pack: {why}");
+            eprintln!("js-queue-blackbox-pack: {why}");
             ExitCode::FAILURE
         }
     }
@@ -132,7 +132,7 @@ fn postgres(prefix: &Path, pg_run: &Path, out: &Path) -> Result<(), String> {
         bytes: read(pg_run)?,
     });
     let control = Control {
-        package: "js-server-queue-blackbox-postgres".to_owned(),
+        package: "js-queue-blackbox-postgres".to_owned(),
         version: "0".to_owned(),
         description:
             "buildrules' pinned Postgres and its pg_run, for the black-box test of js-lease-server"
