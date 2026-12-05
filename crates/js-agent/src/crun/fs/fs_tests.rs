@@ -62,7 +62,7 @@ fn a_parent_only_root_could_search_is_opened_to_search() {
 }
 
 /// A start's file system of the mounts `mounts` alone.
-fn job(mounts: Vec<JobMount>) -> JobFs {
+pub(super) fn job(mounts: Vec<JobMount>) -> JobFs {
     JobFs {
         layers: Vec::new(),
         mounts,
@@ -774,7 +774,7 @@ fn a_call_with_an_unchanged_fs_only_polls() {
 
 /// Asks the pool for the assembly of the run `run`, once its lookups have answered: the run's
 /// lease is `lease-<run>`, and `start` its host paths.
-fn assembly_asked(fs_: &mut Fs, dir: &TestDir, run: &str, start: &JobFs) {
+pub(super) fn assembly_asked(fs_: &mut Fs, dir: &TestDir, run: &str, start: &JobFs) {
     let lease_name = format!("lease-{run}");
     until(|| match fs_.resolve((run, &lease_name), "", start, 0) {
         FsPrepared::Pending => None,

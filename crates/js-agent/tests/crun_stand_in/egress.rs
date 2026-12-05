@@ -118,6 +118,7 @@ pub(crate) fn lifecycle(node: &Node, runtime: CrunRuntime) -> Ringing {
         },
         allow_host_jobs: false,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         mounts: MountRoots::new(&[]).expect("no mount roots"),
         scratch: ScratchRoot::open_with(&private("life-scratch"), DirLayout::Private)
             .expect("a scratch root"),

@@ -156,7 +156,7 @@ impl BookedResources {
 /// ([`crate::JobSpec::run`]); a native body and a bundle are not carried. Fields a later
 /// change adds, as optional fields: the network policy and the declared ports (the job
 /// network change), the kind of start, the isolation, and the layers, mounts and host
-/// ports of a job's file system (`docs/design/job-rootfs.md`), and `fuse`.
+/// ports of a job's file system (`docs/design/job-rootfs.md`), `fuse` and `fuse_device`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobStartSpec {
     /// The job's id; the key of every idempotent step. The grammar of every id here
@@ -259,6 +259,15 @@ pub struct JobStartSpec {
     /// [`Isolation::Host`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fuse: bool,
+    /// Whether the job is given the FUSE device alone: `/dev/fuse` and its device rule, with
+    /// no capability and the seccomp filter of any contained job, so the job mounts FUSE from
+    /// a user namespace it makes itself. Absent for false. An agent that predates the field
+    /// ignores it and runs the job without the device, so a server sends it only to a host
+    /// whose hello reports `fuse-device` (`js_caps::FUSE_DEVICE`). An agent that was not given
+    /// the device by its operator refuses the start `fuse-device-not-allowed`. Not allowed
+    /// with [`Isolation::Host`] nor with `fuse` (one mode per start).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fuse_device: bool,
     /// The read-only layers of the job's root, base first, above `image` (or in place of it,
     /// when `image` is empty); a later layer's file hides an earlier one's. With layers the
     /// root is writable and the writes are the job's own. At most [`limits::MAX_LAYERS`];
@@ -328,7 +337,8 @@ impl JobStartSpec {
     /// Checks the start: the ids, that an image or a layer is named and the image well
     /// formed, the command, the environment, the files, the booked resources, the wall
     /// limit, the declared ports, the layers, mounts and host ports
-    /// ([`crate::rootfs`]), that a host start asks for no FUSE device, and the Xcode build. The server calls
+    /// ([`crate::rootfs`]), that a host start asks for no FUSE device, that a start asks for
+    /// one FUSE mode at most, and the Xcode build. The server calls
     /// it before it sends a start and the agent before
     /// it acts on one, together with [`JobStartSpec::require_pinned`]. It does not look at
     /// `log_sink`: a sink never refuses a start ([`JobStartSpec::log_sink_checked`]).
@@ -373,6 +383,9 @@ impl JobStartSpec {
         }
         if self.fuse && self.isolation == Isolation::Host {
             return Err(at.field("fuse").fail(Rule::Inconsistent));
+        }
+        if self.fuse_device & (self.fuse | (self.isolation == Isolation::Host)) {
+            return Err(at.field("fuse_device").fail(Rule::Inconsistent));
         }
         if let Some(build) = &self.xcode {
             check::token(

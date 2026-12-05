@@ -41,6 +41,7 @@ mod outputs_committed;
 mod owed;
 mod owed_at_start;
 mod per_job;
+mod per_job_fuse_device;
 mod prepare;
 #[cfg(target_os = "linux")]
 mod provider_flags;
@@ -113,6 +114,8 @@ pub struct Options {
     pub allow_host_jobs: bool,
     /// The agent reported `fuse-jobs`: a start with `fuse` may run.
     pub allow_fuse_jobs: bool,
+    /// The agent reported `fuse-device`: a start with `fuse_device` may run.
+    pub allow_fuse_device: bool,
     /// Runs whose post-job check finds something.
     pub findings: Vec<(&'static str, CheckFinding)>,
     /// The fake runtime and the checks note in the log whether the marker exists when they
@@ -142,6 +145,7 @@ impl Harness {
         let scratch = dir.path("scratch");
         let mut config = config_in(&dir, options.allow_host_jobs);
         config.allow_fuse_jobs = options.allow_fuse_jobs;
+        config.allow_fuse_device = options.allow_fuse_device;
         config.bundle = options.bundle;
         let (clock, log) = (ManualClock::default(), Log::default());
         let fake = FakeRuntime::new(&log, &clock);
@@ -309,6 +313,7 @@ pub fn config_in(dir: &Scratch, allow_host_jobs: bool) -> Config {
         },
         allow_host_jobs,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         mounts: MountRoots::new(&[("data".to_owned(), dir.path("data"))]).unwrap(),
         scratch: ScratchRoot::open(&scratch).unwrap(),
         files: Some(FilesRoot::open(&dir.path("files")).unwrap()),

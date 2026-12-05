@@ -101,6 +101,7 @@ fn job_start_of(job_id: &str, allocation: &str, image: &str) -> Command {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

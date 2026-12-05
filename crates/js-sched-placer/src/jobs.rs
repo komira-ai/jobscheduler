@@ -391,6 +391,8 @@ impl Engine {
         let walkers: Vec<Walker> = sized
             .filter_map(|(job, sized)| Some(self.shaped(walker(&sized, now)?, job, now)))
             .collect();
+        // Each host that could run a job but for a provider it names that is down there.
+        let mut down_for = Vec::new();
         let usable: Vec<BTreeSet<&HostId>> = walkers
             .iter()
             .map(|walker| {
@@ -400,15 +402,27 @@ impl Engine {
                     let covered = within_ceiling(&offer.ceiling, walker.network, ports);
                     let allowed =
                         (!walker.host_isolation | offer.host_jobs) & !walker.barred.contains(*host);
-                    let served = offer.providers_down.is_disjoint(&walker.providers);
                     capacity.is_some_and(|capacity| {
                         let runnable = walker.request.runnable_on(caps, &capacity);
-                        runnable & covered.is_ok() & allowed & served
+                        runnable & covered.is_ok() & allowed
                     })
                 };
-                nodes.iter().filter(fits).map(|(host, _)| host).collect()
+                let open_to = nodes.iter().filter(fits).map(|(host, (_, offer))| {
+                    let named = offer.providers_down.intersection(&walker.providers);
+                    (host, named.cloned().collect::<BTreeSet<String>>())
+                });
+                let (served, down): (Vec<_>, Vec<_>) =
+                    open_to.partition(|(_, named)| named.is_empty());
+                let down = down
+                    .into_iter()
+                    .map(|(host, named)| (&walker.job, host, named));
+                down_for.extend(down);
+                served.into_iter().map(|(host, _)| host).collect()
             })
             .collect();
+        for (job, host, named) in down_for {
+            self.book_provider_down(job, host, named);
+        }
         let hosts: BTreeSet<HostId> = nodes.keys().cloned().collect();
         let order: Vec<usize> = (0..walkers.len()).collect();
         let ends = walkers.iter().map(|w| self.job_end(w, now)).collect();

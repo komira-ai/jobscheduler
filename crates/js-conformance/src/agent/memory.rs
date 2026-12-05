@@ -184,6 +184,7 @@ mod tests {
             slot: 0,
             isolation: Default::default(),
             fuse: false,
+            fuse_device: false,
             network: Default::default(),
             ports: Vec::new(),
             host_ports: Vec::new(),

@@ -1,6 +1,8 @@
 //! The `config.json` of a container given the FUSE device ([`ContainerSpec::fuse`]):
 //! `CAP_SYS_ADMIN` of its own user namespace, `/dev/fuse`, and a seccomp filter resolved for
 //! that capability with the `io_uring` calls allowed; everything else as a contained job's.
+//! And of one given the device alone ([`ContainerSpec::fuse_device`]): `/dev/fuse` and its
+//! rule, and nothing else that differs from a contained job's.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,14 @@ use crate::subids::DaemonIds;
 fn fuse_job() -> ContainerSpec {
     ContainerSpec {
         fuse: true,
+        ..plain()
+    }
+}
+
+/// The reference job given the FUSE device alone.
+fn device_job() -> ContainerSpec {
+    ContainerSpec {
+        fuse_device: true,
         ..plain()
     }
 }
@@ -268,5 +278,139 @@ fn the_fuse_config_matches_its_golden_file() {
     assert!(
         actual == golden,
         "config.json differs from tests/fixtures/oci-action-config-fuse.golden.json; actual:\n{actual}"
+    );
+}
+
+/// Proves a job given the FUSE device alone holds no capability: each of the five sets is
+/// written out and empty, as a plain job's, and `noNewPrivileges` stays set. Catches the
+/// device-only mode handing out `CAP_SYS_ADMIN` (or any capability) with the device.
+#[test]
+fn a_device_only_job_holds_no_capability_in_any_set() {
+    let config = config_of(&device_job());
+    let sets = config["process"]["capabilities"].as_object().expect("sets");
+    let mut names: Vec<&str> = sets.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "ambient",
+            "bounding",
+            "effective",
+            "inheritable",
+            "permitted"
+        ]
+    );
+    for (name, set) in sets {
+        assert_eq!(set, &json!([]), "{name}");
+    }
+    assert_eq!(config["process"]["noNewPrivileges"], true);
+}
+
+/// Proves a job given the FUSE device alone is given `/dev/fuse` as character device 10:229
+/// with mode 0666 owned by root, and a device cgroup that denies every device and then allows
+/// that node to be read and written. Catches the node or its rule left to the capability mode.
+#[test]
+fn a_device_only_job_is_given_dev_fuse_and_a_rule_that_allows_only_it() {
+    let config = config_of(&device_job());
+    assert_eq!(
+        config["linux"]["devices"],
+        json!([
+            {"path": "/dev/fuse", "type": "c", "major": 10, "minor": 229,
+             "fileMode": 0o666, "uid": 0, "gid": 0},
+        ])
+    );
+    assert_eq!(
+        config["linux"]["resources"]["devices"],
+        json!([
+            {"allow": false, "access": "rwm"},
+            {"allow": true, "type": "c", "major": 10, "minor": 229, "access": "rw"},
+        ])
+    );
+}
+
+/// Proves the seccomp filter of a job given the FUSE device alone is exactly a plain job's on
+/// both architectures: no `io_uring` call and none of the calls `CAP_SYS_ADMIN` opens. Catches
+/// the device-only mode resolving the profile for the capability or adding the `io_uring`
+/// calls of the capability mode.
+#[test]
+fn a_device_only_job_has_the_seccomp_filter_of_a_plain_job() {
+    for arch in ["amd64", "arm64"] {
+        let device = config_on(&device_job(), arch).expect("device");
+        let plain = config_on(&plain(), arch).expect("plain");
+        assert_eq!(
+            device["linux"]["seccomp"], plain["linux"]["seccomp"],
+            "{arch}"
+        );
+        let allowed = allowed(&device);
+        assert!(
+            !allowed
+                .iter()
+                .any(|name| name.starts_with("io_uring") | (name == "bpf")),
+            "{arch}: {allowed:?}"
+        );
+    }
+}
+
+/// Proves a job given the FUSE device alone differs from a plain job by the device node and
+/// its rule and by nothing else: with those two taken out, the two configs are equal. Catches
+/// the mode widening anything else of the sandbox (namespaces, mounts, paths, limits).
+#[test]
+fn a_device_only_job_differs_from_a_plain_job_only_by_the_device() {
+    let mut device = config_of(&device_job());
+    let linux = device["linux"].as_object_mut().expect("linux");
+    assert!(linux.remove("devices").is_some());
+    let resources = linux["resources"].as_object_mut().expect("resources");
+    assert!(resources.remove("devices").is_some());
+    assert_eq!(device, config_of(&plain()));
+}
+
+/// Proves a job given both modes is the capability mode, with `/dev/fuse` given once: its
+/// config is the FUSE job's. Catches the node listed twice (which `crun` refuses) and the
+/// device-only mode taking the capability away from a job that was given it.
+#[test]
+fn a_job_given_both_modes_is_the_capability_mode_with_one_node() {
+    let both = ContainerSpec {
+        fuse: true,
+        fuse_device: true,
+        ..plain()
+    };
+    assert_eq!(config_of(&both), config_of(&fuse_job()));
+}
+
+/// Proves a host container asked for the FUSE device alone is refused by name, as one asked
+/// for the capability mode is. Catches a host job silently run without the device it was told
+/// it has.
+#[test]
+fn a_host_container_given_the_device_alone_is_refused() {
+    let spec = ContainerSpec {
+        isolation: Isolation::Host,
+        exec_root: "/scratch/runs/r1".to_owned(),
+        working_directory: String::new(),
+        mounts: Vec::new(),
+        fuse_device: true,
+        ..plain()
+    };
+    let refused = config_on(&spec, "amd64").expect_err("refused");
+    assert!(matches!(refused, SpecError::HostFuse), "{refused}");
+    assert_eq!(
+        refused.to_string(),
+        "a host container is not given the FUSE device: it sees the host's own"
+    );
+}
+
+/// The whole `config.json` of the reference job given the FUSE device alone, as a file (the
+/// seccomp entries counted). Regenerate by replacing the file with the actual text the failure
+/// prints.
+#[test]
+fn the_device_only_config_matches_its_golden_file() {
+    let mut config = config_of(&device_job());
+    let seccomp = &mut config["linux"]["seccomp"];
+    let entries = seccomp["syscalls"].as_array().expect("syscalls").len();
+    seccomp["syscalls"] = json!(format!("{entries} entries"));
+    let actual = serde_json::to_string_pretty(&config).expect("json") + "\n";
+    let golden = include_str!("../../tests/fixtures/oci-action-config-fuse-device.golden.json");
+    assert!(
+        actual == golden,
+        "config.json differs from tests/fixtures/oci-action-config-fuse-device.golden.json; actual:\n{actual}"
     );
 }

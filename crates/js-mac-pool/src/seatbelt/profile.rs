@@ -18,8 +18,8 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 ///
 /// System V IPC is not denied: on a hosted runner `(deny ipc-sysv-shm)` did not stop
 /// `shmget`, so no rule is claimed, and the helper's reset removes a uid's System V
-/// objects. POSIX shared memory is denied in the floor (see [`FLOOR`]); POSIX named
-/// semaphores are not.
+/// objects. Creating POSIX shared memory is denied in the floor, and so is creating a POSIX
+/// named semaphore under any name but `multiprocessing`'s (see [`FLOOR`]).
 const HEAD: [&str; 6] = [
     "(version 1)",
     "(allow default)",
@@ -72,7 +72,8 @@ const MOUNT_DENY: &str = "(deny file-mount)";
 
 /// The floor, emitted last and not removable: nothing in a policy reaches this constant.
 /// Denied services: registering a mach name, creating a POSIX shared memory
-/// object, creating a launchd job, opening an application through Launch Services, the
+/// object, creating a POSIX named semaphore under any name but `/mp-`,
+/// creating a launchd job, opening an application through Launch Services, the
 /// OS-owned protected stores, and what reaches an attached device (CoreDevice, `remoted`,
 /// the `usbmuxd` socket). Mounting is denied just before the process-info rules
 /// ([`MOUNT_DENY`]), not here, so that a policy with local mounts can allow it below its run
@@ -83,13 +84,34 @@ const MOUNT_DENY: &str = "(deny file-mount)";
 /// cannot find one to remove; the helper reuses uids, so the next run of the same uid
 /// could open what a run left. A run therefore cannot create one: `shm_open` with
 /// `O_CREAT` fails with `EPERM`. Opening an object that exists (the system's own, which
-/// the notification centre's clients read) is still allowed. POSIX named semaphores are
-/// not denied: Python's `multiprocessing` locks are made with `sem_open`, and a semaphore
-/// holds a count, not data. One a run leaves is found by no one either, so the next run
-/// of the uid can open it by its name until the Mac restarts.
-const FLOOR: [&str; 8] = [
+/// the notification centre's clients read) is still allowed.
+///
+/// A POSIX named semaphore outlives its processes the same way and is listed nowhere either,
+/// so one a run left could be opened by the next run of the uid, by its name, until the Mac
+/// restarts: a count and a name that cross from one run to the next. A run therefore creates
+/// one only under the prefix `/mp-`; `sem_open` with `O_CREAT` of any other name fails with
+/// `EPERM`. The prefix is CPython's: `multiprocessing` names each lock, semaphore, condition
+/// and event it makes `/mp-` and eight random characters (`SemLock._make_name` in
+/// `multiprocessing/synchronize.py`, from the `semprefix` `/mp` of
+/// `multiprocessing/process.py`), and `concurrent.futures`' process pools make theirs through
+/// it. Only the create is denied: opening a semaphore that exists, waiting on it, posting to
+/// it and unlinking it stay allowed, so a process opens one its parent made, as a
+/// `multiprocessing` child started by `spawn` (the default on macOS) does with its parent's
+/// locks, and the resource tracker unlinks them.
+///
+/// What is left: a run that names its semaphore under the prefix can still leave one that the
+/// next run of the uid opens by its name (a count, not data; in Python's own use the name has
+/// eight random characters after the prefix and is unlinked when the lock is collected or the
+/// program ends). Closing that too needs a uid no earlier run had (an account and a uid per run,
+/// never reused), which the slot's fixed uid does not give. What breaks: a program that creates
+/// a named semaphore under another name gets `EPERM` from `sem_open`, for example one using the
+/// `posix_ipc` Python package, Boost.Interprocess's `named_semaphore`, or C, C++ or Rust code
+/// that calls `sem_open` with a name of its own.
+const FLOOR: [&str; 10] = [
     "(deny mach-register)",
     "(deny ipc-posix-shm-write-create)",
+    "(deny ipc-posix-sem-create)",
+    "(allow ipc-posix-sem-create (ipc-posix-name-prefix \"/mp-\"))",
     "(deny job-creation)",
     "(deny lsopen)",
     "(deny file-read* file-write* (subpath \"/private/var/protected/sfanalytics\") (subpath \"/private/var/protected/trustd/private\"))",

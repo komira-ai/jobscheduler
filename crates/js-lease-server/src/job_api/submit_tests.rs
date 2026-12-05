@@ -23,6 +23,9 @@ use crate::job_api::writes_rig::{
     CEILING, Fixed, NEVER, Via, Writes, id, over_fake, rows, said, served, to_json, wire,
 };
 
+#[path = "submit_fuse_tests.rs"]
+mod fuse;
+
 #[path = "submit_provider_tests.rs"]
 mod provider;
 
@@ -643,6 +646,7 @@ async fn the_answer_shows_the_job_as_recorded() {
                 }),
                 isolation: v1::Isolation::Unspecified.into(),
                 xcode: String::new(),
+                fuse_device: false,
             }),
             priority: 3,
             ..conflicted()

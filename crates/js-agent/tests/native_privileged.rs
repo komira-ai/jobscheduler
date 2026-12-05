@@ -236,6 +236,7 @@ fn spec(fixture: &Fixture, run_id: &str, program: &str, args: &[&str]) -> RunSpe
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels: Default::default(),
         bundle: None,
         network: Default::default(),
@@ -816,10 +817,9 @@ impl BundleHost for Unwalked {
     }
 }
 
-/// A new store of a Mac agent below the fixture's directory, checked by the production
-/// start checks and opened with the Mac's sealer, reaching registries through `client`.
-/// The store directory is searchable by every user (mode 0711), as the slot accounts read
-/// the trees in it.
+/// A new store of a Mac agent below the fixture's directory, checked by the production start checks
+/// and opened with the Mac's sealer, reaching registries through `client`. The store directory is
+/// searchable by every user (mode 0711), as the slot accounts read the trees in it.
 fn mac_store(fixture: &Fixture, client: js_oci::Client) -> Arc<Placer> {
     let n = STORES.fetch_add(1, Ordering::SeqCst);
     let (store, scratch) = (

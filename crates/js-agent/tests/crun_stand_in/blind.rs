@@ -89,6 +89,7 @@ fn past_the_wait(name: &str, proc_read: ProcRead) -> (Option<Taint>, Vec<String>
         },
         allow_host_jobs: false,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         mounts: MountRoots::new(&[]).expect("no mount roots"),
         scratch: ScratchRoot::open(&private(&node, "life-scratch")).expect("scratch"),
         files: None,

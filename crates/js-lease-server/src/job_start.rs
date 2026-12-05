@@ -31,7 +31,7 @@ use js_agent_wire::{
     BUNDLE_PROGRAM_PREFIX, BookedFrom, BookedResources, EgressClass, Isolation, JobStartSpec,
     NetworkLevel, PrincipalClass, RunFile, RunSpec, StartSizing,
 };
-use js_caps::{LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, is_mount_provider_key};
+use js_caps::{FUSE_DEVICE, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, is_mount_provider_key};
 use js_jobs::{
     AllocationRecord, Booked, ClientName, JobClass, JobRecord, JobSpec, Needs, NetworkPolicy,
     SizedFrom,
@@ -167,7 +167,10 @@ impl StartClasses<'_> {
 /// requires a `mount-provider.<name>` capability is sent only to a host whose agent reported
 /// each such key ([`BeatContext::mount_providers`]); a job that names an Xcode build (the
 /// capability `xcode`) is sent only to a host whose agent listed that build
-/// ([`BeatContext::xcodes`]), and its start carries it as `xcode`.
+/// ([`BeatContext::xcodes`]), and its start carries it as `xcode`. A job that holds the
+/// capability `fuse-device` (it asked for the FUSE device alone) carries `fuse_device`; placement
+/// put it on a host whose agent reported that key, and an agent that did not refuses the start
+/// (`fuse-device-not-allowed`). No start carries `fuse`: the job API cannot ask for that mode.
 ///
 /// Every start carries the principal class of the job's client ([`PrincipalClass`]), and a start
 /// of a job of the class `target` that runs in a container at the network level `allow-list`
@@ -345,6 +348,7 @@ pub(crate) fn start_of(
         host_ports: spec.host_ports.clone(),
         placed_at_ms: job.placed_at.map(millis),
         fuse: false,
+        fuse_device: spec.constraints.capabilities.contains_key(FUSE_DEVICE),
         xcode,
         sizing: sizing_of(job, allocation),
     };

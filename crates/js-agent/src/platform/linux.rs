@@ -21,7 +21,10 @@ use crate::usage::{NodeSampler, Sampler};
 use crate::{Failure, Services, crun, crun_host, disk};
 
 mod claims;
+mod crun_only;
+
 pub(crate) use claims::{claim, report};
+pub use crun_only::{FUSE_DEVICE_NEED_CRUN, FUSE_JOBS_NEED_CRUN, HOST_JOBS_NEED_CRUN};
 
 /// What `--version` prints after the version: the runtimes this build runs jobs with, on a
 /// line a script can read (`js-agent --version | grep -x 'runtimes: docker crun'`): `crun`, and
@@ -81,6 +84,11 @@ pub struct Flags {
     /// and reports neither. Without it such a start creates nothing and is refused.
     #[arg(long)]
     pub allow_fuse_jobs: bool,
+    /// Give a contained job that asks for it the FUSE device alone: `/dev/fuse`, no capability,
+    /// the usual seccomp filter. Taken with the crun runtime only. The agent reports
+    /// `fuse-device` when the kernel is at least 4.18 and `/dev/fuse` is the FUSE device.
+    #[arg(long)]
+    pub allow_fuse_device: bool,
     /// A directory whose listing (names, sizes, modification and status change times,
     /// inodes, owners and modes of its entries) the post-job checks compare with the
     /// listing taken when the host was last known clean; a change taints the host. May be
@@ -418,6 +426,7 @@ impl Flags {
             ("--allow-container-engine", self.allow_container_engine),
             ("--allow-host-jobs", self.allow_host_jobs),
             ("--allow-fuse-jobs", self.allow_fuse_jobs),
+            ("--allow-fuse-device", self.allow_fuse_device),
             ("--cpu-ceiling", self.cpu_ceiling.is_some()),
             ("--watch-dir", !self.watch_dirs.is_empty()),
             ("--settle-ms", self.settle_ms.is_some()),
@@ -683,6 +692,8 @@ pub(crate) struct Jobs {
     pub(crate) allow_host_jobs: bool,
     /// `--allow-fuse-jobs`.
     pub(crate) allow_fuse_jobs: bool,
+    /// `--allow-fuse-device`.
+    pub(crate) allow_fuse_device: bool,
     /// `--mount-provider` and `--mount-provider-wait`, checked.
     providers: MountProviders,
 }
@@ -756,8 +767,7 @@ impl Jobs {
 }
 
 /// The job flags of a Linux agent checked: the engine's settings from its flags (or the
-/// settings of `crun`), `--allow-host-jobs` and `--allow-fuse-jobs` (which `crun` alone takes,
-/// [`HOST_JOBS_NEED_CRUN`], [`FUSE_JOBS_NEED_CRUN`]), the egress ceiling (above none on `crun`
+/// settings of `crun`), the flags `crun` alone takes ([`crun_only`]), the egress ceiling (above none on `crun`
 /// only), `--settle-ms` and `--taint-recheck-ms`. `mounts` are the mount roots, which `crun`
 /// binds beneath.
 ///
@@ -775,12 +785,7 @@ pub(crate) fn jobs(
         Some(_) => DirLayout::Searchable,
         None => DirLayout::Private,
     };
-    if os.allow_host_jobs && start.is_none() {
-        return Err(HOST_JOBS_NEED_CRUN.to_owned());
-    }
-    if os.allow_fuse_jobs && start.is_none() {
-        return Err(FUSE_JOBS_NEED_CRUN.to_owned());
-    }
+    crun_only::check(os, start.is_some())?;
     let crun = start.map(|settings| settings.with_host_jobs(os.allow_host_jobs));
     let egress = egress_of(os, crun.is_some())?;
     let crun = crun.map(|settings| settings.with_mount_roots(mounts));
@@ -803,6 +808,7 @@ pub(crate) fn jobs(
         host_second_samples: cli.samples.host_second_samples,
         allow_host_jobs: os.allow_host_jobs,
         allow_fuse_jobs: os.allow_fuse_jobs,
+        allow_fuse_device: os.allow_fuse_device,
         providers: MountProviders::from_flags(
             &cli.providers.mount_providers,
             &cli.providers.mount_provider_users,
@@ -833,14 +839,6 @@ pub(crate) fn neighbours(cli: &Cli) -> Result<(), String> {
     )?;
     Ok(())
 }
-
-/// Why `--allow-host-jobs` is refused at start on an agent whose runtime is not `crun`.
-pub const HOST_JOBS_NEED_CRUN: &str = "--allow-host-jobs: only the crun runtime launches a \
-     host job; the container engine (--allow-container-engine) runs contained jobs only";
-
-/// Why `--allow-fuse-jobs` is refused at start on an agent whose runtime is not `crun`.
-pub const FUSE_JOBS_NEED_CRUN: &str = "--allow-fuse-jobs: only the crun runtime gives a job the \
-     FUSE device; the container engine (--allow-container-engine) does not";
 
 /// The `--egress*` flags, checked, for an agent whose runtime is `crun` when `crun`. Only
 /// `crun` enforces a ceiling, so a ceiling above none on the engine is refused rather than

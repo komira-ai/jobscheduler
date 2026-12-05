@@ -38,6 +38,7 @@ fn start(isolation: Isolation, fuse: bool) -> JobStartSpec {
         kind: Default::default(),
         isolation,
         fuse,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

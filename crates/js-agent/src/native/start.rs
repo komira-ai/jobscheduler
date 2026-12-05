@@ -489,6 +489,7 @@ fn probe(scratch: PathBuf) -> RunSpec {
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels: Default::default(),
         bundle: None,
         network: Default::default(),

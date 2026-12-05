@@ -115,6 +115,7 @@ fn job(image: &str, scratch: &Path) -> RunSpec {
         files: None,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels,
         slot: 0,
         bundle: None,

@@ -289,6 +289,7 @@ fn the_contract_capabilities_cannot_be_set_by_flag() {
         "gpu-toolkit",
         "disk-gib",
         "run-files",
+        "fuse-device",
         "fuse-jobs",
         "fuse-uring",
     ] {

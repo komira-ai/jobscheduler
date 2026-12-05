@@ -16,14 +16,14 @@ use js_testkit::dir::TestDir;
 
 use super::fs_tests::open;
 use super::tests::{Mounts, Paths, host_layer, scratch, until};
-use super::{CHECK_MS, Fs, FsSettings, PROBE_MS};
+use super::{CHECK_MS, Fs, FsSettings, PROBE_MS, PROBES_HELD};
 use crate::lifecycle::{FsPrepared, JobFs, MountRoots, NativeRefusal};
 
 const ENOTCONN: &str = "Transport endpoint is not connected (os error 107)";
 
 /// The answer to the lookups of the run `run`, whose one layer is the host path `path`, once
 /// the pool has answered.
-fn looked_up(fs_: &mut Fs, run: &str, path: &Path) -> FsPrepared {
+pub(super) fn looked_up(fs_: &mut Fs, run: &str, path: &Path) -> FsPrepared {
     let layer = JobFs {
         layers: vec![host_layer(path)],
         mounts: Vec::new(),
@@ -43,7 +43,7 @@ fn unavailable(why: String) -> FsPrepared {
 }
 
 /// The roots not ready, by name, each with what it answered.
-fn gone(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
+pub(super) fn gone(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
     let pairs = pairs
         .iter()
         .map(|(name, why)| ((*name).to_owned(), why.clone()));
@@ -203,42 +203,96 @@ fn only_a_file_system_that_has_gone_makes_its_root_not_ready() {
     }
 }
 
-/// Catches a probe that blocks the step, and a probe asked again while one that did not answer
-/// still holds its thread (a hung file system would take every thread of the pool, one each
-/// [`PROBE_MS`]): a probe held past [`CHECK_MS`] keeps the root not ready, named so, and no
-/// other probe of it is asked, however long it is held; once it answers, its answer (here the
-/// root's path and `EIO`) is the root's.
+/// Catches a probe that blocks the step, a hung file system that takes a thread at every
+/// [`PROBE_MS`] (every thread of the probes' pool, in time), and a root whose probes' answers
+/// are lost: with every check held, the first probe held past [`CHECK_MS`] keeps the root not
+/// ready, named so; a probe is asked [`PROBE_MS`] after the last while fewer than
+/// [`PROBES_HELD`] are held, and none more however long they are held; once one answers, its
+/// answer (here the root's path and `EIO`) is the root's, and the next is asked at once, the
+/// last having been asked long before; one that finds the root answering makes it ready though
+/// the others are held; a held one that answers `EIO` after that does not make it not ready
+/// again, and once no probe is held the root has none followed.
 #[test]
-fn a_probe_that_does_not_answer_in_time_is_followed_until_it_answers() {
+fn the_probes_held_of_a_root_are_bounded_and_answer_in_any_order() {
     let dir = scratch("fs-gone-held");
-    let (mut paths, began, go) = Paths::holding_checks();
+    let (paths, began, go) = Paths::holding_checks();
     let dead = Arc::clone(&paths.gone);
-    paths.answer = Some(libc::EIO);
     *dead.lock().expect("gone") = Some(libc::ENOTCONN);
     let (mut fs_, _) = open(&dir, paths);
     let tree = dir.path().join("ro/tree");
     let refused = looked_up(&mut fs_, "dead", &tree);
     assert!(matches!(refused, FsPrepared::Refused(_)), "{refused:?}");
-    *dead.lock().expect("gone") = None;
+    *dead.lock().expect("gone") = Some(libc::EIO);
     assert_eq!(fs_.gone_roots(10), gone(&[("ro", ENOTCONN.to_owned())]));
-    began.recv().expect("the probe began");
+    began.recv().expect("the first probe began");
     assert_eq!(
         fs_.gone_roots(10 + CHECK_MS - 1),
         gone(&[("ro", ENOTCONN.to_owned())])
     );
     let late = format!("the probe of the root did not answer in time (bound {CHECK_MS} ms)");
     assert_eq!(fs_.gone_roots(10 + CHECK_MS), gone(&[("ro", late.clone())]));
-    let much_later = 10 + CHECK_MS + 10 * PROBE_MS;
-    assert_eq!(fs_.gone_roots(much_later), gone(&[("ro", late)]));
-    assert!(began.try_recv().is_err(), "no second probe was asked");
-    go.send(()).expect("the late probe let go");
+    let mut now = 10;
+    for _ in 0..PROBES_HELD + 3 {
+        now += PROBE_MS;
+        assert_eq!(fs_.gone_roots(now), gone(&[("ro", late.clone())]));
+    }
+    for _ in 1..PROBES_HELD {
+        began.recv().expect("a later probe began");
+    }
+    assert_eq!(fs_held(&fs_), PROBES_HELD, "no more are asked");
+    go.send(()).expect("one probe let go");
     let root = dir.path().join("ro");
     let eio = format!("{}: Input/output error (os error 5)", root.display());
-    let expected = gone(&[("ro", eio)]);
+    let eio = gone(&[("ro", eio)]);
     assert_eq!(
-        until(|| Some(fs_.gone_roots(much_later)).filter(|now| *now == expected)),
-        expected
+        until(|| Some(fs_.gone_roots(now)).filter(|said| *said == eio)),
+        eio
     );
+    assert_eq!(fs_held(&fs_), PROBES_HELD, "the last was asked long before");
+    began.recv().expect("the probe asked then began");
+    *dead.lock().expect("gone") = None;
+    go.send(()).expect("one probe let go");
+    let back = until(|| Some(fs_.gone_roots(now)).filter(BTreeMap::is_empty));
+    assert_eq!(back, BTreeMap::new());
+    *dead.lock().expect("gone") = Some(libc::EIO);
+    for left in (0..PROBES_HELD - 1).rev() {
+        go.send(()).expect("one probe let go");
+        let answered = || Some(fs_.gone_roots(now)).filter(|_| fs_held(&fs_) == left);
+        assert_eq!(until(answered), BTreeMap::new(), "ready still");
+    }
+    assert!(fs_.probes.is_empty(), "nothing followed");
+}
+
+/// The probes of the root `ro` that `fs_` holds.
+fn fs_held(fs_: &Fs) -> usize {
+    fs_.probes.get("ro").map_or(0, |probes| probes.held.len())
+}
+
+/// Catches a root kept not ready by a probe lost without an answer (a thread that panicked):
+/// with the root `ro` not ready, its first probe panics, so the root is said not ready for
+/// that; the probe asked [`PROBE_MS`] later finds it answering and makes it ready.
+#[test]
+fn a_probe_lost_without_an_answer_does_not_keep_the_root() {
+    let dir = scratch("fs-gone-lost");
+    let paths = Paths {
+        panic_check: Some(0),
+        ..Paths::default()
+    };
+    let dead = Arc::clone(&paths.gone);
+    *dead.lock().expect("gone") = Some(libc::ENOTCONN);
+    let (mut fs_, _) = open(&dir, paths);
+    let refused = looked_up(&mut fs_, "dead", &dir.path().join("ro/tree"));
+    assert!(matches!(refused, FsPrepared::Refused(_)), "{refused:?}");
+    *dead.lock().expect("gone") = None;
+    assert_eq!(fs_.gone_roots(10), gone(&[("ro", ENOTCONN.to_owned())]));
+    let lost = "the probe of the root ended without an answer".to_owned();
+    let lost = gone(&[("ro", lost)]);
+    assert_eq!(
+        until(|| Some(fs_.gone_roots(10)).filter(|said| *said == lost)),
+        lost
+    );
+    let back = until(|| Some(fs_.gone_roots(10 + PROBE_MS)).filter(BTreeMap::is_empty));
+    assert_eq!(back, BTreeMap::new());
 }
 
 /// Catches one lost tree taken for a lost mount: a provider that lost a tree answers `EIO` for

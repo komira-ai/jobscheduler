@@ -86,6 +86,7 @@ impl Agent {
             },
             allow_host_jobs: false,
             allow_fuse_jobs: false,
+            allow_fuse_device: false,
             mounts: MountRoots::new(&[]).unwrap(),
             scratch: ScratchRoot::open(dir.path()).unwrap(),
             files: None,
@@ -216,6 +217,7 @@ fn job_start(job: &str, cpu_millis: u64) -> Command {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }))

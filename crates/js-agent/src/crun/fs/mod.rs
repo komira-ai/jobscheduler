@@ -1,10 +1,12 @@
 //! A job's file system on the `crun` runtime (`docs/design/job-rootfs.md`, sections 4.2 to
 //! 4.7 and 8): [`Fs`], which holds the roots a job's host paths lie beneath (opened when
 //! the agent starts), the directory of the runs' mounts (`<mounts>`, made a private mount
-//! of its own when the agent starts) and two pools of threads (`js-lookups`, `LOOKUP_THREADS`
+//! of its own when the agent starts) and three pools of threads (`js-lookups`, `LOOKUP_THREADS`
 //! threads, for the lookups of host paths; `js-paths`, `pool::THREADS` threads, for the
 //! assemblies and the checks, so a start's lookups never wait behind another's assembly or
-//! check), and prepares each run's file system off the lifecycle's worker:
+//! check; `js-probes`, `PROBES_HELD` threads for each root, for the probes of the roots that
+//! are not ready, so a probe never waits behind an assembly, a check or another root's probe),
+//! and prepares each run's file system off the lifecycle's worker:
 //!
 //! 1. each host path is opened beneath its root, and a mount's `sub_path` beneath it, on the
 //!    lookups' pool ([`Fs::resolve`]), each lookup bounded by [`LOOKUP_MS`] on the lifecycle's
@@ -26,13 +28,24 @@
 //!    mount) is found by the next start, and the runs that already have their file systems
 //!    keep what they were given. A root whose path is missing, is not a directory or has gone
 //!    when a lookup opens it, or beneath which a lookup was answered `ENOTCONN` or `ESTALE`
-//!    (its file system has gone: a FUSE mount whose server died), or `EIO` while its own path
-//!    does not answer either (an `EIO` for one tree is that tree's), is not ready
-//!    ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
-//!    touching nothing of it, until it is ready again. It is probed on the other pool, at once
-//!    and then every [`PROBE_MS`], one probe at a time (one not answered within [`CHECK_MS`]
-//!    is reported so and followed until it answers): the root's path must answer
-//!    ([`PathCalls::answers`]) and open, which makes it ready.
+//!    (its file system has gone: a FUSE mount whose server died), or `EIO` while its own file
+//!    system gives an answer of a root that has gone too (an `EIO` for one tree is that
+//!    tree's), is not ready ([`Fs::gone_roots`]): a lookup beneath it is refused at once,
+//!    touching nothing of it, until it is ready again. The answers of a root that has gone are
+//!    `EIO`, `ENOTCONN`, `ESTALE`, `ENOENT`, `ENOTDIR` and `ENODEV` ([`missing_root`]); any
+//!    other is the file system's own, so it serves: a refusal such as `EACCES` too, since a
+//!    provider's root need not be listable (tierstore's answers `OPENDIR` `EACCES`), and a
+//!    root is never listed to see whether it serves ([`PathCalls::serves`] opens it for its
+//!    name alone and reads its file system's statistics). It is probed on the probes' pool, at
+//!    once and then every [`PROBE_MS`] from the last probe asked, whether or not the probes
+//!    before it answered: a probe that finds it serving makes it ready. A probe not answered
+//!    within [`CHECK_MS`] is reported so and followed until it answers (a request its FUSE
+//!    server never answers holds its thread, however the server serves the others), and a
+//!    root has at most `PROBES_HELD` probes unanswered: a file system that answers none holds
+//!    that many threads and no more, and no probe is asked of it until one of them answers.
+//!    So a root whose file system serves again is ready at the first call at or after
+//!    [`PROBE_MS`] from the last probe asked, once the probe asked then has answered, unless
+//!    every one of its `PROBES_HELD` probes is held.
 //!
 //! The system calls are [`MountCalls`] (js-contain's) and [`PathCalls`], so what is built
 //! from them is tested with fakes as an ordinary user.
@@ -49,6 +62,8 @@ mod fs_tests;
 mod gone_tests;
 #[cfg(test)]
 mod lookups_tests;
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod stamps_tests;
 #[cfg(test)]
@@ -96,21 +111,82 @@ pub(crate) const LOOKUP_THREADS: usize = limits::MAX_LAYERS + limits::MAX_MOUNTS
 /// has gone.
 pub const CHECK_MS: u64 = 5_000;
 
-/// How long after a probe of a root that has gone answered, without the root answering, the
-/// next probe is asked.
+/// How long after a probe of a root that has gone was asked the next probe is asked, while the
+/// root is not ready, whether or not that probe has answered.
 pub const PROBE_MS: u64 = 10_000;
+
+/// The most probes of one root that may be unanswered at once, and the threads of the probes'
+/// pool (`js-probes`) for each root: a file system that holds every probe of its root holds
+/// these threads and no more, and none of another root's.
+pub(crate) const PROBES_HELD: usize = 3;
 
 /// The roots that are not ready, by name, each with what it last answered: written by the
 /// lookups' threads, which find it, and by [`Fs::gone_roots`].
 type Gone = Arc<Mutex<BTreeMap<String, String>>>;
 
-/// The probe of a root that has gone.
+/// The probes of one root: of a root that is not ready, or of one that was while a probe of it
+/// is unanswered.
+#[derive(Debug, Default)]
+struct Probes {
+    /// The probes asked of the probes' pool and not answered yet, oldest first, each with when
+    /// it was asked: whether the root answers, or what it answered.
+    held: Vec<(u64, Pending<Result<(), String>>)>,
+    /// When the last probe was asked while the root was not ready; `None` once it was found
+    /// ready, so a root found not ready again is probed at once.
+    asked_ms: Option<u64>,
+}
+
+/// What the probes of a root said at one call of [`Fs::gone_roots`].
 #[derive(Debug)]
-enum Probe {
-    /// Asked of the assemblies' pool: whether the root answers, or what it answered.
-    Asked(Pending<Result<(), String>>),
-    /// Asked again once the clock reads this.
-    Waits(u64),
+enum Heard {
+    /// Nothing new.
+    Nothing,
+    /// One found the root answering.
+    Ready,
+    /// The root is not ready: what the last probe that answered said, or that the newest is
+    /// past its bound.
+    Gone(String),
+}
+
+impl Probes {
+    /// Takes the answers of the probes held, at `now_ms`: a probe that found the root
+    /// answering makes it [`Heard::Ready`], whatever the others said; else the latest answer of
+    /// one that did not (a probe that ended without an answer, as one that panicked, says so);
+    /// else, when the newest probe held was asked [`CHECK_MS`] or more before `now_ms`, that it
+    /// did not answer in time. A probe that answered, however, no longer counts as held.
+    fn hear(&mut self, now_ms: u64) -> Heard {
+        let mut heard = Heard::Nothing;
+        let mut ready = false;
+        for (asked, pending) in std::mem::take(&mut self.held) {
+            match pending.poll(now_ms) {
+                Poll::Waiting => self.held.push((asked, pending)),
+                Poll::Answered(Ok(())) => ready = true,
+                Poll::Answered(Err(why)) => heard = Heard::Gone(why),
+                Poll::Unanswered(why) => {
+                    heard = Heard::Gone(format!("the probe of the root {why}"));
+                }
+            }
+        }
+        let newest = self.held.last().map(|(asked, _)| *asked);
+        let late = newest.is_some_and(|asked| now_ms.saturating_sub(asked) >= CHECK_MS);
+        match (ready, heard) {
+            (true, _) => Heard::Ready,
+            (false, Heard::Nothing) if late => Heard::Gone(format!(
+                "the probe of the root did not answer in time (bound {CHECK_MS} ms)"
+            )),
+            (false, heard) => heard,
+        }
+    }
+
+    /// Whether a probe is to be asked at `now_ms` of a root that is not ready: none was asked
+    /// since it was last found ready, or the last was asked [`PROBE_MS`] or more before, and
+    /// fewer than [`PROBES_HELD`] are unanswered.
+    fn due(&self, now_ms: u64) -> bool {
+        let waited = self
+            .asked_ms
+            .is_none_or(|asked| now_ms.saturating_sub(asked) >= PROBE_MS);
+        waited & (self.held.len() < PROBES_HELD)
+    }
 }
 
 /// What a [`CrunRuntime`](super::CrunRuntime) prepares a job's file system with.
@@ -244,14 +320,18 @@ pub(crate) struct Fs {
     /// The threads of the assemblies and the checks: an assembly holds one for as long as the
     /// mounts of its layers answer, which a hung file system makes for ever.
     pool: Pool,
+    /// The threads of the probes of the roots that are not ready, [`PROBES_HELD`] for each
+    /// root, which no assembly, check or lookup holds.
+    probing: Pool,
     /// By run id.
     preps: BTreeMap<String, Prep>,
     /// What the lookups are stamped on.
     now_ms: WallClock,
     /// The roots whose file system has gone.
     gone: Gone,
-    /// The probe of each root that has gone, by name.
-    probes: BTreeMap<String, Probe>,
+    /// The probes of each root that is not ready, or was while a probe of it is unanswered, by
+    /// name.
+    probes: BTreeMap<String, Probes>,
 }
 
 impl Prep {
@@ -298,7 +378,7 @@ impl Fs {
     /// another part of the agent made it closed: nothing below it is searchable otherwise) and a private mount of its own
     /// (bound onto itself only when it is not one already: an agent that restarts finds its
     /// own, with its adopted runs' mounts below it), checks that every root opens (none is
-    /// held: each lookup opens its own), and starts the two pools.
+    /// held: each lookup opens its own), and starts the three pools.
     ///
     /// # Errors
     /// See [`FsError`].
@@ -316,6 +396,7 @@ impl Fs {
                 why,
             })?;
         }
+        let probe_threads = PROBES_HELD * settings.roots.named().count();
         Ok(Self {
             dir,
             roots: settings.roots,
@@ -324,6 +405,7 @@ impl Fs {
             image_allow: settings.image_allow,
             lookups: Pool::named(LOOKUP_THREADS, "js-lookups")?,
             pool: Pool::named(pool::THREADS, "js-paths")?,
+            probing: Pool::named(probe_threads, "js-probes")?,
             preps: BTreeMap::new(),
             now_ms: Arc::new(super::settings::system_now_ms),
             gone: Gone::default(),
@@ -339,10 +421,12 @@ impl Fs {
         self
     }
 
-    /// Rings `wake` whenever a lookup, an assembly or a check asked from now on has answered.
+    /// Rings `wake` whenever a lookup, an assembly, a check or a probe asked from now on has
+    /// answered.
     pub(crate) fn set_wake(&mut self, wake: crate::lifecycle::Wake) {
         self.lookups.set_wake(wake.clone());
-        self.pool.set_wake(wake);
+        self.pool.set_wake(wake.clone());
+        self.probing.set_wake(wake);
     }
 
     /// Whether an image of the repository `location` may be pulled for a layer.
@@ -620,35 +704,41 @@ impl Fs {
     /// The roots that are not ready, by name, each with what it last answered, once the probes
     /// have been followed at `now_ms` (see the [module](self), item 5): a probe that found the
     /// root answering makes it ready; one that answered anything else keeps it gone, with that
-    /// answer, until the next is asked [`PROBE_MS`] later; one that has not answered within
-    /// [`CHECK_MS`] keeps it gone, named so, and is followed until it answers, no other probe
-    /// of the root being asked meanwhile, so a hung file system holds one thread of the pool
-    /// and not more; a root found gone since the last call is asked at once. Asked at every
-    /// step of the lifecycle.
+    /// answer; while the newest probe held has not answered within [`CHECK_MS`] the root is
+    /// gone, named so. A root that is not ready is probed at once when it was found so since
+    /// the last call, and again [`PROBE_MS`] after the last probe was asked, whether or not
+    /// that one answered, while fewer than `PROBES_HELD` of its probes are unanswered: so a
+    /// probe that never answers does not keep a root that serves again from being found
+    /// ready, and a hung file system holds a bounded number of threads. The probes of a root
+    /// found ready are followed until they answer, their answers dropped, so the bound holds
+    /// over the times it goes and comes back. Asked at every step of the lifecycle.
     pub(crate) fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
-        let names: Vec<String> = self.gone_now().keys().cloned().collect();
+        let gone: Vec<String> = self.gone_now().keys().cloned().collect();
+        let mut names: Vec<String> = self.probes.keys().cloned().collect();
+        let new = gone.iter().filter(|name| !self.probes.contains_key(*name));
+        names.extend(new.cloned());
         for name in names {
-            let probe = self.probes.remove(&name).unwrap_or(Probe::Waits(now_ms));
-            let next = match probe {
-                Probe::Waits(at) if at > now_ms => Probe::Waits(at),
-                Probe::Waits(_) => Probe::Asked(self.probe(&name, now_ms)),
-                Probe::Asked(pending) => match pending.poll(now_ms) {
-                    Poll::Waiting => Probe::Asked(pending),
-                    Poll::Answered(Ok(())) => {
-                        self.gone_now().remove(&name);
-                        continue;
-                    }
-                    Poll::Answered(Err(why)) => self.still_gone(name.clone(), why, now_ms),
-                    // A probe past its bound still holds its thread (a hung file system holds
-                    // it for ever): it is followed until it answers, and no other is asked.
-                    Poll::Unanswered(why) => {
-                        let why = format!("the probe of the root {why} (bound {CHECK_MS} ms)");
-                        self.gone_now().insert(name.clone(), why);
-                        Probe::Asked(pending)
-                    }
-                },
-            };
-            self.probes.insert(name, next);
+            let mut probes = self.probes.remove(&name).unwrap_or_default();
+            let heard = probes.hear(now_ms);
+            let not_ready = gone.contains(&name);
+            match heard {
+                Heard::Ready if not_ready => {
+                    self.gone_now().remove(&name);
+                    probes.asked_ms = None;
+                }
+                Heard::Gone(why) if not_ready => {
+                    self.gone_now().insert(name.clone(), why);
+                }
+                _ => {}
+            }
+            let still = self.gone_now().contains_key(&name);
+            if still & probes.due(now_ms) {
+                probes.held.push((now_ms, self.probe(&name)));
+                probes.asked_ms = Some(now_ms);
+            }
+            if still | !probes.held.is_empty() {
+                self.probes.insert(name, probes);
+            }
         }
         self.gone_now().clone()
     }
@@ -658,34 +748,23 @@ impl Fs {
         self.gone.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps the root `name` gone with `why`, its probe's answer, until the probe after
-    /// [`PROBE_MS`] from `now_ms`.
-    fn still_gone(&self, name: String, why: String, now_ms: u64) -> Probe {
-        self.gone_now().insert(name, why);
-        Probe::Waits(now_ms.saturating_add(PROBE_MS))
-    }
-
-    /// Asks the assemblies' pool, bounded by [`CHECK_MS`] from `now_ms`, whether the root
-    /// `name`'s path as given answers ([`PathCalls::answers`]) and opens.
-    fn probe(&self, name: &str, now_ms: u64) -> Pending<Result<(), String>> {
+    /// Asks the probes' pool whether the file system of the root `name`, at its path as given,
+    /// serves ([`PathCalls::serves`], which does not list it): it does unless it answers one of
+    /// the answers of a root that has gone ([`missing_root`]); any other answer, a refusal
+    /// such as `EACCES` among them, is its file system's, so it serves. The answer is waited
+    /// for with no deadline of the pool's: [`Probes::hear`] judges it late.
+    fn probe(&self, name: &str) -> Pending<Result<(), String>> {
         let path = self
             .roots
             .given(name)
             .map(PathBuf::from)
             .unwrap_or_default();
         let paths = Arc::clone(&self.paths);
-        self.pool.run(now_ms.saturating_add(CHECK_MS), move || {
-            let reopened = |()| {
-                open_root(&path)
-                    .as_ref()
-                    .map(|_| ())
-                    .map_err(ToString::to_string)
-            };
-            let answered = paths.answers(&path).map_err(|why| why.to_string());
-            answered
-                .and_then(reopened)
-                .map_err(|why| format!("{}: {why}", path.display()))
-        })
+        self.probing
+            .run(u64::MAX, move || match paths.serves(&path) {
+                Err(why) if missing_root(&why) => Err(format!("{}: {why}", path.display())),
+                _ => Ok(()),
+            })
     }
 }
 
@@ -745,11 +824,13 @@ fn open_source(
     }
 }
 
-/// Whether `why`, the kernel's answer to opening a root by its path, says the root is not
-/// there to serve from: missing or not a directory (a provider between its mounts, or an alias
-/// that leads nowhere), or a file system that has gone ([`kernel::unreadable`], or `ENODEV`).
-/// Any other answer (no descriptor left, no memory, a signal) is the agent's own and makes no
-/// root not ready.
+/// Whether `why`, the kernel's answer to opening a root by its path or to a probe of it, says
+/// the root is not there to serve from: missing or not a directory (a provider between its
+/// mounts, or an alias that leads nowhere), or a file system that has gone
+/// ([`kernel::unreadable`], or `ENODEV`). These are the answers of a root that has gone. Any
+/// other answer is no sign of that: a refusal (`EACCES`, `EPERM`) is the file system's own
+/// answer, so it serves, and no descriptor left, no memory or a signal is the agent's own; none
+/// makes a root not ready.
 fn missing_root(why: &std::io::Error) -> bool {
     let missing = matches!(
         why.raw_os_error(),
@@ -760,13 +841,19 @@ fn missing_root(why: &std::io::Error) -> bool {
 
 /// Writes the root `name` (at `root`, its path as given) to `gone`, with the kernel's answer,
 /// when `why`, the answer of a lookup beneath it, says its file system has gone
-/// ([`kernel::unreadable`]). `EIO` may be one tree's alone (a provider that lost it answers
-/// so for that tree only), so it counts only when the root's own path does not answer either
-/// ([`PathCalls::answers`]).
+/// ([`kernel::unreadable`]). `EIO` may be one tree's alone (a provider that lost it, or cannot
+/// write it yet, answers so for that tree only), so it counts only when the root's file system
+/// gives one of the answers of a root that has gone as well ([`PathCalls::serves`],
+/// [`missing_root`]): a root that may not be listed serves all the same.
 fn note_gone((paths, gone, root, name): (&dyn PathCalls, &Gone, &Path, &str), why: &ResolveError) {
+    let root_gone = || {
+        paths
+            .serves(root)
+            .is_err_and(|answer| missing_root(&answer))
+    };
     if let ResolveError::Unavailable { source, .. } = why
         && kernel::unreadable(source)
-        && (source.raw_os_error() != Some(libc::EIO) || paths.answers(root).is_err())
+        && (source.raw_os_error() != Some(libc::EIO) || root_gone())
     {
         let mut unready = gone.lock().unwrap_or_else(PoisonError::into_inner);
         unready.insert(name.to_owned(), source.to_string());
