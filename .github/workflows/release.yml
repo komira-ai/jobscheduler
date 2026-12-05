@@ -67,9 +67,9 @@
 # one signer farm hosts trust (see the top of that file).
 #
 # Order: plan, then artifacts (build, sums, attest, verify) beside unit-tests, then turn and
-# publish, then the apt repository, gamma, pkg-upload and `blackbox`, then the control-plane
-# deploy and desired, and last `deployed`, which marks the end of the run's publish and deploy
-# jobs for `turn`. The beta stage, the platforms other than Linux
+# publish, then the apt repository, gamma, pkg-upload, `blackbox-package` and `blackbox`, then the
+# control-plane deploy and desired, and last `deployed`, which marks the end of the run's publish
+# and deploy jobs for `turn`. The beta stage, the platforms other than Linux
 # x86_64, runs beside publish and the jobs after it, not before them: after `artifacts`, the
 # jobs `beta-macos` (beta.yml: the workspace's tests on Apple silicon), `beta-macos-pkg`
 # (js-agent-macos-pkg.yml: the installer package of js-agent, built and signed),
@@ -138,12 +138,14 @@
 # "The control-plane deploy"), and it starts only once `blackbox` passed.
 #
 # The gate before the farm, `blackbox`: the black-box tests of the release, the published bytes
-# started and driven from outside, after `publish`, as one Buck2 target (`//:blackbox`) built on
-# the build farm by a call of farm.yml. `desired` (which tells the farm the agent's version) and
-# `cp-deploy-digest` (and so the deploy of js-server) need it to pass: a black-box test that
-# failed, or was skipped, holds `blackbox` back, the farm is told nothing, `release-red` opens or
-# comments on the RELEASE-RED issue, and the next fix is the next release. The release so waits for
-# the build farm: while it cannot be reached, nothing is deployed (re-run the failed jobs).
+# started and driven from outside, after `publish`, as one Buck2 target (`//:blackbox`) tested on
+# the build farm by a call of farm.yml, on the release's own js-agent package (its address,
+# SHA-256 and size, which `blackbox-package` reads from the published files). `desired` (which
+# tells the farm the agent's version) and `cp-deploy-digest` (and so the deploy of js-server) need
+# it to pass: a black-box test that failed, or was skipped, holds `blackbox` back, the farm is told
+# nothing, `release-red` opens or comments on the RELEASE-RED issue, and the next fix is the next
+# release. The release so waits for the build farm: while it cannot be reached, nothing is
+# deployed (re-run the failed jobs).
 #
 # Permissions are per job. Only `artifacts`, `beta-macos-pkg`, `pkg-upload`, `gamma`, `cp-deploy`,
 # the apt read and write jobs and `blackbox` hold id-token write here, and `artifacts` also attestations
@@ -2194,20 +2196,56 @@ jobs:
           APT_HOSTNAME: ${{ vars.APT_HOSTNAME }}
         run: tool/xtask channels apt write --suite stable --bucket "$APT_BUCKET" --distribution-id "$APT_DISTRIBUTION_ID" --hostname "$APT_HOSTNAME" --next "$RUNNER_TEMP/apt-next" --no-pool --last --output "$GITHUB_OUTPUT"
 
+  # The package the gate's black-box tests run on: the release's linux-amd64 js-agent .deb, as
+  # `publish` uploaded it (the same artifacts, so the same bytes). It holds no permission,
+  # downloads those files and the `xtask` that `deploy-tool` built, and runs `release
+  # blackbox-package`: the package held to SHA256SUMS, with the release's download address of it,
+  # its SHA-256 and its size, which `blackbox` hands to farm.yml. Its `if:` starts
+  # `!cancelled() && !failure()` and names each result it waits for, as `blackbox`'s does.
+  blackbox-package:
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.publish.result == 'success' && needs.deploy-tool.result == 'success' }}
+    needs: [plan, publish, deploy-tool]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      url: ${{ steps.package.outputs.url }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      size: ${{ steps.package.outputs.size }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: deploy-tool
+          path: tool
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-assets
+          path: dist
+      - run: chmod +x tool/xtask
+      - name: The release's js-agent package, its address, SHA-256 and size
+        id: package
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: tool/xtask release blackbox-package --dist dist --repo "$GITHUB_REPOSITORY" --version "$VERSION" --output "$GITHUB_OUTPUT"
+
   # The gate before the farm: the black-box tests of the release, the published bytes (the .debs
   # from the suite `testing`, the macOS package, the server image) started and driven from outside
   # (sockets, API, files, metrics and the jobs they run), after `publish`. `desired` and
   # `cp-deploy-digest` need it to pass, so a red black-box test tells the farm nothing and
   # `release-red` reports it. It is one Buck2 target, `//:blackbox` (the root BUCK file: a
-  # `test_suite` that each black-box test target joins), built on the build farm by a call of
-  # farm.yml, whose last step builds the target it is given in place of `//:ci`, with `local: 0`
-  # (buildrules runs a test as a build action, so the build is the run). The target is named here
-  # alone. The suite holds no test target yet: today the black-box tests are the two jobs it
-  # needs besides `plan` and `publish`, and it runs only when every job it needs passed, so a test
-  # that failed or was skipped holds the farm back. Its `if:` names each of the four by
-  # `needs.<job>.result == 'success'` after `!cancelled() && !failure()`, and is not left to
-  # GitHub's implied `success()`: that is false when any job up the chain was skipped, and the
-  # apt jobs' retry slots (`testing-apt-write-2` and `-3`, under `check-apt`) are skipped on every
+  # `test_suite` whose `tests` each black-box test target joins), run on the build farm by a call
+  # of farm.yml, whose last step, called with a target, runs `buck2 test` of it in place of `buck2
+  # build //:ci`, with `local: 0`. It passes the release's own js-agent package (the three outputs
+  # of `blackbox-package`), which the suite's tests run on in place of the package each pins:
+  # `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`;
+  # buildrules refuses a run that names only some of the three, so a value that went missing
+  # cannot test the pinned package instead. A test of the suite that fails fails the step, and so
+  # `blackbox`. The target is named here alone. The other black-box tests are the two jobs it
+  # needs besides `plan`, `publish` and `blackbox-package`, and it runs only when every job it
+  # needs passed, so a test that failed or was skipped holds the farm back. Its `if:` names each
+  # by `needs.<job>.result == 'success'` after `!cancelled() && !failure()`, and is not left to
+  # GitHub's implied `success()`: that is false when any job up the chain was skipped, and the apt
+  # jobs' retry slots (`testing-apt-write-2` and `-3`, under `check-apt`) are skipped on every
   # release whose first write meets no conflict, so the gate would never run:
   #   check-apt                 js-agent installed from the suite `testing` in a clean Ubuntu
   #                             container, amd64 and arm64;
@@ -2219,17 +2257,19 @@ jobs:
   # nothing. It grants `id-token: write` because farm.yml's job joins the build farm's network with
   # it (farm-connect); that token's job_workflow_ref names farm.yml (its workflow claim names
   # release.yml), so it cannot sign as artifacts.yml. farm.yml also checks the generated build table
-  # first, so a stale table on main holds the release back too. An empty suite builds nothing and
-  # passes: until a test target joins it, the build proves only that the farm answers.
+  # first, so a stale table on main holds the release back too.
   blackbox:
-    needs: [plan, publish, check-apt, beta-macos-first-install]
-    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.publish.result == 'success' && needs.check-apt.result == 'success' && needs.beta-macos-first-install.result == 'success' }}
+    needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install]
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.publish.result == 'success' && needs.blackbox-package.result == 'success' && needs.check-apt.result == 'success' && needs.beta-macos-first-install.result == 'success' }}
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/farm.yml
     with:
       target: //:blackbox
+      js_agent_url: ${{ needs.blackbox-package.outputs.url }}
+      js_agent_sha256: ${{ needs.blackbox-package.outputs.sha256 }}
+      js_agent_size: ${{ needs.blackbox-package.outputs.size }}
 
   # Starts hostkeeper-desired.yml for this release, which sets it as hostkeeper's desired version
   # of js-agent (its `workflow_dispatch` with `version`: the coordinator's allow-list admits that

@@ -120,25 +120,31 @@ next push that ships code. Nothing runs on a timer.
    service `js-server` on the update coordinator and waits for it to converge.
 8a. `blackbox`, the gate before the farm: the black-box tests of the release, the published bytes
    started and driven from outside, after `publish`. They are one Buck2 target, `//:blackbox` (a
-   `test_suite` in the root `BUCK` file, which each black-box test target joins), named in
-   `release.yml` alone: `blackbox` calls `farm.yml`, whose last step builds that target on the build
-   farm in place of `//:ci`, with `local: 0` ([farm.md](farm.md); buildrules runs a test as a build
-   action, so the build is the run). `cp-deploy-digest` (step 9) and `desired` (step 10) need it to
-   pass, so a red black-box test tells the farm nothing, `release-red` (step 11) reports it, and the
-   next fix is the next release. The suite holds no test target yet; the black-box tests today are
-   two jobs of the release that `blackbox` needs, and it runs only when both passed: `check-apt`
-   (step 7: js-agent installed from the suite `testing` on amd64 and arm64) and
-   `beta-macos-first-install` (step 6a: the release's macOS package installed for the first time
-   on a hosted Mac through hostkeeper's installer and the update hook, then updated). A test that
-   failed, or was skipped, holds it back: a release whose apt jobs are off (no settings, so
+   `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository:
+   the update hook's prepare, the install smoke, the released agent and the update hook, below),
+   named in `release.yml` alone: `blackbox` calls `farm.yml`, whose last step runs `buck2 test` of
+   that target on the build farm in place of `buck2 build //:ci`, with `local: 0`
+   ([farm.md](farm.md)), on the release's own js-agent package: `blackbox-package` reads its
+   address, SHA-256 and size from the files `publish` uploaded (`cargo xtask release
+   blackbox-package`, the package held to `SHA256SUMS`), and the step passes them as
+   `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`,
+   which each test runs on in place of the package it pins. A test that fails fails the step.
+   `cp-deploy-digest` (step 9) and `desired` (step 10) need it to pass, so a red black-box test
+   tells the farm nothing, `release-red` (step 11) reports it, and the next fix is the next
+   release. The black-box tests that are jobs of the release are the two others `blackbox` needs,
+   and it runs only when both passed: `check-apt` (step 7: js-agent installed from the suite
+   `testing` on amd64 and arm64) and `beta-macos-first-install` (step 6a: the release's macOS
+   package installed for the first time on a hosted Mac through hostkeeper's installer and the
+   update hook, then updated). A test that failed, or was skipped, holds it back: a release whose apt jobs are off (no settings, so
    `check-apt` is skipped) deploys nothing. So does a build farm that cannot be reached: nothing is
    deployed until it answers and the failed jobs are re-run. `blackbox`, `cp-deploy-digest` and
    `cp-deploy` each start their `if:` with `!cancelled() && !failure()` and name every job they
    wait for by `needs.<job>.result == 'success'`: GitHub's implied `success()` is false when any
    job up the chain was skipped, and the apt jobs' retry slots under `check-apt` are skipped on
    every release whose first write meets no conflict, so a job that left it to the implied
-   `success()` would never run. `cargo test -p xtask --test release_workflow` holds the job, the
-   jobs around it and the suite to this, and runs release scenarios (a normal release, an apt
+   `success()` would never run. `cargo test -p xtask --test release_workflow` holds the job,
+   `blackbox-package`, the jobs around it and the suite (every `blackbox_test` in its `tests`)
+   to this, and runs release scenarios (a normal release, an apt
    conflict resolved by a retry slot, a failed or skipped black-box test, a failed gate) through
    a model of that rule (`skip_rule`).
 9. `cp-deploy-digest` and `cp-deploy` (off until their variables are set, below), once `blackbox`
@@ -852,8 +858,8 @@ runs no job and refuses the farm's job runtime flags, kept in
 an update of the agent from one package to the next (the runner puts one package at each path),
 and the server's image (no container runtime).
 
-The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
-build of that suite (`buck2 build`) runs no `blackbox_test`.
+The target is one of the gate's tests (the suite `//:blackbox`, step 8a), run on each release's
+own package.
 
 ## The black-box test of the update hook
 
@@ -884,7 +890,7 @@ a stand-in and an update of its own, so one that fails leaves no record or cordo
 What it cannot hold yet: the same update on a Mac under launchd with no tierstore mount (its
 cutover and rollback), since a black-box job on the farm's Macs runs as an account that is not
 root and the hook's launchd job is root's; and a job of the agent running through the update.
-It is not in the suite `//:blackbox` yet.
+It is one of the gate's tests (the suite `//:blackbox`, step 8a).
 
 ## The install smoke
 
@@ -904,8 +910,8 @@ the binary `js-blackbox-install-smoke` (`crates/js-blackbox/tests/bin/install_sm
 What the farm's job cannot do, which a host's install does: run dpkg and the package's maintainer
 script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is an
 ordinary user, and the agent's job runtime needs root). The page's "Submit a job" is not run. The
-test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. Nothing
-starts it on a schedule yet, and it is not in the suite `//:blackbox`.
+test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. It is
+one of the gate's tests (the suite `//:blackbox`, step 8a).
 
 ## The smoke bundle
 
@@ -1085,7 +1091,7 @@ whose upload did not finish is deleted before it is uploaded again.
 | `plan`, `build`, `sums`, `attest` or `verify` failed | No tag, no release | Re-run failed jobs. After `verify` failed nothing was published; fix the cause (a change to the workflow is a new push) or re-run. |
 | An apt job of `testing` failed, or all three attempts lost the race | The release is published; the suite holds this version or not | Re-run failed jobs: a re-run of a read job reads again, and a write never puts other bytes in the pool under a name it holds. A package already in the pool is accepted when its bytes are equal. |
 | `check-apt` failed | The release and `testing` hold the version; `stable` does not | Nothing is promoted, and `blackbox` is skipped, so neither `desired` nor the control-plane deploy runs: hosts and the control plane keep their version. Fix forward: the next release supersedes it in `testing`. |
-| `beta-macos-pkg`, `beta-macos-first-install` or another black-box test failed, or `blackbox` itself (its build on the build farm) did | The release is published (and in `stable` when `check-apt` passed), but not deployed: the farm and the control plane keep their version; RELEASE-RED is open | Fix forward with a new push, or re-run the failed jobs (once the build farm answers, when it was the cause): `blackbox` runs again, and `desired` and the control-plane deploy follow when it passes. |
+| `beta-macos-pkg`, `beta-macos-first-install` or another black-box test failed, or `blackbox` itself (a test of its suite on the build farm, or the farm) did | The release is published (and in `stable` when `check-apt` passed), but not deployed: the farm and the control plane keep their version; RELEASE-RED is open | Fix forward with a new push, or re-run the failed jobs (once the build farm answers, when it was the cause): `blackbox` runs again, and `desired` and the control-plane deploy follow when it passes. |
 | Another beta job or `promote-macos` failed | The release is published and deployed; RELEASE-RED is open | Fix forward with a new push; its green release run closes the issue. Re-running the failed jobs adds the macOS archives when the four beta jobs `promote-macos` needs pass. |
 | A run that `turn` gave the turn failed after it, and a newer release has been published since | The failed run is older than what is deployed | Do not re-run its failed jobs: a re-run keeps its `turn`, and its `gamma` or control-plane deploy would move those back to the older version (`desired` checks and starts nothing for an older release, so hostkeeper is not moved). Fix forward. |
 | `turn` failed or timed out | Nothing published by this run | A newer push releases the change. `turn` fails on an error reading the runs or releases, or after three hours waiting for an older run's `deployed`. |

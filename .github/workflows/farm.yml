@@ -20,10 +20,14 @@
 #
 # The release calls it too (`workflow_call`), as its job `blackbox`, the gate before the fleet
 # (release.yml): the caller names one target (`target`, `//:blackbox`, the black-box tests of the
-# release) and the last step builds that target instead of `//:ci`, with the same setup, the same
-# farm and the same `local: 0`. buildrules runs a test as a build action, so the build of a test
-# target is its run. Called, it runs under the caller's event (a push to main) and its token names
-# this file in its job_workflow_ref (its workflow claim names release.yml).
+# release) and the js-agent package they run on (`js_agent_url`, `js_agent_sha256` and
+# `js_agent_size`, the release's own .deb), and the last step runs `buck2 test` of that target
+# with `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`
+# instead of `buck2 build //:ci`, with the same setup, the same farm and the same `local: 0`. A
+# `blackbox_test` runs only under `buck2 test` (a build of it runs nothing: a test target has no
+# output), and a test that fails fails the step. Called, it runs under the caller's event (a push
+# to main) and its token names this file in its job_workflow_ref (its workflow claim names
+# release.yml).
 #
 # The build farm is reached through komira's farm-connect action, pinned by commit (komira tags
 # no release of it). It joins the farm's private network with this job's OIDC token (workload
@@ -65,7 +69,19 @@ on:
   workflow_call:
     inputs:
       target:
-        description: The one target the last step builds in place of //:ci.
+        description: The one target the last step tests in place of building //:ci.
+        type: string
+        required: true
+      js_agent_url:
+        description: The address of the js-agent package the target's black-box tests run on.
+        type: string
+        required: true
+      js_agent_sha256:
+        description: The SHA-256 of that package.
+        type: string
+        required: true
+      js_agent_size:
+        description: The size of that package in bytes.
         type: string
         required: true
 
@@ -205,12 +221,13 @@ jobs:
       - name: the generated build table is fresh
         timeout-minutes: 30
         run: cargo xtask farm-table --buck2 "$RUNNER_TEMP/bin/buck2" --buildrules "$RUNNER_TEMP/bin/buildrules" --patch "$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch" --summary "$GITHUB_STEP_SUMMARY" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
-      # `//:ci`, or the caller's target when release.yml calls this file.
-      - name: buck2 build //:ci or the caller's target on the build farm, local 0
+      # `buck2 build //:ci`; or, when release.yml calls this file, `buck2 test` of the caller's
+      # target on the caller's js-agent package.
+      - name: buck2 build //:ci, or test the caller's target, on the build farm, local 0
         uses: komira-ai/komira/.github/actions/buck2-farm@b2080fe989248adf9b47d4bd14c0ecefa0802f79
         timeout-minutes: 120
         with:
-          args: build ${{ inputs.target || '//:ci' }}
+          args: ${{ inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci' }}
           assert-remote: ${{ runner.temp }}/bin/assert_remote
           buck2: ${{ runner.temp }}/bin/buck2
       # No daemon outlives the job, however the steps above ended; whether the stop itself

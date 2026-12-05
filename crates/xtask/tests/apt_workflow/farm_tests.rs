@@ -330,9 +330,10 @@ fn the_patch_is_uploaded_once_after_a_failed_build_under_its_name() {
 fn the_triggers_are_every_pull_request_and_a_push_to_main() {
     // Catches: a filtered pull request, a push of another branch or of more branches, a push by
     // tags, another trigger beside them, `branches` as a scalar, and the list form of `on`; and a
-    // call without its input, or with the input renamed, optional, of another type, defaulted, or
-    // beside another.
-    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step builds in place of //:ci.\n        type: string\n        required: true\n";
+    // call without its inputs, or with an input renamed, missing, optional, of another type,
+    // defaulted, out of order, or beside another.
+    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci.\n        type: string\n        required: true\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: true\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: true\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: true\n";
+    let size = "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: true\n";
     let on = format!("on:\n  pull_request:\n  push:\n    branches: [main]\n{call}");
     for other in [
         format!(
@@ -350,11 +351,26 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
         ),
         "on:\n  pull_request:\n  push:\n    branches: [main]\n".to_owned(),
         on.replace("      target:\n", "      targets:\n"),
-        on.replace("        required: true\n", "        required: false\n"),
-        on.replace("        type: string\n", "        type: boolean\n"),
+        on.replace("      js_agent_sha256:\n", "      js_agent_digest:\n"),
+        on.replace(size, ""),
+        on.replacen("        required: true\n", "        required: false\n", 1),
         on.replace(
+            size,
+            "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n",
+        ),
+        on.replacen("        type: string\n", "        type: boolean\n", 1),
+        on.replace(
+            size,
+            "      js_agent_size:\n        description: The size of that package in bytes.\n        type: number\n        required: true\n",
+        ),
+        on.replacen(
             "        required: true\n",
             "        required: true\n        default: //:ci\n",
+            1,
+        ),
+        on.replace(size, "").replace(
+            "      js_agent_url:\n",
+            &format!("{size}      js_agent_url:\n"),
         ),
         format!("{on}      other:\n        type: string\n        required: false\n"),
         "on: [pull_request, push, workflow_call]\n".to_owned(),
