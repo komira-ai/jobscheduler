@@ -25,11 +25,11 @@ use serde_json::{Value, json};
 use crate::host::http_get;
 use crate::server::POOL;
 
-/// The most ended jobs one heartbeat reports. A result is about 450 bytes and a running job
-/// about 85, and the server refuses a beat over 64 KiB
-/// (`js_agent_wire::limits::HEARTBEAT_BODY_BUDGET`): 50 results and the at most 300 jobs a host
-/// of this test holds at once stay far inside it.
-const EXITS_PER_BEAT: usize = 50;
+/// The most bytes of job listings one heartbeat carries. The server refuses a beat over 64 KiB
+/// (`js_agent_wire::limits::HEARTBEAT_BODY_BUDGET`): every job a host holds is listed (a running
+/// one in about 85 bytes), and as many ended ones with their results as fit the rest, the others
+/// listed running until a later beat.
+const BEAT_BYTES: usize = 48_000;
 
 /// How long a stand-in waits between beats when the server gave it no interval (before its
 /// first welcome), and between hellos the server refused.
@@ -201,8 +201,9 @@ fn hello(host: &str, client: &Client, board: &Board) -> Option<Session> {
     Some(session)
 }
 
-/// The heartbeat of `host`: every job it holds, running or ended (at most [`EXITS_PER_BEAT`]
-/// ended), and the jobs it retired; with the ids of the ended jobs it lists.
+/// The heartbeat of `host`: every job it holds, running or ended (as many ended ones as
+/// [`BEAT_BYTES`] leaves room for), and the jobs it retired; with the ids of the ended jobs it
+/// lists.
 fn beat(
     host: &str,
     session: &Session,
@@ -210,23 +211,29 @@ fn beat(
     jobs: &BTreeMap<String, Held>,
     retired: &BTreeSet<String>,
 ) -> (Value, Vec<String>) {
-    let mut listed = Vec::new();
+    let running = |id: &str, held: &Held| match held.over() {
+        false => json!({
+            "job_id": id,
+            "state": "running",
+            "memory_bytes": held.script.peak_memory_bytes(),
+        }),
+        true => json!({ "job_id": id, "state": "running" }),
+    };
+    let mut listed: Vec<Value> = jobs.iter().map(|(id, held)| running(id, held)).collect();
+    let mut bytes: usize = listed.iter().map(|entry| entry.to_string().len()).sum();
     let mut exits = Vec::new();
-    for (id, held) in jobs {
+    for ((id, held), entry) in jobs.iter().zip(listed.iter_mut()) {
         if !held.over() {
-            listed.push(json!({
-                "job_id": id,
-                "state": "running",
-                "memory_bytes": held.script.peak_memory_bytes(),
-            }));
-        } else if exits.len() < EXITS_PER_BEAT {
-            listed.push(
-                json!({ "job_id": id, "state": "exited_unacked", "result": result(id, held) }),
-            );
-            exits.push(id.clone());
-        } else {
-            listed.push(json!({ "job_id": id, "state": "running" }));
+            continue;
         }
+        let ended = json!({ "job_id": id, "state": "exited_unacked", "result": result(id, held) });
+        let grows = ended.to_string().len() - entry.to_string().len();
+        if bytes + grows > BEAT_BYTES {
+            break;
+        }
+        bytes += grows;
+        *entry = ended;
+        exits.push(id.clone());
     }
     let body = json!({
         "host_id": host,
@@ -250,7 +257,7 @@ fn result(id: &str, held: &Held) -> Value {
         return json!({ "job_id": id, "allocation_id": held.allocation_id, "outcome": "killed" });
     }
     let window = script.peak_window_secs() as u64;
-    json!({
+    let mut result = json!({
         "job_id": id,
         "allocation_id": held.allocation_id,
         "outcome": "succeeded",
@@ -271,7 +278,16 @@ fn result(id: &str, held: &Held) -> Value {
             "points": script.memory_points(),
             "run_usec": script.run_usec(),
         },
-    })
+    });
+    // A filler run is there to fill the history, not to teach a curve: its usage alone keeps its
+    // result small, so a beat ends many of them.
+    if JobName::parse(id).is_some_and(|name| name.class == Class::Filler)
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.remove("cpu_series");
+        fields.remove("memory_series");
+    }
+    result
 }
 
 /// Takes the server's answer to a beat of `host`: drops the jobs whose results it acknowledged,

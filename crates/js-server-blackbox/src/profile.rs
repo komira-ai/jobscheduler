@@ -93,8 +93,8 @@ pub enum Class {
     Small,
     /// The jobs admitted while the server restarts, the same as [`Class::Small`].
     Steady,
-    /// The jobs that fill the store's history past the history cap: a quarter core and 1 GiB,
-    /// ended at once.
+    /// The jobs that end after the kept classes' runs, so those runs are older than the newest a
+    /// server reads at its start: a quarter core and 1 GiB, ended at once.
     Filler,
     /// One of the classes whose curves a restart must keep: `n` cores and `n` GiB, every run
     /// the same.

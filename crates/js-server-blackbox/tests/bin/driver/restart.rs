@@ -1,5 +1,7 @@
-//! `restart`: the store's history is filled past 16,384 ended runs, with classes of 12 runs each
-//! among them (each a curve), the server is read (`js_curve_classes{state="curve"}` and the
+//! `restart`: classes of 12 runs each (each a curve) end, then more filler runs than the
+//! newest 10,000 a server reads at its start before it loads what the last server kept
+//! (komira-ai/jobscheduler#1327), so those classes' runs are older than any such read; the server
+//! is read (`js_curve_classes{state="curve"}` and the
 //! booking of a probe of one of those classes), stopped with SIGTERM and started again over the
 //! same store while jobs keep being submitted, and read the same way at its first readiness.
 //!
@@ -18,16 +20,10 @@ use crate::host::watch;
 use crate::jobs::Gateway;
 use crate::rig::{READY_WITHIN, Rig};
 
-/// The filler runs before the kept classes' runs, the oldest of the history.
-const FILL_BEFORE: u32 = 6_000;
-
-/// The filler runs after them, so the newest runs of the history are all filler, and the history
-/// holds more than 16,384 runs.
-const FILL_AFTER: u32 = 11_000;
-
-/// How many filler jobs are submitted at once: few enough that no host holds more than its
-/// stand-in's heartbeat can list.
-const WAVE: u32 = 300;
+/// The filler runs after the kept classes' runs: more than the 10,000 newest (ten pages of 1,000
+/// freed allocations) a server before komira-ai/jobscheduler#1327 taught itself from at its
+/// start, so the kept classes' runs are none of those.
+const FILL: u32 = 10_500;
 
 /// The classes a restart must keep the curves of, and the runs each has.
 const KEPT: std::ops::RangeInclusive<u8> = 1..=6;
@@ -38,8 +34,8 @@ const KEPT_RUNS: u32 = 12;
 /// What each filler and steady job is booked: a quarter core and 1 GiB.
 const SMALL_NEEDS: (u64, u64) = (250, GIB);
 
-/// How long a wave, or the kept classes' runs, may take to end.
-const WAVE_WITHIN: Duration = Duration::from_secs(900);
+/// How long the kept classes' runs, or the filler runs, may take to end.
+const WAVE_WITHIN: Duration = Duration::from_secs(540);
 
 /// How long a probe may take to be started.
 const PROBE_WITHIN: Duration = Duration::from_secs(120);
@@ -52,23 +48,27 @@ const STEADY_BEFORE: u32 = 4;
 
 /// Runs the scenario.
 pub fn run(rig: &mut Rig) -> Result<(), String> {
-    fill(rig, 0, FILL_BEFORE)?;
+    progress("the server is ready and the stand-ins welcomed");
     let kept: Vec<JobName> = KEPT
         .flat_map(|n| (0..KEPT_RUNS).map(move |i| JobName::new(Class::Kept(n), Phase::Teach, i)))
         .collect();
     rig.submit(&kept, None)?;
     rig.wait_ended(&kept, WAVE_WITHIN, "the kept classes' runs")?;
     rig.gateway.all_succeeded(&kept)?;
-    fill(rig, FILL_BEFORE, FILL_BEFORE + FILL_AFTER)?;
+    progress("the kept classes' runs ended");
+    fill(rig)?;
     let steady = Steady::start(rig.gateway.clone());
     let first_steady: Vec<JobName> = (0..STEADY_BEFORE)
         .map(|i| JobName::new(Class::Steady, Phase::Run, i))
         .collect();
     rig.wait_ended(&first_steady, WAVE_WITHIN, "the first steady jobs")?;
     let before = reading(rig, 0, None)?;
+    progress("read before the restart");
     rig.server.stop()?;
+    progress("the server exited after SIGTERM");
     rig.server.start_again();
     rig.server.wait_ready(READY_WITHIN)?;
+    progress("the restarted server is ready");
     let curves_now = curve_classes(&rig.server.metrics()?)?;
     let after = reading(rig, 1, Some(curves_now))?;
     println!("restart: before {before:?}, at the first readiness after {after:?}");
@@ -88,22 +88,24 @@ pub fn run(rig: &mut Rig) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs the filler jobs `from..to`, a wave at a time.
-fn fill(rig: &Rig, from: u32, to: u32) -> Result<(), String> {
-    let mut at = from;
-    while at < to {
-        let end = (at + WAVE).min(to);
-        let wave: Vec<JobName> = (at..end)
-            .map(|i| JobName::new(Class::Filler, Phase::Run, i))
-            .collect();
-        rig.submit(&wave, Some(SMALL_NEEDS))?;
-        rig.wait_ended(
-            &wave,
-            WAVE_WITHIN,
-            &format!("the filler jobs {at} to {end}"),
-        )?;
-        at = end;
-    }
+/// Prints how far the scenario got, and when (the driver's clock, from its first call): a
+/// record for the test's output, never a pass condition.
+fn progress(what: &str) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    println!("restart: {what}, {} s in", start.elapsed().as_secs());
+}
+
+/// Runs the filler jobs, submitted all at once (the server places them as they come), and waits
+/// for every one to end.
+fn fill(rig: &Rig) -> Result<(), String> {
+    let filler: Vec<JobName> = (0..FILL)
+        .map(|i| JobName::new(Class::Filler, Phase::Run, i))
+        .collect();
+    rig.submit(&filler, Some(SMALL_NEEDS))?;
+    progress("the filler jobs submitted");
+    rig.wait_ended(&filler, WAVE_WITHIN, "the filler jobs")?;
+    progress("the filler jobs ended");
     Ok(())
 }
 

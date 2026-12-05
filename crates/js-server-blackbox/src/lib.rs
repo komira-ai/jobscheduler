@@ -34,8 +34,8 @@
 //! and when every job of each burst ended successfully, with at least one reading of the
 //! server's queue during the burst showing jobs waiting.
 //!
-//! `restart` fills the store's history past 16,384 ended runs, with several classes of at least
-//! 12 runs each among them, reads `js_curve_classes{state="curve"}` and the booking of a probe
+//! `restart` ends six classes of 12 runs each and then 10,500 filler runs, more than the 10,000
+//! newest a server before komira-ai/jobscheduler#1327 read at its start, and reads `js_curve_classes{state="curve"}` and the booking of a probe
 //! of one class, stops the server with SIGTERM and starts it again over the same store while
 //! jobs keep being submitted. It passes when the same reading at the restarted server's first
 //! readiness equals the one before ([`kept_across`]), and every job submitted across the restart

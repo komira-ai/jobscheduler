@@ -22,6 +22,9 @@ pub const READY_WITHIN: Duration = Duration::from_secs(120);
 /// How long the stand-ins may take to be welcomed after the server's first readiness.
 const WELCOMED_WITHIN: Duration = Duration::from_secs(60);
 
+/// How many threads submit a list of jobs at once.
+const SUBMITTERS: usize = 8;
+
 /// How long one request of a client may take.
 const REQUEST_LIMIT: Duration = Duration::from_secs(30);
 
@@ -100,10 +103,27 @@ impl Rig {
     }
 
     /// Submits every job of `names`, each sized by the server, or booked `needs`.
+    /// The submits run on [`SUBMITTERS`] threads, each over its share of `names`.
     pub fn submit(&self, names: &[JobName], needs: Option<(u64, u64)>) -> Result<(), String> {
-        names
-            .iter()
-            .try_for_each(|name| self.gateway.submit(name, needs))
+        let share = names.len().div_ceil(SUBMITTERS).max(1);
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = names
+                .chunks(share)
+                .map(|chunk| {
+                    let gateway = &self.gateway;
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .try_for_each(|name| gateway.submit(name, needs))
+                    })
+                })
+                .collect();
+            threads.into_iter().try_for_each(|thread| {
+                thread
+                    .join()
+                    .unwrap_or_else(|_| Err("a submitter panicked".to_owned()))
+            })
+        })
     }
 
     /// Waits up to `limit` for every job of `names` to end (its stand-in's report acknowledged),
