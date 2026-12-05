@@ -1254,7 +1254,9 @@ dependencies = [
  "js-system-clock",
  "js-testkit",
  "js-types",
+ "nix 0.31.3",
  "rcgen",
+ "rustls",
  "serde_json",
  "tokio",
 ]
