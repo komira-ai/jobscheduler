@@ -8,7 +8,7 @@ use rcgen::{
     ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
 };
 
-use crate::agent::{HOST_ID, SERVER_NAME};
+use crate::agent::{HOST_ID, NAMED_SERVER, SERVER_NAME};
 
 /// The URI SAN hostkeeper puts in a host certificate beside the host's DNS name.
 const HOST_ROLE_URI: &str = "urn:hostkeeper:host-role:host";
@@ -41,11 +41,33 @@ pub fn host_identity(ca: &CertifiedIssuer<'static, KeyPair>) -> (String, String)
     (cert.pem(), key.serialize_pem())
 }
 
-/// The server's own certificate and key, as PEM: self-signed, for the name the agent reaches it
-/// by ([`SERVER_NAME`]) and the loopback address the driver's client calls.
-pub fn server_identity() -> (String, String) {
-    let made =
-        rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_owned(), "127.0.0.1".to_owned()])
-            .expect("the server's certificate");
-    (made.cert.pem(), made.signing_key.serialize_pem())
+/// The server's own certificate and key, as PEM and as DER (the DER for a stand-in that answers
+/// in the server's place, which the agent must trust as it trusts the server).
+pub struct ServerIdentity {
+    /// The certificate, PEM.
+    pub pem: String,
+    /// The key, PEM.
+    pub key_pem: String,
+    /// The certificate, DER.
+    pub der: Vec<u8>,
+    /// The key, PKCS #8 DER.
+    pub key_der: Vec<u8>,
+}
+
+/// The server's own certificate and key: self-signed, for the names the agent reaches it by
+/// ([`SERVER_NAME`], and [`NAMED_SERVER`] in a driver that gives the name in a hosts file of its
+/// own) and the loopback address the driver's client calls.
+pub fn server_identity() -> ServerIdentity {
+    let made = rcgen::generate_simple_self_signed(vec![
+        SERVER_NAME.to_owned(),
+        NAMED_SERVER.to_owned(),
+        "127.0.0.1".to_owned(),
+    ])
+    .expect("the server's certificate");
+    ServerIdentity {
+        pem: made.cert.pem(),
+        key_pem: made.signing_key.serialize_pem(),
+        der: made.cert.der().to_vec(),
+        key_der: made.signing_key.serialize_der(),
+    }
 }

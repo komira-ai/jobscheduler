@@ -40,6 +40,10 @@ mod agent;
 #[path = "driver/host.rs"]
 mod host;
 #[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "the black-box driver's module; the install smoke takes the server's identity as PEM alone"
+)]
 #[path = "driver/pki.rs"]
 mod pki;
 #[cfg(target_os = "linux")]
@@ -135,7 +139,7 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     // page names beside its command line for an agent to be admitted. The server's certificate
     // is also the file the agent and the job service's client trust it by.
     let ca = pki::ca();
-    let (pem, key_pem) = pki::server_identity();
+    let pki::ServerIdentity { pem, key_pem, .. } = pki::server_identity();
     let server_pem = etc.join("server.pem");
     put_public(&server_pem, &pem, "the server's certificate");
     let tls_key = etc.join("tls.key");

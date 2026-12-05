@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use js_blackbox::{
-    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, FARM_POOL, Held, HostSeen, INSTALL_POOL,
-    INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL, OUTAGE, PROBE_EVERY, SERVER_ARGS,
-    SESSION_WITHIN, Seen, TMPFILES, WALK, Waited, Watch, arguments, directories, host, render,
-    walk_problems,
+    AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, FARM_POOL, GRACE,
+    Held, HostSeen, INSTALL_POOL, INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL, NAME_SPAN,
+    OUTAGE, PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK, Waited, Watch,
+    arguments, directories, host, render, walk_problems,
 };
 use js_types::Monotonic;
 use serde_json::json;
@@ -48,6 +48,40 @@ fn the_pass_conditions_are_60_30_and_60_seconds() {
     assert_eq!(BACK_WITHIN, Duration::from_secs(30));
     assert_eq!(OUTAGE, Duration::from_secs(60));
     assert_eq!(PROBE_EVERY, Duration::from_secs(1));
+}
+
+/// The longest the released agent waits between two tries of a request that failed (its
+/// backoff's cap, 4 s), and the interval of its heartbeats in the test's pool (1 s).
+const LONGEST_RETRY: Duration = Duration::from_secs(4);
+const BEAT: Duration = Duration::from_secs(1);
+
+#[test]
+fn an_error_span_ends_inside_the_grace_and_the_busy_span_outlasts_it() {
+    assert_eq!(GRACE, Duration::from_secs(15));
+    assert_eq!(ERROR_SPAN, Duration::from_secs(6));
+    assert_eq!(BUSY_SPAN, Duration::from_secs(90));
+    // A host heard a beat before an error span began, that tries again at most the longest
+    // retry after it ends, is heard again before the grace has passed: no listing may show it
+    // lost. One busy span is longer than the grace, so the host is lost on the server before the
+    // agent can say hello again.
+    let silent = [BEAT, ERROR_SPAN, LONGEST_RETRY, BEAT];
+    assert!(total(&silent) < GRACE, "{silent:?} outlasts the grace");
+    assert!(total(&[GRACE, LONGEST_RETRY]) < BUSY_SPAN);
+    // The busy span holds one try for each half of the grace, and an agent that waits at most
+    // the longest retry between two tries makes more than that.
+    let half_grace = GRACE / 2;
+    assert_eq!(half_grace * BUSY_TRIES, BUSY_SPAN);
+    assert!(LONGEST_RETRY < half_grace);
+}
+
+#[test]
+fn the_name_span_is_twice_the_grace() {
+    assert_eq!(NAME_SPAN, GRACE * 2);
+}
+
+/// The sum of `spans`.
+fn total(spans: &[Duration]) -> Duration {
+    spans.iter().sum()
 }
 
 /// A wait with a 1 s pace whose probe `n` (from 1) first moves the clock by `late(n)`, then
@@ -224,13 +258,15 @@ fn a_host_is_read_from_the_list_by_its_id() {
     let list = json!({"hosts": [
         {"id": "other", "state": "HOST_STATE_LOST"},
         {"id": "blackbox-node", "state": "HOST_STATE_LIVE", "agentVersion": "0.1.430"},
-        {"id": "quiet"}
+        {"id": "quiet"},
+        {"id": "cordoned", "state": "HOST_STATE_LIVE", "cordonExpiresAtMs": "1796000000000"}
     ]});
     assert_eq!(
         host(&list, "blackbox-node"),
         Some(HostSeen {
             state: "HOST_STATE_LIVE".to_owned(),
-            agent_version: "0.1.430".to_owned()
+            agent_version: "0.1.430".to_owned(),
+            cordoned: false,
         })
     );
     // A host whose state and version are at their defaults has them left out.
@@ -238,7 +274,18 @@ fn a_host_is_read_from_the_list_by_its_id() {
         host(&list, "quiet"),
         Some(HostSeen {
             state: "HOST_STATE_UNSPECIFIED".to_owned(),
-            agent_version: String::new()
+            agent_version: String::new(),
+            cordoned: false,
+        })
+    );
+    // A cordoned host's answer names when its cordon ends (a uint64, which proto3 JSON writes
+    // as a string).
+    assert_eq!(
+        host(&list, "cordoned"),
+        Some(HostSeen {
+            state: "HOST_STATE_LIVE".to_owned(),
+            agent_version: String::new(),
+            cordoned: true,
         })
     );
     assert_eq!(host(&list, "absent"), None);

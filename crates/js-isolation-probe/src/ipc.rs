@@ -1,5 +1,6 @@
-//! The interprocess objects a job may leave: a POSIX named semaphore (which no interface of
-//! macOS lists, so a reset cannot find it) and System V semaphores and shared memory (which
+//! The interprocess objects a job tries to leave: a POSIX named semaphore (which no interface
+//! of macOS lists, so a reset cannot find it; the job profile refuses this one's name, which is
+//! outside Python `multiprocessing`'s prefix `/mp-`) and System V semaphores and shared memory (which
 //! the reset lists with `ipcs` and removes). Each is made, looked up and removed by a name or
 //! key derived from the run's token.
 //!
