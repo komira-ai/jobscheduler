@@ -683,8 +683,8 @@ fn leak(h: &Harness, labels: &[(&'static str, String)]) -> String {
 /// Asserts that a container the agent cannot account for taints the host when it is, or may
 /// be, a host job's: one that carries the host isolation label, one with no isolation label
 /// and one with a label the agent never writes, whichever way its booking is broken (an
-/// unreadable number, more than the machine has, a run id that names a path, a run id held
-/// already), is removed with the taint of a host job (naming the run when its id is one);
+/// unreadable number, a GPU the machine does not offer, a run id that names a path, a run
+/// id held already), is removed with the taint of a host job (naming the run when its id is one);
 /// one labelled `contained` taints nothing. It catches a host job's container that is
 /// removed without a trace because its booking failed, and an unlabelled container read as
 /// a contained one.
@@ -703,10 +703,10 @@ fn a_container_the_agent_cannot_adopt_taints_the_host_unless_it_is_contained() {
             "h1",
         ),
         (
-            "host-big",
+            "host-gpu",
             Some("host"),
-            "jobscheduler.dev/cpu-millis",
-            "99999999",
+            "jobscheduler.dev/gpus",
+            "7",
             true,
             "h1",
         ),
