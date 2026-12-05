@@ -15,19 +15,24 @@
 //!   ([`js_sizing::MemoryCurve::ahead`] at each job's age, age 0 for a job placed and not started:
 //!   at each slot, the 90th percentile by run of what the kept runs that reached the job's age
 //!   held there), each the job's flat memory booking at every slot when its class has kept no
-//!   memory run ([`crate::sizes::JobSizes::memory_charge_of`]) or the job named its memory; and
-//!   at every slot at least what the job holds now, as its agent last reported it from the host
-//!   at most [`FRESH_MS`] ago ([`Engine::jobs_memory_heard`]), never above its flat booking: a
-//!   job that has grown past its class's curve is charged what it holds at every slot ahead,
-//!   not its curve there with the excess counted once in `R`; a job with no fresh report (an
-//!   agent from before the report, a runtime that records no memory) is charged its curve;
+//!   memory run ([`crate::sizes::JobSizes::memory_charge_of`]) or the job named its memory; at
+//!   every slot at which the job will be at least 128 s old, at least its class's live floor for
+//!   its age (below); and at every slot at least what the job holds now, as its agent last
+//!   reported it from the host at most [`FRESH_MS`] ago ([`Engine::jobs_memory_heard`]): a job
+//!   that has grown past its class's curve is charged what it holds at every slot ahead, not its
+//!   curve there with the excess counted once in `R`; a job with no fresh report (an agent from
+//!   before the report, a runtime that records no memory) is charged its curve and its class's
+//!   floor;
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;
-//! - `R`, what the reading showed beyond `L` and the charges now (their `S(0)`) of the jobs that
-//!   had started by the time it was taken, never below 0, carried to every slot. A job placed and
-//!   not started, or started since the reading, holds nothing the reading saw, so it adds nothing
-//!   to that sum and is charged in full beside it.
+//! - `R`, what the reading showed beyond `L` and what the jobs that had started by the time it
+//!   was taken hold in it, never below 0, carried to every slot ([`present_of`]): each such job's
+//!   fresh report, else its charge now (its `S(0)`). A job that holds less than its charge now is
+//!   netted of what it holds, so the difference is not taken off `R` and given out at the slots
+//!   where the job grows to its charge. A job placed and not started, or started since the
+//!   reading, holds nothing the reading saw, so it adds nothing to that sum and is charged in full
+//!   beside it.
 //!
 //! A job's figures are per 2 s slot of its age, and the table's slots are 2 s from now: a job
 //! partway into a slot of its age passes into the next one within each slot of the table, so each
@@ -44,15 +49,24 @@
 //! A queued job fits such a host when, at every slot, `H(k) + B(k)` is within the host's
 //! schedulable memory, `B` being its own charge at age 0 ([`js_sizing::MemoryCurve::ahead`]; its
 //! flat memory booking at every slot when its class has none or it named its memory), at its
-//! tail slot at least the most that a live job of its class at least 128 s old holds now by a
-//! fresh report, on any host, never above its flat booking ([`Engine::age0_charge`]): a class
-//! learns a larger population only when its runs end, and its running jobs show it first. What
-//! neither floor sees is a burst of a class placed before any of its jobs has grown. The test is
-//! the same kind as the CPU curve's, slot by slot, so jobs whose peaks come at different ages
-//! share a host, and jobs whose peaks would meet do not ([`Engine::within_memory`]). A host it
-//! does not fit is refused as `memory-curve` with the first slot over. A job placed on it is added
-//! to `S` from age 0. On a memory curve host under `on` the room leaves the host's memory to this
-//! test ([`crate::room::Room::judge_memory`]), and the store is handed its capacity with the
+//! tail slot at least its class's live floor for age 0 ([`Engine::age0_charge`]).
+//!
+//! The class's live floor for an age `a` is the most that a live job of the class at least `a`
+//! old and at least 128 s old (in its tail: the curve's [`TAIL_SLOT`]) holds now by a fresh
+//! report, on any host ([`Engine::class_floor`]): such a job is a run of the class that reached
+//! `a` and is still running, so a job of age `a` may come to hold what it holds. A class learns a
+//! larger population only when its runs end, and its running jobs show it first. Neither the
+//! floor nor a job's own report is held to the job's flat booking: the flat booking and the curve
+//! are both learned from the runs that ended, so when a class's live jobs outgrow them, what they
+//! report is the one figure that shows it. A job is charged the same floor queued, placed and
+//! running, so its charge does not fall when it is placed or starts. What no floor sees is a
+//! burst of a class placed before any of its jobs has grown.
+//!
+//! The test is the same kind as the CPU curve's, slot by slot, so jobs whose peaks come at
+//! different ages share a host, and jobs whose peaks would meet do not
+//! ([`Engine::within_memory`]). A host it does not fit is refused as `memory-curve` with the first
+//! slot over. A job placed on it is added to `S` from age 0. On a memory curve host under `on` the
+//! room leaves the host's memory to this test ([`crate::room::Room::judge_memory`]), and the store is handed its capacity with the
 //! memory lifted ([`Engine::commit_capacity`]): as for the CPU of a curve host, what keeps two
 //! servers from both booking a slot's room is the host's live allocations each placement carries
 //! ([`js_jobs::Placement::seen`]). The scheduler is told that it does not judge such a host's
@@ -162,9 +176,9 @@ pub(super) struct RemainingBook {
     /// The memory curve each class charges for a flat booking, as the walk read it (`None`: the
     /// class books flat).
     curves: BTreeMap<(Key, u64), Option<MemoryCurve>>,
-    /// The most a live job of each class in its tail holds now by a fresh report, as the walk
-    /// read it ([`Engine::class_held_now`]; `None`: no such job).
-    floors: BTreeMap<Key, Option<u64>>,
+    /// What the live jobs of each class in their tail hold now by a fresh report, as the walk
+    /// read it ([`Engine::class_floor`]).
+    floors: BTreeMap<Key, ClassHeld>,
     /// What each running job's agent last reported it holds, by job: replaced for a host at
     /// each of its beats, and kept for the live jobs alone.
     held_now: BTreeMap<JobId, HeldNow>,
@@ -203,28 +217,46 @@ pub(super) fn held_ahead(row: Vec<u64>, age_ms: u64) -> Vec<u64> {
 }
 
 /// `ahead`, a live job's charge at each slot ahead, at least `now_held` (what its agent last
-/// reported it holds, by a fresh report) at every slot, never above `flat`: a job that holds
-/// more than its curve charges is charged what it holds at every slot ahead, as the curve has not
-/// seen it yet. The memory shadow projects its hosts' running jobs the same way
-/// ([`super::memory_shadow`]).
-pub(super) fn held_at_least(ahead: &mut [u64], now_held: Option<u64>, flat: u64) {
-    if let Some(floor) = now_held.map(|bytes| bytes.min(flat)) {
+/// reported it holds, by a fresh report) at every slot: a job that holds more than its curve
+/// charges is charged what it holds at every slot ahead, as the curve has not seen it yet. It is
+/// held to no flat booking: the flat booking is learned from the runs of the class that ended,
+/// like the curve, and a job that holds more than both holds it all the same. The memory shadow
+/// projects its hosts' running jobs the same way ([`super::memory_shadow`]).
+pub(super) fn held_at_least(ahead: &mut [u64], now_held: Option<u64>) {
+    if let Some(floor) = now_held {
         ahead.iter_mut().for_each(|slot| *slot = (*slot).max(floor));
     }
 }
 
-/// A live job of a host as `charge_of` reads it: its memory key, its flat booking,
-/// when it started, and the fresh memory it reported holding.
-type LiveJob = (Option<Key>, u64, Option<u64>, Option<u64>);
+/// What a live job the reading saw is taken to hold in it, the figure the reading is netted of to
+/// find what the host holds beyond its jobs (`R`): what the job reports holding by a fresh report,
+/// else its charge now (`ahead`'s first slot). A job that holds less than its charge now is netted
+/// of what it holds, not of its charge: netted of its charge, the difference would be taken off
+/// `R`, which is carried to every slot ahead, and so be given out at the slots where the job grows
+/// to its charge.
+pub(super) fn present_of(ahead: &[u64], now_held: Option<u64>) -> u64 {
+    now_held.unwrap_or_else(|| ahead.first().copied().unwrap_or(0))
+}
+
+/// `row`, the charge at each slot ahead of a job `age_ms` old (0: queued, or placed and not
+/// started), at least `floor` at every slot at which the job will be in its tail: the slots from
+/// [`TAIL_SLOT`] less its own slot on. A queued job's tail slot alone; every slot of a job
+/// already in its tail.
+fn tail_at_least(row: &mut [u64], age_ms: u64, floor: Option<u64>) {
+    let from = TAIL_SLOT.saturating_sub(age_slot(age_ms));
+    let Some(floor) = floor else {
+        return;
+    };
+    let tail = row.iter_mut().skip(from);
+    tail.for_each(|slot| *slot = (*slot).max(floor));
+}
 
 /// What the live jobs of a class that are in their tail (at least 128 s old) hold now by a fresh
 /// report, as a walk reads them: each such job's age with the most that a job of the class at
 /// least that old holds, youngest first.
-#[cfg(test)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ClassHeld(Vec<(u64, u64)>);
 
-#[cfg(test)]
 impl ClassHeld {
     /// The record of `jobs`, each a live job's age in milliseconds and what it holds, in bytes.
     fn of(mut jobs: Vec<(u64, u64)>) -> Self {
@@ -243,6 +275,10 @@ impl ClassHeld {
         self.0.get(from).map(|(_, most)| *most)
     }
 }
+
+/// A live job of a host as `charge_of` reads it: its memory key, its flat booking,
+/// when it started, and the fresh memory it reported holding.
+type LiveJob = (Option<Key>, u64, Option<u64>, Option<u64>);
 
 impl Engine {
     /// Whether the walk judges `host`'s memory slot by slot when it has a fresh reading: the mode
@@ -287,33 +323,33 @@ impl Engine {
 
     /// What a job of `key`'s class (`None`: a job that named its memory) booking `flat` at `now`
     /// is charged at each slot ahead from age 0: its class's [`MemoryCurve::ahead`] at age 0, or
-    /// `flat` at every slot. At the tail slot (from 128 s on) it is charged at least what the
-    /// live job of its class in its tail that holds the most holds now
-    /// ([`Engine::class_held_now`]), never above `flat`: the class's next job is charged what
-    /// its running jobs show it reaches before any of them has ended and taught the curve so.
+    /// `flat` at every slot. At the tail slot (from 128 s on) it is charged at least its class's
+    /// live floor ([`Engine::class_floor`] at age 0), whatever `flat`: the class's next job is
+    /// charged what its running jobs show it reaches before any of them has ended and taught the
+    /// curve so.
     pub(super) fn age0_charge(&mut self, key: Option<&Key>, flat: u64, now: FarmTime) -> Vec<u64> {
         let curve = key.and_then(|key| self.memory_charge(key, flat, now));
         let mut charge = curve.map_or_else(|| vec![flat; CURVE_SLOTS], |curve| curve.ahead(0));
-        self.tail_at_least_held(&mut charge, key, flat, now);
+        self.class_tail_at_least(&mut charge, key, 0, now);
         charge
     }
 
-    /// `charge`, what a job of `key`'s class booking `flat` is charged from age 0, at least what
-    /// the live job of its class in its tail that holds the most holds now
-    /// ([`Engine::class_held_now`]) at the tail slot, never above `flat`. The memory charge
-    /// ([`Engine::age0_charge`]) and the memory shadow's booking of a queued job
-    /// ([`super::memory_shadow`]) both take it.
-    pub(super) fn tail_at_least_held(
+    /// `row`, what a job of `key`'s class (`None`: a job that named its memory) `age_ms` old (0:
+    /// queued, or placed and not started) is charged at each slot ahead, at least its class's live
+    /// floor for its age ([`Engine::class_floor`]) at every slot at which it will be in its tail.
+    /// The memory charge of a queued job ([`Engine::age0_charge`]) and of a live one
+    /// ([`Engine::begin_remaining_walk`]), and the memory shadow's booking of a queued job and its
+    /// projection of a live one ([`super::memory_shadow`]), all take it, so a job is charged the
+    /// same floor before and after it is placed.
+    pub(super) fn class_tail_at_least(
         &mut self,
-        charge: &mut [u64],
+        row: &mut [u64],
         key: Option<&Key>,
-        flat: u64,
+        age_ms: u64,
         now: FarmTime,
     ) {
-        let floor = key.and_then(|key| self.class_held_now(key, now));
-        if let Some((tail, floor)) = charge.get_mut(TAIL_SLOT).zip(floor) {
-            *tail = (*tail).max(floor.min(flat));
-        }
+        let floor = key.and_then(|key| self.class_floor(key, age_ms, now));
+        tail_at_least(row, age_ms, floor);
     }
 
     /// What `job`'s agent last reported it holds, in bytes, when the report came from `host`,
@@ -324,22 +360,39 @@ impl Engine {
         (held.host == *host && age <= FRESH_MS).then_some(held.bytes)
     }
 
-    /// The most a live job of `key`'s class that is in its tail (at least 128 s old: the
-    /// curve's [`TAIL_SLOT`]) at `now` holds by a fresh report ([`Engine::held_now`]), read
-    /// once a walk; `None` when no such job has one.
-    fn class_held_now(&mut self, key: &Key, now: FarmTime) -> Option<u64> {
-        if let Some(floor) = self.remaining.floors.get(key) {
-            return *floor;
+    /// `key`'s class's live floor for a job `age_ms` old at `now`: the most that a live job of the
+    /// class that is in its tail (at least 128 s old: the curve's [`TAIL_SLOT`]) and at least
+    /// `age_ms` old holds by a fresh report ([`Engine::held_now`]); `None` when no such job has
+    /// one. Such a job is a run of the class that reached `age_ms` and still runs: what it holds
+    /// is what a run of the class that reached that age holds from there on, as the curve's
+    /// remaining maximum ([`MemoryCurve::remaining_max`]) counts the runs that ended. At age 0 it
+    /// is the most that any live job of the class in its tail holds. The class's live jobs are
+    /// read once a walk.
+    fn class_floor(&mut self, key: &Key, age_ms: u64, now: FarmTime) -> Option<u64> {
+        if let Some(held) = self.remaining.floors.get(key) {
+            return held.at_least_as_old(age_ms);
         }
-        let of_class = self.book.live.iter().filter(|(_, held)| {
-            let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
-            let in_tail = age.is_some_and(|age| age_slot(age) == TAIL_SLOT);
-            in_tail && held.memory_key.as_ref() == Some(key)
+        let of_class = self.book.live.iter().filter_map(|(job, held)| {
+            let age = held
+                .started_ms
+                .map(|at| now.as_millis().saturating_sub(at))?;
+            let ours = held.memory_key.as_ref() == Some(key);
+            if !ours || age_slot(age) != TAIL_SLOT {
+                return None;
+            }
+            let bytes = self.held_now(job, &held.host, now)?;
+            Some((age, bytes))
         });
-        let readings = of_class.filter_map(|(job, held)| self.held_now(job, &held.host, now));
-        let floor = readings.max();
-        self.remaining.floors.insert(key.clone(), floor);
+        let held = ClassHeld::of(of_class.collect());
+        let floor = held.at_least_as_old(age_ms);
+        self.remaining.floors.insert(key.clone(), held);
         floor
+    }
+
+    /// Forgets the classes' live floors read so far ([`Engine::class_floor`]), so a walk reads
+    /// them from the live jobs and reports it finds.
+    pub(super) fn begin_floors(&mut self) {
+        self.remaining.floors.clear();
     }
 
     /// What the running jobs of a heartbeat of `host` heard at `now` hold, as its agent
@@ -376,7 +429,7 @@ impl Engine {
     /// leaving each such host the settings name to the walk's test.
     pub(super) fn begin_remaining_walk(&mut self, hosts: &[&HostId], now: FarmTime) {
         self.remaining.curves.clear();
-        self.remaining.floors.clear();
+        self.begin_floors();
         self.remaining.judged.clear();
         let live = &self.book.live;
         self.remaining
@@ -474,17 +527,22 @@ impl Engine {
         let mut held = Vec::with_capacity(jobs.len());
         for (key, flat, started_ms, now_held) in jobs {
             let age = started_ms.map_or(0, |at| now.as_millis().saturating_sub(at));
-            let curve = key.and_then(|key| self.memory_charge(&key, flat, now));
-            let ahead = curve
+            let curve = key
+                .as_ref()
+                .and_then(|key| self.memory_charge(key, flat, now));
+            let mut ahead = curve
                 .as_ref()
                 .map_or_else(|| vec![flat; CURVE_SLOTS], |curve| curve.ahead(age));
+            // The floor before the partial slot, so a job that passes into its tail within a
+            // slot of the table is charged the floor there.
+            self.class_tail_at_least(&mut ahead, key.as_ref(), age, now);
             let mut ahead = held_ahead(ahead, age);
-            held_at_least(&mut ahead, now_held, flat);
+            held_at_least(&mut ahead, now_held);
             // Only a job the reading saw is netted from it: one started since holds memory the
             // reading does not show yet.
             let seen = started_ms.zip(read_ms).is_some_and(|(at, read)| at <= read);
             let present = if seen {
-                ahead.first().copied().unwrap_or(0)
+                present_of(&ahead, now_held)
             } else {
                 0
             };
