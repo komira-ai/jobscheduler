@@ -444,6 +444,8 @@ pub(crate) struct Jobs {
     pub(crate) allow_host_jobs: bool,
     /// No FUSE device: only the crun runtime gives it.
     pub(crate) allow_fuse_jobs: bool,
+    /// Nor the FUSE device alone.
+    pub(crate) allow_fuse_device: bool,
     /// The mount providers (`--mount-provider`): a job takes a provider's tree as a
     /// read-only mount only.
     providers: MountProviders,
@@ -487,6 +489,7 @@ pub(crate) fn jobs(
         host_second_samples: cli.samples.host_second_samples,
         allow_host_jobs: false,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         providers,
     })
 }

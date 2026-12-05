@@ -187,6 +187,7 @@ fn spec() -> RunSpec {
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         network: JobNetwork::None,
         ports: Vec::new(),
         host_ports: Vec::new(),

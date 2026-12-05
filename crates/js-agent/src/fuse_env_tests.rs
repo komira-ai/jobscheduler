@@ -6,7 +6,7 @@ use std::path::Path;
 
 use js_contain::container::DeviceNode;
 
-use super::{FuseEnv, probe};
+use super::{FuseEnv, device, probe};
 use crate::crun::NodeError;
 
 /// The files of a fake host: a path and the text it holds; a path not listed is not there.
@@ -194,4 +194,67 @@ fn io_uring_disabled_must_be_0_or_absent() {
             Err(format!("kernel.io_uring_disabled is {value}"))
         );
     }
+}
+
+/// Asserts that the device alone is offered from kernel 4.18 on, below the capability mode's
+/// 6.14 (so a 6.8 host offers `fuse-device` and not `fuse-jobs`), that 4.17 and older are
+/// refused naming the kernel and the floor 4.18, and that io_uring's settings are not read (a
+/// host with `enable_uring` off and io_uring disabled still offers it). Catches the
+/// capability mode's floor applied to the device alone, which would keep it off the farm's
+/// kernels, and a probe that blames io_uring for a mode that never uses it.
+#[test]
+fn the_device_alone_needs_kernel_4_18_and_no_io_uring() {
+    for text in [
+        "4.18.0",
+        "5.15.0-100-generic\n",
+        "6.8.0-1017-azure\n",
+        "6.14.0",
+    ] {
+        assert_eq!(device(&release(text), fuse), Ok(()), "{text:?}");
+    }
+    assert_eq!(
+        probe(&release("6.8.0-1017-azure"), fuse).jobs,
+        Err("the kernel is 6.8, below 6.14".to_owned())
+    );
+    for (text, shown) in [("4.17.19", "4.17"), ("3.10.0-1160.el7.x86_64", "3.10")] {
+        assert_eq!(
+            device(&release(text), fuse),
+            Err(format!("the kernel is {shown}, below 4.18")),
+            "{text:?}"
+        );
+    }
+    let off = files(&[
+        ("/proc/sys/kernel/osrelease", "6.8.0"),
+        ("/sys/module/fuse/parameters/enable_uring", "N"),
+        ("/proc/sys/kernel/io_uring_disabled", "2"),
+    ]);
+    assert_eq!(device(&off, fuse), Ok(()));
+}
+
+/// Asserts that the device alone is refused, each with its own sentence, where the release
+/// cannot be read, where `/dev/fuse` is missing, not a character device, or another device.
+/// Catches a host reported as offering `fuse-device` when the node is not the FUSE device.
+#[test]
+fn the_device_alone_needs_the_fuse_device_and_a_readable_kernel() {
+    assert_eq!(
+        device(&files(&[]), fuse),
+        Err(
+            "the kernel's version cannot be read: /proc/sys/kernel/osrelease: No such file or \
+             directory (os error 2)"
+                .to_owned()
+        )
+    );
+    let read = release("6.8.0");
+    assert_eq!(
+        device(&read, gone),
+        Err("/dev/fuse: entity not found".to_owned())
+    );
+    assert_eq!(
+        device(&read, plain),
+        Err("/dev/fuse is not a character device".to_owned())
+    );
+    assert_eq!(
+        device(&read, null),
+        Err("/dev/fuse is not the FUSE device (char 10:229)".to_owned())
+    );
 }

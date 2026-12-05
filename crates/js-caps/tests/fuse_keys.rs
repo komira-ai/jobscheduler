@@ -1,10 +1,10 @@
-//! The capability keys of the FUSE test environment, `fuse-jobs` and `fuse-uring`: named,
-//! detected so an operator cannot claim them, kept from a node's report, matched exactly by
-//! a request, and passed through from a platform's properties.
+//! The capability keys of the FUSE test environment, `fuse-device`, `fuse-jobs` and
+//! `fuse-uring`: named, detected so an operator cannot claim them, kept from a node's report,
+//! matched exactly by a request, and passed through from a platform's properties.
 
 use js_caps::{
-    DETECTED_KEYS, FLAG_SET, FUSE_JOBS, FUSE_URING, NodeCaps, ReportError, Request, RequestError,
-    Unmet,
+    DETECTED_KEYS, FLAG_SET, FUSE_DEVICE, FUSE_JOBS, FUSE_URING, NodeCaps, ReportError, Request,
+    RequestError, Unmet,
 };
 
 fn req(props: &[(&str, &str)]) -> Result<Request, RequestError> {
@@ -139,4 +139,53 @@ fn a_misspelt_fuse_key_is_unknown() {
         refused,
         Err(RequestError::UnknownKey("fuse-job".to_owned()))
     );
+}
+
+/// Asserts that the device-only key is named `fuse-device` and is in `DETECTED_KEYS`. Catches
+/// the key left out of the list: an operator's `--capability fuse-device=true` could then claim
+/// the device on a host whose agent gives no job one.
+#[test]
+fn a_flag_cannot_claim_the_fuse_device_key() {
+    assert_eq!(FUSE_DEVICE, "fuse-device");
+    assert!(DETECTED_KEYS.contains(&FUSE_DEVICE));
+}
+
+/// Asserts that a request naming `fuse-device` parses and reads back as the same pair, that
+/// naming it twice is refused naming it, and that the platform property passes through in any
+/// case of the name. Catches the key missing from the exact keys, where a job that asks for the
+/// device is refused as an unknown key and can never be placed.
+#[test]
+fn a_request_for_fuse_device_parses() {
+    let request = req(&[(FUSE_DEVICE, FLAG_SET)]).unwrap();
+    assert_eq!(request.exact(FUSE_DEVICE), Some("true"));
+    assert_eq!(request.properties(), [("fuse-device", "true".to_owned())]);
+    let twice = req(&[(FUSE_DEVICE, "true"), (FUSE_DEVICE, "true")]);
+    assert_eq!(twice, Err(RequestError::Repeated("fuse-device".into())));
+    let upper = Request::from_platform([("FUSE-DEVICE", "true")]).unwrap();
+    assert_eq!(upper, request);
+}
+
+/// Asserts that a node's `fuse-device=true` satisfies the request, and that a node that reports
+/// only `fuse-jobs` (the capability mode), none, or another value does not, the miss named.
+/// Catches a match that reads one FUSE key as another, which would send a device-only job to
+/// an agent that gives it no device.
+#[test]
+fn a_reported_fuse_device_is_matched_exactly() {
+    let wanted = req(&[(FUSE_DEVICE, FLAG_SET)]).unwrap();
+    let reporting = node(&[(FUSE_DEVICE, FLAG_SET)]).unwrap();
+    assert!(wanted.matches(&reporting));
+    let unmet = [Unmet::Exact {
+        key: "fuse-device",
+        want: "true",
+    }];
+    let capability_mode = node(&[(FUSE_JOBS, FLAG_SET), (FUSE_URING, FLAG_SET)]).unwrap();
+    assert_eq!(wanted.unmet(&capability_mode), unmet);
+    assert_eq!(
+        wanted.unmet(&capability_mode)[0].to_string(),
+        "fuse-device=true"
+    );
+    let other = node(&[(FUSE_DEVICE, "false")]).unwrap();
+    assert_eq!(wanted.unmet(&other), unmet);
+    let twice = node(&[(FUSE_DEVICE, "true"), (FUSE_DEVICE, "true")]);
+    assert_eq!(twice, Err(ReportError::Repeated("fuse-device".into())));
 }

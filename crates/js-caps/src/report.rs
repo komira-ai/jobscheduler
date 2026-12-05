@@ -7,7 +7,7 @@
 //! | `cpu.features` (repeated) | the CPU's features; the ISA level follows from them |
 //! | `cpus`, `mem_gib`, `nvme_gib`, `gpu` (once each) | countable capacity |
 //! | `os_version` (once) | the major version of the node's operating system (`26`, `26.1` is 26), a least version a request is matched against; a value that is no version is skipped, so the node has none, as an agent whose probe failed reports none |
-//! | `os`, `os_image`, `cpu.model`, `page_size`, `gpu.kind`, `exec`, `layered-rootfs`, `fuse-jobs`, `fuse-uring`, `mount-provider.<name>` (once each) | exact values |
+//! | `os`, `os_image`, `cpu.model`, `page_size`, `gpu.kind`, `exec`, `layered-rootfs`, `fuse-device`, `fuse-jobs`, `fuse-uring`, `mount-provider.<name>` (once each) | exact values |
 //! | `gpu.cores`, `gpu.metal_family` (a Mac reports them) | not read: a request cannot name them yet |
 //! | `xcode` (repeated; each value holds one or more builds joined with `,`, empty pieces skipped) | a set of the builds, matched by membership |
 //! | `vm.image` (repeated: one per image, `<name>@sha256:<64 hex>`) | a set of the `sha256:<hex>` digests, matched by membership |

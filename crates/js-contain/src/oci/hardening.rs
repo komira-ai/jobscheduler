@@ -15,7 +15,9 @@
 //!   alone, in all five sets (the process is not root, so the ambient set carries it), and
 //!   its filter is resolved for that capability with the three `io_uring` calls allowed
 //!   ([`fuse_seccomp`]). `CAP_SYS_ADMIN` here is a capability of the container's own user
-//!   namespace, as the helper's are.
+//!   namespace, as the helper's are. A job given the FUSE device alone
+//!   ([`ContainerSpec::fuse_device`](crate::container::ContainerSpec::fuse_device)) holds
+//!   none, and its filter is any job's.
 //! - **Masked and read-only paths:** `DefaultMaskedPaths` and `DefaultReadOnlyPaths` of
 //!   the same release ([`MASKED_PATHS`], [`READONLY_PATHS`]).
 //! - **Seccomp:** the same release's `pkg/seccomp/seccomp.json`, kept as
@@ -39,8 +41,9 @@
 //! - **Devices:** a job's `/dev` is a tmpfs of its own (`spec`) holding `crun`'s default
 //!   nodes and none of the host's. A run that booked GPUs is given their nodes, and its
 //!   device cgroup then denies every device and allows those nodes only (`devices`); a job
-//!   given no device gets no device section. A job given the FUSE device is also given
-//!   `/dev/fuse` (character 10:229, mode 0666) the same way (`devices`).
+//!   given no device gets no device section. A job given the FUSE device, alone or with the
+//!   capability, is also given `/dev/fuse` (character 10:229, mode 0666) the same way
+//!   (`devices`).
 //!
 //! Left out, on purpose: the `net.ipv4.ping_group_range` and
 //! `net.ipv4.ip_unprivileged_port_start` sysctls (a job has loopback only) and the

@@ -66,7 +66,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    it, and publishes it in one call. Publishing creates the tag `vX.Y.Z` on the commit. It refuses a
    Debian package or an image without its bundle. It leaves the macOS archives (`*-aarch64-apple-darwin.tar.gz`) out: step 6a adds them.
 
-6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it, since on a hosted runner the test cannot pass yet (its verdict is FAIL on the POSIX named semaphore row, and the launch agent is not exercised), see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
+6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it, since on a hosted runner the test cannot pass yet (the launch agent is not exercised), see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
 The tag is made last, by that one call, so a run that fails earlier leaves no tag and no public
 release: at worst a draft, which only people who can write to the repository see. Re-run the failed
 jobs from the run's page (below): the run continues the draft of the version, adds the files it
@@ -822,22 +822,35 @@ same release, which it runs in its own process with the control host's command l
 (`crates/js-blackbox/farm/js-server.args`: TLS on every listener, hosts admitted by their certificates,
 the store a SQLite file in place of Postgres; the test's own arguments are the SQLite store's and
 a pool of its own, which the agent joins, since an agent that runs no job reports none of the
-capabilities the farm's pools ask for), behind a TCP switch it can cut. It reads the job service's host list and the agent's health route, and says
-`PASS`, `FAIL` or `NOT RUN` for each scenario:
+capabilities the farm's pools ask for), behind a TCP router that can cut the agent off or send it
+to a stand-in that answers in the server's place (the server's certificate, one status and a
+coded body for every request). The agent reaches the server by a name that is in no file of the
+image: the driver first makes a user and a mount namespace of its own (its user mapped to root
+there) and binds a hosts file of its own over the job's read-only /etc/hosts in them, which names
+the server, so that it can take the name away while the agent runs. It reads the job service's
+host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario.
+A scenario that finds the agent exited (a scenario before it ended it) starts the same program
+again first, so each fails on its own:
 
 | Scenario | Passes when |
 |---|---|
 | J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
 | The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
 | The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
+| `server-errors`: the server answers 503 (`state-write-failed`) for 6 s, then 404 (`not-found`) for 6 s | through each and until the host is in a session again (within 60 s), the agent does not exit, every listing of the hosts answers and none shows the host lost (the spans are shorter than the 15 s grace by more than a heartbeat on each side and the agent's longest wait between two tries), and the stand-in answered at least one request of each |
+| `server-busy`: the server answers 503 (`session-unavailable`) for 90 s, longer than the grace | the agent does not exit, the stand-in answered at least 12 requests (one for each half of the 15 s grace), and the agent is in a session within the grace of the server's answering again |
+| `name-not-found`: the server's name taken out of the hosts file after the agent reached it, and the server restarted | the agent does not exit, and for 30 s (twice the grace) after the restart at least one listing is read and none shows the host lost; then the host is in a session (within 60 s), the name still not found |
 
-What the farm's job cannot hold yet: the server's name not found after the first contact (the
-job's /etc/hosts and /etc/resolv.conf are read-only mounts and the released agent, a static program,
-reads nothing else, so the driver names the server `localhost` and cannot take the name away), a
-job of the agent (its crun runtime needs root, so the agent
+The package is pinned at 0.1.609, the newest release when these scenarios were written.
+
+What the farm's job cannot hold yet: a restart of the agent without the host listed lost (an
+agent that runs no job never hands its process over to the next one, so the restarted agent is
+refused `host-live` until the grace passes; komira-ai/jobscheduler#1284's hand-over is the job
+runtime's, which needs root), a job of the agent (its crun runtime needs root, so the agent
 runs no job and refuses the farm's job runtime flags, kept in
-`crates/js-blackbox/farm/js-agent-jobs.flags`), an update of the agent from one package to the next
-(the runner puts one package at each path), and the server's image (no container runtime).
+`crates/js-blackbox/farm/js-agent-jobs.flags`), so a job killed on the server's errors cannot show,
+an update of the agent from one package to the next (the runner puts one package at each path),
+and the server's image (no container runtime).
 
 The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
 build of that suite (`buck2 build`) runs no `blackbox_test`.
@@ -869,6 +882,37 @@ program of this repository runs.
 
 `crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
 targets are not in the suite `//:blackbox`, as the agent's are not.
+
+## The black-box test of the update hook
+
+`//crates/js-blackbox:update_hook` is a third `blackbox_test` of the same package (pinned as
+`released_blackbox`'s is, and replaced the same way). Its driver, the binary
+`js-blackbox-update-hook` (`crates/js-blackbox/tests/bin/update_hook.rs`), runs the package's own
+`js-agent update-hook` steps as hostkeeper runs them, in hostkeeper's place, against a running
+agent of the package (`--no-jobs`) in a session with this repository's js-lease-server. It lays
+out what a host gives the hook below the image's /var/lib (the previous and the staged release,
+the release link, the state directory, the agent's state root, the host's flags file and the
+params of an update) in a user namespace of its own where the job's user is root (the hook holds
+its state directory to be root's), and puts a stand-in of systemd's `systemctl` at
+/usr/bin/systemctl (a copy of the driver, which writes each request down; the driver stops the
+agent with SIGTERM for a stop and starts the agent of the release the link names for a start,
+and says systemd 255). The runner puts one package at each path, so the previous release's agent
+is the package's own program, named in the params as the target's version with `-previous`.
+The params also carry `token_file`, which the hook of earlier releases requires and the current
+one ignores, so a run of an earlier package reads them. Each scenario starts a server, an agent,
+a stand-in and an update of its own, so one that fails leaves no record or cordon for the next.
+
+| Scenario | Passes when |
+|---|---|
+| `mount-root-missing` | with the host's flags naming a mount root that is not there (`--mount-root-ro=trees=...`), `prepare` exits 75 with `host_setup_missing` naming `--mount-root-ro trees`, leaves no record and no cordon, asks systemd for nothing, the running agent is still in a session, and stopped and started again it is in a session within 60 s |
+| `memory-only-unit-change` | with the staged unit differing only in `MemoryMin=` and `--supervisor-memory-min`, `prepare` exits 0 saying the cutover hands the jobs over by a stop and a start with no cordon and no drain, for `Service.MemoryMin`; its record is a hand-over with no cordon, the server lists none, and nothing is asked of systemd; `rollback` then exits 0 and leaves no record |
+| `server-call-hangs` | with every call to the lease server hanging (the flags name a port that takes the connection and never answers) and an update that drains, `prepare` exits 75 with `lease_unreachable`, class `environment`, naming the params' `defer_retry_secs` (240) for its next try, while a call of its was seen hanging; the server lists no cordon, and `rollback` with the server back exits 0 and leaves no record |
+| `exec-start-change-drains-under-the-update-bound` | with the staged unit's `ExecStart` changed (`--stop-grace`), `prepare` exits 0 saying the unit changes, its record places the cordon and drains under the update's own bound (`bounded_drain`), and the server lists the cordon; `cutover` exits 0 having stopped the unit once, the drain bound file holding at the stop a bound of more than 0 and at most 300 s (never the agent's `drain_wait_secs`, 3600), the file gone once the unit is down, and the new agent started; `verify` and `cleanup` exit 0, the cordon lifted and no record left |
+
+What it cannot hold yet: the same update on a Mac under launchd with no tierstore mount (its
+cutover and rollback), since a black-box job on the farm's Macs runs as an account that is not
+root and the hook's launchd job is root's; and a job of the agent running through the update.
+It is not in the suite `//:blackbox` yet.
 
 ## The install smoke
 

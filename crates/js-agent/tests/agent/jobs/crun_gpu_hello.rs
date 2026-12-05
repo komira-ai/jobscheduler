@@ -305,6 +305,50 @@ fn the_hello_reports_no_fuse_key_where_the_probe_fails() {
     }
 }
 
+/// Proves a crun agent started with `--allow-fuse-device` on a host whose probe cannot pass
+/// (the stand-in host has no `/proc/sys/kernel/osrelease`) takes the flag, reports no
+/// `fuse-device` (nor either key of the capability mode), and warns once, naming what is
+/// missing; that one without the flag says nothing of it; and that the key cannot be given
+/// with `--capability`. Catches a host that reports a device it cannot give, the device-only
+/// flag reporting the capability mode's keys, and a key an operator could set by hand.
+#[test]
+fn the_hello_reports_no_fuse_device_key_where_the_probe_fails() {
+    let (ran, hello) = crun_hello("hello-fuse-device", &["--allow-fuse-device"]);
+    assert_eq!(ran.status(), code(2), "{}", ran.err);
+    let caps = &hello["capabilities"];
+    assert_eq!(caps["runtime"], "container", "{hello}");
+    for key in ["fuse-device", "fuse-jobs", "fuse-uring"] {
+        assert!(caps.get(key).is_none(), "{key}: {hello}");
+    }
+    let warning = "js-agent: warning: --allow-fuse-device: fuse-device is not reported: the \
+                   kernel's version cannot be read: /proc/sys/kernel/osrelease: No such file or \
+                   directory";
+    assert_eq!(ran.err.matches(warning).count(), 1, "{}", ran.err);
+    assert_eq!(
+        ran.err.matches("--allow-fuse-device").count(),
+        1,
+        "{}",
+        ran.err
+    );
+
+    let (ran, hello) = crun_hello("hello-fuse-device-none", &[]);
+    assert_eq!(ran.status(), code(2), "{}", ran.err);
+    assert!(
+        hello["capabilities"].get("fuse-device").is_none(),
+        "{hello}"
+    );
+    assert!(!ran.err.contains("--allow-fuse-device"), "{}", ran.err);
+
+    let (ran, hello) = crun_hello(
+        "hello-claimed-fuse-device",
+        &["--capability", "fuse-device=true"],
+    );
+    assert_eq!(ran.status(), code(2), "{}", ran.err);
+    let said = "--capability: fuse-device is detected and cannot be set";
+    assert!(ran.err.contains(said), "{}", ran.err);
+    assert_eq!(hello, Value::Null);
+}
+
 /// The answers of a kernel that has none of the system calls of a job's layers and mounts.
 fn no_calls() -> [(&'static str, std::io::Result<()>); 4] {
     let missing = || Err(std::io::Error::from_raw_os_error(libc::ENOSYS));
@@ -435,6 +479,7 @@ fn host_start() -> crate::support::Reply {
         kind: Default::default(),
         isolation: Isolation::Host,
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

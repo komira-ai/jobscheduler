@@ -15,9 +15,11 @@ const TREE_B: &str = "/Volumes/store/fs/mount-provider/aa/r1/1";
 const OUT: &str = "/Volumes/work/out";
 const JOB: &str = "/private/var/js-mac-job/jobs/j1";
 
-/// The last eight lines of every profile, written out here on its own.
+/// The last ten lines of every profile, written out here on its own.
 const FLOOR_TEXT: &str = "(deny mach-register)
 (deny ipc-posix-shm-write-create)
+(deny ipc-posix-sem-create)
+(allow ipc-posix-sem-create (ipc-posix-name-prefix \"/mp-\"))
 (deny job-creation)
 (deny lsopen)
 (deny file-read* file-write* (subpath \"/private/var/protected/sfanalytics\") (subpath \"/private/var/protected/trustd/private\"))

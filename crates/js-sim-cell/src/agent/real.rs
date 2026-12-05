@@ -98,6 +98,7 @@ impl RealAgent {
             },
             allow_host_jobs: false,
             allow_fuse_jobs: false,
+            allow_fuse_device: false,
             mounts,
             scratch,
             files: None,

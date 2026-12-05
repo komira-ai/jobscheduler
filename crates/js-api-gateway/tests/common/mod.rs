@@ -435,6 +435,7 @@ pub fn spec() -> JobSpec {
             }),
             isolation: js_proto::v1::Isolation::Unspecified.into(),
             xcode: String::new(),
+            fuse_device: false,
         }),
         wall_limit_seconds: Some(3600),
         network: NetworkLevel::AllowList.into(),

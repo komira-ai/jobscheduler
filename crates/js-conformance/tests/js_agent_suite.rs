@@ -207,6 +207,7 @@ impl JsAgent {
             },
             allow_host_jobs: false,
             allow_fuse_jobs: false,
+            allow_fuse_device: false,
             mounts: MountRoots::new(&[]).unwrap(),
             scratch: ScratchRoot::open(scratch.path()).unwrap(),
             files: None,
@@ -400,6 +401,7 @@ fn job_start(job: &str, allocation: &str) -> JobStartSpec {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }

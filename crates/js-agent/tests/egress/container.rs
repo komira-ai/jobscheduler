@@ -177,6 +177,7 @@ impl ContainerHost {
             mounts: Vec::new(),
             devices: Vec::new(),
             fuse: false,
+            fuse_device: false,
             mounted_root: None,
             listen_ports: Vec::new(),
         }

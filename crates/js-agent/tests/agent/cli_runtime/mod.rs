@@ -166,6 +166,7 @@ pub fn spec(run_id: &str) -> RunSpec {
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels,
         bundle: None,
         network: Default::default(),

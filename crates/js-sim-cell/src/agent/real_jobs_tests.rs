@@ -116,6 +116,7 @@ fn start_of(job: &str, allocation: &str) -> Command {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }))
