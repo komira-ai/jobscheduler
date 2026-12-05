@@ -1,7 +1,7 @@
 //! A restart: the containers a previous process labelled are taken over, listed first,
 //! and a start for one of them is not a new run.
 
-use js_agent::lifecycle::label;
+use js_agent::lifecycle::{Event, label};
 use js_agent_wire::limits::MAX_HELD;
 use js_agent_wire::{HeldRun, HeldState, Outcome};
 
@@ -313,19 +313,18 @@ fn a_container_that_cannot_be_removed_holds_what_its_labels_booked() {
 
 /// Asserts that a restart adopts the oldest containers first, and those that have exited
 /// (whose results are held) before those that run, whatever order the runtime lists them
-/// in, so that an offer lowered since the last start evicts the newest jobs that no longer
-/// fit. Here the runtime lists the newest first; the offer holds two of four. It catches
+/// in, so that of two containers on one GPU the newer is evicted. Here the runtime lists
+/// the newest first, and `mid` and `new` book the GPUs `old` and `done` hold. It catches
 /// an adoption in listing order, which evicts the longest running job while keeping a
 /// newer one.
 #[test]
 fn adoption_keeps_exited_then_oldest_and_evicts_the_newest() {
     let mut h = Harness::new("adopt-order");
-    h.config.capacity.cpu_millis = 2000;
     let [new, mid, old, done] = [
-        h.fake.leak(&labels("new", ""), 1_000),
-        h.fake.leak(&labels("mid", ""), 5_000),
-        h.fake.leak(&labels("old", ""), 9_000),
-        h.fake.leak(&labels("done", ""), 100),
+        h.fake.leak(&labels("new", "1"), 1_000),
+        h.fake.leak(&labels("mid", "0"), 5_000),
+        h.fake.leak(&labels("old", "0"), 9_000),
+        h.fake.leak(&labels("done", "1"), 100),
     ];
     h.fake.exit("done", 0);
     let events = names(&h.restart().unwrap());
@@ -367,10 +366,11 @@ fn a_gpu_named_twice_is_not_a_booking() {
 /// Asserts that adopted bookings are checked against what the agent offers and against
 /// each other, in the order of adoption (all of one age here, so the order the runtime
 /// lists them): a second container on a GPU
-/// that is already booked, one on a GPU the machine does not offer, one that books more
-/// CPU than is left and one that books more memory than is left are each stopped and
-/// removed with a finding, while one that books exactly what is left is adopted. It
-/// catches an agent that over-commits the machine because a restart trusted its labels.
+/// that is already booked and one on a GPU the machine does not offer are each stopped and
+/// removed with a finding, while one that books more CPU than is left, one that books more
+/// memory than is left and one that books exactly what is left are adopted. It catches an
+/// agent that hands one GPU to two jobs because a restart trusted its labels, and one that
+/// evicts a running job over CPU or memory, which the job service packs by measured load.
 #[test]
 fn adopted_bookings_are_checked_against_the_offer_and_each_other() {
     let mut h = Harness::new("adopt-capacity");
@@ -381,9 +381,11 @@ fn adopted_bookings_are_checked_against_the_offer_and_each_other() {
     let a = h.fake.leak(&fits("a", "0"), 0);
     h.fake.leak(&fits("b", "0"), 0);
     h.fake.leak(&fits("c", "7"), 0);
-    h.fake
+    let d = h
+        .fake
         .leak(&set(&fits("d", ""), label::CPU_MILLIS, "3001"), 0);
-    h.fake
+    let e = h
+        .fake
         .leak(&set(&fits("e", ""), label::MEMORY_BYTES, "7516192769"), 0);
     let f = {
         let exact = set(&fits("f", "1"), label::CPU_MILLIS, "3000");
@@ -397,13 +399,13 @@ fn adopted_bookings_are_checked_against_the_offer_and_each_other() {
             "adopted a",
             "finding - unadoptable-container",
             "finding - unadoptable-container",
-            "finding - unadoptable-container",
-            "finding - unadoptable-container",
+            "adopted d",
+            "adopted e",
             "adopted f"
         ]
     );
-    assert_eq!(h.held(), ["a", "f"]);
-    assert_eq!(h.fake.existing(), [a, f]);
+    assert_eq!(h.held(), ["a", "d", "e", "f"]);
+    assert_eq!(h.fake.existing(), [a, d, e, f]);
     assert_eq!(h.life.free().cpu_millis, 0);
     assert!(h.life.free().gpus.is_empty());
 }
@@ -464,7 +466,22 @@ fn a_container_on_a_gpu_an_adopted_job_holds_is_still_refused() {
         h.fake.leak(&sized("missing", "7", "1000", six_gib), 3_000),
         h.fake.leak(&sized("other", "1", "3000", six_gib), 1_000),
     ];
-    let events = names(&h.restart().unwrap());
+    let raw = h.restart().unwrap();
+    let messages: Vec<&str> = raw
+        .iter()
+        .filter_map(|event| match event {
+            Event::Finding(finding) => Some(finding.message.as_str()),
+            _ => None,
+        })
+        .collect();
+    let refused = |id: &str| {
+        format!(
+            "container {id}: one of its GPUs is not offered or is held by a job taken over; \
+             stopped and removed"
+        )
+    };
+    assert_eq!(messages, [refused(&second), refused(&missing)]);
+    let events = names(&raw);
     assert_eq!(
         events,
         [
