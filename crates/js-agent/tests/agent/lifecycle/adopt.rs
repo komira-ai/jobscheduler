@@ -408,6 +408,79 @@ fn adopted_bookings_are_checked_against_the_offer_and_each_other() {
     assert!(h.life.free().gpus.is_empty());
 }
 
+/// `labels(run, gpus)` booking `cpu` millicores and `memory` bytes.
+fn sized<'a>(
+    run: &'a str,
+    gpus: &'a str,
+    cpu: &'a str,
+    memory: &'a str,
+) -> Vec<(&'static str, &'a str)> {
+    set(
+        &set(&labels(run, gpus), label::CPU_MILLIS, cpu),
+        label::MEMORY_BYTES,
+        memory,
+    )
+}
+
+/// Asserts that a hand-over keeps every running job whatever their CPU and memory bookings
+/// add up to, as `admit` sums neither: the job service packs a host by measured load, so
+/// the bookings of the jobs it placed may pass the offer (4 CPUs and 8 GiB here). Two
+/// containers of 3 CPUs and 6 GiB each, which pass it together, and a third that books more
+/// than the whole offer (5 CPUs and 9 GiB, as after an offer lowered since the last
+/// start), are all adopted: nothing is stopped or removed, no finding is made, and what is
+/// free reads 0 rather than wrapping. It catches a restart that evicts the running jobs a
+/// busy host was packed with past the sum of their bookings.
+#[test]
+fn a_handover_adopts_running_jobs_whose_cpu_and_memory_bookings_pass_the_offer() {
+    let mut h = Harness::new("adopt-packed");
+    let six_gib = "6442450944";
+    let [a, b, c] = [
+        h.fake.leak(&sized("a", "", "3000", six_gib), 9_000),
+        h.fake.leak(&sized("b", "", "3000", six_gib), 5_000),
+        h.fake.leak(&sized("c", "", "5000", "9663676416"), 1_000),
+    ];
+    let events = names(&h.restart().unwrap());
+    assert_eq!(events, ["adopted a", "adopted b", "adopted c"]);
+    assert_eq!(h.held(), ["a", "b", "c"]);
+    assert!(h.fake.stops().is_empty(), "no running job is stopped");
+    assert_eq!(h.fake.existing(), [a, b, c]);
+    let free = h.life.free();
+    assert_eq!((free.cpu_millis, free.memory_bytes), (0, 0));
+}
+
+/// Asserts that GPUs still refuse an adoption when CPU and memory no longer do: on a host
+/// whose CPU and memory bookings are already past the offer, a container on a GPU a
+/// container taken over before it holds, and one on a GPU the machine does not offer, are
+/// each stopped and removed with an `unadoptable-container` finding, while one on the other
+/// offered GPU is adopted. It catches two jobs handed one device, and a job kept on a
+/// device the host no longer has.
+#[test]
+fn a_container_on_a_gpu_an_adopted_job_holds_is_still_refused() {
+    let mut h = Harness::new("adopt-gpu-held");
+    let six_gib = "6442450944";
+    let [first, second, missing, other] = [
+        h.fake.leak(&sized("first", "0", "3000", six_gib), 9_000),
+        h.fake.leak(&sized("second", "0", "3000", six_gib), 5_000),
+        h.fake.leak(&sized("missing", "7", "1000", six_gib), 3_000),
+        h.fake.leak(&sized("other", "1", "3000", six_gib), 1_000),
+    ];
+    let events = names(&h.restart().unwrap());
+    assert_eq!(
+        events,
+        [
+            "adopted first",
+            "finding - unadoptable-container",
+            "finding - unadoptable-container",
+            "adopted other"
+        ]
+    );
+    assert_eq!(h.held(), ["first", "other"]);
+    let stopped: Vec<String> = h.fake.stops().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(stopped, [second, missing]);
+    assert_eq!(h.fake.existing(), [first, other]);
+    assert!(h.life.free().gpus.is_empty());
+}
+
 /// The containers `n0000`, `n0001`, ... taken over before the entries reach what a heartbeat
 /// lists: an entry at a five-byte id weighs 67 bytes, and 366 of them fit the 24,576 the
 /// entries may take.
