@@ -24,21 +24,22 @@ Relation to other pages:
   page says which keys the Linux agent reports and from what (section 1.4).
 - komira-ai/jobscheduler#1413 (`blackbox-runner-without-root.md`, on its branch) solves the same problem with a
   nested runtime in a container. It stays open as the fallback until the first suite passes in a VM (section 5,
-  step 7).
+  step 6).
 - [kbf-on-js-agent.md](kbf-on-js-agent.md) section 11 ("Firecracker (Linux, later)") lists the prerequisites of a
   Firecracker run. This page is the design of those prerequisites for the agent's own VM lease.
 
-Basis of each claim: **Measured** (read on the farm's Linux nodes, read-only, as an ordinary user), **Read** (code on
+Basis of each claim: **Measured** (on the farm's Linux nodes), **Read** (code on
 `main`, file and line named), **Sourced** (an upstream document, URL named), **UNVERIFIED** (nobody has shown it
-yet; the step that settles it is named). Section 7 lists the UNVERIFIED claims together.
+yet; the step that settles it is named). Section 8 lists the UNVERIFIED claims together. Measured claims about
+booting VMs come from one probe run as root on one node (section 4); the others were read as an ordinary user.
 
 ## 1. End state
 
 ### 1.1 What a client books
 
 A client books a VM with the fields of a job it already sends, plus one additive field. The job API has no VM field
-today: `Constraints.exec` is `container` or `sandbox-exec` (`crates/js-proto/proto/jobscheduler/v1/job.proto:9`,
-`crates/js-types/src/job.rs:42`), and the job service always starts the agent's own runtime
+today: `Constraints.exec` is `container` or `sandbox-exec` (`crates/js-proto/proto/jobscheduler/v1/job.proto:10`
+and `:91`, `crates/js-types/src/job.rs:43`), and the job service always starts the agent's own runtime
 (`crates/js-lease-server/src/job_start.rs:344`, `kind: Default::default()`). The field is the one
 [vm-backend.md](vm-backend.md) ("`JobSpec`: additive fields") already designs; this page builds it for both
 operating systems.
@@ -71,7 +72,7 @@ The result is the result every job already gets (`JobResult`, `job.proto:601`), 
   (komira-ai/jobscheduler#1186) and stay later work.
 - **Output files.** The declared outputs, copied into the job's read-write mount, where a container job would have
   written them ([vm-backend.md](vm-backend.md) lifecycle step 7, komira-ai/jobscheduler#1187). Whether kbf reads them
-  from there for a farm action as it does for a container action is **UNVERIFIED**; step 4 of section 5 settles it.
+  from there for a farm action as it does for a container action is **UNVERIFIED**; step 3 of section 5 settles it.
 
 ### 1.3 What a black-box Buck2 target writes
 
@@ -98,13 +99,15 @@ which changes rarely, and the inputs are the code of the commit under test.
 
 ### 1.4 Which hosts offer VMs
 
-A Linux agent offers VMs only when its operator turns the backend on (the flag `--vm-store`, off by default, step 3)
-and its start probe passes. The probe runs once at agent start, reads only, and checks:
+A Linux agent offers VMs only when its operator turns the backend on (the flags `--vm-store` and `--vm-driver`, the
+absolute path of `js-vmm`; both off by default, step 2)
+and its start check passes. The check runs once at agent start, reads only, and checks that:
 
 - `/dev/kvm` opens and answers `KVM_GET_API_VERSION` with 12;
 - cgroup v2 is mounted and the agent's lease parent delegates `memory`, `cpu` and `pids`;
 - the Firecracker and jailer binaries named in the store's manifest exist and match their SHA-256;
-- the fixed VM user exists (section 2.2).
+- the fixed VM user exists (section 2.2);
+- the cgroup root holds no cgroup named `firecracker`, the one the jailer would move Firecracker into (2.3).
 
 When it passes, the hello reports the keys that exist for the Mac today (`crates/js-agent/src/vm/mod.rs:131-140`)
 plus the image list: `vm.slots` (section 1.5), `vm.max_cpus`, `vm.max_mem_gib`, and one `vm.image` entry per guest
@@ -128,7 +131,7 @@ the constant, and its own accounting still refuses a start that does not fit wit
 ### 2.1 One run, end to end
 
 1. The scheduler places a `vm` lease on a host that reports `vm.slots` and the image's digest.
-2. The job service sends a start with `kind: vm` and the image (step 4 of section 5).
+2. The job service sends a start with `kind: vm` and the image (step 3 of section 5).
 3. The agent admits it (`admit_vm`), takes a slot, creates the lease's cgroup with the Vm policy (section 2.3), and
    hands the run to its VM runtime thread (`crates/js-agent/src/vm/runtime.rs`).
 4. The runtime calls the driver: `clone_base`, `boot`, `wait_ready`, `run_command`, `collect`, then always `stop`
@@ -147,31 +150,41 @@ of `js_vm_lease::protocol` (`crates/js-agent/src/vm/helper.rs`). Linux uses the 
 protocol. Only the helper's body is new:
 
 - `js-vmm lease` on Linux today is a stub that exits with "VM leases run on macOS only"
-  (`crates/js-vmm/src/app.rs:241-252`). It gets a Linux `SystemDriver` beside the Mac one
-  (`crates/js-vmm/src/lease_system.rs`), with the same store layout (`<store>/base/`, `<store>/runs/<name>/`).
+  (`crates/js-vmm/src/app.rs:241-252`). On Linux it gets its own `VmDriver` implementation
+  (`crates/js-vmm/src/lease_linux.rs`). The Mac's `SystemDriver<S>` and its `System` seam
+  (`crates/js-vmm/src/lease_system.rs`, `crates/js-vmm/src/system.rs`) are built on `clonefile`, a machine
+  identifier and virtiofs shares. The Linux driver keeps the same store layout (`<store>/base/`,
+  `<store>/runs/<name>/`), reuses `DriverTiming`, and has its own seam for the processes (jailer, Firecracker) and
+  the disk tools.
 - `system_driver` in the agent (`crates/js-agent/src/vm/mod.rs:174`, macOS only, and an error elsewhere at line
   185) returns the `HelperDriver` on Linux too.
 - The helper runs as root, as the agent does on Linux (`packaging/js-agent/js-agent.service`). It does not run
   Firecracker itself: it runs Firecracker's jailer, which needs root to build the jail and then drops it.
 
-The helper starts each VM with (Sourced: https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md):
+The helper is one process per VM. It moves itself into the lease's cgroup (2.3) before it starts the jailer, so
+the jailer and Firecracker start inside that cgroup, as the probe showed for a service's cgroup (section 4). The
+helper writes the VM's configuration into the jail as `vm.json`, as the probe did, and starts each VM with
+(Sourced: https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md):
 
 ```text
 jailer --id <run name> --exec-file <store>/bin/firecracker
        --uid <jsvm uid> --gid <jsvm gid>
        --chroot-base-dir <store>/jail
-       --cgroup-version 2 --parent-cgroup <the lease cgroup, relative to /sys/fs/cgroup>
+       --cgroup-version 2
        --new-pid-ns
-       -- --api-sock api.sock
+       -- --no-api --config-file vm.json
 ```
 
 The jailer clears its environment, copies the Firecracker binary into `<store>/jail/firecracker/<id>/root`, makes a
 `/dev/kvm` node in that jail, enters a new mount namespace with `pivot_root` into the jail, chowns the jail to the
 given uid and gid, drops to them, and execs Firecracker (jailer.md, "Jailer Operation"). `--new-pid-ns` puts
-Firecracker in a PID namespace of its own. The helper then configures the VM through the API socket inside the jail:
-the kernel, the root disk, the per-run disks (2.5), the machine (`vcpu_count`, `mem_size_mib`), the vsock device,
-and no network device and no balloon device. It starts the instance and waits for the guest agent (2.4) within the
-ready timeout (`DriverTiming`, 300 s, `crates/js-vmm/src/lease_system.rs`).
+Firecracker in a PID namespace of its own; the probe ran without it, so it is **UNVERIFIED** on our hosts (section
+8). `vm.json` names the kernel, the root disk, the per-run disks (2.5), the machine (`vcpu_count`, `mem_size_mib`)
+and the vsock device, and no network device and no balloon device. With `--no-api` there is no API socket: the VM
+is fixed from its start. The kernel command line is the probe's: `console=ttyS0 reboot=k panic=1 pci=off quiet
+loglevel=1`. `reboot=k` makes Firecracker exit when the guest reboots or powers off, which is how a run ends (2.8).
+The seed token is not on the command line (2.4). The helper waits for the guest agent (2.4) within the ready
+timeout (`DriverTiming`, 300 s, `crates/js-vmm/src/lease_system.rs`, shared with the Mac driver).
 
 **One fixed uid.** Every VM on a host runs as the same unprivileged user, `jsvm`, which the js-agent package
 creates. Firecracker's own advice is a unique uid and gid for each Firecracker process
@@ -181,9 +194,9 @@ other's jail), the PID namespace (it cannot see the other's processes) and Firec
 3.3); the shared uid alone would not. This is the chosen trade-off for the first users, which are our own suites. A
 uid per slot is the change before agent sessions run code we do not write (section 3.4).
 
-**Fallbacks behind the same driver.** If the probe (section 4) shows Firecracker cannot serve, the helper's body
-changes and nothing above it does: Cloud Hypervisor (needs host kernel 6.8 or newer, README of
-https://github.com/cloud-hypervisor/cloud-hypervisor; our hosts run 7.0, Measured) or crosvm
+**Fallbacks behind the same driver.** Firecracker served on the probed node (section 4). If a later measurement on
+another host shows it cannot, the helper's body changes and nothing above it does: Cloud Hypervisor (needs host kernel 6.8 or newer, README of
+https://github.com/cloud-hypervisor/cloud-hypervisor; the probed node runs 7.0, Measured; other hosts' kernels are not measured) or crosvm
 (https://github.com/google/crosvm, a BSD-style licence). Neither has Firecracker's jailer; the helper would build the
 chroot, namespaces and uid drop itself.
 
@@ -196,20 +209,30 @@ policy for a job, B14). A VM lease gets a third policy, `Vm`:
 - **Memory: no limit.** As `TrackedMemory`: no `memory.max`, no `memory.high`, no `swap.max` (B14). A VM cannot
   grow past its booking by construction (section 3.1), so no kernel limit is needed.
 - **`memory.oom.group = 1`**, as every lease today (`cgroup.rs:305-306`): if the host's slice backstop ever kills in
-  the lease, it kills the whole VMM, not one thread of it.
+  the lease, it kills every process in it, the VMM and its helper together, not one thread. The run then ends as a
+  lost helper, not `out_of_memory`, and the rescue of 2.8 cleans up.
 - **CPU:** `cpu.weight` from the booking, as every lease (`cpu_millis / 10`).
-- **A leaf.** With `--cgroup-version 2` and no `--cgroup` value, the jailer makes no cgroup of its own: "the jailer
-  will move the process to the specified cgroup", the `--parent-cgroup` one. The move fails when that cgroup has a
-  domain controller in its `cgroup.subtree_control` ("no internal process constraint"), and "if the cgroup specified
-  with --parent-cgroup does not exist, the jailer does not move the process to any cgroup and proceeds without
-  error" (jailer.md, `--parent-cgroup`). So the Vm policy writes
-  `+cpu +memory +pids` to the parent's `subtree_control`, never the leaf's, and the helper checks after the start that
-  `/proc/<firecracker pid>/cgroup` names the lease's leaf. A mismatch is `vm-clone-failed` and the VM is destroyed.
+- **The VMM inside the lease, by start.** A lease cgroup is not a leaf: `create_with` writes `+cpu +memory +pids` to
+  its own `cgroup.subtree_control` (`cgroup.rs:304`), and under cgroup v2 such a cgroup holds no processes. So the
+  Vm policy also makes one child, `<lease>/vmm`, and the processes live there. The child's path travels on the
+  `boot` call: `VmDriver::boot` gains an optional cgroup path, and the protocol's `Boot` request an optional `cgroup`
+  field (additive; the Mac helper ignores it). On `Boot` the helper, which runs as root, first moves itself into the
+  child (it writes `0` to its `cgroup.procs`), then starts the jailer, so the jailer and Firecracker start inside
+  it. A helper that never boots a VM, such as the one the rescue starts for `leftovers`, `stop` and `destroy`
+  (2.8), never enters a lease cgroup. With `--cgroup-version 2` and no `--cgroup` value, the jailer makes no
+  cgroup of its own. It moves the process only into an existing `--parent-cgroup`, whose default is the program's
+  name, `firecracker` (jailer.md, `--parent-cgroup`). The probe started the jailer inside a systemd service's cgroup
+  with `--cgroup-version 2` and no cgroup values, and Firecracker stayed in that cgroup (section 4). That a helper
+  which moved itself into a lease's child cgroup gets the same is **UNVERIFIED** (section 8). So after the start the
+  helper checks that `/proc/<firecracker pid>/cgroup` names the child. A mismatch is `vm-clone-failed`, and the VM
+  is destroyed. The store's manifest pins the jailer, and the agent's start check refuses a host whose cgroup root
+  has a `firecracker` cgroup (1.4). The lease's own files (`memory.current`, `cpu.stat`, `cgroup.kill`) cover the
+  child, so everything below reads and acts on the lease cgroup.
 - **Usage.** A VM run reports no cgroup and no usage today: the VM runtime keeps the `Runtime` trait's defaults, and
-  the split runtime routes a VM run's `cgroup` and `usage` to it (`crates/js-agent/src/vm/split.rs:141,267`); on Linux it returns the lease cgroup, so a VM's CPU and memory use are reported as a
-  container's are.
+  the split runtime routes a VM run's `cgroup` and `usage` to it (`crates/js-agent/src/vm/split.rs:141,267`).
+  On Linux it returns the lease cgroup, so a VM's CPU and memory use are reported as a container's are.
 
-The actions cgroup path is plumbed into crun alone (`crates/js-agent/src/crun/settings.rs:22`); step 3 plumbs the
+The actions cgroup path is plumbed into crun alone (`crates/js-agent/src/crun/settings.rs:22`); step 2 plumbs the
 same settings into the VM runtime, so the lease cgroup sits where every lease's does, under the agent's slice.
 
 ### 2.4 The guest channel: vsock to `js-guest-wire`
@@ -217,13 +240,13 @@ same settings into the VM runtime, so the lease cgroup sits where every lease's 
 The guest agent is `kbf-guest` (`crates/js-guest`), and the protocol is `js-guest-wire` version 1 (`Hello` with a
 32-byte token, `Run`, `Kill`; `Ready`, `Refused`, `Started`, `Exited`). On the Mac the guest dials the host's vsock
 port 5002 and the helper bridges that connection to `runs/<name>/exec.sock` (`EXEC_PORT`, `lease_system.rs`). Linux
-keeps the protocol and the port. Three parts of the guest agent change:
+keeps the protocol and the port. Four parts of the guest agent change:
 
 - **The Linux vsock dial.** Firecracker hands a connection the guest makes to host port `P` to the Unix socket
   `<uds_path>_P` on the host (https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md,
   "guest-initiated connections"). The helper listens on `<jail>/v.sock_5002` and bridges it as the Mac helper
   bridges its socket. In the guest, `crates/js-guest/src/vsock.rs` builds the macOS `sockaddr_vm` (with `sa_len`
-  first), which is wrong on Linux; step 3 adds the Linux layout (`svm_family` first, CID 2 for the host). The guest
+  first), which is wrong on Linux; step 2 adds the Linux layout (`svm_family` first, CID 2 for the host). The guest
   server listens on a Unix socket only today (`crates/js-guest/src/server.rs:35-37`, vsock "planned").
 - **A run path that may be root.** `kbf-guest` refuses to run as root on every system
   (`crates/js-guest/src/session.rs:34`, `refuse_root`). In a Linux VM the command must run as root (the suites need
@@ -235,22 +258,27 @@ keeps the protocol and the port. Three parts of the guest agent change:
   reads it at start from the block device, readable by root only. The token is not put on the kernel command line,
   which any guest process reads in `/proc/cmdline`.
 
+- **The reboot that ends a run.** When the command has ended, its `stdout`, `stderr` and declared outputs are on
+  `/outputs` and the `Exited` frame is sent, `kbf-guest` unmounts `/outputs` and runs `systemctl reboot`, as the
+  probe's guest did (section 4). With `reboot=k` Firecracker then exits (2.8).
+
 The guest runs one command per boot (`Refusal::AlreadyRan`), as today.
 
 ### 2.5 Inputs, outputs and logs without virtio-fs
 
 Firecracker has no virtio-fs; the Mac driver reads stdout and stderr from the outputs share
-(`lease_system.rs`, `collect`). On Linux every transfer is a block device that the host never mounts:
+(`lease_system.rs`, `collect`). On Linux every transfer is a block device that the host never mounts. The probe booted one read-write root drive
+only, so the disks below are **UNVERIFIED** (section 8):
 
 - **Inputs disk** (read-only): the helper makes an ext4 image of the run's inputs with `mkfs.ext4 -d <dir>` (a
   regular file, no root and no mount needed) and attaches it read-only. The guest mounts it at `/inputs`.
 - **Outputs disk** (read-write): a sparse file of a fixed size (a store setting) that the guest agent formats and
   mounts at `/outputs` at start. The guest agent writes the command's `stdout` and `stderr` there, as it writes them
   to the outputs share on the Mac, and copies the declared outputs there when the command ends.
-- **Collect after stop.** The disk is consistent only after the guest has unmounted it. So on Linux the driver's
-  `collect` first shuts the guest down (2.8), then reads the disk. The guest is untrusted, so the host never mounts
+- **Collect after the guest's reboot.** The disk is consistent only after the guest has unmounted it. So on Linux the driver's
+  `collect` first waits for the guest's own reboot to end Firecracker (2.8), then reads the disk. The guest is untrusted, so the host never mounts
   its disk in the host kernel: the helper reads it with a userspace ext4 reader (e2fsprogs' `debugfs -R rdump`, or a
-  Rust reader; step 3 chooses and tests against corrupted images), as the `jsvm` user, with the tail and transfer
+  Rust reader; step 2 chooses and tests against corrupted images), as the `jsvm` user, with the tail and transfer
   bounds of vm-backend.md ("The guest channel": frames and archives bounded).
 
 ### 2.6 The writable root per lease
@@ -263,9 +291,9 @@ Every run needs a root file system it may write and that nobody else sees. Two w
 - **Copy**: a full copy of the image's root per run. The hosts' ext4 has no reflink (Measured), so it is a real copy
   of every byte, and one node's root file system is 96% full (Measured).
 
-The probe measures the free space of the store's file system, whether a reflink copy works, and the time of a full
-copy of the probe's root image (section 4, check 8). The rule: copy when a reflink copy works; otherwise overlay.
-On today's hosts that is the overlay.
+The driver uses the overlay (**UNVERIFIED**: the probe booted a plain read-write root, section 8). A copy costs the whole root image's size on every run, on file systems that cannot
+share blocks and have little space left. The probe copied a 2 GiB root per VM; one copy per run is fine for one
+VM, but not for every VM on a host.
 
 ### 2.7 The guest image as a Buck2 target
 
@@ -276,34 +304,53 @@ of the manifest.
 - **The kernel.** A pinned upstream kernel (6.1 or 6.18, the guest versions Firecracker supports,
   https://github.com/firecracker-microvm/firecracker/blob/main/docs/kernel-policy.md), configured from Firecracker's
   published guest config (`resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config` or `...-6.18.config`) plus a
-  fragment that the suites need and the step 2 test checks is set: cgroup v2 with the memory, cpu and pids
+  fragment that the suites need and the step 1 test checks is set: cgroup v2 with the memory, cpu and pids
   controllers, `CONFIG_OVERLAY_FS`, `CONFIG_FUSE_FS`, `CONFIG_USER_NS`, `CONFIG_VIRTIO_VSOCKETS`, `CONFIG_EXT4_FS`.
-  Whether the published config already has each of them is **UNVERIFIED**; step 2 reads it.
+  Whether the published config already has each of them is **UNVERIFIED**; step 1 reads it.
 - **The root file system.** An ext4 image made with `mkfs.ext4 -d` (no root, no mount, no loop device) from a pinned
   base distribution with systemd, the `kbf-guest` binary and its unit (`--root-guest`, the seed disk, `/inputs`,
-  `/outputs`), crun, and the overlay unit of 2.6. Which base distribution is a step 2 choice; Firecracker's own CI
-  root is a minimal Ubuntu, whose init system is **UNVERIFIED** (getting-started.md does not name it).
+  `/outputs`), crun from the distribution, and the overlay unit of 2.6. The serial console stays quiet (kernel
+  `quiet` and no console output from systemd): full console output cost about 0.7 s of boot in the probe
+  (section 4). Firecracker's CI root image, Ubuntu 24.04 with systemd 255, booted in the probe and is the starting
+  base; step 1 pins it or a distribution image of the same release.
 - **Delivery.** A host holds the images it serves in `<store>/base/<name>@sha256:<hex>/`, read-only to the agent
   (vm-backend.md, "Base images"). The js-agent package installs the images a release names; a start for another
-  digest is placed elsewhere or refused `image-unavailable` (open question 2).
+  digest is placed elsewhere or refused `image-unavailable` (open question 1).
 
 ### 2.8 Stop, crash and the sweep
 
-- **Stop.** The helper asks the guest to shut down (Firecracker's `SendCtrlAltDel` action through the API socket),
-  waits the stop grace (`DriverTiming`, 60 s), then writes `1` to the lease cgroup's `cgroup.kill`
-  (`LeaseCgroup::kill`, `crates/js-contain/src/cgroup.rs:439`). That ends Firecracker and every thread of it at once.
-- **Destroy.** The helper removes `<store>/runs/<name>/` and `<store>/jail/firecracker/<name>/` (the jail's
-  `/dev/kvm` node, the per-run disks), then the agent removes the lease cgroup. A destroy that fails taints the host,
-  as a failed container removal does today (`crates/js-agent/src/lifecycle/machine/cleanup.rs:320-325`, through
+- **The end of a run.** The guest runs one command per boot. When the command has ended and its outputs are on
+  the outputs disk, the guest agent reboots the guest (2.4), and with `reboot=k` Firecracker exits. In the probe,
+  the guest's own `systemctl reboot` ended Firecracker with exit 0 (section 4).
+- **Stop.** To stop a run early, the runtime has the existing `Kill` frame sent (`VmDriver::kill`, 2.4): the command
+  ends, and the guest reboots as above. The runtime's own grace is the wait for the guest to obey. When it has
+  passed, the runtime calls `stop`, and the helper sends `SIGKILL` to Firecracker at once if it still runs; the stop
+  grace of `DriverTiming` bounds only the wait for Firecracker to end after it. Firecracker is the first process of its own PID namespace, which ends every process in it
+  (**UNVERIFIED**: the probe did not run `--new-pid-ns`, section 8). A run ended this way keeps its exit status but
+  may lose its output files, since the outputs disk was not unmounted. The helper never writes the lease's
+  `cgroup.kill`, since it lives in the same cgroup. Once Firecracker has
+  ended, `stop` deletes the run's jail directory, `<store>/jail/firecracker/<name>/`. The jailer leaves `dev/kvm`,
+  `dev/net/tun`, `dev/userfaultfd` and `dev/urandom` in it, all owned by the VM uid (section 4). Left in place, these
+  device nodes would let any later process of that uid open `/dev/kvm`, outside any jail. `stop` reports a jail it
+  cannot delete as a failed step, and the cleanup order of vm-backend.md keeps the slot booked.
+- **Destroy.** The helper removes `<store>/runs/<name>/` (the per-run disks) and any jail directory `stop` left, then
+  the helper ends. The agent is outside the lease cgroup. It writes `1` to the lease cgroup's `cgroup.kill`
+  (`LeaseCgroup::kill`, `crates/js-contain/src/cgroup.rs:439`) in case anything is left, and removes the cgroup.
+  When a `stop` or `destroy` call fails or gets no answer, the agent writes `cgroup.kill` first: that ends the
+  helper and the VMM together. It then goes through the rescue below, whose helper never boots and so stays outside
+  every lease cgroup; it finds the VMM gone. A destroy that fails
+  taints the host, as a failed container removal does today (`crates/js-agent/src/lifecycle/machine/cleanup.rs:320-325`, through
   `Runtime::remove`).
 - **A helper that dies.** The VMM lives on in the lease cgroup. The runtime's rescue calls `leftovers()`, then `stop`
-  and `destroy` for each (`crates/js-agent/src/vm/runtime.rs:289-300`, `worker.rs:310-325`); `stop` reaches it
-  through the cgroup recorded in `runs/<name>/spec.json`.
+  and `destroy` for each (`crates/js-agent/src/vm/runtime.rs:289-300`, `crates/js-agent/src/worker.rs:310-325`).
+  The agent writes the `cgroup.kill` of the lease cgroup first. The new helper never boots, so it stays outside the
+  lease cgroup, and it deletes the jail and the run. A host-slice OOM kill (`memory.oom.group`) ends the helper with the
+  VMM, and the same rescue applies.
 - **An agent that restarts.** A VM does not survive its agent (vm-backend.md, restart sweep). At start, before the
-  first heartbeat, the agent's sweep (`worker.rs:817-819`) lists the runs in the store, kills each one's cgroup and
-  destroys it, and reports none as held.
+  first heartbeat, the agent's sweep (`crates/js-agent/src/worker.rs:817-819`) lists the runs and the jail directories in the store,
+  kills each run's cgroup, deletes every jail directory, destroys every run, and reports none as held.
 - **Updates.** The update hook drains VM leases only on macOS today (`crates/js-agent/src/update_hook/machine.rs:307`
-  and `313`, `vms_of`); step 3 makes it drain them on Linux when the backend is on.
+  and `313`, `vms_of`); step 2 makes it drain them on Linux when the backend is on.
 
 ### 2.9 The Mac path
 
@@ -317,26 +364,31 @@ change above is either a Linux body behind a `cfg`, or an additive flag the Mac 
 
 A VM's guest RAM is fixed in the VMM configuration at boot (`mem_size_mib`). The VM has no balloon device and no
 memory hotplug, so the guest can never use more host memory than that. Firecracker states its own overhead as at
-most 5 MiB per VM (https://github.com/firecracker-microvm/firecracker/blob/main/SPECIFICATION.md). So:
+most 5 MiB per VM (https://github.com/firecracker-microvm/firecracker/blob/main/SPECIFICATION.md). The probe
+(section 4) showed guest RAM charged to the VM's cgroup: 1977 to 1984 MiB after a 2048 MiB guest wrote 1800 MiB.
+It also showed that memory the guest frees stays charged. So:
 
 - The lease books guest RAM plus the VMM's overhead allowance, and the agent sizes the guest as the booking minus the
-  allowance. Today `size_of` makes the guest's memory equal to the booking (`runtime.rs:108`); step 3 subtracts the
+  allowance. Today `size_of` makes the guest's memory equal to the booking (`runtime.rs:108`); step 2 subtracts the
   allowance, and refuses a booking below allowance plus a minimum guest.
-- The allowance is the overhead the probe measures (section 4, check 6), with headroom, set once in the agent.
+- The lease books the full guest RAM, never an estimate of what the guest will use: what the guest touches once
+  stays charged until the VM ends.
+- The allowance is 64 MiB, a first value and not a measured overhead. Firecracker states at most 5 MiB per VM, and
+  the probe's charged totals include the guest's own kernel and page cache, so they do not isolate the VMM's share.
+  The probe's notes estimate the overhead at under about 64 MiB. The allowance is set once in the agent and
+  revisited when a guest that touches all its RAM is measured (section 4, "Not yet measured").
 - No `memory.max`, `memory.high` or `swap.max` on the lease (B14). The host's one backstop stays the slice's
   `MemoryMax=` (`packaging/js-agent/deb/jobscheduler-slice.conf:32`).
 
-Guest RAM is charged to the cgroup of the process that touches it (the VMM's anonymous memory). The probe checks
-that it lands in the lease cgroup's `memory.current`. One part may not be bounded: the host's page cache of the
-disk files the VMM reads and writes is charged to the same cgroup. It is reclaimable, but it counts. If the probe
-shows the overhead grows with disk use and is not bounded, that is open question 1, not a kernel limit.
+The host's page cache of the disk files the VMM reads and writes is charged to the same cgroup. It is reclaimable,
+but it counts. If the full-RAM measurement shows the overhead growing with disk use, the allowance grows, and the
+answer is never a kernel limit on the lease.
 
 ### 3.2 CPU
 
-The guest gets the booked whole CPUs as vCPUs. The VMM's own threads (the API thread and the device thread) run in
-the same cgroup beside the vCPU threads and add a little CPU on top. The host's CPU slack setting (1.1 times, B14)
-covers that; the probe reads the VMM's CPU time during the run so a later page can check it (**UNVERIFIED** until
-then).
+The guest gets the booked whole CPUs as vCPUs. The VMM's own thread (the one that serves the devices) runs in
+the same cgroup beside the vCPU threads and adds a little CPU on top. The host's CPU slack setting (1.1 times, B14)
+covers that (**UNVERIFIED**: the measurement of many VMs at once, section 4, gives the VMM threads' CPU).
 
 ### 3.3 Security layers
 
@@ -348,7 +400,8 @@ From the guest outward:
    (https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md, "Threat containment").
 3. **The jailer**: Firecracker runs in a chroot after `pivot_root`, in its own mount and PID namespaces, as the
    unprivileged `jsvm` user, with a file descriptor limit (jailer.md).
-4. **The lease cgroup**: CPU weight, the memory accounting of 3.1, and `cgroup.kill` as the one way to end it.
+4. **The lease cgroup**: CPU weight, the memory accounting of 3.1, and `cgroup.kill`, which the agent writes after
+   destroy and for a VMM whose helper failed or is gone (2.8). A normal run ends with the guest's own reboot.
 
 The guest is untrusted on the host side, as on the Mac: every frame is bounded, the output disk is read in
 userspace, and no credential goes into a guest (vm-backend.md, "The guest channel").
@@ -362,87 +415,110 @@ components (our image, our suites, the code of our commits). It is a stated **bl
 code we do not trust: they need SMT off, core scheduling, or whole cores per VM, chosen with that work. KSM is off
 on the hosts (Measured), as the same page advises.
 
-## 4. The probe (P0)
+## 4. What a probe on one node measured
 
-The probe is a held script, `tools/held/vm-probe/vm_probe.sh`, run by hand on one node. It answers, before any code
-of section 5 step 2 or later is written, whether Firecracker serves on our hosts.
+A probe ran on one farm node, as root, with the owner's approval. It booted the VMs this page designs by hand, both
+with Firecracker run directly as root and through the jailer as one fixed unprivileged uid, and every check passed
+in both modes. Its setup:
 
-**What it changes.** It is a dry run by default: it reads the host and prints what it found and the run it would do,
-and changes nothing. With `--run` (as root) it boots one VM and writes only below `--out-dir` (the workspace scratch
-directory): a copy of the root image, the jail, the console log and the readings. It makes one cgroup directly under
-`--cgroup-parent` and removes it at the end. It creates no user (`--uid` must name an unused uid), installs
-nothing, loads no module and changes no host setting. `--out-dir` must not be mounted `nodev`: the
-jail's `/dev/kvm` node lives there. It removes no file; the owner removes `--out-dir` with the
-workspace's scratch tool afterwards.
+- **Host.** Broadwell (E5-4669 v4), Ubuntu 24.04, host kernel 7.0.0-43, `/dev/kvm`. Kernel 7.0 is outside the set of
+  host kernels Firecracker tests.
+- **VMM.** The Firecracker v1.18.0 release binaries (`firecracker` and `jailer`), checked against the release's
+  SHA-256 file.
+- **Guest.** Firecracker's CI guest kernel 6.18.62 and its CI Ubuntu 24.04 root image (systemd 255): 2 vCPUs,
+  2048 MiB, a 2 GiB ext4 root, no network device.
+- **Cgroup.** Each VM ran as a transient systemd service in `system.slice`, so Firecracker started inside that
+  service's cgroup. The jailer got `--cgroup-version 2` and no cgroup values, and the process stayed in that cgroup.
+  The service set `MemoryMax=` and `MemorySwapMax=0` as the probe's own safety cap. This design sets neither on a
+  lease (B14).
+- **Jailer user.** The jailer dropped to uid and gid 65534, with its chroot in a scratch directory.
 
-**What it needs.** A Firecracker release's `firecracker` and `jailer` binaries, a guest kernel (`vmlinux`) and a root
-image (ext4) with systemd, crun and socat. Firecracker's CI artifacts carry the first three; the root image for P0 is
-made by hand from Firecracker's CI root plus those packages, since the image target is step 2.
+What it found (Measured):
 
-**How it runs.** It writes a check script and a systemd unit into its copy of the root image with `debugfs -w` (no
-mount), makes a 4 KiB seed disk holding a random nonce, starts a socat listener on the jail's `v.sock_5002`, and
-starts the jailer as in 2.2 with Firecracker's `--config-file` and no API socket. The guest's unit runs as root at
-boot, prints one line `VMPROBE <check> ok|fail <detail>` per check on the serial console, and reboots, which ends
-Firecracker. The host side reads the cgroup while the guest holds memory.
+| What | Result |
+|---|---|
+| Firecracker on Broadwell and host kernel 7.0 | Boots: 5 boots, no VMM error. |
+| A systemd guest | Boots: `systemctl is-system-running` is `running`, no failed unit. |
+| Boot to the guest agent answering over vsock, on the host's clock from the service's start | 1494 to 1576 ms with a quiet serial console (kernel about 690 ms, user space about 800 ms, from `systemd-analyze`); 2297 ms with full console output. Through the jailer: 1575 ms. |
+| vsock round trip, host to guest agent | 0.10 to 0.26 ms on average over 200 round trips. |
+| In the guest, as root | cgroup v2 (`cpuset cpu io memory hugetlb pids`) with child cgroups; an overlay mount; `/dev/fuse` and a FUSE mount; an unprivileged user namespace; crun 1.14.1 runs a container. |
+| Guest RAM charged to the cgroup | `memory.current` 159 to 169 MiB once the guest is ready, and 1977 to 1984 MiB after the guest wrote 1800 MiB to a tmpfs. Memory the guest frees is not given back, since there is no balloon device. |
+| Stop | With `reboot=k` on the kernel command line, the guest's `systemctl reboot` ends Firecracker with exit 0, about 5 s into the run. No process and no cgroup is left. |
+| The jailer's leftovers | The jail directory is left behind with `dev/kvm`, `dev/net/tun`, `dev/userfaultfd` and `dev/urandom` in it, all owned by the VM uid. The driver deletes the jail directory on stop (section 2.8). |
 
-| # | Check | How | A failure means |
-|---|---|---|---|
-| 1 | Firecracker boots on Broadwell and kernel 7.0 | The console shows the guest's first line; the CPU model and the host's kernel release are recorded | The VMM cannot run here: try Cloud Hypervisor, then crosvm, behind the same driver; if neither boots, stop. |
-| 2 | A systemd guest boots | The guest's `/proc/1/comm` is `systemd` | A guest image fault (kernel config or root image), not the VMM: fix the image. |
-| 3 | The guest agent runs as root and completes a vsock round trip | The root unit reads the nonce from the seed disk, sends it to host port 5002 and gets it back; the host's listener saw the same nonce | No guest-to-host vsock: try the host-initiated form (`CONNECT 5002`), then Cloud Hypervisor (same hybrid vsock) or crosvm (`/dev/vhost-vsock`, present on the hosts, Measured). |
-| 4 | crun, FUSE and cgroup v2 work in the guest | `crun run` of a one-command bundle; `/dev/fuse` and `fuse` in `/proc/filesystems`; `/sys/fs/cgroup` is `cgroup2fs`; an overlay mount; `unshare --user` | Kernel config or root image: fix the image. |
-| 5 | Cold boot time to agent ready | From the jailer's start to the guest's `ready` line, on the host's clock | A figure only. Above 60 s, the lease start timeout and the suites' budget are revisited before step 3. |
-| 6 | Guest RAM is charged to the lease cgroup | The guest fills 512 MiB of its RAM; the host reads `memory.current` and `memory.peak` of the lease cgroup; the guest reports the RAM it uses; overhead = peak minus guest use | Not charged: the booking-by-construction of 3.1 fails; stop and ask. Overhead not bounded: open question 1. |
-| 7 | The jailer works on kernel 7.0 | The jailer ran with `--cgroup-version 2 --parent-cgroup`, Firecracker's process is in the probe's cgroup, runs as `--uid`, and has seccomp on (`Seccomp: 2`) | Fix the arguments if it is ours; else run Firecracker under the helper's own chroot and uid drop, or Cloud Hypervisor. |
-| 8 | Disk numbers for 2.6 | Free space of `--out-dir`'s file system, whether a reflink copy works within it, the time of the root image copy | Decides overlay or copy (2.6); no failure. |
+What this settles for the design:
 
-Every check's line and the measurements go to `summary.txt` in the run's own directory below `--out-dir`
-(`vmprobe-<seconds>/`); the script exits 0 only when checks 1 to 4, 6 and 7 passed and its cgroup was removed.
+- Firecracker boots on the probed node, a Broadwell host on kernel 7.0, so the driver starts from Firecracker with no
+  fallback (2.2). Other hosts are not measured; the start check of 1.4 refuses a host that cannot run it, and
+  komira-ai/jobscheduler#1413 stays open until the first suite passes in a VM.
+- The jailer works on kernel 7.0 when Firecracker starts inside the cgroup the jailer is started in, with
+  `--cgroup-version 2` and no cgroup values (2.3).
+- A VM configured from a config file with `--no-api` boots and ends with the guest's own reboot (2.2, 2.8). The
+  probe ran the jailer without `--new-pid-ns`, which this design adds (section 8).
+- Memory is bounded by construction (3.1), and a lease books its full guest RAM because freed memory is not returned.
+- The guest image keeps a quiet serial console (2.7).
+- The guest image installs crun from its distribution. The probe copied the host's crun and libyajl in.
+
+Not yet measured. These are the open measurements of this page:
+
+- **A guest that touches all its RAM**, which gives the exact VMM overhead. The probe did not isolate it: its charged
+  totals include the guest's kernel and page cache, and its notes estimate the overhead at under about 64 MiB. Until
+  then step 2 sets the allowance of 3.1 to 64 MiB as a first value.
+- **Many VMs at once on one host**, which also gives the CPU of the VMM threads (3.2).
+- **The boot time of a restore from a snapshot.** Snapshots are later work.
+- **The real guest agent and a guest image built as a Buck2 target.** The probe used a Python stand-in agent,
+  because `kbf-guest` refuses root today. Steps 1 and 2 build both, and the first suite (step 4) runs them.
 
 ## 5. Order of work
 
 One pull request per step. Each step writes its tests first, against the fake driver of `js-vm-lease`
-(`FakeDriver`, feature `fake`, `crates/js-vm-lease/src/fake.rs`, its tests `crates/js-vm-lease/tests/fake.rs`, and `crates/js-agent/tests/agent/vm/`), and runs
-no VM in a pull request check (B9).
+(`FakeDriver`, feature `fake`, `crates/js-vm-lease/src/fake.rs`, its tests `crates/js-vm-lease/tests/fake.rs`, and
+`crates/js-agent/tests/agent/vm/`), and runs no VM in a pull request check (B9). This page is the design; the probe
+of section 4 already answered whether Firecracker serves.
 
-1. **The probe.** `tools/held/vm-probe/vm_probe.sh`, with its Rust test (`crates/xtask/tests/vm_probe_script.rs`)
-   that runs it with stand-in tools. This pull request. The owner runs it on one node; its summary decides the rest.
-2. **The guest image target.** `images/vm-guest/`: the pinned kernel with the config fragment, the root image with
-   systemd, `kbf-guest` and crun, and the manifest. Tests: the fragment's options are set in the built config, and
-   the manifest names both files by digest.
-3. **The Linux driver and the agent.** The Linux `SystemDriver` in `js-vmm`, the Linux vsock layout and
-   `--root-guest` in `kbf-guest`, the seed and per-run disks, the `Vm` cgroup policy in `js-contain`, the slot count
-   from booked capacity, the memory allowance in `size_of`, `vms_of` on Linux, and the flag `--vm-store` on Linux
-   (off by default). Tests against `FakeDriver` and the `System` and `VmProcess` seams of `lease_system.rs`; the
-   real boot runs in the release's `blackbox` stage only.
-4. **The client side.** `JobSpec.runtime` and `JobSpec.vm` (additive, with the previous-release test of B8), the
+1. **The guest image target.** `images/vm-guest/`: the pinned kernel with the config fragment, the root image with
+   systemd, `kbf-guest` and crun, a quiet console, and the manifest. Tests: the fragment's options are set in the
+   built config, and the manifest names both files by digest.
+2. **The Linux driver and the agent.** The Linux `VmDriver` in `js-vmm` (`lease_linux.rs`, with the jail deleted on
+   stop and the helper's move into the `vmm` cgroup on `Boot`); the optional cgroup of `VmDriver::boot` and of the
+   protocol's `Boot` request, with a test that a `Boot` without it still parses; the Linux vsock layout,
+   `--root-guest` and the reboot at the end of a run in `kbf-guest`; the seed and per-run disks; the `Vm` cgroup
+   policy (with its `vmm` child) in `js-contain`; the slot count from booked capacity; the memory allowance in
+   `size_of`; `vms_of` on Linux; and the flags `--vm-store` and `--vm-driver` on Linux (off by default). Tests
+   against `FakeDriver` and the process and disk seams of the Linux driver; the real boot runs in the release's
+   `blackbox` stage only.
+3. **The client side.** `JobSpec.runtime` and `JobSpec.vm` (additive, with the previous-release test of B8), the
    start's `kind: vm` and image in `job_start.rs`, the placer's `vm` driver and `vms`, `vm.image` in the hello, kbf's
    `kbf-lease=vm`, and buildrules' `vm_image`.
-5. **The first suite.** The agent's jobs-mode black-box suite runs in a VM, as one target of `//:blackbox`.
-6. **hostkeeper's service-manager suite** in a VM, in hostkeeper's repository, with the same rule.
-7. **Close komira-ai/jobscheduler#1413**: the nested-runtime fallback is no longer needed.
+4. **The first suite.** The agent's jobs-mode black-box suite runs in a VM, as one target of `//:blackbox`.
+5. **hostkeeper's service-manager suite** in a VM, in hostkeeper's repository, with the same rule.
+6. **Close komira-ai/jobscheduler#1413**: the nested-runtime fallback is no longer needed.
 
 Later, and not designed here: agent sessions (many commands per VM, a persistent disk, the SMT decision of 3.4,
 snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 
 ## 6. Decisions made on this page
 
-- The VM lease uses no memory limit (B14): it books guest RAM plus a measured overhead, and the guest cannot grow.
+- The VM lease uses no memory limit (B14): it books guest RAM plus an overhead allowance (64 MiB, a first
+  value and not a measured overhead), and the guest cannot grow.
 - One fixed uid, `jsvm`, for every VM; isolation between VMMs rests on the jailer's namespaces and seccomp.
 - The token travels on a read-only seed disk, not on the kernel command line.
 - Outputs travel on a block device that the host reads in userspace and never mounts.
-- `collect` shuts the guest down before it reads the outputs disk on Linux.
+- `collect` waits until the guest has rebooted and Firecracker has exited before it reads the outputs disk on Linux.
 - The Linux `vm.slots` is the host's schedulable whole CPUs, so capacity decides the VM count.
 - The guest image is the environment; the code under test comes in as inputs.
-- The probe is a held script with a Rust test that runs it under stand-ins; nothing runs it in CI.
+- Firecracker starts inside the lease's `vmm` child cgroup because its helper moved itself there on `Boot`. No jailer
+  cgroup value places it. The probe ran the jailer with `--cgroup-version 2` and no cgroup values inside a service's
+  cgroup, without `--new-pid-ns` and as uid 65534; the helper's move is **UNVERIFIED** (section 8).
+- The VM is configured from a config file with `--no-api`, and a run ends with the guest's own reboot, as in the
+  probe. A stop sends `Kill`; after the runtime's grace, `stop` sends `SIGKILL`.
+- `stop` deletes the jail directory, so no device node owned by the VM uid outlives its VM.
+- The per-run root is an overlay over the shared read-only image root.
+- The allowance for the VMM's overhead is 64 MiB until the full-RAM measurement.
 
 ## 7. Open questions (the owner chooses)
 
-1. **If the VMM's overhead is not bounded** (check 6: page cache of the disk files grows the lease's
-   `memory.current` with disk use). Recommendation: book a larger fixed allowance and open the disk files with the
-   host's page cache bypassed if Firecracker allows it (**UNVERIFIED**); not a `memory.max` on the lease, which B14
-   forbids. The answer is needed only if the probe shows it.
-2. **Where guest images come from.** (a) The js-agent package installs the images the release names, so every host
+1. **Where guest images come from.** (a) The js-agent package installs the images the release names, so every host
    holds the same set and a start names one of them; or (b) a start may name any image by digest and the agent
    fetches it from the release store. Recommendation: (a) now: the images change rarely and the test code travels
    as inputs; (b) when a second team needs its own image.
@@ -451,8 +527,10 @@ snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 
 | Claim | Settled by |
 |---|---|
-| kbf reads a VM job's outputs from the job's read-write mount as it does a container action's | Step 4 |
-| Firecracker's published 6.1 and 6.18 guest configs already set every option of the fragment in 2.7 | Step 2 |
-| Firecracker's CI root image uses systemd | Step 2 (the image target uses its own base) |
-| The VMM's own threads fit within the 1.1 CPU slack | The probe's CPU reading, then step 3 |
-| Firecracker can bypass the host page cache for its disk files | Open question 1, only if needed |
+| kbf reads a VM job's outputs from the job's read-write mount as it does a container action's | Step 3 |
+| Firecracker's published 6.1 and 6.18 guest configs already set every option of the fragment in 2.7 | Step 1 |
+| The VMM's own threads fit within the 1.1 CPU slack | The measurement of many VMs at once (section 4) |
+| A helper that moved itself into the lease's `vmm` cgroup starts a jailer whose Firecracker stays there | Step 2's check of `/proc/<pid>/cgroup`; the first suite (step 4) runs it |
+| A guest with up to five virtio block devices (root, writable layer, seed, inputs, outputs) boots with `pci=off`, and its early-boot overlay root works | Step 1's image test and step 2 |
+| The guest agent reads the token from the seed disk; the helper builds the inputs disk with `mkfs.ext4 -d` and reads the outputs disk after the guest's reboot with a userspace ext4 reader | Step 2 |
+| `--new-pid-ns` on our hosts, and `SIGKILL` of Firecracker ending every process of its PID namespace | The first suite (step 4) |
