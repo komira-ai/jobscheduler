@@ -574,11 +574,11 @@ fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
             &changed("    name = \"blackbox\",\n", "    name = \"black-box\",\n"),
             &bucks
         ),
-        [suite_line.clone()]
+        std::slice::from_ref(&suite_line)
     );
     assert_eq!(
         suite_problems(&changed("    tests = BLACKBOX_TESTS,\n", ""), &bucks),
-        [suite_line.clone()]
+        std::slice::from_ref(&suite_line)
     );
     assert_eq!(
         suite_problems(
