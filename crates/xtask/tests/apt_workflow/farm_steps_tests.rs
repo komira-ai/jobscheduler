@@ -46,7 +46,7 @@ fn number(name: &str) -> usize {
 
 /// The names of the two buck2-farm steps of the committed file.
 const TOOL_STEP: &str = "buck2 build the buildrules command line on the build farm, local 0";
-const CI_STEP: &str = "buck2 build //:ci or the caller's target on the build farm, local 0";
+const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, on the build farm, local 0";
 
 /// The `uses:` of buck2-farm at the pinned commit, as the committed file writes it.
 fn farm_use() -> String {
@@ -205,6 +205,23 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         problems_with(
             &format!("          args: {CI_ARGS}\n"),
             "          args: build //:ci\n"
+        ),
+        [ci_with(number(CI_STEP))]
+    );
+    // The caller's target built, not tested: a build of a black-box test runs nothing, so the
+    // gate would pass on a red test (as it did while the step was `build`).
+    assert_eq!(
+        problems_with(
+            &format!("          args: {CI_ARGS}\n"),
+            "          args: build ${{ inputs.target || '//:ci' }}\n"
+        ),
+        [ci_with(number(CI_STEP))]
+    );
+    // Tested on the package each test pins, not the caller's: the release's own bytes untested.
+    assert_eq!(
+        problems_with(
+            &format!("          args: {CI_ARGS}\n"),
+            "          args: ${{ inputs.target && format('test {0}', inputs.target) || 'build //:ci' }}\n"
         ),
         [ci_with(number(CI_STEP))]
     );

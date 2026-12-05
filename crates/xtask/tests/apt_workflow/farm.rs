@@ -15,9 +15,10 @@
 //! buck2-farm action, under its watchdog) and the time limit of every step. The steps that install
 //! the pinned tools around `cargo xtask fetch` are `tests/pinned_tool_cache`'s:
 //! - its `on` is exactly `pull_request` with no filter, `push` to `branches: [main]` and
-//!   `workflow_call` with the one input `target` (a required string: release.yml's `blackbox`
-//!   calls it with the target it builds in place of `//:ci`), and its top-level `permissions` are
-//!   `{}`;
+//!   `workflow_call` with exactly the inputs [`CALL_INPUTS`], each a required string
+//!   (release.yml's `blackbox` calls it with the target it tests in place of building `//:ci`, and
+//!   the address, SHA-256 and size of the js-agent package the target's tests run on), and its
+//!   top-level `permissions` are `{}`;
 //! - its jobs are exactly [`JOB`], on [`RUNNER`], under [`JOB_IF`], with `permissions` exactly
 //!   `contents: read` and `id-token: write`;
 //! - farm-connect is used by exactly one step, pinned by a 40-digit commit, whose `with:` is
@@ -97,8 +98,11 @@ pub fn upload_inputs() -> BTreeMap<&'static str, String> {
     ])
 }
 
+/// The inputs of `workflow_call`, in the file's order: the target the last step tests, and the
+/// js-agent package its black-box tests run on.
+pub const CALL_INPUTS: [&str; 4] = ["target", "js_agent_url", "js_agent_sha256", "js_agent_size"];
 /// What a [`FILE`] whose `on` is anything else is refused with.
-pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the one required string input target, alone";
+pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the required string inputs target, js_agent_url, js_agent_sha256 and js_agent_size, alone";
 /// What a [`FILE`] with any top-level permission is refused with.
 pub const TOP_PERMISSIONS_PROBLEM: &str = "farm.yml: the top-level permissions must be `{}`";
 
@@ -114,8 +118,8 @@ fn scalar_map(node: &Node) -> Option<BTreeMap<&str, &str>> {
 }
 
 /// Whether `on` is exactly `pull_request` with no filter, `push` with `branches: [main]` and
-/// `workflow_call` with the one input `target`, a required string, and nothing else but its
-/// description.
+/// `workflow_call` with the inputs [`CALL_INPUTS`], each a required string with nothing else but
+/// its description.
 fn pull_request_and_push_to_main(on: Option<&Node>) -> bool {
     let Some(on) = on.filter(|on| matches!(on.value, Value::Map(_))) else {
         return false;
@@ -128,25 +132,25 @@ fn pull_request_and_push_to_main(on: Option<&Node>) -> bool {
         _ => false,
     });
     let called = entry(on, "workflow_call").is_some_and(|call| match entries(call) {
-        [(key, inputs)] => key.as_str() == Some("inputs") && one_target(inputs),
+        [(key, inputs)] => key.as_str() == Some("inputs") && call_inputs(inputs),
         _ => false,
     });
     names(Some(on)) == ["pull_request", "push", "workflow_call"] && unfiltered && to_main && called
 }
 
-/// Whether `inputs` is the one input `target`: a required string, with a description.
-fn one_target(inputs: &Node) -> bool {
-    match entries(inputs) {
-        [(key, target)] => {
-            key.as_str() == Some("target")
-                && scalar_map(target).is_some_and(|m| {
+/// Whether `inputs` are exactly [`CALL_INPUTS`], in that order, each a required string with a
+/// description.
+fn call_inputs(inputs: &Node) -> bool {
+    let given = entries(inputs);
+    given.len() == CALL_INPUTS.len()
+        && given.iter().zip(CALL_INPUTS).all(|((key, input), name)| {
+            key.as_str() == Some(name)
+                && scalar_map(input).is_some_and(|m| {
                     m.keys().copied().collect::<Vec<_>>() == ["description", "required", "type"]
                         && m.get("type") == Some(&"string")
                         && m.get("required") == Some(&"true")
                 })
-        }
-        _ => false,
-    }
+        })
 }
 
 /// Whether `branches` is the list `[main]`.
