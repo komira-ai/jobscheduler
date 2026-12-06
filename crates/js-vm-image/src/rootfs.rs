@@ -536,7 +536,7 @@ mod tests {
             "sif \"/etc/masked.service\" mode 0120777\n",
             "sif \"/inputs\" mode 040755\nsif \"/inputs\" uid 0\nsif \"/inputs\" gid 0\nsif \"/inputs\" mtime @1788220800\nsif \"/inputs\" atime @1788220800\nsif \"/inputs\" ctime @1788220800\n",
         ] {
-            assert!(script.contains(line), "{line:?} not in\n{script}");
+            assert!(script.contains(line), "{line:?} is not in the script");
         }
         let ea = script
             .lines()
@@ -679,13 +679,13 @@ mod tests {
         let s = script(&t, &dir).expect("script");
         assert!(
             s.contains("cd \"/\"\nmknod \"b\" b 8 1\nsif \"/b\" mode 060660\n"),
-            "{s}"
+            "the script makes no block device b"
         );
         assert!(
             s.contains("cd \"/\"\nmknod \"p\" p\nsif \"/p\" mode 010600\n"),
-            "{s}"
+            "the script makes no pipe p"
         );
-        assert!(!s.contains("\"/h\""), "{s}");
+        assert!(!s.contains("\"/h\""), "the script names the hard link h");
         assert_eq!(type_bits(&Kind::HardLink("f".into())), 0o100_000);
     }
 

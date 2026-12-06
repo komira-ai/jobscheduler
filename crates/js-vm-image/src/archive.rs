@@ -161,20 +161,15 @@ pub fn add_tar(tree: &mut Tree, what: &str, tar: &[u8], how: How) -> Result<usiz
         what: what.to_owned(),
         why,
     };
+    // The entry an error of the archive's reader is about; the reader names the field.
+    let index = std::cell::Cell::new(0_usize);
+    let unreadable = |e: std::io::Error| bad(format!("entry {}: {e}", index.get()));
     let mut archive = Archive::new(tar);
-    let mut count = 0;
-    for entry in archive
-        .entries()
-        .map_err(|e| bad(format!("not a tar archive: {e}")))?
-    {
-        let mut entry = entry.map_err(|e| bad(format!("entry {count}: {e}")))?;
-        let raw = entry
-            .path()
-            .map_err(|e| bad(format!("entry {count}: {e}")))?;
-        let raw = raw
-            .to_str()
-            .ok_or_else(|| bad(format!("entry {count}: its path is not UTF-8")))?
-            .to_owned();
+    for entry in archive.entries().map_err(unreadable)? {
+        let mut entry = entry.map_err(unreadable)?;
+        let Ok(raw) = std::str::from_utf8(&entry.path_bytes()).map(str::to_owned) else {
+            return Err(bad(format!("entry {}: its path is not UTF-8", index.get())));
+        };
         let at = |why: String| bad(format!("{raw}: {why}"));
         let path = place(&normal(&raw)?, how);
         if how.merged_usr && path.starts_with("usr/") && !tree.nodes().contains_key("usr") {
@@ -183,45 +178,26 @@ pub fn add_tar(tree: &mut Tree, what: &str, tar: &[u8], how: How) -> Result<usiz
             usr.mtime = crate::MTIME;
             tree.add("usr", usr, &mut std::io::empty(), Policy::Keep)?;
         }
-        let header = entry.header();
-        let link = || -> Result<String, Error> {
-            let name = entry
-                .link_name()
-                .map_err(|e| at(e.to_string()))?
-                .ok_or_else(|| at("a link names no target".to_owned()))?;
-            name.to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| at("its link target is not UTF-8".to_owned()))
-        };
-        let device = || -> Result<(u32, u32), Error> {
-            let major = header
-                .device_major()
-                .map_err(|e| at(e.to_string()))?
-                .unwrap_or_default();
-            let minor = header
-                .device_minor()
-                .map_err(|e| at(e.to_string()))?
-                .unwrap_or_default();
-            Ok((major, minor))
-        };
-        let kind = match header.entry_type() {
+        let kind = match entry.header().entry_type() {
             EntryType::Regular | EntryType::Continuous => Kind::File,
             EntryType::Directory => Kind::Dir,
             EntryType::Symlink => {
-                let target = link()?;
+                let target = link_target(&entry).map_err(at)?;
                 if how.relative_links && target.starts_with('/') {
                     Kind::Symlink(relative(&path, &place(&normal(&target)?, how)))
                 } else {
                     Kind::Symlink(target)
                 }
             }
-            EntryType::Link => Kind::HardLink(place(&normal(&link()?)?, how)),
+            EntryType::Link => {
+                Kind::HardLink(place(&normal(&link_target(&entry).map_err(at)?)?, how))
+            }
             EntryType::Char => {
-                let (major, minor) = device()?;
+                let (major, minor) = device(entry.header()).map_err(unreadable)?;
                 Kind::Char { major, minor }
             }
             EntryType::Block => {
-                let (major, minor) = device()?;
+                let (major, minor) = device(entry.header()).map_err(unreadable)?;
                 Kind::Block { major, minor }
             }
             EntryType::Fifo => Kind::Fifo,
@@ -231,21 +207,23 @@ pub fn add_tar(tree: &mut Tree, what: &str, tar: &[u8], how: How) -> Result<usiz
                 )));
             }
         };
-        let numbers = (|| {
-            Ok::<_, std::io::Error>((
-                header.mode()?,
-                header.uid()?,
-                header.gid()?,
-                header.mtime()?,
-            ))
-        })();
-        let (mode, uid, gid, mtime) = numbers.map_err(|e| at(e.to_string()))?;
+        let (mode, uid, gid, mtime) = numbers(entry.header()).map_err(unreadable)?;
+        let Ok(uid) = u32::try_from(uid) else {
+            return Err(at(format!("owner {uid} is too large")));
+        };
+        let Ok(gid) = u32::try_from(gid) else {
+            return Err(at(format!("group {gid} is too large")));
+        };
         let mut xattrs = Vec::new();
-        if let Some(pax) = entry.pax_extensions().map_err(|e| at(e.to_string()))? {
+        if let Some(pax) = entry.pax_extensions().map_err(unreadable)? {
             for ext in pax {
-                let ext = ext.map_err(|e| at(e.to_string()))?;
-                let key = ext.key().map_err(|e| at(e.to_string()))?;
-                if let Some(name) = key.strip_prefix("SCHILY.xattr.") {
+                let ext = ext.map_err(unreadable)?;
+                if let Some(name) = ext.key_bytes().strip_prefix(b"SCHILY.xattr.") {
+                    let Ok(name) = std::str::from_utf8(name) else {
+                        return Err(at(
+                            "the name of an extended attribute is not UTF-8".to_owned()
+                        ));
+                    };
                     xattrs.push((name.to_owned(), ext.value_bytes().to_vec()));
                 }
             }
@@ -253,15 +231,43 @@ pub fn add_tar(tree: &mut Tree, what: &str, tar: &[u8], how: How) -> Result<usiz
         let node = Node {
             kind,
             mode: mode & 0o7777,
-            uid: u32::try_from(uid).map_err(|_| at(format!("owner {uid} is too large")))?,
-            gid: u32::try_from(gid).map_err(|_| at(format!("group {gid} is too large")))?,
+            uid,
+            gid,
             mtime,
             xattrs,
         };
         tree.add(&path, node, &mut entry, how.policy)?;
-        count += 1;
+        index.set(index.get() + 1);
     }
-    Ok(count)
+    Ok(index.get())
+}
+
+/// The target a link entry names.
+fn link_target<R: std::io::Read>(entry: &tar::Entry<'_, R>) -> Result<String, String> {
+    let Some(name) = entry.link_name_bytes() else {
+        return Err("a link names no target".to_owned());
+    };
+    let Ok(name) = std::str::from_utf8(&name) else {
+        return Err("its link target is not UTF-8".to_owned());
+    };
+    Ok(name.to_owned())
+}
+
+/// A device entry's major and minor numbers (0 in a header with no field for them).
+fn device(header: &tar::Header) -> std::io::Result<(u32, u32)> {
+    let major = header.device_major()?.unwrap_or_default();
+    let minor = header.device_minor()?.unwrap_or_default();
+    Ok((major, minor))
+}
+
+/// An entry's mode, owner, group and time.
+fn numbers(header: &tar::Header) -> std::io::Result<(u32, u64, u64, u64)> {
+    Ok((
+        header.mode()?,
+        header.uid()?,
+        header.gid()?,
+        header.mtime()?,
+    ))
 }
 
 /// Where an archive's path goes in the tree.
@@ -635,5 +641,90 @@ pub(crate) mod tests {
         damaged[148] = b'9';
         let err = add_tar(&mut tree, "root", &damaged, ROOT).expect_err("checksum");
         assert!(err.to_string().starts_with("root: entry 0: "), "{err}");
+    }
+    /// `tar` with `bytes` written at `at` of its first header, and that header's checksum made
+    /// right again, so only the field is damaged.
+    fn patched(mut tar: Vec<u8>, at: usize, bytes: &[u8]) -> Vec<u8> {
+        tar[at..at + bytes.len()].copy_from_slice(bytes);
+        tar[148..156].fill(b' ');
+        let sum: u32 = tar[..512].iter().map(|&b| u32::from(b)).sum();
+        tar[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        tar
+    }
+
+    /// Catches a damaged field of an entry passed over, or an error that does not say which
+    /// entry and field it is about: a path or link target that is not UTF-8, a link with no
+    /// target, a mode, owner, group, time or device number that is not a number, an owner or
+    /// group too large for the tree, and an attribute name that is not UTF-8.
+    #[test]
+    fn add_tar_names_each_damaged_field() {
+        let dir = TestDir::under(std::env::temp_dir(), "archive-fields");
+        let mut tree = Tree::new(&dir.join("t")).expect("tree");
+        let mut fail = |tar: &[u8]| {
+            add_tar(&mut tree, "root", tar, ROOT)
+                .expect_err("damaged")
+                .to_string()
+        };
+        let file = || tar_of(&[e("f", EntryType::Regular, b"")]);
+
+        assert_eq!(
+            fail(&patched(file(), 0, &[0xff])),
+            "root: entry 0: its path is not UTF-8"
+        );
+        for (at, field) in [(100, "mode"), (108, "uid"), (116, "gid"), (136, "mtime")] {
+            assert_eq!(
+                fail(&patched(file(), at, b"zzzzzzz\0")),
+                format!(
+                    "root: entry 0: numeric field was not a number: zzzzzzz when getting {field} for f"
+                )
+            );
+        }
+        let char_device = || tar_of(&[e("c", EntryType::Char, &[1, 3])]);
+        for (at, field) in [(329, "device_major"), (337, "device_minor")] {
+            assert_eq!(
+                fail(&patched(char_device(), at, b"zzzzzzz\0")),
+                format!(
+                    "root: entry 0: numeric field was not a number: zzzzzzz when getting {field} for c"
+                )
+            );
+        }
+        let huge = [0x80, 0, 0, 1, 0, 0, 0, 0];
+        assert_eq!(
+            fail(&patched(file(), 108, &huge)),
+            "root: f: owner 4294967296 is too large"
+        );
+        assert_eq!(
+            fail(&patched(file(), 116, &huge)),
+            "root: f: group 4294967296 is too large"
+        );
+
+        let symlink = || tar_of(&[e("l", EntryType::Symlink, b"t")]);
+        assert_eq!(
+            fail(&patched(symlink(), 157, &[0])),
+            "root: l: a link names no target"
+        );
+        assert_eq!(
+            fail(&patched(symlink(), 157, &[0xff])),
+            "root: l: its link target is not UTF-8"
+        );
+
+        let mut named = tar_of(&[E {
+            path: "f",
+            kind: EntryType::Regular,
+            mode: 0o644,
+            owner: (0, 0),
+            data: b"",
+            pax: &[("SCHILY.xattr.k", b"v")],
+        }]);
+        let key = b"SCHILY.xattr.k";
+        let at = named
+            .windows(key.len())
+            .position(|w| w == key)
+            .expect("the record");
+        named[at + key.len() - 1] = 0xff;
+        assert_eq!(
+            fail(&named),
+            "root: f: the name of an extended attribute is not UTF-8"
+        );
     }
 }
