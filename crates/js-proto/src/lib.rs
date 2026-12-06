@@ -35,11 +35,16 @@
 //! with its client [`provider::v1::mount_provider_client::MountProviderClient`]. It is not in
 //! [`FILE_DESCRIPTOR_SET`] and grows by additions alone, as the job service does.
 //!
+//! [`descriptors`] is the command `js-proto-descriptors`, which writes [`FILE_DESCRIPTOR_SET`]
+//! to a file: the Buck2 target `proto_descriptors` of this package runs it to capture
+//! `descriptors.binpb` for readers outside Rust.
+//!
 //! [`request_need`] converts a job's needs and constraints, with its optional accelerator,
 //! into the booking and the `accelerator.*` capability keys, through `js_caps`.
 
 use std::fmt;
 
+pub mod descriptors;
 pub mod refusal;
 
 /// The messages, enums, client and server of package `jobscheduler.v1`, generated from the
