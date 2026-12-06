@@ -1,29 +1,42 @@
 //! The gate before the farm: release.yml's job `blackbox`, which the two jobs that tell the farm
-//! about a release need, read from the file as text. [`blackbox_problems`] names every way the
-//! job differs from this, [`gate_problems`] every way the jobs around it do, and
-//! [`suite_problems`] every way the root BUCK file's target does:
+//! about a release need, and the job `blackbox-package` that reads the package it runs the
+//! black-box tests on, read from the file as text. [`blackbox_problems`] names every way the gate
+//! differs from this, [`package_problems`] every way `blackbox-package` does, [`gate_problems`]
+//! every way the jobs around the gate do, and [`suite_problems`] every way the root BUCK file's
+//! target does:
 //!
-//! - `blackbox` needs `plan`, `publish` and the black-box tests that are release jobs today
-//!   ([`TESTS`]), and nothing else; its `if:` is [`BLACKBOX_IF`] alone: not cancelled, nothing up
-//!   the chain failed, a push to main on the plan's release, and each job it needs succeeded, by
-//!   name, so it runs only when every job it needs passed (a test that failed or was skipped holds
-//!   it back). The results are named, not left to GitHub's implied `success()`, which is false
-//!   when any job up the chain was skipped: the apt jobs' retry slots under `check-apt` are
-//!   skipped on every release with no apt conflict (`skip_rule` runs the scenarios).
-//! - It calls farm.yml ([`FARM`]) with the one input `target` = [`TARGET`], the Buck2 target of the
-//!   black-box tests, which farm.yml's last step builds on the build farm in place of `//:ci`
-//!   (`tests/apt_workflow`'s `farm_steps` holds that step). [`TARGET`] is named nowhere else in
-//!   release.yml but its comments. It grants `contents: read` and `id-token: write` (farm.yml's
-//!   job joins the build farm's network with the token) and passes no secret.
+//! - `blackbox` needs `plan`, `publish`, `blackbox-package` and the black-box tests that are
+//!   release jobs today ([`TESTS`]), and nothing else; its `if:` is [`BLACKBOX_IF`] alone: not
+//!   cancelled, nothing up the chain failed, a push to main on the plan's release, and each job it
+//!   needs succeeded, by name, so it runs only when every job it needs passed (a test that failed
+//!   or was skipped holds it back). The results are named, not left to GitHub's implied
+//!   `success()`, which is false when any job up the chain was skipped: the apt jobs' retry slots
+//!   under `check-apt` are skipped on every release with no apt conflict (`skip_rule` runs the
+//!   scenarios).
+//! - It calls farm.yml ([`FARM`]) with exactly [`WITH`]: the input `target` = [`TARGET`], the Buck2
+//!   target of the black-box tests, which farm.yml's last step runs `buck2 test` of on the build
+//!   farm in place of `buck2 build //:ci` (`tests/apt_workflow`'s `farm_steps` holds that step),
+//!   and the three outputs of `blackbox-package` as the package the tests run on. [`TARGET`] is
+//!   named nowhere else in release.yml but its comments. It grants `contents: read` and
+//!   `id-token: write` (farm.yml's job joins the build farm's network with the token) and passes
+//!   no secret.
+//! - `blackbox-package` is exactly [`PACKAGE_JOB`]: after `plan`, `publish` and `deploy-tool`, on
+//!   each one's success by name, it holds no permission, downloads the `xtask` `deploy-tool` built
+//!   and the files `publish` uploaded, and runs `release blackbox-package` on them, whose three
+//!   lines are its outputs.
 //! - `desired` and `cp-deploy-digest` ([`GATED`]) need `blackbox`; `desired`, whose `if:` has
 //!   `!cancelled()`, also requires `needs.blackbox.result == 'success'`, and so does
 //!   `cp-deploy-digest`'s, which starts `!cancelled() && !failure()` and has no `always()`.
 //! - `release-red` and `release-green` need `blackbox`, so its result is reported, and
 //!   `release-green` runs only when it passed: a run whose black-box tests were skipped deployed
 //!   nothing, and closes no RELEASE-RED issue.
-//! - The root BUCK file defines [`TARGET`] as a `test_suite` (each black-box test target joins its
-//!   `test_deps`).
+//! - The root BUCK file defines [`TARGET`] as a `test_suite` whose `tests` and `test_deps` are both
+//!   the list [`SUITE_LIST`], one label to a line in sorted order with no repeat, and that list is
+//!   every `blackbox_test` of the repository's BUCK files. `buck2 test` runs the targets a
+//!   suite's `tests` names and nothing for `test_deps` alone, so a black-box test missing from the
+//!   list would never gate a release.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::calls::calls;
@@ -32,6 +45,9 @@ use super::{job, jobs, workflow};
 
 /// The gate's job.
 const GATE: &str = "blackbox";
+
+/// The job that reads the package the gate's tests run on.
+const PACKAGE: &str = "blackbox-package";
 
 /// The black-box tests the gate needs as release jobs: the install of the release's .debs from the
 /// suite `testing`, and the first install of its macOS package.
@@ -42,13 +58,51 @@ const TESTS: [&str; 2] = ["check-apt", "beta-macos-first-install"];
 const GATED: [&str; 2] = ["desired", "cp-deploy-digest"];
 
 /// The `if:` of `blackbox`.
-const BLACKBOX_IF: &str = "    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.publish.result == 'success' && needs.check-apt.result == 'success' && needs.beta-macos-first-install.result == 'success' }}";
+const BLACKBOX_IF: &str = "    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.publish.result == 'success' && needs.blackbox-package.result == 'success' && needs.check-apt.result == 'success' && needs.beta-macos-first-install.result == 'success' }}";
 
-/// The workflow `blackbox` calls: the build farm lane, which builds the target it is given.
+/// The workflow `blackbox` calls: the build farm lane, which tests the target it is given.
 const FARM: &str = "./.github/workflows/farm.yml";
 
 /// The Buck2 target of the black-box tests.
 const TARGET: &str = "//:blackbox";
+
+/// The `with:` of `blackbox`, line by line: the target, and the package from `blackbox-package`.
+const WITH: [&str; 4] = [
+    "      target: //:blackbox",
+    "      js_agent_url: ${{ needs.blackbox-package.outputs.url }}",
+    "      js_agent_sha256: ${{ needs.blackbox-package.outputs.sha256 }}",
+    "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}",
+];
+
+/// The job `blackbox-package`, but for its comments.
+const PACKAGE_JOB: &str = r#"    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.publish.result == 'success' && needs.deploy-tool.result == 'success' }}
+    needs: [plan, publish, deploy-tool]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      url: ${{ steps.package.outputs.url }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      size: ${{ steps.package.outputs.size }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: deploy-tool
+          path: tool
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-assets
+          path: dist
+      - run: chmod +x tool/xtask
+      - name: The release's js-agent package, its address, SHA-256 and size
+        id: package
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: tool/xtask release blackbox-package --dist dist --repo "$GITHUB_REPOSITORY" --version "$VERSION" --output "$GITHUB_OUTPUT"
+"#;
+
+/// The name of the root BUCK file's list of the black-box tests.
+const SUITE_LIST: &str = "BLACKBOX_TESTS";
 
 /// What is wrong with the job `blackbox` of `text`.
 fn blackbox_problems(text: &str) -> Vec<String> {
@@ -57,7 +111,7 @@ fn blackbox_problems(text: &str) -> Vec<String> {
         return vec![format!("there is no job {GATE}")];
     };
     let mut problems = Vec::new();
-    let mut want: Vec<String> = ["plan", "publish"]
+    let mut want: Vec<String> = ["plan", "publish", PACKAGE]
         .into_iter()
         .chain(TESTS)
         .map(str::to_owned)
@@ -91,9 +145,10 @@ fn blackbox_problems(text: &str) -> Vec<String> {
         .skip(1)
         .take_while(|l| l.starts_with("      "))
         .collect();
-    let target = format!("      target: {TARGET}");
-    if with != [target.as_str()] {
-        problems.push(format!("{GATE} with {with:?}, not target: {TARGET} alone"));
+    if with != WITH {
+        problems.push(format!(
+            "{GATE} with {with:?}, not the target and the package of {PACKAGE} alone"
+        ));
     }
     if body.contains("secrets") {
         problems.push(format!("{GATE} passes a secret"));
@@ -108,6 +163,20 @@ fn blackbox_problems(text: &str) -> Vec<String> {
         ));
     }
     problems
+}
+
+/// What is wrong with the job `blackbox-package` of `text`: anything but [`PACKAGE_JOB`].
+fn package_problems(text: &str) -> Vec<String> {
+    let all = jobs(text);
+    let Some((_, lines)) = all.iter().find(|(n, _)| n == PACKAGE) else {
+        return vec![format!("there is no job {PACKAGE}")];
+    };
+    let body = code(lines);
+    if body.trim_end() == PACKAGE_JOB.trim_end() {
+        Vec::new()
+    } else {
+        vec![format!("{PACKAGE} is not the job this test names:\n{body}")]
+    }
 }
 
 /// What is wrong with the jobs around `blackbox`: the two that tell the farm, and the reports.
@@ -138,44 +207,160 @@ fn gate_problems(text: &str) -> Vec<String> {
     problems
 }
 
+/// The repository's root.
+fn root() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
 /// The root BUCK file's text.
 fn root_buck() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../BUCK");
+    let path = root().join("BUCK");
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read BUCK: {e}"))
 }
 
-/// What is wrong with the root BUCK file (`text`): [`TARGET`] is not a `test_suite` there.
-fn suite_problems(text: &str) -> Vec<String> {
-    let name = TARGET.trim_start_matches("//:");
-    if text.contains(&format!("\ntest_suite(\n    name = \"{name}\",\n")) {
-        Vec::new()
-    } else {
-        vec![format!("BUCK defines no test_suite {TARGET}")]
+/// Every BUCK file of the repository below the root (not the root's own), by its directory
+/// relative to the root, `/`-separated; hidden directories, `buck-out`, `node_modules`, `target`
+/// and `third_party` are not walked.
+fn package_bucks() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut dirs = vec![root().to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry
+                .file_type()
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if kind.is_dir() {
+                if !name.starts_with('.')
+                    && !["buck-out", "node_modules", "target", "third_party"]
+                        .contains(&name.as_str())
+                {
+                    dirs.push(path);
+                }
+            } else if name == "BUCK" && dir != root() {
+                let package = dir
+                    .strip_prefix(root())
+                    .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                found.push((package, text));
+            }
+        }
     }
+    found.sort();
+    found
 }
 
-/// Asserts the shape of `blackbox`: it needs `publish` and the black-box test jobs, runs only when
-/// all of them passed (each named by its result, after `!cancelled() && !failure()`), and calls
-/// farm.yml with the one target named here alone; each change below is refused.
+/// The labels `//<package>:<name>` of the `blackbox_test` calls of the BUCK files `bucks`
+/// (package and text): a line `blackbox_test(` at the start of a line, and the `name = "..."` that
+/// is its first argument.
+fn blackbox_tests(bucks: &[(String, String)]) -> Vec<String> {
+    let mut labels = Vec::new();
+    for (package, text) in bucks {
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            if line == "blackbox_test(" {
+                let name = lines
+                    .next()
+                    .and_then(|l| l.strip_prefix("    name = \""))
+                    .and_then(|l| l.strip_suffix("\","))
+                    .unwrap_or("?");
+                labels.push(format!("//{package}:{name}"));
+            }
+        }
+    }
+    labels.sort();
+    labels
+}
+
+/// The labels of the root BUCK file's list [`SUITE_LIST`], in the file's order (comment lines
+/// skipped), or `None` when there is no such list or one of its lines is not `    "<label>",`.
+fn suite_list(text: &str) -> Option<Vec<String>> {
+    let start = format!("\n{SUITE_LIST} = [\n");
+    let at = text.find(&start)? + start.len();
+    let body = &text[at..at + text[at..].find("\n]\n")?];
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(|l| {
+            l.strip_prefix("    \"")
+                .and_then(|l| l.strip_suffix("\","))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// What is wrong with the root BUCK file (`text`) given the repository's other BUCK files
+/// (`bucks`): [`TARGET`] is not a `test_suite` whose `tests` and `test_deps` are the list
+/// [`SUITE_LIST`], or the list is not every `blackbox_test` of `bucks`, one to a line, sorted.
+fn suite_problems(text: &str, bucks: &[(String, String)]) -> Vec<String> {
+    let name = TARGET.trim_start_matches("//:");
+    let suite = format!(
+        "\ntest_suite(\n    name = \"{name}\",\n    test_deps = {SUITE_LIST},\n    tests = {SUITE_LIST},\n)\n"
+    );
+    let mut problems = Vec::new();
+    if !text.contains(&suite) {
+        problems.push(format!(
+            "BUCK defines no test_suite {TARGET} whose test_deps and tests are {SUITE_LIST} alone"
+        ));
+    }
+    let Some(listed) = suite_list(text) else {
+        problems.push(format!(
+            "BUCK has no list {SUITE_LIST} of one quoted label to a line"
+        ));
+        return problems;
+    };
+    let mut sorted = listed.clone();
+    sorted.sort();
+    sorted.dedup();
+    if listed != sorted {
+        problems.push(format!(
+            "{SUITE_LIST} is not sorted without a repeat: {listed:?}"
+        ));
+    }
+    let tests = blackbox_tests(bucks);
+    let have: BTreeSet<&String> = listed.iter().collect();
+    let want: BTreeSet<&String> = tests.iter().collect();
+    for missing in want.difference(&have) {
+        problems.push(format!("{SUITE_LIST} misses the blackbox_test {missing}"));
+    }
+    for extra in have.difference(&want) {
+        problems.push(format!(
+            "{SUITE_LIST} names {extra}, which is no blackbox_test"
+        ));
+    }
+    problems
+}
+
+/// Asserts the shape of `blackbox`: it needs `publish`, `blackbox-package` and the black-box test
+/// jobs, runs only when all of them passed (each named by its result, after `!cancelled() &&
+/// !failure()`), and calls farm.yml with the one target named here alone and the package of
+/// `blackbox-package`; each change below is refused.
 #[test]
-fn blackbox_builds_the_black_box_target_on_the_farm_after_every_test_job_passed() {
+fn blackbox_tests_the_black_box_target_on_the_farm_after_every_test_job_passed() {
     let text = workflow();
+    let needs = "needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install]";
     for (from, to) in [
         (
+            needs,
             "needs: [plan, publish, check-apt, beta-macos-first-install]",
-            "needs: [plan, publish, check-apt]",
+        ),
+        (needs, "needs: [plan, publish, blackbox-package, check-apt]"),
+        (
+            needs,
+            "needs: [plan, publish, blackbox-package, beta-macos-first-install]",
         ),
         (
-            "needs: [plan, publish, check-apt, beta-macos-first-install]",
-            "needs: [plan, publish, beta-macos-first-install]",
+            needs,
+            "needs: [plan, blackbox-package, check-apt, beta-macos-first-install]",
         ),
         (
-            "needs: [plan, publish, check-apt, beta-macos-first-install]",
-            "needs: [plan, check-apt, beta-macos-first-install]",
-        ),
-        (
-            "needs: [plan, publish, check-apt, beta-macos-first-install]",
-            "needs: [plan, publish, check-apt, beta-macos-first-install, beta-macos]",
+            needs,
+            "needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install, beta-macos]",
         ),
         // Left to the implied `success()`, which a skipped retry slot up the chain makes false.
         ("if: ${{ !cancelled() && !failure() && ", "if: ${{ "),
@@ -193,6 +378,7 @@ fn blackbox_builds_the_black_box_target_on_the_farm_after_every_test_job_passed(
         ),
         (" && needs.check-apt.result == 'success'", ""),
         (" && needs.publish.result == 'success'", ""),
+        (" && needs.blackbox-package.result == 'success'", ""),
         (" && needs.plan.result == 'success'", ""),
         (" && needs.beta-macos-first-install.result == 'success'", ""),
         (
@@ -210,8 +396,21 @@ fn blackbox_builds_the_black_box_target_on_the_farm_after_every_test_job_passed(
         ),
         ("      target: //:blackbox\n", "      target: //:ci\n"),
         (
-            "      target: //:blackbox\n",
-            "      target: //:blackbox\n      other: x\n",
+            "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n",
+            "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n      other: x\n",
+        ),
+        // A package that is not the release's: dropped, pinned, or another output.
+        (
+            "      js_agent_url: ${{ needs.blackbox-package.outputs.url }}\n",
+            "",
+        ),
+        (
+            "      js_agent_sha256: ${{ needs.blackbox-package.outputs.sha256 }}\n",
+            "      js_agent_sha256: 0af7a9fefaf4b997b1deced469caf0518b775c4efeab375975d19b61697674dc\n",
+        ),
+        (
+            "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n",
+            "      js_agent_size: ${{ needs.blackbox-package.outputs.sha256 }}\n",
         ),
         (
             "    uses: ./.github/workflows/farm.yml\n",
@@ -226,14 +425,64 @@ fn blackbox_builds_the_black_box_target_on_the_farm_after_every_test_job_passed(
     );
 }
 
+/// Asserts that `blackbox-package` is the job this test names, and refuses each change below:
+/// another need or a need dropped, a result not named, a permission, another tool, files other
+/// than the published ones, another package or output, and a job that is not there.
+#[test]
+fn the_package_is_read_from_the_published_files_with_no_permission() {
+    let text = workflow();
+    for (from, to) in [
+        (
+            "needs: [plan, publish, deploy-tool]",
+            "needs: [plan, deploy-tool]",
+        ),
+        (
+            "needs: [plan, publish, deploy-tool]",
+            "needs: [plan, publish, deploy-tool, check-apt]",
+        ),
+        (" && needs.publish.result == 'success'", ""),
+        ("if: ${{ !cancelled() && !failure() && ", "if: ${{ "),
+        (
+            "    permissions: {}\n",
+            "    permissions:\n      contents: read\n",
+        ),
+        (
+            "          name: release-assets\n",
+            "          name: bundles\n",
+        ),
+        (
+            "          name: deploy-tool\n",
+            "          name: other-tool\n",
+        ),
+        (
+            "release blackbox-package --dist dist",
+            "release blackbox-package --dist other",
+        ),
+        (
+            "      size: ${{ steps.package.outputs.size }}\n",
+            "      size: 7232390\n",
+        ),
+        (
+            "      - run: chmod +x tool/xtask\n",
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - run: chmod +x tool/xtask\n",
+        ),
+    ] {
+        refused(package_problems, &text, PACKAGE, from, to);
+    }
+    assert_eq!(
+        package_problems(&text.replace("\n  blackbox-package:\n", "\n  package:\n")),
+        ["there is no job blackbox-package"]
+    );
+}
+
 /// Asserts that the target is named in one place: a second mention outside the comments (another
 /// job that would build or name the suite) is refused.
 #[test]
 fn the_black_box_target_is_named_in_one_place() {
     let text = workflow();
     let twice = text.replacen(
-        "      target: //:blackbox\n",
-        "      target: //:blackbox\n\n  other:\n    runs-on: ubuntu-24.04\n    env:\n      SUITE: //:blackbox\n    steps:\n      - run: echo \"$SUITE\"\n",
+        "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n",
+        "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n\n  other:\n    runs-on: ubuntu-24.04\n    env:\n      SUITE: //:blackbox\n    steps:\n      - run: echo \"$SUITE\"\n",
         1,
     );
     assert_ne!(twice, text);
@@ -296,16 +545,117 @@ fn the_farm_is_told_only_after_blackbox_passed() {
     }
 }
 
-/// Asserts that the root BUCK file defines the target `blackbox` builds as a `test_suite`, and
-/// that a BUCK file without it is refused.
+/// Asserts that the root BUCK file's suite is every `blackbox_test` of the repository: its
+/// `tests` and `test_deps` are the one sorted list, and the list names each test once; and that
+/// each change below is refused: the suite renamed, a test left out of the list (as the suite
+/// held one test before this one), the list not the suite's `tests` (so `buck2 test` would run
+/// nothing), the list out of order or with a repeat, a label that is no `blackbox_test`, and a
+/// new `blackbox_test` in a package that the list does not name.
 #[test]
-fn the_black_box_target_is_a_test_suite_of_the_root_buck_file() {
+fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
     let buck = root_buck();
-    assert_eq!(suite_problems(&buck), Vec::<String>::new());
-    let renamed = buck.replace("    name = \"blackbox\",\n", "    name = \"black-box\",\n");
-    assert_ne!(renamed, buck);
+    let bucks = package_bucks();
+    assert_eq!(suite_problems(&buck, &bucks), Vec::<String>::new());
+    let tests = blackbox_tests(&bucks);
+    assert!(
+        tests.contains(&"//blackbox/js-agent-prepare:test".to_owned())
+            && tests.contains(&"//crates/js-blackbox:released_blackbox".to_owned()),
+        "{tests:?}"
+    );
+    let changed = |from: &str, to: &str| {
+        assert!(buck.contains(from), "{from:?}");
+        buck.replacen(from, to, 1)
+    };
+    let suite_line = format!(
+        "BUCK defines no test_suite //:blackbox whose test_deps and tests are {SUITE_LIST} alone"
+    );
     assert_eq!(
-        suite_problems(&renamed),
-        ["BUCK defines no test_suite //:blackbox"]
+        suite_problems(
+            &changed("    name = \"blackbox\",\n", "    name = \"black-box\",\n"),
+            &bucks
+        ),
+        std::slice::from_ref(&suite_line)
+    );
+    assert_eq!(
+        suite_problems(&changed("    tests = BLACKBOX_TESTS,\n", ""), &bucks),
+        std::slice::from_ref(&suite_line)
+    );
+    assert_eq!(
+        suite_problems(
+            &changed(
+                "    tests = BLACKBOX_TESTS,\n",
+                "    tests = [\"//blackbox/js-agent-prepare:test\"],\n"
+            ),
+            &bucks
+        ),
+        [suite_line]
+    );
+    assert_eq!(
+        suite_problems(
+            &changed("    \"//crates/js-blackbox:released_blackbox\",\n", ""),
+            &bucks
+        ),
+        [format!(
+            "{SUITE_LIST} misses the blackbox_test //crates/js-blackbox:released_blackbox"
+        )]
+    );
+    let out_of_order = changed("    \"//blackbox/js-agent-prepare:test\",\n", "").replacen(
+        "    \"//crates/js-blackbox:update_hook\",\n",
+        "    \"//crates/js-blackbox:update_hook\",\n    \"//blackbox/js-agent-prepare:test\",\n",
+        1,
+    );
+    // The list as read, with the prepare test moved to just after the update hook's.
+    let mut moved = suite_list(&buck).unwrap_or_default();
+    moved.retain(|t| t != "//blackbox/js-agent-prepare:test");
+    let after = moved
+        .iter()
+        .position(|t| t == "//crates/js-blackbox:update_hook")
+        .map_or(moved.len(), |i| i + 1);
+    moved.insert(after, "//blackbox/js-agent-prepare:test".to_owned());
+    assert_eq!(
+        suite_problems(&out_of_order, &bucks),
+        [format!(
+            "{SUITE_LIST} is not sorted without a repeat: {moved:?}"
+        )]
+    );
+    let twice = changed(
+        "    \"//crates/js-blackbox:update_hook\",\n",
+        "    \"//crates/js-blackbox:update_hook\",\n    \"//crates/js-blackbox:update_hook\",\n",
+    );
+    assert_eq!(suite_problems(&twice, &bucks).len(), 1);
+    assert_eq!(
+        suite_problems(
+            &changed(
+                "    \"//crates/js-blackbox:released_blackbox\",\n",
+                "    \"//crates/js-blackbox:released_blackbox\",\n    \"//crates/js-blackbox:released_driver\",\n"
+            ),
+            &bucks
+        ),
+        [format!(
+            "{SUITE_LIST} names //crates/js-blackbox:released_driver, which is no blackbox_test"
+        )]
+    );
+    assert_eq!(
+        suite_problems(
+            &changed(
+                "    \"//crates/js-blackbox:update_hook\",\n",
+                "    //crates/js-blackbox:update_hook,\n"
+            ),
+            &bucks
+        ),
+        [format!(
+            "BUCK has no list {SUITE_LIST} of one quoted label to a line"
+        )]
+    );
+    let mut more = bucks.clone();
+    more.push((
+        "blackbox/js-server-restart".to_owned(),
+        "blackbox_test(\n    name = \"test\",\n    image = UBUNTU,\n)\n".to_owned(),
+    ));
+    assert_eq!(
+        suite_problems(&buck, &more),
+        [format!(
+            "{SUITE_LIST} misses the blackbox_test //blackbox/js-server-restart:test"
+        )]
     );
 }

@@ -8,6 +8,8 @@
 //! - [`next_version`]: the version after a package's, its patch plus one, for the update package
 //!   the macOS first install is tested with.
 //! - [`server_image`]: the OCI image tar of `js-lease-server` for one Linux target.
+//! - [`blackbox_package`]: the address, SHA-256 and size of the release's linux-amd64 js-agent
+//!   package, which the black-box tests of the gate before the farm are run on in place of their pin.
 //! - [`image_digest`]: the manifest digest of the release's linux-x86_64 image and the release's
 //!   addresses of it and its bundle, which the control plane's deploy of `js-server` is given.
 //! - [`turn`]: serializes the publish and deploy of the runs of `release.yml`: waits while an older
@@ -47,6 +49,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
+pub mod blackbox_package;
 pub mod code_signature;
 pub mod deb;
 pub mod desired;

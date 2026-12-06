@@ -20,10 +20,10 @@ blackbox_test(
     image = UBUNTU,
     packages = [
         {
-            # The newest release when this test was written; a release replaces it with its own .deb.
-            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.500/js-agent_0.1.500_amd64.deb",
-            "sha256": "c95bb792052044ced8cbe762cdc95caa500bbc3370949c53eb3ee11960ec41f4",
-            "size": 7082446,
+            # The newest release when the test was made to run on the farm; a release replaces it with its own .deb.
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.613/js-agent_0.1.613_amd64.deb",
+            "sha256": "e97b0e845b74fe4534855d3bed6b611ad13c4d047ada4a84baf34c103d70975e",
+            "size": 7233514,
             "candidate": "js_agent",
         },
     ],

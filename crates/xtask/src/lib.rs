@@ -58,6 +58,10 @@
 //!   [--output <file>]` ([`release::turn`]): the job of `release.yml` before `publish`: waits while an
 //!   older run holds the turn to publish and deploy, and writes `go=false` when a newer release or run
 //!   has overtaken this one, so only the newest of several queued runs deploys.
+//! - `release blackbox-package --dist <dir> --repo <owner/repo> --version <X.Y.Z> [--output <file>]`
+//!   ([`release::blackbox_package`]): the release's address of its linux-amd64 js-agent package,
+//!   held to `SHA256SUMS`, with its SHA-256 and size: the package the gate before the farm runs
+//!   the black-box tests on.
 //! - `release image-digest --dist <dir> --repo <owner/repo> --version <X.Y.Z> [--output <file>]`
 //!   ([`release::image_digest`]): the manifest digest of the release's linux-x86_64 image of
 //!   js-lease-server, held to `SHA256SUMS`, and the release's addresses of the image and its bundle:
@@ -221,6 +225,9 @@ pub enum Error {
     /// `release turn` could not decide.
     #[error(transparent)]
     Turn(release::turn::Error),
+    /// `release blackbox-package` gave no package.
+    #[error(transparent)]
+    BlackboxPackage(release::image_digest::Error),
     /// `release image-digest` gave no digest.
     #[error(transparent)]
     ImageDigest(#[from] release::image_digest::Error),
@@ -564,6 +571,9 @@ enum ReleaseVerb {
     Image(release::server_image::ImageArgs),
     /// What the hostkeeper set of js-agent is given for a release, or why it sets nothing.
     Desired(release::desired::DesiredArgs),
+    /// The release's address of its linux-amd64 js-agent package, its SHA-256 and its size: the
+    /// package the black-box tests are run on.
+    BlackboxPackage(release::blackbox_package::PackageArgs),
     /// The manifest digest of the release's linux-x86_64 image of js-lease-server, and the
     /// release's addresses of it and its bundle.
     ImageDigest(release::image_digest::DigestArgs),
@@ -753,6 +763,9 @@ fn run(cli: Cli) -> Result<String, Error> {
                 release::desired::Error::Usage(why) => Error::Usage(why),
                 other => Error::Desired(other),
             })?,
+            ReleaseVerb::BlackboxPackage(args) => {
+                release::blackbox_package::run(&args).map_err(Error::BlackboxPackage)?
+            }
             ReleaseVerb::ImageDigest(args) => release::image_digest::run(&args)?,
             ReleaseVerb::Turn(args) => release::turn::run(&args).map_err(|e| match e {
                 release::turn::Error::Usage(why) => Error::Usage(why),

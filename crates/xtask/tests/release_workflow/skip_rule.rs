@@ -609,8 +609,9 @@ fn an_apt_conflict_resolved_by_a_retry_slot_still_tells_the_farm() {
 }
 
 /// Asserts that a failure of a job the gate checks (`check-apt`, `publish`, the first install of
-/// the macOS package, or the package job it needs) runs neither the gate nor anything that tells
-/// the farm, and that `release-red` reports it.
+/// the macOS package, or the package job it needs), or of the job that reads the package its
+/// black-box tests run on (`blackbox-package`, or `deploy-tool`, whose `xtask` that job runs),
+/// runs neither the gate nor anything that tells the farm, and that `release-red` reports it.
 #[test]
 fn a_failed_black_box_test_or_publish_tells_the_farm_nothing() {
     let text = workflow();
@@ -619,6 +620,8 @@ fn a_failed_black_box_test_or_publish_tells_the_farm_nothing() {
         "publish",
         "beta-macos-first-install",
         "beta-macos-pkg",
+        "blackbox-package",
+        "deploy-tool",
     ] {
         assert_eq!(
             outcomes(&text, normal(&[failed]), &FARM),
