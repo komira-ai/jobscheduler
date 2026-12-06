@@ -604,16 +604,18 @@ fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
         "    \"//crates/js-blackbox:update_hook\",\n    \"//blackbox/js-agent-prepare:test\",\n",
         1,
     );
+    // The list as read, with the prepare test moved to just after the update hook's.
+    let mut moved = suite_list(&buck).unwrap_or_default();
+    moved.retain(|t| t != "//blackbox/js-agent-prepare:test");
+    let after = moved
+        .iter()
+        .position(|t| t == "//crates/js-blackbox:update_hook")
+        .map_or(moved.len(), |i| i + 1);
+    moved.insert(after, "//blackbox/js-agent-prepare:test".to_owned());
     assert_eq!(
         suite_problems(&out_of_order, &bucks),
         [format!(
-            "{SUITE_LIST} is not sorted without a repeat: {:?}",
-            [
-                "//crates/js-blackbox:install_smoke",
-                "//crates/js-blackbox:released_blackbox",
-                "//crates/js-blackbox:update_hook",
-                "//blackbox/js-agent-prepare:test",
-            ]
+            "{SUITE_LIST} is not sorted without a repeat: {moved:?}"
         )]
     );
     let twice = changed(
