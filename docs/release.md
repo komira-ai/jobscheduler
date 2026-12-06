@@ -121,14 +121,17 @@ next push that ships code. Nothing runs on a timer.
 8a. `blackbox`, the gate before the farm: the black-box tests of the release, the published bytes
    started and driven from outside, after `publish`. They are one Buck2 target, `//:blackbox` (a
    `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository:
-   the update hook's prepare, the install smoke, the released agent and the update hook, below),
+   the update hook's prepare, the install smoke, the released agent, the update hook, and the
+   released server's placement, restart and queue, below),
    named in `release.yml` alone: `blackbox` calls `farm.yml`, whose last step runs `buck2 test` of
    that target on the build farm in place of `buck2 build //:ci`, with `local: 0`
    ([farm.md](farm.md)), on the release's own js-agent package: `blackbox-package` reads its
    address, SHA-256 and size from the files `publish` uploaded (`cargo xtask release
    blackbox-package`, the package held to `SHA256SUMS`), and the step passes them as
    `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`,
-   which each test runs on in place of the package it pins. A test that fails fails the step.
+   which each test of the agent runs on in place of the package it pins (the server's tests run on
+   the server release they pin: the `js_agent` values change no other package). A test that fails
+   fails the step.
    `cp-deploy-digest` (step 9) and `desired` (step 10) need it to pass, so a red black-box test
    tells the farm nothing, `release-red` (step 11) reports it, and the next fix is the next
    release. The black-box tests that are jobs of the release are the two others `blackbox` needs,
@@ -887,7 +890,7 @@ program of this repository runs.
 | `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
 
 `crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
-targets are not in the suite `//:blackbox`, as the agent's are not.
+targets are gate tests (the suite `//:blackbox`, step 8a), on the server release they pin.
 
 ## The black-box test of the update hook
 
@@ -966,8 +969,8 @@ scripted fixture of the agents' wire with a certificate the driver mints, not th
 
 The red runs it is held to are the releases before each fix: v0.1.562 (no job classes: it refuses the
 configuration's `class`), v0.1.568 (no backfill: no small job is placed while the big one waits) and
-v0.1.487 (a thread for each Postgres statement, and none of the counters). Like the other black-box
-tests, it is not in the suite `//:blackbox`.
+v0.1.487 (a thread for each Postgres statement, and none of the counters). It is one of the gate's
+tests (the suite `//:blackbox`, step 8a), on the server release it pins.
 
 ## The smoke bundle
 

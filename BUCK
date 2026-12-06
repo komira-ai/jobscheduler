@@ -35,6 +35,15 @@ BLACKBOX_TESTS = [
     "//crates/js-blackbox:released_blackbox",
     # The package's own update hook driven as hostkeeper runs it, with a stand-in of systemctl.
     "//crates/js-blackbox:update_hook",
+    # The released js-lease-server's queue: order by class, backfill under load, and its store's
+    # cost a heartbeat.
+    "//crates/js-queue-blackbox:released_blackbox",
+    # The released js-lease-server's placement: bookings follow the taught curves at every
+    # placement of three bursts.
+    "//crates/js-server-blackbox:placer",
+    # The released js-lease-server's restart: the classes booked by curve, and a class's booking,
+    # are the same at the first readiness after a SIGTERM and a start over the same store.
+    "//crates/js-server-blackbox:restart",
 ]
 
 test_suite(

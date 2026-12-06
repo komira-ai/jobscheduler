@@ -548,7 +548,7 @@ fn the_farm_is_told_only_after_blackbox_passed() {
 /// Asserts that the root BUCK file's suite is every `blackbox_test` of the repository: its
 /// `tests` and `test_deps` are the one sorted list, and the list names each test once; and that
 /// each change below is refused: the suite renamed, a test left out of the list (as the suite
-/// held one of four before this test), the list not the suite's `tests` (so `buck2 test` would run
+/// held one test before this one), the list not the suite's `tests` (so `buck2 test` would run
 /// nothing), the list out of order or with a repeat, a label that is no `blackbox_test`, and a
 /// new `blackbox_test` in a package that the list does not name.
 #[test]
