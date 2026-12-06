@@ -73,6 +73,7 @@ js-treestore                0      0
 js-types                    0      0
 js-update-hook              0      0
 js-usage                    0      0
+js-vm-image                 0      0
 js-vm-lease                 0      0
 js-vmm                      0      0
 js-watch                    0      0

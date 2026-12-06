@@ -2118,6 +2118,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-vm-image"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "hex",
+ "js-testkit",
+ "lzma-rs",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "thiserror",
+]
+
+[[package]]
 name = "js-vm-lease"
 version = "0.1.0"
 dependencies = [

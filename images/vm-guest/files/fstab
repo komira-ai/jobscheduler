@@ -1,0 +1,2 @@
+# The root is the overlay js-vm-overlay-init mounts before systemd starts; nothing else is mounted
+# from here.
