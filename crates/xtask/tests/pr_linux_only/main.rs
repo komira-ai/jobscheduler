@@ -482,12 +482,12 @@ fn a_deploy_job_that_needs_a_beta_job_is_refused() {
             "    needs: [turn, beta-macos-probe, publish, gamma,",
         ),
         (
-            "    needs: [plan, publish, check-apt, beta-macos-first-install]\n",
-            "    needs: [plan, publish, check-apt, beta-macos-first-install, beta-macos-probe]\n",
+            "    needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install]\n",
+            "    needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install, beta-macos-probe]\n",
         ),
         (
-            "    needs: [plan, publish, check-apt, beta-macos-first-install]\n",
-            "    needs: [plan, publish, check-apt, beta-macos-pkg]\n",
+            "    needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install]\n",
+            "    needs: [plan, publish, blackbox-package, check-apt, beta-macos-pkg]\n",
         ),
     ] {
         assert_eq!(beta_need_problems(&text), Vec::<String>::new());
