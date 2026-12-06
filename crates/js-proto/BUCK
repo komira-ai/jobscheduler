@@ -1,4 +1,5 @@
 load("//:buildrules.bzl", "cargo_package")
+load(":descriptors.bzl", "dump_unit", "proto_descriptors")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared:
@@ -15,5 +16,14 @@ export_file(
     name = "proto",
     src = "proto",
     mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+# The job service's descriptor set (`FILE_DESCRIPTOR_SET`, with its imports, comments and
+# options), written by the binary `js-proto-descriptors` with an empty environment, as
+# `descriptors.binpb` in buck-out, for readers outside Rust (descriptors.bzl).
+proto_descriptors(
+    name = "proto_descriptors",
+    dump = dump_unit(),
     visibility = ["PUBLIC"],
 )

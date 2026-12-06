@@ -1798,8 +1798,10 @@ dependencies = [
  "hyper-util",
  "js-caps",
  "prost",
+ "prost-reflect",
  "prost-types",
  "protox",
+ "thiserror",
  "tokio",
  "tonic",
  "tonic-prost",
@@ -1880,6 +1882,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-queue-blackbox"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "js-blackbox",
+ "js-state",
+ "postgres",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tar",
+ "thiserror",
+ "toml",
+ "ureq",
+]
+
+[[package]]
 name = "js-registry"
 version = "0.1.0"
 dependencies = [
@@ -1943,6 +1962,23 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "js-server-blackbox"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "js-blackbox",
+ "js-client",
+ "js-state",
+ "js-system-clock",
+ "js-testkit",
+ "rcgen",
+ "rustix",
+ "serde_json",
+ "tar",
 ]
 
 [[package]]

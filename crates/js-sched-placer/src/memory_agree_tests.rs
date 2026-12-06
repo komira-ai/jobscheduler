@@ -320,12 +320,13 @@ fn a_job_that_reports_more_than_its_row_is_projected_by_both_at_what_it_holds() 
 }
 
 /// Asserts that, with a job of `sdk` 200 s old (in its tail) on host `a` that reports holding
-/// 8 GiB, a queued job of `sdk` is charged its flat booking of 3840 MiB at its tail slot by the
-/// memory charge (the report held to the flat booking; its row there is 3 GiB with the margin,
+/// 8 GiB, a queued job of `sdk` is charged 8 GiB at its tail slot by the memory charge (the
+/// report, past the flat booking of 3840 MiB and its row there, 3 GiB with the margin,
 /// 3814.4 MiB) and booked the same by the shadow: the job is placed, counted `same`, and after
-/// the walk the shadow's projection of the host is its charge at every slot, two flat bookings
-/// at the tail. Catches a shadow that books a queued job at its class's row at its tail when the
-/// class's running jobs report holding more there.
+/// the walk the shadow's projection of the host is its charge at every slot, 16 GiB at the tail,
+/// with the reading of 10 GiB netted of the 8 GiB the running job holds in both. Catches a shadow
+/// that books a queued job at its class's row at its tail when the class's running jobs report
+/// holding more there, and one that nets its reading by other figures than the charge's.
 #[test]
 fn a_class_whose_tail_job_reports_more_books_its_next_job_at_that_in_both() {
     let runs = sdk_runs();
@@ -342,7 +343,7 @@ fn a_class_whose_tail_job_reports_more_books_its_next_job_at_that_in_both() {
     assert_eq!(decided.len(), 1);
     let age0 = engine.age0_charge(Some(&key), flat, at(NOW_MS));
     assert!(age0[TAIL_SLOT - 1] < flat);
-    assert_eq!(age0[TAIL_SLOT], flat);
+    assert_eq!(age0[TAIL_SLOT], 8 * GIB);
     let view = engine.memory_shadow_view().unwrap();
     assert_eq!((view.same, view.later), (1, 0));
     let charge = &engine.remaining.charges[&host("a")];
@@ -350,5 +351,6 @@ fn a_class_whose_tail_job_reports_more_books_its_next_job_at_that_in_both() {
     for (slot, held) in table.held.iter().enumerate() {
         assert_eq!(held + table.residual, charge.held_at(slot), "slot {slot}");
     }
-    assert_eq!(table.held[TAIL_SLOT], 2 * flat);
+    assert_eq!(table.held[TAIL_SLOT], 16 * GIB);
+    assert_eq!((table.residual, charge.residual), (2 * GIB, 2 * GIB));
 }

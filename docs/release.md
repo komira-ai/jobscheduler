@@ -861,6 +861,34 @@ and the server's image (no container runtime).
 The target is one of the gate's tests (the suite `//:blackbox`, step 8a), run on each release's
 own package.
 
+## The black-box tests of the released server's placement
+
+`//crates/js-server-blackbox:placer` and `//crates/js-server-blackbox:restart` are `blackbox_test`s
+of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
+release tarball (pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
+PostgreSQL 16, pinned there too), each written again as a Debian package by the target's packer
+(`tests/bin/pack.rs`), are unpacked onto the farm's base image. The test's driver, the binary
+`js-server-blackbox-placer` or `js-server-blackbox-restart` (`tests/bin/placer.rs`,
+`tests/bin/restart.rs`, sharing `tests/bin/driver/`), runs with the root as its one argument; the
+test is its exit status. A run of another release passes its tarball in place of
+the pin with `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+-c blackbox.js_lease_server_size=...`.
+
+The driver starts the released server as a child process with the control host's command line
+(`crates/js-blackbox/farm/js-server.args`) over the Postgres, which it starts beside it, and is
+everything else the server talks to: three stand-in agents on the agent wire (hosts of 88 cores and
+256 GiB that run nothing and report, when each job's run is over, the CPU and memory its replay
+profile says it measured), and the client that submits jobs on the job service's gateway. No other
+program of this repository runs.
+
+| Test | Passes when |
+|---|---|
+| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most four young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the server's own fullest booked CPU slot of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
+
+`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
+targets are not in the suite `//:blackbox`, as the agent's are not.
+
 ## The black-box test of the update hook
 
 `//crates/js-blackbox:update_hook` is a third `blackbox_test` of the same package (pinned as
@@ -912,6 +940,34 @@ script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a j
 ordinary user, and the agent's job runtime needs root). The page's "Submit a job" is not run. The
 test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. It is
 one of the gate's tests (the suite `//:blackbox`, step 8a).
+
+## The black-box test of the released lease server
+
+`//crates/js-queue-blackbox:released_blackbox` is a `blackbox_test` of the released
+js-lease-server: its queue order, its backfill and its store's cost, read only through what it
+serves (the job API, the agents' wire and `/metrics`). `buck2 test` runs it on the build farm, on the
+farm's base image, with two packages unpacked onto it: the server read out of its release archive
+(pinned to a release in `crates/js-queue-blackbox/BUCK`; another release's archive is passed with
+`-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+-c blackbox.js_lease_server_size=...`), and buildrules' pinned Postgres with its `pg_run`. Both are
+written as a build by the crate's packer (`tests/bin/pack.rs`). The driver, the binary
+`js-queue-blackbox-driver` (`crates/js-queue-blackbox/tests/bin/driver.rs`), starts a private
+Postgres under `pg_run` (a unix socket, no network), applies the store's schema to a database for each
+scenario, as the control host's installer does, and starts the server with the control host's command
+line (`crates/js-blackbox/farm/js-server.args`) over that database. Every host is a stand-in: a
+scripted fixture of the agents' wire with a certificate the driver mints, not the agent. It says
+`passed` or `FAILED` for each scenario, with what broke, and the test is its exit status:
+
+| Scenario | Passes when |
+|---|---|
+| Q1, queue order by class | with the farm's flags as a configuration file that adds a client of class `release` and one of class `pr-check`, and one host with room for one job: of twenty pr-check jobs and then one release job, the release job is placed before every pr-check job submitted less than 30 minutes before it (by the server's own queued times), and the jobs of a class are placed in the order they were submitted |
+| Q2, backfill under load | with three hosts each running a job that leaves room for small jobs and not for the big one, a big job and then 120 small ones: in each of four passes the big job waits, small jobs are placed, and exactly one host is held for the big job; once that host's job ends, the big job is placed on it within three passes, ahead of every small job there |
+| Q3, the store's cost | with sixteen full hosts sending load readings, over 20 and then 2,000 queued jobs: a window of heartbeat rounds that change nothing starts no thread for a store call (`js_store_call_threads_total` 0, and fewer thread ids handed out than four a heartbeat), writes no queued job's status (`js_queue_status_writes_total` flat), and runs no more statements a heartbeat at 2,000 queued than at 20; a SubmitJob runs no more statements at 2,000 queued than at 20 |
+
+The red runs it is held to are the releases before each fix: v0.1.562 (no job classes: it refuses the
+configuration's `class`), v0.1.568 (no backfill: no small job is placed while the big one waits) and
+v0.1.487 (a thread for each Postgres statement, and none of the counters). Like the other black-box
+tests, it is not in the suite `//:blackbox`.
 
 ## The smoke bundle
 
