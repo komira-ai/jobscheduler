@@ -5,7 +5,8 @@
 //! js-vm-image deb-tree --out <dir> <package.deb>...
 //! js-vm-image kernel --src <dir> --toolchain <dir> --libs <dir> --base-config <file>
 //!     --fragment <file> --work <dir> --vmlinux <file> --config <file> [--jobs <n>]
-//! js-vm-image rootfs --base <root.tar.xz> [--deb <package.deb>]... [--file <dest>=<src>:<mode>]...
+//! js-vm-image rootfs --base <root.tar.xz> [--drop <path>]... [--deb <package.deb>]...
+//!     [--file <dest>=<src>:<mode>]...
 //!     [--dir <dest>:<mode>]... [--link <dest>=<target>]... --e2fsprogs <dir> --label <label>
 //!     --work <dir> --out <file>
 //! js-vm-image image --name <name> --kernel <file> --rootfs <file> --out <dir> --reference <file>
@@ -82,6 +83,9 @@ enum Command {
         /// The base root archive.
         #[arg(long)]
         base: PathBuf,
+        /// A path of the base the image leaves out, with everything under it.
+        #[arg(long = "drop")]
+        drops: Vec<String>,
         /// A package installed over the base.
         #[arg(long = "deb")]
         debs: Vec<PathBuf>,
@@ -261,6 +265,7 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
         }
         Command::Rootfs {
             base,
+            drops,
             debs,
             files,
             dirs,
@@ -272,6 +277,7 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
         } => {
             let spec = rootfs::Spec {
                 base,
+                drops,
                 debs,
                 adds: dirs.into_iter().chain(files).chain(links).collect(),
                 e2fsprogs,
@@ -592,19 +598,20 @@ mod tests {
     }
 
     /// Catches a rootfs action that drops a kind of addition, adds a directory after the files
-    /// it holds, or reads a mode as decimal.
+    /// it holds, reads a mode as decimal, or does not pass on a path of the base to leave out.
     #[test]
     fn rootfs_action_and_its_additions() {
         let dir = TestDir::under(std::env::temp_dir(), "cli-rootfs");
         let p = |name: &str| dir.join(name).display().to_string();
-        let tar = tar_of(&[E {
-            path: "./",
+        let dir_entry = |path| E {
+            path,
             kind: EntryType::Directory,
             mode: 0o755,
             owner: (0, 0),
             data: b"",
             pax: &[],
-        }]);
+        };
+        let tar = tar_of(&[dir_entry("./"), dir_entry("./boot/")]);
         let mut xz = Vec::new();
         lzma_rs::xz_compress(&mut &tar[..], &mut xz).expect("xz");
         fs::write(dir.join("root.tar.xz"), xz).expect("base");
@@ -613,6 +620,8 @@ mod tests {
             "rootfs",
             "--base",
             &p("root.tar.xz"),
+            "--drop",
+            "/boot",
             "--file",
             &format!("/etc/u.service={}:644", p("unit")),
             "--dir",
@@ -631,6 +640,13 @@ mod tests {
         let mut fake = Fake::default();
         run(cli(&args), &mut fake).expect("rootfs");
         assert_eq!(fake.ran.len(), 4);
+        let mut gone = args;
+        gone[4] = "/gone";
+        let err = run(cli(&gone), &mut Fake::default()).expect_err("drop");
+        assert_eq!(
+            err.to_string(),
+            "tree entry \"gone\": it is not a path of the tree"
+        );
         assert_eq!(
             parse_file("/a=/b:c:0755").expect("file"),
             Add::File {

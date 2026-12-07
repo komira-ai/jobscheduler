@@ -80,10 +80,17 @@ deb_tree(
 _MASKED = [
     # cloud-init is off (/etc/cloud/cloud-init.disabled); the guest has no network device to wait for.
     "systemd-networkd-wait-online.service",
-    # No snaps in a guest that runs one command.
+    # No snaps in a guest that runs one command: every snapd unit the base enables (its
+    # programs are left out, below).
+    "snapd.apparmor.service",
+    "snapd.autoimport.service",
+    "snapd.core-fixup.service",
+    "snapd.recovery-chooser-trigger.service",
     "snapd.seeded.service",
     "snapd.service",
+    "snapd.snap-repair.timer",
     "snapd.socket",
+    "snapd.system-shutdown.service",
     # No login prompt on the console.
     "getty@tty1.service",
     "serial-getty@ttyS0.service",
@@ -92,6 +99,13 @@ _MASKED = [
 rootfs(
     name = "rootfs",
     base = ":ubuntu-24.04-root.tar.xz",
+    # What a VM with virtio devices only, booted from vmlinux, never uses: the CPU microcode an
+    # initrd would load, the firmware of real devices, and snapd's programs.
+    drops = [
+        "/boot/microcode.cpio",
+        "/usr/lib/firmware",
+        "/usr/lib/snapd",
+    ],
     debs = [":" + d["name"] + ".deb" for d in ROOT],
     dirs = {
         "/etc/systemd/system.conf.d": "755",

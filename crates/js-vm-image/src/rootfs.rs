@@ -1,12 +1,14 @@
 //! The root file system: `rootfs.ext4`, made with no root, no mount and no loop device.
 //!
 //! 1. The base, a pinned Ubuntu 24.04 root archive, goes into a [`Tree`] as it is (its owners,
-//!    modes, devices and extended attributes in the table; its files' bytes staged).
+//!    modes, devices and extended attributes in the table; its files' bytes staged), but for the
+//!    paths the image leaves out ([`Spec::drops`]).
 //! 2. The packages the image adds (crun and what it needs that the base lacks) go over it; a
 //!    package that would change a file of the base is refused.
 //! 3. The image's own files, directories and links ([`Add`]) go over that, replacing what the
 //!    base has at the same path (`/etc/fstab`, a unit masked by a link to `/dev/null`).
-//! 4. `mkfs.ext4 -d` makes the file system from the staging directory ([`mkfs`]): every file is
+//! 4. `mkfs.ext4 -d` makes the file system, with no journal, from the staging directory
+//!    ([`mkfs`]): every file is
 //!    then owned by the build's user with the staging mode. A `debugfs` script ([`script`])
 //!    gives every path the table's mode, owner, group, time and extended attributes, and makes
 //!    each device and pipe. `debugfs` exits 0 whatever its commands did, so any line it writes
@@ -15,8 +17,8 @@
 //!    must then find nothing to fix.
 //!
 //! `mkfs.ext4` starts from the staged bytes in whole blocks, a quarter more, and [`SPARE`] for the
-//! file system's own tables and journal ([`blocks`]), and the shrink takes the room back: the root
-//! is shared read-only by every VM of a host (section 2.6), so it needs no room of its own to
+//! file system's own tables ([`blocks`]), and the shrink takes the room back: the root is shared
+//! read-only by every VM of a host (section 2.6), so it needs no journal and no room of its own to
 //! grow, and each byte of it is stored and sent to every host.
 
 use std::fmt::Write as _;
@@ -30,7 +32,7 @@ use crate::{Error, MTIME, fresh, io};
 
 /// The file system's block size.
 pub const BLOCK: u64 = 4096;
-/// The room, in bytes, the file system's own tables and journal are given over the files.
+/// The room, in bytes, the file system's own tables are given over the files.
 pub const SPARE: u64 = 128 << 20;
 /// The file system's UUID and directory hash seed: fixed, so the same tree gives the same image.
 pub const UUID: &str = "6b0f3a52-1c9e-4d7a-8f25-3e4c5d6a7b80";
@@ -68,6 +70,8 @@ pub enum Add {
 pub struct Spec {
     /// The base root archive (`.tar.xz`).
     pub base: PathBuf,
+    /// The paths of the base the image leaves out, each with everything under it.
+    pub drops: Vec<String>,
     /// The packages installed over it, in order.
     pub debs: Vec<PathBuf>,
     /// The image's own files, directories and links, in order.
@@ -193,13 +197,27 @@ fn e2fs(e2fsprogs: &Path, program: &str) -> Cmd {
 }
 
 /// `mkfs.ext4 -d`: the file system of `blocks` blocks at `out`, labelled `label`, holding the
-/// staging directory `stage`.
+/// staging directory `stage`, with no journal (it is only ever mounted read-only).
 #[must_use]
 pub fn mkfs(e2fsprogs: &Path, stage: &Path, label: &str, out: &Path, blocks: u64) -> Cmd {
     let extended = format!("root_owner=0:0,hash_seed={UUID}");
     let mut cmd = e2fs(e2fsprogs, "mkfs.ext4");
     for arg in [
-        "-q", "-F", "-t", "ext4", "-b", "4096", "-L", label, "-U", UUID, "-E", &extended, "-d",
+        "-q",
+        "-F",
+        "-t",
+        "ext4",
+        "-b",
+        "4096",
+        "-O",
+        "^has_journal",
+        "-L",
+        label,
+        "-U",
+        UUID,
+        "-E",
+        &extended,
+        "-d",
     ] {
         cmd = cmd.arg(arg);
     }
@@ -275,6 +293,9 @@ pub fn tree(spec: &Spec, stage: &Path) -> Result<Tree, Error> {
     };
     archive::add_tar(&mut tree, &name, &tar, root)?;
     drop(tar);
+    for path in &spec.drops {
+        tree.remove(&normal(path)?)?;
+    }
     let package = How {
         merged_usr: true,
         ..root
@@ -369,8 +390,8 @@ mod tests {
         }
     }
 
-    /// A base root archive: `/`, `/etc` with a shadow file of group 42, `/etc/fstab`, a
-    /// device, the merged `/lib` link and `/usr/lib`, and an attribute.
+    /// A base root archive: `/`, `/etc` with a shadow file of group 42, `/etc/fstab`,
+    /// `/boot/microcode.cpio`, a device, the merged `/lib` link and `/usr/lib`, and an attribute.
     fn base(dir: &Path) -> PathBuf {
         let tar = tar_of(&[
             e("./", EntryType::Directory, 0o755, (0, 0), b""),
@@ -388,6 +409,14 @@ mod tests {
                 0o644,
                 (0, 0),
                 b"LABEL=cloudimg-rootfs / ext4\n",
+            ),
+            e("./boot/", EntryType::Directory, 0o755, (0, 0), b""),
+            e(
+                "./boot/microcode.cpio",
+                EntryType::Regular,
+                0o644,
+                (0, 0),
+                b"ucode",
             ),
             e("./dev/", EntryType::Directory, 0o755, (0, 0), b""),
             e("./dev/null", EntryType::Char, 0o666, (0, 0), &[1, 3]),
@@ -427,6 +456,7 @@ mod tests {
         fs::write(&kbf, b"binary").expect("kbf");
         Spec {
             base: base(dir),
+            drops: vec!["/boot/microcode.cpio".into()],
             debs: vec![deb],
             adds: vec![
                 Add::File {
@@ -507,9 +537,10 @@ mod tests {
         }
     }
 
-    /// Catches a root that loses the base's owners, a package put through the merged `/lib`
-    /// link, an addition that does not replace the base's file, and a script that misses a
-    /// device, an owner, a time or an attribute, or sets a mode without its type.
+    /// Catches a root that loses the base's owners or keeps a path it leaves out, a package put
+    /// through the merged `/lib` link, an addition that does not replace the base's file, and a
+    /// script that misses a device, an owner, a time or an attribute, or sets a mode without its
+    /// type.
     #[test]
     fn the_tree_and_its_script_carry_everything_the_staging_cannot() {
         let dir = TestDir::under(std::env::temp_dir(), "rootfs-tree");
@@ -525,6 +556,9 @@ mod tests {
             b"yajl"
         );
         assert_eq!(tree.nodes()["etc/shadow"].gid, 42);
+        assert!(tree.nodes().contains_key("boot"));
+        assert!(!tree.nodes().contains_key("boot/microcode.cpio"));
+        assert!(!tree.staged("boot/microcode.cpio").exists());
         let values = dir.join("values");
         fs::create_dir(&values).expect("values");
         let script = script(&tree, &values).expect("script");
@@ -550,8 +584,8 @@ mod tests {
         );
     }
 
-    /// Catches a package that silently changes a file of the base, and an addition whose source
-    /// is missing taken as empty.
+    /// Catches a package that silently changes a file of the base, an addition whose source is
+    /// missing taken as empty, and a path to leave out that the base does not have passed over.
     #[test]
     fn the_tree_refuses_a_package_over_a_base_file_and_a_missing_source() {
         let dir = TestDir::under(std::env::temp_dir(), "rootfs-refuse");
@@ -574,6 +608,13 @@ mod tests {
             err.to_string()
                 .contains("tree entry \"etc/fstab\": it is in the tree already, as File"),
             "{err}"
+        );
+        s.debs.pop();
+        s.drops.push("/boot/gone".into());
+        let err = tree(&s, &dir.join("stage3")).expect_err("drop");
+        assert_eq!(
+            err.to_string(),
+            "tree entry \"boot/gone\": it is not a path of the tree"
         );
     }
 
@@ -698,7 +739,7 @@ mod tests {
         let s = spec(&dir);
         let mut ok = fake(b"debugfs 1.47.0\n", None);
         let count = build(&s, &mut ok).expect("build");
-        assert_eq!(count, 14);
+        assert_eq!(count, 15);
         let programs: Vec<String> = ok
             .ran
             .iter()
@@ -712,7 +753,7 @@ mod tests {
         );
         let mkfs = &ok.ran[0];
         assert_eq!(
-            &mkfs.args[..13],
+            &mkfs.args[..15],
             [
                 "-q",
                 "-F",
@@ -720,6 +761,8 @@ mod tests {
                 "ext4",
                 "-b",
                 "4096",
+                "-O",
+                "^has_journal",
                 "-L",
                 "root",
                 "-U",

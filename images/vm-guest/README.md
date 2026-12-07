@@ -41,7 +41,8 @@ which it does not.
 `mkfs.ext4 -d` makes the image from a directory, with no root, no mount and no loop device. A
 build without root cannot give that directory's files their owners, device nodes or extended
 attributes, so `js-vm-image` writes them into the image with `debugfs` afterwards, from the base
-archive and the packages; `resize2fs -M` then shrinks it to the smallest size that holds it (the
+archive and the packages. The file system has no journal: it is only ever mounted read-only.
+`resize2fs -M` then shrinks it to the smallest size that holds it (the
 root is read-only, and its writes go to the overlay), and `e2fsck -fn` checks the result. The
 packages are unpacked over the base without dpkg: their files are in the image, and dpkg's database does not list them.
 
@@ -58,7 +59,11 @@ What the image adds over the base:
   (`crates/js-vm-image/src/overlay.rs`). `/overlay` and `/rom` are its mount points.
 - `/inputs` and `/outputs`, the mount points of the run's disks.
 - A quiet console: the kernel's `quiet`, systemd's `ShowStatus=no`, and no getty on the console.
-- No cloud-init, snapd or wait for a network: the guest has no network device.
+- No cloud-init, snapd or wait for a network: the guest has no network device. snapd's units are
+  masked and its programs (`/usr/lib/snapd`) left out.
+
+What the image leaves out of the base, which a VM with only virtio devices, booted from `vmlinux`
+with no initrd, never uses: `/boot/microcode.cpio`, `/usr/lib/firmware` and `/usr/lib/snapd`.
 
 ## The test
 

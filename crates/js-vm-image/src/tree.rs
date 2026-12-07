@@ -240,6 +240,48 @@ impl Tree {
         Ok(())
     }
 
+    /// Takes `path` (a path from [`normal`]) and everything under it out of the tree and out of
+    /// the staging directory. Returns how many paths it took out.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`] naming `path` when it is the root or not a path of the tree, or when
+    /// a hard link left in the tree names a file it would take out; [`Error::Io`] when its staged
+    /// copy cannot be removed.
+    pub fn remove(&mut self, path: &str) -> Result<usize, Error> {
+        let bad = |why: String| Error::Malformed {
+            what: format!("tree entry {path:?}"),
+            why,
+        };
+        if path.is_empty() {
+            return Err(bad("it is the root, which is never taken out".to_owned()));
+        }
+        let Some(node) = self.nodes.get(path) else {
+            return Err(bad("it is not a path of the tree".to_owned()));
+        };
+        let under = format!("{path}/");
+        let gone = |p: &str| p == path || p.starts_with(&under);
+        if let Some((link, _)) = self
+            .nodes
+            .iter()
+            .find(|(p, n)| !gone(p) && matches!(&n.kind, Kind::HardLink(to) if gone(to)))
+        {
+            return Err(bad(format!("the hard link {link:?} names a file under it")));
+        }
+        let staged = self.staged(path);
+        let removed = if node.kind == Kind::Dir {
+            fs::remove_dir_all(&staged)
+        } else if fs::symlink_metadata(&staged).is_ok() {
+            fs::remove_file(&staged)
+        } else {
+            Ok(())
+        };
+        removed.map_err(io_error(format!("remove {}", staged.display())))?;
+        let before = self.nodes.len();
+        self.nodes.retain(|p, _| !gone(p));
+        Ok(before - self.nodes.len())
+    }
+
     /// Stages `kind` at `path`.
     fn put(&self, path: &str, kind: &Kind, content: &mut dyn Read) -> Result<(), Error> {
         let at = self.staged(path);
@@ -309,6 +351,62 @@ mod tests {
         policy: Policy,
     ) -> Result<(), Error> {
         tree.add(path, Node::root_owned(kind, mode), &mut &bytes[..], policy)
+    }
+
+    /// Catches a removal that leaves a path under the one taken out (in the table or staged),
+    /// takes out a path that only starts with the same name, takes out the root or a path the
+    /// tree does not have, or leaves a hard link naming a file it took out.
+    #[test]
+    fn remove_takes_a_path_and_everything_under_it() {
+        let (_dir, mut t) = tree("tree-remove");
+        add(&mut t, "a", Kind::Dir, 0o755, b"", Policy::Keep).expect("dir");
+        add(&mut t, "a/f", Kind::File, 0o644, b"x", Policy::Keep).expect("file");
+        let null = Kind::Char { major: 1, minor: 3 };
+        add(&mut t, "a/null", null.clone(), 0o666, b"", Policy::Keep).expect("device");
+        add(&mut t, "ab", Kind::File, 0o644, b"y", Policy::Keep).expect("file");
+        add(
+            &mut t,
+            "l",
+            Kind::Symlink("a/f".into()),
+            0o777,
+            b"",
+            Policy::Keep,
+        )
+        .expect("link");
+        add(&mut t, "null", null, 0o666, b"", Policy::Keep).expect("device");
+        add(&mut t, "s", Kind::File, 0o644, b"z", Policy::Keep).expect("file");
+        add(
+            &mut t,
+            "h",
+            Kind::HardLink("s".into()),
+            0o644,
+            b"",
+            Policy::Keep,
+        )
+        .expect("hard");
+
+        assert_eq!(t.remove("a").expect("a"), 3);
+        assert!(fs::symlink_metadata(t.staged("a")).is_err());
+        assert_eq!(fs::read(t.staged("ab")).expect("ab"), b"y");
+        assert_eq!(t.remove("l").expect("l"), 1);
+        assert!(fs::symlink_metadata(t.staged("l")).is_err());
+        assert_eq!(t.remove("null").expect("null"), 1);
+        assert_eq!(
+            t.nodes().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["", "ab", "h", "s"]
+        );
+
+        for (path, why) in [
+            ("", "it is the root, which is never taken out"),
+            ("a", "it is not a path of the tree"),
+            ("s", "the hard link \"h\" names a file under it"),
+        ] {
+            assert_eq!(
+                t.remove(path).expect_err(path).to_string(),
+                format!("tree entry {path:?}: {why}")
+            );
+        }
+        assert_eq!(fs::read(t.staged("s")).expect("s"), b"z");
     }
 
     /// Catches a path that keeps `..` (it would stage outside the directory), keeps an empty

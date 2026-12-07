@@ -107,6 +107,8 @@ def _rootfs_impl(ctx):
     out = ctx.actions.declare_output("rootfs.ext4")
     work = ctx.actions.declare_output("work", dir = True)
     cmd = cmd_args(_tool(ctx), "rootfs", "--base", ctx.attrs.base)
+    for path in ctx.attrs.drops:
+        cmd.add("--drop", path)
     for deb in ctx.attrs.debs:
         cmd.add("--deb", deb)
     for dest, (src, mode) in ctx.attrs.files.items():
@@ -128,8 +130,9 @@ def _rootfs_impl(ctx):
     ctx.actions.run(cmd, category = "rootfs")
     return [DefaultInfo(default_output = out)]
 
-# The root file system: the base archive, the packages over it, then the files, directories and
-# links the image adds (each owned by root), as one ext4 image made by `mkfs.ext4 -d`.
+# The root file system: the base archive but for the paths it drops, the packages over it, then
+# the files, directories and links the image adds (each owned by root), as one ext4 image made by
+# `mkfs.ext4 -d`.
 rootfs = rule(
     impl = _rootfs_impl,
     attrs = {
@@ -137,6 +140,8 @@ rootfs = rule(
         "debs": attrs.list(attrs.source(), default = []),
         # A directory's path to its octal mode.
         "dirs": attrs.dict(attrs.string(), attrs.string(), default = {}),
+        # Paths of the base the image leaves out, each with everything under it.
+        "drops": attrs.list(attrs.string(), default = []),
         "e2fsprogs": attrs.source(),
         # A file's path to its source and octal mode.
         "files": attrs.dict(attrs.string(), attrs.tuple(attrs.source(), attrs.string()), default = {}),
