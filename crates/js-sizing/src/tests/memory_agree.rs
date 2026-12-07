@@ -200,5 +200,7 @@ fn a_running_job_is_projected_as_its_row_ahead_at_every_slot() {
         assert_eq!(curve.ahead(age), expected, "age {age}");
     }
     assert_eq!(row_of(&runs, 950_000, FLAT), vec![FLAT; MEMORY_SLOTS]);
-    assert_eq!(curve.remaining_max(130_000), margined(3_072));
+    for age in [130_000, 950_000] {
+        assert_eq!(curve.remaining_max(age), margined(3_072), "age {age}");
+    }
 }

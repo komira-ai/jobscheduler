@@ -13,7 +13,8 @@
 //! [`MemoryCurve::ahead`]), so the shadow and the booking judge one rule.
 //!
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and the
-//! [`TailSpans`] kept beside it (each run's most in each span after 128 s), and is in bytes. All arithmetic is integer, so every architecture agrees.
+//! [`TailSpans`] kept beside it (each run's most in each span after 128 s), and is in bytes. All
+//! arithmetic is integer, so every architecture agrees.
 
 use std::collections::VecDeque;
 
@@ -44,13 +45,13 @@ pub struct MemoryCurve {
 
 impl MemoryCurve {
     /// The memory curve of `profile` (with `spans`, the class's [`TailSpans`]) at `at_ms` for a
-    /// class whose flat memory booking is `flat_bytes`, as the per-slot memory shadow reads it; `None` while the profile has scored
-    /// fewer than [`CHECK_RUNS`] runs (the booking waits for none:
-    /// [`MemoryCurve::from_first_run`]). Its booking at each slot is the charge of a job at age 0
-    /// there ([`MemoryCurve::booking`]). Its `top` holds, at a slot that at least one kept run
-    /// reached, the largest value of those runs (unweighted) with the same margin and never above
-    /// `flat_bytes`, and `flat_bytes` where none did. Its remaining maximum at each slot is the
-    /// 90th percentile by run of the kept runs' remaining peaks there
+    /// class whose flat memory booking is `flat_bytes`, as the per-slot memory shadow reads it;
+    /// `None` while the profile has scored fewer than [`CHECK_RUNS`] runs (the booking waits for
+    /// none: [`MemoryCurve::from_first_run`]). Its booking at each slot is the charge of a job at
+    /// age 0 there ([`MemoryCurve::booking`]). Its `top` holds, at a slot that at least one kept
+    /// run reached, the largest value of those runs (unweighted) with the same margin and never
+    /// above `flat_bytes`, and `flat_bytes` where none did. Its remaining maximum at each slot is
+    /// the 90th percentile by run of the kept runs' remaining peaks there
     /// ([`MemoryCurve::remaining_max`]).
     #[must_use]
     pub fn of(

@@ -342,7 +342,7 @@ The figures the charge needs, each kept run's slot maxima and its peak after 128
 **The bound on new state.**
 - Per class: two 16-run windows, for the classes the profiles' 256 MiB holds (`PROFILE_BYTES`; 2048 classes,
   `MAX_PROFILES`, when this was written).
-- Per curve host and pass: one memory charge, beside the 65-slot CPU table it is computed with.
+- Per curve host and pass: one memory charge of 120 slots, beside the 65-slot CPU table it is computed with.
 - Per job: no count of host-memory attempts; each raise of a service-sized job's booking doubles it, up to the largest host.
 
 ### The per-slot charge
@@ -740,7 +740,7 @@ The minimum, in the repository's simulator and unit tests:
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses
   the next job once its memory rises.
 - **One rule with the shadow:** a class's booking is its row at age 0 at every slot a kept run reached (a mixed class
-  of 64 runs, its tail slot included), a running job is projected as its row ahead at every age, a host's `P(k)`
+  of 64 runs, its tail spans included), a running job is projected as its row ahead at every age, a host's `P(k)`
   is its `H(k)` at every slot, and ten jobs of one class on a host that fits six are placed six by the charge and
   fitted six by the shadow; a placement the charge admits and the shadow refuses is counted (section 2).
 - **Above its profile:** a running job above its charge raises `H` at the next heartbeat. The next job is refused, the

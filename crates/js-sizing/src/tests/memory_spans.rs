@@ -149,6 +149,30 @@ fn a_job_past_its_runs_peak_is_charged_what_they_held_after_it() {
     assert_eq!(unspanned.charge(400_000, 70), 0);
 }
 
+/// Asserts what a young job of a class whose few long runs alone reach late ages is charged in
+/// its tail: of twenty runs holding 1 GiB to their 128th second, eighteen then hold 3 GiB to
+/// their 140th and two 10 GiB to their 900th. At age 0 a job is charged 1 GiB with the margin over
+/// the start slots, the 90th percentile of the twenty, 3 GiB with the margin, in the span from
+/// 128 s that all of them reach, the two long runs' 10 GiB with the margin in each span after it
+/// that they reach (to the one from 896 s), and nothing after them. Catches a span charged by the
+/// runs that ended before it, which would charge a job still running at 500 s what the short runs
+/// held, and a span charged past the last one a run reached.
+#[test]
+fn a_job_is_charged_at_each_span_what_the_runs_that_reach_it_held() {
+    let short = series(&[(128, 1_024), (12, 3_072)]);
+    let long = series(&[(128, 1_024), (772, 10_240)]);
+    let (p, spans) = class(&[(&long, 2), (&short, 18)], true);
+    let curve = MemoryCurve::from_first_run((&p, &spans), FLAT, E).unwrap();
+    let expected = [
+        vec![margined(1_024); START_SLOTS],
+        vec![margined(3_072)],
+        vec![margined(10_240); 24],
+        vec![0; MEMORY_SLOTS - START_SLOTS - 25],
+    ]
+    .concat();
+    assert_eq!(curve.ahead(0), expected);
+}
+
 /// Asserts that the spans hold a run only in step with the profile: of 64 runs kept, the spans
 /// keep the last 63 (the first was learned before them), so the curve reads the first by its peak
 /// after 128 s and the rest by their spans; a 65th run leaves the profile's oldest and fills the
