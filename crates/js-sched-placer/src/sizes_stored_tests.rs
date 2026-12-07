@@ -643,10 +643,10 @@ fn rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write() {
 
 /// Asserts that a head this build cannot read (a later build's) loads nothing, so the start
 /// teaches the sizes from the ended jobs, but is taken over, and that the first write deletes
-/// the rows that were written beside it (a class's memory checks row among them) but for the row
-/// of a key its teaching taught, which it writes again and keeps. Catches a start that fails on a
-/// later build's head, one that loads rows of a head it cannot read (a memory checks row
-/// included), and a write that deletes after it puts the same row.
+/// the rows that were written beside it (a class's memory checks row and its spans row among
+/// them) but for the row of a key its teaching taught, which it writes again and keeps. Catches a
+/// start that fails on a later build's head, one that loads rows of a head it cannot read (a
+/// memory checks or spans row included), and a write that deletes after it puts the same row.
 #[test]
 fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     let tables = Tables::new();
@@ -658,6 +658,8 @@ fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
     let checks = memory_checks().encode();
     put(&tables, &row_key(&row_name(MEMORY_CHECKS, &good)), checks);
+    let spans = StoredTailSpans::default().encode();
+    put(&tables, &row_key(&row_name(TAIL_SPANS, &good)), spans);
     put(&tables, &row_key("x"), vec![]);
     // A row of a key the start's teaching also teaches: rewritten, not deleted.
     let build = row_name(SUMMARY, &JobSizes::key_of(&built));
