@@ -21,7 +21,8 @@ use prost_types::FileDescriptorSet;
 const PACKAGE: &str = "jobscheduler.v1";
 
 /// Every file of the set, the imported ones included, by name in sorted order.
-const FILES: [&str; 7] = [
+const FILES: &[&str] = &[
+    "buildrules/mcp/options.proto",
     "google/api/annotations.proto",
     "google/api/http.proto",
     "google/protobuf/descriptor.proto",

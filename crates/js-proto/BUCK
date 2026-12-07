@@ -3,11 +3,13 @@ load(":descriptors.bzl", "dump_unit", "proto_descriptors")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared:
-# tests/build_script.rs includes build.rs.
+# tests/build_script.rs includes build.rs, and tests/mcp_access.rs includes
+# proto/buildrules/mcp/options.proto.
 cargo_package(
     path = ".",
     extra_srcs = [
         "build.rs",
+        "proto/buildrules/mcp/options.proto",
     ],
 )
 
