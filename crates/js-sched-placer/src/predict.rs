@@ -9,6 +9,7 @@
 //! (under `--placement-kind-curves on`, by the kind's).
 
 use js_jobs::{Booked, JobId, Placement};
+use js_sizing::in_curve_slots;
 use js_types::sched::FarmTime;
 use js_types::{
     CurveMode, HostId, HostProjection, MemoryBasis, MemoryPrediction, Prediction as Predicted,
@@ -76,7 +77,8 @@ impl Engine {
         let host_cpu = self.book.tables.get(host);
         let host_cpu = host_cpu.and_then(|t| projection(&t.projected(), t.booked, t.limit));
         let host_memory = self.memory.tables.get(host).and_then(|table| {
-            let held: Vec<u64> = table.held.iter().map(|bytes| bytes.div_ceil(MIB)).collect();
+            let held = in_curve_slots(&table.held);
+            let held: Vec<u64> = held.iter().map(|bytes| bytes.div_ceil(MIB)).collect();
             projection(
                 &held,
                 table.residual.div_ceil(MIB),

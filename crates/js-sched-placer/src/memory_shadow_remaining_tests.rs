@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, Needs};
-use js_sizing::CURVE_SLOTS;
+use js_sizing::MEMORY_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
@@ -196,16 +196,16 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     let margined = 2 * GIB + (2 * GIB).div_ceil(5) + 128 * (1 << 20);
     assert_eq!(short_curve.age0(), margined);
     assert_eq!(short_curve.remaining_max(50_000), RUNNING_FLAT);
-    assert_eq!(short_curve.ahead(50_000), vec![RUNNING_FLAT; CURVE_SLOTS]);
+    assert_eq!(short_curve.ahead(50_000), vec![RUNNING_FLAT; MEMORY_SLOTS]);
     let rise_curve = charged(&mut engine, &rise).unwrap();
     let young = [
         vec![512 * MIB + (512 * MIB).div_ceil(5) + 128 * MIB; 20],
         vec![margined; 10],
-        vec![0; CURVE_SLOTS - 30],
+        vec![0; MEMORY_SLOTS - 30],
     ]
     .concat();
     assert_eq!(rise_curve.ahead(0), young);
-    let older = [vec![margined; 5], vec![0; CURVE_SLOTS - 5]].concat();
+    let older = [vec![margined; 5], vec![0; MEMORY_SLOTS - 5]].concat();
     assert_eq!(rise_curve.ahead(50_000), older);
     let waiting = named(&tables, "named-job");
     let (lines, _guard) = capture_targets();

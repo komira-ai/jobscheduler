@@ -63,6 +63,16 @@ pub fn memory_slot_ms(slot: usize) -> (u64, Option<u64>) {
     (start, end)
 }
 
+/// `row`, a figure at each memory slot ([`MEMORY_SLOTS`]), as the slots of a CPU curve
+/// ([`crate::CURVE_SLOTS`]): its start slots as they are, then one slot from 128 s on holding the
+/// most of its tail spans (0 when it has none).
+#[must_use]
+pub fn in_curve_slots(row: &[u64]) -> Vec<u64> {
+    let (start, tail) = row.split_at(row.len().min(START_SLOTS));
+    let from_128_s = tail.iter().copied().max().unwrap_or(0);
+    [start, &[from_128_s]].concat()
+}
+
 /// The most `run` held in each tail span it reached, in its unit: empty for a run that ended by
 /// its 128th second.
 #[must_use]

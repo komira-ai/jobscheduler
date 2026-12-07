@@ -163,8 +163,11 @@
 //!
 //! [`Profile::tail_p90`] is the load-weighted 90th percentile of the runs' peaks after 128 s (a
 //! memory profile's tail mean is no bound on what a run holds at once); the memory curve does
-//! not read it. A [`MemoryCurve`] reads a memory profile into what a job of the class would hold
-//! at each slot of its age (the 90th percentile by run of what the kept runs held there, as
+//! not read it. Beside a class's memory profile, [`TailSpans`] keeps, for each of its kept runs,
+//! the most the run held in each span of [`TAIL_SPAN_SECS`] after 128 s ([`MEMORY_SLOTS`] in
+//! all: the start slots, then [`TAIL_SPANS`] spans, the last open-ended). A [`MemoryCurve`] reads
+//! a memory profile and its spans into what a job of the class would hold at each of those slots
+//! of its age (the 90th percentile by run of what the kept runs held there, as
 //! [`MemoryCurve::ahead`] charges a job at age 0), with the margin of the flat memory booking
 //! and never above it: once the profile has scored [`CHECK_RUNS`] runs for the per-slot shadow
 //! ([`MemoryCurve::of`]), and from its first kept run for the booking
@@ -225,7 +228,8 @@ pub use summary::{
     floor_ceiling, kill_floor,
 };
 pub use tail_spans::{
-    MEMORY_SLOTS, TAIL_SPAN_SECS, TAIL_SPANS, TailSpans, memory_slot, memory_slot_ms, tail_spans_of,
+    MEMORY_SLOTS, TAIL_SPAN_SECS, TAIL_SPANS, TailSpans, in_curve_slots, memory_slot,
+    memory_slot_ms, tail_spans_of,
 };
 
 /// One mebibyte.

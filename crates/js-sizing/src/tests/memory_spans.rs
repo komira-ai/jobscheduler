@@ -80,6 +80,22 @@ fn the_memory_slots_are_2_s_to_128_s_then_spans_of_32_s() {
     assert_eq!(memory_slot_ms(500), (1_888_000, None));
 }
 
+/// Asserts how a row over the memory slots reads in the slots of a CPU curve: its start slots as
+/// they are, then the most of its tail spans in the one slot from 128 s on, wherever in the tail
+/// that most is; a row with no tail spans gets 0 there. Catches the slot from 128 s on read as
+/// the first tail span only, or as the last.
+#[test]
+fn a_memory_row_reads_in_curve_slots_as_its_start_then_its_most_from_128_s() {
+    let mut row: Vec<u64> = (0..MEMORY_SLOTS as u64).collect();
+    row[START_SLOTS + 7] = 1_000;
+    let curve = in_curve_slots(&row);
+    assert_eq!(curve.len(), CURVE_SLOTS);
+    assert_eq!(&curve[..START_SLOTS], &row[..START_SLOTS]);
+    assert_eq!(curve[START_SLOTS], 1_000);
+    let start: Vec<u64> = vec![5; START_SLOTS];
+    assert_eq!(in_curve_slots(&start), [start.clone(), vec![0]].concat());
+}
+
 /// Asserts what a run is taken to hold span by span: a run of 24 s points from 120 s to 216 s
 /// (300, 400, 200, 500 MiB) holds 400 MiB in the span from 128 s (its 120 s to 144 s point
 /// straddles the start of the tail, then 144 s to 168 s), 400 MiB in the one from 160 s (the
