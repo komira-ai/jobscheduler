@@ -38,7 +38,7 @@ pub const BUCK2_FARM: &str = "komira-ai/komira/.github/actions/buck2-farm";
 pub const COMMIT_VAR: &str = "KOMIRA_COMMIT";
 /// The komira commit the job is pinned to: komira main with the watchdog (komira-ai/komira#2439).
 /// A move of the pin is a change of this line too.
-pub const KOMIRA_COMMIT: &str = "b2080fe989248adf9b47d4bd14c0ecefa0802f79";
+pub const KOMIRA_COMMIT: &str = "901015765e514feea45246b4c955a917180eff59";
 /// The fetch of the tool's source.
 pub const SOURCE_RUN: &str = "cargo xtask fetch --url \"https://github.com/komira-ai/komira/archive/$KOMIRA_COMMIT.tar.gz\" --sha256 \"$KOMIRA_SHA256\" --cache \"$RUNNER_TEMP/pinned/komira.tar.gz\" --out \"$RUNNER_TEMP/assert_remote\" --extract tar.gz --member \"komira-$KOMIRA_COMMIT/tools/build/ci/assert_remote\" --tree";
 /// The build of the tool.

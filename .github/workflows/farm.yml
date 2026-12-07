@@ -94,8 +94,8 @@ jobs:
       # The komira commit of farm-connect, buck2-farm and assert_remote's source, one for all
       # three (the `uses:` lines below name it again, as a `uses:` cannot read a variable), and
       # the SHA-256 of GitHub's archive of it.
-      KOMIRA_COMMIT: b2080fe989248adf9b47d4bd14c0ecefa0802f79
-      KOMIRA_SHA256: 3e1e0bd4e8ca64320c818c04f06733bdbf96054d305dbb3a205eaafcc713b012
+      KOMIRA_COMMIT: 901015765e514feea45246b4c955a917180eff59
+      KOMIRA_SHA256: ff1d71408c66fb45ed535e14f8f79718de7770c442ad1233e3e4fa4dc42d0adc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
@@ -177,7 +177,7 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       # Its own wait for the farm is at most 20 minutes (its farm-wait-minutes).
       - name: Connect to the build farm
-        uses: komira-ai/komira/.github/actions/farm-connect@b2080fe989248adf9b47d4bd14c0ecefa0802f79
+        uses: komira-ai/komira/.github/actions/farm-connect@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 30
         with:
           ts-client-id: ${{ vars.TS_CLIENT_ID }}
@@ -192,7 +192,7 @@ jobs:
         timeout-minutes: 10
         run: cargo xtask farm-workers --buck2 "$RUNNER_TEMP/bin/buck2"
       - name: buck2 build the buildrules command line on the build farm, local 0
-        uses: komira-ai/komira/.github/actions/buck2-farm@b2080fe989248adf9b47d4bd14c0ecefa0802f79
+        uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 30
         with:
           args: build buildrules//cli:buildrules --out ${{ runner.temp }}/bin/buildrules
@@ -207,7 +207,7 @@ jobs:
         run: cargo xtask farm-table --buck2 "$RUNNER_TEMP/bin/buck2" --buildrules "$RUNNER_TEMP/bin/buildrules" --patch "$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch" --summary "$GITHUB_STEP_SUMMARY" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
       # `//:ci`, or the caller's target when release.yml calls this file.
       - name: buck2 build //:ci or the caller's target on the build farm, local 0
-        uses: komira-ai/komira/.github/actions/buck2-farm@b2080fe989248adf9b47d4bd14c0ecefa0802f79
+        uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 120
         with:
           args: build ${{ inputs.target || '//:ci' }}
