@@ -275,6 +275,46 @@ fn an_agent_ending_with_its_run_closes_the_connection_after_exited() {
     assert!(client.wait().is_err(), "the stream ended after Exited");
 }
 
+/// Proves an agent ending with its run keeps its connection after a request it refused as
+/// bad (nothing ran), runs the next one, and only then ends the stream. Catches an agent
+/// that hangs up on any refusal, which would leave a host that sent a bad request with no
+/// guest to correct it on.
+#[test]
+fn an_agent_ending_with_its_run_stays_after_a_bad_request() {
+    use std::os::unix::net::UnixStream;
+
+    use js_guest::client::{Client, ClientError};
+    use js_guest::server::Agent;
+    use js_guest::wire::Refusal;
+
+    let shares = Shares::new("ends-after-bad");
+    let (host, guest) = UnixStream::pair().expect("socket pair");
+    let mut agent = Agent::new(shares.config()).ending_with_the_run();
+    let serving = std::thread::spawn(move || {
+        agent.serve_connection(guest).expect("served");
+        agent
+    });
+    let mut client = Client::connect(host, common::TOKEN).expect("handshake");
+    let mut bad = act("exit 0", &[]);
+    bad.cwd = "absent".into();
+    let err = client.run(&bad).expect_err("refused");
+    assert!(
+        matches!(
+            err,
+            ClientError::Refused {
+                reason: Refusal::BadRequest,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    client.run(&act("exit 0", &[])).expect("started");
+    assert_eq!(client.wait().expect("exited").end, End::Exited(0));
+    let agent = serving.join().expect("agent thread");
+    assert!(agent.has_run());
+    assert!(client.wait().is_err(), "the stream ended after Exited");
+}
+
 /// Proves an agent that does not end with its run keeps serving its connection after
 /// `Exited` (a second `Run` is answered with `AlreadyRan`, as before). Catches the
 /// ending-with-the-run mode becoming the default, which would change the Mac's agent.

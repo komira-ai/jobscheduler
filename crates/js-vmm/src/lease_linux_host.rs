@@ -427,10 +427,8 @@ mod tests {
         let dir = scratch("host-accounts");
         let host = host_in(&dir);
         let err = host.vm_user().unwrap_err();
-        assert!(
-            err.starts_with(&format!("read {}: ", dir.join("accounts").display())),
-            "{err}"
-        );
+        let read = format!("read {}: ", dir.join("accounts").display());
+        assert!(err.starts_with(&read), "the error names the file it read");
         std::fs::write(dir.join("accounts"), "root:x:0:0::/root:/bin/sh\n").expect("accounts");
         assert_eq!(
             host.vm_user(),

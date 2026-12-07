@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use js_agent::crun::{CgroupSettings, CgroupSource, Seams};
 use js_agent::lifecycle::{RunHandle, Runtime, Status};
-use js_agent::vm::check::{CgroupPlace, VmHostFacts as _};
+use js_agent::vm::check::CgroupPlace;
 use js_agent::vm::{
     Provision, VMM_ALLOWANCE_MIB, VmCgroups, VmPlatform, VmRuntime, VmSettings, with_vms,
 };

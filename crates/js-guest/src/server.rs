@@ -100,7 +100,8 @@ impl Agent {
     }
 
     /// Makes a connection end as soon as the command's run has been reported (`Exited`
-    /// sent, or the run refused), instead of when the host closes it. The Linux guest
+    /// sent, or a start that failed refused), instead of when the host closes it. A request
+    /// refused as bad runs nothing, so the connection stays for the next one. The Linux guest
     /// reboots once the run is over, and the host may hold its end open until the guest
     /// is gone, so the guest cannot wait for the host to close first.
     #[must_use]
