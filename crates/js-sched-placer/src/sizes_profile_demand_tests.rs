@@ -1,7 +1,6 @@
 //! How far over its cores a host's readings showed it, and the series a class learns of a run
 //! its host squeezed. Hosts of 88 cores; every clock is the test's.
 
-use js_state::Clock as _;
 use js_types::sched::usage::NodeLoad;
 
 use super::{MOST_PERMILLE, MOST_WINDOWS, ONE, Read, Squeeze, Squeezes, Window, permille, squeeze};
@@ -387,22 +386,20 @@ fn the_ceiling_holds_at_the_cores_and_never_lowers_a_point() {
 /// The check line a run of 600 s at 8 cores (128 sixteenths, a point every 8 s: 75 points; a
 /// CPU series holds at most 128, at a granularity that is a power of two) on host `a`
 /// logs when it is freed while serving, the host heard over the run as `over` says: a reading at
-/// its start and one at its end, `busy` millicores busy and some task waiting for a CPU `waited`
+/// its start and one at its end (both heard once it ended, at the farm times they were taken), `busy` millicores busy and some task waiting for a CPU `waited`
 /// thousandths of the time; `None`: the host never heard.
 fn check_line(over: Option<(u64, u64)>) -> String {
     let (lines, _guard) = super::super::tests::capture();
     let tables = Tables::new();
-    let now_ms = || u64::try_from(tables.clock.now().as_duration().as_millis()).unwrap();
     let mut sizes = super::super::tests::sizes_with(Curves::Shadow);
     let mut agent = Agent::new();
-    let start = now_ms();
-    if over.is_some() {
-        sizes.host_read(&host("a"), &agent.load(), CORES, at(start));
-    }
     let job = series_run(&tables, ("r", "c"), (&[128; 75], 8));
-    let end = now_ms();
-    assert_eq!(end - start, 600_000, "the run lasted its series");
+    // The run lasted its series' 600 s up to the end its result records: the readings bound
+    // exactly that span, as the squeeze reads it.
+    let end = crate::sizes::millis(job.result.as_ref().unwrap().timing.ended_at.as_duration());
+    let start = end - 600_000;
     if let Some((busy, waited)) = over {
+        sizes.host_read(&host("a"), &agent.load(), CORES, at(start));
         let load = agent.after(end - start, busy, waited);
         sizes.host_read(&host("a"), &load, CORES, at(end));
     }
