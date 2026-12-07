@@ -64,9 +64,12 @@ fn the_tail_p90_is_the_high_end_of_the_runs_peaks_after_128_s() {
 fn a_class_with_fewer_than_sixteen_scored_runs_has_no_memory_curve() {
     let points = rising(20, 10, (1000, 3000));
     let mut p = class(&points, 23);
-    assert_eq!(MemoryCurve::of(&p, 4 * GIB, E), None);
+    assert_eq!(
+        MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E),
+        None
+    );
     learn(&mut p, &points, 1);
-    assert!(MemoryCurve::of(&p, 4 * GIB, E).is_some());
+    assert!(MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E).is_some());
 }
 
 /// Asserts what each slot holds: a class that holds 1000 MiB for 10 s, then 3000 MiB until its
@@ -78,14 +81,14 @@ fn a_class_with_fewer_than_sixteen_scored_runs_has_no_memory_curve() {
 #[test]
 fn each_slot_holds_its_p90_with_the_margin_and_never_more_than_flat() {
     let p = class(&rising(20, 10, (1000, 3000)), 24);
-    let curve = MemoryCurve::of(&p, 4 * GIB, E).unwrap();
+    let curve = MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!(curve.booking(0), margined(1000));
     assert_eq!(curve.booking(4), margined(1000));
     assert_eq!(curve.booking(5), margined(3000));
     assert_eq!(curve.booking(10), 0);
     assert_eq!(curve.booking(TAIL_SLOT), 0);
     assert_eq!(curve.booking(TAIL_SLOT + 5), 0);
-    let capped = MemoryCurve::of(&p, 3 * GIB, E).unwrap();
+    let capped = MemoryCurve::of((&p, &TailSpans::default()), 3 * GIB, E).unwrap();
     assert_eq!(capped.booking(4), margined(1000));
     assert_eq!(capped.booking(5), 3 * GIB);
 }
@@ -98,7 +101,7 @@ fn each_slot_holds_its_p90_with_the_margin_and_never_more_than_flat() {
 #[test]
 fn a_running_job_holds_the_slots_ahead_and_nothing_once_every_run_has_ended() {
     let p = class(&rising(20, 10, (1000, 3000)), 24);
-    let curve = MemoryCurve::of(&p, 4 * GIB, E).unwrap();
+    let curve = MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!(curve.charge(4_000, 0), margined(1000));
     assert_eq!(curve.charge(4_000, 3), margined(3000));
     assert_eq!(curve.charge(4_000, 8), 0);
@@ -115,7 +118,7 @@ fn a_running_job_holds_the_slots_ahead_and_nothing_once_every_run_has_ended() {
 fn a_slot_few_runs_reached_holds_what_they_held() {
     let mut p = class(&rising(20, 10, (1000, 3000)), 24);
     learn(&mut p, &rising(30, 10, (1000, 3000)), 3);
-    let curve = MemoryCurve::of(&p, 4 * GIB, E).unwrap();
+    let curve = MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!(curve.charge(4_000, 8), margined(3000));
     assert_eq!(curve.charge(4_000, 8), curve.ahead(4_000)[8]);
     assert_eq!(curve.charge(4_000, 13), 0);
@@ -127,23 +130,29 @@ fn a_slot_few_runs_reached_holds_what_they_held() {
 #[test]
 fn a_job_that_outlived_its_class_holds_the_flat_booking() {
     let p = class(&rising(20, 10, (1000, 3000)), 24);
-    let curve = MemoryCurve::of(&p, 4 * GIB, E).unwrap();
+    let curve = MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!(curve.charge(30_000, 0), 4 * GIB);
     assert_eq!(curve.charge(30_000, TAIL_SLOT), 4 * GIB);
 }
 
-/// Asserts what a job in its tail holds: past 128 s, a job of a class whose runs link at 130 s
-/// (2000 MiB until then, 8000 MiB after) holds its tail's 90th percentile with the margin (9728
-/// MiB) at every slot ahead, and a job 100 s old holds that from the tail slot on. Catches a
-/// tail read as its mean, which would project a link below what it holds.
+/// Asserts what a job in its tail holds: in a class whose runs link at 130 s (2000 MiB until
+/// then, 8000 MiB after) and end at 140 s, a job 130 s old holds the runs' 90th percentile after
+/// 128 s with the margin (9728 MiB) for the rest of the span of 32 s they reached and nothing
+/// after it; a job 100 s old holds 2000 MiB with the margin until its 128th second and the 9728
+/// MiB from there; and a job 200 s old, past every run, holds the flat booking. Catches a tail
+/// read as its mean, which would project a link below what it holds, and a job in its tail charged
+/// after every run of its age had ended.
 #[test]
 fn a_job_in_its_tail_holds_the_high_end_of_the_tails() {
     let p = class(&rising(140, 130, (2000, 8000)), 24);
-    let curve = MemoryCurve::of(&p, 16 * GIB, E).unwrap();
-    assert_eq!(curve.charge(200_000, 0), margined(8000));
-    assert_eq!(curve.charge(200_000, 7), margined(8000));
+    let curve = MemoryCurve::of((&p, &TailSpans::default()), 16 * GIB, E).unwrap();
+    assert_eq!(curve.charge(130_000, 0), margined(8000));
+    assert_eq!(curve.charge(130_000, 14), margined(8000));
+    assert_eq!(curve.charge(130_000, 15), 0);
     assert_eq!(curve.charge(100_000, 0), margined(2000));
-    assert_eq!(curve.charge(100_000, TAIL_SLOT), margined(8000));
+    assert_eq!(curve.charge(100_000, 13), margined(2000));
+    assert_eq!(curve.charge(100_000, 14), margined(8000));
+    assert_eq!(curve.charge(200_000, 0), 16 * GIB);
 }
 
 /// Rule: check 3's window holds while none of its runs missed, fails on the first miss, and

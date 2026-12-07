@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use js_jobs::{Booked, Capacity, JobRecord};
 use js_sched::MemoryPercent;
-use js_sizing::CURVE_SLOTS;
+use js_sizing::MEMORY_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
@@ -174,7 +174,7 @@ fn the_class_books_47_gib_flat_and_is_charged_under_10_gib_by_its_curve() {
     let probe = queued_of(&tables, "probe", "compile");
     let key = JobSizes::key_of(&probe);
     let mut row = vec![CURVE; 30];
-    row.resize(CURVE_SLOTS, 0);
+    row.resize(MEMORY_SLOTS, 0);
     assert_eq!(engine.age0_charge(Some(&key), FLAT, at(NOW_MS)), row);
     let (_, booked) = walk(&mut engine, &["a"], (&[probe], 1));
     assert_eq!(booked.iter().map(memory_of).collect::<Vec<_>>(), [FLAT]);

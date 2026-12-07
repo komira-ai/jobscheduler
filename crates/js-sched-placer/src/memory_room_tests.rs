@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, Needs};
 use js_sched::RefusalKind;
-use js_sizing::CURVE_SLOTS;
+use js_sizing::MEMORY_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::sched::{LeaseId as SchedLeaseId, Resources as SchedResources, WorkKey};
 use js_types::{HostId, Resources, Shape};
@@ -69,14 +69,14 @@ fn peak() -> u64 {
 }
 
 /// A charge given as runs of slots, `(slots, bytes)` each, in order, with 0 from there to the last
-/// of the [`CURVE_SLOTS`] slots.
+/// of the [`MEMORY_SLOTS`] slots.
 fn row(parts: &[(usize, u64)]) -> Vec<u64> {
     let mut slots: Vec<u64> = parts
         .iter()
         .flat_map(|&(count, bytes)| std::iter::repeat_n(bytes, count))
         .collect();
-    assert!(slots.len() <= CURVE_SLOTS);
-    slots.resize(CURVE_SLOTS, 0);
+    assert!(slots.len() <= MEMORY_SLOTS);
+    slots.resize(MEMORY_SLOTS, 0);
     slots
 }
 
@@ -336,7 +336,7 @@ fn every_class_with_a_kept_run_is_charged_from_its_first_kept_run() {
     assert_eq!(compile.remaining_max(60_000), flat);
     assert_eq!(compile.ahead(0), row(&[(10, peak()), (20, low())]));
     assert_eq!(compile.ahead(30_000), row(&[(15, low())]));
-    assert_eq!(compile.ahead(60_000), vec![flat; CURVE_SLOTS]);
+    assert_eq!(compile.ahead(60_000), vec![flat; MEMORY_SLOTS]);
     let link = curve_at("link", flat).unwrap();
     assert_eq!((link.age0(), link.remaining_max(50_000)), (peak(), peak()));
     assert_eq!(link.ahead(50_000), row(&[(5, peak())]));
@@ -549,7 +549,7 @@ fn the_charge_is_at_least_the_projection_of_the_shadow_at_every_slot() {
             .iter()
             .map(|held| held + table.residual)
             .collect();
-        assert_eq!(projected.len(), CURVE_SLOTS);
+        assert_eq!(projected.len(), MEMORY_SLOTS);
         for (slot, projection) in projected.iter().enumerate() {
             assert!(held.held_at(slot) >= *projection, "slot {slot}");
             assert_eq!(held.held_at(slot), expected[slot] + excess, "slot {slot}");
@@ -927,7 +927,7 @@ fn a_job_with_no_class_or_no_start_or_a_flat_shaped_class_is_charged_as_the_pass
             (5, low() + GIB + peak()),
             (5, 2 * low() + GIB),
             (15, low() + GIB),
-            (35, GIB),
+            (MEMORY_SLOTS - 30, GIB),
         ]),
         leases: 0,
         residual: 512 * MIB,
@@ -950,7 +950,7 @@ fn a_job_that_names_its_memory_is_charged_what_it_names() {
     assert_eq!(placed_on(&placed), ["n-1@a"]);
     assert_eq!(memory_of(placed[0].2), 2 * GIB);
     let held = HostCharge {
-        jobs: row(&[(15, low() + 2 * GIB), (50, 2 * GIB)]),
+        jobs: row(&[(15, low() + 2 * GIB), (MEMORY_SLOTS - 15, 2 * GIB)]),
         leases: 0,
         residual: 0,
         limit: ROOM,

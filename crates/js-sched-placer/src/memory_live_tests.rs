@@ -12,13 +12,14 @@
 //! the runs' peaks, 39 GiB, with the margin and rounded to a step), its curve charges a new job
 //! 2 GiB with the margin before 128 s (the 90th percentile by run leaves the two large runs out)
 //! and 9.125 GiB at its tail slot (7.5 GiB with the margin), and a job 200 s old is charged
-//! 9.125 GiB at every slot ahead. The host `a` books 226 GiB and its reading, heard 1 s before
+//! 9.125 GiB at each of the 60 slots ahead that reach an age within its runs' last span (to
+//! 320 s), and nothing after. The host `a` books 226 GiB and its reading, heard 1 s before
 //! each walk, shows its seven running jobs holding 210 GiB.
 
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobId, JobRecord};
-use js_sizing::TAIL_SLOT;
+use js_sizing::{MEMORY_SLOTS, TAIL_SLOT};
 use js_types::{HostId, ManualClock, Timestamp};
 
 use super::super::Engine;
@@ -156,16 +157,18 @@ impl Farm {
 }
 
 /// Asserts the rig: with no job reporting what it holds, a job of `grows` books 47 GiB flat,
-/// the seven live jobs 200 s old are charged 9.125 GiB each at every slot, and an eighth is
-/// placed on `a` beside them (the reading's 210 GiB, carried to every slot, and its own 9.125 GiB
-/// at the tail are 219.125 GiB, within 226), as the walk did before the reports were read; and
-/// that a new job of the class is charged 2 GiB with the margin before its tail. Catches a rig
+/// the seven live jobs 200 s old are charged 9.125 GiB each at the 60 slots ahead their runs
+/// reach and nothing after, and an eighth is placed on `a` beside them (the reading's 210 GiB and
+/// its own 2 GiB with the margin at slot 0 are within 226 GiB, and so is its 9.125 GiB at its tail
+/// beside the reading beyond the seven's charges), as the walk did before the reports were read;
+/// and that a new job of the class is charged 2 GiB with the margin before its tail. Catches a rig
 /// whose numbers are not the ones the other tests here reason from.
 #[test]
 fn with_no_report_the_eighth_is_placed_as_before() {
     let mut farm = Farm::new(Some(200_000));
     let charged = farm.charge_now();
-    assert_eq!(charged.jobs, vec![7 * TAIL; charged.jobs.len()]);
+    let ahead = [vec![7 * TAIL; 60], vec![0; MEMORY_SLOTS - 60]].concat();
+    assert_eq!(charged.jobs, ahead);
     assert_eq!(charged.residual, USED - 7 * TAIL);
     let key = farm.key();
     let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS));
@@ -199,10 +202,11 @@ fn seven_jobs_holding_30_gib_refuse_an_eighth_at_its_tail() {
 
 /// Asserts the placement a host's reading without its reclaimable slab gives, the reading the
 /// agent sends since it stopped counting that slab as held: the seven jobs hold 202 GiB beside
-/// 18 GiB of reclaimable slab. Read with the slab, 220 GiB, the host is charged 220 GiB at
-/// every slot and the eighth is refused at its tail as `memory-curve`, with 220 GiB counted,
-/// its 9.125 GiB and the limit 226; read without it, 202 GiB, the host is charged 202 GiB and
-/// the eighth, which fits in the 18 GiB between them, is placed there. Catches a residual that
+/// 22 GiB of reclaimable slab. Read with the slab, 224 GiB, the host is charged 224 GiB at slot 0
+/// and the eighth, whose 2 GiB with the margin there does not fit beside it, is refused as
+/// `memory-curve`, with 224 GiB counted, its charge at slot 0 and the limit 226; read without it,
+/// 202 GiB, the host is charged 202 GiB and the eighth, which fits in the 22 GiB between them, is
+/// placed there. Catches a residual that
 /// keeps a reading's old figure once a lower one is heard, so room the kernel takes back from
 /// the slab is never given out.
 #[test]
@@ -214,14 +218,18 @@ fn a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it() {
         let (placed, refused) = farm.walk();
         (charged.held_at(0), placed, refused)
     };
-    let figures = ("eighth".to_owned(), 220 * GIB, TAIL, ROOM);
-    assert_eq!(walked(220 * GIB), (220 * GIB, Vec::new(), Some(figures)));
+    let mut farm = Farm::new(Some(200_000));
+    let key = farm.key();
+    let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS))[0];
+    let figures = ("eighth".to_owned(), 224 * GIB, fresh, ROOM);
+    assert_eq!(walked(224 * GIB), (224 * GIB, Vec::new(), Some(figures)));
     let placed = vec!["eighth@a".to_owned()];
     assert_eq!(walked(202 * GIB), (202 * GIB, placed, None));
 }
 
 /// Asserts reports below what the curve charges lower no charge but net the reading of what the
-/// jobs hold: seven jobs that report 5 GiB each are charged the curve's 9.125 GiB, the class's
+/// jobs hold: seven jobs that report 5 GiB each are charged the curve's 9.125 GiB where their runs
+/// reach and the 5 GiB they hold after it, the class's
 /// next job its own curve, and the host's reading of 210 GiB is netted of the 35 GiB they hold,
 /// not of their 63.875 GiB of charges: 175 GiB beyond them, carried to every slot. The host is
 /// charged 238.875 GiB from slot 0, over the 226 it books, and the eighth is refused at slot 0.
@@ -241,7 +249,8 @@ fn reports_below_the_curve_lower_no_charge_and_net_the_reading_of_what_is_held()
     let figures = ("eighth".to_owned(), counted, fresh[0], ROOM);
     assert_eq!(refused, Some(figures));
     let charged = farm.charge_now();
-    assert_eq!(charged.jobs, vec![7 * TAIL; charged.jobs.len()]);
+    let ahead = [vec![7 * TAIL; 60], vec![35 * GIB; MEMORY_SLOTS - 60]].concat();
+    assert_eq!(charged.jobs, ahead);
     assert_eq!(charged.residual, USED - 35 * GIB);
 }
 

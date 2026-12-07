@@ -10,23 +10,26 @@ use js_sizing::Key;
 use super::ClassProfile;
 
 /// The most bytes the profiles of all classes hold ([`class_bytes`]). A class that learned one
-/// run holds about 1 KB, one that keeps 64 runs of 128 s or more about 42 KB, the most a class
-/// holds. The 27,579 classes the farm ran in three days needed about 140 MiB, and all 70,219 its
-/// job store kept over seven days about 273 MiB, a third of them classes that no job names
-/// any more; 256 MiB holds the three days with room, and still about 6,000 classes at the most a
-/// class holds, four times the 1,467 classes that ran 24 times or more in a day.
+/// run holds about 1 KB, one that keeps 64 runs of 128 s or more about 44 KB, and one whose 64
+/// runs also last past 1888 s (each holding all 56 of its memory spans after 128 s) under 61 KB,
+/// the most a class holds. The 27,579 classes the farm ran in three days needed about 140 MiB
+/// before the spans were kept, and all 70,219 its job store kept over seven days about 273 MiB, a
+/// third of them classes that no job names any more; 256 MiB holds the three days with room, and
+/// still about 4,400 classes at the most a class holds, three times the 1,467 classes that ran 24
+/// times or more in a day.
 pub const PROFILE_BYTES: usize = 256 << 20;
 
 /// The bytes the class `key` holds with its profiles `class`, which the bound counts: the class
 /// itself, its key twice (in the map and in the index) with the names it holds, the end of its
-/// last run in the index, and the buffers of its two profiles and its four windows. The
-/// allocator's rounding and the trees' spare slots are not counted.
+/// last run in the index, and the buffers of its two profiles, its memory spans and its four
+/// windows. The allocator's rounding and the trees' spare slots are not counted.
 pub(super) fn class_bytes(key: &Key, class: &ClassProfile) -> usize {
     2 * (size_of::<Key>() + key.heap_bytes())
         + size_of::<ClassProfile>()
         + size_of::<u64>()
         + class.cpu.heap_bytes()
         + class.memory.heap_bytes()
+        + class.memory_spans.heap_bytes()
         + class.series.heap_bytes()
         + class.held_out.heap_bytes()
         + class.memory_series.heap_bytes()

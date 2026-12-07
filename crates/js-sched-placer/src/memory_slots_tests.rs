@@ -252,7 +252,7 @@ fn two_compiles_whose_peaks_would_meet_are_never_placed_together_past_memory() {
 /// The charge of host `a` at each slot as the last walk left it.
 fn charged(engine: &Engine) -> Vec<u64> {
     let charge = &engine.remaining.charges[&host("a")];
-    (0..js_sizing::CURVE_SLOTS)
+    (0..js_sizing::MEMORY_SLOTS)
         .map(|slot| charge.held_at(slot))
         .collect()
 }
@@ -280,7 +280,7 @@ fn a_job_partway_into_a_slot_or_started_after_the_reading_is_charged_ahead_of_bo
         let (mut engine, tables, open) = host_a(96 * GIB, USED);
         running(&mut engine, &tables, ("run-1", "compile"), age_ms);
         assert!(walk(&mut engine, &open, &[]).placed.is_empty());
-        let expected = [held, slots(0, js_sizing::CURVE_SLOTS - 11)].concat();
+        let expected = [held, slots(0, js_sizing::MEMORY_SLOTS - 11)].concat();
         assert_eq!(charged(&engine), expected, "{age_ms}");
     }
     let (mut engine, tables, open) = host_a(96 * GIB, 3 * GIB);
@@ -321,6 +321,6 @@ fn jobs_of_a_class_with_one_long_run_in_ten_are_each_charged_the_long_run() {
         "the next job is refused as memory-curve"
     );
     let charge = engine.remaining.charges[&host("a")].clone();
-    let fullest = (0..js_sizing::CURVE_SLOTS).map(|slot| charge.held_at(slot));
+    let fullest = (0..js_sizing::MEMORY_SLOTS).map(|slot| charge.held_at(slot));
     assert!(fullest.max().unwrap() <= room);
 }

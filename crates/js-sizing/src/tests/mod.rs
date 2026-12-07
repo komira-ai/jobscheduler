@@ -13,6 +13,7 @@ mod memory_curve;
 mod memory_first_run;
 mod memory_mixed;
 mod memory_remaining;
+mod memory_spans;
 mod memory_windows;
 mod profile;
 mod profile_check;

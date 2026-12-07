@@ -10,6 +10,7 @@
 use std::collections::VecDeque;
 
 use crate::stored::{Reader, Writer};
+use crate::tail_spans::{TAIL_SPAN_SECS, TAIL_SPANS, TailSpans};
 
 /// A profile slot is this many seconds of a run's age.
 pub const SLOT_SECS: u32 = 2;
@@ -443,15 +444,23 @@ impl Profile {
         )
     }
 
-    /// What each kept run held, with its decay weight at `at_ms`, the oldest kept run first: its
-    /// weight, its value at each start slot it reached, and its peak after 128 s when it lasted
-    /// past it.
-    pub(crate) fn held_by_run(&self, at_ms: u64) -> Vec<(u128, Vec<u32>, Option<u32>)> {
+    /// What each kept run held at each memory slot it reached ([`crate::memory_slot`]), with its
+    /// decay weight at `at_ms`, the oldest kept run first: its value at each start slot it
+    /// reached, then the most it held in each tail span it reached, as `spans` hold it
+    /// ([`TailSpans`]), or, for a run they do not hold, its peak after 128 s in each span its
+    /// seconds past 128 s reached.
+    pub(crate) fn held_by_slot(&self, at_ms: u64, spans: &TailSpans) -> Vec<(u128, Vec<u32>)> {
         let weights = self.weights(at_ms);
-        let runs = self.runs.iter().zip(weights);
-        runs.map(|(run, w)| {
-            let tail = (run.tail_secs > 0).then_some(run.tail_peak);
-            (u128::from(w), run.slots.clone(), tail)
+        let kept = self.runs.len();
+        let runs = self.runs.iter().zip(weights).enumerate();
+        runs.map(|(at, (run, w))| {
+            let back = kept - 1 - at;
+            let reached = run.tail_secs.div_ceil(TAIL_SPAN_SECS);
+            let reached = usize::try_from(reached).map_or(TAIL_SPANS, |n| n.min(TAIL_SPANS));
+            let tail = spans
+                .of(back, run.ended_ms)
+                .map_or_else(|| vec![run.tail_peak; reached], <[u32]>::to_vec);
+            (u128::from(w), [run.slots.as_slice(), &tail].concat())
         })
         .collect()
     }

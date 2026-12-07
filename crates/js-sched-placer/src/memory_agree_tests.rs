@@ -7,20 +7,21 @@
 //! shadow refuses is counted apart.
 //!
 //! The class `sdk` is the shape the two last disagreed on: 64 runs, two holding 1 GiB for 64 s
-//! and then 10 GiB until their 904th second (8 s a point), eighteen holding 1 GiB for a minute
+//! and then 10 GiB until their 152nd second (8 s a point), eighteen holding 1 GiB for a minute
 //! and then 3 GiB until their 140th second (2 s a point), twelve short ones of 50 s holding
 //! 1 GiB with a 10 GiB spike of 4 s, two at each of six ages from 10 s to 30 s, and thirty-two
 //! holding 1 GiB for 10 s and then 2 to 3 GiB for 10 to 85 s (1 s a point). One run in five
 //! peaks at 10 GiB, so the class books 10 GiB and more flat; at each age few runs do, and they
 //! carry much of the load there: a booking that weighed each run by its load would charge a job
 //! the large runs' values at the spikes' slots and the tail, where the charge takes what nine
-//! runs in ten held.
+//! runs in ten held. The long runs end within the first span of the tail (128 s to 160 s), so
+//! every age past 128 s that the class reaches is reached by all twenty runs that last past 128 s.
 
 use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobRecord};
 use js_sched::RefusalKind;
-use js_sizing::{CURVE_SLOTS, TAIL_SLOT};
+use js_sizing::{MEMORY_SLOTS, TAIL_SLOT};
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
@@ -55,7 +56,7 @@ fn series(parts: &[(usize, u32)]) -> Vec<u32> {
 /// large ones first, so the last sixteen, which the held-out check scores, are runs within what
 /// the class charged them.
 fn sdk_runs() -> Vec<(u32, Vec<u32>)> {
-    let mut runs = vec![(8, series(&[(8, 1_024), (105, 10_240)])); 2];
+    let mut runs = vec![(8, series(&[(8, 1_024), (11, 10_240)])); 2];
     for i in 0..12 {
         let at = 10 + (i / 2) * 4;
         runs.push((1, series(&[(at, 1_024), (4, 10_240), (46 - at, 1_024)])));
@@ -167,7 +168,7 @@ fn running(engine: &mut Engine, name: &str, (model, flat): (&JobRecord, u64), ag
 /// slot as its charge is (each job's row ahead and the reading beyond the jobs' charges now), and
 /// that the tail slot charges each job at least 3 GiB, the 90th percentile of the peaks after
 /// 128 s of the twenty runs that lasted past it. Catches a shadow that projects a running job by
-/// the load-weighted booking of the slot it will be in (the two 900 s runs' 10 GiB at the tail),
+/// the load-weighted booking of the slot it will be in (the two long runs' 10 GiB at the tail),
 /// one that does not hold a job partway into a slot at the next slot's figure as the charge does,
 /// and a residual measured against other figures than the charge's.
 #[test]
@@ -191,7 +192,7 @@ fn the_shadow_projects_a_host_as_its_charge_at_every_slot() {
     let charge = &engine.remaining.charges[&host("a")];
     let table = &engine.memory.tables[&host("a")];
     assert_eq!(charge.leases, 0);
-    assert_eq!(table.held.len(), CURVE_SLOTS);
+    assert_eq!(table.held.len(), MEMORY_SLOTS);
     for (slot, held) in table.held.iter().enumerate() {
         assert_eq!(held + table.residual, charge.held_at(slot), "slot {slot}");
     }

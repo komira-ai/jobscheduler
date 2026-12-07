@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobRecord};
-use js_sizing::{CURVE_SLOTS, TAIL_SLOT};
+use js_sizing::{MEMORY_SLOTS, TAIL_SLOT};
 
 use super::super::Engine;
 use super::tests::{
@@ -203,7 +203,7 @@ fn the_class_is_charged_and_booked_as_on_the_farm() {
     assert_eq!(flat, 12_800 * MIB);
     let key = farm.key();
     let fresh = farm.engine.age0_charge(Some(&key), flat, at(NOW_MS));
-    assert_eq!(fresh.len(), CURVE_SLOTS);
+    assert_eq!(fresh.len(), MEMORY_SLOTS);
     assert_eq!(fresh[0], margined(512));
     assert_eq!(fresh[32], middle());
     assert_eq!(fresh[TAIL_SLOT], tail());
@@ -306,10 +306,10 @@ fn charged_at(age_ms: Option<u64>) -> Vec<u64> {
 }
 
 /// Asserts where a live job is charged its class's floor: at every slot at which it will be in
-/// its tail, from the queue on. A job placed and not started is charged 16 GiB at its tail slot
-/// alone, as it was queued; one 10 s old (its own slot the 5th) from the 59th slot ahead on, and
-/// its curve's 4,864 MiB with the margin at the 58th; one 200 s old (in its tail) 16 GiB at every
-/// slot. Catches a placed job charged its curve's tail where it was queued at its class's floor,
+/// its tail, from the queue on. A job placed and not started is charged 16 GiB from its tail slot
+/// on (from 128 s ahead), as it was queued; one 10 s old (its own slot the 5th) from the 59th
+/// slot ahead on, and its curve's 4,864 MiB with the margin at the 58th; one 200 s old (in its
+/// tail) 16 GiB at every slot. Catches a placed job charged its curve's tail where it was queued at its class's floor,
 /// a floor charged at slots where the job is not yet in its tail, and a running job in its tail
 /// left at its curve while the live jobs of its class that are as old hold more.
 #[test]
@@ -321,18 +321,20 @@ fn a_live_job_is_charged_its_class_s_floor_where_it_will_be_in_its_tail() {
     assert_eq!(young[58], middle());
     assert!(young[59..].iter().all(|slot| *slot == LARGE), "{young:?}");
     let old = charged_at(Some(200_000));
-    assert_eq!(old, vec![LARGE; CURVE_SLOTS]);
+    assert_eq!(old, vec![LARGE; MEMORY_SLOTS]);
 }
 
 /// Asserts a running job is raised only by the live jobs of its class at least as old: a job
-/// 390 s old (as old as the oldest large job) is charged their 16 GiB, and one 391 s old, which
-/// has outlived every one of them, its curve's 11,532.8 MiB at every slot. Catches a job of a
-/// class charged what younger jobs of its class hold, which says nothing of a run that reached
-/// its age.
+/// 390 s old (as old as the oldest large job) is charged their 16 GiB at every slot, and one 391 s
+/// old, which has outlived every one of them, its curve's 11,532.8 MiB at each slot ahead that
+/// reaches an age the class's long runs held (the 70 slots to the one from 711 s of age, past
+/// their 704 s) and nothing after. Catches a job of a class charged what younger jobs of its
+/// class hold, which says nothing of a run that reached its age.
 #[test]
 fn a_running_job_is_raised_only_by_jobs_of_its_class_at_least_as_old() {
-    assert_eq!(charged_at(Some(390_000)), vec![LARGE; CURVE_SLOTS]);
-    assert_eq!(charged_at(Some(391_000)), vec![tail(); CURVE_SLOTS]);
+    assert_eq!(charged_at(Some(390_000)), vec![LARGE; MEMORY_SLOTS]);
+    let curve = [vec![tail(); 70], vec![0; MEMORY_SLOTS - 70]].concat();
+    assert_eq!(charged_at(Some(391_000)), curve);
 }
 
 /// Asserts the record of a class's live jobs in their tail answers, for an age, the most that one
