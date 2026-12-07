@@ -305,7 +305,7 @@ impl VmHost for RealVmHost {
 mod tests {
     use super::*;
 
-    const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
+    const ACCOUNTS: &str = "root:x:0:0:root:/root:/bin/bash\n\
         jsvm:x:995:993:jobscheduler VM user:/nonexistent:/usr/sbin/nologin\n\
         jsvmx:x:1:2::/:/bin/false\n\
         broken:x:abc:def::/:/bin/false\n\
@@ -316,23 +316,23 @@ mod tests {
     #[test]
     fn passwd_gives_the_ids_of_the_named_account_only() {
         assert_eq!(
-            parse_passwd(PASSWD, "jsvm"),
+            parse_passwd(ACCOUNTS, "jsvm"),
             Some(VmUser { uid: 995, gid: 993 })
         );
         assert_eq!(
-            parse_passwd(PASSWD, "root"),
+            parse_passwd(ACCOUNTS, "root"),
             Some(VmUser { uid: 0, gid: 0 })
         );
-        assert_eq!(parse_passwd(PASSWD, "jsv"), None);
-        assert_eq!(parse_passwd(PASSWD, "nobody"), None);
+        assert_eq!(parse_passwd(ACCOUNTS, "jsv"), None);
+        assert_eq!(parse_passwd(ACCOUNTS, "nobody"), None);
     }
 
     /// Asserts a line whose ids are not numbers, or that is too short, names nobody.
     /// Catches a parser that turns a damaged line into uid 0.
     #[test]
     fn a_damaged_passwd_line_names_nobody() {
-        assert_eq!(parse_passwd(PASSWD, "broken"), None);
-        assert_eq!(parse_passwd(PASSWD, "short"), None);
+        assert_eq!(parse_passwd(ACCOUNTS, "broken"), None);
+        assert_eq!(parse_passwd(ACCOUNTS, "short"), None);
         assert_eq!(parse_passwd("", "jsvm"), None);
     }
 
@@ -370,7 +370,7 @@ mod tests {
     /// A host over a scratch directory: its own passwd file, `true` as `mkfs.ext4` and a
     /// `proc` directory of its own.
     fn host_in(dir: &TestDir) -> RealVmHost {
-        RealVmHost::with_paths(dir.join("passwd"), "/bin/true".into(), dir.join("proc"))
+        RealVmHost::with_paths(dir.join("accounts"), "/bin/true".into(), dir.join("proc"))
     }
 
     /// A pid that no process has any more: a child that ended and was waited for.
@@ -425,15 +425,15 @@ mod tests {
         let host = host_in(&dir);
         let err = host.vm_user().unwrap_err();
         assert!(
-            err.starts_with(&format!("read {}: ", dir.join("passwd").display())),
+            err.starts_with(&format!("read {}: ", dir.join("accounts").display())),
             "{err}"
         );
-        std::fs::write(dir.join("passwd"), "root:x:0:0::/root:/bin/sh\n").expect("passwd");
+        std::fs::write(dir.join("accounts"), "root:x:0:0::/root:/bin/sh\n").expect("accounts");
         assert_eq!(
             host.vm_user(),
             Err("the user jsvm does not exist".to_owned())
         );
-        std::fs::write(dir.join("passwd"), PASSWD).expect("passwd");
+        std::fs::write(dir.join("accounts"), ACCOUNTS).expect("accounts");
         assert_eq!(host.vm_user(), Ok(VmUser { uid: 995, gid: 993 }));
     }
 
@@ -488,13 +488,13 @@ mod tests {
         assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), None), Ok(()));
         assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), Some(&dir)), Ok(()));
         let failing =
-            RealVmHost::with_paths(dir.join("passwd"), "/bin/false".into(), dir.join("proc"));
+            RealVmHost::with_paths(dir.join("accounts"), "/bin/false".into(), dir.join("proc"));
         assert_eq!(
             failing.mkfs_ext4(&dir.join("a.ext4"), None),
             Err("mkfs.ext4 failed (exit status: 1): ".to_owned())
         );
         let missing = RealVmHost::with_paths(
-            dir.join("passwd"),
+            dir.join("accounts"),
             "/nonexistent/mkfs".into(),
             dir.join("proc"),
         );

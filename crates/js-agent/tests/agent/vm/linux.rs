@@ -49,6 +49,8 @@ pub struct Spy {
     inner: FakeDriver,
     lease: PathBuf,
     vanishing: bool,
+    /// Whether a stop that fails leaves the VM running (the fake is not told).
+    stuck: bool,
     stops_fail: AtomicUsize,
     destroys_fail: AtomicUsize,
     /// For each stop: whether the lease's `cgroup.kill` held `1` when the stop was asked.
@@ -62,6 +64,7 @@ impl Spy {
             inner,
             lease,
             vanishing: false,
+            stuck: false,
             stops_fail: AtomicUsize::new(0),
             destroys_fail: AtomicUsize::new(0),
             kill_at_stop: Mutex::new(Vec::new()),
@@ -73,6 +76,13 @@ impl Spy {
     /// then be removed like a cgroup, and a write to `cgroup.kill` fails.
     pub fn vanishing(mut self) -> Self {
         self.vanishing = true;
+        self
+    }
+
+    /// The same, whose failed stops leave the VM running: its held command does not end, so
+    /// nothing of the VM's own end runs until the test lets the command end.
+    pub fn stuck(mut self) -> Self {
+        self.stuck = true;
         self
     }
 
@@ -134,17 +144,23 @@ impl VmDriver for Spy {
     fn collect(&self, vm: &VmName, tail: usize) -> Result<Collected, VmError> {
         self.inner.collect(vm, tail)
     }
+    /// Whether the stop fails is decided before the fake's stop, which may let a held command
+    /// end: the VM's thread then stops it too, and must not take this stop's failure.
     fn stop(&self, vm: &VmName) -> Result<(), VmError> {
         self.kill_at_stop.lock().unwrap().push(self.killed());
-        self.inner.stop(vm)?;
-        match Self::fails(&self.stops_fail) {
+        let fails = Self::fails(&self.stops_fail);
+        if !(fails && self.stuck) {
+            self.inner.stop(vm)?;
+        }
+        match fails {
             true => Err(VmError::step(vm, Step::Stop, "the spy was told to fail")),
             false => Ok(()),
         }
     }
     fn destroy(&self, vm: &VmName) -> Result<(), VmError> {
+        let fails = Self::fails(&self.destroys_fail);
         self.inner.destroy(vm)?;
-        match Self::fails(&self.destroys_fail) {
+        match fails {
             true => Err(VmError::step(vm, Step::Destroy, "the spy was told to fail")),
             false => Ok(()),
         }
@@ -340,16 +356,19 @@ fn a_destroy_that_fails_twice_fails_the_removal() {
 fn a_forced_stop_that_fails_kills_the_lease() {
     let dir = Scratch::new("vm-linux-forced");
     let lease = lease_of(&dir, "run-1");
-    let driver = Arc::new(Spy::new(FakeDriver::new().deaf(), lease.clone()).failing(1, 0));
+    let spy = Spy::new(FakeDriver::new().deaf(), lease.clone()).stuck();
+    let driver = Arc::new(spy.failing(1, 0));
     let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
     let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
     driver.inner().wait_for(&vm("run-1"), Step::Exec);
     let why = rt.stop(&id, Duration::ZERO).unwrap_err().to_string();
     assert_eq!(why, "VM run-1: stop failed: the spy was told to fail");
+    // The VM's command still runs, so only the stop can have written the kill.
     assert_eq!(
         std::fs::read_to_string(lease.join("cgroup.kill")).unwrap(),
         "1"
     );
+    driver.inner().finish(&vm("run-1"));
     let _ = rt.remove(&id);
 }
 
