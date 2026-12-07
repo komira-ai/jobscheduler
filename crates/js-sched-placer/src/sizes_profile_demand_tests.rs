@@ -1,10 +1,13 @@
 //! How far over its cores a host's readings showed it, and the series a class learns of a run
 //! its host squeezed. Hosts of 88 cores; every clock is the test's.
 
+use js_state::Clock as _;
 use js_types::sched::usage::NodeLoad;
 
 use super::{MOST_PERMILLE, MOST_WINDOWS, ONE, Read, Squeeze, Squeezes, Window, squeeze};
-use crate::engine::rig::{at, host};
+use crate::engine::rig::{Tables, at, host};
+use crate::sizes::Curves;
+use crate::sizes::curve_rig::series_run;
 
 /// The cores of a host of the tests, in millicores.
 const CORES: u64 = 88_000;
@@ -379,4 +382,66 @@ fn the_ceiling_holds_at_the_cores_and_never_lowers_a_point() {
     };
     assert_eq!(unknown.held(320, MOST_PERMILLE), ONE);
     assert_eq!(unknown.demand(&half), None);
+}
+
+/// The check line a run of 600 s at 8 cores (128 sixteenths, a point every 2 s) on host `a`
+/// logs when it is freed while serving, the host heard over the run as `over` says: a reading at
+/// its start and one at its end, `busy` millicores busy and some task waiting for a CPU `waited`
+/// thousandths of the time; `None`: the host never heard.
+fn check_line(over: Option<(u64, u64)>) -> String {
+    let (lines, _guard) = super::super::tests::capture();
+    let tables = Tables::new();
+    let now_ms = || u64::try_from(tables.clock.now().as_duration().as_millis()).unwrap();
+    let mut sizes = super::super::tests::sizes_with(Curves::Shadow);
+    let mut agent = Agent::new();
+    let start = now_ms();
+    if over.is_some() {
+        sizes.host_read(&host("a"), &agent.load(), CORES, at(start));
+    }
+    let job = series_run(&tables, ("r", "c"), (&[128; 300], 2));
+    let end = now_ms();
+    assert_eq!(end - start, 600_000, "the run lasted its series");
+    if let Some((busy, waited)) = over {
+        let load = agent.after(end - start, busy, waited);
+        sizes.host_read(&host("a"), &load, CORES, at(end));
+    }
+    sizes.freed_run(job, super::super::tests::bk());
+    let checked: Vec<String> = lines
+        .taken()
+        .into_iter()
+        .filter(|line| line.contains("a run was checked against its class's profile"))
+        .collect();
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    checked[0].clone()
+}
+
+/// Asserts that the check line logs the run's recorded mean and its host's squeeze beside the
+/// mean its class learned, after the line's other fields. A run of 600 s at 8 cores on a host
+/// whose windows read a squeeze of 1.25 (88 cores busy, some task waiting a quarter of the time:
+/// 110 cores demanded) is learned as 10 cores for 480 s, and its line carries
+/// `cpu_mean_millicores=10000`, `cpu_recorded_mean_millicores=8000` and
+/// `cpu_squeeze_permille=1250`. The same run on a host at 80 of its 88 cores with nothing waiting,
+/// and on a host the server never heard, is learned as recorded and carries 8000, 8000 and 1000.
+/// Catches a line that does not say what the run recorded or how far its host was squeezed, a
+/// recorded mean taken from the learned series, and new fields put among the old ones (a reader
+/// that matches the old fields in order would miss them).
+#[test]
+fn check_line_logs_recorded_mean_beside_learned() {
+    let squeezed = check_line(Some((CORES, 250)));
+    assert!(
+        squeezed.contains(" cpu_mean_millicores=10000 "),
+        "{squeezed}"
+    );
+    assert!(
+        squeezed.ends_with(" cpu_recorded_mean_millicores=8000 cpu_squeeze_permille=1250"),
+        "{squeezed}"
+    );
+    for over in [Some((80_000, 0)), None] {
+        let line = check_line(over);
+        assert!(line.contains(" cpu_mean_millicores=8000 "), "{line}");
+        assert!(
+            line.ends_with(" cpu_recorded_mean_millicores=8000 cpu_squeeze_permille=1000"),
+            "{over:?}: {line}"
+        );
+    }
 }

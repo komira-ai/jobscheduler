@@ -25,6 +25,9 @@ use crate::sizes::curve_rig::{
 #[path = "curve_room_fade_tests.rs"]
 mod fade;
 
+#[path = "curve_room_terms_tests.rs"]
+mod terms;
+
 #[path = "curve_unread_tests.rs"]
 mod unread;
 
