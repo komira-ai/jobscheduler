@@ -1,0 +1,153 @@
+# The Linux VM guest image (README.md; docs/design/vm-leases-linux.md, section 2.7): `:blackbox`
+# is one directory holding vmlinux, rootfs.ext4 and manifest.json, and `:test` is its test, which
+# the build of the target runs.
+
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load(":debs.bzl", "E2FSPROGS", "ROOT", "TOOLCHAIN", "TOOLCHAIN_LIBS")
+load(":defs.bzl", "deb_tree", "kernel", "kernel_source", "release_bin", "rootfs", "vm_image", "vm_image_test")
+
+# ---- the kernel ----
+
+# Linux 6.18.62, the version the probe booted (section 4), one of the two Firecracker supports.
+pinned_file(
+    name = "linux.tar.xz",
+    url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.62.tar.xz",
+    sha256 = "490a7aedf1b355c565d3a6c05333ccccb5da82064eca46b590448a7099d7d651",
+    size_bytes = 155352516,
+)
+
+kernel_source(
+    name = "linux",
+    archive = ":linux.tar.xz",
+    sha256 = "490a7aedf1b355c565d3a6c05333ccccb5da82064eca46b590448a7099d7d651",
+    size_bytes = 155352516,
+    max_output = 2000000000,
+)
+
+# Firecracker's published x86_64 guest config for 6.18, at the commit that last changed it.
+pinned_file(
+    name = "firecracker-guest-6.18.config",
+    url = "https://raw.githubusercontent.com/firecracker-microvm/firecracker/7614ab4d258ad66eee72a34f2fbf3712c3664c65/resources/guest_configs/microvm-kernel-ci-x86_64-6.18.config",
+    sha256 = "ba22401a0c7292a4c024ebcd10a562d4a1f1bfd2faed671406d3b159c0cf5215",
+    size_bytes = 97971,
+)
+
+[
+    pinned_file(
+        name = d["name"] + ".deb",
+        url = d["url"],
+        sha256 = d["sha256"],
+        size_bytes = d["size"],
+    )
+    for d in TOOLCHAIN + E2FSPROGS + ROOT
+]
+
+deb_tree(
+    name = "toolchain",
+    debs = [":" + d["name"] + ".deb" for d in TOOLCHAIN],
+)
+
+deb_tree(
+    name = "toolchain_libs",
+    debs = [":" + name + ".deb" for name in TOOLCHAIN_LIBS],
+)
+
+kernel(
+    name = "vmlinux",
+    src = ":linux",
+    toolchain = ":toolchain",
+    libs = ":toolchain_libs",
+    base_config = ":firecracker-guest-6.18.config",
+    fragment = "fragment.config",
+)
+
+# ---- the root file system ----
+
+# Ubuntu 24.04 minimal cloud image's root (systemd 255), the release of Firecracker's CI root.
+pinned_file(
+    name = "ubuntu-24.04-root.tar.xz",
+    url = "https://cloud-images.ubuntu.com/minimal/releases/noble/release-20261124/ubuntu-24.04-minimal-cloudimg-amd64-root.tar.xz",
+    sha256 = "4c75a7a1401780a44da3c08553f14eaf234e42859356003a4dcbb3b88a85dbe7",
+    size_bytes = 105773816,
+)
+
+deb_tree(
+    name = "e2fsprogs",
+    debs = [":" + d["name"] + ".deb" for d in E2FSPROGS],
+)
+
+# A unit masked: linked to /dev/null.
+_MASKED = [
+    # cloud-init is off (/etc/cloud/cloud-init.disabled); the guest has no network device to wait for.
+    "systemd-networkd-wait-online.service",
+    # No snaps in a guest that runs one command: every snapd unit the base enables (its
+    # programs are left out, below).
+    "snapd.apparmor.service",
+    "snapd.autoimport.service",
+    "snapd.core-fixup.service",
+    "snapd.recovery-chooser-trigger.service",
+    "snapd.seeded.service",
+    "snapd.service",
+    "snapd.snap-repair.timer",
+    "snapd.socket",
+    "snapd.system-shutdown.service",
+    # No login prompt on the console.
+    "getty@tty1.service",
+    "serial-getty@ttyS0.service",
+]
+
+rootfs(
+    name = "rootfs",
+    base = ":ubuntu-24.04-root.tar.xz",
+    # What a VM with virtio devices only, booted from vmlinux, never uses: the CPU microcode an
+    # initrd would load, the firmware of real devices, and snapd's programs.
+    drops = [
+        "/boot/microcode.cpio",
+        "/usr/lib/firmware",
+        "/usr/lib/snapd",
+    ],
+    debs = [":" + d["name"] + ".deb" for d in ROOT],
+    dirs = {
+        "/etc/systemd/system.conf.d": "755",
+        "/inputs": "755",
+        "/outputs": "755",
+        "/overlay": "755",
+        "/rom": "755",
+    },
+    files = {
+        "/etc/cloud/cloud-init.disabled": ("files/cloud-init.disabled", "644"),
+        "/etc/fstab": ("files/fstab", "644"),
+        "/etc/systemd/system.conf.d/quiet.conf": ("files/quiet.conf", "644"),
+        "/etc/systemd/system/kbf-guest.service": ("files/kbf-guest.service", "644"),
+        "/usr/local/bin/kbf-guest": (release_bin("js-guest", "kbf-guest"), "755"),
+        "/usr/sbin/js-vm-overlay-init": (release_bin("js-vm-image", "js-vm-overlay-init"), "755"),
+    },
+    links = dict(
+        [("/etc/systemd/system/" + unit, "/dev/null") for unit in _MASKED] +
+        [("/etc/systemd/system/multi-user.target.wants/kbf-guest.service", "/etc/systemd/system/kbf-guest.service")],
+    ),
+    e2fsprogs = ":e2fsprogs",
+    label = "vm-guest",
+)
+
+# ---- the image and its test ----
+
+vm_image(
+    name = "blackbox",
+    kernel = ":vmlinux",
+    rootfs = ":rootfs",
+    visibility = ["PUBLIC"],
+)
+
+vm_image_test(
+    name = "test",
+    image = ":blackbox",
+    reference = ":blackbox[reference]",
+    config = ":vmlinux[config]",
+    fragment = "fragment.config",
+    e2fsprogs = ":e2fsprogs",
+    unit = "/etc/systemd/system/kbf-guest.service",
+    # kbf-guest gains the flag in step 2 (docs/design/vm-leases-linux.md, section 5); until then the test holds the unit to it.
+    flag = "--root-guest",
+    visibility = ["PUBLIC"],
+)

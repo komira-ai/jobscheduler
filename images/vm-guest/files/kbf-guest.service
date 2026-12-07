@@ -1,0 +1,15 @@
+# The guest agent (docs/design/vm-leases-linux.md, section 2.4): it runs as root, which only this
+# unit allows (--root-guest), reads its token from the read-only seed disk (Firecracker gives a
+# disk's drive id as its serial), and runs the one command of the boot in /inputs, writing to
+# /outputs. --root-guest and the vsock dial to the host (in place of today's --unix-socket) come
+# with kbf-guest's step 2 (section 5); until then the binary refuses this command line.
+[Unit]
+Description=kbf-guest, the job service's agent in the VM
+BindsTo=dev-disk-by\x2did-virtio\x2dseed.device
+After=dev-disk-by\x2did-virtio\x2dseed.device local-fs.target
+
+[Service]
+ExecStart=/usr/local/bin/kbf-guest serve --root-guest --token-file /dev/disk/by-id/virtio-seed --inputs /inputs --outputs /outputs
+
+[Install]
+WantedBy=multi-user.target
