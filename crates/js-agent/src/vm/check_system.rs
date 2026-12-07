@@ -56,7 +56,7 @@ pub fn place_of(mount: &Path, own: &str) -> Result<CgroupPlace, String> {
         .map(str::trim)
         .ok_or_else(|| "the agent's cgroup is not in cgroup version 2".to_owned())?;
     let root = match cgroup.rsplit_once('/') {
-        Some((parent, SUPERVISOR)) if parent.is_empty() => "/",
+        Some(("", SUPERVISOR)) => "/",
         Some((parent, SUPERVISOR)) => parent,
         _ => cgroup,
     };
@@ -70,6 +70,22 @@ pub fn place_of(mount: &Path, own: &str) -> Result<CgroupPlace, String> {
     })
 }
 
+/// What `KVM_GET_API_VERSION` answered on the device at `path`: the version it returned, or, when
+/// it returned -1, the error text naming the device and `err`, the `errno` the call left.
+///
+/// # Errors
+///
+/// `answer` is -1.
+pub fn api_answer(path: &Path, answer: libc::c_int, err: io::Error) -> Result<i32, String> {
+    match answer {
+        -1 => Err(format!(
+            "{}: KVM_GET_API_VERSION failed: {err}",
+            path.display()
+        )),
+        version => Ok(version),
+    }
+}
+
 impl VmHostFacts for SystemFacts {
     fn kvm_api_version(&self) -> Result<i32, String> {
         let device = OpenOptions::new()
@@ -80,14 +96,7 @@ impl VmHostFacts for SystemFacts {
         // SAFETY: `KVM_GET_API_VERSION` takes no argument and reads no memory of ours; the
         // descriptor is open for the whole call, owned by `device`.
         let answer = unsafe { libc::ioctl(device.as_raw_fd(), KVM_GET_API_VERSION as _) };
-        match answer {
-            -1 => Err(format!(
-                "{}: KVM_GET_API_VERSION failed: {}",
-                self.kvm.display(),
-                io::Error::last_os_error()
-            )),
-            version => Ok(version),
-        }
+        api_answer(&self.kvm, answer, io::Error::last_os_error())
     }
 
     fn cgroups(&self) -> Result<CgroupPlace, String> {

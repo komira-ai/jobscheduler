@@ -392,7 +392,7 @@ impl Cell {
             cgroup,
             cap: match shape.policy {
                 LeasePolicy::BuildHost => js_contain::memory_max(shape.memory),
-                LeasePolicy::TrackedMemory => None,
+                LeasePolicy::TrackedMemory | LeasePolicy::Vm => None,
             },
         }
     }

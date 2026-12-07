@@ -10,6 +10,7 @@ use js_vm_lease::{VmName, VmSize};
 use serde_json::{Value, json};
 
 use crate::lease_linux_host::VmUser;
+use crate::lease_system::EXEC_PORT;
 
 /// The size of the writable layer of a VM's root: sparse, so only what the guest writes
 /// takes space.
@@ -233,6 +234,41 @@ pub fn jailer_argv(layout: &Layout, vm: &VmName, user: VmUser) -> Result<Vec<Str
         VM_JSON.to_owned(),
     ]
     .to_vec())
+}
+
+/// The longest `--id` the jailer accepts.
+pub const JAILER_ID_MAX: usize = 64;
+
+/// The size of `sun_path` of a Unix socket address, whose path and closing zero must fit.
+pub const SUN_PATH_LEN: usize = 108;
+
+/// Whether a VM called `vm` can be started in `store`: the jailer takes `--id` of 1 to
+/// [`JAILER_ID_MAX`] bytes of `[A-Za-z0-9-]`, and the path of the vsock socket the helper
+/// listens on must be shorter than [`SUN_PATH_LEN`].
+///
+/// # Errors
+///
+/// The text names the rule the name or the store breaks.
+pub fn check_name(store: &Path, vm: &VmName) -> Result<(), String> {
+    let name = vm.as_str();
+    let id_ok =
+        name.len() <= JAILER_ID_MAX && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !id_ok {
+        return Err(format!(
+            "the jailer takes a name of at most {JAILER_ID_MAX} bytes of A-Z, a-z, 0-9 and '-', \
+             not {name:?}"
+        ));
+    }
+    let socket = Layout::new(store, vm).root_file(&format!("{VSOCK}_{EXEC_PORT}"));
+    let len = socket.as_os_str().len();
+    if len >= SUN_PATH_LEN {
+        return Err(format!(
+            "the socket path {} is {len} bytes, and a Unix socket path must be shorter than \
+             {SUN_PATH_LEN}",
+            socket.display()
+        ));
+    }
+    Ok(())
 }
 
 /// The pid in the text of a pid file.

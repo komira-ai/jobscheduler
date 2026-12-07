@@ -460,3 +460,29 @@ fn dialing_is_retried_a_bounded_number_of_times() {
     assert_eq!(err.to_string(), "refused 4");
     assert_eq!((tries, pauses), (4, 3));
 }
+
+/// Proves the links of a real guest do what their names say, each run once on whatever
+/// host this is: `bind` makes a listener on a scratch socket path and reports a second
+/// bind of the same path, `dial` gives a connection or an error (a host with no virtio
+/// socket cannot do more), and `pause` returns, here with a zero wait. The links of
+/// `real()` are built too, with the guest's own wait. Catches links wired to the wrong
+/// functions, a `bind` that swallows its error, and a pause that never returns.
+#[test]
+fn the_real_links_bind_dial_and_pause() {
+    let _guest = RealLinks::real();
+    let mut links = RealLinks::real_pausing(Duration::ZERO);
+
+    let dir = TestDir::under(std::env::temp_dir(), "kg-links");
+    let socket = dir.join("s");
+    let listener = (links.bind)(&socket).expect("bound");
+    assert!(socket.exists());
+    let err = (links.bind)(&socket).expect_err("bound twice");
+    assert!(err.starts_with("binding "), "{err}");
+    drop(listener);
+
+    match (links.dial)(5002) {
+        Ok(stream) => drop(stream),
+        Err(e) => assert!(e.raw_os_error().is_some(), "{e}"),
+    }
+    (links.pause)();
+}

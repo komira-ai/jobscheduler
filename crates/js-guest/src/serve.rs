@@ -34,6 +34,19 @@ impl Transport {
     }
 }
 
+/// Whether `--root-guest` may be given: only the Linux guest's unit passes it, which is a
+/// `serve` that dials over virtio sockets on Linux. The Mac's guest stays non-root, and a
+/// Unix socket is served as on a Mac, so with either the flag is refused.
+pub(crate) fn root_allowed(is_linux: bool, root_guest: bool, vsock: bool) -> Result<(), String> {
+    if root_guest && !(is_linux && vsock) {
+        return Err(
+            "kbf-guest: --root-guest is only for serve with --vsock-port in a Linux guest"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// What `serve` was started with.
 #[derive(Clone, Debug)]
 pub(crate) struct ServeArgs {
@@ -267,6 +280,25 @@ mod tests {
         assert!(
             err.starts_with("reading /nonexistent/kbf-guest.token: "),
             "{err}"
+        );
+    }
+
+    /// Proves `--root-guest` is allowed only for the dial on Linux, over every combination of
+    /// system, flag and transport. Catches the flag accepted with a Unix socket (the Mac's
+    /// guest would run as root) or off Linux, and the flag's absence refused.
+    #[test]
+    fn root_guest_is_allowed_only_for_the_dial_on_linux() {
+        for is_linux in [false, true] {
+            for vsock in [false, true] {
+                assert_eq!(root_allowed(is_linux, false, vsock), Ok(()));
+                let allowed = is_linux && vsock;
+                assert_eq!(root_allowed(is_linux, true, vsock).is_ok(), allowed);
+            }
+        }
+        let err = root_allowed(true, true, false).expect_err("refused");
+        assert_eq!(
+            err,
+            "kbf-guest: --root-guest is only for serve with --vsock-port in a Linux guest"
         );
     }
 

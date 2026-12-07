@@ -255,8 +255,10 @@ fn lease(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let driver =
-        crate::lease_linux::LinuxDriver::new(crate::lease_linux_host::RealVmHost, store.to_owned());
+    let driver = crate::lease_linux::LinuxDriver::new(
+        crate::lease_linux_host::RealVmHost::new(),
+        store.to_owned(),
+    );
     match js_vm_lease::protocol::serve(&driver, input, out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

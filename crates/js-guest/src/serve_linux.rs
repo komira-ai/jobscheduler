@@ -36,16 +36,24 @@ pub(crate) struct Links<B, D, P> {
 }
 
 /// The links of a real guest, as function pointers.
-pub(crate) type RealLinks =
-    Links<fn(&Path) -> Result<UnixListener, String>, fn(u32) -> io::Result<UnixStream>, fn()>;
+pub(crate) type RealLinks = Links<
+    fn(&Path) -> Result<UnixListener, String>,
+    fn(u32) -> io::Result<UnixStream>,
+    Box<dyn FnMut()>,
+>;
 
 impl RealLinks {
     /// The links of a real guest.
     pub(crate) fn real() -> Self {
+        Self::real_pausing(DIAL_PAUSE)
+    }
+
+    /// The links of a real guest that waits `pause` between two dials.
+    pub(crate) fn real_pausing(pause: Duration) -> Self {
         Links {
             bind: serve::bind,
             dial: vsock::connect_host,
-            pause: || std::thread::sleep(DIAL_PAUSE),
+            pause: Box::new(move || std::thread::sleep(pause)),
         }
     }
 }

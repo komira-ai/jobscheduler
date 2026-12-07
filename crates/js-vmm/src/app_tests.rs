@@ -664,6 +664,46 @@ fn the_lease_mode_serves_the_linux_driver_without_a_system() {
     assert_eq!(reply["names"], serde_json::json!(["run-3", "run-7"]));
 }
 
+/// A writer whose every write fails.
+#[cfg(target_os = "linux")]
+struct Closed;
+
+#[cfg(target_os = "linux")]
+impl std::io::Write for Closed {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the agent closed the pipe"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Asserts that on Linux a lease mode whose replies cannot be written ends with status 1
+/// and one line on standard error naming the cause. Catches a helper that exits 0 when its
+/// agent has gone, or one that fails without saying why.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_lease_mode_fails_when_its_replies_cannot_be_written() {
+    let store = tmp("app-lease-closed");
+    let cli = Cli::parse_from(["js-vmm", "lease", "--store", store.to_str().expect("path")]);
+    let mut err = Vec::new();
+    let mut input = std::io::Cursor::new(b"{\"op\":\"leftovers\"}\n".to_vec());
+    let code = run(
+        cli,
+        None,
+        Timing::instant(),
+        &mut input,
+        &mut Closed,
+        &mut err,
+    );
+    assert_eq!(format!("{code:?}"), FAILED);
+    assert_eq!(
+        String::from_utf8(err).expect("utf8"),
+        "js-vmm lease: the agent closed the pipe\n"
+    );
+}
+
 /// Asserts that on Linux the other commands still refuse without a `System`. Catches the
 /// lease mode's early return swallowing every command.
 #[cfg(target_os = "linux")]

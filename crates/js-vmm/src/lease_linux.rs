@@ -60,8 +60,8 @@ use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmNa
 use crate::ext4;
 use crate::lease_linux_disks::{
     INPUTS_BYTES, INPUTS_DIR, INPUTS_IMAGE, JAILER_LOG, KERNEL, Layout, OUTPUTS, OUTPUTS_BYTES,
-    OVERLAY, OVERLAY_BYTES, PID_FILE, ROOTFS, SEED, VM_JSON, VSOCK, jailer_argv, make_sparse,
-    parse_pid, vm_config, write_seed,
+    OVERLAY, OVERLAY_BYTES, PID_FILE, ROOTFS, SEED, VM_JSON, VSOCK, check_name, jailer_argv,
+    make_sparse, parse_pid, vm_config, write_seed,
 };
 use crate::lease_linux_host::VmHost;
 use crate::lease_system::{Control, DriverTiming, EXEC_PORT, lock};
@@ -314,6 +314,8 @@ fn vm_dirs(dir: &Path) -> Result<Vec<VmName>, VmError> {
 impl<H: VmHost> VmDriver for LinuxDriver<H> {
     fn clone_base(&self, vm: &VmName) -> Result<(), VmError> {
         let fail = |why: String| VmError::step(vm, Step::Clone, why);
+        // Before anything is made: a name or a store the boot could not use.
+        check_name(&self.store, vm).map_err(fail)?;
         let layout = self.layout(vm);
         let (runs, run) = (Layout::runs(&self.store), layout.run());
         std::fs::create_dir_all(&runs)

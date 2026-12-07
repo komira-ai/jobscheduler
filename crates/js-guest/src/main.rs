@@ -14,7 +14,8 @@
 //! read-only, formats and mounts the outputs disk, dials the host over virtio sockets,
 //! serves its one command and, once that is reported, unmounts the outputs and reboots.
 //! `--root-guest` lets `serve` run as root, which only that guest's unit passes; no other
-//! subcommand has it, and without it `serve` refuses root as every subcommand does.
+//! subcommand has it, and without it `serve` refuses root as every subcommand does. With a
+//! Unix socket, or off Linux, `--root-guest` is refused and the exit status is 2.
 //!
 //! `session` prints the launchd session type and exits; it is how CI checks what a
 //! LaunchAgent and a LaunchDaemon see. Every subcommand refuses to run as root except
@@ -172,6 +173,17 @@ fn run_with(
     daemon: Option<&dyn shutdown::Daemon>,
     guests: Guests<'_>,
 ) -> ExitCode {
+    if let Cmd::Serve {
+        root_guest,
+        vsock_port,
+        ..
+    } = &cli.command
+        && let Err(e) =
+            serve::root_allowed(cfg!(target_os = "linux"), *root_guest, vsock_port.is_some())
+    {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
     if !matches!(
         cli.command,
         Cmd::Serve {

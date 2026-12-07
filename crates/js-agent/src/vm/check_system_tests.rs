@@ -2,11 +2,12 @@
 //! the machine's `/dev/kvm`, `/proc` or `/sys`.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use js_testkit::dir::TestDir;
 
-use super::{SystemFacts, place_of};
+use super::{SystemFacts, api_answer, place_of};
 use crate::crun::{CgroupSettings, CgroupSource};
 use crate::vm::check::{CgroupPlace, VmHostFacts};
 
@@ -56,6 +57,10 @@ fn the_leases_cgroup_is_below_the_units_whichever_cgroup_the_agent_is_in() {
     assert_eq!(
         place_of(Path::new(MOUNT), "1:cpu:/x\n"),
         Err("the agent's cgroup is not in cgroup version 2".to_owned())
+    );
+    assert_eq!(
+        place_of(Path::new(MOUNT), "0::\n"),
+        Err(root_error.to_owned())
     );
 }
 
@@ -155,4 +160,24 @@ fn the_system_host_is_the_kvm_device_and_the_system_cgroups() {
     let host = SystemFacts::system();
     assert_eq!(host.kvm, PathBuf::from("/dev/kvm"));
     assert!(matches!(host.cgroups, CgroupSource::Delegate { .. }));
+}
+
+/// Asserts the mapping of the ioctl's answer: a version the call returned is the version, and -1
+/// is an error naming the device and the `errno` the call left (`ENOTTY` here). Catches an
+/// answer of -1 taken for a version, or a failure reported without its reason, on a host whose
+/// `/dev/kvm` makes the real call succeed or fail the other way.
+#[test]
+fn the_ioctl_answer_is_a_version_or_an_error_with_its_reason() {
+    let path = Path::new("/d/kvm");
+    assert_eq!(
+        api_answer(path, 12, io::Error::from_raw_os_error(0)),
+        Ok(12)
+    );
+    assert_eq!(
+        api_answer(path, -1, io::Error::from_raw_os_error(libc::ENOTTY)),
+        Err(
+            "/d/kvm: KVM_GET_API_VERSION failed: Inappropriate ioctl for device (os error 25)"
+                .to_owned()
+        )
+    );
 }

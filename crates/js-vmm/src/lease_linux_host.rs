@@ -9,11 +9,14 @@
 //! [`RealVmHost`] is thin on purpose: every program it starts is named by an absolute path
 //! with an empty environment, a process is ended through a pidfd (so a pid that was reused
 //! is never signalled), and the only text it parses (`/etc/passwd`, `/proc/<pid>/stat`,
-//! `/proc/<pid>/comm`) goes through plain functions that a test calls with literal text.
+//! `/proc/<pid>/comm`) goes through plain functions that a test calls with literal text. The
+//! paths of the account database, of `mkfs.ext4` and of `/proc` are fields of the host, so a
+//! test runs it over a scratch directory and harmless programs.
 
+use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -150,19 +153,58 @@ pub fn is_firecracker(comm: &str) -> bool {
     comm.trim_end() == FIRECRACKER_COMM
 }
 
-/// The host this process runs on.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RealVmHost;
+/// The command line of `mkfs.ext4` for `image`: forced and quiet, with a copy of the
+/// directory `from` when given.
+#[must_use]
+pub fn mkfs_args(image: &Path, from: Option<&Path>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-F".into(), "-q".into()];
+    if let Some(from) = from {
+        args.push("-d".into());
+        args.push(from.into());
+    }
+    args.push(image.into());
+    args
+}
+
+/// The host this process runs on. The paths of the system files and tools it reads and runs
+/// are fields, so a test points them at a scratch directory or a harmless program.
+#[derive(Debug, Clone)]
+pub struct RealVmHost {
+    passwd: PathBuf,
+    mkfs: PathBuf,
+    proc: PathBuf,
+}
+
+impl Default for RealVmHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl RealVmHost {
-    /// The pidfd of `pid` when it is a live Firecracker: a process whose name differs is a
-    /// pid that was reused, and one that is a zombie has ended. The name is read after the
-    /// pidfd is open, so a pid reused from here on is not the one a later signal reaches.
-    fn firecracker(pid: u32) -> Option<rustix::fd::OwnedFd> {
+    /// The host with the system's own `/etc/passwd`, [`MKFS_EXT4`] and `/proc`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_paths("/etc/passwd".into(), MKFS_EXT4.into(), "/proc".into())
+    }
+
+    /// A host reading the account database `passwd`, running the program `mkfs` as
+    /// `mkfs.ext4` and reading process files under `proc`.
+    #[must_use]
+    pub fn with_paths(passwd: PathBuf, mkfs: PathBuf, proc: PathBuf) -> Self {
+        Self { passwd, mkfs, proc }
+    }
+
+    /// The pidfd of `pid` when it is a live Firecracker according to the process files under
+    /// `proc`: a process whose name differs is a pid that was reused, and one that is a
+    /// zombie has ended. The name is read after the pidfd is open, so a pid reused from here
+    /// on is not the one a later signal reaches.
+    fn firecracker(proc: &Path, pid: u32) -> Option<rustix::fd::OwnedFd> {
         let raw = i32::try_from(pid).ok()?;
         let fd = pidfd_open(Pid::from_raw(raw)?, PidfdFlags::empty()).ok()?;
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let dir = proc.join(pid.to_string());
+        let comm = std::fs::read_to_string(dir.join("comm")).ok()?;
+        let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
         (is_firecracker(&comm) && !is_zombie(&stat)).then_some(fd)
     }
 }
@@ -178,8 +220,8 @@ fn failure(what: &str, out: &std::process::Output) -> String {
 
 impl VmHost for RealVmHost {
     fn vm_user(&self) -> Result<VmUser, String> {
-        let text =
-            std::fs::read_to_string("/etc/passwd").map_err(|e| format!("read /etc/passwd: {e}"))?;
+        let text = std::fs::read_to_string(&self.passwd)
+            .map_err(|e| format!("read {}: {e}", self.passwd.display()))?;
         parse_passwd(&text, VM_USER).ok_or_else(|| format!("the user {VM_USER} does not exist"))
     }
 
@@ -206,19 +248,16 @@ impl VmHost for RealVmHost {
     }
 
     fn cgroup_of(&self, pid: Option<u32>) -> io::Result<String> {
-        let path = pid.map_or_else(
-            || "/proc/self/cgroup".to_owned(),
-            |pid| format!("/proc/{pid}/cgroup"),
-        );
-        std::fs::read_to_string(path)
+        let dir = pid.map_or_else(|| "self".to_owned(), |pid| pid.to_string());
+        std::fs::read_to_string(self.proc.join(dir).join("cgroup"))
     }
 
     fn alive(&self, pid: u32) -> bool {
-        Self::firecracker(pid).is_some()
+        Self::firecracker(&self.proc, pid).is_some()
     }
 
     fn kill9(&self, pid: u32) -> io::Result<()> {
-        match Self::firecracker(pid) {
+        match Self::firecracker(&self.proc, pid) {
             Some(fd) => pidfd_send_signal(&fd, Signal::KILL).map_err(io::Error::from),
             None => Ok(()),
         }
@@ -233,15 +272,12 @@ impl VmHost for RealVmHost {
     }
 
     fn mkfs_ext4(&self, image: &Path, from: Option<&Path>) -> Result<(), String> {
-        let mut command = Command::new(MKFS_EXT4);
-        command.args(["-F", "-q"]).env_clear().stdin(Stdio::null());
-        if let Some(from) = from {
-            command.arg("-d").arg(from);
-        }
-        let out = command
-            .arg(image)
+        let out = Command::new(&self.mkfs)
+            .args(mkfs_args(image, from))
+            .env_clear()
+            .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("run {MKFS_EXT4}: {e}"))?;
+            .map_err(|e| format!("run {}: {e}", self.mkfs.display()))?;
         out.status
             .success()
             .then_some(())
@@ -318,5 +354,321 @@ mod tests {
         assert!(is_firecracker("firecracker\n"));
         assert!(!is_firecracker("firecracker-x\n"));
         assert!(!is_firecracker("bash\n"));
+    }
+
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+    use std::time::Duration;
+
+    use js_testkit::dir::TestDir;
+
+    fn scratch(name: &str) -> TestDir {
+        TestDir::under(std::env::temp_dir(), name)
+    }
+
+    /// A host over a scratch directory: its own passwd file, `true` as `mkfs.ext4` and a
+    /// `proc` directory of its own.
+    fn host_in(dir: &TestDir) -> RealVmHost {
+        RealVmHost::with_paths(dir.join("passwd"), "/bin/true".into(), dir.join("proc"))
+    }
+
+    /// A pid that no process has any more: a child that ended and was waited for.
+    fn gone_pid() -> u32 {
+        let mut child = Command::new("/bin/true").spawn().expect("spawn true");
+        let pid = child.id();
+        child.wait().expect("wait");
+        pid
+    }
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    /// Asserts the `mkfs.ext4` command line has the `-d` directory before the image only
+    /// when a directory is given. Catches an image argument before its options, or a `-d`
+    /// with nothing to copy.
+    #[test]
+    fn mkfs_gets_the_directory_option_only_with_a_directory() {
+        let image = Path::new("/s/o.ext4");
+        assert_eq!(
+            mkfs_args(image, None),
+            vec![OsString::from("-F"), "-q".into(), "/s/o.ext4".into()]
+        );
+        assert_eq!(
+            mkfs_args(image, Some(Path::new("/s/in"))),
+            ["-F", "-q", "-d", "/s/in", "/s/o.ext4"].map(OsString::from)
+        );
+    }
+
+    /// Asserts the failure text holds the status and the trimmed standard error. Catches an
+    /// error that drops the tool's own words.
+    #[test]
+    fn a_failed_tool_is_described_by_its_status_and_its_words() {
+        let out = Output {
+            status: ExitStatus::from_raw(256),
+            stdout: Vec::new(),
+            stderr: b"no space\n".to_vec(),
+        };
+        assert_eq!(
+            failure("mkfs.ext4", &out),
+            "mkfs.ext4 failed (exit status: 1): no space"
+        );
+    }
+
+    /// Asserts the user comes from the host's passwd file, and an unreadable file and a
+    /// missing user are different errors. Catches a lookup of the wrong file or one that
+    /// answers uid 0 when the account is absent.
+    #[test]
+    fn the_vm_user_is_read_from_the_hosts_passwd_file() {
+        let dir = scratch("host-passwd");
+        let host = host_in(&dir);
+        let err = host.vm_user().unwrap_err();
+        assert!(
+            err.starts_with(&format!("read {}: ", dir.join("passwd").display())),
+            "{err}"
+        );
+        std::fs::write(dir.join("passwd"), "root:x:0:0::/root:/bin/sh\n").expect("passwd");
+        assert_eq!(
+            host.vm_user(),
+            Err("the user jsvm does not exist".to_owned())
+        );
+        std::fs::write(dir.join("passwd"), PASSWD).expect("passwd");
+        assert_eq!(host.vm_user(), Ok(VmUser { uid: 995, gid: 993 }));
+    }
+
+    /// Asserts the jailer's four ends: a program that succeeds, one that fails, one that is
+    /// missing and an empty command line, each with its own error. Catches a failure status
+    /// taken for success or a missing program that panics.
+    #[test]
+    fn the_jailer_is_run_and_each_way_it_fails_is_reported() {
+        let dir = scratch("host-jailer");
+        let host = host_in(&dir);
+        let log = dir.join("jailer.log");
+        assert_eq!(
+            host.start_jailer(&strings(&["/bin/true", "--id", "x"]), &log),
+            Ok(())
+        );
+        assert!(log.exists());
+        assert_eq!(
+            host.start_jailer(&strings(&["/bin/false"]), &log),
+            Err("the jailer failed (exit status: 1)".to_owned())
+        );
+        let err = host
+            .start_jailer(&strings(&["/nonexistent/jailer"]), &log)
+            .unwrap_err();
+        assert!(err.starts_with("run /nonexistent/jailer: "), "{err}");
+        assert_eq!(
+            host.start_jailer(&[], &log),
+            Err("no jailer command".to_owned())
+        );
+    }
+
+    /// Asserts a log that cannot be opened stops the jailer from starting. Catches a jailer
+    /// whose standard error is lost.
+    #[test]
+    fn a_jailer_log_that_cannot_be_opened_is_an_error() {
+        let dir = scratch("host-jailer-log");
+        let log = dir.join("missing").join("jailer.log");
+        let err = host_in(&dir)
+            .start_jailer(&strings(&["/bin/true"]), &log)
+            .unwrap_err();
+        assert!(
+            err.starts_with(&format!("open {}: ", log.display())),
+            "{err}"
+        );
+    }
+
+    /// Asserts `mkfs.ext4` is run with and without a source directory, and its failure and
+    /// a missing program are errors. Catches a failed tool taken for success.
+    #[test]
+    fn mkfs_is_run_with_and_without_a_directory_and_its_failure_is_reported() {
+        let dir = scratch("host-mkfs");
+        let host = host_in(&dir);
+        assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), None), Ok(()));
+        assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), Some(&dir)), Ok(()));
+        let failing =
+            RealVmHost::with_paths(dir.join("passwd"), "/bin/false".into(), dir.join("proc"));
+        assert_eq!(
+            failing.mkfs_ext4(&dir.join("a.ext4"), None),
+            Err("mkfs.ext4 failed (exit status: 1): ".to_owned())
+        );
+        let missing = RealVmHost::with_paths(
+            dir.join("passwd"),
+            "/nonexistent/mkfs".into(),
+            dir.join("proc"),
+        );
+        let err = missing.mkfs_ext4(&dir.join("a.ext4"), None).unwrap_err();
+        assert!(err.starts_with("run /nonexistent/mkfs: "), "{err}");
+    }
+
+    /// Asserts entering a cgroup writes "0" to its `cgroup.procs`, and a directory without
+    /// the file is an error. Catches a move that names a pid instead of the writer, or an
+    /// error swallowed so the VM starts outside its cgroup.
+    #[test]
+    fn entering_a_cgroup_writes_zero_to_its_procs_file() {
+        let dir = scratch("host-cgroup");
+        let host = host_in(&dir);
+        std::fs::write(dir.join("cgroup.procs"), "").expect("procs");
+        assert_eq!(host.enter_cgroup(&dir).map_err(|e| e.kind()), Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("cgroup.procs")).expect("read"),
+            "0"
+        );
+        let err = host.enter_cgroup(&dir.join("gone")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// Asserts a file is given to the named ids (this process's own, which any user may
+    /// give) and a missing file is an error. Catches a chown of the wrong path or ids.
+    #[test]
+    fn chown_sets_the_ids_and_reports_a_missing_file() {
+        let dir = scratch("host-chown");
+        let host = host_in(&dir);
+        let file = dir.join("f");
+        std::fs::write(&file, "x").expect("file");
+        let own = std::fs::metadata(&file).expect("metadata");
+        let user = VmUser {
+            uid: own.uid(),
+            gid: own.gid(),
+        };
+        assert_eq!(host.chown(&file, user).map_err(|e| e.kind()), Ok(()));
+        let now = std::fs::metadata(&file).expect("metadata");
+        assert_eq!((now.uid(), now.gid()), (user.uid, user.gid));
+        assert_eq!(
+            host.chown(&dir.join("gone"), user).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    /// Asserts a tree is removed whole and a missing one is `NotFound`. Catches a removal
+    /// that leaves files, or one that hides that nothing was there.
+    #[test]
+    fn a_tree_is_removed_and_a_missing_one_is_not_found() {
+        let dir = scratch("host-remove");
+        let host = host_in(&dir);
+        let tree = dir.join("t");
+        std::fs::create_dir_all(tree.join("a").join("b")).expect("tree");
+        std::fs::write(tree.join("a").join("f"), "x").expect("file");
+        assert_eq!(host.remove_tree(&tree).map_err(|e| e.kind()), Ok(()));
+        assert!(!tree.exists());
+        assert_eq!(
+            host.remove_tree(&tree).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    /// Asserts tokens are the protocol's length and two differ, and the clock goes forward
+    /// and passes a zero pause. Catches a token source that repeats or a clock that stops.
+    #[test]
+    fn the_token_is_random_and_the_clock_runs() {
+        let host = RealVmHost::default();
+        let (a, b) = (host.token().expect("token"), host.token().expect("token"));
+        assert_eq!(a.len(), TOKEN_LEN);
+        assert_ne!(a, b);
+        let clock = host.clock();
+        let before = clock.now();
+        clock.pause(Duration::ZERO);
+        assert!(clock.now() >= before);
+    }
+
+    /// Asserts the cgroup text is read from this process's own `/proc` entry, by the
+    /// `self` link and by pid alike, and that a pid that is gone is an error. Catches a
+    /// path built from the wrong id.
+    #[test]
+    fn the_cgroup_of_a_process_is_read_from_proc() {
+        let host = RealVmHost::new();
+        let own = host.cgroup_of(None).expect("own cgroups");
+        assert!(!own.is_empty());
+        assert_eq!(
+            host.cgroup_of(Some(std::process::id())).expect("by pid"),
+            own
+        );
+        assert!(host.cgroup_of(Some(gone_pid())).is_err());
+    }
+
+    /// Asserts a process that is not Firecracker is neither alive nor signalled, on the real
+    /// `/proc`: this test process, a pid that is gone, pid 0 and a pid too large for an
+    /// `i32`. Catches a signal sent to a process of another name, or a panic on a pid
+    /// that cannot exist.
+    #[test]
+    fn a_process_that_is_not_firecracker_is_not_alive_and_not_signalled() {
+        let host = RealVmHost::new();
+        for pid in [std::process::id(), gone_pid(), 0, u32::MAX] {
+            assert!(!host.alive(pid), "{pid}");
+            assert_eq!(host.kill9(pid).map_err(|e| e.kind()), Ok(()), "{pid}");
+        }
+    }
+
+    /// Writes `comm` and `stat` for `pid` under the `proc` of `dir`.
+    fn fake_proc(dir: &TestDir, pid: u32, comm: Option<&str>, stat: Option<&str>) {
+        let entry = dir.join("proc").join(pid.to_string());
+        std::fs::create_dir_all(&entry).expect("entry");
+        for (name, text) in [("comm", comm), ("stat", stat)] {
+            if let Some(text) = text {
+                std::fs::write(entry.join(name), text).expect("process file");
+            }
+        }
+    }
+
+    /// Asserts a live process is Firecracker only when the process files say so: the right
+    /// name and not a zombie, and a missing `comm` or `stat` is not. Catches a liveness test
+    /// that trusts the pid alone.
+    #[test]
+    fn a_process_is_alive_only_when_its_files_name_firecracker_and_it_is_not_a_zombie() {
+        let dir = scratch("host-alive");
+        let host = host_in(&dir);
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("cat");
+        let pid = child.id();
+        fake_proc(&dir, pid, None, None);
+        assert!(!host.alive(pid));
+        fake_proc(&dir, pid, Some("firecracker\n"), None);
+        assert!(!host.alive(pid));
+        fake_proc(
+            &dir,
+            pid,
+            Some("firecracker\n"),
+            Some("1 (firecracker) Z 1"),
+        );
+        assert!(!host.alive(pid));
+        fake_proc(&dir, pid, Some("bash\n"), Some("1 (bash) S 1"));
+        assert!(!host.alive(pid));
+        fake_proc(
+            &dir,
+            pid,
+            Some("firecracker\n"),
+            Some("1 (firecracker) S 1"),
+        );
+        assert!(host.alive(pid));
+        drop(child.stdin.take());
+        child.wait().expect("wait");
+    }
+
+    /// Asserts SIGKILL reaches a live process that the process files name Firecracker, by
+    /// killing a stand-in child, and that it is not sent when the files name another
+    /// program. Catches a kill that does not signal, or one that signals a reused pid.
+    #[test]
+    fn kill9_signals_a_firecracker_only() {
+        let dir = scratch("host-kill");
+        let host = host_in(&dir);
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("cat");
+        let pid = child.id();
+        fake_proc(&dir, pid, Some("bash\n"), Some("1 (bash) S 1"));
+        assert_eq!(host.kill9(pid).map_err(|e| e.kind()), Ok(()));
+        assert_eq!(child.try_wait().expect("status"), None);
+        fake_proc(
+            &dir,
+            pid,
+            Some("firecracker\n"),
+            Some("1 (firecracker) S 1"),
+        );
+        assert_eq!(host.kill9(pid).map_err(|e| e.kind()), Ok(()));
+        assert_eq!(child.wait().expect("wait").signal(), Some(9));
     }
 }

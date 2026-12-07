@@ -12,7 +12,7 @@ use js_testkit::dir::TestDir;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::lease_linux_disks::{BOOT_ARGS, SEED_BYTES};
+use crate::lease_linux_disks::{BOOT_ARGS, SEED_BYTES, check_name};
 use crate::lease_linux_fake::{Ev, FakeHost, PID};
 
 /// A store with a base image, short enough for the socket path in the jail.
@@ -166,6 +166,64 @@ fn a_failed_clone_leaves_nothing() {
     assert_eq!(r.driver.leftovers(), Ok(vec![]));
     lock(&r.host().script).mkfs_fails = None;
     assert_eq!(r.driver.clone_base(&r.vm), Ok(()));
+}
+
+/// Asserts a name the jailer would refuse, with a dot, an underscore or 65 bytes, is
+/// refused by the clone with the rule named and nothing made. Catches a clone that makes the
+/// disks of a VM that can never boot.
+#[test]
+fn a_name_the_jailer_refuses_is_refused_before_anything_is_made() {
+    let r = Rig::new();
+    for name in ["run.1", "run_1", "a".repeat(65).as_str()] {
+        let vm = VmName::new(name).expect("a name the protocol allows");
+        let err = err_of(r.driver.clone_base(&vm));
+        assert!(
+            err.starts_with(&format!(
+                "VM {name}: clone failed: the jailer takes a name of at most 64 bytes"
+            )),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_dir(r.dir.path()).expect("store").count(),
+            1,
+            "only base"
+        );
+    }
+    assert_eq!(r.driver.leftovers(), Ok(vec![]));
+}
+
+/// Asserts a store whose socket path would not fit `sun_path` makes the clone fail with the
+/// length named and nothing made. Catches a boot that fails only when it binds the socket.
+#[test]
+fn a_store_whose_socket_path_does_not_fit_is_refused_before_anything_is_made() {
+    let r = Rig::new();
+    let store = r.dir.join("s".repeat(100));
+    let driver = LinuxDriver::new(FakeHost::new(), store.clone());
+    let err = err_of(driver.clone_base(&r.vm));
+    assert!(
+        err.starts_with("VM run-1: clone failed: the socket path "),
+        "{err}"
+    );
+    assert!(err.contains("must be shorter than 108"), "{err}");
+    assert!(!store.exists());
+}
+
+/// Asserts the name check accepts a name of exactly 64 bytes in a short store, and judges
+/// the socket path at its boundary: 107 bytes fit and 108 do not. Catches an off-by-one in
+/// either limit.
+#[test]
+fn the_name_check_accepts_the_longest_name_and_the_longest_path() {
+    let long =
+        VmName::new(&"a-9".repeat(21).chars().chain(['Z']).collect::<String>()).expect("64 bytes");
+    assert_eq!(long.as_str().len(), 64);
+    assert_eq!(check_name(Path::new("/s"), &long), Ok(()));
+    let vm = VmName::new("run-1").expect("name");
+    // "<store>/jail/firecracker/run-1/root/v.sock_5002" is the store plus 40 bytes.
+    let fits = "/".to_owned() + &"s".repeat(107 - 40 - 1);
+    assert_eq!(check_name(Path::new(&fits), &vm), Ok(()));
+    let too_long = fits + "s";
+    let err = check_name(Path::new(&too_long), &vm).unwrap_err();
+    assert!(err.contains("is 108 bytes"), "{err}");
 }
 
 /// Asserts a store path that cannot hold a run makes the clone fail. Catches a clone that

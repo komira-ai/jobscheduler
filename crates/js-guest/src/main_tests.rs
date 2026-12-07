@@ -32,6 +32,19 @@ fn a_process_that_is_root_exits_2_before_running_its_subcommand() {
     assert_eq!(run(cli(serve), Ok(())), ExitCode::FAILURE);
 }
 
+/// Proves `--root-guest` with a Unix socket is refused with exit 2 and the message, even as
+/// root and with the refusal to run as root lifted, and without root too: the flag is not
+/// the Mac guest's. Catches a Unix-socket `serve` that runs as root because the flag was
+/// given, where the token file would have failed it with 1.
+#[test]
+fn root_guest_with_a_unix_socket_exits_2() {
+    let mut line = vec!["serve", "--root-guest"];
+    line.extend(&SERVE_WITHOUT_A_TOKEN[1..]);
+    for root in [Err("kbf-guest refuses to run as root".to_owned()), Ok(())] {
+        assert_eq!(run(cli(&line), root), ExitCode::from(2));
+    }
+}
+
 /// The command line of the Linux guest's unit, less its program name.
 const UNIT_LINE: [&str; 14] = [
     "serve",
@@ -51,17 +64,14 @@ const UNIT_LINE: [&str; 14] = [
 ];
 
 /// Proves that `--root-guest` lifts the root refusal for `serve` and for nothing else: a
-/// root `serve` with the flag runs (a missing token file then fails it with 1, not 2), the
-/// same without the flag exits 2 with nothing run, in both transports' forms, and no other
+/// root `serve` with the flag and `--vsock-port` runs on Linux (a missing token file then
+/// fails it with 1, not 2), the same without the flag exits 2 with nothing run, and no other
 /// subcommand takes the flag, so `session` as root still exits 2. Catches a refusal lifted
 /// for every subcommand or by default, a flag that is accepted and ignored, and a flag
 /// that lifts the refusal of a subcommand it does not belong to.
 #[test]
 fn root_guest_lifts_the_root_refusal_for_serve_alone() {
     let refusal = || Err("kbf-guest refuses to run as root".to_owned());
-    let mut with_flag = vec!["serve", "--root-guest"];
-    with_flag.extend(&SERVE_WITHOUT_A_TOKEN[1..]);
-    assert_eq!(run(cli(&with_flag), refusal()), ExitCode::FAILURE);
     assert_eq!(
         run(cli(&SERVE_WITHOUT_A_TOKEN), refusal()),
         ExitCode::from(2)
@@ -73,10 +83,12 @@ fn root_guest_lifts_the_root_refusal_for_serve_alone() {
         args.extend(&SERVE_WITHOUT_A_TOKEN[2..]);
         cli(&args)
     };
-    assert_eq!(
-        run(vsock(Some("--root-guest")), refusal()),
+    let proceeds = if cfg!(target_os = "linux") {
         ExitCode::FAILURE
-    );
+    } else {
+        ExitCode::from(2)
+    };
+    assert_eq!(run(vsock(Some("--root-guest")), refusal()), proceeds);
     assert_eq!(run(vsock(None), refusal()), ExitCode::from(2));
 
     assert!(Cli::try_parse_from(["kbf-guest", "session", "--root-guest"]).is_err());
