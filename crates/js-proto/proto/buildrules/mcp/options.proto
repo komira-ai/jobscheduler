@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+// buildrules.mcp: what a method may do when an agent calls it as an MCP tool. `protodoc catalog` reads the option from a descriptor
+// set: it lists a method as a tool only when the method is ACCESS_READ or ACCESS_WRITE, leaves an ACCESS_HIDDEN method out, and refuses
+// a method of the services it lists that has no class.
+//
+// A repository whose protos use the option copies this file byte for byte, at proto/buildrules/mcp/options.proto, and holds the copy
+// to its sha256 with a test: the number and the values below mean the same in every repository.
+syntax = "proto3";
+
+package buildrules.mcp;
+
+import "google/protobuf/descriptor.proto";
+
+// What an agent may do with a method.
+enum Access {
+  // Not classified. A catalog refuses a method it lists with this value, or with no value.
+  ACCESS_UNSPECIFIED = 0;
+  // Changes nothing: a read-only tool. Its comment says "Changes nothing".
+  ACCESS_READ = 1;
+  // Changes state: a tool served only when the server is started with writes allowed.
+  ACCESS_WRITE = 2;
+  // Never a tool: a stream, a call held open, a method that acts on every host at once with no hook, a method with a secret field.
+  ACCESS_HIDDEN = 3;
+}
+
+extend google.protobuf.MethodOptions {
+  // The class of the method. The numbers 50300 to 50309 are kept for the options of buildrules.mcp; 50301 to 50309 are not used yet.
+  Access access = 50300;
+}
