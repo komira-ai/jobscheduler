@@ -5,8 +5,9 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use js_agent::vm::{HelperDriver, HelperLaunch, Launch, Launched};
 use js_vm_lease::fake::FakeDriver;
@@ -84,7 +85,7 @@ fn a_vms_life_goes_through_one_helper_of_its_own() {
     let (helpers, launches) = served(&driver);
     let one = vm("run-1");
     helpers.clone_base(&one).unwrap();
-    helpers.boot(&one, SIZE).unwrap();
+    helpers.boot(&one, SIZE, None).unwrap();
     assert_eq!(
         helpers.wait_ready(&one),
         Err(VmError::step(
@@ -226,7 +227,7 @@ fn a_reply_out_of_turn_is_an_error_of_the_call() {
     let one = vm("run-1");
     let said = |step: Step| VmError::step(&one, step, "the VM helper answered Names { names: [] }");
     assert_eq!(helpers.clone_base(&one), Err(said(Step::Clone)));
-    assert_eq!(helpers.boot(&one, SIZE), Err(said(Step::Boot)));
+    assert_eq!(helpers.boot(&one, SIZE, None), Err(said(Step::Boot)));
     assert_eq!(helpers.wait_ready(&one), Err(said(Step::Ready)));
     assert_eq!(helpers.run_command(&one, &request()), Err(said(Step::Exec)));
     assert_eq!(helpers.collect(&one, 1), Err(said(Step::Collect)));
@@ -277,5 +278,47 @@ fn the_real_launcher_starts_the_driver_and_reports_one_that_is_no_helper() {
     assert!(
         listed.starts_with("the VM store cannot be listed: the VM helper: "),
         "{listed}"
+    );
+}
+
+/// Helpers that answer every request with `Done` and keep the lines they were sent.
+struct Recording(Arc<Mutex<Vec<String>>>);
+
+impl Launch for Recording {
+    fn launch(&self) -> io::Result<Launched> {
+        let lines = Arc::clone(&self.0);
+        let session = session_to(move |helper| {
+            let mut output = helper.try_clone().unwrap();
+            for line in BufReader::new(helper).lines() {
+                lines.lock().unwrap().push(line.unwrap());
+                writeln!(output, r#"{{"reply":"done"}}"#).unwrap();
+            }
+        });
+        Ok(Launched {
+            session,
+            child: None,
+        })
+    }
+}
+
+/// Asserts that a boot with a cgroup writes it into the boot line, and a boot without one
+/// writes a line with no `cgroup` key. Catches a cgroup the driver is given and the helper
+/// never sees, and a line an older helper would not parse.
+#[test]
+fn a_boot_puts_its_cgroup_on_the_line() {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let helpers = HelperDriver::new(Box::new(Recording(Arc::clone(&lines))));
+    let (one, two) = (vm("run-1"), vm("run-2"));
+    helpers
+        .boot(&one, SIZE, Some(Path::new("/sys/fs/cgroup/jobs/vm-1/vmm")))
+        .unwrap();
+    helpers.boot(&two, SIZE, None).unwrap();
+    let lines = lines.lock().unwrap().clone();
+    assert_eq!(
+        lines,
+        [
+            r#"{"op":"boot","vm":"run-1","size":{"cpus":2,"memory_mib":4096},"cgroup":"/sys/fs/cgroup/jobs/vm-1/vmm"}"#,
+            r#"{"op":"boot","vm":"run-2","size":{"cpus":2,"memory_mib":4096}}"#,
+        ]
     );
 }

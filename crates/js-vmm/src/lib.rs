@@ -1,9 +1,10 @@
-//! `js-vmm`: the VM helper for macOS VM leases.
+//! `js-vmm`: the VM helper for VM leases, on macOS and on Linux.
 //!
 //! It holds the feasibility probes of the design's gates (`probe`, `probe-bench`), the
 //! base-image builder (`image base`), and the lifecycle of a lease's VM that the host agent
 //! drives ([`lease`]: clone, boot, exec through the guest agent, destroy; the real driver is
-//! [`lease_system`]). The logic that decides each verdict is plain Rust over the
+//! [`lease_system`] on macOS and `lease_linux` on Linux, which starts Firecracker through its
+//! jailer). The logic that decides each verdict is plain Rust over the
 //! [`system::System`] trait and runs in unit tests on any OS; the one place that calls
 //! Virtualization.framework is `vz` (macOS only), reached through `real`.
 
@@ -13,6 +14,7 @@ pub mod bundle;
 pub mod cli;
 pub mod e1;
 pub mod e3;
+pub mod ext4;
 pub mod gates;
 pub mod guest;
 pub mod guest_command;
@@ -36,6 +38,12 @@ pub mod system;
 pub mod volume;
 mod xattr;
 
+#[cfg(target_os = "linux")]
+pub mod lease_linux;
+#[cfg(target_os = "linux")]
+pub mod lease_linux_disks;
+#[cfg(target_os = "linux")]
+pub mod lease_linux_host;
 #[cfg(target_os = "macos")]
 mod offline;
 #[cfg(target_os = "macos")]
@@ -53,6 +61,8 @@ mod e3_tests;
 mod fake;
 #[cfg(test)]
 mod gates_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod lease_linux_fake;
 #[cfg(test)]
 mod prime_tests;
 #[cfg(test)]

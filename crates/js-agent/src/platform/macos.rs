@@ -695,7 +695,7 @@ pub(crate) fn report(
         &local.providers,
     );
     if local.vm.is_some() {
-        crate::vm::report(hello);
+        crate::vm::report(hello, crate::vm::VM_SLOTS);
     }
     Ok(Some(found))
 }

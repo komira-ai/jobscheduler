@@ -8,6 +8,7 @@
 //! ends the service once the request in hand is answered.
 
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -30,6 +31,10 @@ pub enum Request {
         vm: VmName,
         /// Its size.
         size: VmSize,
+        /// The directory of the lease's `vmm` child cgroup, absent when there is none. A
+        /// line without it is a boot without a cgroup.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cgroup: Option<PathBuf>,
     },
     /// [`VmDriver::wait_ready`].
     WaitReady {
@@ -113,7 +118,9 @@ fn answer(driver: &dyn VmDriver, request: Request) -> Reply {
     let done = |()| Reply::Done;
     match request {
         Request::Clone { vm } => reply_of(driver.clone_base(&vm), done),
-        Request::Boot { vm, size } => reply_of(driver.boot(&vm, size), done),
+        Request::Boot { vm, size, cgroup } => {
+            reply_of(driver.boot(&vm, size, cgroup.as_deref()), done)
+        }
         Request::WaitReady { vm } => reply_of(driver.wait_ready(&vm), done),
         Request::RunCommand { vm, request } => reply_of(driver.run_command(&vm, &request), |end| {
             Reply::Ended { end }

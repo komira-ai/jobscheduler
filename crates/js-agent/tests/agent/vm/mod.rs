@@ -7,6 +7,8 @@
 mod agent;
 mod helper;
 mod lifecycle;
+#[cfg(target_os = "linux")]
+mod linux;
 mod rescue;
 mod runtime;
 mod settings;

@@ -1,0 +1,48 @@
+//! The hook on Linux, with the host's flags file read from disk: whether the flags turn the VM
+//! backend on. Nothing here starts an agent or asks the lease server.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use js_testkit::dir::TestDir;
+
+use super::{Machine, read_flags, vms_of};
+
+/// The path of a flags file in `dir` holding `flags` after the server, pool and host id.
+fn flags_file(dir: &TestDir, flags: &str) -> PathBuf {
+    let file = dir.path().join("flags");
+    fs::write(
+        &file,
+        format!("--server=http://127.0.0.1:1\n--pool=farm\n--host-id=linux-1\n{flags}"),
+    )
+    .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    file
+}
+
+/// Asserts what the hook reads from the host's flags file, as the hook reads it: with
+/// `--vm-driver` and `--vm-store` the VM backend is on (so an update drains the host, since an
+/// agent never adopts a VM run); without `--vm-driver` it is off, `--vm-store` alone included
+/// (the agent refuses that start itself). Catches a Linux hook that hands a VM run over to an
+/// agent that destroys it, and one that drains every host.
+#[test]
+fn the_flags_file_turns_the_vm_backend_on_only_with_vm_driver() {
+    let plain = TestDir::under(std::env::temp_dir(), "hook-linux-flags-plain");
+    let file = flags_file(&plain, "--job-user=jsjob\n");
+    let flags = read_flags(&file, &Machine::system()).unwrap();
+    assert!(!vms_of(&flags), "no --vm-driver, no VM backend");
+
+    let store = TestDir::under(std::env::temp_dir(), "hook-linux-flags-store-only");
+    let file = flags_file(&store, "--vm-store=/var/lib/js-vm\n");
+    let flags = read_flags(&file, &Machine::system()).unwrap();
+    assert!(!vms_of(&flags), "the store alone does not turn it on");
+
+    let on = TestDir::under(std::env::temp_dir(), "hook-linux-flags-on");
+    let file = flags_file(
+        &on,
+        "--job-user=jsjob\n--vm-driver=/usr/bin/js-vmm\n--vm-store=/var/lib/js-vm\n",
+    );
+    let flags = read_flags(&file, &Machine::system()).unwrap();
+    assert!(vms_of(&flags), "the flags file is read and turns VMs on");
+}

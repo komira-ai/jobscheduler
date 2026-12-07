@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{self, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -157,10 +157,11 @@ impl VmDriver for HelperDriver {
         done(vm, Step::Clone, reply)
     }
 
-    fn boot(&self, vm: &VmName, size: VmSize) -> Result<(), VmError> {
+    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
         let request = Request::Boot {
             vm: vm.clone(),
             size,
+            cgroup: cgroup.map(Path::to_path_buf),
         };
         done(vm, Step::Boot, self.call(vm, Step::Boot, &request)?)
     }

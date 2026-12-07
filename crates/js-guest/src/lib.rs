@@ -22,8 +22,9 @@
 //! - [`simpaths`]: where `kbf-vmm image setup` stages Xcode and the simulator runtimes.
 //! - [`probe`]: the probe modes `kbf-vmm probe g2` and `g3` read, which run as any user.
 //!
-//! It serves a Unix socket. The host side that calls it is a VM driver (over a fake
-//! host's socket pair in tests).
+//! It serves a Unix socket, or, in a Linux guest, a connection it dials to the host over
+//! virtio sockets ([`vsock::connect_host`]). The host side that calls it is a VM driver (over a
+//! fake host's socket pair in tests).
 
 #[cfg(test)]
 mod api_tests;

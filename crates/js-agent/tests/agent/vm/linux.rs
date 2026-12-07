@@ -1,0 +1,523 @@
+//! [`VmRuntime`] on a Linux host: the lease cgroup of each run (made before its VM, killed and
+//! removed with it), what a booking is sized to, and the rescue of a VM that cannot be stopped
+//! or destroyed. A scratch directory stands in for the cgroup mount, where the runtime's
+//! writes are plain files; on cgroupfs the interface files vanish with their cgroup, which
+//! [`Spy::vanishing`] copies (a plain directory that still holds a file stands for a cgroup
+//! `rmdir` refuses).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use js_agent::lifecycle::{RunHandle, Runtime, Status};
+use js_agent::vm::{VmCgroups, VmPlatform, VmRuntime};
+use js_agent_wire::refusal;
+use js_vm_lease::fake::{Call, FakeDriver};
+use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+
+use super::{ended, spec, vm};
+use crate::support::Scratch;
+
+/// A grace far above what a fake guest takes to end its command once killed.
+const GRACE: Duration = Duration::from_secs(120);
+
+/// The Linux platform over the scratch cgroup mount of `dir`: two slots, the VMM allowance and
+/// the minimum guest, leases in `/actions` (which exists).
+pub fn platform(dir: &Scratch) -> VmPlatform {
+    let mount = dir.path("cgroup");
+    std::fs::create_dir_all(mount.join("actions")).unwrap();
+    VmPlatform {
+        slots: 2,
+        allowance_mib: 64,
+        min_guest_mib: 256,
+        cgroups: Some(VmCgroups {
+            mount,
+            parent: "/actions".to_owned(),
+        }),
+    }
+}
+
+/// The directory of the lease cgroup of the run `run_id` under `dir`'s scratch mount.
+pub fn lease_of(dir: &Scratch, run_id: &str) -> PathBuf {
+    dir.path("cgroup/actions").join(format!("vm-{run_id}"))
+}
+
+/// A driver over the fake that looks at the lease cgroup of the VM it is asked about, and
+/// fails stops and destroys when told.
+pub struct Spy {
+    inner: FakeDriver,
+    lease: PathBuf,
+    vanishing: bool,
+    stops_fail: AtomicUsize,
+    destroys_fail: AtomicUsize,
+    /// For each stop: whether the lease's `cgroup.kill` held `1` when the stop was asked.
+    kill_at_stop: Mutex<Vec<bool>>,
+}
+
+impl Spy {
+    /// A spy over `inner` that looks at `lease`.
+    pub fn new(inner: FakeDriver, lease: PathBuf) -> Self {
+        Self {
+            inner,
+            lease,
+            vanishing: false,
+            stops_fail: AtomicUsize::new(0),
+            destroys_fail: AtomicUsize::new(0),
+            kill_at_stop: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The same, whose clone empties the lease of its files and makes `cgroup.kill` a
+    /// directory, as the files of a cgroup are not there once its processes are: the lease can
+    /// then be removed like a cgroup, and a write to `cgroup.kill` fails.
+    pub fn vanishing(mut self) -> Self {
+        self.vanishing = true;
+        self
+    }
+
+    /// The same, whose next `stops` stops and `destroys` destroys fail.
+    pub fn failing(self, stops: usize, destroys: usize) -> Self {
+        self.stops_fail.store(stops, Ordering::SeqCst);
+        self.destroys_fail.store(destroys, Ordering::SeqCst);
+        self
+    }
+
+    /// What the fake saw.
+    pub fn inner(&self) -> &FakeDriver {
+        &self.inner
+    }
+
+    /// For each stop, whether `cgroup.kill` of the lease held `1` when it was asked.
+    pub fn kill_at_stop(&self) -> Vec<bool> {
+        self.kill_at_stop.lock().unwrap().clone()
+    }
+
+    fn killed(&self) -> bool {
+        std::fs::read_to_string(self.lease.join("cgroup.kill")).is_ok_and(|text| text == "1")
+    }
+
+    fn fails(count: &AtomicUsize) -> bool {
+        count
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
+}
+
+impl VmDriver for Spy {
+    fn clone_base(&self, vm: &VmName) -> Result<(), VmError> {
+        if self.vanishing {
+            for dir in [self.lease.join("vmm"), self.lease.clone()] {
+                for entry in std::fs::read_dir(&dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_file() {
+                        std::fs::remove_file(path).unwrap();
+                    }
+                }
+            }
+            std::fs::create_dir(self.lease.join("cgroup.kill")).unwrap();
+        }
+        self.inner.clone_base(vm)
+    }
+    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
+        self.inner.boot(vm, size, cgroup)
+    }
+    fn wait_ready(&self, vm: &VmName) -> Result<(), VmError> {
+        self.inner.wait_ready(vm)
+    }
+    fn run_command(&self, vm: &VmName, request: &ExecRequest) -> Result<ExecEnd, VmError> {
+        self.inner.run_command(vm, request)
+    }
+    fn kill(&self, vm: &VmName) {
+        self.inner.kill(vm);
+    }
+    fn collect(&self, vm: &VmName, tail: usize) -> Result<Collected, VmError> {
+        self.inner.collect(vm, tail)
+    }
+    fn stop(&self, vm: &VmName) -> Result<(), VmError> {
+        self.kill_at_stop.lock().unwrap().push(self.killed());
+        self.inner.stop(vm)?;
+        match Self::fails(&self.stops_fail) {
+            true => Err(VmError::step(vm, Step::Stop, "the spy was told to fail")),
+            false => Ok(()),
+        }
+    }
+    fn destroy(&self, vm: &VmName) -> Result<(), VmError> {
+        self.inner.destroy(vm)?;
+        match Self::fails(&self.destroys_fail) {
+            true => Err(VmError::step(vm, Step::Destroy, "the spy was told to fail")),
+            false => Ok(()),
+        }
+    }
+    fn leftovers(&self) -> Result<Vec<VmName>, VmError> {
+        self.inner.leftovers()
+    }
+}
+
+/// The steps of one VM that is stopped and destroyed twice: the run, then the rescue.
+const RESCUED: [Step; 9] = [
+    Step::Clone,
+    Step::Boot,
+    Step::Ready,
+    Step::Exec,
+    Step::Collect,
+    Step::Stop,
+    Step::Destroy,
+    Step::Stop,
+    Step::Destroy,
+];
+
+/// Asserts that a VM run's lease cgroup is `vm-<run id>` under the platform's parent, with no
+/// `memory.max`, `memory.high` or `memory.swap.max`, `memory.oom.group` 1 and a `cpu.weight`
+/// from the booking (1500 millis, 150), that it has the child `vmm`, and that the VM was booted
+/// with that child's path. Catches a VM lease with a memory limit (the VM's memory is booked,
+/// never limited), a lease whose VMM does not run in its child, and a lease made after the VM.
+#[test]
+fn a_vm_run_has_a_lease_cgroup_without_memory_limits() {
+    let dir = Scratch::new("vm-linux-lease");
+    let driver = Arc::new(FakeDriver::new().holding());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    driver.wait_for(&vm("run-1"), Step::Exec);
+
+    let lease = lease_of(&dir, "run-1");
+    let read = |file: &str| std::fs::read_to_string(lease.join(file)).ok();
+    for absent in ["memory.max", "memory.high", "memory.swap.max"] {
+        assert_eq!(read(absent), None, "{absent}");
+    }
+    assert_eq!(read("memory.oom.group").as_deref(), Some("1"));
+    assert_eq!(read("cpu.weight").as_deref(), Some("150"));
+    assert!(lease.join("vmm").is_dir());
+    assert!(driver.calls().contains(&Call::Boot(
+        vm("run-1"),
+        VmSize {
+            cpus: 2,
+            memory_mib: 1025 - 64
+        },
+        Some(lease.join("vmm"))
+    )));
+    driver.finish(&vm("run-1"));
+    let _ = rt.remove(&id);
+}
+
+/// Asserts that a start whose lease cgroup cannot be made (the platform's parent cgroup is
+/// not there) is refused with the cgroup named, makes no VM call, keeps no slot and leaves no
+/// cgroup. Catches a VM started outside its lease, and a slot kept by a start that failed.
+#[test]
+fn a_lease_that_cannot_be_made_refuses_the_start() {
+    let dir = Scratch::new("vm-linux-nolease");
+    let driver = Arc::new(FakeDriver::new());
+    let mut platform = platform(&dir);
+    platform.cgroups.as_mut().unwrap().parent = "/missing".to_owned();
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform);
+    let refused = rt.create_and_start(&spec("run-1", &["x"])).unwrap_err();
+    assert!(
+        refused.to_string().starts_with("make the lease cgroup "),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("vm-run-1"), "{refused}");
+    assert!(!rt.holds(&RunHandle("run-1".to_owned())));
+    assert_eq!(rt.slots().free(), 2);
+    assert_eq!(driver.calls(), Vec::<Call>::new());
+    assert!(!dir.path("cgroup/missing").exists());
+}
+
+/// Asserts that a booking below the VMM allowance plus the minimum guest (319 MiB) is refused
+/// naming the booking and the least, before anything is made: no lease cgroup, no slot, no VM
+/// call; and that the least booking (320 MiB) boots a 256 MiB guest in its lease. Catches a
+/// guest below its floor, and a refused start that leaves a cgroup or a slot.
+#[test]
+fn a_booking_below_the_allowance_and_the_minimum_guest_is_refused() {
+    let dir = Scratch::new("vm-linux-small");
+    let driver = Arc::new(FakeDriver::new());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let mut small = spec("run-1", &["x"]);
+    small.memory_bytes = 319 << 20;
+    let refused = rt.create_and_start(&small).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "a VM run books 319 MiB of memory, below the 320 MiB a VM needs (64 MiB for the VMM and 256 MiB for the guest)"
+    );
+    assert!(!lease_of(&dir, "run-1").exists());
+    assert_eq!(rt.slots().free(), 2);
+    assert_eq!(driver.calls(), Vec::<Call>::new());
+
+    let mut least = spec("run-2", &["x"]);
+    least.memory_bytes = 320 << 20;
+    let id = rt.create_and_start(&least).unwrap();
+    driver.wait_for(&vm("run-2"), Step::Boot);
+    assert!(lease_of(&dir, "run-2").is_dir());
+    assert!(driver.calls().iter().any(|call| matches!(
+        call,
+        Call::Boot(
+            _,
+            VmSize {
+                memory_mib: 256,
+                ..
+            },
+            Some(_)
+        )
+    )));
+    assert_eq!(ended(&mut rt, &driver, &id), super::runtime_exit(0));
+    let _ = rt.remove(&id);
+}
+
+/// Asserts that when a VM ends well its lease cgroup is removed by the removal (which then
+/// succeeds), and that a lease that cannot be removed (a file stays, as in a cgroup that
+/// `rmdir` refuses) is a failed removal naming the cgroup, with `cgroup.kill` written to it.
+/// Catches a lease left on the host after its VM, and a lease that will not go read as removed.
+#[test]
+fn the_lease_is_removed_with_the_vm_and_one_that_stays_fails_the_removal() {
+    let dir = Scratch::new("vm-linux-remove");
+    let driver = Arc::new(Spy::new(FakeDriver::new(), lease_of(&dir, "run-1")).vanishing());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    assert_eq!(ended(&mut rt, driver.inner(), &id), super::runtime_exit(0));
+    rt.remove(&id).unwrap();
+    assert!(!lease_of(&dir, "run-1").exists());
+    assert_eq!(rt.slots().free(), 2);
+
+    let driver = Arc::new(FakeDriver::new());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-2", &["x"])).unwrap();
+    assert_eq!(ended(&mut rt, &driver, &id), super::runtime_exit(0));
+    let why = rt.remove(&id).unwrap_err().to_string();
+    assert!(why.starts_with("remove cgroup "), "{why}");
+    assert!(why.contains("vm-run-2"), "{why}");
+    let lease = lease_of(&dir, "run-2");
+    assert_eq!(
+        std::fs::read_to_string(lease.join("cgroup.kill")).unwrap(),
+        "1"
+    );
+}
+
+/// Asserts that a stop that fails has the lease's `cgroup.kill` written before the stop and
+/// the destroy are asked again, that the second try is the VM's end (the removal does not
+/// report the driver's failure), and that the first stop saw no kill. Catches a rescue that
+/// asks a helper to stop a VM whose monitor still runs, and a failure that is reported though
+/// the rescue ended the VM.
+#[test]
+fn a_failed_stop_kills_the_lease_before_the_rescue_asks_again() {
+    let dir = Scratch::new("vm-linux-stop");
+    let driver = Arc::new(Spy::new(FakeDriver::new(), lease_of(&dir, "run-1")).failing(1, 0));
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    assert_eq!(ended(&mut rt, driver.inner(), &id), super::runtime_exit(0));
+    let why = rt.remove(&id).unwrap_err().to_string();
+    assert!(
+        why.starts_with("remove cgroup "),
+        "the driver's end was not an error: {why}"
+    );
+    assert_eq!(driver.inner().steps_of(&vm("run-1")), RESCUED);
+    assert_eq!(driver.kill_at_stop(), [false, true]);
+}
+
+/// Asserts that a destroy that fails twice (the run's and the rescue's) fails the removal with
+/// the driver's reason, after the lease was killed and the stop and the destroy asked again,
+/// and that the slot is given back all the same (the lifecycle taints the host for such a
+/// removal: see `a_vm_that_cannot_be_destroyed_taints_the_host` in the lifecycle tests).
+/// Catches a VM that may be left on the host reported as removed.
+#[test]
+fn a_destroy_that_fails_twice_fails_the_removal() {
+    let dir = Scratch::new("vm-linux-destroy");
+    let driver = Arc::new(Spy::new(FakeDriver::new(), lease_of(&dir, "run-1")).failing(0, 2));
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    assert_eq!(ended(&mut rt, driver.inner(), &id), super::runtime_exit(0));
+    assert_eq!(
+        rt.remove(&id).unwrap_err().to_string(),
+        "VM run-1: destroy failed: the spy was told to fail"
+    );
+    assert_eq!(driver.inner().steps_of(&vm("run-1")), RESCUED);
+    assert_eq!(driver.kill_at_stop(), [false, true]);
+    assert_eq!(rt.slots().free(), 2);
+}
+
+/// Asserts that a forced stop (the grace passed) whose driver cannot stop the VM writes the
+/// lease's `cgroup.kill` before it returns the failure. Catches a VM left running in its lease
+/// by a stop that failed.
+#[test]
+fn a_forced_stop_that_fails_kills_the_lease() {
+    let dir = Scratch::new("vm-linux-forced");
+    let lease = lease_of(&dir, "run-1");
+    let driver = Arc::new(Spy::new(FakeDriver::new().deaf(), lease.clone()).failing(1, 0));
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    driver.inner().wait_for(&vm("run-1"), Step::Exec);
+    let why = rt.stop(&id, Duration::ZERO).unwrap_err().to_string();
+    assert_eq!(why, "VM run-1: stop failed: the spy was told to fail");
+    assert_eq!(
+        std::fs::read_to_string(lease.join("cgroup.kill")).unwrap(),
+        "1"
+    );
+    let _ = rt.remove(&id);
+}
+
+/// Asserts that reclaiming kills the lease cgroup of each VM an earlier process left (one that
+/// has a lease) before the stop and the destroy, removes it after, and says what stays; and
+/// that a VM with no lease is destroyed without one being made. Catches a restarted agent that
+/// leaves the VMM of a dead helper running in its lease.
+#[test]
+fn reclaim_kills_the_lease_of_each_leftover_vm() {
+    let dir = Scratch::new("vm-linux-reclaim");
+    let platform = platform(&dir);
+    let driver = Arc::new(Spy::new(
+        FakeDriver::new().leaving(&[vm("old-1"), vm("old-2"), vm("old-3")]),
+        lease_of(&dir, "old-2"),
+    ));
+    // old-1's lease holds nothing a write could fail on: its `cgroup.kill` is a directory, so
+    // it can be removed like a cgroup. old-2's stays, and old-3 has none.
+    let one = lease_of(&dir, "old-1");
+    std::fs::create_dir_all(one.join("cgroup.kill")).unwrap();
+    let two = lease_of(&dir, "old-2");
+    std::fs::create_dir(&two).unwrap();
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform);
+    let lines = rt.reclaim();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(
+        lines[0],
+        "vm: destroyed the VM old-1 an earlier process left"
+    );
+    assert!(lines[1].starts_with("vm: remove cgroup "), "{lines:?}");
+    assert_eq!(
+        lines[2],
+        "vm: destroyed the VM old-3 an earlier process left"
+    );
+    assert!(!one.exists());
+    assert_eq!(
+        std::fs::read_to_string(two.join("cgroup.kill")).unwrap(),
+        "1"
+    );
+    assert!(!lease_of(&dir, "old-3").exists());
+    for name in ["old-1", "old-2", "old-3"] {
+        assert_eq!(
+            driver.inner().steps_of(&vm(name)),
+            [Step::Stop, Step::Destroy],
+            "{name}"
+        );
+    }
+    // The spy looks at old-2's lease: it is not killed at old-1's stop, and is at old-2's.
+    assert_eq!(driver.kill_at_stop(), [false, true, true]);
+}
+
+/// Asserts that a run's `cgroup` is its lease while the run is held and the lease is there,
+/// that its `usage` is what the lease counted (peak memory, CPU time, throttle counts), that
+/// both are `None` for a run the runtime does not hold, and that a runtime without lease
+/// cgroups reports neither. Catches a VM run whose use is never reported, and a usage read
+/// from a lease that is gone.
+#[test]
+fn the_runs_cgroup_and_usage_are_its_leases() {
+    let dir = Scratch::new("vm-linux-usage");
+    let driver = Arc::new(FakeDriver::new().holding());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    driver.wait_for(&vm("run-1"), Step::Exec);
+    let lease = lease_of(&dir, "run-1");
+    assert_eq!(rt.cgroup(&id), Some(lease.clone()));
+    // Before the lease has counted anything, there is no usage (never a zero for an unknown).
+    assert_eq!(rt.usage(&id), None);
+    std::fs::write(
+        lease.join("cpu.stat"),
+        "usage_usec 1234\nuser_usec 1000\nsystem_usec 234\nnr_periods 0\nnr_throttled 0\n",
+    )
+    .unwrap();
+    std::fs::write(lease.join("memory.peak"), "4096\n").unwrap();
+    let usage = rt.usage(&id).expect("usage");
+    assert_eq!(
+        (usage.peak_memory_bytes, usage.cpu_usage_usec),
+        (4096, 1234)
+    );
+    assert_eq!(
+        usage.cpu_throttle.map(|t| (t.periods, t.throttled_periods)),
+        Some((0, 0))
+    );
+    assert_eq!(
+        (usage.cpu_pressure_some_usec, usage.peak_swap_bytes),
+        (None, None)
+    );
+
+    let other = RunHandle("other".to_owned());
+    assert_eq!((rt.cgroup(&other), rt.usage(&other)), (None, None));
+    std::fs::remove_dir_all(&lease).unwrap();
+    assert_eq!(rt.cgroup(&id), None);
+    driver.finish(&vm("run-1"));
+    let _ = rt.remove(&id);
+
+    // A runtime without lease cgroups (a Mac's) has neither.
+    let plain = Arc::new(FakeDriver::new().holding());
+    let mut rt = VmRuntime::new(plain.clone());
+    let id = rt.create_and_start(&spec("run-2", &["x"])).unwrap();
+    plain.wait_for(&vm("run-2"), Step::Exec);
+    assert_eq!((rt.cgroup(&id), rt.usage(&id)), (None, None));
+    plain.finish(&vm("run-2"));
+    rt.remove(&id).unwrap();
+}
+
+/// Asserts that a slot count of the platform is the gate: with 3 slots three runs are held and
+/// a fourth is refused no-capacity in words that give the count (not the Mac's "both"), and
+/// that a slot is free again once a run is removed. Catches a gate fixed at the Mac's two.
+#[test]
+fn the_platforms_slot_count_is_the_gate() {
+    let driver = Arc::new(FakeDriver::new().holding());
+    let platform = VmPlatform {
+        slots: 3,
+        allowance_mib: 0,
+        min_guest_mib: 0,
+        cgroups: None,
+    };
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform);
+    let ids: Vec<RunHandle> = ["a", "b", "c"]
+        .iter()
+        .map(|n| {
+            rt.create_and_start(&spec(&format!("run-{n}"), &["x"]))
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(rt.slots().free(), 0);
+    let words = "all 3 VM slots are in use: another VM is refused, never queued";
+    let refused = rt.check_vm().unwrap_err();
+    assert_eq!(
+        (refused.code, refused.why.as_str()),
+        (refusal::NO_CAPACITY, words)
+    );
+    assert_eq!(
+        rt.create_and_start(&spec("run-d", &["x"]))
+            .unwrap_err()
+            .to_string(),
+        words
+    );
+    assert!(driver.steps_of(&vm("run-d")).is_empty());
+    driver.finish(&vm("run-a"));
+    assert!(matches!(
+        ended(&mut rt, &driver, &ids[0]),
+        Status::Exited(_)
+    ));
+    rt.remove(&ids[0]).unwrap();
+    assert_eq!(rt.slots().free(), 1);
+    assert_eq!(rt.check_vm(), Ok(()));
+    for (id, n) in ids.iter().zip(["a", "b", "c"]).skip(1) {
+        driver.finish(&vm(&format!("run-{n}")));
+        rt.remove(id).unwrap();
+    }
+    assert_eq!(rt.slots().free(), 3);
+}
+
+/// Asserts that a stop of a run whose command is held kills the command (the run ends 137),
+/// and that the VM is then destroyed and its lease removed, so nothing of the run is left in
+/// the mount. Catches a stop that leaves the lease of a run it ended.
+#[test]
+fn a_stop_with_a_grace_ends_a_held_run_in_its_lease() {
+    let dir = Scratch::new("vm-linux-grace");
+    let driver =
+        Arc::new(Spy::new(FakeDriver::new().holding(), lease_of(&dir, "run-1")).vanishing());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let id = rt.create_and_start(&spec("run-1", &["sleep"])).unwrap();
+    driver.inner().wait_for(&vm("run-1"), Step::Exec);
+    rt.stop(&id, GRACE).unwrap();
+    assert_eq!(
+        ended(&mut rt, driver.inner(), &id),
+        super::runtime_exit(137)
+    );
+    rt.remove(&id).unwrap();
+    assert!(!lease_of(&dir, "run-1").exists());
+}

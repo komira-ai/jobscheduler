@@ -48,11 +48,14 @@ packages are unpacked over the base without dpkg: their files are in the image, 
 
 What the image adds over the base:
 
-- `/usr/local/bin/kbf-guest` and `/etc/systemd/system/kbf-guest.service`, enabled. The unit passes
-  `--root-guest`, which `kbf-guest` gains in step 2 of the design's order of work; until then the
-  unit names a flag the binary refuses, and the test checks only that the unit names it. Step 2
-  also gives the agent its Linux vsock dial to the host (section 2.4), which takes the place of
-  the `--unix-socket` that `serve` requires today, so the unit's arguments are settled there.
+- `/usr/local/bin/kbf-guest` and `/etc/systemd/system/kbf-guest.service`, enabled. The unit starts
+  `kbf-guest serve --root-guest --vsock-port 5002` with the seed, inputs and outputs disks
+  (`/dev/disk/by-id/virtio-seed`, `virtio-inputs`, `virtio-outputs`): the agent reads its token from
+  the seed disk, mounts the inputs disk read-only at `/inputs`, formats the outputs disk and mounts
+  it at `/outputs`, dials the host over vsock, runs the one command of the boot and, once it has
+  reported the run, unmounts `/outputs` and reboots (design section 2.4). `--root-guest` is what
+  lets the agent run as root; `kbf-guest` refuses root without it. The test checks that the unit
+  passes the flag.
 - `/usr/sbin/js-vm-overlay-init`, the program the kernel runs first when the VMM passes
   `init=/usr/sbin/js-vm-overlay-init -- --overlay <device>`: it mounts the writable layer, puts an
   overlay of it over the read-only root, moves the root there and runs `/sbin/init`

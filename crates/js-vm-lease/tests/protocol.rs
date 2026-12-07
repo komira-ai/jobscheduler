@@ -3,6 +3,7 @@
 
 use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -54,7 +55,8 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
     assert_eq!(
         call(Request::Boot {
             vm: one.clone(),
-            size
+            size,
+            cgroup: None
         }),
         Reply::Failed {
             error: VmError::step(&one, Step::Boot, "the fake was told to fail")
@@ -63,7 +65,8 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
     assert_eq!(
         call(Request::Boot {
             vm: one.clone(),
-            size
+            size,
+            cgroup: None
         }),
         Reply::Done
     );
@@ -230,6 +233,7 @@ fn the_lines_are_spelled_as_documented() {
             cpus: 2,
             memory_mib: 4096,
         },
+        cgroup: None,
     };
     assert_eq!(
         serde_json::to_value(&boot).unwrap(),
@@ -251,4 +255,68 @@ fn the_lines_are_spelled_as_documented() {
     };
     let text = serde_json::to_string(&failed).unwrap();
     assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), failed);
+}
+
+/// The size the cgroup tests boot with.
+const SIZE: VmSize = VmSize {
+    cpus: 2,
+    memory_mib: 4096,
+};
+
+/// Asserts that a boot line written before the cgroup existed (no `cgroup` key) still parses,
+/// to a boot without a cgroup, and that a boot without a cgroup is written as exactly that
+/// line. Catches a required field that makes a new `js-vmm` refuse an older agent's boot, and
+/// a `null` key that an older `js-vmm` would not know.
+#[test]
+fn a_boot_line_without_a_cgroup_is_todays_line() {
+    let line = r#"{"op":"boot","vm":"run-1","size":{"cpus":2,"memory_mib":4096}}"#;
+    let parsed: Request = serde_json::from_str(line).unwrap();
+    let boot = Request::Boot {
+        vm: vm("run-1"),
+        size: SIZE,
+        cgroup: None,
+    };
+    assert_eq!(parsed, boot);
+    assert_eq!(serde_json::to_string(&boot).unwrap(), line);
+}
+
+/// Asserts that a boot with a cgroup round-trips through its line and that `serve` hands the
+/// directory to the driver, which records it, while a boot without one reaches the driver as
+/// `None`. Catches a cgroup dropped between the line and the driver.
+#[test]
+fn a_boot_cgroup_reaches_the_driver() {
+    let boot = Request::Boot {
+        vm: vm("run-1"),
+        size: SIZE,
+        cgroup: Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm")),
+    };
+    let line = serde_json::to_string(&boot).unwrap();
+    assert!(
+        line.contains(r#""cgroup":"/sys/fs/cgroup/jobs/vm-1/vmm""#),
+        "{line}"
+    );
+    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), boot);
+
+    let driver = Arc::new(FakeDriver::new());
+    let (session, service) = served(&driver);
+    assert_eq!(session.call(&boot).unwrap(), Reply::Done);
+    let plain = Request::Boot {
+        vm: vm("run-2"),
+        size: SIZE,
+        cgroup: None,
+    };
+    assert_eq!(session.call(&plain).unwrap(), Reply::Done);
+    assert_eq!(
+        driver.calls(),
+        [
+            Call::Boot(
+                vm("run-1"),
+                SIZE,
+                Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm"))
+            ),
+            Call::Boot(vm("run-2"), SIZE, None),
+        ]
+    );
+    drop(session);
+    service.join().unwrap().unwrap();
 }

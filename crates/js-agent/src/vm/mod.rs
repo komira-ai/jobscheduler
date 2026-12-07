@@ -1,13 +1,21 @@
-//! The VM backend: a VM start ([`js_agent_wire::StartKind::Vm`]) runs in a fresh macOS VM
-//! of its own, cloned from the base image for that run and destroyed when it ends, whatever
-//! its end (`docs/design/vm-backend.md`, 5.14). The machine is reused, the VM never.
+//! The VM backend: a VM start ([`js_agent_wire::StartKind::Vm`]) runs in a fresh VM of its
+//! own (a macOS VM on a Mac, a Firecracker microVM on Linux), cloned or made from the base
+//! image for that run and destroyed when it ends, whatever its end
+//! (`docs/design/vm-backend.md`, 5.14; `docs/design/vm-leases-linux.md`). The machine is
+//! reused, the VM never.
 //!
 //! The backend is off unless the agent is given `--vm-driver` (the signed `js-vmm` binary,
 //! which the agent starts as `js-vmm lease` for each VM: [`HelperDriver`]) and `--vm-store` (the directory of the base image, `base`, and the
-//! clones, `runs/`); both are flags, never environment. It runs on a Mac only, beside the
-//! native jobs (`--native-accounts`). With it off the hello says nothing of VMs and a
-//! VM start is refused [`js_agent_wire::refusal::VM_UNAVAILABLE`]; with it on the hello
-//! reports `vm.slots` ([`VM_SLOTS`]), `vm.max_cpus` and `vm.max_mem_gib` ([`report`]).
+//! clones, `runs/`); both are flags, never environment. It runs on a Mac, beside the
+//! native jobs (`--native-accounts`), and on Linux, beside the crun runtime. With it off the
+//! hello says nothing of VMs and a VM start is refused
+//! [`js_agent_wire::refusal::VM_UNAVAILABLE`]; with it on the hello reports `vm.slots` (on a
+//! Mac [`VM_SLOTS`], on Linux the host's schedulable whole CPUs, [`schedulable_slots`]),
+//! `vm.max_cpus` and `vm.max_mem_gib` ([`report`]).
+//!
+//! On Linux the backend is on only when the start check passes (`check`): it reads the
+//! host once at start and, when something is missing, the agent logs which check failed,
+//! reports no `vm.*` key and runs its containers as before.
 //!
 //! - [`VmSlots`]: the gate of the two VMs a host runs at once. A third is refused
 //!   ([`NoVmSlot`]), never queued, and a slot is given back on every way a run ends.
@@ -17,7 +25,12 @@
 //! - [`HelperDriver`]: the real driver, one `js-vmm lease` process for each VM, started
 //!   through the disclaiming spawner and driven over [`js_vm_lease::protocol`].
 
+#[cfg(target_os = "linux")]
+pub mod check;
+#[cfg(target_os = "linux")]
+mod check_system;
 mod helper;
+mod lease;
 mod runtime;
 mod split;
 
@@ -27,8 +40,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use js_agent_wire::Hello;
 use js_vm_lease::VmDriver;
 
+#[cfg(target_os = "linux")]
+pub use self::check_system::{KVM_DEVICE, SystemFacts};
 pub use self::helper::{HelperDriver, HelperLaunch, Launch, Launched};
-pub use self::runtime::VmRuntime;
+pub use self::runtime::{MIN_GUEST_MIB, VMM_ALLOWANCE_MIB, VmCgroups, VmPlatform, VmRuntime};
 pub use self::split::WithVms;
 use crate::lifecycle::Runtime;
 use crate::system::Machine;
@@ -48,20 +63,43 @@ pub const MAX_MEM_GIB_CAPABILITY: &str = "vm.max_mem_gib";
 #[error("both VM slots are in use: a third VM is refused, never queued")]
 pub struct NoVmSlot;
 
-/// The gate of the host's VMs: [`VM_SLOTS`] slots, each held by one VM from its clone to
-/// its destroy ([`VmSlot`]).
-#[derive(Debug, Clone, Default)]
-pub struct VmSlots(Arc<Mutex<usize>>);
+/// The gate of the host's VMs: a count of slots ([`VM_SLOTS`] on a Mac, the platform's on
+/// Linux), each held by one VM from its clone to its destroy ([`VmSlot`]).
+#[derive(Debug, Clone)]
+pub struct VmSlots {
+    count: usize,
+    held: Arc<Mutex<usize>>,
+}
+
+impl Default for VmSlots {
+    /// [`VM_SLOTS`] slots.
+    fn default() -> Self {
+        Self::new(VM_SLOTS)
+    }
+}
 
 impl VmSlots {
+    /// A gate of `count` slots, all free.
+    pub fn new(count: usize) -> Self {
+        Self {
+            count,
+            held: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    /// How many slots the gate has.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
     /// Takes a slot, which is given back when the [`VmSlot`] drops.
     ///
     /// # Errors
     ///
     /// [`NoVmSlot`] when every slot is held.
     pub fn acquire(&self) -> Result<VmSlot, NoVmSlot> {
-        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match *held < VM_SLOTS {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        match *held < self.count {
             true => {
                 *held += 1;
                 Ok(VmSlot(self.clone()))
@@ -72,8 +110,8 @@ impl VmSlots {
 
     /// How many slots are free.
     pub fn free(&self) -> usize {
-        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        VM_SLOTS.saturating_sub(*held)
+        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        self.count.saturating_sub(*held)
     }
 }
 
@@ -83,7 +121,7 @@ pub struct VmSlot(VmSlots);
 
 impl Drop for VmSlot {
     fn drop(&mut self) {
-        let mut held = (self.0).0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = (self.0).held.lock().unwrap_or_else(PoisonError::into_inner);
         *held = held.saturating_sub(1);
     }
 }
@@ -93,12 +131,28 @@ impl Drop for VmSlot {
 pub struct VmSettings {
     driver: PathBuf,
     store: PathBuf,
+    provision: Option<Provision>,
+}
+
+/// What a Linux host gives the VM runtime that a Mac fixes: where the agent's lease cgroups
+/// are, and how many whole CPUs the host's jobs may book (the VM slots follow from it,
+/// [`schedulable_slots`]). The start check finds the cgroups (`check::start_check`); the
+/// worker adds the CPUs from the hello's shape ([`VmSettings::sized_for`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provision {
+    /// The cgroup version 2 mount.
+    pub cgroup_mount: PathBuf,
+    /// The agent's cgroup the leases' cgroups are made in, relative to the mount, starting
+    /// with `/`.
+    pub cgroup_parent: String,
+    /// The CPUs the host offers its jobs, in thousandths; 0 until the worker sets them.
+    pub cpu_millis: u64,
 }
 
 impl VmSettings {
     /// The VM flags (`--vm-driver` and `--vm-store`), checked; `None` when neither is given
-    /// (the backend is off). The flags exist in the macOS build only, beside the native
-    /// runtime the VMs run next to.
+    /// (the backend is off). The flags exist in the macOS build, beside the native runtime
+    /// the VMs run next to, and in the Linux build, beside the crun runtime.
     ///
     /// # Errors
     ///
@@ -124,18 +178,57 @@ impl VmSettings {
         Ok(Some(Self {
             driver: driver.to_owned(),
             store: store.to_owned(),
+            provision: None,
         }))
+    }
+
+    /// The same settings with what the Linux host gives the runtime: the cgroups the start
+    /// check found.
+    #[must_use]
+    pub fn with_provision(mut self, provision: Provision) -> Self {
+        self.provision = Some(provision);
+        self
+    }
+
+    /// The directory of the VM store (`--vm-store`).
+    pub fn store(&self) -> &Path {
+        &self.store
+    }
+
+    /// What the host gives the runtime; none on a Mac.
+    pub fn provision(&self) -> Option<&Provision> {
+        self.provision.as_ref()
+    }
+
+    /// The same settings, told the CPUs the host offers its jobs (`cpu_millis`, thousandths):
+    /// a Linux host runs as many VMs as it has schedulable whole CPUs. Settings with no
+    /// provision (a Mac's) are unchanged.
+    #[must_use]
+    pub fn sized_for(mut self, cpu_millis: u64) -> Self {
+        if let Some(provision) = self.provision.as_mut() {
+            provision.cpu_millis = cpu_millis;
+        }
+        self
     }
 }
 
-/// Puts the VM capabilities into `hello`: [`VM_SLOTS`] VMs at once, and as the most one VM
-/// may be given, the CPUs and the memory the host offers its jobs in all (a VM books both
-/// from the same shape as every other job).
-pub fn report(hello: &mut Hello) {
+/// How many VMs a Linux host runs at once: its schedulable whole CPUs, at least one when it
+/// offers any CPU (each VM books at least one whole CPU), none when it offers none.
+pub fn schedulable_slots(cpu_millis: u64) -> usize {
+    match cpu_millis {
+        0 => 0,
+        millis => usize::try_from(millis / 1000).map_or(usize::MAX, |cpus| cpus.max(1)),
+    }
+}
+
+/// Puts the VM capabilities into `hello`: `slots` VMs at once ([`VM_SLOTS`] on a Mac, the
+/// platform's count on Linux), and as the most one VM may be given, the CPUs and the memory
+/// the host offers its jobs in all (a VM books both from the same shape as every other job).
+pub fn report(hello: &mut Hello, slots: usize) {
     let cpus = hello.shape.cpu_millis / 1000;
     let mem_gib = hello.shape.memory_bytes >> 30;
     let entries = [
-        (SLOTS_CAPABILITY, VM_SLOTS.to_string()),
+        (SLOTS_CAPABILITY, slots.to_string()),
         (MAX_CPUS_CAPABILITY, cpus.to_string()),
         (MAX_MEM_GIB_CAPABILITY, mem_gib.to_string()),
     ];
@@ -159,8 +252,26 @@ pub fn with_vms(
         None => Ok(runtime),
         Some(settings) => {
             let driver = machine.vm_driver(settings)?;
-            Ok(Box::new(WithVms::new(VmRuntime::new(driver), runtime)))
+            let vms = match settings.provision() {
+                None => VmRuntime::new(driver),
+                Some(provision) => VmRuntime::with_platform(driver, platform_of(provision)),
+            };
+            Ok(Box::new(WithVms::new(vms, runtime)))
         }
+    }
+}
+
+/// What a Linux host's VM runtime is made with: a slot for each schedulable whole CPU, the
+/// VMM's allowance and the smallest guest, and the agent's lease cgroups.
+fn platform_of(provision: &Provision) -> VmPlatform {
+    VmPlatform {
+        slots: schedulable_slots(provision.cpu_millis),
+        allowance_mib: VMM_ALLOWANCE_MIB,
+        min_guest_mib: MIN_GUEST_MIB,
+        cgroups: Some(VmCgroups {
+            mount: provision.cgroup_mount.clone(),
+            parent: provision.cgroup_parent.clone(),
+        }),
     }
 }
 
@@ -169,19 +280,19 @@ pub fn with_vms(
 ///
 /// # Errors
 ///
-/// None on macOS.
-#[cfg(target_os = "macos")]
+/// None on macOS and Linux.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn system_driver(settings: &VmSettings) -> Result<Arc<dyn VmDriver>, String> {
     let launch = HelperLaunch::new(settings.driver.clone(), settings.store.clone());
     Ok(Arc::new(HelperDriver::new(Box::new(launch))))
 }
 
-/// The VMs of this machine: none, off macOS.
+/// The VMs of this machine: none, off macOS and Linux.
 ///
 /// # Errors
 ///
-/// Always: VMs run on macOS only.
-#[cfg(not(target_os = "macos"))]
+/// Always: VMs run on macOS and Linux only.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn system_driver(_settings: &VmSettings) -> Result<Arc<dyn VmDriver>, String> {
-    Err("VM leases run on macOS only".to_owned())
+    Err("VM leases run on macOS and Linux only".to_owned())
 }

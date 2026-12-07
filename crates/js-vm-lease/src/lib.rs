@@ -27,6 +27,7 @@ pub mod fake;
 pub mod protocol;
 
 use std::fmt;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -209,12 +210,15 @@ pub trait VmDriver: Send + Sync {
     /// The clone could not be made; nothing of it is left.
     fn clone_base(&self, vm: &VmName) -> Result<(), VmError>;
 
-    /// Boots `vm`'s clone with `size`.
+    /// Boots `vm`'s clone with `size`. `cgroup` is the absolute directory of the lease's
+    /// `vmm` child cgroup: a driver that has cgroups moves its helper into it before it
+    /// starts the VMM, so the VMM's memory is counted there. `None` means no cgroup (the
+    /// Mac has none).
     ///
     /// # Errors
     ///
     /// The VM did not start.
-    fn boot(&self, vm: &VmName, size: VmSize) -> Result<(), VmError>;
+    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError>;
 
     /// Waits until the guest agent of the booted `vm` answers, within the driver's own
     /// bound.

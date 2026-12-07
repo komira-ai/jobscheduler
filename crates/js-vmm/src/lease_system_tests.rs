@@ -250,7 +250,7 @@ impl Rig {
     /// Clones and boots the VM.
     fn booted(&self) {
         self.driver.clone_base(&self.vm).expect("clone");
-        self.driver.boot(&self.vm, Self::size()).expect("boot");
+        (self.driver.boot(&self.vm, Self::size(), None)).expect("boot");
     }
 
     fn error_of<T: Debug>(&self, result: Result<T, VmError>) -> String {
@@ -344,7 +344,7 @@ fn a_vm_is_cloned_booted_run_collected_stopped_and_destroyed() {
         std::fs::read_to_string(r.run().join("bundle").join(bundle::DISK)).expect("disk"),
         "contents of disk.img"
     );
-    d.boot(vm, Rig::size()).expect("boot");
+    d.boot(vm, Rig::size(), None).expect("boot");
 
     let specs = lock(&d.system.specs).clone();
     assert_eq!(specs.len(), 1);
@@ -583,7 +583,7 @@ fn a_vm_that_was_never_cloned_is_unknown_to_every_step() {
     let (d, vm) = (&r.driver, &r.vm);
     d.kill(vm);
     for (text, step) in [
-        (r.error_of(d.boot(vm, Rig::size())), "boot"),
+        (r.error_of(d.boot(vm, Rig::size(), None)), "boot"),
         (r.error_of(d.wait_ready(vm)), "wait for the guest"),
         (r.error_of(d.run_command(vm, &shell("true"))), "exec"),
     ] {
@@ -637,7 +637,7 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::new();
     r.booted();
     assert_eq!(
-        r.error_of(r.driver.boot(&r.vm, Rig::size())),
+        r.error_of(r.driver.boot(&r.vm, Rig::size(), None)),
         "VM run-1: boot failed: it is already booted"
     );
     assert_eq!(lock(&r.driver.system.specs).len(), 1);
@@ -645,7 +645,7 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::new();
     r.driver.clone_base(&r.vm).expect("clone");
     std::fs::write(r.run().join("inputs"), "").expect("file");
-    let err = r.error_of(r.driver.boot(&r.vm, Rig::size()));
+    let err = r.error_of(r.driver.boot(&r.vm, Rig::size(), None));
     assert!(
         err.starts_with("VM run-1: boot failed: make the inputs share: "),
         "{err}"
@@ -654,14 +654,14 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::with_token(no_token);
     r.driver.clone_base(&r.vm).expect("clone");
     assert_eq!(
-        r.error_of(r.driver.boot(&r.vm, Rig::size())),
+        r.error_of(r.driver.boot(&r.vm, Rig::size(), None)),
         "VM run-1: boot failed: a token: no entropy"
     );
 
     let r = Rig::new();
     r.driver.clone_base(&r.vm).expect("clone");
     std::fs::create_dir_all(r.run().join("inputs").join(TOKEN_FILE)).expect("dir");
-    let err = r.error_of(r.driver.boot(&r.vm, Rig::size()));
+    let err = r.error_of(r.driver.boot(&r.vm, Rig::size(), None));
     assert!(
         err.starts_with("VM run-1: boot failed: write the token: "),
         "{err}"
@@ -671,14 +671,14 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::new();
     let long = VmName::new(&"a".repeat(MAX_NAME)).expect("name");
     r.driver.clone_base(&long).expect("clone");
-    let err = r.error_of(r.driver.boot(&long, Rig::size()));
+    let err = r.error_of(r.driver.boot(&long, Rig::size(), None));
     assert!(err.contains("boot failed: listen on "), "{err}");
 
     let r = Rig::new();
     r.script(Err("no helper".to_owned()));
     r.driver.clone_base(&r.vm).expect("clone");
     assert_eq!(
-        r.error_of(r.driver.boot(&r.vm, Rig::size())),
+        r.error_of(r.driver.boot(&r.vm, Rig::size(), None)),
         "VM run-1: boot failed: no helper"
     );
     assert_eq!(r.driver.stop(&r.vm), Ok(()));

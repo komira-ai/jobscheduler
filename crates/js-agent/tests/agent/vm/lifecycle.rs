@@ -275,3 +275,43 @@ fn a_stopped_vm_job_ends_killed_and_its_vm_is_destroyed() {
     assert_eq!(driver.live(), 0);
     assert_eq!(driver.steps_of(&vm("job-vm")).last(), Some(&Step::Destroy));
 }
+
+/// Asserts that a VM job whose VM cannot be destroyed, even by the rescue (the destroy fails
+/// twice, the lease's `cgroup.kill` written between), taints the host `cleanup-failed` with
+/// the check `container-remove-failed`, as a container that cannot be removed does. Catches a
+/// VM that may still be on the host reported as cleaned up.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_vm_that_cannot_be_destroyed_taints_the_host() {
+    use js_agent::lifecycle::code;
+    use js_agent::lifecycle::taint::reason;
+
+    use super::linux::{Spy, lease_of, platform};
+
+    let dir = Scratch::new("vm-life-taint");
+    let spy = Spy::new(FakeDriver::new(), lease_of(&dir, "job-vm")).failing(0, 2);
+    let driver = Arc::new(spy);
+    let fake = FakeRuntime::new(&Log::default(), &ManualClock::default());
+    let runtime: Box<dyn Runtime> = Box::new(WithVms::new(
+        VmRuntime::with_platform(driver.clone(), platform(&dir)),
+        Box::new(fake),
+    ));
+    let (mut life, _) = Lifecycle::adopt(
+        config_in(&dir, false),
+        runtime,
+        Box::new(NoChecks),
+        Box::new(ManualClock::default()),
+    )
+    .unwrap();
+    life.apply(&reply(vec![vm_start("job-vm")]));
+    driver.inner().wait_for(&vm("job-vm"), Step::Stop);
+    for _ in 0..12 {
+        life.step();
+        if life.is_tainted() {
+            break;
+        }
+    }
+    let taint = life.pending_taint().expect("the host is tainted");
+    assert_eq!(taint.reason, reason::CLEANUP_FAILED);
+    assert_eq!(taint.check.as_deref(), Some(code::CONTAINER_REMOVE_FAILED));
+}

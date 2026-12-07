@@ -379,8 +379,8 @@ fn the_unit_is_enabled_by_multi_user_and_its_stop_covers_the_drain() {
     assert!(CUTOVER_SECS > stop);
 }
 
-/// The package's `sysusers.d` file makes exactly one account: the user the unit names with
-/// `--job-user`, with an id systemd-sysusers picks from the system range (`-`), the home and the
+/// The package's `sysusers.d` file makes exactly two accounts: the user the unit names with
+/// `--job-user`, and the VM user `jsvm` (see the test below), each with an id systemd-sysusers picks from the system range (`-`), the home and the
 /// shell `channels check-apt` holds the installed account to, and nothing else (no group or
 /// membership line, no subordinate range).
 ///
@@ -401,10 +401,38 @@ fn the_sysusers_file_makes_the_job_user_the_unit_names_as_a_system_account() {
     let lines = code(&read(SYSUSERS));
     assert_eq!(
         lines,
+        [
+            format!("u {JOB_USER} - \"jobscheduler job user\" {JOB_USER_HOME} {JOB_USER_SHELL}"),
+            format!("u jsvm - \"jobscheduler VM user\" {JOB_USER_HOME} {JOB_USER_SHELL}"),
+        ]
+    );
+}
+
+/// The VM user `jsvm` of the design (`docs/design/vm-leases-linux.md`, 2.2) is made as a system
+/// account with ids systemd-sysusers picks (`-`, no pinned number), no home and the nologin
+/// shell, there is exactly one line for it (no per-job or per-slot user), and no line gives it a
+/// subordinate range or a group membership; the file's comment says what it is for.
+///
+/// Catches a `jsvm` with a pinned uid that could clash with a host's accounts, with a login
+/// shell or a home, a second VM user per slot, and a sysusers file that drops the account the
+/// jailer's `--uid` and `--gid` are looked up from.
+#[test]
+fn the_sysusers_file_makes_one_unprivileged_vm_user() {
+    use xtask::channels::check::{JOB_USER_HOME, JOB_USER_SHELL};
+    let text = read(SYSUSERS);
+    let vm_lines: Vec<String> = code(&text)
+        .into_iter()
+        .filter(|line| line.split_whitespace().nth(1) == Some("jsvm"))
+        .collect();
+    assert_eq!(
+        vm_lines,
         [format!(
-            "u {JOB_USER} - \"jobscheduler job user\" {JOB_USER_HOME} {JOB_USER_SHELL}"
+            "u jsvm - \"jobscheduler VM user\" {JOB_USER_HOME} {JOB_USER_SHELL}"
         )]
     );
+    assert!(text.contains("Firecracker VM"));
+    assert!(text.contains("no subordinate"));
+    assert!(!text.contains("jsvm:"), "no subid range line for jsvm");
 }
 
 /// A size as systemd reads a `Memory*=` value: bytes, with a `K`, `M`, `G` or `T` suffix of 1024

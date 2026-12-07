@@ -18,7 +18,7 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `js-agent-crun-gpu.service` | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | the oneshot that writes the GPU drop-in; pulled in by the agent's unit |
 | `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMax=85%` on the jobs together, `MemoryMin=512M` for the agent (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | the directories of the unit; the package's one tmpfiles.d file |
-| `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges) |
+| `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges), and the VM user `jsvm` that every Firecracker VM runs as (no subordinate ranges, no login) |
 | `../js-agent.service` | `/usr/lib/systemd/system/js-agent.service` | the agent run through Docker or Podman, for a host that installs the package by hand; hostkeeper does not start it |
 | `../tmpfiles.conf` | `/usr/share/js-agent/tmpfiles.conf` | the directories of that unit, which its `ExecStartPre` applies; outside tmpfiles.d, so boot does not read it |
 | `../crun_host_setup.sh` | `/usr/share/js-agent/crun_host_setup.sh` | the host setup script, mode 0755 |
@@ -30,7 +30,10 @@ steps that put a configured package back):
 1. `systemd-sysusers js-agent.conf` makes the job user `jsjob` (a system account with a group of
    the same name, a uid and gid from the system range, home `/nonexistent`, shell
    `/usr/sbin/nologin`) and keeps an account of that name that exists already, as one the setup
-   script or an operator made.
+   script or an operator made. The same file makes the VM user `jsvm`, the one account every
+   Firecracker VM of the host runs as through the jailer (`docs/design/vm-leases-linux.md`, 2.2),
+   in the same way (a system account with its own group, home `/nonexistent`, shell
+   `/usr/sbin/nologin`); it gets no subordinate range and no login.
 2. It gives `jsjob` a subordinate range in each of `/etc/subuid` and `/etc/subgid` that has none.
    A file that has one is left as it is: a line naming the user (or its uid) with a first id
    above 0 and 65536 ids or more that end below 2^32, the range the agent reads, as the

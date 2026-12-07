@@ -308,10 +308,13 @@ fn vms_of(cli: &Cli) -> bool {
     cli.os.vm_driver.is_some()
 }
 
-/// Off macOS there is no `--vm-driver`.
-#[cfg(not(target_os = "macos"))]
-fn vms_of(_cli: &Cli) -> bool {
-    false
+/// Whether the flags turn the VM backend on (`--vm-driver`): the agent never adopts a VM run, so
+/// an update on a Linux host with the backend on drains the host (see `prepare`), as on a Mac.
+/// A host that fails the backend's start check still counts as on: the flags are the
+/// operator's, and the check may pass when the agent starts again.
+#[cfg(target_os = "linux")]
+fn vms_of(cli: &Cli) -> bool {
+    cli.os.vm.vm_driver.is_some()
 }
 
 /// The host's certificate and key when the flags name both. It does not depend on the host id:
@@ -545,8 +548,9 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
     // A flags file that cannot be read says nothing of the egress: it counts as one, and the
     // update hands over only between agents that both keep egress wiring.
     let egress = flags.as_ref().map_or(true, egress_of);
-    // Nor of the VM backend: it counts as on, and a Mac update drains.
-    let vms = flags.as_ref().map_or(true, vms_of);
+    // Nor of the VM backend: on a Mac it counts as on, and the update drains. A Linux host whose
+    // flags cannot be read counts as off: its agent could not start on them either.
+    let vms = flags.as_ref().map_or(cfg!(target_os = "macos"), vms_of);
     let connect = flags.and_then(|cli| connect_from(cli, machine));
     let lease = match &connect {
         Ok(connect) => MachineLease::connect(connect, machine.own_host_id, RequestLimit::DEFAULT),
@@ -714,6 +718,11 @@ pub fn run_maintain(
 #[cfg(all(test, target_os = "macos"))]
 #[path = "machine_mac_tests.rs"]
 mod mac_tests;
+
+// `vms_of` on Linux, with a flags file read from disk.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "machine_linux_tests.rs"]
+mod linux_tests;
 
 #[cfg(test)]
 mod tests {

@@ -246,3 +246,54 @@ fn mkfifo(path: &std::path::Path) {
     let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o644) };
     assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
 }
+
+/// Proves an agent built to end with its run returns from the connection once `Exited`
+/// has been sent, while the host still holds its end open, and that the host reads `Exited`
+/// and then the end of the stream. Catches an agent that waits for the host to close first
+/// (the Linux guest would never reboot while the host waits for it to go away), and one that
+/// ends the connection before the host could read `Exited`.
+#[test]
+fn an_agent_ending_with_its_run_closes_the_connection_after_exited() {
+    use std::os::unix::net::UnixStream;
+
+    use js_guest::client::Client;
+    use js_guest::server::Agent;
+
+    let shares = Shares::new("ends-with-run");
+    let (host, guest) = UnixStream::pair().expect("socket pair");
+    let mut agent = Agent::new(shares.config()).ending_with_the_run();
+    let serving = std::thread::spawn(move || {
+        agent.serve_connection(guest).expect("served");
+        agent
+    });
+    let mut client = Client::connect(host, common::TOKEN).expect("handshake");
+    client.run(&act("exit 0", &[])).expect("started");
+    assert_eq!(client.wait().expect("exited").end, End::Exited(0));
+    // The host's end is still open here: the agent returns by itself.
+    let agent = serving.join().expect("agent thread");
+    assert!(agent.has_run());
+    assert!(client.wait().is_err(), "the stream ended after Exited");
+}
+
+/// Proves an agent that does not end with its run keeps serving its connection after
+/// `Exited` (a second `Run` is answered with `AlreadyRan`, as before). Catches the
+/// ending-with-the-run mode becoming the default, which would change the Mac's agent.
+#[test]
+fn by_default_the_connection_stays_open_after_exited() {
+    let shares = Shares::new("stays-open");
+    let served = Served::start(shares.config());
+    let mut client = served.connect();
+    client.run(&act("exit 0", &[])).expect("started");
+    client.wait().expect("exited");
+    let err = client.run(&act("exit 0", &[])).expect_err("refused");
+    assert!(
+        matches!(
+            err,
+            js_guest::client::ClientError::Refused {
+                reason: js_guest::wire::Refusal::AlreadyRan,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}

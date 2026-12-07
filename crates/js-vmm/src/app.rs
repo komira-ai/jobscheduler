@@ -92,7 +92,8 @@ fn bench_cmd(sys: &dyn System, args: &BenchArgs, timing: Timing, roots: &matrix:
 }
 
 /// Runs the command. `sys` is `None` where there is no hypervisor to drive (a platform
-/// other than macOS): everything but `--help` and `--version` then refuses with status 2.
+/// other than macOS): everything but `--help` and `--version` then refuses with status 2,
+/// except `lease` on Linux, which drives Firecracker and needs no [`System`].
 pub fn run(
     cli: Cli,
     sys: Option<&dyn System>,
@@ -115,6 +116,12 @@ pub(crate) fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
+    // Linux serves the lease mode without a `System`: its VMs are Firecracker's, not
+    // Virtualization.framework's.
+    #[cfg(target_os = "linux")]
+    if let Cmd::Lease { store } = &cli.command {
+        return lease(store, input, out, err);
+    }
     let Some(sys) = sys else {
         let _ = writeln!(
             err,
@@ -238,9 +245,30 @@ fn lease(
     }
 }
 
-/// The lease mode off macOS, reached only with a test's [`System`]: there is no real VM to
-/// serve.
-#[cfg(not(target_os = "macos"))]
+/// The lease mode on Linux: serves the driver of the VMs of `store` over this machine's own
+/// host (the jailer, Firecracker and the disk tools) until `input` ends. The helper runs as
+/// root, as the agent does; it does not change its nice.
+#[cfg(target_os = "linux")]
+fn lease(
+    store: &Path,
+    input: &mut (dyn BufRead + Send),
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let driver =
+        crate::lease_linux::LinuxDriver::new(crate::lease_linux_host::RealVmHost, store.to_owned());
+    match js_vm_lease::protocol::serve(&driver, input, out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(err, "js-vmm lease: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The lease mode on a platform with neither: reached only with a test's [`System`], there
+/// is no real VM to serve.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn lease(
     _store: &Path,
     _input: &mut (dyn BufRead + Send),

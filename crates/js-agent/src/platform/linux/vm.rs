@@ -1,0 +1,92 @@
+//! The VM backend of the Linux build: its flags ([`VmFlags`], flattened into [`super::Flags`]),
+//! the start check that decides whether the backend is offered ([`offer`]) and what the hello
+//! says of it ([`report_vm`]). The VMs run beside `crun`, in the cgroups the crun runtime sets
+//! up, so the flags are refused with `--allow-container-engine` and with `--no-jobs`.
+
+use std::io::Write;
+use std::path::PathBuf;
+
+use js_agent_wire::Hello;
+
+use crate::vm::check::{VmHostFacts, start_check};
+use crate::vm::{VmSettings, report, schedulable_slots};
+
+/// The VM flags of the Linux build, flattened into [`super::Flags`].
+#[derive(Debug, clap::Args)]
+pub struct VmFlags {
+    /// Turns the VM backend on (Linux build, beside the crun runtime): the absolute path of
+    /// the `js-vmm` binary, started as `js-vmm lease --store <dir>`, as root, once for each VM,
+    /// to make and drive the VMs: Firecracker microVMs started through the jailer. A VM start
+    /// then runs in a fresh VM and is destroyed when it ends, as many at once as the host has
+    /// schedulable whole CPUs, and the hello reports `vm.slots`, `vm.max_cpus` and
+    /// `vm.max_mem_gib`. The backend is offered only when the host passes the start check
+    /// (`/dev/kvm` answering API version 12, the cgroup version 2 controllers `memory`, `cpu`
+    /// and `pids` offered to the agent's unit, the binaries of `--vm-store`'s `bin` matching
+    /// their manifest, the user `jsvm`, and no cgroup named `firecracker`); when it does not,
+    /// the agent logs which check failed, reports no `vm.*` key and runs its containers as
+    /// before. Without the flag a VM start is refused `vm-unavailable`. Needs `--vm-store`;
+    /// not with `--no-jobs` or `--allow-container-engine`.
+    #[arg(long, value_name = "PATH")]
+    pub vm_driver: Option<PathBuf>,
+    /// The directory of the VM backend: `base/` holds the guest image, `bin/` the
+    /// `firecracker` and `jailer` binaries and their `manifest.json` (the SHA-256 of each),
+    /// `runs/` each run's disks and `jail/` the jailer's chroots. Needs `--vm-driver`.
+    #[arg(long, value_name = "DIR")]
+    pub vm_store: Option<PathBuf>,
+}
+
+impl VmFlags {
+    /// Each of the flags with whether it was given.
+    #[must_use]
+    pub fn given(&self) -> [(&'static str, bool); 2] {
+        [
+            ("--vm-driver", self.vm_driver.is_some()),
+            ("--vm-store", self.vm_store.is_some()),
+        ]
+    }
+
+    /// The flags, checked: `None` when neither is given.
+    ///
+    /// # Errors
+    ///
+    /// The flag at fault and why ([`VmSettings::new`]).
+    pub(super) fn settings(&self) -> Result<Option<VmSettings>, String> {
+        VmSettings::new(self.vm_driver.as_deref(), self.vm_store.as_deref())
+    }
+}
+
+/// `settings` with what the host gives the runtime, when the host passes the start check
+/// (`facts`); otherwise `None`, after one warning line to `err` that names the check that
+/// failed. Given no settings (the backend is off) it reads nothing and says nothing.
+pub(super) fn offer(
+    settings: Option<VmSettings>,
+    facts: &dyn VmHostFacts,
+    err: &mut dyn Write,
+) -> Option<VmSettings> {
+    let settings = settings?;
+    match start_check(facts, settings.store()) {
+        Ok(passed) => Some(settings.with_provision(passed.provision())),
+        Err(why) => {
+            let _ = writeln!(
+                err,
+                "js-agent: warning: --vm-driver: no VM is offered, the host failed the start \
+                 check: {why}"
+            );
+            None
+        }
+    }
+}
+
+/// Puts the VM capabilities into `hello` when the backend is on (`vm`): one slot for each
+/// schedulable whole CPU of the shape the hello offers. With the backend off the hello has no
+/// `vm.*` key.
+pub(super) fn report_vm(hello: &mut Hello, vm: Option<&VmSettings>) {
+    if vm.is_some() {
+        let slots = schedulable_slots(hello.shape.cpu_millis);
+        report(hello, slots);
+    }
+}
+
+#[cfg(test)]
+#[path = "vm_tests.rs"]
+mod tests;

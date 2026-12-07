@@ -54,6 +54,7 @@ mod steps_drain;
 mod steps_drain_bound;
 mod steps_handover;
 mod steps_handover_native;
+mod steps_handover_vm;
 mod steps_helper;
 mod steps_host_files;
 mod steps_host_setup;

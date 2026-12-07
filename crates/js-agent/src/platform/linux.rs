@@ -2,7 +2,8 @@
 //! [`crate::crun`]), run as the `--job-user`; or, for a host that cannot run `crun` and opted in
 //! with `--allow-container-engine`, through the container engine at `--container-bin` (Docker or
 //! Podman, [`crate::cli_runtime`]), whose jobs get network none. A start with `--no-jobs` runs
-//! no job. The native runtime and its VMs are not built here.
+//! no job. The native runtime is not built here. The VM backend (`--vm-driver`, `--vm-store`,
+//! [`crate::vm`]) runs beside `crun`, offered when the host passes its start check.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,9 +23,12 @@ use crate::{Failure, Services, crun, crun_host, disk};
 
 mod claims;
 mod crun_only;
+mod limits;
+mod vm;
 
 pub(crate) use claims::{claim, report};
 pub use crun_only::{FUSE_DEVICE_NEED_CRUN, FUSE_JOBS_NEED_CRUN, HOST_JOBS_NEED_CRUN};
+use limits::{egress_of, supervisor_memory_min};
 
 /// What `--version` prints after the version: the runtimes this build runs jobs with, on a
 /// line a script can read (`js-agent --version | grep -x 'runtimes: docker crun'`): `crun`, and
@@ -361,6 +365,9 @@ pub struct Flags {
     /// with `--no-jobs`.
     #[arg(long, value_name = "MILLISECONDS")]
     pub taint_recheck_ms: Option<u64>,
+    /// The VM backend's flags (`--vm-driver`, `--vm-store`).
+    #[command(flatten)]
+    pub vm: vm::VmFlags,
 }
 
 impl Flags {
@@ -382,6 +389,7 @@ impl Flags {
     #[must_use]
     pub fn crun_flags(&self) -> Vec<(&'static str, bool)> {
         let [device, mount, env] = self.gpu_flags();
+        let [vm_driver, vm_store] = self.vm.given();
         vec![
             ("--crun-bin", self.crun_bin.is_some()),
             ("--image-budget-gib", self.image_budget_gib.is_some()),
@@ -397,6 +405,8 @@ impl Flags {
                 "--image-allow-loopback",
                 !self.image_allow_loopback.is_empty(),
             ),
+            vm_driver,
+            vm_store,
         ]
     }
 
@@ -554,6 +564,8 @@ pub(crate) fn open(
 pub(crate) struct Start {
     /// The settings of the crun runtime; none for the engine and for no jobs.
     crun: Option<Settings>,
+    /// The VM backend, when `--vm-driver` turned it on and the host passed the start check.
+    vm: Option<crate::vm::VmSettings>,
     /// The checked `--gpu-toolkit-hook`.
     toolkit: Option<ToolkitHook>,
 }
@@ -572,7 +584,9 @@ impl Start {
 /// [`Flags`]) or runs the container engine (`--allow-container-engine` with `--container-bin`,
 /// which takes no flag only `crun` takes). `gpus` are the indices of the GPUs the host
 /// offers, whose nodes the GPU flags must name. `xcodes` are the Xcodes the hello lists, which
-/// only a Mac has: nothing here runs with one.
+/// only a Mac has: nothing here runs with one. With `--vm-driver` (the crun runtime only) the
+/// host is also held to the VM backend's start check, which never ends the agent: a host that
+/// fails it is warned of by the check's name and runs containers only.
 pub(crate) fn check(
     cli: &Cli,
     services: &Services<'_>,
@@ -593,6 +607,7 @@ pub(crate) fn check(
             ))),
             None => Ok(Start {
                 crun: None,
+                vm: None,
                 toolkit: None,
             }),
         };
@@ -616,12 +631,14 @@ pub(crate) fn check(
         let _ = writeln!(err, "js-agent: warning: {ENGINE_WARNING}");
         return Ok(Start {
             crun: None,
+            vm: None,
             toolkit,
         });
     }
     // The GPU flags need no host check, so a wrong one is named first.
     let passthrough = crun::GpuPassthrough::from_cli(os, gpus, crun::read_node);
     let passthrough = passthrough.map_err(|why| usage(why.to_string()))?;
+    let wanted = os.vm.settings().map_err(Failure::Usage)?;
     let budget = disk::image_budget_bytes(os.image_budget_gib).map_err(Failure::Usage)?;
     let memory = || {
         let text = crate::FileReader::read(services.files, "/proc/meminfo");
@@ -641,37 +658,14 @@ pub(crate) fn check(
     let settings = settings
         .with_image_budget(budget)
         .with_supervisor_memory_min(reserve);
+    // After the crun host: the VMs run in the cgroups it sets up. A host that fails the VM
+    // check still runs containers, so this never ends the agent.
+    let vm = vm::offer(wanted, &*services.machine.vm_host(), err);
     Ok(Start {
         crun: Some(settings.with_gpus(passthrough)),
+        vm,
         toolkit: None,
     })
-}
-
-/// `--supervisor-memory-min` checked against the host's memory in bytes, which `memory` reads
-/// (`MemTotal` of `/proc/meminfo` on a machine): the bytes to keep for the agent, 0 when the
-/// flag is not given. The memory is read only for a value above 0.
-///
-/// # Errors
-///
-/// The value is above the host's memory, or the host's memory cannot be read; the text names
-/// the flag.
-fn supervisor_memory_min(
-    given: Option<u64>,
-    memory: &dyn Fn() -> Result<u64, String>,
-) -> Result<u64, String> {
-    let Some(bytes) = given.filter(|bytes| *bytes > 0) else {
-        return Ok(0);
-    };
-    let total = memory().map_err(|why| {
-        format!("--supervisor-memory-min: the host's memory cannot be read: {why}")
-    })?;
-    match bytes <= total {
-        true => Ok(bytes),
-        false => Err(format!(
-            "--supervisor-memory-min: {bytes} is above the host's {total} bytes of memory \
-             (MemTotal of /proc/meminfo)"
-        )),
-    }
 }
 
 /// The jobs of a Linux agent, made from the flags of [`Flags`] by [`jobs`].
@@ -840,45 +834,19 @@ pub(crate) fn neighbours(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
-/// The `--egress*` flags, checked, for an agent whose runtime is `crun` when `crun`. Only
-/// `crun` enforces a ceiling, so a ceiling above none on the engine is refused rather than
-/// run with no network at all.
-fn egress_of(os: &Flags, crun: bool) -> Result<crate::egress::Config, String> {
-    use crate::egress::{Config, Flags, Mode};
-    let config = Config::from_flags(&Flags {
-        mode: os.egress.as_deref(),
-        allow: &os.egress_allow,
-        target_allow: &os.egress_target_allow,
-        dns: &os.egress_dns,
-        forward_ports: &os.egress_forward_port,
-        pool: os.egress_pool.as_deref(),
-        ip: os.egress_ip.as_deref(),
-        nft: os.egress_nft.as_deref(),
-        nsenter: os.egress_nsenter.as_deref(),
-    })
-    .map_err(|why| why.to_string())?;
-    if config.mode() != Mode::None && !crun {
-        return Err(format!(
-            "--egress {}: needs the crun runtime, the only runtime that enforces it; a job run \
-             through the container engine has network none",
-            config.mode()
-        ));
-    }
-    Ok(config)
-}
-
-/// Nothing is joined to the jobs once they are made: the bundle store and the VM backend are
-/// macOS's.
+/// The VM backend, when the start check passed, is joined to the jobs once they are made; the
+/// bundle store is macOS's.
 ///
 /// # Errors
 ///
 /// None; the signature is the macOS build's.
 pub(crate) fn complete(
-    _local: &mut Local,
+    local: &mut Local,
     _cli: &Cli,
-    _start: &Start,
+    start: &Start,
     _files: &dyn crate::FileReader,
 ) -> Result<(), String> {
+    local.vm = start.vm.clone();
     Ok(())
 }
 
