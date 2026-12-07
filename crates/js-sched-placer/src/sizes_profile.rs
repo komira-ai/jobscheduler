@@ -56,8 +56,9 @@
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checked, Checks, Clamp, Curve, HeldOut,
-    HeldOutWindow, Key, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunSeries,
-    SeriesWindow, StoredClass, StoredMemoryChecks, series_agrees,
+    HeldOutWindow, Key, MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile,
+    Run, RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
+    in_curve_slots, series_agrees,
 };
 use js_types::sched::FarmTime;
 use js_types::{CpuBasis, MemoryBasis, Slots};
@@ -128,6 +129,9 @@ pub(super) struct ClassProfile {
     series: SeriesWindow,
     /// The memory profile, in MiB.
     memory: Profile,
+    /// What each run the memory profile keeps held in each span of 32 s after 128 s, in step
+    /// with it ([`TailSpans`]): what its memory curve charges a job in its tail by.
+    memory_spans: TailSpans,
     /// Whether each of the class's last scored runs held more memory than it was charged
     /// (check 3 of `docs/design/memory-over-time.md`, section 4).
     held_out: HeldOut,
@@ -159,6 +163,7 @@ impl ClassProfile {
             cpu: stored.cpu,
             series: stored.series,
             memory: stored.memory,
+            memory_spans: TailSpans::default(),
             held_out: stored.held_out,
             memory_series: SeriesWindow::default(),
             scored: HeldOutWindow::default(),
@@ -172,6 +177,7 @@ impl ClassProfile {
             cpu: Profile::new(CPU_UNIT),
             series: SeriesWindow::default(),
             memory: Profile::new(MEMORY_UNIT),
+            memory_spans: TailSpans::default(),
             held_out: HeldOut::default(),
             memory_series: SeriesWindow::default(),
             scored: HeldOutWindow::default(),
@@ -194,6 +200,25 @@ impl ClassProfile {
         self.scored = stored.scored;
     }
 
+    /// What the class's memory runs held span by span after 128 s, as a server keeps it beside
+    /// the class's [`StoredClass`] (a row of its own, `sizes_stored`).
+    pub(super) fn stored_spans(&self) -> StoredTailSpans {
+        StoredTailSpans {
+            spans: self.memory_spans.clone(),
+        }
+    }
+
+    /// Takes the spans a server kept for the class as `stored`, in place of its own. Spans out of
+    /// step with the memory profile are read for no run ([`TailSpans`]).
+    pub(super) fn take_spans(&mut self, stored: StoredTailSpans) {
+        self.memory_spans = stored.spans;
+    }
+
+    /// The class's memory profile and the spans kept beside it, as a memory curve reads them.
+    fn memory_runs(&self) -> (&Profile, &TailSpans) {
+        (&self.memory, &self.memory_spans)
+    }
+
     /// The class's six memory checks, as they measure its memory curve.
     fn memory_checks(&self) -> MemoryChecks {
         MemoryChecks::of(&self.memory, &self.memory_series, &self.scored)
@@ -210,7 +235,7 @@ impl ClassProfile {
             0 => u64::MAX,
             booked => booked,
         };
-        let curve = MemoryCurve::from_first_run(&self.memory, flat, ended_ms);
+        let curve = MemoryCurve::from_first_run(self.memory_runs(), flat, ended_ms);
         let whole = memory.filter(|read| !read.partial).map(|read| RunSeries {
             granularity_secs: read.granularity_secs,
             points: &read.points,
@@ -480,6 +505,17 @@ impl Profiles {
         true
     }
 
+    /// Gives the class `key` the spans a server kept for it as `spans`, counting its bytes again;
+    /// `false` when the profiles hold no such class.
+    pub(super) fn take_spans(&mut self, key: &Key, spans: StoredTailSpans) -> bool {
+        let Some(mut class) = self.classes.take(key) else {
+            return false;
+        };
+        class.take_spans(spans);
+        self.classes.put(key.clone(), class);
+        true
+    }
+
     /// Holds `class` as the profiles of the class `key`, in place of any it had, then drops the
     /// classes whose last run ended earliest while the profiles hold more than their bound, as
     /// after a class's run.
@@ -567,7 +603,7 @@ impl Profiles {
             squeeze,
         )
         .recorded(cpu.as_ref(), squeeze);
-        let memory = part(
+        let learned = part(
             &mut class.memory,
             memory.as_ref(),
             (ended_ms, true),
@@ -575,6 +611,11 @@ impl Profiles {
             memory_agrees,
             None,
         );
+        // The spans learn the run the memory profile learned, so they keep the same runs.
+        if let Some(read) = memory.as_ref().filter(|_| learned.status == "learned") {
+            class.memory_spans.learn(series_of(read), ended_ms);
+        }
+        let memory = learned;
         class.series.push(usable(cpu.status));
         class.memory_series.push(usable(memory.status));
         // A run its class booked flat that ran to its end passes check 3: memory is booked flat.
@@ -752,7 +793,7 @@ impl JobSizes {
     ) -> Option<MemoryCurve> {
         let class = self.profiles.as_ref()?.classes.get(key)?;
         let class = Some(class).filter(|class| class.held_out.pass())?;
-        MemoryCurve::of(&class.memory, flat_bytes, now.as_millis())
+        MemoryCurve::of(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
     /// The memory curve `key`'s class charges its jobs by, slot by slot from their age
@@ -769,7 +810,7 @@ impl JobSizes {
         now: FarmTime,
     ) -> Option<MemoryCurve> {
         let class = self.profiles.as_ref()?.classes.get(key)?;
-        MemoryCurve::from_first_run(&class.memory, flat_bytes, now.as_millis())
+        MemoryCurve::from_first_run(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
     /// How many classes with a profile have kept a memory run (charged their remaining maximum
@@ -848,8 +889,12 @@ impl JobSizes {
                 0 => flat_bytes,
                 _ => curve.booking(slot),
             };
-            let mib = |slot| held(slot).div_ceil(1 << 20);
-            Slots::new((0..CURVE_SLOTS).map(mib).collect())
+            let row: Vec<u64> = (0..MEMORY_SLOTS).map(held).collect();
+            let mib = in_curve_slots(&row)
+                .iter()
+                .map(|bytes| bytes.div_ceil(1 << 20))
+                .collect();
+            Slots::new(mib)
         });
         slots.map_or(MemoryBasis::Unscored, MemoryBasis::Curve)
     }

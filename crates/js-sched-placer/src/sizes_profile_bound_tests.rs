@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use js_jobs::JobRecord;
 use js_sizing::{Basis, CHECK_RUNS, Instance, Key, MAX_RUNS, PlatformClass, RunSeries, Shape};
+use js_types::MemorySeries;
 
 use super::super::tests::{bk, class, cpu_series, memory_series, run_with, sizes_with};
 use super::super::{ClassProfile, Profiles};
@@ -182,11 +183,13 @@ fn a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() {
 }
 
 /// The documented bound and what a class holds against it: 256 MiB; a class whose CPU and memory
-/// profiles each keep 64 runs of 128 s or more holds under 43 KB, so the bound holds at least
-/// 6,000 such classes; a class of one run of 42 s holds under 1.5 KB. Catches a bound or a class
-/// size that no longer matches the numbers the bound was sized from.
+/// profiles each keep 64 runs of 128 s or more holds under 45 KB; one whose 64 runs last past
+/// 1888 s, so that its memory spans hold all 56 spans of each run, holds under 61 KB, so the
+/// bound holds at least 4,400 such classes; a class of one run of 42 s holds under 1.5 KB.
+/// Catches a bound or a class size that no longer matches the numbers the bound was sized from,
+/// and memory spans left out of what a class holds.
 #[test]
-fn the_bound_is_256_mib_and_holds_6000_classes_at_the_most_a_class_holds() {
+fn the_bound_is_256_mib_and_holds_4400_classes_at_the_most_a_class_holds() {
     assert_eq!(PROFILE_BYTES, 256 << 20);
     let tables = Tables::new();
     let mut sizes = sizes_with(Curves::Shadow);
@@ -200,7 +203,15 @@ fn the_bound_is_256_mib_and_holds_6000_classes_at_the_most_a_class_holds() {
     let jobs: Vec<JobRecord> = (0..100)
         .map(|at| both(&format!("f{at:03}"), "full", 128))
         .collect();
-    for job in &jobs {
+    let longest_run = |id: &str| {
+        let memory = MemorySeries::new(16, vec![512; 125], 2_000_000_000, false);
+        let series = (Some(cpu_series(&[16; 128], false)), memory);
+        run_with(&tables, (id, "longest"), 0, series, |_| {})
+    };
+    let longest: Vec<JobRecord> = (0..100)
+        .map(|at| longest_run(&format!("l{at:03}")))
+        .collect();
+    for job in jobs.iter().chain(&longest) {
         let _ = sizes.observe(job, bk());
     }
     let one = both("one", "one", 42);
@@ -208,8 +219,13 @@ fn the_bound_is_256_mib_and_holds_6000_classes_at_the_most_a_class_holds() {
     let full = class(&sizes, &jobs[0]);
     assert_eq!((full.cpu.runs(), full.memory.runs()), (MAX_RUNS, MAX_RUNS));
     assert_eq!(full.series.runs(), CHECK_RUNS);
+    let most = class(&sizes, &longest[0]);
+    assert_eq!(most.memory_spans.len(), MAX_RUNS);
     let bytes = |job: &JobRecord| class_bytes(&JobSizes::key_of(job), class(&sizes, job));
-    assert!(bytes(&jobs[0]) < 43_000, "{}", bytes(&jobs[0]));
-    assert!(PROFILE_BYTES / bytes(&jobs[0]) >= 6_000);
+    assert!(bytes(&jobs[0]) < 45_000, "{}", bytes(&jobs[0]));
+    assert!(bytes(&longest[0]) < 61_000, "{}", bytes(&longest[0]));
+    // Its spans' 64 runs of 56 spans of 4 bytes are 14,336 bytes more than the 128 s class's.
+    assert!(bytes(&longest[0]) > bytes(&jobs[0]) + 13_000);
+    assert!(PROFILE_BYTES / bytes(&longest[0]) >= 4_400);
     assert!(bytes(&one) < 1_500, "{}", bytes(&one));
 }

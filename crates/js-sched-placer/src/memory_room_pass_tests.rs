@@ -25,7 +25,7 @@ use js_jobs::{
     AllocationRecord, Booked, Capacity, EndReason, JobEnd, JobId, JobState, NewJob, Output,
 };
 use js_registry::Placer;
-use js_sizing::CURVE_SLOTS;
+use js_sizing::MEMORY_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, ManualClock, Resources, Shape, Timestamp};
 
@@ -54,13 +54,14 @@ const QUEUED: u64 = 2_560 * MIB;
 /// margin.
 const LOW: u64 = 728 * MIB;
 
-/// A charge of `parts` in order, each `(slots, bytes)`, to the 65 slots ahead (the rest 0).
+/// A charge of `parts` in order, each `(slots, bytes)`, to the [`MEMORY_SLOTS`] slots ahead (the
+/// rest 0).
 fn row(parts: &[(usize, u64)]) -> Vec<u64> {
     let mut row: Vec<u64> = parts
         .iter()
         .flat_map(|&(slots, bytes)| std::iter::repeat_n(bytes, slots))
         .collect();
-    row.resize(CURVE_SLOTS, 0);
+    row.resize(MEMORY_SLOTS, 0);
     row
 }
 

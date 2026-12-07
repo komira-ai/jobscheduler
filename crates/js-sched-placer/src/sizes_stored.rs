@@ -22,20 +22,23 @@
 //!   cannot read loads nothing: the start teaches the sizes from the ended jobs as before, and
 //!   writes what it sizes from, so the next start loads it.
 //!
-//! A row is named by its kind, `s` for a summary, `c` for a class's profiles and `m` for what its
-//! memory checks measured ([`js_sizing::StoredMemoryChecks`]: written and deleted with the class's
-//! row), and the hex of its key's stored form ([`js_sizing::Key::encode`]). A row that does not
-//! decode is left out of the history (its key is cold) and deleted by the next write, and so is a
-//! memory checks row of a class with no row. A class with no memory checks row (a server of a
-//! build before it kept none) starts its memory checks' windows empty. A build before the `m` kind
-//! reads such a row as one of no kind it writes, and deletes it.
+//! A row is named by its kind, `s` for a summary, `c` for a class's profiles, `m` for what its
+//! memory checks measured ([`js_sizing::StoredMemoryChecks`]) and `t` for what its memory runs
+//! held span by span after 128 s ([`js_sizing::StoredTailSpans`]), both written and deleted with
+//! the class's row, and the hex of its key's stored form ([`js_sizing::Key::encode`]). A row that
+//! does not decode is left out of the history (its key is cold) and deleted by the next write, and
+//! so is a memory checks or spans row of a class with no row. A class with no memory checks row (a
+//! server of a build before it kept none) starts its memory checks' windows empty, and one with
+//! no spans row reads each of its memory runs at its peak after 128 s in every span it reached,
+//! until its runs are learned again. A build before the `m` or the `t` kind reads such a row as
+//! one of no kind it writes, and deletes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{
     Booked, IdSource, JobId, JobStore, JobStoreError, SizesHead, SizesWrite, StoredHead,
 };
-use js_sizing::{Key, StoredClass, StoredMemoryChecks, Summaries, Summary};
+use js_sizing::{Key, StoredClass, StoredMemoryChecks, StoredTailSpans, Summaries, Summary};
 use js_state::{StoreTime, Version};
 use tracing::{info, warn};
 
@@ -57,6 +60,9 @@ const CLASS: char = 'c';
 /// The first letter of the row name of what a class's memory checks measured.
 const MEMORY_CHECKS: char = 'm';
 
+/// The first letter of the row name of what a class's memory runs held span by span after 128 s.
+const TAIL_SPANS: char = 't';
+
 /// What the store holds of the learned sizes, as far as this server wrote or read it, and what
 /// changed since its last write.
 #[derive(Debug, Default)]
@@ -71,6 +77,8 @@ pub(super) struct Stored {
     classes: BTreeSet<Key>,
     /// The keys whose class has a row of what its memory checks measured.
     memory: BTreeSet<Key>,
+    /// The keys whose class has a row of what its memory runs held span by span.
+    spans: BTreeSet<Key>,
     /// The keys whose summary changed since the last write.
     changed_summaries: BTreeSet<Key>,
     /// The keys whose class's profiles changed since the last write.
@@ -163,6 +171,9 @@ struct Rows {
     /// What the memory checks rows held, until every row is read ([`Rows::settle`]).
     memory: BTreeMap<Key, StoredMemoryChecks>,
     memory_keys: BTreeSet<Key>,
+    /// What the spans rows held, until every row is read ([`Rows::settle`]).
+    spans: BTreeMap<Key, StoredTailSpans>,
+    spans_keys: BTreeSet<Key>,
     unread: BTreeSet<String>,
 }
 
@@ -183,6 +194,9 @@ impl Rows {
             }),
             Some((MEMORY_CHECKS, key)) => StoredMemoryChecks::decode(bytes)
                 .map(|checks| self.memory.insert(key, checks).is_none()),
+            Some((TAIL_SPANS, key)) => {
+                StoredTailSpans::decode(bytes).map(|spans| self.spans.insert(key, spans).is_none())
+            }
             _ => None,
         };
         if taken.is_none() {
@@ -190,14 +204,22 @@ impl Rows {
         }
     }
 
-    /// Gives each class read the memory checks its row held, once every row is read; a memory
-    /// checks row of a class with no row is left out, and deleted by the next write.
+    /// Gives each class read the memory checks and the spans its rows held, once every row is
+    /// read; a memory checks or spans row of a class with no row is left out, and deleted by the
+    /// next write.
     fn settle(&mut self) {
         for (key, checks) in std::mem::take(&mut self.memory) {
             if self.profiles.take_memory(&key, checks) {
                 self.memory_keys.insert(key);
             } else {
                 self.unread.insert(row_name(MEMORY_CHECKS, &key));
+            }
+        }
+        for (key, spans) in std::mem::take(&mut self.spans) {
+            if self.profiles.take_spans(&key, spans) {
+                self.spans_keys.insert(key);
+            } else {
+                self.unread.insert(row_name(TAIL_SPANS, &key));
             }
         }
     }
@@ -241,6 +263,12 @@ impl JobSizes {
             |key| class_of(key).map(|class| class.stored_memory().encode()),
             &mut rows,
         );
+        let spans = changed_rows(
+            (classes.clone(), &mut self.stored.spans, held_classes),
+            (TAIL_SPANS, |key| class_of(key).is_some()),
+            |key| class_of(key).map(|class| class.stored_spans().encode()),
+            &mut rows,
+        );
         let mut classes = changed_rows(
             (classes, &mut self.stored.classes, held_classes),
             (CLASS, |key| class_of(key).is_some()),
@@ -248,6 +276,7 @@ impl JobSizes {
             &mut rows,
         );
         classes.extend(memory);
+        classes.extend(spans);
         let unchanged = self.stored.live.as_ref() == Some(&self.live);
         if rows.is_empty() & unchanged {
             return None;
@@ -326,6 +355,7 @@ impl JobSizes {
         self.stored.summaries.extend(rows.summary_keys);
         self.stored.classes.extend(rows.class_keys);
         self.stored.memory.extend(rows.memory_keys);
+        self.stored.spans.extend(rows.spans_keys);
         self.stored.unread.extend(rows.unread);
         self.stored.live = None;
         self.all_changed();
@@ -344,6 +374,7 @@ impl JobSizes {
             summaries: rows.summary_keys,
             classes: rows.class_keys,
             memory: rows.memory_keys,
+            spans: rows.spans_keys,
             unread: rows.unread,
             live: Some(live),
             ..Stored::default()
@@ -451,6 +482,10 @@ impl SchedPlacer {
             stored
                 .unread
                 .extend(memory.map(|key| row_name(MEMORY_CHECKS, key)));
+            let spans = rows.spans_keys.iter();
+            stored
+                .unread
+                .extend(spans.map(|key| row_name(TAIL_SPANS, key)));
             return Ok(None);
         };
         let loaded = LoadedSizes {

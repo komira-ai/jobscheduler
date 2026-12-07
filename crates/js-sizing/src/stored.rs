@@ -18,6 +18,7 @@ use crate::curve::SeriesWindow;
 use crate::memory_checks::HeldOutWindow;
 use crate::memory_curve::HeldOut;
 use crate::profile::{CPU_UNIT, MEMORY_UNIT, Profile};
+use crate::tail_spans::TailSpans;
 
 /// The version byte of a stored [`Key`].
 const KEY_VERSION: u8 = 1;
@@ -27,6 +28,9 @@ const CLASS_VERSION: u8 = 1;
 
 /// The version byte of a stored [`StoredMemoryChecks`].
 const MEMORY_CHECKS_VERSION: u8 = 1;
+
+/// The version byte of a stored [`StoredTailSpans`].
+const TAIL_SPANS_VERSION: u8 = 1;
 
 /// The longest text a stored key holds: an instance's or a platform's name.
 const MAX_TEXT: usize = 4096;
@@ -115,6 +119,43 @@ impl StoredMemoryChecks {
         Some(Self {
             series: SeriesWindow::read(input)?,
             scored: HeldOutWindow::read(input)?,
+        })
+    }
+}
+
+/// What one class's kept memory runs held span by span after 128 s ([`TailSpans`]), as a server
+/// keeps it beside the class's [`StoredClass`]. A record of its own, so a server of a build before
+/// it, which reads no such record, keeps the class's profiles, and a class with no such record
+/// (one a server of such a build wrote) charges each of its runs its peak after 128 s in every
+/// span it reached.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredTailSpans {
+    /// Each kept memory run's end time and spans, the oldest first.
+    pub spans: TailSpans,
+}
+
+impl StoredTailSpans {
+    /// The stored form: a version byte, then each run's end time and the list of its spans, the
+    /// oldest run first (the module docs).
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Writer::new(TAIL_SPANS_VERSION);
+        self.spans.write(&mut out);
+        out.bytes
+    }
+
+    /// The spans `bytes` hold; `None` for anything that is not exactly such a record (the module
+    /// docs), of more than [`crate::MAX_RUNS`] runs or a run of more than [`crate::TAIL_SPANS`]
+    /// spans.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        decoded(bytes, Self::read, Self::encode)
+    }
+
+    /// The fields after the version byte.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            spans: TailSpans::read(input)?,
         })
     }
 }

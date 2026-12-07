@@ -12,16 +12,18 @@ use js_jobs::interfere::Interfere;
 use js_jobs::{JobRecord, SizesHead, SizesWrite};
 use js_sizing::{
     Basis, CPU_UNIT, Day, HeldOut, Instance, Key, MEMORY_UNIT, PlatformClass, Profile,
-    SeriesWindow, StoredClass, StoredMemoryChecks, Summaries, Summary,
+    SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, Summaries, Summary,
 };
 use js_state::fake::Fake;
 use js_state::{Cond, Store as _, StoreTime, Txn};
 use js_types::{ManualClock, Timestamp};
 
-use super::super::curve_rig::{burst_at, failed, queued_of, teach, teach_memory};
+use super::super::curve_rig::{
+    burst_at, failed, memory_run_at, queued_of, run_booking, teach, teach_memory,
+};
 use super::super::tests::{GIB, Quiet, booked, exited, finish_at, pass, runs, submit};
 use super::super::{BRIDGE_PAGES, Curves, JobSizes, Teaching, day_of};
-use super::{CLASS, LoadedSizes, MEMORY_CHECKS, SUMMARY, row_name};
+use super::{CLASS, LoadedSizes, MEMORY_CHECKS, SUMMARY, TAIL_SPANS, row_name};
 use crate::engine::Settings;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
@@ -477,6 +479,95 @@ fn a_memory_checks_row_of_a_class_with_no_class_row_is_unread_and_deleted() {
     assert_eq!(row_names(&tables), kept);
 }
 
+/// What `placer` holds of the spans of the class `key`, and how many memory runs its profile keeps.
+fn spans_of(placer: &SchedPlacer, key: &Key) -> (StoredTailSpans, usize) {
+    let mut engine = placer.engine();
+    let sizes = engine.sizes();
+    let class = sizes.profiles.as_ref().unwrap().get(key);
+    let class = class.expect("the class is held");
+    (class.stored_spans(), class.stored().memory.runs())
+}
+
+/// Asserts that what a class's memory runs held span by span after 128 s is written in a row of
+/// its own beside its class row, and that a restarted server loads it as the last server held it:
+/// a class taught 24 runs of 200 s (2 s a point: 1 GiB to their 128th second, then 4 GiB) has
+/// one spans row, holding a run for each memory run its profile keeps, and the next start loads
+/// the class with the same spans and no row unread. Catches a spans row that is not written, a
+/// load that gives the class no spans or another's, and spans out of step with the runs kept.
+#[test]
+fn a_classs_spans_are_written_beside_its_class_row_and_loaded_with_it() {
+    let tables = Tables::new();
+    let first = placer_in(Curves::On);
+    let teaching = start(&first, &tables).unwrap();
+    first.teach(teaching);
+    pass(&first, &tables);
+    let points = [vec![1_024; 64], vec![4_096; 36]].concat();
+    for at in 0..24 {
+        let id = format!("long-{at:02}");
+        let job = memory_run_at(&tables, (&id, "long"), (2, &points));
+        assert!(first.engine().sizes().observe(&job, run_booking()), "{id}");
+    }
+    pass(&first, &tables);
+    let key = key_of_class("long");
+    let names = row_names(&tables);
+    assert!(names.contains(&row_name(TAIL_SPANS, &key)), "{names:?}");
+    let (held, runs) = spans_of(&first, &key);
+    assert!(runs > 0);
+    assert_eq!(held.spans.len(), runs);
+    tables.set_ms(600_000);
+    let second = placer_in(Curves::On);
+    let loaded = second.load_sizes(&tables.jobs).unwrap().unwrap();
+    assert_eq!((loaded.classes, loaded.unread), (1, 0));
+    assert_eq!(spans_of(&second, &key), (held, runs));
+}
+
+/// Asserts that a spans row of a class with no class row is unread: a load counts it with the
+/// rows it cannot read and the first write deletes it while the rows of the class that has both
+/// stay, and that a spans row that does not decode is unread the same. Catches a load that keeps
+/// a spans row of a class it does not hold, and one that fails on a damaged row.
+#[test]
+fn a_spans_row_of_a_class_with_no_class_row_is_unread_and_deleted() {
+    let tables = Tables::new();
+    put(
+        &tables,
+        HEAD,
+        SizesHead {
+            writer: secs(1),
+            live: BTreeMap::new(),
+        }
+        .encode(),
+    );
+    let (good, bytes) = summary_row("good");
+    let (orphan, _) = summary_row("orphan");
+    let (damaged, _) = summary_row("damaged");
+    put(&tables, &row_key(&row_name(SUMMARY, &good)), bytes);
+    put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
+    let spans = StoredTailSpans::default();
+    let row = |key: &Key| row_key(&row_name(TAIL_SPANS, key));
+    put(&tables, &row(&good), spans.encode());
+    put(&tables, &row(&orphan), spans.encode());
+    put(&tables, &row(&damaged), vec![1, 2]);
+    tables.set_ms(10_000);
+    let placer = placer_in(Curves::On);
+    let loaded = placer.load_sizes(&tables.jobs).unwrap();
+    let expected = LoadedSizes {
+        summaries: 1,
+        classes: 1,
+        unread: 2,
+        live: 0,
+        writes: true,
+    };
+    assert_eq!(loaded, Some(expected));
+    assert_eq!(spans_of(&placer, &good), (spans, 0));
+    pass(&placer, &tables);
+    let kept = [
+        row_name(CLASS, &good),
+        row_name(SUMMARY, &good),
+        row_name(TAIL_SPANS, &good),
+    ];
+    assert_eq!(row_names(&tables), kept);
+}
+
 /// Asserts that a class row with no memory checks row (a server of a build before the row kept
 /// none) loads with its two windows empty, with nothing unread, and the first write writes no
 /// memory checks row for it. Catches a load that fails on a class with no such row, and windows
@@ -552,10 +643,10 @@ fn rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write() {
 
 /// Asserts that a head this build cannot read (a later build's) loads nothing, so the start
 /// teaches the sizes from the ended jobs, but is taken over, and that the first write deletes
-/// the rows that were written beside it (a class's memory checks row among them) but for the row
-/// of a key its teaching taught, which it writes again and keeps. Catches a start that fails on a
-/// later build's head, one that loads rows of a head it cannot read (a memory checks row
-/// included), and a write that deletes after it puts the same row.
+/// the rows that were written beside it (a class's memory checks row and its spans row among
+/// them) but for the row of a key its teaching taught, which it writes again and keeps. Catches a
+/// start that fails on a later build's head, one that loads rows of a head it cannot read (a
+/// memory checks or spans row included), and a write that deletes after it puts the same row.
 #[test]
 fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     let tables = Tables::new();
@@ -567,6 +658,8 @@ fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     put(&tables, &row_key(&row_name(CLASS, &good)), class_row());
     let checks = memory_checks().encode();
     put(&tables, &row_key(&row_name(MEMORY_CHECKS, &good)), checks);
+    let spans = StoredTailSpans::default().encode();
+    put(&tables, &row_key(&row_name(TAIL_SPANS, &good)), spans);
     put(&tables, &row_key("x"), vec![]);
     // A row of a key the start's teaching also teaches: rewritten, not deleted.
     let build = row_name(SUMMARY, &JobSizes::key_of(&built));

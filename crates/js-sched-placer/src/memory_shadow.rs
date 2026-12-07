@@ -8,12 +8,12 @@
 //! of the host the job was placed on as a record. The walk's start here also starts the memory
 //! charge's ([`Engine::begin_remaining_walk`]), which judges the named hosts under `on`.
 //!
-//! At each walk, each open host the room holds to a memory capacity has a table of 65 slots
-//! (64 of 2 s, then one from 128 s on): `P(k) = sum_j M_j(k) + R`, where `M_j(k)` is what its
-//! live job `j` is projected to hold `k` slots ahead at its age: its row ahead
-//! ([`js_sizing::MemoryCurve::ahead`]), each slot the larger of the row there and at the next
-//! while the job is partway into a slot of its age ([`super::memory_room::held_ahead`]), as the
-//! memory charge holds it; its flat memory booking when its class has no memory curve or it
+//! At each walk, each open host the room holds to a memory capacity has a table of
+//! [`js_sizing::MEMORY_SLOTS`] slots (64 of 2 s, then 55 of 32 s, then one from 1888 s on:
+//! [`js_sizing::memory_slot_ms`]): `P(k) = sum_j M_j(k) + R`, where `M_j(k)` is what its live
+//! job `j` is projected to hold `k` slots ahead at its age: its row ahead
+//! ([`js_sizing::MemoryCurve::ahead`]), each slot the most over the ages of the job it covers, as
+//! the memory charge holds it; its flat memory booking when its class has no memory curve or it
 //! named its memory; at every slot at which it will be in its tail at least its class's live
 //! floor for its age ([`Engine::class_tail_at_least`]); and at every slot at least what its agent
 //! last reported it holds by a fresh report from the host
@@ -24,7 +24,7 @@
 //! its curve when, at every slot, `P(k) + B(k)` is within the host's memory capacity, `B` being
 //! its own curve's booking, the row a job of its class is charged at age 0
 //! ([`js_sizing::MemoryCurve::booking`]; its flat memory booking at every slot when it has
-//! none), at its tail slot at least its class's live floor for age 0
+//! none), at every slot from 128 s ahead on at least its class's live floor for age 0
 //! ([`Engine::class_tail_at_least`]), and the room has space for it on every other
 //! axis. The scheduler's load test is not run for it. Where its class has a curve here, the
 //! shadow charges a job what the memory charge charges it ([`super::memory_room`]); it reads a
@@ -56,7 +56,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{JobId, JobRecord};
-use js_sizing::{CURVE_SLOTS, Key, MemoryCurve, age_slot};
+use js_sizing::{Key, MEMORY_SLOTS, MemoryCurve, memory_slot};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 use js_types::sched::usage::NodeLoad;
@@ -65,7 +65,7 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
-use super::memory_room::{held_ahead, held_at_least, present_of};
+use super::memory_room::{held_at_least, present_of};
 use crate::curves::MemoryShadowView;
 use crate::sizes::{Curves, JobSizes, class_name};
 
@@ -141,7 +141,8 @@ pub(super) struct MemoryShadow {
 pub(super) struct Judged {
     /// What it would book at each slot, and add to its host's projection once placed: its
     /// curve's booking (the row a job of its class is charged at age 0), or its flat booking,
-    /// at its tail slot at least what its class's live jobs in their tail hold now.
+    /// at every slot from 128 s ahead on at least what its class's live jobs in their tail hold
+    /// now.
     booking: Vec<u64>,
     /// Whether its curve fits a host the flat memory booking refuses.
     refused_fits: bool,
@@ -154,7 +155,7 @@ pub(super) struct Judged {
 
 /// What a job books at each slot: `curve`'s booking, or `flat` at every slot.
 fn booking_of(curve: Option<&MemoryCurve>, flat: u64) -> Vec<u64> {
-    let slots = 0..CURVE_SLOTS;
+    let slots = 0..MEMORY_SLOTS;
     slots
         .map(|slot| curve.map_or(flat, |curve| curve.booking(slot)))
         .collect()
@@ -163,7 +164,7 @@ fn booking_of(curve: Option<&MemoryCurve>, flat: u64) -> Vec<u64> {
 /// What a running job `age_ms` old is projected to hold at each slot ahead of its age: `curve`'s
 /// row ahead at its age, or `flat` at every slot.
 fn row_of(curve: Option<&MemoryCurve>, age_ms: u64, flat: u64) -> Vec<u64> {
-    curve.map_or_else(|| vec![flat; CURVE_SLOTS], |curve| curve.ahead(age_ms))
+    curve.map_or_else(|| vec![flat; MEMORY_SLOTS], |curve| curve.ahead(age_ms))
 }
 
 /// `held` with `charges` added at each slot.
@@ -245,15 +246,14 @@ impl Engine {
                 (held.memory_key.clone(), held.memory_bytes, age, now_held)
             })
             .collect();
-        let mut held = vec![0; CURVE_SLOTS];
+        let mut held = vec![0; MEMORY_SLOTS];
         let mut present = 0u64;
         for (key, flat, age, now_held) in jobs {
             let curve = key
                 .as_ref()
                 .and_then(|key| self.memory_curve(key, flat, now));
-            let mut row = row_of(curve.as_ref(), age, flat);
-            self.class_tail_at_least(&mut row, key.as_ref(), age, now);
-            let mut charges = held_ahead(row, age);
+            let mut charges = row_of(curve.as_ref(), age, flat);
+            self.class_tail_at_least(&mut charges, key.as_ref(), age, now);
             held_at_least(&mut charges, now_held);
             present = present.saturating_add(present_of(&charges, now_held));
             add(&mut held, &charges);
@@ -519,7 +519,7 @@ impl Engine {
             return;
         };
         let ahead_ms = now.as_millis().saturating_sub(made.as_millis());
-        let expected = projected[age_slot(ahead_ms)];
+        let expected = projected[memory_slot(ahead_ms)];
         seen.checks = seen.checks.saturating_add(1);
         if used > expected {
             seen.too_low = seen.too_low.saturating_add(1);
