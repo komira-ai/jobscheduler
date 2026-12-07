@@ -12,7 +12,8 @@ use crate::report::{Report, Status};
 use crate::system::System;
 use crate::{bench, e3, gates, image, matrix, prime};
 
-fn name_of(cmd: &Cmd) -> &'static str {
+/// The name the command line gave `cmd`, as the refusal without a `System` says it.
+pub(crate) fn name_of(cmd: &Cmd) -> &'static str {
     match cmd {
         Cmd::Probe(_) => "probe",
         Cmd::ProbeBench(_) => "probe-bench",
@@ -116,13 +117,13 @@ pub(crate) fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    // Linux serves the lease mode without a `System`: its VMs are Firecracker's, not
-    // Virtualization.framework's.
-    #[cfg(target_os = "linux")]
-    if let Cmd::Lease { store } = &cli.command {
-        return lease(store, input, out, err);
-    }
     let Some(sys) = sys else {
+        // Linux serves the lease mode without a `System`: its VMs are Firecracker's, not
+        // Virtualization.framework's.
+        #[cfg(target_os = "linux")]
+        if let Cmd::Lease { store } = &cli.command {
+            return lease(store, input, out, err);
+        }
         let _ = writeln!(
             err,
             "js-vmm: `{}` needs macOS with Virtualization.framework (the commands that touch a VM run on macOS only)",

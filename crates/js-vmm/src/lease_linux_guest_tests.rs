@@ -140,6 +140,25 @@ fn a_refused_request_and_a_broken_connection_are_exec_errors() {
     guest.join().expect("guest");
 }
 
+/// Asserts a guest that says the command started and then hangs up, which is a guest that
+/// died while the command ran, is an error of the exec step, not an end. Catches a lost
+/// connection after the start taken for the command's exit.
+#[test]
+fn a_connection_that_breaks_after_the_command_started_is_an_exec_error() {
+    let r = Rig::new();
+    r.booted();
+    let guest = spawn_guest(&r, |mut s| {
+        recv(&mut s);
+        send(&mut s, &ready());
+        recv(&mut s);
+        send(&mut s, &GuestMsg::Started { pid: 5 });
+    });
+    r.driver.wait_ready(&r.vm).expect("ready");
+    let err = err_of(r.driver.run_command(&r.vm, &shell("x")));
+    assert!(err.starts_with("VM run-1: exec failed: "), "{err}");
+    guest.join().expect("guest");
+}
+
 /// Asserts a kill sent while the command runs reaches the guest as `Kill`, and a kill before
 /// the command runs makes it return `Killed` and run nothing. Catches a kill that waits for
 /// the command it is meant to end.
@@ -174,6 +193,37 @@ fn kill_ends_the_running_command_and_marks_the_vm() {
         Ok(ExecEnd::Killed)
     );
     r.driver.kill(&VmName::new("unknown").expect("name"));
+}
+
+/// Asserts a kill that lands after the driver looked at the kill mark but before the guest
+/// started the command, which the guest ignores, is sent again once the guest says the
+/// command started: the guest receives `Kill` twice and the command ends `Killed`. Catches
+/// a kill lost in the gap before the command starts, which would let it run to its timeout.
+#[test]
+fn a_kill_before_the_command_started_is_repeated_when_it_has() {
+    let r = Rig::new();
+    r.booted();
+    let stream = UnixStream::connect(r.layout().root_file("v.sock_5002")).expect("connect");
+    std::thread::scope(|scope| {
+        let guest = scope.spawn(|| {
+            let mut s = stream;
+            recv(&mut s);
+            send(&mut s, &ready());
+            recv(&mut s);
+            // The kill arrives while the guest has not yet answered the request.
+            r.driver.kill(&r.vm);
+            send(&mut s, &GuestMsg::Started { pid: 5 });
+            assert_eq!(recv(&mut s), HostMsg::Kill);
+            assert_eq!(recv(&mut s), HostMsg::Kill);
+            send(&mut s, &exited(End::Killed));
+        });
+        r.driver.wait_ready(&r.vm).expect("ready");
+        assert_eq!(
+            r.driver.run_command(&r.vm, &shell("sleep 99")),
+            Ok(ExecEnd::Killed)
+        );
+        guest.join().expect("guest");
+    });
 }
 
 /// Asserts a guest that refuses the token and one that hangs up are not ready. Catches a

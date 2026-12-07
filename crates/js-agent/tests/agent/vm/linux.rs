@@ -5,18 +5,26 @@
 //! [`Spy::vanishing`] copies (a plain directory that still holds a file stands for a cgroup
 //! `rmdir` refuses).
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use js_agent::crun::{CgroupSettings, CgroupSource, Seams};
 use js_agent::lifecycle::{RunHandle, Runtime, Status};
-use js_agent::vm::{VmCgroups, VmPlatform, VmRuntime};
+use js_agent::vm::check::{CgroupPlace, VmHostFacts as _};
+use js_agent::vm::{
+    Provision, VMM_ALLOWANCE_MIB, VmCgroups, VmPlatform, VmRuntime, VmSettings, with_vms,
+};
+use js_agent::{Machine as _, System};
 use js_agent_wire::refusal;
 use js_vm_lease::fake::{Call, FakeDriver};
 use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
 
 use super::{ended, spec, vm};
+use crate::jobs::fake::FakeMachine;
+use crate::lifecycle::fake::{FakeRuntime, Log, ManualClock};
 use crate::support::Scratch;
 
 /// A grace far above what a fake guest takes to end its command once killed.
@@ -539,4 +547,167 @@ fn a_stop_with_a_grace_ends_a_held_run_in_its_lease() {
     );
     rt.remove(&id).unwrap();
     assert!(!lease_of(&dir, "run-1").exists());
+}
+
+/// A writer the test's subscriber writes every log line into.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Asserts that a lease cgroup that cannot be killed (its `cgroup.kill` is a directory, so the
+/// write fails) is logged as a warning naming the lease and the failed write, and that the
+/// reclaim of the VM it holds goes on: the stop and the destroy are asked, the lease is removed
+/// and the VM is reported destroyed. Catches a kill failure that is dropped without a word,
+/// and one that stops the reclaim of the VM.
+#[test]
+fn a_lease_that_cannot_be_killed_is_logged_and_the_reclaim_goes_on() {
+    let dir = Scratch::new("vm-linux-kill-warn");
+    let driver = Arc::new(FakeDriver::new().leaving(&[vm("old-1")]));
+    let lease = lease_of(&dir, "old-1");
+    std::fs::create_dir_all(lease.join("cgroup.kill")).unwrap();
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+
+    let lines = tracing::subscriber::with_default(subscriber, || rt.reclaim());
+
+    assert_eq!(
+        lines,
+        ["vm: destroyed the VM old-1 an earlier process left"]
+    );
+    assert_eq!(driver.steps_of(&vm("old-1")), [Step::Stop, Step::Destroy]);
+    assert!(!lease.exists());
+    let logged = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        logged.contains(
+            "the VM's lease cgroup was not killed: write cgroup.kill: Is a directory (os error 21)"
+        ),
+        "{logged}"
+    );
+    assert!(
+        logged.contains(&format!("lease={}", lease.display())),
+        "{logged}"
+    );
+}
+
+/// Asserts that a start whose lease directory is already there and cannot be removed (a file
+/// stays in it) is refused with both failures in one message, the make's and the removal's, with
+/// no VM call, no slot kept and the directory left as it was. Catches a failed make that hides
+/// the cgroup it left behind, and a start that goes on over a lease it did not make.
+#[test]
+fn a_lease_that_exists_and_cannot_be_cleaned_up_names_both_failures() {
+    let dir = Scratch::new("vm-linux-leftlease");
+    let driver = Arc::new(FakeDriver::new());
+    let lease = lease_of(&dir, "run-1");
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform(&dir));
+    std::fs::create_dir_all(&lease).unwrap();
+    std::fs::write(lease.join("cgroup.procs"), "").unwrap();
+
+    let refused = rt.create_and_start(&spec("run-1", &["x"])).unwrap_err();
+
+    let at = lease.display();
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "make the lease cgroup {at}: File exists (os error 17); \
+             remove cgroup {at}: Directory not empty (os error 39)"
+        )
+    );
+    assert!(!rt.holds(&RunHandle("run-1".to_owned())));
+    assert_eq!(rt.slots().free(), 2);
+    assert_eq!(driver.calls(), Vec::<Call>::new());
+    assert!(lease.join("cgroup.procs").is_file());
+}
+
+/// Asserts that the VM runtime `with_vms` makes for settings that carry a Linux host's provision
+/// has the provision's lease cgroups and a slot for each schedulable whole CPU: with 1000
+/// thousandths one VM is booted, in a lease of the provision's mount, with the VMM's allowance
+/// taken off its memory, and a second is refused naming the count and makes no lease. Catches a
+/// Linux runtime made without cgroups or with a Mac's two slots.
+#[test]
+fn the_vm_runtime_of_a_linux_host_is_made_from_its_provision() {
+    let dir = Scratch::new("vm-linux-provision");
+    let mount = dir.path("cgroup");
+    std::fs::create_dir_all(mount.join("actions")).unwrap();
+    let binary = dir.write("js-vmm", "#!/bin/sh\n", 0o755);
+    let store = dir.path("vm-store");
+    std::fs::create_dir_all(store.join("base")).unwrap();
+    let provision = Provision {
+        cgroup_mount: mount,
+        cgroup_parent: "/actions".to_owned(),
+        cpu_millis: 0,
+    };
+    let settings = VmSettings::new(Some(&binary), Some(&store))
+        .unwrap()
+        .unwrap()
+        .with_provision(provision)
+        .sized_for(1000);
+    let driver = Arc::new(FakeDriver::new().holding());
+    let machine = FakeMachine::new().with_vms(&driver);
+    let other = FakeRuntime::new(&Log::default(), &ManualClock::default());
+    let mut rt = with_vms(&machine, Some(&settings), Box::new(other)).unwrap();
+
+    let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
+    driver.wait_for(&vm("run-1"), Step::Exec);
+    let lease = lease_of(&dir, "run-1");
+    assert!(driver.calls().contains(&Call::Boot(
+        vm("run-1"),
+        VmSize {
+            cpus: 2,
+            memory_mib: 1025 - VMM_ALLOWANCE_MIB
+        },
+        Some(lease.join("vmm"))
+    )));
+    let refused = rt.create_and_start(&spec("run-2", &["x"])).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "all 1 VM slots are in use: another VM is refused, never queued"
+    );
+    assert!(!lease_of(&dir, "run-2").exists());
+    driver.finish(&vm("run-1"));
+    assert_eq!(ended(rt.as_mut(), &driver, &id), super::runtime_exit(0));
+    let _ = rt.remove(&id);
+}
+
+/// Asserts that the real system machine's VM host reads the cgroups the machine's crun runtime
+/// is given: fixed cgroup settings come back as the place the start check reads. Catches a start
+/// check that reads one cgroup while the runtime sets up another.
+#[test]
+fn the_system_machines_vm_host_places_the_cgroups_of_its_crun_runtime() {
+    let dir = Scratch::new("vm-linux-host");
+    let mount = dir.path("cgroup");
+    let cgroups = CgroupSource::Fixed(CgroupSettings {
+        mount: mount.clone(),
+        root: "/unit".to_owned(),
+        actions: "/unit/actions".to_owned(),
+    });
+    let machine = System::new().with_crun(Seams {
+        cgroups,
+        ..Seams::default()
+    });
+
+    assert_eq!(
+        machine.vm_host().cgroups(),
+        Ok(CgroupPlace {
+            mount,
+            root: "/unit".to_owned(),
+            actions: "/unit/actions".to_owned(),
+        })
+    );
 }

@@ -25,24 +25,23 @@ pub(crate) const DIAL_ATTEMPTS: u32 = 60;
 /// little later time to start.
 pub(crate) const DIAL_PAUSE: Duration = Duration::from_millis(500);
 
+/// Binds a Unix socket path, as [`serve::bind`] does.
+pub(crate) type Bind = Box<dyn Fn(&Path) -> Result<UnixListener, String>>;
+
 /// How the agent reaches the host and waits between tries.
-pub(crate) struct Links<B, D, P> {
+///
+/// The three are trait objects, so that `serve` is one function whatever a test or the real
+/// guest puts in them.
+pub(crate) struct Links {
     /// Binds the Unix socket of the `--unix-socket` transport.
-    pub(crate) bind: B,
+    pub(crate) bind: Bind,
     /// Dials the port of the host.
-    pub(crate) dial: D,
+    pub(crate) dial: Box<dyn FnMut(u32) -> io::Result<UnixStream>>,
     /// Waits [`DIAL_PAUSE`] between two tries.
-    pub(crate) pause: P,
+    pub(crate) pause: Box<dyn FnMut()>,
 }
 
-/// The links of a real guest, as function pointers.
-pub(crate) type RealLinks = Links<
-    fn(&Path) -> Result<UnixListener, String>,
-    fn(u32) -> io::Result<UnixStream>,
-    Box<dyn FnMut()>,
->;
-
-impl RealLinks {
+impl Links {
     /// The links of a real guest.
     pub(crate) fn real() -> Self {
         Self::real_pausing(DIAL_PAUSE)
@@ -51,8 +50,8 @@ impl RealLinks {
     /// The links of a real guest that waits `pause` between two dials.
     pub(crate) fn real_pausing(pause: Duration) -> Self {
         Links {
-            bind: serve::bind,
-            dial: vsock::connect_host,
+            bind: Box::new(serve::bind),
+            dial: Box::new(vsock::connect_host),
             pause: Box::new(move || std::thread::sleep(pause)),
         }
     }
@@ -64,18 +63,12 @@ impl RealLinks {
 /// # Errors
 /// A disk could not be mounted or formatted, the host could not be reached or the socket
 /// not bound, or the reboot could not be started.
-pub(crate) fn serve<S, B, D, P>(
-    system: &S,
+pub(crate) fn serve(
+    system: &dyn GuestSystem,
     args: ServeArgs,
     token: [u8; TOKEN_LEN],
-    links: &mut Links<B, D, P>,
-) -> Result<(), String>
-where
-    S: GuestSystem,
-    B: Fn(&Path) -> Result<UnixListener, String>,
-    D: FnMut(u32) -> io::Result<UnixStream>,
-    P: FnMut(),
-{
+    links: &mut Links,
+) -> Result<(), String> {
     prepare_disks(system, &args)?;
     match args.transport {
         Transport::Unix(socket) => {
@@ -101,7 +94,7 @@ where
 
 /// Mounts the inputs disk read-only, then formats the outputs disk and mounts it
 /// read-write, each when its device was given. Nothing dials before both are done.
-fn prepare_disks<S: GuestSystem>(system: &S, args: &ServeArgs) -> Result<(), String> {
+fn prepare_disks(system: &dyn GuestSystem, args: &ServeArgs) -> Result<(), String> {
     if let Some(disk) = &args.inputs_disk {
         system
             .mount(disk, &args.inputs, true)
@@ -120,11 +113,11 @@ fn prepare_disks<S: GuestSystem>(system: &S, args: &ServeArgs) -> Result<(), Str
 
 /// Dials with `dial` up to `attempts` times, calling `pause` between two tries, and returns
 /// the first connection or the last error.
-fn dial_retrying<T>(
-    dial: &mut dyn FnMut() -> io::Result<T>,
+fn dial_retrying(
+    dial: &mut dyn FnMut() -> io::Result<UnixStream>,
     pause: &mut dyn FnMut(),
     attempts: u32,
-) -> io::Result<T> {
+) -> io::Result<UnixStream> {
     let mut tried = 1;
     loop {
         match dial() {
@@ -143,7 +136,7 @@ fn dial_retrying<T>(
 /// reboots. A sync or an unmount that fails is reported and the reboot still runs, since
 /// the reboot unmounts what is left and a guest that stays up would hold the host's wait
 /// for the VM to end until its limit.
-fn end_boot<S: GuestSystem>(system: &S, outputs: &Path) -> Result<(), String> {
+fn end_boot(system: &dyn GuestSystem, outputs: &Path) -> Result<(), String> {
     if let Err(e) = system.sync() {
         eprintln!("kbf-guest: sync: {e}");
     }

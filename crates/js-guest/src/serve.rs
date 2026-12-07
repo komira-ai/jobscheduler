@@ -88,7 +88,7 @@ fn serve_here(args: ServeArgs, token: [u8; TOKEN_LEN]) -> Result<(), String> {
         &crate::guest_system::CommandSystem(crate::guest_system::Processes),
         args,
         token,
-        &mut crate::serve_linux::RealLinks::real(),
+        &mut crate::serve_linux::Links::real(),
     )
 }
 

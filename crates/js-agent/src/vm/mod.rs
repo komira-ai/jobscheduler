@@ -71,13 +71,6 @@ pub struct VmSlots {
     held: Arc<Mutex<usize>>,
 }
 
-impl Default for VmSlots {
-    /// [`VM_SLOTS`] slots.
-    fn default() -> Self {
-        Self::new(VM_SLOTS)
-    }
-}
-
 impl VmSlots {
     /// A gate of `count` slots, all free.
     pub fn new(count: usize) -> Self {

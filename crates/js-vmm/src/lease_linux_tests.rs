@@ -276,6 +276,39 @@ fn boot_without_a_cgroup_enters_and_checks_none() {
     );
 }
 
+/// Asserts the whole sequence of host calls of a clone, a boot with a cgroup and a stop of a
+/// running Firecracker: the order, the paths and the pid. Catches a call dropped, repeated or
+/// made on another file, which the tests of one call each do not see.
+#[test]
+fn a_clone_a_boot_and_a_stop_call_the_host_in_one_order() {
+    let r = Rig::new();
+    r.booted();
+    assert_eq!(r.driver.stop(&r.vm), Ok(()));
+    let (run, root) = (r.layout().run(), r.layout().root());
+    let want = vec![
+        Ev::Mkfs(run.join(OVERLAY), None),
+        Ev::Enter(Rig::cgroup()),
+        Ev::User,
+        Ev::Token,
+        Ev::Mkfs(run.join(INPUTS_IMAGE), Some(run.join(INPUTS_DIR))),
+        Ev::Chown(root.join(OVERLAY)),
+        Ev::Chown(root.join(SEED)),
+        Ev::Chown(root.join(INPUTS_IMAGE)),
+        Ev::Chown(root.join(OUTPUTS)),
+        Ev::Chown(root.join(VM_JSON)),
+        Ev::Chown(root.clone()),
+        Ev::Chown(root.join("v.sock_5002")),
+        Ev::Jailer(r.jailer_argv()),
+        Ev::CgroupOf(Some(PID)),
+        Ev::CgroupOf(None),
+        Ev::Alive(PID),
+        Ev::Kill(PID),
+        Ev::Alive(PID),
+        Ev::Remove(r.layout().jail()),
+    ];
+    assert_eq!(r.host().events(), want);
+}
+
 /// Asserts a Firecracker whose cgroup is not the helper's makes the boot fail with the
 /// text `vm-clone-failed`, SIGKILLs it and deletes the jail, so nothing of the VM runs or
 /// stays. Catches a VMM that escaped the lease's cgroup and goes on running unbooked.
@@ -856,3 +889,6 @@ fn shell(script: &str) -> ExecRequest {
 
 #[path = "lease_linux_guest_tests.rs"]
 mod guest;
+
+#[path = "lease_linux_error_tests.rs"]
+mod errors;

@@ -51,8 +51,9 @@ mod linux {
             (cpu_millis, memory_bytes): (u64, u64),
         ) -> Result<Self, String> {
             let lease = Self::named(cgroups, name);
-            let booking = Resources::new(cpu_millis, memory_bytes, 0, None)
-                .map_err(|why| format!("the VM's booking is not valid: {why}"))?;
+            let booking = Resources::default()
+                .with_cpu_millis(cpu_millis)
+                .with_memory_bytes(memory_bytes);
             if let Err(why) = lease.cgroup.create_with(&booking, None, LeasePolicy::Vm) {
                 let cleaned = lease.remove();
                 let left = cleaned.err().map(|e| format!("; {e}")).unwrap_or_default();

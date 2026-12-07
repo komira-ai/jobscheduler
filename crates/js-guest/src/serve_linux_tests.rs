@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -180,7 +180,10 @@ fn guest_messages(bytes: &[u8]) -> Vec<(GuestMsg, usize)> {
 
 /// A dial that hands out `streams` in order and logs each try to `log`; once they are
 /// used up it fails.
-fn dialing(streams: Vec<UnixStream>, log: &Log) -> impl FnMut(u32) -> io::Result<UnixStream> {
+fn dialing(
+    streams: Vec<UnixStream>,
+    log: &Log,
+) -> impl FnMut(u32) -> io::Result<UnixStream> + use<> {
     let log = Rc::clone(log);
     let mut streams = VecDeque::from(streams);
     move |port| {
@@ -191,19 +194,29 @@ fn dialing(streams: Vec<UnixStream>, log: &Log) -> impl FnMut(u32) -> io::Result
     }
 }
 
+/// A bind that fails with `message`.
+fn failing_bind(message: &'static str) -> Bind {
+    Box::new(move |_| Err(message.to_owned()))
+}
+
+/// A pause that adds one to `pauses` each time it is called.
+fn counting(pauses: &Rc<Cell<u32>>) -> Box<dyn FnMut()> {
+    let pauses = Rc::clone(pauses);
+    Box::new(move || pauses.set(pauses.get() + 1))
+}
+
 /// Serves `args` over a vsock dial that hands out `streams`; the pauses are counted.
 fn serve_dialed(
-    system: &impl GuestSystem,
+    system: &dyn GuestSystem,
     args: ServeArgs,
     streams: Vec<UnixStream>,
     log: &Log,
     pauses: &Rc<Cell<u32>>,
 ) -> Result<(), String> {
-    let pauses = Rc::clone(pauses);
     let mut links = Links {
-        bind: |_: &Path| Err("no socket in a vsock boot".to_owned()),
-        dial: dialing(streams, log),
-        pause: move || pauses.set(pauses.get() + 1),
+        bind: failing_bind("no socket in a vsock boot"),
+        dial: Box::new(dialing(streams, log)),
+        pause: counting(pauses),
     };
     serve(system, args, TOKEN, &mut links)
 }
@@ -394,9 +407,9 @@ fn the_unix_socket_is_served_and_never_rebooted() {
     let log = Log::default();
     let system = Fake::new(&log);
     let mut links = Links {
-        bind: |_: &Path| listener.try_clone().map_err(|e| e.to_string()),
-        dial: |_: u32| Err(io::Error::other("a Unix socket is not dialed")),
-        pause: || {},
+        bind: Box::new(move |_| Ok(listener.try_clone().expect("clone"))),
+        dial: Box::new(dialing(vec![], &log)),
+        pause: counting(&Rc::default()),
     };
     serve(&system, boot.args.clone(), TOKEN, &mut links).expect("served");
 
@@ -415,9 +428,9 @@ fn a_unix_socket_that_cannot_be_bound_is_reported() {
     let log = Log::default();
     let system = Fake::new(&log);
     let mut links = Links {
-        bind: |_: &Path| Err("binding failed".to_owned()),
-        dial: |_: u32| Err(io::Error::other("unused")),
-        pause: || {},
+        bind: failing_bind("binding failed"),
+        dial: Box::new(dialing(vec![], &log)),
+        pause: counting(&Rc::default()),
     };
     let err = serve(&system, boot.args, TOKEN, &mut links).expect_err("no socket");
     assert_eq!(err, "binding failed");
@@ -430,25 +443,31 @@ fn a_unix_socket_that_cannot_be_bound_is_reported() {
 /// host may listen a little later than the guest starts).
 #[test]
 fn dialing_is_retried_a_bounded_number_of_times() {
+    let (connection, mut peer) = UnixStream::pair().expect("pair");
+    let mut connection = Some(connection);
     let mut failures = 2;
     let mut pauses = 0;
-    let got = dial_retrying(
+    let mut got = dial_retrying(
         &mut || {
             if failures > 0 {
                 failures -= 1;
                 Err(io::Error::other("not yet"))
             } else {
-                Ok("connected")
+                Ok(connection.take().expect("dialed once"))
             }
         },
         &mut || pauses += 1,
         5,
-    );
-    assert_eq!(got.expect("third try"), "connected");
+    )
+    .expect("third try");
     assert_eq!(pauses, 2);
+    got.write_all(b"up").expect("write");
+    let mut said = [0u8; 2];
+    peer.read_exact(&mut said).expect("read");
+    assert_eq!(&said, b"up");
 
     let (mut tries, mut pauses) = (0, 0);
-    let err = dial_retrying::<()>(
+    let err = dial_retrying(
         &mut || {
             tries += 1;
             Err(io::Error::other(format!("refused {tries}")))
@@ -469,8 +488,8 @@ fn dialing_is_retried_a_bounded_number_of_times() {
 /// functions, a `bind` that swallows its error, and a pause that never returns.
 #[test]
 fn the_real_links_bind_dial_and_pause() {
-    let _guest = RealLinks::real();
-    let mut links = RealLinks::real_pausing(Duration::ZERO);
+    let _guest = Links::real();
+    let mut links = Links::real_pausing(Duration::ZERO);
 
     let dir = TestDir::under(std::env::temp_dir(), "kg-links");
     let socket = dir.join("s");
@@ -480,9 +499,9 @@ fn the_real_links_bind_dial_and_pause() {
     assert!(err.starts_with("binding "), "{err}");
     drop(listener);
 
-    match (links.dial)(5002) {
-        Ok(stream) => drop(stream),
-        Err(e) => assert!(e.raw_os_error().is_some(), "{e}"),
-    }
+    // `None` is a connection, `Some(Some(errno))` a refusal by the kernel; an error with no
+    // `errno` (`Some(None)`) is neither and is what fails.
+    let outcome = (links.dial)(5002).err().map(|e| e.raw_os_error());
+    assert_ne!(outcome, Some(None));
     (links.pause)();
 }

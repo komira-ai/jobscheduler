@@ -64,6 +64,18 @@ pub struct Script {
     pub remove_fails: Option<PathBuf>,
     /// The `mkfs_ext4` of an image whose path ends with this fails.
     pub mkfs_fails: Option<&'static str>,
+    /// Whether `kill9` fails.
+    pub kill_fails: bool,
+    /// Whether `token` fails.
+    pub token_fails: bool,
+    /// Whether `enter_cgroup` fails.
+    pub enter_fails: bool,
+    /// Whether the cgroup of Firecracker cannot be read.
+    pub theirs_unreadable: bool,
+    /// Whether the cgroup of the helper cannot be read.
+    pub ours_unreadable: bool,
+    /// A `chown` of a path ending with this fails.
+    pub chown_fails: Option<&'static str>,
 }
 
 /// The fake host.
@@ -91,6 +103,12 @@ impl FakeHost {
                 kill_works: true,
                 remove_fails: None,
                 mkfs_fails: None,
+                kill_fails: false,
+                token_fails: false,
+                enter_fails: false,
+                theirs_unreadable: false,
+                ours_unreadable: false,
+                chown_fails: None,
             }),
             clock: Arc::new(FakeClock::default()),
             killed: Mutex::new(false),
@@ -131,21 +149,23 @@ impl VmHost for FakeHost {
             return Err(why.clone());
         }
         if script.pid_file {
-            let base = flag_of(argv, "--chroot-base-dir").ok_or("no base dir")?;
-            let id = flag_of(argv, "--id").ok_or("no id")?;
+            let base = flag_of(argv, "--chroot-base-dir").expect("the jailer has a chroot base");
+            let id = flag_of(argv, "--id").expect("the jailer has an id");
             let root = Path::new(base).join("firecracker").join(id).join("root");
-            std::fs::write(root.join(PID_FILE), format!("{PID}\n"))
-                .map_err(|e| format!("pid file: {e}"))?;
+            std::fs::write(root.join(PID_FILE), format!("{PID}\n")).expect("write the pid file");
         }
         Ok(())
     }
 
     fn cgroup_of(&self, pid: Option<u32>) -> io::Result<String> {
         self.note(Ev::CgroupOf(pid));
-        Ok(match pid {
-            Some(_) => lock(&self.script).theirs.clone(),
-            None => OURS.to_owned(),
-        })
+        let script = lock(&self.script);
+        match pid {
+            Some(_) if script.theirs_unreadable => Err(io::ErrorKind::NotFound.into()),
+            None if script.ours_unreadable => Err(io::ErrorKind::NotFound.into()),
+            Some(_) => Ok(script.theirs.clone()),
+            None => Ok(OURS.to_owned()),
+        }
     }
 
     fn alive(&self, pid: u32) -> bool {
@@ -165,19 +185,26 @@ impl VmHost for FakeHost {
 
     fn kill9(&self, pid: u32) -> io::Result<()> {
         self.note(Ev::Kill(pid));
-        *lock(&self.killed) = lock(&self.script).kill_works;
+        let script = lock(&self.script);
+        if script.kill_fails {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        }
+        *lock(&self.killed) = script.kill_works;
         Ok(())
     }
 
     fn enter_cgroup(&self, dir: &Path) -> io::Result<()> {
         self.note(Ev::Enter(dir.to_owned()));
+        if lock(&self.script).enter_fails {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        }
         Ok(())
     }
 
     fn mkfs_ext4(&self, image: &Path, from: Option<&Path>) -> Result<(), String> {
         self.note(Ev::Mkfs(image.to_owned(), from.map(Path::to_owned)));
         // The real tool needs the image to exist.
-        std::fs::metadata(image).map_err(|e| format!("no image: {e}"))?;
+        std::fs::metadata(image).expect("the image of a mkfs exists");
         match lock(&self.script).mkfs_fails {
             Some(end) if image.ends_with(end) => Err("mkfs refused".to_owned()),
             _ => Ok(()),
@@ -187,6 +214,11 @@ impl VmHost for FakeHost {
     fn chown(&self, path: &Path, user: VmUser) -> io::Result<()> {
         assert_eq!(user, USER);
         self.note(Ev::Chown(path.to_owned()));
+        if let Some(end) = lock(&self.script).chown_fails
+            && path.ends_with(end)
+        {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        }
         Ok(())
     }
 
@@ -202,6 +234,9 @@ impl VmHost for FakeHost {
 
     fn token(&self) -> io::Result<[u8; TOKEN_LEN]> {
         self.note(Ev::Token);
+        if lock(&self.script).token_fails {
+            return Err(io::Error::other("no entropy"));
+        }
         let mut token = [0; TOKEN_LEN];
         for (i, b) in token.iter_mut().enumerate() {
             *b = u8::try_from(i).unwrap_or(0).wrapping_mul(7).wrapping_add(3);

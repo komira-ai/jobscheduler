@@ -714,3 +714,42 @@ fn on_linux_only_the_lease_mode_runs_without_a_system() {
     assert_eq!(out, "");
     assert!(err.contains("`vm-run` needs macOS"), "{err}");
 }
+
+/// Asserts that on Linux the lease mode is served the same when the caller passes a
+/// `System` as when it passes none: input that ends at once ends with status 0 and nothing
+/// on either stream. Catches a dispatch that serves the lease mode only for a helper
+/// without a `System`, or one that refuses it with the Mac's stub.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_lease_mode_serves_the_linux_driver_when_a_system_is_given() {
+    let store = tmp("app-lease-system");
+    let sys = FakeSystem::new();
+    let (code, out, err) = go(
+        Some(&sys),
+        &["lease", "--store", store.to_str().expect("path")],
+    );
+    assert_eq!(code, OK);
+    assert_eq!(out, "");
+    assert_eq!(err, "");
+}
+
+/// Asserts that every command line names its command as the refusal says it, the lease
+/// mode included. Catches a refusal that names the wrong command.
+#[test]
+fn each_command_names_itself() {
+    for (args, name) in [
+        (vec!["lease", "--store", "/s"], "lease"),
+        (vec!["vm-run", "--spec", "/s"], "vm-run"),
+        (vec!["probe", "g1", "--work-dir", "/w"], "probe"),
+        (vec!["probe-bench", "--work-dir", "/w"], "probe-bench"),
+        (
+            vec![
+                "image", "base", "--ipsw", "x", "--sha256", "y", "--out", "/o",
+            ],
+            "image",
+        ),
+    ] {
+        let cli = Cli::parse_from(std::iter::once("js-vmm").chain(args.iter().copied()));
+        assert_eq!(crate::app::name_of(&cli.command), name);
+    }
+}

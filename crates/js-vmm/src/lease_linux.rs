@@ -226,7 +226,8 @@ impl<H: VmHost> LinuxDriver<H> {
             }
         }
         let config = layout.root_file(VM_JSON);
-        let text = serde_json::to_vec_pretty(&vm_config(size)).map_err(|e| e.to_string())?;
+        // `{:#}` is the pretty form; a JSON value always prints.
+        let text = format!("{:#}", vm_config(size));
         std::fs::write(&config, text).map_err(ctx("write", &config))?;
         host.chown(&config, user).map_err(ctx("chown", &config))?;
         host.chown(&layout.root(), user)
@@ -326,12 +327,16 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
         let made = std::fs::create_dir(layout.run_file(INPUTS_DIR))
             .and_then(|()| make_sparse(&layout.run_file(OVERLAY), OVERLAY_BYTES))
             .and_then(|()| make_sparse(&layout.run_file(OUTPUTS), OUTPUTS_BYTES))
-            .map_err(|e| e.to_string())
-            .and_then(|()| self.host.mkfs_ext4(&layout.run_file(OVERLAY), None));
+            .and_then(|()| {
+                let overlay = layout.run_file(OVERLAY);
+                self.host
+                    .mkfs_ext4(&overlay, None)
+                    .map_err(io::Error::other)
+            });
         if let Err(why) = made {
             // Nothing of the failed clone is left.
             let _ = std::fs::remove_dir_all(&run);
-            return Err(fail(why));
+            return Err(fail(why.to_string()));
         }
         lock(&self.vms).insert(vm.clone(), Arc::new(VmState::default()));
         Ok(())

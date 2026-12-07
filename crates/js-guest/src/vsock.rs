@@ -21,12 +21,17 @@ pub const SOCKADDR_VM_LEN: usize = 16;
 /// The bytes of a `struct sockaddr_vm` for `cid` and `port` on the system this is built
 /// for: [`sockaddr_vm_linux`] on Linux, [`sockaddr_vm_macos`] elsewhere.
 #[must_use]
+#[cfg(target_os = "linux")]
 pub fn sockaddr_vm(cid: u32, port: u32) -> [u8; SOCKADDR_VM_LEN] {
-    if cfg!(target_os = "linux") {
-        sockaddr_vm_linux(cid, port)
-    } else {
-        sockaddr_vm_macos(cid, port)
-    }
+    sockaddr_vm_linux(cid, port)
+}
+
+/// The bytes of a `struct sockaddr_vm` for `cid` and `port` on the system this is built
+/// for: [`sockaddr_vm_linux`] on Linux, [`sockaddr_vm_macos`] elsewhere.
+#[must_use]
+#[cfg(not(target_os = "linux"))]
+pub fn sockaddr_vm(cid: u32, port: u32) -> [u8; SOCKADDR_VM_LEN] {
+    sockaddr_vm_macos(cid, port)
 }
 
 /// The bytes of a macOS `struct sockaddr_vm` for `cid` and `port`. UNCERTAIN: the layout is
@@ -187,11 +192,10 @@ mod tests {
     /// is built for, which the callers (the macOS probes) would not notice off a guest.
     #[test]
     fn the_address_of_this_system_is_its_own_layout() {
-        let own = if cfg!(target_os = "linux") {
-            sockaddr_vm_linux(HOST_CID, 7)
-        } else {
-            sockaddr_vm_macos(HOST_CID, 7)
-        };
+        #[cfg(target_os = "linux")]
+        let own = sockaddr_vm_linux(HOST_CID, 7);
+        #[cfg(not(target_os = "linux"))]
+        let own = sockaddr_vm_macos(HOST_CID, 7);
         assert_eq!(sockaddr_vm(HOST_CID, 7), own);
     }
 
@@ -262,9 +266,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn connect_host_answers_with_a_stream_or_an_error_on_any_host() {
-        match connect_host(5002) {
-            Ok(stream) => drop(stream),
-            Err(e) => assert!(e.raw_os_error().is_some(), "{e}"),
-        }
+        // `None` is a connection, `Some(Some(errno))` a refusal by the kernel; an error with
+        // no `errno` (`Some(None)`) is neither and is what fails.
+        let outcome = connect_host(5002).err().map(|e| e.raw_os_error());
+        assert_ne!(outcome, Some(None));
     }
 }

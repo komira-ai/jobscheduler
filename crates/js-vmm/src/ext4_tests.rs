@@ -280,6 +280,21 @@ fn unreadable_image_is_an_io_error() {
     ));
 }
 
+/// An image file that is not there is an error of the system that says it was being opened.
+///
+/// Catches an open error taken for an empty image, and one that loses what was being done.
+#[test]
+fn a_missing_image_is_an_open_error() {
+    let dir = TestDir::under(std::env::temp_dir(), "ext4");
+    match tail_of(&dir.join("missing.img"), "stdout", 5) {
+        Err(Ext4Error::Io { op, source }) => {
+            assert_eq!(op, "open");
+            assert_eq!(source.kind(), io::ErrorKind::NotFound);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A wrong magic number is named.
 ///
 /// Catches a reader that treats any bytes as a file system.
@@ -346,9 +361,12 @@ fn geometry_fields_are_checked() {
         (0x20, true, 40000, "blocks per group"),
         (0x28, true, 0, "inodes per group"),
         (0x58, false, 100, "inode size"),
+        (0x58, false, 64, "inode size"),
         (0x58, false, 8192, "inode size"),
         (0xFE, false, 48, "group descriptor size"),
         (0xFE, false, 32, "group descriptor size"),
+        (0xFE, false, 16, "group descriptor size"),
+        (0xFE, false, 2048, "group descriptor size"),
         (0x0, true, u32::MAX, "inode count"),
     ] {
         let mut img = image();
@@ -595,6 +613,68 @@ fn extent_node_is_checked() {
     ));
 }
 
+/// An inode whose group descriptor would lie past the end of the image is refused, and the
+/// last inode whose descriptor still fits is not: with 1 KiB blocks, one block and one inode
+/// per group and 1 KiB descriptors, the descriptor of inode 4096 starts where the image ends.
+///
+/// Catches a descriptor read from an offset the image does not have, and an off-by-one in
+/// that bound.
+#[test]
+fn group_descriptor_position_is_checked() {
+    let mut img = image();
+    put32(&mut img, 1024 + 0x18, 0);
+    put32(&mut img, 1024 + 0x20, 1);
+    put32(&mut img, 1024 + 0x28, 1);
+    put16(&mut img, 1024 + 0xFE, 1024);
+    put32(&mut img, 1024, 4096);
+    assert!(matches!(
+        fs(&img).inode_pos(4096),
+        Err(Ext4Error::BadGeometry {
+            field: "group descriptor position",
+            value: 4_194_304
+        })
+    ));
+    assert!(!matches!(
+        fs(&img).inode_pos(4095),
+        Err(Ext4Error::BadGeometry {
+            field: "group descriptor position",
+            ..
+        })
+    ));
+}
+
+/// An image that is cut off while its length is still the whole file system's, here before
+/// the end of its superblock, after its first block and so on, fails each read past the cut
+/// as an error of the system that names what was being read.
+///
+/// Catches a read error taken for data, and one that loses what the reader was doing.
+#[test]
+fn reads_that_fail_past_a_cut_are_io_errors() {
+    let img = image();
+    match Fs::open(&img[..1500], img.len() as u64) {
+        Err(Ext4Error::Io { op, source }) => {
+            assert_eq!(op, "read superblock");
+            assert_eq!(source.kind(), io::ErrorKind::UnexpectedEof);
+        }
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("a superblock past the cut was read"),
+    }
+    let cut = &img[..4096];
+    let fs = Fs::open(cut, img.len() as u64).unwrap();
+    for (result, want) in [
+        (fs.inode_pos(ROOT_INO).map(|_| ()), "read group descriptor"),
+        (fs.read_block(5).map(|_| ()), "read block"),
+    ] {
+        match result {
+            Err(Ext4Error::Io { op, source }) => {
+                assert_eq!(op, want);
+                assert_eq!(source.kind(), io::ErrorKind::UnexpectedEof);
+            }
+            other => panic!("{want}: {other:?}"),
+        }
+    }
+}
+
 /// Move the single extent of `stdout` into a leaf block `FREE_BLOCK` and point a depth-1
 /// root at it through an index entry for logical block `first`.
 fn with_index_node(img: &mut [u8], first: u32) {
@@ -625,6 +705,44 @@ fn extent_index_nodes() {
     let at = inode_at(&img, "stdout") + I_BLOCK;
     put16(&mut img, at + 12 + 4, 32768 + 1);
     assert_eq!(tail(&img, "stdout", 100).unwrap(), (vec![0; 30], false));
+}
+
+/// Of two index entries that both start at or before the block asked for, the one that
+/// starts later is followed, in whichever order they are stored; the other one points
+/// outside the image and would fail the walk if it were followed.
+///
+/// Catches an index walk that follows the first entry it finds, or the last.
+#[test]
+fn the_index_entry_that_starts_nearest_the_block_is_followed() {
+    let orig = image();
+    let start = {
+        let fs = fs(&orig);
+        let inode = fs.inode(ino_of(&orig, "stdout")).unwrap();
+        fs.map(&inode, 0).unwrap().unwrap()
+    };
+    for real_first in [true, false] {
+        let mut img = image();
+        with_index_node(&mut img, 5);
+        let at = inode_at(&img, "stdout") + I_BLOCK;
+        // The leaf maps logical blocks 5 to 14 to the file's own blocks.
+        let leaf = FREE_BLOCK * 4096;
+        put32(&mut img, leaf + 12, 5);
+        put16(&mut img, leaf + 12 + 4, 10);
+        put16(&mut img, at + 2, 2);
+        let (first_slot, second_slot) = (at + 12, at + 24);
+        let (real, bogus) = if real_first {
+            (first_slot, second_slot)
+        } else {
+            (second_slot, first_slot)
+        };
+        img.copy_within(first_slot..first_slot + 12, real);
+        put32(&mut img, bogus, 2);
+        put32(&mut img, bogus + 4, 0xFFFF_FFF0);
+        put16(&mut img, bogus + 8, 0);
+        let fs = fs(&img);
+        let inode = fs.inode(ino_of(&img, "stdout")).unwrap();
+        assert_eq!(fs.map(&inode, 7).unwrap(), Some(start + 2), "{real_first}");
+    }
 }
 
 /// An index node that points outside the image is refused; one that points at itself

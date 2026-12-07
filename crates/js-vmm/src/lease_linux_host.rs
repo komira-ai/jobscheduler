@@ -168,9 +168,8 @@ pub fn mkfs_args(image: &Path, from: Option<&Path>) -> Vec<OsString> {
 
 /// The host this process runs on. The paths of the system files and tools it reads and runs
 /// are fields, so a test points them at a scratch directory or a harmless program.
-#[derive(Debug, Clone)]
 pub struct RealVmHost {
-    passwd: PathBuf,
+    accounts: PathBuf,
     mkfs: PathBuf,
     proc: PathBuf,
 }
@@ -188,11 +187,15 @@ impl RealVmHost {
         Self::with_paths("/etc/passwd".into(), MKFS_EXT4.into(), "/proc".into())
     }
 
-    /// A host reading the account database `passwd`, running the program `mkfs` as
+    /// A host reading the account database `accounts`, running the program `mkfs` as
     /// `mkfs.ext4` and reading process files under `proc`.
     #[must_use]
-    pub fn with_paths(passwd: PathBuf, mkfs: PathBuf, proc: PathBuf) -> Self {
-        Self { passwd, mkfs, proc }
+    pub fn with_paths(accounts: PathBuf, mkfs: PathBuf, proc: PathBuf) -> Self {
+        Self {
+            accounts,
+            mkfs,
+            proc,
+        }
     }
 
     /// The pidfd of `pid` when it is a live Firecracker according to the process files under
@@ -220,8 +223,8 @@ fn failure(what: &str, out: &std::process::Output) -> String {
 
 impl VmHost for RealVmHost {
     fn vm_user(&self) -> Result<VmUser, String> {
-        let text = std::fs::read_to_string(&self.passwd)
-            .map_err(|e| format!("read {}: {e}", self.passwd.display()))?;
+        let text = std::fs::read_to_string(&self.accounts)
+            .map_err(|e| format!("read {}: {e}", self.accounts.display()))?;
         parse_passwd(&text, VM_USER).ok_or_else(|| format!("the user {VM_USER} does not exist"))
     }
 
@@ -421,7 +424,7 @@ mod tests {
     /// answers uid 0 when the account is absent.
     #[test]
     fn the_vm_user_is_read_from_the_hosts_passwd_file() {
-        let dir = scratch("host-passwd");
+        let dir = scratch("host-accounts");
         let host = host_in(&dir);
         let err = host.vm_user().unwrap_err();
         assert!(
@@ -510,7 +513,7 @@ mod tests {
         let dir = scratch("host-cgroup");
         let host = host_in(&dir);
         std::fs::write(dir.join("cgroup.procs"), "").expect("procs");
-        assert_eq!(host.enter_cgroup(&dir).map_err(|e| e.kind()), Ok(()));
+        host.enter_cgroup(&dir).expect("enter the cgroup");
         assert_eq!(
             std::fs::read_to_string(dir.join("cgroup.procs")).expect("read"),
             "0"
@@ -532,7 +535,7 @@ mod tests {
             uid: own.uid(),
             gid: own.gid(),
         };
-        assert_eq!(host.chown(&file, user).map_err(|e| e.kind()), Ok(()));
+        host.chown(&file, user).expect("chown");
         let now = std::fs::metadata(&file).expect("metadata");
         assert_eq!((now.uid(), now.gid()), (user.uid, user.gid));
         assert_eq!(
@@ -550,7 +553,7 @@ mod tests {
         let tree = dir.join("t");
         std::fs::create_dir_all(tree.join("a").join("b")).expect("tree");
         std::fs::write(tree.join("a").join("f"), "x").expect("file");
-        assert_eq!(host.remove_tree(&tree).map_err(|e| e.kind()), Ok(()));
+        host.remove_tree(&tree).expect("remove the tree");
         assert!(!tree.exists());
         assert_eq!(
             host.remove_tree(&tree).unwrap_err().kind(),
@@ -596,7 +599,7 @@ mod tests {
         let host = RealVmHost::new();
         for pid in [std::process::id(), gone_pid(), 0, u32::MAX] {
             assert!(!host.alive(pid), "{pid}");
-            assert_eq!(host.kill9(pid).map_err(|e| e.kind()), Ok(()), "{pid}");
+            assert!(host.kill9(pid).is_ok(), "{pid}");
         }
     }
 
@@ -660,7 +663,7 @@ mod tests {
             .expect("cat");
         let pid = child.id();
         fake_proc(&dir, pid, Some("bash\n"), Some("1 (bash) S 1"));
-        assert_eq!(host.kill9(pid).map_err(|e| e.kind()), Ok(()));
+        host.kill9(pid).expect("kill9");
         assert_eq!(child.try_wait().expect("status"), None);
         fake_proc(
             &dir,
@@ -668,7 +671,7 @@ mod tests {
             Some("firecracker\n"),
             Some("1 (firecracker) S 1"),
         );
-        assert_eq!(host.kill9(pid).map_err(|e| e.kind()), Ok(()));
+        host.kill9(pid).expect("kill9");
         assert_eq!(child.wait().expect("wait").signal(), Some(9));
     }
 }
