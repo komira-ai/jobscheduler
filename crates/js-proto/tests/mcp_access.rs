@@ -102,7 +102,7 @@ fn class_of(method: &MethodDescriptor, access: &ExtensionDescriptor) -> Result<S
 /// Every method of every service in `pool`, in declaration order.
 fn methods(pool: &DescriptorPool) -> Vec<MethodDescriptor> {
     pool.services()
-        .flat_map(|service| service.methods())
+        .flat_map(|service| service.methods().collect::<Vec<_>>())
         .collect()
 }
 
