@@ -40,7 +40,7 @@ fn margined(mib: u64) -> u64 {
 
 /// The curve of `p` for a class booked flat at 4 GiB.
 fn curve(p: &Profile) -> MemoryCurve {
-    MemoryCurve::of(p, 4 * GIB, E).unwrap()
+    MemoryCurve::of((p, &TailSpans::default()), 4 * GIB, E).unwrap()
 }
 
 /// Asserts a job past its class's peak is charged less than flat after it and its peak before:
@@ -183,7 +183,7 @@ fn a_run_that_outlives_the_class_misses_only_if_it_then_rose_above_its_charge() 
 fn a_run_past_128_s_is_walked_to_the_tail_slot() {
     let tailed = series(&[(130, 2000), (10, 8000)]);
     let p = class(&[(&tailed, 24)]);
-    let c = MemoryCurve::of(&p, 16 * GIB, E).unwrap();
+    let c = MemoryCurve::of((&p, &TailSpans::default()), 16 * GIB, E).unwrap();
     assert!(!c.misses(pts(&series(&[(130, 2000), (10, 9000)]))));
     assert!(c.misses(pts(&series(&[(130, 2000), (10, 10_000)]))));
     let base = series(&[(10, 1000), (10, 3000)]);

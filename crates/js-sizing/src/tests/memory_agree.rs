@@ -70,36 +70,58 @@ fn p90_by_run(mut values: Vec<u64>) -> u64 {
     values[rank - 1]
 }
 
-/// What `run` held at `slot` of its age, in MiB: the larger of the slot's two seconds, or (at
-/// [`TAIL_SLOT`]) its peak after 128 s; `None` when it had ended by then.
+/// The seconds of age memory slot `slot` covers, by the layout the charge is judged at: 2 s each
+/// for the 64 start slots, then 32 s each, the last from its start on (`None`: no end).
+fn seconds_of(slot: usize) -> (usize, Option<usize>) {
+    if slot < 64 {
+        return (2 * slot, Some(2 * slot + 2));
+    }
+    let start = 128 + 32 * (slot - 64);
+    (start, (slot + 1 < MEMORY_SLOTS).then_some(start + 32))
+}
+
+/// The memory slot of an age of `ms` milliseconds, by the same layout.
+fn slot_of(ms: u64) -> usize {
+    let secs = usize::try_from(ms / 1_000).unwrap();
+    if secs < 128 {
+        return secs / 2;
+    }
+    (64 + (secs - 128) / 32).min(MEMORY_SLOTS - 1)
+}
+
+/// What `run` held at memory slot `slot` of its age, in MiB: the largest of the slot's seconds
+/// that it lasted; `None` when it had ended by then.
 fn held_at(run: &[u32], slot: usize) -> Option<u64> {
-    let seconds = if slot == TAIL_SLOT {
-        run.get(128..)
-    } else {
-        run.get(2 * slot..run.len().min(2 * slot + 2))
-    };
-    let most = seconds.and_then(|seconds| seconds.iter().max());
+    let (start, end) = seconds_of(slot);
+    let end = end.map_or(run.len(), |end| end.min(run.len()));
+    let most = run.get(start..end).and_then(|seconds| seconds.iter().max());
     most.map(|most| u64::from(*most))
 }
 
-/// What a job of the class of `runs` booked `flat`, whose own slot is the start slot `own`, is
-/// charged at each slot ahead: at each, the 90th percentile by run of what the runs that reached
-/// `own` and were still running there held, with the margin and at most `flat`; 0 where none was.
-fn row_of(runs: &[Vec<u32>], own: usize, flat: u64) -> Vec<u64> {
-    let reached: Vec<&Vec<u32>> = runs.iter().filter(|run| run.len() > 2 * own).collect();
+/// What a job of the class of `runs` booked `flat`, `age_ms` old, is charged at each memory slot
+/// ahead: at each, the most over the slots of its age that slot ahead covers of the 90th
+/// percentile by run of what the runs still running there held, with the margin and at most
+/// `flat` (0 where none was); `flat` at every slot when no run lasted to its own age.
+fn row_of(runs: &[Vec<u32>], age_ms: u64, flat: u64) -> Vec<u64> {
     let at = |slot: usize| {
-        let held: Vec<u64> = reached
-            .iter()
-            .filter_map(|run| held_at(run, slot))
-            .collect();
+        let held: Vec<u64> = runs.iter().filter_map(|run| held_at(run, slot)).collect();
         if held.is_empty() {
-            return 0;
+            return None;
         }
-        margined(p90_by_run(held)).min(flat)
+        Some(margined(p90_by_run(held)).min(flat))
     };
-    (0..CURVE_SLOTS)
-        .map(|k| at((own + k).min(TAIL_SLOT)))
-        .collect()
+    if at(slot_of(age_ms)).is_none() {
+        return vec![flat; MEMORY_SLOTS];
+    }
+    let ahead = |k: usize| {
+        let (start, end) = seconds_of(k);
+        let from = slot_of(age_ms + 1_000 * start as u64);
+        let to = end.map_or(MEMORY_SLOTS - 1, |end| {
+            slot_of(age_ms + 1_000 * end as u64 - 1)
+        });
+        (from..=to).filter_map(at).max().unwrap_or(0)
+    };
+    (0..MEMORY_SLOTS).map(ahead).collect()
 }
 
 /// Asserts that the class's booking is its age-0 row at every slot, each slot the 90th percentile
@@ -119,12 +141,14 @@ fn the_age0_row_is_the_booking_wherever_a_kept_run_reached_the_slot() {
     let tail_p90 = p90_by_run(tail_peaks);
     assert_eq!(tail_p90, 3_072);
     assert_eq!(expected[TAIL_SLOT], margined(tail_p90));
-    let shadow = MemoryCurve::of(&p, FLAT, E).unwrap();
-    let booked = MemoryCurve::from_first_run(&p, FLAT, E).unwrap();
+    let shadow = MemoryCurve::of((&p, &TailSpans::default()), FLAT, E).unwrap();
+    let booked = MemoryCurve::from_first_run((&p, &TailSpans::default()), FLAT, E).unwrap();
     for curve in [&shadow, &booked] {
-        let booking: Vec<u64> = (0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect();
-        for slot in 0..CURVE_SLOTS {
+        let booking: Vec<u64> = (0..MEMORY_SLOTS).map(|slot| curve.booking(slot)).collect();
+        for slot in 0..=TAIL_SLOT {
             assert!(curve.reach(slot) > 0, "slot {slot}");
+        }
+        for slot in 0..MEMORY_SLOTS {
             assert_eq!(booking[slot], expected[slot], "slot {slot}");
         }
         assert_eq!(curve.ahead(0), expected);
@@ -143,39 +167,38 @@ fn a_slot_few_or_no_runs_reached_is_booked_as_a_job_at_age_0_is_charged() {
     let base = series(&[(10, 1000), (10, 3000)]);
     let long = series(&[(10, 1000), (10, 3000), (10, 1500)]);
     let runs = [vec![base; 24], vec![long; 2]].concat();
-    let curve = MemoryCurve::from_first_run(&class(&runs), 4 * GIB, E).unwrap();
+    let curve =
+        MemoryCurve::from_first_run((&class(&runs), &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!((curve.reach(12), curve.reach(15)), (2, 0));
     assert_eq!(curve.booking(12), margined(1500));
     assert_eq!(curve.booking(15), 0);
     assert_eq!(curve.booking(TAIL_SLOT), 0);
-    let booking: Vec<u64> = (0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect();
+    let booking: Vec<u64> = (0..MEMORY_SLOTS).map(|slot| curve.booking(slot)).collect();
     assert_eq!(booking, row_of(&runs, 0, 4 * GIB));
     assert_eq!(curve.ahead(0), booking);
 }
 
 /// Asserts that a running job of the class is projected at each slot ahead as it is charged
 /// there, the 90th percentile by run of what the runs that reached its age and were still
-/// running held: at every age from its start to 20 s (on a slot's edge and partway into one) and
-/// at 100 s (past the short runs); and in its tail, at 130 s and 950 s, its remaining maximum,
-/// the 3 GiB of the runs past 128 s with the margin, at every slot. Catches a projection by the
-/// load-weighted booking of the slot the job will be in, a job's own slot read as the slot it
-/// will be in, and a job in its tail projected at the tail's booking instead of its remaining
-/// maximum.
+/// running held, the most over the ages each slot ahead covers: at every age from its start to
+/// 20 s (on a slot's edge and partway into one, where a slot ahead covers two slots of its age),
+/// at 100 s (past the short runs), and in its tail at 130 s (the twenty runs past 128 s for the
+/// span they share, then the two that last to 900 s) and at 950 s (past every run: the flat
+/// booking at every slot); its remaining maximum stays the 3 GiB of the runs past 128 s with the
+/// margin. Catches a projection by the load-weighted booking of the slot the job will be in, a
+/// job's own slot read as the slot it will be in, a job partway into a slot charged its figure
+/// there alone, and a job in its tail charged one figure at every slot ahead.
 #[test]
 fn a_running_job_is_projected_as_its_row_ahead_at_every_slot() {
     let runs = seen();
-    let curve = MemoryCurve::of(&class(&runs), FLAT, E).unwrap();
-    let ages = (0..=20_000).step_by(500).chain([100_000]);
+    let curve = MemoryCurve::of((&class(&runs), &TailSpans::default()), FLAT, E).unwrap();
+    let ages = (0..=20_000).step_by(500).chain([100_000, 130_000, 950_000]);
     for age in ages {
-        let own = usize::try_from(age / 2_000).unwrap();
-        let expected = row_of(&runs, own, FLAT);
-        let projected: Vec<u64> = (0..CURVE_SLOTS).map(|k| curve.charge(age, k)).collect();
+        let expected = row_of(&runs, age, FLAT);
+        let projected: Vec<u64> = (0..MEMORY_SLOTS).map(|k| curve.charge(age, k)).collect();
         assert_eq!(projected, expected, "age {age}");
         assert_eq!(curve.ahead(age), expected, "age {age}");
     }
-    for age in [130_000, 950_000] {
-        let projected: Vec<u64> = (0..CURVE_SLOTS).map(|k| curve.charge(age, k)).collect();
-        assert_eq!(projected, vec![margined(3_072); CURVE_SLOTS], "age {age}");
-        assert_eq!(curve.remaining_max(age), margined(3_072));
-    }
+    assert_eq!(row_of(&runs, 950_000, FLAT), vec![FLAT; MEMORY_SLOTS]);
+    assert_eq!(curve.remaining_max(130_000), margined(3_072));
 }

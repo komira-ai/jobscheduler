@@ -194,6 +194,7 @@ mod run;
 mod store;
 mod stored;
 mod summary;
+mod tail_spans;
 #[cfg(test)]
 mod tests;
 
@@ -216,12 +217,15 @@ pub use store::{
     CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,
 };
-pub use stored::{StoredClass, StoredMemoryChecks};
+pub use stored::{StoredClass, StoredMemoryChecks, StoredTailSpans};
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,
     MIXED_RATIO, N_MIN, RAISE_ONLY_DAYS, Summary, TAIL_MIN_PEAKS, TAIL_PERMILLE, TAIL_RATIO,
     floor_ceiling, kill_floor,
+};
+pub use tail_spans::{
+    MEMORY_SLOTS, TAIL_SPAN_SECS, TAIL_SPANS, TailSpans, memory_slot, memory_slot_ms, tail_spans_of,
 };
 
 /// One mebibyte.

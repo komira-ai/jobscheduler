@@ -83,13 +83,13 @@ fn mixed() -> Profile {
 fn a_mixed_class_charges_a_new_job_what_most_runs_held_and_rises_once_they_end() {
     let p = mixed();
     assert_eq!(p.runs(), 64);
-    let c = MemoryCurve::from_first_run(&p, 64 * GIB, E).unwrap();
+    let c = MemoryCurve::from_first_run((&p, &TailSpans::default()), 64 * GIB, E).unwrap();
     assert_eq!(c.age0(), margined(3_000));
     assert_eq!(c.remaining_max(28_000), margined(3_000));
     assert_eq!(c.remaining_max(30_000), margined(40_960));
     assert_eq!(c.remaining_max(130_000), margined(40_960));
     assert_eq!(c.remaining_max(600_000), margined(40_960));
-    let capped = MemoryCurve::from_first_run(&p, 48 * GIB, E).unwrap();
+    let capped = MemoryCurve::from_first_run((&p, &TailSpans::default()), 48 * GIB, E).unwrap();
     assert_eq!(capped.age0(), margined(3_000));
     assert_eq!(capped.remaining_max(30_000), 48 * GIB);
 }
@@ -108,7 +108,7 @@ fn one_heavy_run_in_ten_is_under_the_percentile_and_more_is_not() {
         ((8, 1), margined(9_000)),
     ] {
         let p = class(&[(&light, lights), (&heavy, heavies)]);
-        let c = MemoryCurve::from_first_run(&p, 16 * GIB, E).unwrap();
+        let c = MemoryCurve::from_first_run((&p, &TailSpans::default()), 16 * GIB, E).unwrap();
         assert_eq!(c.age0(), charged, "{lights} light, {heavies} heavy");
     }
 }
@@ -124,17 +124,17 @@ fn one_heavy_run_in_ten_is_under_the_percentile_and_more_is_not() {
 fn each_run_weighs_its_decay_weight_and_a_class_too_old_to_weigh_is_charged_its_largest() {
     let (light, heavy) = (series(&[(10, 1_000)]), series(&[(10, 9_000)]));
     let recent = class_ended(&[(&light, 17, E), (&heavy, 3, E)]);
-    let c = MemoryCurve::from_first_run(&recent, 16 * GIB, E).unwrap();
+    let c = MemoryCurve::from_first_run((&recent, &TailSpans::default()), 16 * GIB, E).unwrap();
     assert_eq!(c.age0(), margined(9_000));
     let old = E - 10 * HALF_LIFE_MS;
     let faded = class_ended(&[(&heavy, 3, old), (&light, 17, E)]);
-    let c = MemoryCurve::from_first_run(&faded, 16 * GIB, E).unwrap();
+    let c = MemoryCurve::from_first_run((&faded, &TailSpans::default()), 16 * GIB, E).unwrap();
     assert_eq!(c.age0(), margined(1_000));
     let later = E + 40 * HALF_LIFE_MS;
-    let c = MemoryCurve::from_first_run(&recent, 16 * GIB, later).unwrap();
+    let c = MemoryCurve::from_first_run((&recent, &TailSpans::default()), 16 * GIB, later).unwrap();
     assert_eq!(c.age0(), margined(9_000));
     let loaded = class(&[(&light, 18), (&heavy, 2)]);
-    let c = MemoryCurve::from_first_run(&loaded, 16 * GIB, E).unwrap();
+    let c = MemoryCurve::from_first_run((&loaded, &TailSpans::default()), 16 * GIB, E).unwrap();
     assert_eq!(c.age0(), margined(1_000));
 }
 
@@ -149,7 +149,7 @@ fn each_run_weighs_its_decay_weight_and_a_class_too_old_to_weigh_is_charged_its_
 fn the_present_figure_is_never_above_the_remaining_maximum() {
     let (light, heavy) = (series(&[(10, 1_000)]), series(&[(10, 10_000)]));
     let p = class(&[(&light, 18), (&heavy, 2)]);
-    let c = MemoryCurve::from_first_run(&p, 16 * GIB, E).unwrap();
+    let c = MemoryCurve::from_first_run((&p, &TailSpans::default()), 16 * GIB, E).unwrap();
     assert_eq!(c.booking(0), margined(1_000));
     assert_eq!(c.remaining_max(0), margined(1_000));
     assert_eq!(c.present(0), margined(1_000));
@@ -164,7 +164,7 @@ fn the_present_figure_is_never_above_the_remaining_maximum() {
 /// against the largest of the kept runs, which no large compile of the class would miss.
 #[test]
 fn a_large_compile_of_a_mixed_class_misses_the_charge_it_had_as_a_new_job() {
-    let c = MemoryCurve::from_first_run(&mixed(), 64 * GIB, E).unwrap();
+    let c = MemoryCurve::from_first_run((&mixed(), &TailSpans::default()), 64 * GIB, E).unwrap();
     assert!(!c.misses(pts(&small())));
     assert!(c.misses(pts(&large())));
     assert!(!c.misses(pts(&series(&[(32, 3_000)]))));

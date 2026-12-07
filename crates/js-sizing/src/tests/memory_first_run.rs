@@ -43,13 +43,19 @@ fn margined(mib: u64) -> u64 {
 #[test]
 fn a_profile_with_no_kept_run_has_no_curve_from_its_first_run() {
     let mut p = Profile::new(MEMORY_UNIT);
-    assert_eq!(MemoryCurve::from_first_run(&p, 4 * GIB, E), None);
+    assert_eq!(
+        MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E),
+        None
+    );
     p.check_and_learn(pts(&[]), E, true);
     assert_eq!(p.runs(), 0);
-    assert_eq!(MemoryCurve::from_first_run(&p, 4 * GIB, E), None);
+    assert_eq!(
+        MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E),
+        None
+    );
     p.check_and_learn(pts(&[500; 10]), E, true);
     assert_eq!(p.runs(), 1);
-    assert!(MemoryCurve::from_first_run(&p, 4 * GIB, E).is_some());
+    assert!(MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E).is_some());
 }
 
 /// Asserts what one kept run charges: a class whose one run held 1000 MiB for 10 s then 3000 MiB
@@ -60,18 +66,18 @@ fn a_profile_with_no_kept_run_has_no_curve_from_its_first_run() {
 #[test]
 fn one_kept_run_charges_its_own_values_with_the_margin_and_never_above_flat() {
     let p = class(&rising(20, 10, (1000, 3000)), 1);
-    let curve = MemoryCurve::from_first_run(&p, 4 * GIB, E).unwrap();
+    let curve = MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!(curve.remaining_max(0), margined(3000));
     assert_eq!(curve.remaining_max(4_000), margined(3000));
     assert_eq!(curve.remaining_max(12_000), margined(3000));
     assert_eq!(curve.remaining_max(22_000), 4 * GIB);
     assert_eq!(curve.present(0), margined(1000));
     assert_eq!(curve.present(12_000), margined(3000));
-    let capped = MemoryCurve::from_first_run(&p, 3 * GIB, E).unwrap();
+    let capped = MemoryCurve::from_first_run((&p, &TailSpans::default()), 3 * GIB, E).unwrap();
     assert_eq!(capped.remaining_max(0), 3 * GIB);
     assert_eq!(capped.present(0), margined(1000));
     let small = class(&[100; 10], 1);
-    let curve = MemoryCurve::from_first_run(&small, 2 * GIB, E).unwrap();
+    let curve = MemoryCurve::from_first_run((&small, &TailSpans::default()), 2 * GIB, E).unwrap();
     assert_eq!(curve.remaining_max(0), margined(100));
 }
 
@@ -82,7 +88,7 @@ fn one_kept_run_charges_its_own_values_with_the_margin_and_never_above_flat() {
 fn two_kept_runs_charge_the_larger_of_their_values() {
     let mut p = class(&[500; 10], 1);
     p.check_and_learn(pts(&[900; 10]), E, true);
-    let curve = MemoryCurve::from_first_run(&p, 4 * GIB, E).unwrap();
+    let curve = MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!(curve.remaining_max(0), margined(900));
     assert_eq!(curve.remaining_max(8_000), margined(900));
 }
@@ -95,9 +101,15 @@ fn two_kept_runs_charge_the_larger_of_their_values() {
 fn the_first_run_curve_equals_the_scored_curve_once_sixteen_runs_are_scored() {
     let points = rising(20, 10, (1000, 3000));
     let mut p = class(&points, 23);
-    assert_eq!(MemoryCurve::of(&p, 4 * GIB, E), None);
-    assert!(MemoryCurve::from_first_run(&p, 4 * GIB, E).is_some());
+    assert_eq!(
+        MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E),
+        None
+    );
+    assert!(MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E).is_some());
     p.check_and_learn(pts(&points), E, true);
-    let scored = MemoryCurve::of(&p, 4 * GIB, E).unwrap();
-    assert_eq!(MemoryCurve::from_first_run(&p, 4 * GIB, E), Some(scored));
+    let scored = MemoryCurve::of((&p, &TailSpans::default()), 4 * GIB, E).unwrap();
+    assert_eq!(
+        MemoryCurve::from_first_run((&p, &TailSpans::default()), 4 * GIB, E),
+        Some(scored)
+    );
 }
