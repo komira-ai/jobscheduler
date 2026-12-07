@@ -63,6 +63,7 @@ fn a_host_full_of_cpu_books_a_cpu_refusal_with_its_figures() {
             new: 2_000,
             limit: 8_800,
             measured_cpu_millis: None,
+            terms: None,
         }
     );
     assert_eq!(refused.count(&host("a"), RefusalKind::PredictedMemory), 0);
@@ -356,6 +357,7 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
         new,
         limit,
         measured_cpu_millis: None,
+        terms: None,
     };
     let job = JobId::parse("j9").unwrap();
     let kinds = BTreeMap::from([
@@ -450,10 +452,48 @@ fn a_cpu_curve_refusal_is_spelled_in_millicores() {
         new: 2_000,
         limit: 10_000,
         measured_cpu_millis: None,
+        terms: None,
     };
     assert_eq!(
         super::figures(&refusal),
         "counted 9000m + new 2000m > limit 10000m"
+    );
+}
+
+/// Behaviour: a `cpu-curve` refusal that names the slot and what filled the host's table there
+/// says them after its figures, which read as they did without them: `counted 9000m + new 2000m >
+/// limit 10000m slot=3 charges=6000m booked=2000m reading=1000m`. A refusal of another kind that
+/// carried them (no caller sets them on one) says its own figures alone: `counted 9000m + new
+/// 2000m > limit 10000m (measured 9500m)` for a measured `cpu` refusal. Catches terms printed
+/// before or among the old figures, a missing unit, and terms said on a kind they do not belong to.
+#[test]
+fn a_cpu_curve_refusal_says_its_slot_and_terms_after_its_figures() {
+    let terms = js_sched::CurveTerms {
+        slot: 3,
+        charges: 6_000,
+        booked: 2_000,
+        reading: 1_000,
+    };
+    let curve = Refusal {
+        kind: RefusalKind::CpuCurve,
+        counted: 9_000,
+        new: 2_000,
+        limit: 10_000,
+        measured_cpu_millis: None,
+        terms: Some(terms),
+    };
+    assert_eq!(
+        super::figures(&curve),
+        "counted 9000m + new 2000m > limit 10000m slot=3 charges=6000m booked=2000m reading=1000m"
+    );
+    let cpu = Refusal {
+        kind: RefusalKind::Cpu,
+        measured_cpu_millis: Some(9_500),
+        ..curve
+    };
+    assert_eq!(
+        super::figures(&cpu),
+        "counted 9000m + new 2000m > limit 10000m (measured 9500m)"
     );
 }
 

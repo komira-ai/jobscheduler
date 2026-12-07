@@ -176,7 +176,9 @@ pub use load::{
 pub use probe::{ProbeHost, ProbeRefusal, admit_probe};
 pub use provider_rank::ProviderRank;
 pub use queue::{QueueBackfill, walk_in_order};
-pub use refusal::{HostRefusal, MAX_KEPT as MAX_KEPT_REFUSALS, Refusal, RefusalKind, Refusals};
+pub use refusal::{
+    CurveTerms, HostRefusal, MAX_KEPT as MAX_KEPT_REFUSALS, Refusal, RefusalKind, Refusals,
+};
 mod requeue;
 mod reservation;
 mod scheduler;

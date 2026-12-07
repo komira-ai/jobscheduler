@@ -5,8 +5,10 @@
 
 use std::time::Duration;
 
-use js_sched::RefusalKind;
+use js_sched::{CurveTerms, Refusal, RefusalKind};
+use js_sizing::CURVE_SLOTS;
 
+use super::super::HostTable;
 use super::{LIMIT, NOW_MS, bursts, leased, mode, reading, walk};
 use crate::curves::CurveSettings;
 use crate::engine::jobs::PassMetrics;
@@ -81,4 +83,74 @@ fn cpu_curve_refusal_names_its_slot_and_terms() {
     assert!(said[0].contains(expected), "{}", said[0]);
     let terms = ["charges=", "booked=", "reading="].map(|key| figure(segment, key));
     assert_eq!(terms.iter().sum::<u64>(), figure(segment, "counted "));
+}
+
+/// A table of 88 cores (96 800 m under the default slack) whose jobs are charged `charges` at
+/// every slot, all of them held by the reading and booking a curve, with `booked` beyond the
+/// jobs and the reading `above` or `below` their charges.
+fn table(charges: u64, booked: u64, (above, below): (u64, u64)) -> HostTable {
+    let slots = vec![charges; CURVE_SLOTS];
+    HostTable {
+        charges: slots.clone(),
+        seen: slots.clone(),
+        covered: slots,
+        booked,
+        above,
+        below,
+        cores: 88_000,
+        limit: LIMIT,
+    }
+}
+
+/// `at` at slot `slot` and nothing at the slots before it.
+fn booking_at(slot: usize, at: u64) -> Vec<u64> {
+    let mut booking = vec![0; CURVE_SLOTS];
+    booking[slot] = at;
+    booking
+}
+
+/// Asserts the terms of a refusal where each term of the table decides it. With 40 000 m booked
+/// beyond the jobs and a reading 10 000 m above their 50 000 m of charges, the table holds the
+/// bookings (the larger), and a job of 10 000 m is refused at slot 0 with 90 000 m counted:
+/// `charges` 50 000, `booked` 40 000 and `reading` 0. With a reading 20 000 m below 60 000 m of
+/// charges it covers, a job of 60 000 m at the 5th slot alone is refused there with 53 200 m
+/// counted, the charges lowered by the shortfall faded to that slot (6800 m, 34%): `charges`
+/// 53 200, the other two 0; one of 43 600 m there, which brings that slot to the limit exactly,
+/// fits and is refused nowhere. Catches the reading's excess counted where the bookings hold the
+/// table, charges left at what the jobs book where the reading lowers them, a slot other than the
+/// first over, and a refusal of a job that fits.
+#[test]
+fn each_term_of_the_table_is_named_where_it_decides_the_refusal() {
+    let refusal = |counted, new, terms| Refusal {
+        kind: RefusalKind::CpuCurve,
+        counted,
+        new,
+        limit: LIMIT,
+        measured_cpu_millis: None,
+        terms: Some(terms),
+    };
+    let bookings = table(50_000, 40_000, (10_000, 0));
+    let terms = CurveTerms {
+        slot: 0,
+        charges: 50_000,
+        booked: 40_000,
+        reading: 0,
+    };
+    assert_eq!(
+        bookings.first_over(&[10_000; CURVE_SLOTS]),
+        Some(refusal(90_000, 10_000, terms))
+    );
+
+    let short = table(60_000, 0, (0, 20_000));
+    let terms = CurveTerms {
+        slot: 5,
+        charges: 53_200,
+        booked: 0,
+        reading: 0,
+    };
+    assert_eq!(
+        short.first_over(&booking_at(5, 60_000)),
+        Some(refusal(53_200, 60_000, terms))
+    );
+    assert_eq!(short.first_over(&booking_at(5, 43_600)), None);
 }

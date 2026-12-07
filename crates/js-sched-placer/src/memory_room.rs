@@ -141,6 +141,7 @@ impl HostCharge {
                 new: *new,
                 limit: self.limit,
                 measured_cpu_millis: None,
+                terms: None,
             })
         };
         booking.iter().enumerate().find_map(over)

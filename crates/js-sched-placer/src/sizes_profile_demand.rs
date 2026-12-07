@@ -164,6 +164,14 @@ impl Squeezes {
     }
 }
 
+/// How far over its cores the host of the run `read` recorded was over that run, in thousandths,
+/// as `squeeze` read it: the windows' squeezes weighted by how much of the run's seconds
+/// ([`Read::secs`], at least one) each covers, 1 where none does; 1 for a run whose host this
+/// server never heard (`None`). The check line logs it beside the mean the class learned.
+pub(super) fn permille(squeeze: Option<&Squeeze>, read: &Read) -> u64 {
+    squeeze.map_or(ONE, |squeeze| squeeze.over(0, read.secs().max(1)))
+}
+
 impl JobSizes {
     /// `host`, of `cores` millicores, read `load` at `now`: the window since its reading before
     /// is kept, which the runs that ran in it are learned by ([`Squeezes::heard`]).

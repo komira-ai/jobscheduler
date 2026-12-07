@@ -80,6 +80,7 @@ fn a_host_at_87_of_88_busy_with_a_long_run_queue_is_full() {
         new: 2_000,
         limit: 96_800,
         measured_cpu_millis: Some(169_650),
+        terms: None,
     };
     assert_eq!(ask(&mut r), (false, Some(refusal)));
     assert_eq!(r.s.load_counters().refused_cpu, 1);

@@ -63,6 +63,24 @@ fn log() -> String {
     .join("\n")
 }
 
+/// Asserts that a check line carrying the run's recorded mean and its host's squeeze after its
+/// other fields, as the server logs them, reads as the same line without them. Catches a reader
+/// that takes `cpu_recorded_mean_millicores` for the mean, or that stops at a field it does not
+/// know.
+#[test]
+fn a_check_line_with_the_recorded_mean_and_squeeze_reads_as_without_them() {
+    let cpu = fields_of(
+        "cpu",
+        "millicores",
+        ("learned", "false"),
+        [1000, 1200, 3000, 2500, 4000, 10000],
+    );
+    let old = line("j1", "a", &format!("{cpu} memory=\"no-series\""));
+    let new = format!("{old} cpu_recorded_mean_millicores=800 cpu_squeeze_permille=1250");
+    assert_eq!(parse(&new).unwrap(), parse(&old).unwrap());
+    assert_eq!(parse(&new).unwrap()[0].cpu.mean, Some(1000));
+}
+
 #[test]
 fn check_lines_read_with_every_field_and_other_lines_are_skipped() {
     let checks = parse(&log()).unwrap();

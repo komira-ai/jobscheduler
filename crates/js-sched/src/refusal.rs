@@ -86,6 +86,26 @@ pub struct Refusal {
     /// fresh reading: none yet, a dropped one, a stale one or a CPU-limited actions cgroup)
     /// and for the kinds other than CPU.
     pub measured_cpu_millis: Option<u64>,
+    /// For [`RefusalKind::CpuCurve`], what filled the host's CPU table at the slot `counted` was
+    /// read at; `None` for the other kinds. The caller that judges the host by curve sets it.
+    pub terms: Option<CurveTerms>,
+}
+
+/// What a host's CPU table held at the first slot a [`RefusalKind::CpuCurve`] refusal found
+/// over the limit, in millicores: `charges + booked + reading` is the refusal's `counted`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CurveTerms {
+    /// The slot, counted from now in steps of 2 s: slot `k` is `2k` seconds ahead.
+    pub slot: usize,
+    /// The running jobs' charges at the slot, as the reading lowers them where it shows less
+    /// than they are charged.
+    pub charges: u64,
+    /// What the scheduler books on the host beyond the jobs (leases and VMs), at every slot.
+    pub booked: u64,
+    /// What the reading added at the slot: what it shows beyond the charges of the jobs it
+    /// holds, faded to the slot, less `booked` (the table takes the larger of the two); 0 when
+    /// `booked` is the larger.
+    pub reading: u64,
 }
 
 impl Refusal {
@@ -96,6 +116,7 @@ impl Refusal {
             new,
             limit,
             measured_cpu_millis: None,
+            terms: None,
         }
     }
 

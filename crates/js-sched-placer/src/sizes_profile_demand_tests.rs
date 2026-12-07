@@ -4,7 +4,7 @@
 use js_state::Clock as _;
 use js_types::sched::usage::NodeLoad;
 
-use super::{MOST_PERMILLE, MOST_WINDOWS, ONE, Read, Squeeze, Squeezes, Window, squeeze};
+use super::{MOST_PERMILLE, MOST_WINDOWS, ONE, Read, Squeeze, Squeezes, Window, permille, squeeze};
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::series_run;
@@ -445,4 +445,70 @@ fn check_line_logs_recorded_mean_beside_learned() {
             "{over:?}: {line}"
         );
     }
+}
+
+/// Asserts that the recorded mean the check line logs is the mean the learner reads of the same
+/// series ([`js_sizing::Checked::actual_mean`]): for a series of whole points, one whose last
+/// point the run ends inside (2 s points, a run of 3 s: 16 for 2 s and 32 for 1 s, 21 rounded),
+/// one whose run ends past its last point (held to it: 24), one whose run ends before its last
+/// point starts (held to a second of it: 21), one whose mean rounds half up (5 and 6 over 2 s: 5.5, 6), and
+/// a granularity of 0 (read as 1). A series with no point has no seconds and no mean. Catches a
+/// mean over the points' count rather than the run's seconds, a last point read whole, and a mean
+/// rounded another way than the learner's, any of which would log a recorded mean other than the
+/// learned one on a host that was not squeezed.
+#[test]
+fn the_recorded_mean_is_the_mean_the_learner_reads() {
+    let series = [
+        read(vec![16; 10], 1, 10_000_000),
+        read(vec![16, 32], 2, 3_000_000),
+        read(vec![16, 32], 2, 9_000_000),
+        read(vec![16, 32], 2, 500_000),
+        read(vec![5, 6], 1, 2_000_000),
+        read(vec![8, 24, 40], 0, 3_000_000),
+    ];
+    let means: Vec<Option<u32>> = series.iter().map(Read::mean).collect();
+    assert_eq!(
+        means,
+        [Some(16), Some(21), Some(24), Some(21), Some(6), Some(24)]
+    );
+    for read in &series {
+        let mut profile = js_sizing::Profile::new(js_sizing::CPU_UNIT);
+        let run = js_sizing::RunSeries {
+            granularity_secs: read.granularity_secs,
+            points: &read.points,
+            run_usec: read.run_usec,
+        };
+        let learned = profile.check_and_learn(run, 0, true).actual_mean;
+        assert_eq!(read.mean(), Some(learned), "{read:?}");
+    }
+    let empty = read(Vec::new(), 2, 4_000_000);
+    assert_eq!((empty.secs(), empty.mean()), (0, None));
+}
+
+/// Asserts the squeeze the check line logs for a run: its host's windows weighted by how much of
+/// the run's seconds each covers, 1 where none does. A run of 600 s whose first 300 s a window of
+/// 1.25 covers reads 1.125; whose whole run it covers, 1.25; a run on a host never heard reads 1;
+/// and a series with no point reads its host over its first second. Catches a squeeze taken from
+/// the first or the last window alone, one not weighted by time, and a division by a run of no
+/// seconds.
+#[test]
+fn a_runs_squeeze_is_its_hosts_windows_over_its_seconds() {
+    let windows = |to_ms| {
+        vec![Window {
+            from_ms: 0,
+            to_ms,
+            permille: 1_250,
+        }]
+    };
+    let squeeze = |to_ms| Squeeze {
+        start_ms: 0,
+        cores: CORES,
+        windows: windows(to_ms),
+    };
+    let run = read(vec![128; 300], 2, 600_000_000);
+    assert_eq!(permille(Some(&squeeze(300_000)), &run), 1_125);
+    assert_eq!(permille(Some(&squeeze(600_000)), &run), 1_250);
+    assert_eq!(permille(None, &run), ONE);
+    let empty = read(Vec::new(), 2, 0);
+    assert_eq!(permille(Some(&squeeze(600_000)), &empty), 1_250);
 }
