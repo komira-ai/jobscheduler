@@ -384,7 +384,8 @@ fn the_ceiling_holds_at_the_cores_and_never_lowers_a_point() {
     assert_eq!(unknown.demand(&half), None);
 }
 
-/// The check line a run of 600 s at 8 cores (128 sixteenths, a point every 2 s) on host `a`
+/// The check line a run of 600 s at 8 cores (128 sixteenths, a point every 5 s: 120 points, a CPU
+/// series holding at most 128) on host `a`
 /// logs when it is freed while serving, the host heard over the run as `over` says: a reading at
 /// its start and one at its end, `busy` millicores busy and some task waiting for a CPU `waited`
 /// thousandths of the time; `None`: the host never heard.
@@ -398,7 +399,7 @@ fn check_line(over: Option<(u64, u64)>) -> String {
     if over.is_some() {
         sizes.host_read(&host("a"), &agent.load(), CORES, at(start));
     }
-    let job = series_run(&tables, ("r", "c"), (&[128; 300], 2));
+    let job = series_run(&tables, ("r", "c"), (&[128; 120], 5));
     let end = now_ms();
     assert_eq!(end - start, 600_000, "the run lasted its series");
     if let Some((busy, waited)) = over {
