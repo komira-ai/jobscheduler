@@ -1,9 +1,11 @@
 //! The driver of `//blackbox/js-agent-prepare:test`: the released js-agent's update hook, run as hostkeeper runs it, refusing at `prepare` an
 //! update whose agent would not start because a mount root the host's flags name is missing (tierstore's mount, which the agent's start checks).
 //!
-//! Its one argument is the root the js-agent package was put onto (`/` on a farm). In a directory of its own it lays out what a host gives the hook:
-//! a staged release (the package's own agent and unit, as hostkeeper stages them), the hook's state directory, the join token, a flags file that names
-//! the read-only mount root `trees` at a directory that is not there, and the params of a first install, as `cargo xtask release desired` writes them
+//! Its one argument is the root the js-agent package was put onto (`/` on a farm). It first makes a user namespace of its own in which the job's user
+//! and group are root, as the hook holds the directories above its state directory to be root's. In a directory of its own it lays out what a host
+//! gives the hook: a staged release (the package's own agent and unit, as hostkeeper stages them), the hook's state directory, the join token, the
+//! host's certificate and key files (the hook checks they are there and the key's mode, not what they hold), a flags file that names them and the
+//! read-only mount root `trees` at a directory that is not there, and the params of a first install, as `cargo xtask release desired` writes them
 //! for a Linux host. Then it runs `<root>/usr/bin/js-agent update-hook prepare <staged> --params <file>` twice:
 //!
 //! 1. with the mount root missing: passes when the hook exits 75 (deferred) and its report line says `"reason":"host_setup_missing"` and names
@@ -65,6 +67,33 @@ fn prepare(a: std.mem.Allocator, agent: []const u8, staged: []const u8, params: 
     return .{ .code = code, .last_line = trimmed[at..] };
 }
 
+/// Writes `text` to the file `path` of /proc, which must take it whole.
+fn writeProc(path: []const u8, text: []const u8) !void {
+    var file = try std.fs.cwd().openFile(path, .{ .mode = .write_only });
+    defer file.close();
+    try file.writeAll(text);
+}
+
+/// Makes a user namespace of the driver's own in which the job's user and group are root (0:0), as the hook holds the directories above its state
+/// directory to be root's, and a farm job runs as an ordinary user who owns the image's tree. The hook it runs is a child, in the same namespace.
+fn enterUserNamespace() !void {
+    const linux = std.os.linux;
+    const uid = linux.getuid();
+    const gid = linux.getgid();
+    switch (std.posix.errno(linux.unshare(linux.CLONE.NEWUSER))) {
+        .SUCCESS => {},
+        else => |e| {
+            say("a user namespace of the driver's own: {s}", .{@tagName(e)});
+            return error.UserNamespace;
+        },
+    }
+    var buf: [64]u8 = undefined;
+    try writeProc("/proc/self/setgroups", "deny\n");
+    try writeProc("/proc/self/uid_map", try std.fmt.bufPrint(&buf, "0 {d} 1\n", .{uid}));
+    try writeProc("/proc/self/gid_map", try std.fmt.bufPrint(&buf, "0 {d} 1\n", .{gid}));
+    say("in a user namespace of its own, the job's user and group as 0:0 there", .{});
+}
+
 fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, haystack, needle) != null;
 }
@@ -74,6 +103,7 @@ pub fn drive(root: []const u8) !u8 {
     defer arena.deinit();
     const a = arena.allocator();
     const path = std.fs.path.join;
+    try enterUserNamespace();
 
     const agent = try path(a, &.{ root, "usr/bin/js-agent" });
     const unit = try path(a, &.{ root, "usr/lib/systemd/system", UNIT });
@@ -90,10 +120,10 @@ pub fn drive(root: []const u8) !u8 {
     try dir.makePath("staged/bin");
     try dir.makePath("staged/units");
     try dir.makePath("link");
-    try dir.makeDir("state");
-    var state = try dir.openDir("state", .{});
-    try state.chmod(0o700);
-    state.close();
+    // Made with its mode, not chmod-ed after: `openDir` without `iterate` opens an O_PATH
+    // descriptor, and fchmod of one fails EBADF, which the standard library treats as unreachable
+    // (the driver aborted there, exit 134, before it ran the hook).
+    try std.posix.mkdirat(dir.fd, "state", 0o700);
     try dir.symLink(agent, "staged/bin/js-agent", .{});
     const unit_text = std.fs.cwd().readFileAlloc(a, unit, 1 << 20) catch |e| {
         say("{s}: {s}", .{ unit, @errorName(e) });
@@ -103,7 +133,13 @@ pub fn drive(root: []const u8) !u8 {
     try put(dir, "token", "tok-blackbox-0123456789\n", 0o600);
 
     const trees = try path(a, &.{ work, "tierstore-fs" });
-    const flags = try std.fmt.allocPrint(a, "--server=https://leases.example:7300\n--pool=farm\n--mount-root-ro=trees={s}\n", .{trees});
+    try put(dir, "host.crt", "-----BEGIN CERTIFICATE-----\nblackbox\n-----END CERTIFICATE-----\n", 0o644);
+    try put(dir, "host.key", "-----BEGIN PRIVATE KEY-----\nblackbox\n-----END PRIVATE KEY-----\n", 0o600);
+    const flags = try std.fmt.allocPrint(
+        a,
+        "--server=https://leases.example:7300\n--pool=farm\n--host-cert={0s}/host.crt\n--host-key={0s}/host.key\n--mount-root-ro=trees={1s}\n",
+        .{ work, trees },
+    );
     try put(dir, "flags", flags, 0o600);
     const params = try std.fmt.allocPrint(a,
         \\cordon_lease_secs = 300

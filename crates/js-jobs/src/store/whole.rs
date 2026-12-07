@@ -438,6 +438,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let txn = self.queue_stop(txn, &job, Some(&allocation), true, now)?;
         let txn = self.due_callback(txn, &after, now)?;
         self.commit(id, txn)?;
+        self.told_end(terminal, &after);
         Ok((after, freed))
     }
 

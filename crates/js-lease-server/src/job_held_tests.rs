@@ -19,6 +19,7 @@ use js_types::{HostId, JobEventKind, QueueCode};
 use super::{HELD_BAR, MAX_HELD_REQUEUES, named};
 use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, tables};
 use crate::job_expiry::JobLimits;
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::metrics::MetricsSink;
 use crate::per_job::{BeatContext, JobReply, RowState, serve};
@@ -116,9 +117,11 @@ fn beat_under(
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits,
     };
     let listing = [HeldJob {
+        memory_bytes: None,
         job_id: allocation.job.to_string(),
         state: HeldState::ExitedUnacked,
         result: Some(listed),

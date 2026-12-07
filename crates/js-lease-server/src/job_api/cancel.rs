@@ -2,10 +2,11 @@
 //! the job tables, so its context ([`Ctx`], set through [`JobApi::with_cancel`]) holds
 //! nothing, and the call is served whatever the context.
 //!
-//! The job is read first, and a caller of the role `client` may cancel only its own jobs: a
-//! job of another client is answered as one with no row (`unknown-job`, 404), and nothing is
-//! committed ([`super::roles`]). A job read as ended is answered as read: a cancel commits
-//! nothing for it, and so a job swept and submitted again under its id after the read is
+//! A caller of the role `reader` never reaches this call: the service refuses its cancel
+//! `PERMISSION_DENIED` `read-only` before any job is read. The job is read first, and a caller
+//! of the role `client` may cancel only its own jobs: a job of another client is answered as
+//! one with no row (`unknown-job`, 404), and nothing is committed ([`super::roles`]). A job
+//! read as ended is answered as read: a cancel commits nothing for it, and so a job swept and submitted again under its id after the read is
 //! never cancelled for the wrong client. Any other job is cancelled by one call of the tables,
 //! [`js_jobs::JobStore::request_cancel`], in one transaction (a job that has not ended is
 //! never swept, so it is still the job read), and the answer is the job as that call leaves

@@ -12,6 +12,8 @@ const IMAGE: &str =
 /// A job start with its required fields and `kind`.
 fn start(kind: StartKind) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "alloc-1".into(),
         image: IMAGE.into(),
@@ -38,6 +40,7 @@ fn start(kind: StartKind) -> JobStartSpec {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }

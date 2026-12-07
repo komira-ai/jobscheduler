@@ -446,6 +446,7 @@ impl Node {
             slot: 0,
             isolation: js_agent_wire::Isolation::Contained,
             fuse: false,
+            fuse_device: false,
             bundle: None,
             labels: BTreeMap::from([(label::RUN.to_owned(), run_id.to_owned())]),
             network: Default::default(),

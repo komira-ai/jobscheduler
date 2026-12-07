@@ -6,11 +6,19 @@
 //!
 //! The paths are asked of the system as the account (`getconf`, which also makes the folders
 //! when the slot has none yet), and each answer is checked here before a profile grants it.
+//! They are the slot's, not the account's: macOS finds a user's per-user folder by the record's
+//! uid and `GeneratedUID`, which the slot keeps for every account of it (`home.rs`). So they are
+//! asked once for each slot and kept ([`KnownFolders`]); a later account of the slot has the kept
+//! answer checked again, and is asked again only when the check fails.
 
+#[cfg(any(target_os = "macos", test))]
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::sync::{Mutex, PoisonError};
 
 #[cfg(any(target_os = "macos", test))]
 use super::Account;
@@ -79,6 +87,56 @@ pub(super) fn folders_via(
             checked(&ran.stdout, root, account.uid)
         })
         .collect()
+}
+
+/// The folders found for each slot (its uid and `GeneratedUID`), so an account of a slot whose
+/// folders were found before is not asked of the system again: what was found is checked again
+/// ([`checked`]) at each lookup, and asked again when that check fails. A failed lookup keeps
+/// nothing.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Default)]
+pub(crate) struct KnownFolders {
+    /// The folders of each slot, by its uid and `GeneratedUID`.
+    by_slot: Mutex<BTreeMap<(u32, String), Vec<PathBuf>>>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl KnownFolders {
+    /// The folders of `account` below `root`: the kept ones of its slot when each is still
+    /// its own folder ([`checked`]), else what `ask` answers, kept for the slot when it
+    /// answers.
+    ///
+    /// # Errors
+    /// No folder is kept for the slot, or a kept one fails its check, and `ask` failed.
+    pub(crate) fn of(
+        &self,
+        account: &Account,
+        root: &Path,
+        ask: &mut dyn FnMut() -> io::Result<Vec<PathBuf>>,
+    ) -> io::Result<Vec<PathBuf>> {
+        let slot = (account.uid, account.generated_uid.clone());
+        let kept = self.slots().get(&slot).cloned();
+        let still = kept.and_then(|folders| {
+            folders
+                .iter()
+                .map(|folder| checked(&folder.to_string_lossy(), root, account.uid))
+                .collect::<io::Result<Vec<_>>>()
+                .ok()
+        });
+        if let Some(folders) = still {
+            return Ok(folders);
+        }
+        self.slots().remove(&slot);
+        let found = ask()?;
+        self.slots().insert(slot, found.clone());
+        Ok(found)
+    }
+
+    /// The folders kept, by slot; a lock a panic left is taken all the same (each change is a
+    /// single insert or remove, never half made).
+    fn slots(&self) -> std::sync::MutexGuard<'_, BTreeMap<(u32, String), Vec<PathBuf>>> {
+        self.by_slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(test)]

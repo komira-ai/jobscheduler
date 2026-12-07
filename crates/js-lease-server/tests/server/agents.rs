@@ -367,6 +367,26 @@ async fn hosts_lists_registered_hosts_with_their_state() {
     assert_eq!(entry(&hosts(&h).await, "burst-1")["state"], "live");
 }
 
+/// Asserts that `GET /v1/hosts` lists the memory cap a host's agent reported in its hello: a
+/// host whose hello carries `memory-cap-bytes` of 15 GiB is listed with exactly that value
+/// beside its other capabilities (a host whose hello carries none is listed without it, as
+/// [`hosts_lists_registered_hosts_with_their_state`] asserts in full). It catches a cap the
+/// registry takes in but the served listing drops, so an operator could not tell which hosts
+/// the placer may judge by memory curve.
+#[tokio::test]
+async fn hosts_lists_the_memory_cap_a_hosts_agent_reported() {
+    let h = start_agents("agents_hosts_memory_cap").await;
+    let mut hello = hello_body("burst-1");
+    let cap = (15_u64 << 30).to_string();
+    hello["capabilities"]["memory-cap-bytes"] = json!(cap);
+    session(&post(&h, "/v1/agent/hello", None, &hello).await, "burst-1");
+    let host = entry(&hosts(&h).await, "burst-1");
+    assert_eq!(
+        host["capabilities"],
+        json!({ "arch": "x86_64", "isa": "x86-64-v3", "memory-cap-bytes": cap })
+    );
+}
+
 /// Asserts that heartbeats from several agents and job calls and listings run side by
 /// side on a multi-threaded runtime and all complete, with the answers they should have.
 /// The table's lock is taken before the registry's and the agent handlers take only the

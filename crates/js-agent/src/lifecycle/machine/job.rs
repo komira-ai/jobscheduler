@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use js_agent_wire::{
-    CpuSeries, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport, MemorySeries,
-    NativeSpec, Outcome, RunResult, StartSizing, Taint, refusal,
+    CpuSeries, EgressClass, HeldRun, HeldState, HostPort, Isolation, JobSpec, JobUsage, LogReport,
+    MEMORY_SERIES_BYTES_PER_POINT, MemorySeries, NativeSpec, Outcome, PrincipalClass, RunResult,
+    StartSizing, Taint, refusal,
 };
 
 use super::providing::Providing;
 use super::{RETIRED_CAP, SLOTS};
+use crate::lifecycle::egress_label;
 use crate::lifecycle::runtime::{
     Body, Exit, Found, JobFs, ResolvedMount, RunHandle, RunSpec, Ticket,
 };
@@ -69,6 +71,9 @@ pub(super) struct Given {
     /// ([`JobStartSpec::fuse`](js_agent_wire::JobStartSpec::fuse)), which the admission gives
     /// only where the agent reported `fuse-jobs` ([`RunSpec::fuse`]).
     pub(super) fuse: bool,
+    /// The start asks for the FUSE device alone, which the admission gives only where the
+    /// agent reported `fuse-device` ([`RunSpec::fuse_device`]).
+    pub(super) fuse_device: bool,
     /// The Xcode build the start names
     /// ([`JobStartSpec::xcode`](js_agent_wire::JobStartSpec::xcode)), which the admission
     /// holds to the runtime's [`Runtime::check_xcode`](crate::lifecycle::Runtime::check_xcode)
@@ -78,6 +83,15 @@ pub(super) struct Given {
     /// ([`JobStartSpec::sizing`](js_agent_wire::JobStartSpec::sizing)), checked
     /// ([`StartSizing::checked`]), for the journal alone; `None` for a start that is not on the wire.
     pub(super) sizing: Option<StartSizing>,
+    /// The egress class the start names
+    /// ([`JobStartSpec::egress_class`](js_agent_wire::JobStartSpec::egress_class)), which the
+    /// run carries as [`egress_label::EGRESS_CLASS`] for a runtime that wires its network by class.
+    pub(super) egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the start is trusted
+    /// ([`JobStartSpec::principal`](js_agent_wire::JobStartSpec::principal)), named in every
+    /// call to the providers of the start's sources; `None` for a start that is not on the
+    /// wire or that named none.
+    pub(super) principal: Option<PrincipalClass>,
 }
 
 /// What a start that waits is waiting for besides its images.
@@ -197,7 +211,8 @@ pub(super) enum Cause {
     Stopped,
     /// The wall-time limit.
     TimedOut,
-    /// The server was not heard for the silence bound (see `silence`).
+    /// The server was not heard for the silence bound (see `silence`), or for the job bound
+    /// (see `job_bound`).
     Silenced,
     /// The agent stopped every job for its own end, not because the server asked: a drain
     /// past its wait, a wind-down (see `silence`).
@@ -250,19 +265,12 @@ pub(super) struct Booking {
 }
 
 impl Booking {
-    /// Whether this booking fits beside `used` in what `offered` has: the CPU, memory and
-    /// disk within what is left, and every GPU offered and not used.
-    pub(super) fn fits(&self, offered: &Capacity, used: &Capacity) -> bool {
-        [
-            self.cpu_millis <= offered.cpu_millis.saturating_sub(used.cpu_millis),
-            self.memory_bytes <= offered.memory_bytes.saturating_sub(used.memory_bytes),
-            self.disk_bytes <= offered.disk_bytes.saturating_sub(used.disk_bytes),
-            self.gpus
-                .iter()
-                .all(|gpu| offered.gpus.contains(gpu) && !used.gpus.contains(gpu)),
-        ]
-        .into_iter()
-        .all(|ok| ok)
+    /// Whether every GPU of this booking is offered in `offered` and not in `used`: the
+    /// one fit a job taken over is held to (see `adoptable`).
+    pub(super) fn gpus_fit(&self, offered: &Capacity, used: &Capacity) -> bool {
+        self.gpus
+            .iter()
+            .all(|gpu| offered.gpus.contains(gpu) && !used.gpus.contains(gpu))
     }
 
     /// What the labels of a container say it booked: the CPU, memory and GPU labels are present and readable, the disk label is a number when there is one, and no GPU is
@@ -391,6 +399,10 @@ pub(super) struct Job {
     pub(super) cgroup_missing_told: bool,
     /// The host was tainted because the runtime could not name this run's group.
     pub(super) blind_told: bool,
+    /// What the run held at the last step that saw it running, in bytes ([`memory_now`]),
+    /// which the heartbeat lists while it runs: none before such a step, and from a runtime
+    /// that records no memory series.
+    pub(super) memory_now: Option<u64>,
     /// When a step first saw this run running with no control group the runtime could name
     /// (on the agent's clock). The host is tainted only when the run is still so a settle
     /// time later: a run that ended a moment ago has no group left and is still read as
@@ -526,6 +538,14 @@ impl Job {
     }
 }
 
+/// What a run holds now, from `series`, the memory its runtime has recorded of it so far: the
+/// last point, the most it held in the series' last span, in bytes. `None` for a series with
+/// no point.
+pub(super) fn memory_now(series: &MemorySeries) -> Option<u64> {
+    let last = series.points.last()?;
+    Some(u64::from(*last).saturating_mul(MEMORY_SERIES_BYTES_PER_POINT))
+}
+
 /// The outcome of a container that exited (`Some`) or vanished (`None`), and the exit
 /// status when the job's own exit is what ended it.
 pub(super) fn outcome(cause: Option<Cause>, exit: Option<Exit>) -> (Outcome, Option<i32>) {
@@ -647,6 +667,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: false,
             usage_held: None,
@@ -692,6 +713,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: false,
             usage_held: None,
@@ -733,6 +755,7 @@ impl Job {
             cgroup: None,
             cgroup_missing_told: false,
             blind_told: false,
+            memory_now: None,
             blind_since: None,
             adopted: true,
             usage_held: None,
@@ -831,6 +854,12 @@ pub(super) fn run_spec(
     if given.vm {
         labels.insert(label::KIND.to_owned(), label::VM_KIND.to_owned());
     }
+    if let Some(EgressClass::Target) = given.egress_class {
+        labels.insert(
+            egress_label::EGRESS_CLASS.to_owned(),
+            egress_label::EGRESS_TARGET.to_owned(),
+        );
+    }
     RunSpec {
         run_id: spec.run_id.clone(),
         // A `run` only reaches here on a runtime that runs image runs: admission refused it
@@ -854,6 +883,7 @@ pub(super) fn run_spec(
         slot,
         isolation: spec.isolation,
         fuse: given.fuse,
+        fuse_device: given.fuse_device,
         network: spec.network,
         ports: spec.ports.clone(),
         host_ports: given.host_ports.clone(),

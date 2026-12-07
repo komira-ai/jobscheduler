@@ -1,13 +1,15 @@
 //! The host contract of an agent that runs containers (the Linux build's runtimes): `runtime`
 //! and `exec` are `container`, with `per-job`, `start-fence`, `gpu-toolkit`, `gpu-passthrough`,
-//! the scratch quota, `host-jobs`, `fuse-jobs`, `fuse-uring`, `layered-rootfs` and
+//! the scratch quota, `host-jobs`, `fuse-device`, `fuse-jobs`, `fuse-uring`, `layered-rootfs` and
 //! `mount-provider.<name>` (see [`super`]).
 
 use std::path::Path;
 
-use js_agent_wire::{HOST_JOBS_CAPABILITY, Hello, LOG_UPLOAD_CAPABILITY, NetworkCeiling};
+use js_agent_wire::{
+    EGRESS_TARGET_CAPABILITY, HOST_JOBS_CAPABILITY, Hello, LOG_UPLOAD_CAPABILITY, NetworkCeiling,
+};
 use js_caps::{
-    EXEC, FLAG_SET, FUSE_JOBS, FUSE_URING, GPU_PASSTHROUGH, GPU_TOOLKIT, RUNTIME,
+    EXEC, FLAG_SET, FUSE_DEVICE, FUSE_JOBS, FUSE_URING, GPU_PASSTHROUGH, GPU_TOOLKIT, RUNTIME,
     SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT,
 };
 use js_types::ExecMode;
@@ -15,6 +17,9 @@ use js_types::ExecMode;
 use super::{report_per_job, report_run_files};
 use crate::facts::CommandRunner;
 use crate::fuse_env::FuseEnv;
+
+/// The value of the capability [`EGRESS_TARGET_CAPABILITY`]: present means set.
+const EGRESS_TARGET_SET: &str = "yes";
 
 /// The `PATH` the toolkit hook runs with; it inherits nothing else.
 const HOOK_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -83,12 +88,40 @@ pub(crate) fn report_fuse(hello: &mut Hello, allowed: bool, env: &FuseEnv) -> Ve
     warnings
 }
 
+/// Says that the agent gives contained jobs the FUSE device alone, when it was started with
+/// `--allow-fuse-device` (`allowed`) and its probe (`found`, [`crate::fuse_env::device`])
+/// found the host fit: `fuse-device`. Returns the warning naming what is missing where the
+/// probe failed; an agent that was not given the flag says nothing.
+pub(crate) fn report_fuse_device(
+    hello: &mut Hello,
+    allowed: bool,
+    found: &Result<(), String>,
+) -> Vec<String> {
+    match (allowed, found) {
+        (false, _) => Vec::new(),
+        (true, Ok(())) => {
+            hello
+                .capabilities
+                .insert(FUSE_DEVICE.to_owned(), FLAG_SET.to_owned());
+            Vec::new()
+        }
+        (true, Err(why)) => {
+            vec![format!(
+                "--allow-fuse-device: {FUSE_DEVICE} is not reported: {why}"
+            )]
+        }
+    }
+}
+
 /// Adds the capabilities of the host contract to the hello of an agent that runs
 /// containers. `scratch_default_gib` is the default of an agent whose scratch quota is on;
 /// `gpu_passthrough` says the runtime gives jobs the GPUs they book, `ceiling` is the most
-/// network its jobs may ask for, and `log_upload` says the runtime uploads live logs (the
-/// `crun` runtime; a native agent reports it through [`crate::platform`]), reported as
-/// `log-upload`. Returns the warnings the operator should read.
+/// network its jobs may ask for (an agent whose ceiling is above `none` also reports
+/// [`EGRESS_TARGET_CAPABILITY`]: it keeps the allow-list of the class `target` apart from the
+/// host's, which is empty when `--egress-target-allow` is not given), and `log_upload` says the
+/// runtime uploads live logs (the `crun` runtime; a native agent reports it through
+/// [`crate::platform`]), reported as `log-upload`. Returns the warnings the operator should
+/// read.
 pub(crate) fn report(
     hello: &mut Hello,
     hook: Option<&ToolkitHook>,
@@ -101,6 +134,12 @@ pub(crate) fn report(
     hello.capabilities.insert(RUNTIME.to_owned(), mode.clone());
     hello.capabilities.insert(EXEC.to_owned(), mode);
     ceiling.insert_into(&mut hello.capabilities);
+    if !ceiling.level.is_none() {
+        hello.capabilities.insert(
+            EGRESS_TARGET_CAPABILITY.to_owned(),
+            EGRESS_TARGET_SET.to_owned(),
+        );
+    }
     report_per_job(hello);
     report_run_files(hello, run_files);
     let upload = (LOG_UPLOAD_CAPABILITY.to_owned(), FLAG_SET.to_owned());
@@ -217,17 +256,24 @@ mod tests {
         hello
     }
 
-    /// Asserts that `start-fence`, `held-beat`, `dispatch-poll` and `load-admission` are reported as `true`, beside `per-job`, by
-    /// the hello of an agent that runs containers (its lifecycle judges a job start by its fence
-    /// and starts nothing after a silence; its session beats again at once after a held reply),
-    /// and that the hello still validates. It catches a server never told that a container
-    /// agent enforces fences, and one never told it may hold the agent's heartbeat.
+    /// Asserts that `start-fence`, `silence-bound`, `held-beat`, `dispatch-poll` and
+    /// `load-admission` are reported as `true`, beside `per-job`, by the hello of an agent that
+    /// runs containers (its lifecycle judges a job start by its fence, starts nothing after a
+    /// silence and stops its jobs at the job bound; its session beats again at once after a
+    /// held reply), and that the hello still validates. It catches a server never told that a
+    /// container agent enforces fences, one never told it may end the jobs of a silent host
+    /// because the agent stops them first, and one never told it may hold the agent's
+    /// heartbeat.
     #[test]
     fn the_hello_reports_start_fence_only_when_enforced() {
         let contained = reported(&Config::none());
         let flag = |hello: &Hello, key: &str| hello.capabilities.get(key).cloned();
         assert_eq!(
             flag(&contained, START_FENCE_CAPABILITY).as_deref(),
+            Some(FLAG_SET)
+        );
+        assert_eq!(
+            flag(&contained, js_agent_wire::SILENCE_BOUND_CAPABILITY).as_deref(),
             Some(FLAG_SET)
         );
         assert_eq!(
@@ -248,6 +294,7 @@ mod tests {
         );
         assert_eq!(contained.validate(), Ok(()));
         assert_eq!(START_FENCE_CAPABILITY, "start-fence");
+        assert_eq!(js_agent_wire::SILENCE_BOUND_CAPABILITY, "silence-bound");
         assert_eq!(js_agent_wire::LOAD_ADMISSION_CAPABILITY, "load-admission");
     }
 
@@ -262,6 +309,7 @@ mod tests {
         for key in [
             PER_JOB_CAPABILITY,
             START_FENCE_CAPABILITY,
+            js_agent_wire::SILENCE_BOUND_CAPABILITY,
             HELD_BEAT_CAPABILITY,
             DISPATCH_CAPABILITY,
             js_agent_wire::LOAD_ADMISSION_CAPABILITY,
@@ -392,6 +440,45 @@ mod tests {
         }
     }
 
+    /// Asserts that the capability `egress-target` is `yes` in the hello of an agent whose
+    /// ceiling is `allow-list` or `open` (with no target endpoint too: the agent then keeps
+    /// the class's list empty) and is not there for the ceiling `none`, and that the hello
+    /// still validates. Catches a server that never learns an agent keeps the class's list
+    /// apart (and so never sends it a target job), and one that is told so by an agent that
+    /// would give such a job the host's list.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn egress_target_is_reported_under_a_wired_ceiling_only() {
+        use crate::egress::Flags;
+        let none = reported(&Config::none());
+        assert!(!none.capabilities.contains_key(EGRESS_TARGET_CAPABILITY));
+        let program = crate::egress::stand_in::StandIn::new("contract-target");
+        let program = program.path();
+        let target = ["192.0.2.20:443".to_owned()];
+        for (mode, target_allow) in [("allow-list", &target[..]), ("open", &[][..])] {
+            let config = Config::from_flags(&Flags {
+                mode: Some(mode),
+                target_allow,
+                ip: Some(&program),
+                nft: Some(&program),
+                nsenter: Some(&program),
+                ..Flags::default()
+            })
+            .expect("a sound configuration");
+            let hello = reported(&config);
+            assert_eq!(
+                hello
+                    .capabilities
+                    .get(EGRESS_TARGET_CAPABILITY)
+                    .map(String::as_str),
+                Some("yes"),
+                "{mode}"
+            );
+            assert_eq!(hello.validate(), Ok(()));
+        }
+        assert_eq!(EGRESS_TARGET_CAPABILITY, "egress-target");
+    }
+
     /// Asserts that `host-jobs` is reported as `true` only by an agent started with
     /// `--allow-host-jobs` (the start check takes it only with the crun runtime), that such
     /// a hello still validates, and that without the flag the key is absent. It catches a
@@ -480,6 +567,50 @@ mod tests {
             assert!(keys(&unasked).is_empty());
         }
         assert_eq!((FUSE_JOBS, FUSE_URING), ("fuse-jobs", "fuse-uring"));
+    }
+
+    /// Asserts that `fuse-device` is reported as `true` only by an agent given
+    /// `--allow-fuse-device` whose probe passed, and then alone (no `fuse-jobs` nor
+    /// `fuse-uring`), that a failed probe is one exact warning and no key, that a hello that
+    /// carries it validates, and that an agent without the flag reports nothing and says
+    /// nothing even over a probe that failed. Catches a host that offers the device it cannot
+    /// give, the device-only flag reporting the capability mode's key, and an operator never
+    /// told the flag did nothing.
+    #[test]
+    fn the_fuse_device_key_is_reported_only_where_the_flag_and_the_probe_agree() {
+        let fuse_keys = |hello: &Hello| -> Vec<String> {
+            let found = hello.capabilities.keys();
+            found
+                .filter(|key| key.starts_with("fuse-"))
+                .cloned()
+                .collect()
+        };
+        let mut fit = reported(&Config::none());
+        assert_eq!(
+            report_fuse_device(&mut fit, true, &Ok(())),
+            Vec::<String>::new()
+        );
+        assert_eq!(fuse_keys(&fit), ["fuse-device"]);
+        assert_eq!(fit.capabilities["fuse-device"], FLAG_SET);
+        assert_eq!(fit.validate(), Ok(()));
+
+        let missing = Err("/dev/fuse: entity not found".to_owned());
+        let mut unfit = reported(&Config::none());
+        assert_eq!(
+            report_fuse_device(&mut unfit, true, &missing),
+            ["--allow-fuse-device: fuse-device is not reported: /dev/fuse: entity not found"]
+        );
+        assert!(fuse_keys(&unfit).is_empty());
+
+        for found in [Ok(()), missing] {
+            let mut unasked = reported(&Config::none());
+            assert_eq!(
+                report_fuse_device(&mut unasked, false, &found),
+                Vec::<String>::new()
+            );
+            assert!(fuse_keys(&unasked).is_empty());
+        }
+        assert_eq!(FUSE_DEVICE, "fuse-device");
     }
 
     /// Asserts that `mount-provider.<name>` is reported as `true` for each provider the agent

@@ -21,6 +21,10 @@
 //! [`MAX_VERSION_LEN`] bytes or has a control character; for instance because the agent before
 //! it predates the file) says `handed over from an agent that named no version`. The version
 //! file is taken at every start that has a state root.
+//!
+//! A start that has a state root also removes the drain bound file an update's stop may have
+//! left there (see [`crate::lifecycle::drain_bound`]): it asked the process before it, never
+//! this one, to end its runs early.
 
 use std::io::Write;
 use std::path::Path;
@@ -28,6 +32,7 @@ use std::path::Path;
 use js_agent_wire::limits::MAX_VERSION_LEN;
 
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound;
 use crate::lifecycle::handover::{self, Left};
 
 /// Which version of the agent program runs, and since when.
@@ -106,6 +111,10 @@ fn left_version(left: Left, id: Option<&str>) -> Option<String> {
 pub(crate) fn announce(root: Option<&Path>, adopts: bool, version: &str, err: &mut dyn Write) {
     let owner = rustix::process::geteuid().as_raw();
     let removed = root.filter(|_| adopts).map(handover::remove);
+    // An update's drain bound is for the process that was running when the hook asked for it
+    // (see [`drain_bound`]): a start removes one a stop before it left, whatever it adopts. One
+    // that cannot be removed is let be; the hook removes it once the stop it asked for is done.
+    let _ = root.map(drain_bound::remove);
     let id = root.and_then(handover::process_id);
     let before = root.map_or(Left::Absent, |root| handover::take_version(root, owner));
     let before = left_version(before, id.as_deref());

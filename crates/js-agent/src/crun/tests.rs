@@ -100,6 +100,7 @@ fn run(pids: Option<u64>, files: Option<PathBuf>) -> RunSpec {
         slot: 3,
         isolation: js_agent_wire::Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         bundle: None,
         labels: BTreeMap::new(),
         network: Default::default(),

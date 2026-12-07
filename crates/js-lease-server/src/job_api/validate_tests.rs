@@ -11,7 +11,8 @@ use js_jobs::{Constraints, DeclaredPort, Isolation, JobId, JobSpec, Needs, Netwo
 use js_proto::v1;
 use js_types::JobNetwork as Reach;
 use js_types::{
-    AcceleratorNeed, ExecMode, ImageDigestRef, IsaLevel, Labels, Requirements, Resources,
+    AcceleratorNeed, ExecMode, ImageDigestRef, IsaLevel, JobIdFault, Labels, Requirements,
+    Resources,
 };
 
 use super::{Fault, ISA_LEVEL_KEY, Valid, job};
@@ -72,6 +73,7 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
             accelerator: Some(accelerator),
             isolation: v1::Isolation::Unspecified.into(),
             xcode: String::new(),
+            fuse_device: false,
         });
         spec.network = v1::NetworkLevel::Open.into();
         spec.ports = vec![v1::PortForward {
@@ -374,12 +376,17 @@ fn each_fault_names_its_field() {
         job(None, CEILING, &AddressRule::new([])),
         Err(Fault::Field("spec"))
     );
-    let long = "a".repeat(64);
-    for id in [long.as_str(), "a b", "a/b", "é"] {
+    let long = "a".repeat(101);
+    for (id, why) in [
+        (long.as_str(), JobIdFault::TooLong { len: 101 }),
+        ("a b", JobIdFault::Byte { at: 1 }),
+        ("a/b", JobIdFault::Byte { at: 1 }),
+        ("é", JobIdFault::Byte { at: 0 }),
+    ] {
         let refused = fault(|spec| spec.job_id = id.to_owned());
-        assert_eq!(refused, Fault::Field("spec.jobId"), "{id:?}");
+        assert_eq!(refused, Fault::JobId(why), "{id:?}");
     }
-    let longest = "a".repeat(63);
+    let longest = "a".repeat(100);
     let accepted = valid(|spec| spec.job_id = longest.clone());
     assert_eq!(accepted.id, Some(JobId::parse(&longest).unwrap()));
     let cases: Vec<(Fault, Change)> = vec![
@@ -488,7 +495,11 @@ fn each_fault_names_its_field() {
         spec.job_id = "a b".to_owned();
         spec.image = "registry.example/app:latest".to_owned();
     });
-    assert_eq!(both, Fault::Field("spec.jobId"), "the first field is named");
+    assert_eq!(
+        both,
+        Fault::JobId(JobIdFault::Byte { at: 1 }),
+        "the first field is named"
+    );
 }
 
 /// A change a fault case makes to the job.
@@ -941,5 +952,7 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
     }
 }
 
+#[path = "validate_fuse_tests.rs"]
+mod fuse;
 #[path = "validate_whole_tests.rs"]
 mod whole;

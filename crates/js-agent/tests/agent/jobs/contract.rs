@@ -75,6 +75,7 @@ fn a_container_agent_reports_its_runtime_and_mode() {
             "egress": "none",
             "per-job": "true",
             "start-fence": "true",
+            "silence-bound": "true",
             "held-beat": "true",
             "dispatch-poll": "true",
             "load-admission": "true",
@@ -171,6 +172,34 @@ fn the_hello_reports_dispatch_poll_and_an_operator_cannot_give_it() {
     assert!(sent.borrow().is_empty());
 }
 
+/// Asserts that the hello of an agent that runs jobs reports `silence-bound` as `true`, that
+/// the hello of the previous release (the wire's fixture) does not, and that an operator cannot
+/// give it with `--capability` (status 2 naming the key, nothing sent). It catches an agent
+/// that stops its jobs at the server's silence limit without saying so (the server would never
+/// end the jobs of its silent host, and the old copy of a lost job would be the only bound),
+/// and one an operator could make claim the stop on a build that lacks it (the server would end
+/// jobs that still run).
+#[test]
+fn the_hello_reports_silence_bound_and_an_operator_cannot_give_it() {
+    let (_, hello) = container_hello("contract-silence-bound", &[], &linux_host());
+    assert_eq!(hello["capabilities"]["silence-bound"], "true");
+    let previous: Value = serde_json::from_str(include_str!(
+        "../../../../js-agent-wire/tests/fixtures/v0.1.135/hello.json"
+    ))
+    .unwrap();
+    assert!(previous["capabilities"].get("silence-bound").is_none());
+    let (ran, sent, _) = run_scripted(
+        &["--capability", "silence-bound=true"],
+        &linux_host(),
+        vec![welcome(1)],
+        1,
+    );
+    assert_eq!(ran.status(), code(2), "{}", ran.err);
+    let said = "--capability: silence-bound is detected and cannot be set";
+    assert!(ran.err.contains(said), "{}", ran.err);
+    assert!(sent.borrow().is_empty());
+}
+
 /// Asserts that an agent without `--container-bin` runs no job and reports none of the
 /// contract capabilities, as every agent did before them. It catches an agent that claims
 /// a runtime it does not have, which a pool would then trust.
@@ -260,6 +289,7 @@ fn the_contract_capabilities_cannot_be_set_by_flag() {
         "gpu-toolkit",
         "disk-gib",
         "run-files",
+        "fuse-device",
         "fuse-jobs",
         "fuse-uring",
     ] {

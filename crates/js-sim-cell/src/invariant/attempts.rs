@@ -1,8 +1,8 @@
-//! The three job invariants of retry and the completion callback:
-//! [`Invariant::AttemptsBounded`], [`Invariant::OneAttemptAtATime`] and
-//! [`Invariant::CallbackAfterTheFinalEnd`], step checks over the launch ledger, the job
-//! table's attempt reads, the agents' truth, the starts the agents read and the calls the
-//! cell's callback receiver got.
+//! The four job invariants of retry, a client's runs again and the completion callback:
+//! [`Invariant::AttemptsBounded`], [`Invariant::OneAttemptAtATime`],
+//! [`Invariant::OneRunningJobPerItem`] and [`Invariant::CallbackAfterTheFinalEnd`], step
+//! checks over the launch ledger, the job table's attempt reads, the agents' truth, the
+//! starts the agents read and the calls the cell's callback receiver got.
 //!
 //! Each step reads only what was appended since the step before, and the agents the step
 //! touched.
@@ -15,8 +15,9 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::{Found, Invariant, Touched};
+use crate::jobs::item_of_job;
 use crate::jobs::read::state_name;
-use crate::observe::Observations;
+use crate::observe::{ItemId, Observations};
 use crate::text;
 
 /// What the attempt checks have read so far.
@@ -37,6 +38,8 @@ pub(super) struct Indices {
     holding: BTreeMap<JobId, BTreeMap<HostId, AllocationId>>,
     /// The jobs each touched host's agent held when it was last read.
     held_by: BTreeMap<HostId, BTreeSet<JobId>>,
+    /// The jobs of each item that some agent holds, as the agents' truth last read showed.
+    of_item: BTreeMap<ItemId, BTreeSet<JobId>>,
     /// The first webhook id each job's calls carried, and when.
     webhook: BTreeMap<JobId, (String, FarmTime)>,
 }
@@ -51,7 +54,7 @@ impl Indices {
     ) {
         self.bounded(observations, found);
         for host in &touched.agents {
-            self.read_agent(observations, host);
+            self.read_agent(observations, host, found);
         }
         self.one_at_a_time(observations, found);
         self.calls(observations, found);
@@ -119,10 +122,15 @@ impl Indices {
         found.flag(Invariant::AttemptsBounded, detail);
     }
 
-    /// Notes the jobs the agent of `host` holds, and under which allocation.
-    fn read_agent(&mut self, observations: &Observations, host: &HostId) {
+    /// Notes the jobs the agent of `host` holds, and under which allocation, and flags an
+    /// item it runs a job of while another job of the item runs.
+    fn read_agent(&mut self, observations: &Observations, host: &HostId, found: &mut Found) {
         for job in self.held_by.remove(host).into_iter().flatten() {
-            self.holding.entry(job).or_default().remove(host);
+            let hosts = self.holding.entry(job.clone()).or_default();
+            hosts.remove(host);
+            if hosts.is_empty() {
+                self.forget(&job);
+            }
         }
         let Some(agent) = observations.agents.get(host) else {
             return;
@@ -134,7 +142,50 @@ impl Indices {
                 .entry(host.clone())
                 .or_default()
                 .insert(job.clone());
+            if let Some(item) = item_of_job(job.as_str()) {
+                self.of_item.entry(item).or_default().insert(job.clone());
+            }
         }
+        let items: BTreeSet<ItemId> = agent
+            .jobs
+            .keys()
+            .filter_map(|job| item_of_job(job.as_str()))
+            .collect();
+        for item in items {
+            self.one_running_job(item, found);
+        }
+    }
+
+    /// Drops `job`, which no agent holds, from the jobs of its item.
+    fn forget(&mut self, job: &JobId) {
+        if let Some(item) = item_of_job(job.as_str()) {
+            self.of_item.entry(item).and_modify(|jobs| {
+                jobs.remove(job);
+            });
+        }
+    }
+
+    /// `OneRunningJobPerItem` for `item`: flagged when agents run more than one job id of
+    /// it, naming each job and the hosts that run it.
+    fn one_running_job(&self, item: ItemId, found: &mut Found) {
+        let Some(jobs) = self.of_item.get(&item).filter(|jobs| jobs.len() > 1) else {
+            return;
+        };
+        let runs: Vec<String> = jobs
+            .iter()
+            .map(|job| {
+                let hosts = self.holding.get(job).into_iter().flat_map(BTreeMap::keys);
+                let hosts: Vec<String> = hosts.map(text::host).collect();
+                format!("{job} on {}", hosts.join(" and "))
+            })
+            .collect();
+        let detail = format!(
+            "{} runs {} jobs at once: {}",
+            text::item(item),
+            jobs.len(),
+            runs.join(", ")
+        );
+        found.flag(Invariant::OneRunningJobPerItem, detail);
     }
 
     /// `OneAttemptAtATime`: no agent reads the start of a job under an allocation while an

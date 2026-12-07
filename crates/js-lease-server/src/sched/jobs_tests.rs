@@ -30,6 +30,7 @@ use crate::agent_api::job_rig::{placed, spec, tables};
 use crate::agents::{Agents, assemble_placed};
 use crate::clock::SharedClock;
 use crate::job_alloc::{Freed, free_allocation};
+use crate::job_start::StartClasses;
 use crate::job_store::ServerJobs;
 use crate::metrics::NoMetrics;
 use crate::per_job::{BeatContext, RowState, serve};
@@ -76,6 +77,7 @@ pub(super) fn open_hosts(names: &[&str], host_jobs: bool) -> BTreeMap<HostId, Op
         load_admission: false,
         quota_disk_bytes: None,
         start_fence: false,
+        ..OpenHost::default()
     };
     names
         .iter()
@@ -433,9 +435,11 @@ fn a_crash_between_placement_and_the_host_call_resolves_by_observation() {
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
     let holds = [HeldJob {
+        memory_bytes: None,
         job_id: "job-a".to_owned(),
         state: HeldState::Starting,
         result: None,
@@ -520,9 +524,11 @@ fn only_absent_frees_an_allocation() {
                     layered_rootfs: false,
                     mount_providers: &[],
                     xcodes: &[],
+                    classes: StartClasses::none(),
                     limits: crate::job_expiry::JobLimits::DEFAULT,
                 };
                 let holds = [HeldJob {
+                    memory_bytes: None,
                     job_id: "job-a".to_owned(),
                     state: HeldState::ExitedUnacked,
                     result: None,

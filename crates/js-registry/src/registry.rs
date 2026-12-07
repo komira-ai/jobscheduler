@@ -457,6 +457,10 @@ impl Registry {
     /// results the heartbeat lists ([`beat::answer`]); nothing is queued for the host. The
     /// job half of the reply is added by the transport.
     ///
+    /// The placer is told the beat ([`crate::Placer::heard`]) and, unless the beat is late
+    /// (its sequence number no newer than the newest taken in the session), what each job it
+    /// lists as running holds now ([`crate::Placer::jobs_memory`]).
+    ///
     /// **Taint.** The first taint report a host sends is kept, and the reply says
     /// `taint_ack` whenever the heartbeat carries one, and `taint_cleared_ack` whenever it
     /// carries a cleared taint (`taint_cleared`). The caller must make the taint (or its clearing) durable
@@ -492,18 +496,24 @@ impl Registry {
         let mut guard = self.lock_at(now);
         let record = beat::admitted(guard.records.get_mut(&host), heartbeat, credential)?;
         let taint = beat::taint_after(record, heartbeat);
+        let down = beat::providers_down_after(record, heartbeat);
+        let late = beat::overtaken(record, heartbeat);
         record.heard = Some(now);
         record.phase = heartbeat.phase;
         record.beats = record.beats.saturating_add(1);
         record.last_seq = heartbeat.seq.into_iter().chain(record.last_seq).max();
         let reading = record.load.take(heartbeat.load.as_ref());
         self.tell_heard(&host, reading);
+        if !late {
+            self.tell_jobs_memory(&host, &beat::jobs_memory(heartbeat));
+        }
         record.held = heartbeat
             .held
             .iter()
             .map(|run| run.run_id.clone())
             .collect();
         record.taint = taint;
+        record.providers_down = down;
         Ok(beat::answer(heartbeat, record.taint.clone()))
     }
 
@@ -514,6 +524,18 @@ impl Registry {
     /// start, before the registry takes a hello.
     pub fn reserve(&self, ids: impl IntoIterator<Item = HostId>) {
         self.lock().reserved.extend(ids);
+    }
+
+    /// The mount providers each host's agent last reported down
+    /// ([`Heartbeat::providers_down`]), by host id, for the hosts that hold any: a job that
+    /// names one of a host's is not placed on it. A hello ends a host's report.
+    pub fn providers_down(&self) -> BTreeMap<HostId, BTreeSet<String>> {
+        let now = self.shared.clock.now();
+        let state = self.lock_at(now);
+        let records = state.records.iter();
+        let down = records.filter(|(_, record)| !record.providers_down.is_empty());
+        down.map(|(id, record)| (id.clone(), record.providers_down.clone()))
+            .collect()
     }
 
     /// What every known host id is bound to, in id order, with the taint the host

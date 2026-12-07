@@ -102,7 +102,8 @@
 //! run's processes by the job's audit session and the account's uid (`native/end.rs`), and
 //! every later poll sweeps again until a sweep leaves none; only then is the job's end read
 //! (`native/remove.rs`). The lifecycle holds the wall limit and calls the stop; a silence of
-//! the server (`--silence-stop`) stops no native run that has begun.
+//! the server (`--silence-stop`) stops no native run that has begun, and the job bound (the
+//! server's silence limit less the stop grace and a margin) stops them all.
 //!
 //! The environment of a run is the agent's (the body's own `env`, or the bundle's rules
 //! applied to it, then `TMPDIR` and `JS_FILES_DIR`) with a job start's environment
@@ -381,7 +382,12 @@ impl NativeRuntime {
         gate(&config)?;
         let adopted = Self::adoptable(&config.journal);
         let pool = accounts::open(&config.accounts, config.full_disk_access, &adopted)?;
-        let own: OwnFolders = Arc::new(crate::mac_accounts::own_folders);
+        // Asked once for each slot: a later account of it has the kept folders checked again.
+        let known = Arc::new(crate::mac_accounts::user_dirs::KnownFolders::default());
+        let own: OwnFolders =
+            Arc::new(move |account: &crate::mac_accounts::Account, home: &Path| {
+                crate::mac_accounts::macos::own_folders_known(&known, account, home)
+            });
         Ok(Self::open_ungated(pool, launcher, config, term)?.with_own_folders(own))
     }
 

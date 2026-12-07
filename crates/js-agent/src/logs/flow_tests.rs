@@ -101,6 +101,8 @@ fn a_handle_dropped_without_an_end_stops_the_thread() {
 /// A job start of `job_id` whose sink has the prefix `prefix`, or none.
 fn start(job_id: &str, prefix: Option<String>) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job_id.to_owned(),
         allocation_id: format!("alloc-{job_id}"),
         image: "registry.example/job:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
@@ -129,6 +131,7 @@ fn start(job_id: &str, prefix: Option<String>) -> JobStartSpec {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

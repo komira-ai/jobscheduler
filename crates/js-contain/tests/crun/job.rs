@@ -50,6 +50,7 @@ async fn run(cell: &Cell, name: &str, argv: &[&str]) -> (Ended, String) {
         mounts: Vec::new(),
         devices: Vec::new(),
         fuse: false,
+        fuse_device: false,
         mounted_root: None,
         listen_ports: Vec::new(),
     };

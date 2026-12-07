@@ -1,11 +1,14 @@
 //! The rules of the roles that need no service: the outcome a log line records for each
-//! answer, and a fleet call's gate.
+//! answer, a fleet call's gate, and what each role may read and write.
 
 use js_proto::refusal::refusal_status;
 use js_proto::v1::RefusalCode;
 use tonic::{Code, Status};
 
+use js_jobs::NewJob;
+
 use super::*;
+use crate::agent_api::job_rig::spec;
 
 /// A caller named `name` of `role`.
 fn caller(name: &str, role: Role) -> Caller {
@@ -84,4 +87,62 @@ fn only_an_operator_passes_the_fleet_gate() {
     assert_eq!(admitted(Some(&ci)).unwrap(), &ci);
     assert_eq!(ci.only_jobs_of(), Some(&ci.name));
     assert_eq!(ops.only_jobs_of(), None);
+}
+
+/// A job of the client `client` (`None`: recorded before clients were named), as the store
+/// returns it.
+fn job_of(client: Option<&str>) -> JobRecord {
+    let (_, jobs) = crate::agent_api::job_rig::tables();
+    let new = NewJob {
+        id: None,
+        spec: spec(),
+        priority: 0,
+        client: client.map(|name| ClientName::parse(name).unwrap()),
+    };
+    jobs.insert_queued(new).unwrap().record
+}
+
+/// Asserts what each role may read and write, on a job of its own, a job of another client
+/// and a job with no client: a client reads and owns its own job only and writes; a reader
+/// reads every job, owns none but its own (it never gets to a cancel or a retry, since it is
+/// refused `PERMISSION_DENIED` `read-only` before), is not held to its name in a listing, and
+/// is refused the fleet `operator-only`, and is the one role not shown a job's secrets; an
+/// operator reads, owns and writes everything.
+/// Catches a reader that may cancel, a reader whose listing is cut to its own jobs, a reader
+/// let through the fleet gate, and a write gate that also stops a client or an operator.
+#[test]
+fn a_reader_reads_every_job_and_writes_nothing() {
+    let ci = caller("ci", Role::Client);
+    let bridge = caller("bridge", Role::Reader);
+    let ops = caller("ops", Role::Operator);
+    let (of_ci, of_bridge, of_none) = (job_of(Some("ci")), job_of(Some("bridge")), job_of(None));
+    let table = [
+        (&ci, [true, false, false], [true, false, false]),
+        (&bridge, [true, true, true], [false, true, false]),
+        (&ops, [true, true, true], [true, true, true]),
+    ];
+    for (who, reads, owns) in table {
+        let jobs = [&of_ci, &of_bridge, &of_none];
+        assert_eq!(jobs.map(|job| who.reads(job)), reads, "{who:?} reads");
+        assert_eq!(jobs.map(|job| who.owns(job)), owns, "{who:?} owns");
+    }
+    assert_eq!(
+        [&ci, &bridge, &ops].map(Caller::sees_secrets),
+        [true, false, true]
+    );
+    assert!(ci.writes().is_ok());
+    assert!(ops.writes().is_ok());
+    let refused = bridge.writes().unwrap_err();
+    assert_eq!(
+        (refused.code(), refused.message()),
+        (Code::PermissionDenied, READ_ONLY)
+    );
+    assert_eq!(READ_ONLY, "read-only");
+    let fleet = bridge.operator().unwrap_err();
+    assert_eq!(
+        (fleet.code(), fleet.message()),
+        (Code::PermissionDenied, OPERATOR_ONLY)
+    );
+    assert_eq!(bridge.only_jobs_of(), None);
+    assert_eq!(of(refused), "denied");
 }

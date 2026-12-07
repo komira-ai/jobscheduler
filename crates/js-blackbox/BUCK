@@ -32,9 +32,9 @@ blackbox_test(
     image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
     packages = [
         {
-            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.500/js-agent_0.1.500_amd64.deb",
-            "sha256": "c95bb792052044ced8cbe762cdc95caa500bbc3370949c53eb3ee11960ec41f4",
-            "size": 7082446,
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.609/js-agent_0.1.609_amd64.deb",
+            "sha256": "0af7a9fefaf4b997b1deced469caf0518b775c4efeab375975d19b61697674dc",
+            "size": 7232390,
             "candidate": "js_agent",
         },
     ],
@@ -67,5 +67,35 @@ blackbox_test(
         },
     ],
     driver = ":install_driver",
+    visibility = ["PUBLIC"],
+)
+
+# The driver of the update hook's test: the binary `js-blackbox-update-hook`
+# (tests/bin/update_hook.rs).
+program(
+    name = "update_hook_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-update-hook"),
+)
+
+# The black-box test of the released js-agent's update hook (tests/bin/update_hook.rs;
+# docs/release.md, "The black-box test of the update hook"): the package's own `js-agent
+# update-hook` steps, driven as hostkeeper runs them, against a running agent of the package in a
+# session with this repository's js-lease-server, with a stand-in of systemd's systemctl. `buck2
+# test` runs it on the build farm. The package is pinned to a release, as `released_blackbox`'s
+# is, and a run of another release passes its package: `-c blackbox.js_agent_url=...
+# -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`.
+blackbox_test(
+    name = "update_hook",
+    # Ubuntu 24.04 (`noble-20260917`), the linux-amd64 manifest: the build farm's one base image.
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.609/js-agent_0.1.609_amd64.deb",
+            "sha256": "0af7a9fefaf4b997b1deced469caf0518b775c4efeab375975d19b61697674dc",
+            "size": 7232390,
+            "candidate": "js_agent",
+        },
+    ],
+    driver = ":update_hook_driver",
     visibility = ["PUBLIC"],
 )

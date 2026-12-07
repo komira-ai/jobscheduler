@@ -651,8 +651,7 @@ impl Rig {
         answer.await.map(|Json(reply)| reply)
     }
 
-    /// The next heartbeat of `agent`'s host reporting `taint`, as [`Rig::beat_reporting`]
-    /// sends it.
+    /// The next heartbeat of `agent`'s host reporting `taint`, as [`Rig::beat_reporting`] sends it.
     pub(crate) fn heartbeat(&self, agent: &FakeAgent, taint: Option<Taint>) -> Heartbeat {
         let (epoch, session) = self.sessions[&agent.host].clone();
         let seq = self.seq.as_ref();
@@ -672,6 +671,7 @@ impl Rig {
             exclusive_refused: agent.refused.clone(),
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: agent.listing(),
             retired_jobs: agent.retired.iter().cloned().collect(),
             log_grant_state: agent.log_state(),
@@ -799,8 +799,7 @@ impl FakeAgent {
         }
     }
 
-    /// What its next heartbeat reports of its log credential: nothing for an agent that does
-    /// not upload.
+    /// What its next heartbeat reports of its log credential: none if it does not upload.
     pub(crate) fn log_state(&self) -> Option<LogGrantState> {
         self.uploads.then(|| LogGrantState {
             stale: self.stale,
@@ -811,6 +810,7 @@ impl FakeAgent {
     /// The job listing of its next heartbeat.
     pub(crate) fn listing(&self) -> Vec<HeldJob> {
         let listed = self.held.iter().map(|(job_id, held)| HeldJob {
+            memory_bytes: None,
             job_id: job_id.clone(),
             state: held.state,
             result: held.result.clone(),

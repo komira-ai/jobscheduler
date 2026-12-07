@@ -422,7 +422,9 @@ this design adds no re-probe (TI7).
 
 The probe also compares `fs.owner` with the host uid the job's action runs as: the job user's first subordinate id plus
 `ACTION_ID` (1000, `crates/js-contain/src/container.rs:12`; the sum is `Oci::container_ids`,
-`crates/js-contain/src/oci/lease.rs`). A mismatch is a deployment mistake that would make every copy-up fail inside the
+`crates/js-contain/src/oci/lease.rs`). Every job on the host runs as that one id, whatever its slot (jobs on one host
+share one user and are kept apart by their mounts; stronger isolation would be virtual machines, which are not planned),
+so one `fs.owner` fits every job. A mismatch is a deployment mistake that would make every copy-up fail inside the
 container (overlayfs cannot copy up a file whose owner is not mapped in the container's user namespace), so the
 capability is not reported and the warning names both ids. The check runs once, at start, as B20 asks.
 
@@ -616,7 +618,7 @@ Two cases the baseline alone does not cover, both new here:
   (`integrity/mod.rs:531`, the host's own mounts, today the network namespaces and `/run/user/<uid>`) gains one entry:
   `point` equal to the configured `--tierstore-fs` and `fstype` equal to `fuse.tierstore`. The function takes the
   configured path, as a field of the check. A FUSE mount anywhere else, or another type at that point, is still a
-  finding. A job cannot make this mount: its container has no `/dev/fuse` and no capabilities, unless the agent gives it the FUSE device (`--allow-fuse-jobs` and a start with `fuse`, `docs/runbooks/fuse-jobs.md`), which a farm test environment does and which mounts in the job's own mount namespace only.
+  finding. A job cannot make this mount: its container has no `/dev/fuse` and no capabilities, unless the agent gives it the FUSE device (`--allow-fuse-device` and a start with `fuse_device`, or `--allow-fuse-jobs` and a start with `fuse`, `docs/runbooks/fuse-jobs.md`), which a farm test environment does and which mounts in the job's own mount namespace only.
 - **The type and source must be stable** across instances `a` and `b` and across releases, or each hand-over would be
   a new mount. Section 12 asks tierstore to fix them as `fuse.tierstore` and `tierstore`.
 

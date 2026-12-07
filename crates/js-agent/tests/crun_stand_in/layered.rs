@@ -20,7 +20,7 @@ use js_agent_wire::{JobMount, Layer, MountMode, MountSource, Propagation, refusa
 use js_contain::job_fs::{Attributes, MountCalls, ResolveError};
 use serde_json::{Value, json};
 
-use crate::node::{LONG, NoImages, Node};
+use crate::node::{LONG, NoImages, Node, SUB_GID, SUB_UID};
 
 /// The mounts' calls, recorded; nothing is mounted, and an unmount fails while
 /// `stuck` says so.
@@ -79,22 +79,49 @@ impl MountCalls for Calls {
     }
 }
 
-/// The reads of host paths: the kernel's lookups, a search that passes, and a check whose
-/// answer is `gone` (the kernel's when none), which waits for a word when `hold` is set and
-/// panics when `panics` is.
+/// A call that names ids (`search` or `give`), and the uid and gid it names.
+type Noted = (&'static str, (u32, u32));
+
+/// The reads of host paths: the kernel's lookups (each answered `lookups_gone` when set, as
+/// beneath a mount that died), a search that passes, and a check whose answer is `gone` (the
+/// kernel's when none), which waits for a word when `hold` is set and panics when `panics` is,
+/// and a probe of a root, answered `gone` too (the kernel's when none).
+/// The ids each search is made as and each handover gives to are recorded in `ids` (`search`
+/// or `give`, and the uid and gid); nothing is given away. With `searchable_only_by` set, a
+/// search as any other ids is refused `EACCES`, as the kernel refuses a `0700` directory
+/// (a put directory of `tierstore fs`) to all but its owner.
 #[derive(Debug, Default)]
 struct Paths {
     gone: Option<i32>,
+    lookups_gone: Option<i32>,
     hold: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     panics: bool,
+    ids: Arc<Mutex<Vec<Noted>>>,
+    searchable_only_by: Option<(u32, u32)>,
+}
+
+impl Paths {
+    fn noted(&self, call: &'static str, ids: (u32, u32)) {
+        self.ids.lock().expect("ids").push((call, ids));
+    }
 }
 
 impl PathCalls for Paths {
     fn open_beneath(&self, dir: BorrowedFd<'_>, rest: &Path) -> Result<OwnedFd, ResolveError> {
-        Kernel.open_beneath(dir, rest)
+        match self.lookups_gone {
+            Some(errno) => Err(ResolveError::Unavailable {
+                path: rest.to_owned(),
+                source: io::Error::from_raw_os_error(errno),
+            }),
+            None => Kernel.open_beneath(dir, rest),
+        }
     }
-    fn search_as(&self, _: &Path, _: (u32, u32)) -> io::Result<()> {
-        Ok(())
+    fn search_as(&self, _: &Path, ids: (u32, u32)) -> io::Result<()> {
+        self.noted("search", ids);
+        match self.searchable_only_by {
+            Some(owner) if owner != ids => Err(io::Error::from_raw_os_error(libc::EACCES)),
+            _ => Ok(()),
+        }
     }
     fn answers(&self, dir: &Path) -> io::Result<()> {
         assert!(!self.panics, "a check that panics");
@@ -106,8 +133,15 @@ impl PathCalls for Paths {
             None => Kernel.answers(dir),
         }
     }
+    fn serves(&self, root: &Path) -> io::Result<()> {
+        match self.gone {
+            Some(errno) => Err(io::Error::from_raw_os_error(errno)),
+            None => Kernel.serves(root),
+        }
+    }
     /// Nothing is given away: the node's ids are not the test's to give.
-    fn give_at(&self, _: BorrowedFd<'_>, _: &std::ffi::OsStr, _: (u32, u32)) -> io::Result<()> {
+    fn give_at(&self, _: BorrowedFd<'_>, _: &std::ffi::OsStr, ids: (u32, u32)) -> io::Result<()> {
+        self.noted("give", ids);
         Ok(())
     }
 }
@@ -272,6 +306,65 @@ fn a_layered_run_is_made_over_its_assembled_root_and_removed_with_its_mounts() {
     assert!(pins(&node, &id.0).is_empty());
 }
 
+/// Proves that a run of slot 3 whose mount at `/out` is a put directory only `sub_uid + 1000`
+/// and `sub_gid + 1000` can search (as `tierstore fs` presents one, mode `0700`, to every
+/// caller but its `fs.owner`) is assembled: its source is searched as those ids and as no
+/// other, the root's writable layer is given to them, and the run is made, its job as
+/// container id 1000, with `/out` bound. Catches the start refused `input-unavailable` ("the
+/// job cannot reach the source of /out: Permission denied"), as every kbf job outside slot 0
+/// was while the job of each slot ran as `1000 + slot`.
+#[test]
+fn a_put_directory_only_id_1000_can_search_is_mounted_for_a_job_of_slot_3() {
+    let node = Node::new("layered-put");
+    let calls = Arc::new(Calls::default());
+    let shared = (SUB_UID + 1000, SUB_GID + 1000);
+    let paths = Paths {
+        searchable_only_by: Some(shared),
+        ..Paths::default()
+    };
+    let ids = Arc::clone(&paths.ids);
+    let mut runtime = open(settings(&node, &calls, paths));
+    let put = node.dir.join("data/put");
+    std::fs::create_dir_all(&put).expect("the put directory");
+    let mut fs = job_fs(&node);
+    fs.mounts = vec![JobMount {
+        source: MountSource::HostPath {
+            path: put.display().to_string(),
+        },
+        target: "/out".to_owned(),
+        mode: MountMode::ReadWrite,
+        sub_path: None,
+        no_exec: false,
+        propagation: Propagation::Private,
+    }];
+    let spec = RunSpec {
+        slot: 3,
+        ..node.spec("l1-put")
+    };
+    assert_eq!(prepare(&mut runtime, &spec, &fs), FsPrepared::Ready);
+    let named = |call: &str| -> Vec<(u32, u32)> {
+        let ids = ids.lock().expect("ids");
+        let made = ids.iter().filter(|(made, _)| *made == call);
+        made.map(|(_, as_ids)| *as_ids).collect()
+    };
+    assert_eq!(named("search"), [shared]);
+    let given = named("give");
+    assert!(
+        given.contains(&shared),
+        "the root's writable layer: {given:?}"
+    );
+    let id = runtime.create_and_start(&spec).expect("started");
+    let config = bundle(&node, &id);
+    assert_eq!(config["process"]["user"], json!({"uid": 1000, "gid": 1000}));
+    let bound = config["mounts"].as_array().expect("mounts");
+    assert!(
+        bound.iter().any(|mount| mount["destination"] == "/out"),
+        "{config}"
+    );
+    runtime.wait_ended(&id);
+    runtime.remove(&id).expect("removed");
+}
+
 /// Proves the start of a layered run gives the stamps of the lookup it waited on once,
 /// stamped on the runtime's clock (the node's, which reads 5000: the system's would read the
 /// Unix time now), and that a start with no host path, a second ask and a run the runtime
@@ -348,6 +441,39 @@ fn a_root_of_layers_alone_runs_its_command_with_the_default_path() {
     assert!(pins(&node, &id.0).is_empty());
     runtime.wait_ended(&id);
     runtime.remove(&id).expect("removed");
+}
+
+/// Proves a lookup answered `ENOTCONN` beneath a mount root (a FUSE mount whose server died)
+/// refuses the start `input-unavailable` and makes the root gone for the runtime, named with
+/// the kernel's answer, and that a runtime whose roots answer has none gone. Catches a dead
+/// mount the runtime keeps to itself, so the agent takes every start that needs it.
+#[test]
+fn a_lookup_answered_enotconn_makes_its_root_gone() {
+    let node = Node::new("layered-gone");
+    let calls = Arc::new(Calls::default());
+    let mut runtime = open(settings(&node, &calls, Paths::default()));
+    assert!(runtime.gone_roots(5000).is_empty());
+    drop(runtime);
+    let dead = Paths {
+        lookups_gone: Some(libc::ENOTCONN),
+        ..Paths::default()
+    };
+    let mut runtime = open(settings(&node, &calls, dead));
+    let spec = node.job("l6-gone", 60_000);
+    let Body::Container { image, .. } = &spec.body else {
+        panic!("a container");
+    };
+    let fs = job_fs(&node);
+    let refused = settled(|| runtime.resolve_fs(&spec.run_id, image, &fs, 5000));
+    assert!(
+        matches!(&refused, FsPrepared::Refused(why) if why.code == refusal::INPUT_UNAVAILABLE),
+        "{refused:?}"
+    );
+    let gone = runtime.gone_roots(5000);
+    assert_eq!(
+        gone.get("data").map(String::as_str),
+        Some("Transport endpoint is not connected (os error 107)")
+    );
 }
 
 /// Proves a run whose job did not succeed is held as running until each of its sources has

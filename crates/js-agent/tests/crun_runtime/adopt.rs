@@ -115,6 +115,7 @@ fn a_restart_adopts_a_live_job_and_lists_it() {
 
     let mut life = lifecycle(&mut s, second, Still, Duration::ZERO);
     let running = HeldJob {
+        memory_bytes: None,
         job_id: "r-up".to_owned(),
         state: HeldState::Running,
         result: None,

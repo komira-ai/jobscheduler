@@ -107,6 +107,13 @@ message Constraints {
   // host is capable when its agent reports that build among its installed Xcodes, and the job
   // runs with that Xcode's developer directory, never the host's selected one. Empty: none.
   string xcode = 8;
+  // Give the job the FUSE device alone: /dev/fuse in its container and its device rule, with
+  // no capability and the seccomp filter of any contained job. The job mounts a FUSE file
+  // system as its own user, from a user and mount namespace it makes itself, over a
+  // descriptor it opened on /dev/fuse inside that namespace. A job that sets it is placed only
+  // on a host whose agent reports fuse-device, and runs in a container: it is refused with
+  // isolation host, and with exec sandbox-exec. False: no device.
+  bool fuse_device = 9;
 }
 
 // One host port forwarded to a port of the job (design section 5.8). New traffic toward a
@@ -132,11 +139,16 @@ message JobFile {
 
 // A job as the client submits it: one OCI image run to completion (design section 3.2).
 message JobSpec {
-  // The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (design
-  // section 5.3; the service checks it). Submitting the same id with the same job (every
-  // field but the priority) answers from the job already made; the same id with a
-  // different job is refused job-id-conflict. Empty: the service mints one, so a submit
-  // without an id that is repeated after a lost answer makes a second job.
+  // The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (design
+  // section 5.3). The service checks it: a bad id is refused naming spec.jobId and why, the
+  // offset of the first byte outside the alphabet or the length, never the id itself.
+  // Submitting the same id with the same job (every field but the priority) answers from the
+  // job already made, in whatever state it is in: while it is queued or running, the same
+  // job, so the work runs once; once it has ended, the ended job, whose result GetResult
+  // returns to every caller. The same id with a different job is refused job-id-conflict. An
+  // id over 63 bytes runs without live logs (GetLogs answers no-live-logs). Empty: the
+  // service mints one, so a submit without an id that is repeated after a lost answer makes
+  // a second job.
   string job_id = 1;
   // The image, pinned by digest: NAME@sha256:HEX, with an optional tag after the name. The
   // service rejects an image without a digest. Empty only when layers is not: the root is

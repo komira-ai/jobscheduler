@@ -11,6 +11,18 @@ use super::{Trial, look, run_bounded, view};
 /// How many times, and how far apart, the unified log is read for a denial to confirm a seed.
 const LOG_READS: u32 = 4;
 const LOG_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+/// How many of the job's own sandbox lines a log read prints at most.
+const JOB_LINES: usize = 60;
+
+/// The sandbox `deny(` lines of `log` that name a process the job ran, in log order.
+fn job_deny_lines<'a>(log: &'a str, job: &look::JobProcs) -> Vec<&'a str> {
+    log.lines()
+        .filter(|line| line.contains("Sandbox") && line.contains("deny("))
+        .filter(|line| {
+            look::parse_sandbox_line(line).is_some_and(|(_, pid)| job.pids.contains(&pid))
+        })
+        .collect()
+}
 
 impl Trial {
     /// A seed that failed with a bare permission error is the profile's only if the unified
@@ -40,15 +52,6 @@ impl Trial {
                         "PROBE note unified log read {read} of {LOG_READS} since {since}: {denies} sandbox deny line(s), {own} naming a pid of the job {:?}",
                         job.pids
                     );
-                    if read == 1 {
-                        for line in text
-                            .lines()
-                            .filter(|l| l.contains("Sandbox") && l.contains("deny("))
-                            .take(5)
-                        {
-                            println!("PROBE note log sample: {line}");
-                        }
-                    }
                     Some(text)
                 }
                 Err(why) => {
@@ -67,7 +70,16 @@ impl Trial {
                     line.text = format!("confirmed in the unified log: {}", line.text);
                 }
             }
-            if read < LOG_READS && pending(&self.seeded) {
+            let last = read == LOG_READS || !pending(&self.seeded);
+            if let (true, Some(text)) = (last, log.as_deref()) {
+                // The last read: every denial of the job's own processes, so a Mac run shows
+                // the operation the sandbox named for each seed it refused (a semaphore's
+                // `ipc-posix-sem-create`, shared memory's `ipc-posix-shm-write-create`).
+                for line in job_deny_lines(text, job).into_iter().take(JOB_LINES) {
+                    println!("PROBE note job's sandbox line: {line}");
+                }
+            }
+            if !last {
                 std::thread::sleep(LOG_PAUSE);
             }
         }
@@ -202,5 +214,51 @@ impl Trial {
             println!("PROBE note {note}");
             *line = verdict;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lines::Kind;
+    use crate::token::Token;
+
+    /// Asserts that the lines printed for a log read are exactly the sandbox deny lines of the
+    /// job's own pids, in order: not a bystander's, not a line without `deny(`. Catches a
+    /// sample that hides the job's denial behind other processes' lines.
+    #[test]
+    fn the_job_lines_are_the_deny_lines_of_its_own_pids() {
+        let job = look::JobProcs {
+            pids: vec![412, 900],
+        };
+        let log = "Sandbox: mdworker(123) deny(1) file-read-data /x\n\
+                   Sandbox: native_isolation(412) deny(1) ipc-posix-sem-create /jsiaa\n\
+                   Sandbox: native_isolation(412) allow file-read /y\n\
+                   Sandbox: security(900) deny(1) mach-lookup z\n";
+        assert_eq!(
+            job_deny_lines(log, &job),
+            [
+                "Sandbox: native_isolation(412) deny(1) ipc-posix-sem-create /jsiaa",
+                "Sandbox: security(900) deny(1) mach-lookup z",
+            ]
+        );
+        assert!(job_deny_lines("", &job).is_empty());
+    }
+
+    /// Asserts that the profile's semaphore denial (`ipc-posix-sem-create`, from the job's own
+    /// pid) turns a POSIX semaphore seed refused with a bare EPERM into a denial, and that the
+    /// same line from another pid does not, nor does it confirm a shared memory seed. Catches a
+    /// seed the profile refused left as "proves nothing", and a confirmation by any process.
+    #[test]
+    fn the_semaphore_denial_confirms_the_semaphore_seed_only() {
+        let job = look::JobProcs { pids: vec![412] };
+        let a = Token::from_bytes([0xa1; 8]);
+        let bare = "sem_open: Operation not permitted (os error 1)";
+        let mine = "Sandbox: native_isolation(412) deny(1) ipc-posix-sem-create /jsi\n";
+        let other = "Sandbox: native_isolation(999) deny(1) ipc-posix-sem-create /jsi\n";
+        let resolve = |kind, log| look::resolve_seed(kind, &a, bare, Some(log), &job);
+        assert_eq!(resolve(Kind::PosixSem, mine), Verdict::Denied);
+        assert_eq!(resolve(Kind::PosixSem, other), Verdict::Refused);
+        assert_eq!(resolve(Kind::PosixShm, mine), Verdict::Refused);
     }
 }

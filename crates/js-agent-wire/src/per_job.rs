@@ -21,6 +21,7 @@ use js_types::{Arch, JobNetwork, Os, PortMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, At};
+use crate::class::{EgressClass, PrincipalClass};
 use crate::command::Isolation;
 use crate::error::{Rule, ValidationError};
 use crate::files::{self, RunFile};
@@ -53,8 +54,9 @@ pub const PER_JOB_CAPABILITY: &str = "per-job";
 /// same job id under a new allocation is a new fence and
 /// runs. Such an agent also starts nothing after a bounded silence of the server: the jobs
 /// it holds that wait to start are not started and their fences are retired, and the starts
-/// that reach it while the silence lasts are refused; its running jobs run on to their wall
-/// limits. An agent without it promises none of this: it may judge a start by its job id
+/// that reach it while the silence lasts are refused. Its running jobs run on through the
+/// silence, and are stopped only when it also reports [`SILENCE_BOUND_CAPABILITY`] and the
+/// welcome set a silence limit. An agent without it promises none of this: it may judge a start by its job id
 /// alone. A server tells the two apart by this capability; nothing else on the wire
 /// changes.
 pub const START_FENCE_CAPABILITY: &str = "start-fence";
@@ -74,6 +76,18 @@ pub const HOST_JOBS_CAPABILITY: &str = "host-jobs";
 /// waiting for its next heartbeat. An agent without it waits the interval after every reply,
 /// so a server never holds its heartbeat: a held reply would stretch its interval.
 pub const HELD_BEAT_CAPABILITY: &str = "held-beat";
+
+/// The hello capability of an agent that stops its jobs before the server's silence limit.
+/// Its value is `true`. A server that ends a silent host's jobs as lost tells such an agent
+/// its limit in the welcome ([`crate::Welcome::silence_limit_ms`]), and ends the host's jobs
+/// for its silence only at that limit and only while that welcome's session stands. The
+/// agent counts the silence from the last welcome or heartbeat the server answered `200`,
+/// also across a restart of its process (the count is kept in its state root), and before the
+/// limit runs out by that count it stops every job it holds, so that none still runs once the
+/// server has ended it and its client may run it again elsewhere. A server never ends for
+/// silence a job of a host whose agent does not report it: such an agent may keep its running
+/// jobs through any silence. Nothing else on the wire changes.
+pub const SILENCE_BOUND_CAPABILITY: &str = "silence-bound";
 
 /// The hello capability of an agent that admits a job start from the job service by the job
 /// service's own placement. Its value is `true`. Such an agent does not refuse a
@@ -142,7 +156,7 @@ impl BookedResources {
 /// ([`crate::JobSpec::run`]); a native body and a bundle are not carried. Fields a later
 /// change adds, as optional fields: the network policy and the declared ports (the job
 /// network change), the kind of start, the isolation, and the layers, mounts and host
-/// ports of a job's file system (`docs/design/job-rootfs.md`), and `fuse`.
+/// ports of a job's file system (`docs/design/job-rootfs.md`), `fuse` and `fuse_device`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobStartSpec {
     /// The job's id; the key of every idempotent step. The grammar of every id here
@@ -245,6 +259,15 @@ pub struct JobStartSpec {
     /// [`Isolation::Host`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fuse: bool,
+    /// Whether the job is given the FUSE device alone: `/dev/fuse` and its device rule, with
+    /// no capability and the seccomp filter of any contained job, so the job mounts FUSE from
+    /// a user namespace it makes itself. Absent for false. An agent that predates the field
+    /// ignores it and runs the job without the device, so a server sends it only to a host
+    /// whose hello reports `fuse-device` (`js_caps::FUSE_DEVICE`). An agent that was not given
+    /// the device by its operator refuses the start `fuse-device-not-allowed`. Not allowed
+    /// with [`Isolation::Host`] nor with `fuse` (one mode per start).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fuse_device: bool,
     /// The read-only layers of the job's root, base first, above `image` (or in place of it,
     /// when `image` is empty); a later layer's file hides an earlier one's. With layers the
     /// root is writable and the writes are the job's own. At most [`limits::MAX_LAYERS`];
@@ -295,13 +318,27 @@ pub struct JobStartSpec {
         deserialize_with = "log_sink::lenient"
     )]
     pub sizing: Option<StartSizing>,
+    /// Which allow-list the job reaches at the level `allow-list` ([`EgressClass`]): absent
+    /// for the host's (`--egress-allow`), `target` for the class `target`'s
+    /// (`--egress-target-allow`). The server sends it only with the level `allow-list`, and
+    /// only to a host whose hello reports [`crate::EGRESS_TARGET_CAPABILITY`]: an agent that
+    /// predates the field ignores it and would give the job the host's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_class: Option<EgressClass>,
+    /// Whether the client that submitted the job is trusted ([`PrincipalClass`]), which the
+    /// agent passes to the providers of the job's layers and mounts with each source. Absent
+    /// when the server sends none; a provider reads a source without it as untrusted. An agent
+    /// that predates the field ignores it, and its providers then see no class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<PrincipalClass>,
 }
 
 impl JobStartSpec {
     /// Checks the start: the ids, that an image or a layer is named and the image well
     /// formed, the command, the environment, the files, the booked resources, the wall
     /// limit, the declared ports, the layers, mounts and host ports
-    /// ([`crate::rootfs`]), that a host start asks for no FUSE device, and the Xcode build. The server calls
+    /// ([`crate::rootfs`]), that a host start asks for no FUSE device, that a start asks for
+    /// one FUSE mode at most, and the Xcode build. The server calls
     /// it before it sends a start and the agent before
     /// it acts on one, together with [`JobStartSpec::require_pinned`]. It does not look at
     /// `log_sink`: a sink never refuses a start ([`JobStartSpec::log_sink_checked`]).
@@ -346,6 +383,9 @@ impl JobStartSpec {
         }
         if self.fuse && self.isolation == Isolation::Host {
             return Err(at.field("fuse").fail(Rule::Inconsistent));
+        }
+        if self.fuse_device & (self.fuse | (self.isolation == Isolation::Host)) {
+            return Err(at.field("fuse_device").fail(Rule::Inconsistent));
         }
         if let Some(build) = &self.xcode {
             check::token(
@@ -665,11 +705,13 @@ pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
 /// most the job's group held over `granularity_secs` seconds of its run, in order from its
 /// start, in MiB rounded up ([`MEMORY_SERIES_BYTES_PER_POINT`]).
 ///
-/// Non-file memory is `memory.current - (file - shmem)` of the group's `memory.stat`: its
-/// anonymous and kernel memory and its shared memory and tmpfs pages, which the kernel cannot
-/// drop, and none of the page cache of the files it read, which it can. On a Mac, which runs a
-/// job as the processes of an account, it is their physical footprint together, which counts
-/// no file page either. The agent samples it about once a second while the job runs.
+/// Non-file memory is `memory.current - (file - shmem) - slab_reclaimable` of the group's
+/// `memory.stat`: its anonymous memory, the kernel memory the kernel cannot free and its shared
+/// memory and tmpfs pages, which the kernel cannot drop, and none of the page cache of the files
+/// it read or of its reclaimable slab, which it can (an agent of an earlier release counts the
+/// reclaimable slab as held). On a Mac, which runs a job as the processes of an account, it is
+/// their physical footprint together, which counts no file page either. The agent samples it
+/// about once a second while the job runs.
 ///
 /// The series starts at one second a point. Each time a run outlasts its points, neighbouring
 /// points are combined in pairs by their maximum and the granularity doubles, as a
@@ -800,6 +842,22 @@ pub struct HeldJob {
     /// The job's result, once it has ended, until a [`JobResultAck`] names the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<JobResult>,
+    /// The memory the running job holds now, in bytes: the last point of the memory series
+    /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
+    /// runtime's polls of its container: on Linux the non-file memory of its control group,
+    /// `memory.current - (file - shmem) - slab_reclaimable`; on a Mac the physical footprint
+    /// of its processes),
+    /// the most it held in the series' last span, a MiB a point. Sent only while the job is
+    /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new
+    /// sample for it. Telemetry, not checked: a value that is not a `u64` reads as absent and
+    /// never fails the heartbeat around it. Absent from an agent from before the field, and a
+    /// server from before it ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "log_sink::lenient"
+    )]
+    pub memory_bytes: Option<u64>,
 }
 
 impl HeldJob {

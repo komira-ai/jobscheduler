@@ -1,44 +1,34 @@
-//! The technical report's check (`xtask::report`): the report on this tree holds to it, and
-//! each rule of the check, and of the generator of its section 8 table, shown on a small
-//! repository made here, failing on the defect it is for.
+//! The technical report's check (`xtask::report`, the verb `check-report`): the report on
+//! this tree holds to it, and each rule of the check, shown on a small repository made here,
+//! failing on the defect it is for. The report is hand-written: the verb writes nothing.
 
 use std::path::Path;
 use std::process::Command as Process;
 
 use js_testkit::dir::TestDir;
-use xtask::report::{
-    Args, BEGIN, DESIGN, END, REPORT, ReportError, SIMULATION, Stale, check, generated, rows, run,
-    splice,
-};
+use xtask::report::{Args, REPORT, ReportError, Stale, check, run};
 
 /// The repository root.
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// The simulation page of the small repository: two scenario rows.
-const SIM: &str = "# The cell\n\n## Which section 8 rows have a scenario\n\nRows covered.\n\n\
-| row | scenario | family file | what the scenario shows |\n|---|---|---|---|\n\
-| 1 | `a_b` | `tests/jobs.rs` | It's `x` & <y> |\n\
-| 2 | `c_d` | `tests/cell/more.rs` | Shows |\n\nAfter the table.\n\n## A well-known foo_bar\n";
+/// The simulation page of the small repository, which the report links to.
+const SIMULATION: &str = "docs/simulation.md";
 
-/// The design of the small repository: three rows in section 8.
-const DESIGN_TEXT: &str = "# The design\n\n## 8. Races and failures the current code loses\n\n\
-The test list.\n\n| # | Failure | State | What happens | Test to write |\n|---|---|---|---|---|\n\
-| 1 | Submit lost | Open | w | t |\n| 2 | Other's | Documented | w | t |\n\
-| 3 | Third | Open | w | t |\n\n## 9. Assumptions\n";
+/// The design of the small repository, which the report links to.
+const DESIGN: &str = "docs/design/jobscheduler-design.md";
 
-/// The block [`rows`] renders from [`SIM`] and [`DESIGN_TEXT`].
-const BLOCK: &str = "<div class=\"tblw wide\"><table class=\"tbl\">\n\
-<thead><tr><th>Row</th><th>Failure</th><th>State in the design</th><th>Scenario</th><th>What the scenario shows</th></tr></thead>\n\
-<tbody>\n\
-<tr><td>1</td><td>Submit lost</td><td>Open</td><td><code data-test=\"crates/js-sim-cell/tests/jobs.rs\">a_b</code></td><td>It&rsquo;s <code>x</code> &amp; &lt;y&gt;</td></tr>\n\
-<tr><td>2</td><td>Other&rsquo;s</td><td>Documented</td><td><code data-test=\"crates/js-sim-cell/tests/cell/more.rs\">c_d</code></td><td>Shows</td></tr>\n\
-</tbody></table></div>\n\
-<p>Rows of section 8 with no scenario (1 of 3): 3.</p>\n";
+/// The text of [`SIMULATION`]: the heading the report's links name.
+const SIM: &str = "# The cell\n\n## Which section 8 rows have a scenario\n\nRows covered.\n\n## A well-known foo_bar\n";
+
+/// The text of [`DESIGN`]: the heading of section 8.
+const DESIGN_TEXT: &str =
+    "# The design\n\n## 8. Races and failures the current code loses\n\nThe test list.\n";
 
 /// A page of the small repository that holds to it: one element of each kind the check
-/// reads and passes, around the generated block (empty until [`repo`] renders it).
-const GOOD: &str = "<html><body id=\"top\">\n<!-- gen-report rows begin -->\n<!-- gen-report rows end -->\n\
+/// reads and passes.
+const GOOD: &str = "<html><body id=\"top\">\n\
 <p><code data-test=\"crates/js-sim-cell/tests/jobs.rs\">a_test_with_five_words_name</code>\n\
+<code data-test=\"crates/js-sim-cell/tests/jobs.rs\">a_b</code> <code data-test=\"crates/js-sim-cell/tests/cell/more.rs\">c_d</code> <code>x</code>\n\
 <code>cargo test -p js-demo2 --test flat</code> <code>cargo test -p js-demo2 --test in_dir</code>\n\
 <code>cargo test -p js-demo2</code> <code>crates/js-demo2/src/lib.rs</code>\n\
 <code class=\"a\" title>crates/js-demo2 is here</code> <code>js-demo2</code> <code>xtask</code>\n\
@@ -64,8 +54,7 @@ fn put(dir: &TestDir, path: &str, text: &str) {
     std::fs::write(path, text).expect("the file");
 }
 
-/// A small repository whose report is [`GOOD`] with its block rendered, and every file the
-/// elements of [`GOOD`] name.
+/// A small repository whose report is [`GOOD`], and every file the elements of [`GOOD`] name.
 fn repo(name: &str) -> TestDir {
     let dir = TestDir::under(Path::new(env!("CARGO_TARGET_TMPDIR")).join("report"), name);
     put(&dir, SIMULATION, SIM);
@@ -101,8 +90,6 @@ fn repo(name: &str) -> TestDir {
     put(&dir, "crates/js-demo2/tests/in_dir/main.rs", "");
     put(&dir, "crates/xtask/Cargo.toml", "");
     put(&dir, REPORT, GOOD);
-    let page = generated(dir.path()).expect("the small report renders");
-    put(&dir, REPORT, &page);
     dir
 }
 
@@ -132,16 +119,15 @@ fn xtask(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-/// Asserts that the report on this tree holds to it: its generated block is current, and
-/// every crate, path, test, constant and metric it quotes exists; and that the verb's
-/// `--check` says so and exits 0.
+/// Asserts that the report on this tree holds to it: every crate, path, test, constant and
+/// metric it quotes exists; and that the verb says so and exits 0.
 #[test]
 fn the_report_holds_to_the_tree() {
     assert_eq!(
         check(Path::new(ROOT)).expect("the check runs"),
         Vec::<Stale>::new()
     );
-    let (code, out, err) = xtask(&["gen-report", "--check", "--root", ROOT]);
+    let (code, out, err) = xtask(&["check-report", "--root", ROOT]);
     assert_eq!(
         (code, out.as_str(), err.as_str()),
         (
@@ -152,111 +138,38 @@ fn the_report_holds_to_the_tree() {
     );
 }
 
-/// Asserts that the block is rendered from both tables exactly: one row per scenario with
-/// the design's failure and state, markdown escaped and code spans as `code`, then the rows
-/// no scenario covers; and that the small repository's page holds to it.
+/// Asserts that the small repository's page holds to it, that the verb leaves the report
+/// byte for byte as it was, both when it holds and when it does not (it says what is stale
+/// and writes nothing), and that the old marker lines of a generated block are no longer
+/// special: a page that carries them is checked on its content like any other and passes.
 #[test]
-fn the_block_is_rendered_from_the_simulation_page_and_the_design() {
-    assert_eq!(rows(SIM, DESIGN_TEXT).expect("it renders"), BLOCK);
-    let dir = repo("renders");
-    let page = std::fs::read_to_string(dir.path().join(REPORT)).expect("the report");
-    assert!(page.contains(&format!("{BEGIN}\n{BLOCK}{END}")));
-    assert_eq!(
-        check(dir.path()).expect("the check runs"),
-        Vec::<Stale>::new()
-    );
-}
-
-/// Asserts that each defect of a source table is refused naming the file and the defect: no
-/// heading, no table under it, a short row, a row with no number, and a scenario row that
-/// section 8 does not have.
-#[test]
-fn a_source_table_that_is_wrong_is_refused() {
-    let refused = |simulation: &str, design: &str| match rows(simulation, design) {
-        Err(error) => error.to_string(),
-        Ok(block) => panic!("rendered {block}"),
+fn check_report_writes_nothing() {
+    let dir = repo("writes-nothing");
+    let path = dir.path().join(REPORT);
+    let args = Args {
+        root: dir.path().to_path_buf(),
     };
     assert_eq!(
-        refused("# nothing\n", DESIGN_TEXT),
-        "docs/simulation.md: no heading \"## Which section 8 rows have a scenario\""
+        run(&args).map_err(|e| e.to_string()),
+        Ok("docs/report/jobscheduler.html holds to the tree".to_owned())
     );
+    assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some(GOOD));
+    let marked = GOOD.replace(
+        "<p>",
+        "<!-- gen-report rows begin -->\n<p>stale rows</p>\n<!-- gen-report rows end -->\n<p>",
+    );
+    put(&dir, REPORT, &marked);
+    assert_eq!(check(dir.path()).map_err(|e| e.to_string()), Ok(vec![]));
+    let stale = format!("{GOOD}<code>docs/gone.md</code>");
+    put(&dir, REPORT, &stale);
     assert_eq!(
-        refused(SIM, "# nothing\n"),
-        "docs/design/jobscheduler-design.md: no heading \"## 8. Races and failures the current code loses\""
-    );
-    assert_eq!(
-        refused(
-            "x\n## Which section 8 rows have a scenario\n\nNo table.\n",
-            DESIGN_TEXT
-        ),
-        "docs/simulation.md: no table rows under \"## Which section 8 rows have a scenario\""
-    );
-    let short = SIM.replace(
-        "| 2 | `c_d` | `tests/cell/more.rs` | Shows |",
-        "| 2 | `c_d` |",
-    );
-    assert_eq!(
-        refused(&short, DESIGN_TEXT),
-        "docs/simulation.md: a row under \"## Which section 8 rows have a scenario\" has fewer than 4 cells or no row number: 2 | `c_d`"
-    );
-    let unnumbered = DESIGN_TEXT.replace("| 3 | Third |", "| three | Third |");
-    assert_eq!(
-        refused(SIM, &unnumbered),
-        "docs/design/jobscheduler-design.md: a row under \"## 8. Races and failures the current code loses\" has fewer than 3 cells or no row number: three | Third | Open | w | t"
-    );
-    let unknown = SIM.replace("| 2 | `c_d`", "| 9 | `c_d`");
-    assert_eq!(
-        refused(&unknown, DESIGN_TEXT),
-        "docs/simulation.md: row 9 is not a row of section 8 of docs/design/jobscheduler-design.md"
-    );
-}
-
-/// Asserts that the block goes between the markers and nowhere else, and that a page whose
-/// markers are missing, doubled or out of order is refused.
-#[test]
-fn the_block_goes_between_the_markers_once() {
-    let page = format!("a\n{BEGIN}\nold\n{END}\nb\n");
-    assert_eq!(
-        splice(&page, "new\n").expect("it splices"),
-        format!("a\n{BEGIN}\nnew\n{END}\nb\n")
-    );
-    assert_eq!(
-        splice("a\n", "new\n"),
-        Err(format!("the marker {BEGIN} is there 0 times, not once"))
-    );
-    assert_eq!(
-        splice(&format!("{BEGIN}\n{END}\n{END}\n"), "new\n"),
-        Err(format!("the marker {END} is there 2 times, not once"))
-    );
-    assert_eq!(
-        splice(&format!("{END}\n{BEGIN}\n"), "new\n"),
-        Err(format!("{END} comes before {BEGIN}"))
-    );
-}
-
-/// Asserts that a block that is not what the generator renders is found, and that the verb
-/// writes the current block back into the report.
-#[test]
-fn a_stale_block_is_found_and_the_verb_writes_it_again() {
-    let dir = repo("stale-block");
-    let path = dir.path().join(REPORT);
-    let page = std::fs::read_to_string(&path).expect("the report");
-    put(&dir, REPORT, &page.replace("Shows", "Showed"));
-    assert_eq!(
-        check(dir.path()).expect("the check runs"),
-        vec![Stale::Rows]
-    );
-    let root = dir.path().to_str().expect("a UTF-8 path");
-    let (code, out, err) = xtask(&["gen-report", "--root", root]);
-    assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (
-            Some(0),
-            "wrote the generated block of docs/report/jobscheduler.html\n",
-            ""
+        run(&args).map_err(|e| e.to_string()),
+        Err(
+            "docs/report/jobscheduler.html does not hold to the tree: docs/gone.md does not exist"
+                .to_owned()
         )
     );
-    assert_eq!(std::fs::read_to_string(&path).expect("the report"), page);
+    assert_eq!(std::fs::read_to_string(&path).ok(), Some(stale));
 }
 
 /// Asserts that a quoted path that does not exist is found, in a `code` element and in a
@@ -459,12 +372,11 @@ fn a_cell_of_neither_kind_or_a_taken_id_is_found() {
     );
 }
 
-/// Asserts the text of each kind of finding, and that the verb's `--check` prints them
-/// joined, exits 1, and writes nothing on stdout.
+/// Asserts the text of each kind of finding, and that the verb prints them joined, exits 1,
+/// and writes nothing on stdout.
 #[test]
 fn each_finding_reads_as_one_line() {
     let lines: Vec<String> = [
-        Stale::Rows,
         Stale::Path("a/b".to_owned()),
         Stale::Crate("js-x".to_owned()),
         Stale::Test {
@@ -491,7 +403,6 @@ fn each_finding_reads_as_one_line() {
     assert_eq!(
         lines,
         [
-            "the generated block is not what `cargo xtask gen-report` renders",
             "a/b does not exist",
             "js-x is not a crate of the workspace",
             "f.rs has no test t",
@@ -506,7 +417,7 @@ fn each_finding_reads_as_one_line() {
     );
     let dir = with("verb", "<code>docs/a.md</code><code>js-nothing</code>");
     let root = dir.path().to_str().expect("a UTF-8 path");
-    let (code, out, err) = xtask(&["gen-report", "--check", "--root", root]);
+    let (code, out, err) = xtask(&["check-report", "--root", root]);
     assert_eq!(
         (code, out.as_str(), err.as_str()),
         (
@@ -517,11 +428,10 @@ fn each_finding_reads_as_one_line() {
     );
 }
 
-/// Asserts that a report, or a source of it, that cannot be read is an error naming the
-/// file, and that a report whose markers are wrong is refused naming the report, by the
-/// check and by the verb.
+/// Asserts that the report, or a file of the tree the check reads, that cannot be read is an
+/// error naming the file, by the check and by the verb.
 #[test]
-fn a_missing_file_or_wrong_markers_is_an_error() {
+fn a_missing_file_is_an_error() {
     let read_error = |dir: &TestDir| match check(dir.path()) {
         Err(ReportError::File { path, .. }) => path
             .strip_prefix(dir.path())
@@ -532,8 +442,6 @@ fn a_missing_file_or_wrong_markers_is_an_error() {
     };
     for file in [
         REPORT,
-        SIMULATION,
-        DESIGN,
         "crates/js-measure/src/metric.rs",
         "crates/js-measure/src/lib.rs",
     ] {
@@ -541,28 +449,12 @@ fn a_missing_file_or_wrong_markers_is_an_error() {
         std::fs::remove_file(dir.path().join(file)).expect("removed");
         assert_eq!(read_error(&dir), file);
     }
-    let dir = repo("markers");
-    put(&dir, REPORT, "no markers\n");
-    let refused =
-        format!("docs/report/jobscheduler.html: the marker {BEGIN} is there 0 times, not once");
-    match check(dir.path()) {
-        Err(error @ ReportError::Source { .. }) => assert_eq!(error.to_string(), refused),
-        other => panic!("not refused: {other:?}"),
-    }
-    let args = Args {
-        root: dir.path().to_path_buf(),
-        check: false,
-    };
-    match run(&args) {
-        Err(error) => assert_eq!(error.to_string(), refused),
-        Ok(line) => panic!("written: {line}"),
-    }
     let empty = TestDir::under(
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("report"),
         "empty",
     );
     let root = empty.path().to_str().expect("a UTF-8 path");
-    let (code, out, err) = xtask(&["gen-report", "--check", "--root", root]);
+    let (code, out, err) = xtask(&["check-report", "--root", root]);
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert!(
         err.starts_with(&format!("xtask: {root}/docs/report/jobscheduler.html: ")),

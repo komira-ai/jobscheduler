@@ -30,7 +30,9 @@ Why, in the order a job meets it:
 
 - A job runs as id 1000 of its own user namespace, which the agent maps to the job user's subordinate range (id 0 to
   `sub_uid`, id 1000 to `sub_uid + 1000`; `Oci::container_ids`, `crates/js-contain/src/oci/lease.rs`). The job user's
-  own uid is not mapped in that namespace.
+  own uid is not mapped in that namespace. Every job on the node runs as that one id, whatever its slot: jobs on one
+  host share one user and are kept apart by their mounts (stronger isolation would be virtual machines, which are not
+  planned), so one `fs.owner` fits every job.
 - `tierstore fs` presents every file and directory of a tree, and every directory and file of its put directory, as
   owned by `fs.owner`, and it mounts with `default_permissions`, so the kernel checks those modes against the caller's
   host ids. A tree's directories are 0755 and its files 0644 (0755 when executable); a put directory is 0700.
@@ -172,8 +174,10 @@ host certificate and key named by `--host-cert` and `--host-key`. Only the packa
 ```
 
 - `--mount-root-ro` admits the layer and the copy-on-write mount under `trees/` (a copy-on-write mount does not write
-  its source, so a read-only root takes it); `--mount-root` admits the read-write mount under `put/`. Each root is
-  opened when the agent starts, so start `tierstore fs` first.
+  its source, so a read-only root takes it); `--mount-root` admits the read-write mount under `put/`. Each root must
+  open when the agent starts, so start `tierstore fs` first; every start then opens the root again through the path the
+  flag gives, so a `tierstore fs` that mounts again (a switch, a crash, a restart) is found by the next start without a
+  restart of the agent.
 - The roots are on the FUSE file system, not on the state root's file system, which the agent refuses.
 - `--host-port` is the one port the job may reach on the host; no `--egress` flag is needed, since a host port works at
   network level `none`.
@@ -287,6 +291,7 @@ in CI measures it.
 | `mv: can't rename '/out/result.part': I/O error` or `Device or resource busy` | the upload did not finish within `fs.put.commit_deadline_secs`; the file stays staged, and the same `mv` may be tried again while the job runs |
 | `mv` fails `File exists` | the key was committed before with other bytes: use a new nonce |
 | The job fails and its result has `input_failure: input-unreadable` | a source no longer answered after the job ended (`ENOTCONN`, `EIO`, `ESTALE`): `tierstore fs` went away under the job, or tierstore lost the tree for good (`tree-lost`: `store_pack_lost_total{phase="mid_job"}` counts it) and answers `EIO` for it; the failure is the host's, and the client runs the job again. The agent's journal has the line `js-agent: warning: the input sources of js-<agent>-<run> did not answer after its job failed, so its result says input-unreadable: <mounts>/<lease>/src/<i>: <error>`, naming the run and the source |
+| The agent's journal has a `provider-down` finding (`js-agent: job: Finding(...)`) whose message reads `the provider tierstore is down (the mount root <root>: Transport endpoint is not connected (os error 107))`, and jobs that name `tierstore` wait or go to other hosts | a lookup beneath the root was answered `ENOTCONN` or `ESTALE`, or `EIO` while the root's file system did not serve either: `tierstore fs` is gone. An `EIO` for one tree alone (a cache not yet writable, as while a new instance takes the write role) leaves the provider up. The agent asks whether the root serves by opening it for its name alone and reading its file system's statistics (`statfs`), never by listing it: tierstore's root may not be listed (it answers `EACCES`), and that is an answer. The heartbeats name the provider down and the server places no job that names it here; jobs that name no provider still come. Meanwhile a start under the root is refused at once (`the root is not ready`). Once `tierstore fs` answers at the root's path again, the agent's probe finds it within about 10 s, logs `provider-serves`, the next heartbeat names no provider down, and the next start opens the new mount; neither a job nor a restart of the agent is needed. The probe runs on its own threads (`js-probes`), never behind an assembly, and is asked every 10 s from the last whether or not that one answered, so a probe that never answers does not hold the root: only when three probes of the root are all unanswered is no other asked, until one answers. While the provider stays down the agent logs a `provider-still-down` finding every 5 minutes, `the provider tierstore is still down after <s> s (the mount root <root>: <what its latest probe answered>)`: an answer that stays the same while the root answers for a user is the case to report, with that line; `did not answer in time` means the probes are held in the kernel. The server's pass logs the host on its line `a host refused queued jobs in this pass` with `provider-down x<n> (latest job <job>: tierstore down on the host)` for each pass in which a job that names the provider could have gone there |
 | The job's program fails opening a file of a layer or mount with `I/O error`, and its result has no `input_failure` | the source's root still answered when the agent checked it after the job (the check looks at each source's root directory, not at the file the job opened): the provider's file system failed that one file, and only its own log or counters can say why; the agent did not stop, unmount or release the run's sources while it ran |
 | The agent exits at start naming a root | `tierstore fs` was not mounted when the agent started |
 

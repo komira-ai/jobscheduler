@@ -46,9 +46,11 @@ impl Lifecycle {
     /// container that no job can stand for is stopped and removed by its own id, and
     /// recorded as a finding: one that was created and never started, one that is not keyed
     /// by job, one whose labels do not say what it booked, one that repeats
-    /// a run id, one whose booking does not fit the machine's offer beside the containers
-    /// taken over before it (a GPU not offered, or one already booked), and any beyond the
-    /// number of runs a heartbeat can list. One that cannot be removed is not left
+    /// a run id or a slot, one on a GPU the machine does not offer or that a container taken
+    /// over before it holds, and any beyond the number of runs a heartbeat can list. Its CPU,
+    /// memory and disk never refuse it, whatever the bookings of the jobs taken over add up
+    /// to: the job service packs a host by measured load, as `admit` says, and
+    /// the running jobs it placed are kept. One that cannot be removed is not left
     /// unbooked: it holds what its labels say it booked (the whole offer when they do not
     /// say), and the stop and removal are tried again at every [`Lifecycle::step`] until
     /// the removal succeeds. It is not a held job, and it never costs a running job its
@@ -56,8 +58,8 @@ impl Lifecycle {
     ///
     /// The containers are taken over in the order of their age: those that have exited
     /// (their results are held) first, then the rest, the longest running first, whatever
-    /// order the runtime lists them in. When the offer is lower than at the last start,
-    /// the jobs that no longer fit are therefore the newest, and they are evicted.
+    /// order the runtime lists them in. When two of them book the same GPU, or a GPU the
+    /// offer no longer has, the job evicted is therefore the newer.
     ///
     /// The results the earlier process had not seen acknowledged, and the ids it had retired,
     /// are read back from the state root (see `held`) after the containers are taken over: a
@@ -122,6 +124,7 @@ impl Lifecycle {
             answered: Vec::new(),
             unknown_here: Vec::new(),
             silence: None,
+            job_bound: super::job_bound::JobBound::default(),
             blind_wait: DEFAULT_SETTLE,
             taint_recheck: DEFAULT_TAINT_RECHECK,
             providers: Attached::none(),
@@ -293,9 +296,15 @@ impl Lifecycle {
     /// The job a labelled container stands for, or why it cannot be one: it never started,
     /// it is not keyed by job (its keying label is not `job`, as on a container of an older
     /// release's run start), its labels do not say what it booked, its run id is held
-    /// already, the agent holds as many runs as it
-    /// may, or its booking does not fit what the machine offers beside the jobs taken over
-    /// before it.
+    /// already, its slot is held already, the agent holds as many runs as it
+    /// may, or one of its GPUs is not offered or is held by a job taken over before it.
+    ///
+    /// Only its GPUs are fitted, as in `admit`: a GPU is a device one job
+    /// holds alone. Its CPU and memory are the job service's to judge (it packs a host by
+    /// measured load, so the bookings of the jobs it placed may add up past the offer), and
+    /// its disk is left out because the offered disk is the scratch volume's free space
+    /// read at start, which already excludes what the adopted runs have written. A running
+    /// job is never evicted for any of the three.
     fn adoptable(&self, found: &Found, now: u64) -> Result<Job, &'static str> {
         if found.never_started {
             return Err("it was created and never started");
@@ -319,18 +328,8 @@ impl Lifecycle {
                 "the agent holds as many runs as a heartbeat can list",
             ),
             (
-                // The disk term is left out of this fit: the offered disk is the scratch
-                // volume's free space read at start, which already excludes what the
-                // adopted runs have written, so their bookings can exceed it and must not
-                // evict them. This undercounts free space by the adopted runs' actual
-                // usage; new runs are still held to the offer minus the adopted bookings
-                // (`admit`). The wiring PR can refine it with the quota's usage.
-                !Booking {
-                    disk_bytes: 0,
-                    ..job.booking.clone()
-                }
-                .fits(&self.config.capacity, &used),
-                "its booking does not fit the machine beside the jobs taken over",
+                !job.booking.gpus_fit(&self.config.capacity, &used),
+                "one of its GPUs is not offered or is held by a job taken over",
             ),
         ];
         match refusals.into_iter().find(|(refused, _)| *refused) {

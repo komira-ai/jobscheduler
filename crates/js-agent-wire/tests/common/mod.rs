@@ -94,6 +94,8 @@ pub fn job() -> JobSpec {
 /// A job start with a pinned image and booked resources, every optional field unset.
 pub fn job_start() -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image:
@@ -122,6 +124,7 @@ pub fn job_start() -> JobStartSpec {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }
@@ -161,6 +164,7 @@ pub fn heartbeat() -> Heartbeat {
         exclusive_refused: None,
         load: None,
         disk_gib: None,
+        providers_down: None,
         jobs: Vec::new(),
         retired_jobs: Vec::new(),
         log_grant_state: None,
@@ -218,6 +222,7 @@ pub fn welcome() -> Welcome {
         pool: "builders".into(),
         session: "s3cret-0".into(),
         dispatch_poll: false,
+        silence_limit_ms: None,
     }
 }
 

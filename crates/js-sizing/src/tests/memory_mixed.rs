@@ -139,17 +139,18 @@ fn each_run_weighs_its_decay_weight_and_a_class_too_old_to_weigh_is_charged_its_
 }
 
 /// Asserts that a job's present figure is never above its remaining maximum: in a class of 18
-/// runs at 1000 MiB and 2 at 10 000 MiB, each 10 s, the load-weighted booking of slot 0 is the
-/// heavy value (the two heavy runs carry more than half the load), but a new job is charged the
-/// light one, so its present figure is the light one too, and both equal at every age the runs
-/// reached. Catches a present figure above the charge, which would let a host's charge `H` fall
-/// below its reading.
+/// runs at 1000 MiB and 2 at 10 000 MiB, each 10 s, the booking of slot 0 is the light value
+/// (the 90th percentile by run, as a new job is charged, though the two heavy runs carry more
+/// than half the load), and a new job is charged the light one, so its present figure is the
+/// light one too, and both equal at every age the runs reached. Catches a present figure above
+/// the charge, which would let a host's charge `H` fall below its reading, and a booking that
+/// weighs each run by its load.
 #[test]
 fn the_present_figure_is_never_above_the_remaining_maximum() {
     let (light, heavy) = (series(&[(10, 1_000)]), series(&[(10, 10_000)]));
     let p = class(&[(&light, 18), (&heavy, 2)]);
     let c = MemoryCurve::from_first_run(&p, 16 * GIB, E).unwrap();
-    assert_eq!(c.booking(0), margined(10_000));
+    assert_eq!(c.booking(0), margined(1_000));
     assert_eq!(c.remaining_max(0), margined(1_000));
     assert_eq!(c.present(0), margined(1_000));
     for age in (0..10_000).step_by(2_000) {

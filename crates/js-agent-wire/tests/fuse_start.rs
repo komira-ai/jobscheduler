@@ -14,6 +14,8 @@ const IMAGE: &str =
 /// A job start with its required fields, `isolation` and `fuse`.
 fn start(isolation: Isolation, fuse: bool) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "alloc-1".into(),
         image: IMAGE.into(),
@@ -36,6 +38,7 @@ fn start(isolation: Isolation, fuse: bool) -> JobStartSpec {
         kind: Default::default(),
         isolation,
         fuse,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

@@ -166,7 +166,7 @@
 //! begins from indexes that agree. A key under `idx/` this build does not name is left as it
 //! is.
 //!
-//! A job id is 1 to 63 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]), so a
+//! A job id is 1 to 100 bytes of letters, digits, `.`, `_` and `-` ([`JobId::parse`]), so a
 //! key never needs escaping. A minted job id is 128 random bits as 32 lowercase hex digits;
 //! every placement mints a new [`AllocationId`] of 128 bits, so the job id with the
 //! allocation id names one placement.
@@ -305,9 +305,9 @@ pub use result::{
     ResourceUsage, ResultReason, Retention, RetentionError, SWEEP_BATCH, sweep,
 };
 pub use store::{
-    Backfill, Beside, CordonWrite, FailedPrepare, FreedPage, HeldRequeue, Inserted, JobPage,
-    JobStore, MAX_PAGE, MINT_TRIES, MOST_TABLE_CHANGES, NewJob, Placement, RequeuedFor, Row,
-    SCHEMA_VERSION, SizesHead, SizesPage, SizesWrite, Step, StoredHead, TableChanges,
+    Backfill, Beside, CordonWrite, EndTold, FailedPrepare, FreedPage, HeldRequeue, Inserted,
+    JobPage, JobStore, MAX_PAGE, MINT_TRIES, MOST_TABLE_CHANGES, NewJob, Placement, RequeuedFor,
+    Row, SCHEMA_VERSION, SizesHead, SizesPage, SizesWrite, Step, StoredHead, TableChanges,
     UncordonWrite, Written, queue_order,
 };
 pub use wake::{CHANNELS, HOST_CHANNEL, QUEUE_CHANNEL, Wake};

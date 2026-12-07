@@ -224,6 +224,7 @@ mod remove;
 mod rootfs;
 mod settings;
 mod spec;
+mod stop_all;
 #[cfg(test)]
 mod tests;
 mod whereabouts;
@@ -755,6 +756,11 @@ impl Runtime for CrunRuntime {
             .map_err(|_| RuntimeError::new(format!("{} still runs after its kill", spec.name)))
     }
 
+    /// Every container at once, with one grace for all (the module `stop_all`).
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        self.stop_together(ids, grace)
+    }
+
     /// Removes the container and everything its lease made on the caller's thread (the
     /// module `remove`). A handle this process does not hold is a leftover of an earlier
     /// process: it is removed if the ledger holds it as this agent's, nothing happens if the
@@ -834,6 +840,11 @@ impl Runtime for CrunRuntime {
     fn mounts_of(&self, run_id: &str) -> Option<PathBuf> {
         let name = container_name(&self.host_id, run_id).ok()?;
         Some(self.fs.as_ref()?.dir_of(&name))
+    }
+
+    fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
+        let fs = self.fs.as_mut();
+        fs.map(|fs| fs.gone_roots(now_ms)).unwrap_or_default()
     }
 
     fn input_failure(&self, id: &RunHandle) -> Option<String> {

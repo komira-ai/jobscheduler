@@ -24,6 +24,11 @@
 //! are copied from googleapis (Apache-2.0) into `proto/google/api/`, with the long comments
 //! of `http.proto` shortened and every definition unchanged.
 //!
+//! Each method also carries a `buildrules.mcp.access` option, its class as an MCP tool
+//! (ACCESS_READ, ACCESS_WRITE or ACCESS_HIDDEN), which an MCP catalog reads from the
+//! descriptor set. The file that defines it, `proto/buildrules/mcp/options.proto`, is a
+//! byte-for-byte copy of buildrules' file, held to its sha256 by `tests/mcp_access.rs`.
+//!
 //! A refused submit is a [`tonic::Status`] carrying a [`v1::Refusal`] in its details;
 //! [`refusal`] makes one and reads one back. [`FILE_DESCRIPTOR_SET`] is the encoded
 //! descriptor set of the package, with its comments, for reflection and for the tests.
@@ -35,11 +40,16 @@
 //! with its client [`provider::v1::mount_provider_client::MountProviderClient`]. It is not in
 //! [`FILE_DESCRIPTOR_SET`] and grows by additions alone, as the job service does.
 //!
+//! [`descriptors`] is the command `js-proto-descriptors`, which writes [`FILE_DESCRIPTOR_SET`]
+//! to a file: the Buck2 target `proto_descriptors` of this package runs it to capture
+//! `descriptors.binpb` for readers outside Rust.
+//!
 //! [`request_need`] converts a job's needs and constraints, with its optional accelerator,
 //! into the booking and the `accelerator.*` capability keys, through `js_caps`.
 
 use std::fmt;
 
+pub mod descriptors;
 pub mod refusal;
 
 /// The messages, enums, client and server of package `jobscheduler.v1`, generated from the
@@ -140,9 +150,10 @@ fn accelerator_request(accelerator: &v1::Accelerator) -> js_caps::AcceleratorReq
 }
 
 /// The encoded `google.protobuf.FileDescriptorSet` of package `jobscheduler.v1`: its four
-/// files, with their comments, and the files they import (`google/api/annotations.proto`,
-/// `google/api/http.proto` and `google/protobuf/descriptor.proto`), so that a reader of the
-/// set resolves the `google.api.http` option each method of the service carries.
+/// files, with their comments, and the files they import (`buildrules/mcp/options.proto`,
+/// `google/api/annotations.proto`, `google/api/http.proto` and
+/// `google/protobuf/descriptor.proto`), so that a reader of the set resolves the
+/// `google.api.http` and `buildrules.mcp.access` options each method of the service carries.
 pub const FILE_DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),
     "/jobscheduler_v1_descriptor_set.bin"

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
-use js_caps::FULL_DISK_ACCESS;
+use js_caps::{FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, UNIX_SOCKETS};
 use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
 use js_types::sched::usage::NodeLoad;
@@ -292,17 +292,25 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// and the agent's own answer of whether it holds Full Disk Access ([`FULL_DISK_ACCESS`], as its
 /// last hello reported it) where that shape does not name it, so that an operator reads in the
 /// listing which Macs lack the grant in a pool that places by its own shape too. The answer
-/// places nothing (a request cannot name it), so only the listing carries it.
+/// places nothing (a request cannot name it), so only the listing carries it. The memory cap on
+/// the host's jobs ([`MEMORY_CAP_BYTES`]) is listed as the host is placed by it: the one its last
+/// hello reported, or none, whatever the pool's shape names, so an operator reads which hosts the
+/// placer may judge by memory curve. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
+/// ([`LOCAL_MOUNTS`]) its agent gives a native job, so an operator reads which Macs take a job
+/// that asks for them.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
     let mut listed = host.shape.capabilities().clone();
-    let reported = host
-        .claim
-        .as_ref()
-        .and_then(|claim| claim.capabilities().get(FULL_DISK_ACCESS));
+    let claimed = host.claim.as_ref().map(Shape::capabilities);
+    let reported = claimed.and_then(|claim| claim.get(FULL_DISK_ACCESS));
     if let Some(state) = reported {
         listed
             .entry(FULL_DISK_ACCESS.to_owned())
             .or_insert_with(|| state.clone());
+    }
+    for key in [MEMORY_CAP_BYTES, UNIX_SOCKETS, LOCAL_MOUNTS] {
+        listed.remove(key);
+        let value = claimed.and_then(|claim| claim.get(key));
+        listed.extend(value.map(|value| (key.to_owned(), value.clone())));
     }
     listed
 }
@@ -680,6 +688,85 @@ mod tests {
         let granted = caps(&[("full-disk-access", "granted")]);
         naming.shape = Shape::new(resources.clone(), granted.clone());
         assert_eq!(listed(naming), granted);
+    }
+
+    /// Asserts the memory cap a registered host is listed with, each map in full: none for a host
+    /// with no claim and for one whose claim reports none, though the pool's shape names one; the
+    /// claim's for a host whose agent reported one (`251658240000`), in place of the pool's; and
+    /// the pool's other capabilities kept. It catches a listing that never shows which hosts
+    /// report a cap, and one that shows a cap the placer does not judge the host by.
+    #[test]
+    fn a_registered_host_lists_the_memory_cap_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |pool: &[(&str, &str)], claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(pool));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let plain = [("arch", "x86_64")];
+        let naming = [("arch", "x86_64"), ("memory-cap-bytes", "1")];
+        let capped = [("memory-cap-bytes", "251658240000"), ("os", "linux")];
+        assert_eq!(listed(host(&plain, None)), caps(&plain));
+        assert_eq!(listed(host(&naming, None)), caps(&plain));
+        assert_eq!(
+            listed(host(&naming, Some(&[("os", "linux")]))),
+            caps(&plain)
+        );
+        let expected = caps(&[("arch", "x86_64"), ("memory-cap-bytes", "251658240000")]);
+        assert_eq!(listed(host(&plain, Some(&capped))), expected);
+        assert_eq!(listed(host(&naming, Some(&capped))), expected);
+    }
+
+    /// Asserts the Unix sockets and mounts a registered Mac is listed with, each map in full:
+    /// the keys its claim reports (`unix-sockets` and `local-mounts`, or `local-mounts` alone),
+    /// added to the pool's capabilities that name neither; none for a host with no claim or whose
+    /// claim reports neither, though the pool's shape names one; and the claim's value in place
+    /// of the pool's. It catches a listing in which an operator cannot see which Macs' agents
+    /// give a job Unix sockets and mounts (and so where a job that asks for them is placed),
+    /// and one that shows a key the placer does not place the host by.
+    #[test]
+    fn a_registered_host_lists_the_unix_sockets_and_mounts_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |pool: &[(&str, &str)], claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(pool));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let plain = [("os", "macos")];
+        let naming = [("local-mounts", "true"), ("os", "macos")];
+        let both = [("local-mounts", "true"), ("unix-sockets", "true")];
+        let expected = caps(&[
+            ("local-mounts", "true"),
+            ("os", "macos"),
+            ("unix-sockets", "true"),
+        ]);
+        assert_eq!(listed(host(&plain, Some(&both))), expected);
+        assert_eq!(listed(host(&naming, Some(&both))), expected);
+        let mounts = [("local-mounts", "true"), ("runtime", "sandbox-exec")];
+        assert_eq!(listed(host(&plain, Some(&mounts))), caps(&naming));
+        assert_eq!(listed(host(&plain, None)), caps(&plain));
+        assert_eq!(listed(host(&naming, None)), caps(&plain));
+        let neither = [("runtime", "sandbox-exec")];
+        assert_eq!(listed(host(&naming, Some(&neither))), caps(&plain));
+        let odd = [("local-mounts", "false")];
+        let shown = caps(&[("local-mounts", "false"), ("os", "macos")]);
+        assert_eq!(listed(host(&naming, Some(&odd))), shown);
     }
 
     /// Asserts that the listing is the registry's hosts alone, in id order: hosts viewed `b`

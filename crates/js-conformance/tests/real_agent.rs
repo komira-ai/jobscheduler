@@ -86,6 +86,7 @@ impl Agent {
             },
             allow_host_jobs: false,
             allow_fuse_jobs: false,
+            allow_fuse_device: false,
             mounts: MountRoots::new(&[]).unwrap(),
             scratch: ScratchRoot::open(dir.path()).unwrap(),
             files: None,
@@ -140,6 +141,7 @@ impl Agent {
             exclusive_refused: None,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs: self.life.held_jobs(),
             retired_jobs: self.life.retired_jobs(),
             log_grant_state: None,
@@ -186,6 +188,8 @@ fn allocation() -> String {
 /// The start the server's job engine adds to a reply for `job`, booking `cpu_millis`.
 fn job_start(job: &str, cpu_millis: u64) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job.into(),
         allocation_id: allocation(),
         image: "busybox:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -213,6 +217,7 @@ fn job_start(job: &str, cpu_millis: u64) -> Command {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }))

@@ -11,6 +11,7 @@
 //! | [`GPU_PASSTHROUGH`] | [`FLAG_SET`] | the crun runtime gives a job the device nodes of the GPUs it booked |
 //! | [`EXEC`] | an [`ExecMode`] name | the agent runs jobs, in that mode |
 //! | [`DISK_GIB`] | whole GiB | the agent has a work volume (`--scratch-root`) and could read its free space |
+//! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (`jobscheduler.slice`, which the js-agent package caps at 85% of the host) has a `memory.max` other than `max`: the lowest such value |
 //! | [`RUN_FILES`] | [`FLAG_SET`] | the agent runs containers and writes a start's run files |
 //! | [`SCRATCH_QUOTA`] | [`SCRATCH_QUOTA_PROJECT`] | the agent enforces a quota on each run's scratch disk |
 //! | [`SCRATCH_DEFAULT_GIB`] | whole GiB | the quota it enforces on a run that names none |
@@ -18,6 +19,7 @@
 //! | [`BUNDLE_ROOT`] | the absolute path of the bundle store | the agent has a bundle store |
 //! | [`LAYERED_ROOTFS`] | [`FLAG_SET`] | the agent reads a job start's layers, mounts and host ports, and its runtime and kernel can make them (or refuse by name what they cannot) |
 //! | [`FULL_DISK_ACCESS`] | `granted`, `not-granted` or `undetermined` | the agent runs native jobs on a Mac and found at start whether it holds Full Disk Access; only `granted` runs native jobs |
+//! | [`FUSE_DEVICE`] | [`FLAG_SET`] | the agent gives a contained job that asks for it the FUSE device alone, no capability (`--allow-fuse-device`), its kernel is at least 4.18, and `/dev/fuse` is the kernel's FUSE device (char 10:229) |
 //! | [`FUSE_JOBS`] | [`FLAG_SET`] | the agent runs contained jobs that ask for FUSE (`--allow-fuse-jobs`), its kernel is at least 6.14, and `/dev/fuse` is the kernel's FUSE device (char 10:229) |
 //! | [`FUSE_URING`] | [`FLAG_SET`] | as [`FUSE_JOBS`], and the fuse module's `enable_uring` is on and `kernel.io_uring_disabled` is 0, so FUSE over io_uring is usable; reported only together with [`FUSE_JOBS`] |
 //! | [`OS_VERSION`] | the major version of the host's operating system, a decimal number such as `26` | the agent runs on macOS and could read the version |
@@ -27,7 +29,7 @@
 //! | `mount-provider.<name>` ([`mount_provider_key`]) | [`FLAG_SET`] | the agent reports layered rootfs and was given the node-local provider `<name>` (`--mount-provider`) |
 //!
 //! A job request may require [`EXEC`] (the same mode), [`DISK_GIB`] (at least that
-//! much free disk), [`LAYERED_ROOTFS`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
+//! much free disk), [`LAYERED_ROOTFS`], [`FUSE_DEVICE`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
 //! value), [`XCODE`] (one build the host has), [`OS_VERSION`] (at least that major
 //! version), [`UNIX_SOCKETS`] and [`LOCAL_MOUNTS`]; see [`crate::Request`]. The provider keys are a family, not names, so they are
 //! not among [`DETECTED_KEYS`]: [`is_mount_provider_key`] says whether a key is one.
@@ -91,6 +93,15 @@ pub const FULL_DISK_ACCESS: &str = "full-disk-access";
 /// The capability key of the free disk, in whole GiB, of the volume jobs work on.
 pub const DISK_GIB: &str = js_types::DISK_GIB_KEY;
 
+/// The capability key of the memory cap of the jobs together, in bytes: the lowest `memory.max`
+/// of the cgroup the agent runs in and of each cgroup above it (the js-agent package gives
+/// `jobscheduler.slice` `MemoryMax=85%`), which the kernel holds the agent and every job it starts
+/// to. An agent on Linux reports it when that path has a limit, and never on a Mac. The placer
+/// judges a host's memory by its jobs' memory curves only when the host reports a cap at or
+/// below its memory; every other host keeps the flat memory test
+/// (`docs/design/memory-over-time.md`, section 1). A request cannot name it.
+pub const MEMORY_CAP_BYTES: &str = "memory-cap-bytes";
+
 /// The capability key of an agent that writes a start's run files (`JobSpec::files`) and
 /// mounts them at `/run/js-files`. An agent without it ignores the field, so the server
 /// sends a start with files only to a host that reports it as [`FLAG_SET`].
@@ -133,6 +144,15 @@ pub const GPU_PASSTHROUGH: &str = "gpu-passthrough";
 /// exactly.
 pub const LAYERED_ROOTFS: &str = "layered-rootfs";
 
+/// The capability key of an agent that gives a contained job the FUSE device alone
+/// (`--allow-fuse-device`): `/dev/fuse` and its device rule, no capability and the job's usual
+/// seccomp filter, so the job mounts FUSE from a user namespace it makes itself. Its value is
+/// [`FLAG_SET`]. The agent reports it only when its kernel is at least 4.18 (a user namespace
+/// may mount `fuse`) and `/dev/fuse` is the kernel's FUSE device (char 10:229). An agent without
+/// it runs a job that asks for the device without it, so such a job is placed only on a host
+/// that reports this key. An operator cannot set it with a flag; a request compares it exactly.
+pub const FUSE_DEVICE: &str = "fuse-device";
+
 /// The capability key of an agent that gives a contained job the FUSE device (`--allow-fuse-jobs`):
 /// `/dev/fuse` and `CAP_SYS_ADMIN` of the container's own user namespace. Its value is
 /// [`FLAG_SET`]. The agent reports it only when its kernel is at least 6.14 and `/dev/fuse` is
@@ -173,18 +193,20 @@ pub fn is_mount_provider_key(key: &str) -> bool {
 }
 
 /// The keys an agent detects and an operator cannot set with a flag.
-pub const DETECTED_KEYS: [&str; 18] = [
+pub const DETECTED_KEYS: &[&str] = &[
     RUNTIME,
     GPU_TOOLKIT,
     GPU_PASSTHROUGH,
     EXEC,
     DISK_GIB,
+    MEMORY_CAP_BYTES,
     RUN_FILES,
     SCRATCH_QUOTA,
     SCRATCH_DEFAULT_GIB,
     BUNDLE,
     BUNDLE_ROOT,
     LAYERED_ROOTFS,
+    FUSE_DEVICE,
     FUSE_JOBS,
     FUSE_URING,
     LOCAL_MOUNTS,

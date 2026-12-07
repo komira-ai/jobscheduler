@@ -6,20 +6,21 @@
 //!
 //! The order is the one [`crate::egress`] fixes: [`EgressPort::check`] before every create of a
 //! wired job (`Runtime::check_egress`, which the lifecycle calls, for no `none` job, and answers
-//! `egress-unchecked`), the
-//! create, `Oci::start_supervised`, `Oci::container_pid`, [`EgressPort::attach`] with the job's
-//! level and declared ports, the offer of the run's host ports, and [`Wired::release`] and the
-//! offer's close once the run has ended or is removed. An agent in mode none has no port, and
-//! none of the egress runs: its containers have loopback only, as
-//! before. Under a ceiling
-//! a `none` job is not attached either: its bundle has the loopback resolver and no route
-//! wait ([`create`]), and its container keeps loopback only.
+//! `egress-unchecked`), the create, `Oci::start_supervised`, `Oci::container_pid`,
+//! [`EgressPort::attach_classed`] with the job's level, egress class and declared ports, the
+//! offer of the run's host ports, and [`Wired::release`] and the offer's close once the run
+//! has ended or is removed. The egress class of a run (`target`, or none for the host's list)
+//! reaches the runtime in the run's label [`egress_label::EGRESS_CLASS`], which only the agent's
+//! lifecycle sets ([`class_of`]). An agent in mode none has no port, and none of the egress
+//! runs: its containers have loopback only, as before. Under a ceiling a `none` job is not
+//! attached either: its bundle has the loopback resolver and no route wait ([`create`]), and
+//! its container keeps loopback only.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use js_agent_wire::{HostPort, NetworkCeiling, PortProtocol};
+use js_agent_wire::{EgressClass, HostPort, NetworkCeiling, PortProtocol};
 use js_contain::container::ContainerSpec;
 use js_contain::oci::words::{crun_words, init_words};
 use js_contain::oci::{Oci, Supervised};
@@ -27,7 +28,7 @@ use js_types::{JobNetwork, PortMap};
 
 use crate::egress::{Attachment, Config, Egress, EgressError, Mode, ROUTE_WAIT};
 use crate::host_ports::{Forwarder, OfferError, Offered};
-use crate::lifecycle::{RuntimeError, label};
+use crate::lifecycle::{RuntimeError, egress_label, label};
 
 // The container's init waits for its listeners as long as for its route, and the runtime asks
 // for the pid that long.
@@ -63,6 +64,31 @@ pub trait EgressPort: std::fmt::Debug + Send + Sync {
         level: JobNetwork,
         ports: &[PortMap],
     ) -> Result<Box<dyn Wired>, EgressError>;
+
+    /// [`EgressPort::attach`] for a job of the egress `class` (at the level `allow-list`, the
+    /// allow-list of that class instead of the host's). A port that keeps no list of a class
+    /// does not override this and refuses a run that has one, so such a run is never given the
+    /// host's list; for a run of no class it is [`EgressPort::attach`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Egress::attach_classed`], or, for a port that keeps no list of a class, the
+    /// refusal of a run that has one; nothing is made.
+    fn attach_classed(
+        &self,
+        run: &str,
+        pid: u32,
+        (level, class): (JobNetwork, Option<EgressClass>),
+        ports: &[PortMap],
+    ) -> Result<Box<dyn Wired>, EgressError> {
+        match class {
+            None => self.attach(run, pid, level, ports),
+            Some(class) => Err(EgressError::Command {
+                what: format!("wiring run {run}"),
+                why: format!("this egress port keeps no allow-list of the class {class:?}"),
+            }),
+        }
+    }
 
     /// Takes over the wiring an earlier process of the agent made for the container `run`,
     /// for a job that asked for `level` and declared `ports`, as the run's record names it;
@@ -119,6 +145,17 @@ impl EgressPort for Egress {
         ports: &[PortMap],
     ) -> Result<Box<dyn Wired>, EgressError> {
         let attachment = Egress::attach(self, run, pid, level, ports)?;
+        Ok(Box::new(attachment))
+    }
+
+    fn attach_classed(
+        &self,
+        run: &str,
+        pid: u32,
+        asked: (JobNetwork, Option<EgressClass>),
+        ports: &[PortMap],
+    ) -> Result<Box<dyn Wired>, EgressError> {
+        let attachment = Egress::attach_classed(self, run, pid, asked, ports)?;
         Ok(Box::new(attachment))
     }
 
@@ -193,11 +230,12 @@ pub(super) async fn create(
     }
 }
 
-/// A run's network: the level its job was admitted at, the ports it declared and its host
-/// ports, its wiring from its start until it is released, and the offer of its host ports
-/// (or why they could not be offered again after a restart).
+/// A run's network: the level its job was admitted at and its egress class, the ports it
+/// declared and its host ports, its wiring from its start until it is released, and the offer
+/// of its host ports (or why they could not be offered again after a restart).
 pub(super) struct Net {
     level: JobNetwork,
+    class: Option<EgressClass>,
     ports: Vec<PortMap>,
     host_ports: Vec<HostPort>,
     wired: Option<Box<dyn Wired>>,
@@ -206,11 +244,16 @@ pub(super) struct Net {
 }
 
 impl Net {
-    /// The network of a run admitted at `level` with the declared `ports` and the
-    /// `host_ports` it reaches, not wired or offered yet.
-    pub(super) fn asked(level: JobNetwork, ports: Vec<PortMap>, host_ports: Vec<HostPort>) -> Self {
+    /// The network of a run admitted at `level` with the egress `class` and the declared
+    /// `ports` and the `host_ports` it reaches, not wired or offered yet.
+    pub(super) fn asked(
+        (level, class): (JobNetwork, Option<EgressClass>),
+        ports: Vec<PortMap>,
+        host_ports: Vec<HostPort>,
+    ) -> Self {
         Self {
             level,
+            class,
             ports,
             host_ports,
             wired: None,
@@ -241,7 +284,8 @@ impl Net {
         let failed =
             |why: String| RuntimeError::new(format!("wire the container's network: {why}"));
         let pid = pid_of(oci, started.0, started.1, now_ms).map_err(failed)?;
-        self.wired = attach(egress, (&started.0.name, pid), (self.level, &self.ports))?;
+        let asked = (self.level, self.class, &self.ports[..]);
+        self.wired = attach(egress, (&started.0.name, pid), asked)?;
         self.offered = offer(forwarder, pid, &self.host_ports)
             .map_err(|why| RuntimeError::new(format!("offer the host ports: {why}")))?;
         Ok(())
@@ -428,10 +472,20 @@ pub(super) fn check(egress: Option<&dyn EgressPort>) -> Result<(), RuntimeError>
     }
 }
 
+/// The egress class a run's `labels` record ([`egress_label::EGRESS_CLASS`]): `target` for the class
+/// `target`, none for any other value or no label. Only the agent's lifecycle writes the label
+/// (a job's own labels may not use the agent's prefix), and only for the class `target`.
+pub(super) fn class_of(labels: &BTreeMap<String, String>) -> Option<EgressClass> {
+    match labels.get(egress_label::EGRESS_CLASS).map(String::as_str) {
+        Some(egress_label::EGRESS_TARGET) => Some(EgressClass::Target),
+        _ => None,
+    }
+}
+
 /// The wiring of the container `name`, whose first process is `pid`, by `egress`, for a job
-/// admitted at `level` that declared `ports`; none without an egress, which is how a `none`
-/// job comes (a wired level with no egress never gets here: the runtime refused it before it
-/// made the container, [`port_for`]).
+/// admitted at `level` with the egress `class` that declared `ports`; none without an egress,
+/// which is how a `none` job comes (a wired level with no egress never gets here: the runtime
+/// refused it before it made the container, [`port_for`]).
 ///
 /// The pid is asked for ([`pid_of`]) until `crun` names one (right after
 /// `Oci::start_supervised` the container may not be made yet), and the asks end without one
@@ -446,12 +500,12 @@ pub(super) fn check(egress: Option<&dyn EgressPort>) -> Result<(), RuntimeError>
 pub(super) fn attach(
     egress: Option<&dyn EgressPort>,
     (name, pid): (&str, u32),
-    (level, ports): (JobNetwork, &[PortMap]),
+    (level, class, ports): (JobNetwork, Option<EgressClass>, &[PortMap]),
 ) -> Result<Option<Box<dyn Wired>>, RuntimeError> {
     let Some(egress) = egress else {
         return Ok(None);
     };
-    let wired = egress.attach(name, pid, level, ports);
+    let wired = egress.attach_classed(name, pid, (level, class), ports);
     wired
         .map(Some)
         .map_err(|why| RuntimeError::new(format!("wire the container's network: {why}")))

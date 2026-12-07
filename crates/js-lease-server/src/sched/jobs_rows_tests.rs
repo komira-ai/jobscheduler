@@ -10,7 +10,7 @@ use std::time::Duration;
 use js_agent_wire::{HeldRun, HeldState, LOAD_ADMISSION_CAPABILITY, Phase, Taint};
 use js_jobs::interfere::{INJECTED, Interfere};
 use js_jobs::{Capacity, JobId, NodeHello, NodeRow, NodeState, ScaleMark};
-use js_registry::Credential;
+use js_registry::{Credential, HostState};
 use js_sched_placer::place::SchedPlacer;
 use js_state::fake::{Fake, Flaw};
 use js_state::{Cond, ManualClock as StoreClock, Store, Txn};
@@ -32,6 +32,7 @@ use crate::sched::wiring_tests::{JOIN, config_of, scratch};
 /// the store and the job tables over it.
 struct World {
     agents: Agents,
+    clock: ManualClock,
     placer: Arc<SchedPlacer>,
     store: Arc<Interfere<Fake>>,
     jobs: Arc<ServerJobs>,
@@ -48,7 +49,8 @@ fn world(name: &str, bindings_in_store: bool) -> World {
         &pool(12, 8000, ""),
         &["--placement", "js-sched"],
     );
-    let clock = SharedClock::new(ManualClock::new(Timestamp::from_millis(T0)));
+    let manual = ManualClock::new(Timestamp::from_millis(T0));
+    let clock = SharedClock::new(manual.clone());
     let assembled = assemble_placed(
         config.agents,
         config.usage,
@@ -73,6 +75,7 @@ fn world(name: &str, bindings_in_store: bool) -> World {
     agents.providers = vec![STATIC];
     World {
         agents,
+        clock: manual,
         placer,
         store,
         jobs,
@@ -105,6 +108,7 @@ impl World {
             agent_version: None,
             swap_bytes: None,
             agent_start_secs: None,
+            silence_limit_ms: None,
         };
         self.jobs.hello_node(&host(host_name), &hello).unwrap()
     }
@@ -396,11 +400,13 @@ fn the_scan_of_stored_bindings_returns_the_readable_ones() {
 
 /// Asserts what a read offers of the capacity and load admission of a host by what its hello
 /// claimed: a host whose claim lacks `load-admission` is offered with `load_admission` false,
-/// the smaller of the pool's shape and its claim on each axis without the CPU slack, and the
-/// quota default its claim reports; a host whose claim reports it is offered with
-/// `load_admission` true, the slacked capacity of the pool's shape and no quota default when
-/// its claim reports none. It catches a host packed by load that its agent refuses by the
-/// summed bookings, and a booking that leaves out the disk its agent books.
+/// what its claim reports on each axis without the CPU slack, and the quota default its claim
+/// reports; a host whose claim reports it is offered with `load_admission` true, the slacked
+/// capacity of its claim and no quota default when its claim reports none. Each host's memory
+/// is its claim's cut to the pool's percent (90, the default), though its row was written with
+/// the pool's whole 16 GiB. It catches a host packed by load that its agent refuses by the
+/// summed bookings, a booking that leaves out the disk its agent books, and a capacity read
+/// from the share the row was written at rather than the pool's.
 #[test]
 fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     let w = world("rows_admission", false);
@@ -431,6 +437,7 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
             agent_version: None,
             swap_bytes: None,
             agent_start_secs: None,
+            silence_limit_ms: None,
         };
         w.jobs.hello_node(&host(name), &hello).unwrap();
     }
@@ -438,9 +445,10 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     let old = &offered.open[&host("far-old")];
     assert!(!old.load_admission);
     assert_eq!(old.quota_disk_bytes, Some(3 * GIB));
+    let ninety = js_types::MemoryPercent::POOL_DEFAULT;
     let booked = Capacity {
         cpu_millis: 4000,
-        memory_bytes: 8 * GIB,
+        memory_bytes: ninety.of(8 * GIB),
         disk_bytes: 0,
         accelerators: 0,
     };
@@ -450,7 +458,7 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     assert_eq!(new.quota_disk_bytes, None);
     let slacked = Capacity {
         cpu_millis: 8800,
-        memory_bytes: 16 * GIB,
+        memory_bytes: ninety.of(16 * GIB),
         ..booked
     };
     assert_eq!(new.capacity, Some(slacked));
@@ -473,6 +481,7 @@ fn a_host_with_no_claim_is_offered_the_shapes_capacity_without_slack() {
         agent_version: None,
         swap_bytes: None,
         agent_start_secs: None,
+        silence_limit_ms: None,
     };
     w.jobs.hello_node(&host("far-bare"), &hello).unwrap();
     let offered = w.offered().unwrap();
@@ -480,4 +489,110 @@ fn a_host_with_no_claim_is_offered_the_shapes_capacity_without_slack() {
     assert!(!bare.load_admission);
     assert_eq!(bare.quota_disk_bytes, None);
     assert_eq!(bare.capacity.map(|c| c.cpu_millis), Some(8000));
+}
+
+/// The memory of a production Linux host as its agent reports it, which is also its jobs' cap:
+/// 90% of it is 226 249 743 974.4 bytes, booked as 226 249 743 974, and that taken back up by
+/// the percent is 251 388 604 415, a byte short, so a memory rebuilt from the cut share would
+/// call this host's cap one byte above its memory.
+const WHOLE: u64 = 251_388_604_416;
+
+/// What a pool booking 90% of a host books of [`WHOLE`].
+const CUT: u64 = 226_249_743_974;
+
+/// A claim of 88 cores and [`WHOLE`], whose agent reports [`WHOLE`] as its jobs' memory cap.
+fn capped_claim() -> Shape {
+    let caps = [("arch", "x86_64"), ("memory-cap-bytes", "251388604416")];
+    let caps = caps.map(|(key, value)| (key.to_owned(), value.to_owned()));
+    Shape::new(
+        Resources::new(88_000, WHOLE, 0, None).unwrap(),
+        caps.into_iter().collect(),
+    )
+}
+
+/// `shape` with its memory set to `memory_bytes`.
+fn with_memory(shape: &Shape, memory_bytes: u64) -> Shape {
+    let resources = shape.resources();
+    let resources = Resources::new(resources.cpu_millis(), memory_bytes, 0, None).unwrap();
+    Shape::new(resources, shape.capabilities().clone())
+}
+
+/// Asserts that a host this server knows by its `node/` row alone (another server took its
+/// hello), whose claim reports [`WHOLE`] with a memory cap of [`WHOLE`], is told to the engine
+/// at its whole memory, exactly, with the cap: the shape a hello tells it, and not the 90% share
+/// the row books it at; and that the scheduler books 90% of it, [`CUT`], once. It catches the
+/// row's path telling the engine the cut share, under which the engine judged the host's cap
+/// above its memory and the host by the flat memory test, and the scheduler cut the share
+/// again to 81%.
+#[test]
+fn a_host_known_by_its_row_is_told_to_the_engine_at_its_whole_memory() {
+    let w = world("rows_whole_memory", false);
+    let booked = with_memory(&capped_claim(), CUT);
+    let hello = NodeHello {
+        session: None,
+        pool: "burst".to_owned(),
+        claim: Some(capped_claim()),
+        shape: Some(booked.clone()),
+        labels: Default::default(),
+        phase: Phase::Serving,
+        agent_process: None,
+        agent_version: None,
+        swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
+    };
+    w.jobs.hello_node(&host("far-capped"), &hello).unwrap();
+    let offered = w.offered().unwrap();
+    assert!(offered.open.contains_key(&host("far-capped")));
+    let engine = w.placer.engine();
+    assert!(engine.knows(&host("far-capped"), &capped_claim()));
+    assert!(!engine.knows(&host("far-capped"), &booked));
+    let worker = js_sched_placer::map::worker(&host("far-capped"));
+    let capacity = engine.sched().capacity(&worker).unwrap();
+    assert_eq!(capacity.memory_bytes, CUT);
+}
+
+/// Asserts that a host whose hello this server took, and whose record here has gone lost while
+/// its row stays live (its beats now land on another server), keeps the shape its hello told the
+/// engine, its whole memory and cap, when a pass offers it by its row; and that the scheduler
+/// still books 90% of that memory. It catches a pass that tells the engine the row's cut share
+/// over the hello's shape, which a beat of the same session never puts back: the host then had
+/// fresh readings here and a cap above the memory the engine held, so it was judged by the flat
+/// memory test.
+#[test]
+fn a_lost_host_offered_by_its_row_keeps_the_shape_its_hello_told_the_engine() {
+    let w = world("rows_lost_whole", false);
+    let mut hello = hello_of("near-capped", 88_000, WHOLE);
+    hello
+        .capabilities
+        .insert("memory-cap-bytes".to_owned(), WHOLE.to_string());
+    let welcome = w.agents.registry.hello(&hello, &Credential::of_token(JOIN));
+    welcome.unwrap();
+    let told = capped_claim();
+    assert!(w.placer.engine().knows(&host("near-capped"), &told));
+    let row = NodeHello {
+        session: None,
+        pool: "burst".to_owned(),
+        claim: Some(capped_claim()),
+        shape: Some(with_memory(&capped_claim(), CUT)),
+        labels: Default::default(),
+        phase: Phase::Serving,
+        agent_process: None,
+        agent_version: None,
+        swap_bytes: None,
+        agent_start_secs: None,
+        silence_limit_ms: None,
+    };
+    w.jobs.hello_node(&host("near-capped"), &row).unwrap();
+    w.clock.advance(Duration::from_secs(60));
+    let views = w.agents.registry.hosts();
+    let view = views.iter().find(|view| view.id == host("near-capped"));
+    assert_eq!(view.map(|view| view.state), Some(HostState::Lost));
+    let offered = w.offered().unwrap();
+    assert!(offered.open.contains_key(&host("near-capped")));
+    let engine = w.placer.engine();
+    assert!(engine.knows(&host("near-capped"), &told));
+    let worker = js_sched_placer::map::worker(&host("near-capped"));
+    let capacity = engine.sched().capacity(&worker).unwrap();
+    assert_eq!(capacity.memory_bytes, CUT);
 }

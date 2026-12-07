@@ -15,7 +15,7 @@ use crate::xcodes::with_installed;
 /// The facts line of the Mac `host` with the Xcodes `apps` installed.
 fn line_of(host: &Host, apps: &[(&str, &str)]) -> String {
     let files = with_installed(host.files.clone(), apps);
-    host_facts(&host.platform, &host.commands, &files).unwrap()
+    host_facts(&host.platform, &host.commands, &files, host.metal).unwrap()
 }
 
 /// Asserts that an Xcode installed after the drain, while the host is held and cordoned, is not
@@ -33,7 +33,7 @@ fn an_xcode_installed_in_a_maintenance_run_is_seen_only_after_the_resume_restart
     let probe = Probe::new(&rig);
     probe.read_facts_with(|| {
         let files = with_installed(host.files.clone(), &apps.borrow());
-        host_facts(&host.platform, &host.commands, &files)
+        host_facts(&host.platform, &host.commands, &files, host.metal)
     });
 
     let old = line_of(&host, &[("Xcode-16.2.app", "16C5032a")]);

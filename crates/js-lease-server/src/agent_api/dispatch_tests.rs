@@ -29,6 +29,9 @@ mod unbuilt;
 #[path = "dispatch_notice_tests.rs"]
 mod notice;
 
+#[path = "dispatch_classes_tests.rs"]
+mod classes;
+
 /// A bound no test reaches: a hold or a recheck a test does not end returns at it.
 const LONG: Duration = Duration::from_secs(60);
 

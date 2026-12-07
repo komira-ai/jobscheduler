@@ -136,7 +136,7 @@ pub fn read(root: &Path, owner: u32) -> Handover {
 
 /// Whether `meta`, of a file looked at without following a link, is of the form of the files
 /// the update writes in a state root of the user `owner`; the error says why not.
-fn of_form(meta: &fs::Metadata, owner: u32) -> Result<(), String> {
+pub(super) fn of_form(meta: &fs::Metadata, owner: u32) -> Result<(), String> {
     if !meta.file_type().is_file() {
         return Err("it is not a regular file (a link is not accepted)".to_owned());
     }
@@ -259,7 +259,7 @@ fn take(root: &Path, name: &str, owner: u32) -> Left {
 /// Writes `text` to the file named `names.1` in `root` through the temporary file `names.0`:
 /// mode 0600 (set again on a temporary file a crash left), synced, renamed, and the directory
 /// synced.
-fn write_through(root: &Path, names: (&str, &str), text: &str) -> io::Result<()> {
+pub(super) fn write_through(root: &Path, names: (&str, &str), text: &str) -> io::Result<()> {
     let (temp, name) = (root.join(names.0), root.join(names.1));
     OpenOptions::new()
         .write(true)
@@ -290,7 +290,7 @@ pub fn remove(root: &Path) -> io::Result<bool> {
 }
 
 /// Syncs the directory `root`, so a rename or a removal in it survives a power cut.
-fn sync(root: &Path) -> io::Result<()> {
+pub(super) fn sync(root: &Path) -> io::Result<()> {
     File::open(root).and_then(|dir| dir.sync_all())
 }
 

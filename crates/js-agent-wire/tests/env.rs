@@ -19,6 +19,8 @@ const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012
 /// A job start with the environment `env` and nothing else that could be refused.
 fn start(env: BTreeMap<String, String>) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "alloc-1".into(),
         image: format!("ubuntu:24.04@{DIGEST}"),
@@ -45,6 +47,7 @@ fn start(env: BTreeMap<String, String>) -> JobStartSpec {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }

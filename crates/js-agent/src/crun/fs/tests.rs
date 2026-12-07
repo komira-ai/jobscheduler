@@ -177,6 +177,22 @@ pub(super) struct Paths {
     pub(super) given: Option<Mutex<Gives>>,
     /// How many opens beneath a directory were made, shared with the test that counts them.
     pub(super) opens: Arc<AtomicUsize>,
+    /// While it holds an error, every open beneath a directory and every check is answered
+    /// it, as by a file system that has gone; shared with the test, which ends it.
+    pub(super) gone: Arc<Mutex<Option<i32>>>,
+    /// Every open beneath a directory is answered this error, when set; a check is not.
+    pub(super) lookups: Option<i32>,
+    /// The check of this number alone (counted from 0, in the order the checks are made) says
+    /// it began, then waits for a word, when set: one probe held while the others answer.
+    pub(super) hold_check: Option<(usize, Gate)>,
+    /// How many checks were made, shared with the test that counts them.
+    pub(super) checks: Arc<AtomicUsize>,
+    /// The check of this number (counted from 0) panics, as a thread lost to a fault does.
+    pub(super) panic_check: Option<usize>,
+    /// A directory that answers but may not be listed, as the root of tierstore's file system
+    /// answers `OPENDIR` `EACCES` while its statistics and the lookups beneath it answer: a
+    /// check (which lists) is answered `EACCES` when nothing else is answered.
+    pub(super) unlisted: bool,
 }
 
 impl Paths {
@@ -214,6 +230,36 @@ impl Paths {
         };
         (paths, beginning, go)
     }
+
+    /// Reads where only the check numbered `number` (from 0) waits for a word on the second
+    /// channel, having said so on the first.
+    pub(super) fn holding_check(number: usize) -> (Self, Receiver<()>, Sender<()>) {
+        let (began, beginning) = channel();
+        let (go, going) = channel();
+        let paths = Self {
+            hold_check: Some((number, (Mutex::new(began), Mutex::new(going)))),
+            ..Self::default()
+        };
+        (paths, beginning, go)
+    }
+}
+
+impl Paths {
+    /// What every check (a listing or a probe) does first: it is counted, panics when
+    /// `panic_check` names it, waits at its gates, and is answered the error of a file system
+    /// that has gone while `gone` holds one.
+    fn checked(&self) -> io::Result<()> {
+        let number = self.checks.fetch_add(1, Ordering::SeqCst);
+        assert_ne!(self.panic_check, Some(number), "a check that panics");
+        wait_at(self.gate.as_ref());
+        wait_at(self.check_gate.as_ref());
+        let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
+        wait_at(held.map(|(_, gate)| gate));
+        match *self.gone.lock().expect("gone") {
+            Some(errno) => Err(io::Error::from_raw_os_error(errno)),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Says the call began and waits for a word, when there is a `gate`.
@@ -229,6 +275,13 @@ impl PathCalls for Paths {
         self.opens.fetch_add(1, Ordering::SeqCst);
         wait_at(self.gate.as_ref());
         wait_at(self.lookup_gate.as_ref());
+        let gone = *self.gone.lock().expect("gone");
+        if let Some(errno) = gone.or(self.lookups) {
+            return Err(ResolveError::Unavailable {
+                path: rest.to_owned(),
+                source: io::Error::from_raw_os_error(errno),
+            });
+        }
         Kernel.open_beneath(dir, rest)
     }
 
@@ -241,12 +294,16 @@ impl PathCalls for Paths {
     }
 
     fn answers(&self, dir: &Path) -> io::Result<()> {
-        wait_at(self.gate.as_ref());
-        wait_at(self.check_gate.as_ref());
-        match self.answer {
+        self.checked()?;
+        match self.answer.or(self.unlisted.then_some(libc::EACCES)) {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Kernel.answers(dir),
         }
+    }
+
+    fn serves(&self, root: &Path) -> io::Result<()> {
+        self.checked()?;
+        Kernel.serves(root)
     }
 
     fn give_at(
@@ -513,6 +570,33 @@ fn a_source_answers_or_its_file_system_has_gone() {
         libc::EPERM
     ))));
     assert!(!missing_call(&Ok(())));
+}
+
+/// Catches a root taken for gone because it may not be listed, or for there when it is
+/// missing: a directory its owner may search but not read (as tierstore's root answers
+/// `OPENDIR` `EACCES`) serves, since the probe opens it for its name alone and reads its file
+/// system's statistics, never listing it; a missing path answers `ENOENT`, an answer of a
+/// root that has gone, and a refusal is not one. As root the directory could be listed too, so
+/// there the first assertion holds either way.
+#[test]
+fn a_root_serves_without_being_listed() {
+    let dir = scratch("serves");
+    let unlisted = dir.path().join("unlisted");
+    fs::create_dir(&unlisted).expect("made");
+    fs::set_permissions(&unlisted, fs::Permissions::from_mode(0o300)).expect("mode");
+    let served = Kernel.serves(&unlisted);
+    // Readable again before anything can fail, so the scratch directory can be removed.
+    fs::set_permissions(&unlisted, fs::Permissions::from_mode(0o700)).expect("mode");
+    served.expect("a root that may not be listed serves");
+    let why = Kernel
+        .serves(&dir.path().join("missing"))
+        .expect_err("missing");
+    assert_eq!(why.raw_os_error(), Some(libc::ENOENT));
+    assert!(super::missing_root(&why));
+    for errno in [libc::EACCES, libc::EPERM] {
+        let refused = io::Error::from_raw_os_error(errno);
+        assert!(!super::missing_root(&refused), "{errno}");
+    }
 }
 
 /// Catches a mount made before it is listed, a list read in another order, an unmount that

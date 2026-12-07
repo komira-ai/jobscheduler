@@ -85,7 +85,7 @@ fn text() -> impl Strategy<Value = String> {
 
 /// A job id in its grammar, or none (the service mints one).
 fn job_id() -> impl Strategy<Value = String> {
-    "[A-Za-z0-9._-]{0,63}"
+    "[A-Za-z0-9._-]{0,100}"
 }
 
 /// A set of up to four entries of any text.
@@ -152,17 +152,31 @@ fn constraints() -> impl Strategy<Value = Constraints> {
         variant(3),
         text(),
         text(),
+        any::<bool>(),
     )
         .prop_map(
-            |(os, arch, exec, isa_level, accelerator, isolation, os_version, xcode)| Constraints {
+            |(
                 os,
                 arch,
                 exec,
                 isa_level,
-                os_version,
                 accelerator,
                 isolation,
+                os_version,
                 xcode,
+                fuse_device,
+            )| {
+                Constraints {
+                    os,
+                    arch,
+                    exec,
+                    isa_level,
+                    os_version,
+                    accelerator,
+                    isolation,
+                    xcode,
+                    fuse_device,
+                }
             },
         )
 }
@@ -498,7 +512,7 @@ proptest! {
 
     /// A job id in the path sets the request's id, for a route with a body and one without.
     #[test]
-    fn a_path_job_id_sets_the_request(id in "[A-Za-z0-9._-]{1,63}") {
+    fn a_path_job_id_sets_the_request(id in "[A-Za-z0-9._-]{1,100}") {
         let variables = [("job_id".to_owned(), id.clone())];
         let cancel = build(&descriptor("CancelJobRequest"), true, &variables, None, b"")
             .expect("decodes");
@@ -674,15 +688,17 @@ fn a_malformed_body_has_its_one_answer() {
         (
             "an id with a character outside the grammar",
             br#"{"spec":{"jobId":"bad~id"}}"#,
-            Some("spec.jobId"),
+            Some(
+                "spec.jobId: has a byte other than a letter, a digit, '.', '_' or '-' at offset 3",
+            ),
             BAD_ID,
         ),
         (
-            "an id of 64 bytes",
-            format!(r#"{{"spec":{{"jobId":"{}"}}}}"#, "a".repeat(64))
+            "an id of 101 bytes",
+            format!(r#"{{"spec":{{"jobId":"{}"}}}}"#, "a".repeat(101))
                 .leak()
                 .as_bytes(),
-            Some("spec.jobId"),
+            Some("spec.jobId: is 101 bytes, more than 100"),
             BAD_ID,
         ),
     ];

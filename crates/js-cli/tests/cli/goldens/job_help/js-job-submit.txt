@@ -19,7 +19,7 @@ Options:
           The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id
 
       --id <TEXT>
-          The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (design section 5.3; the service checks it). Submitting the same id with the same job (every field but the priority) answers from the job already made; the same id with a different job is refused job-id-conflict. Empty: the service mints one, so a submit without an id that is repeated after a lost answer makes a second job.
+          The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (design section 5.3). The service checks it: a bad id is refused naming spec.jobId and why, the offset of the first byte outside the alphabet or the length, never the id itself. Submitting the same id with the same job (every field but the priority) answers from the job already made, in whatever state it is in: while it is queued or running, the same job, so the work runs once; once it has ended, the ended job, whose result GetResult returns to every caller. The same id with a different job is refused job-id-conflict. An id over 63 bytes runs without live logs (GetLogs answers no-live-logs). Empty: the service mints one, so a submit without an id that is repeated after a lost answer makes a second job.
 
       --spec.args <TEXT>
           The arguments the program is started with, in order. Repeat for more.
@@ -61,6 +61,9 @@ Options:
           The mode the host runs jobs in. A client need not give it: how a job is run follows from its os, a macos job that names an image running it natively as a bundle and any other job in a container. When given it is honoured, as an older client sends it: the job is placed only on a host that reports the mode, and sandbox-exec runs the image natively and container in a container, whatever os says. Unspecified: either.
           
           [possible values: unspecified, container, sandbox-exec]
+
+      --spec.constraints.fuse-device <BOOL>
+          Give the job the FUSE device alone: /dev/fuse in its container and its device rule, with no capability and the seccomp filter of any contained job. The job mounts a FUSE file system as its own user, from a user and mount namespace it makes itself, over a descriptor it opened on /dev/fuse inside that namespace. A job that sets it is placed only on a host whose agent reports fuse-device, and runs in a container: it is refused with isolation host, and with exec sandbox-exec. False: no device.
 
       --spec.constraints.isa-level <TEXT>
           The least instruction-set level, in request syntax such as x86-64-v3 or armv8.2-a. A host is capable when it reports that level or a higher one of the same architecture. Empty: any.

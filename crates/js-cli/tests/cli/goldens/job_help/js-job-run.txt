@@ -19,7 +19,7 @@ Options:
           The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id
 
       --id <TEXT>
-          The job's id: 1 to 63 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.
+          The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (the service checks it). Not given: js draws one and prints it on stderr before it submits. A lost answer to the submit is sent again with this id, and the same command run again with it after exit 9 is answered from the job already made.
 
       --spec.args <TEXT>
           The arguments the program is started with, in order. Repeat for more.
@@ -61,6 +61,9 @@ Options:
           The mode the host runs jobs in. A client need not give it: how a job is run follows from its os, a macos job that names an image running it natively as a bundle and any other job in a container. When given it is honoured, as an older client sends it: the job is placed only on a host that reports the mode, and sandbox-exec runs the image natively and container in a container, whatever os says. Unspecified: either.
           
           [possible values: unspecified, container, sandbox-exec]
+
+      --spec.constraints.fuse-device <BOOL>
+          Give the job the FUSE device alone: /dev/fuse in its container and its device rule, with no capability and the seccomp filter of any contained job. The job mounts a FUSE file system as its own user, from a user and mount namespace it makes itself, over a descriptor it opened on /dev/fuse inside that namespace. A job that sets it is placed only on a host whose agent reports fuse-device, and runs in a container: it is refused with isolation host, and with exec sandbox-exec. False: no device.
 
       --spec.constraints.isa-level <TEXT>
           The least instruction-set level, in request syntax such as x86-64-v3 or armv8.2-a. A host is capable when it reports that level or a higher one of the same architecture. Empty: any.

@@ -22,46 +22,44 @@
 //!   result inside until a `job_acks` entry of a verdict the agent knows names it.
 //!   [`Lifecycle::start_spec`] is the one start that is not on the wire and that nothing in
 //!   the agent calls: it starts a `JobSpec` as a job start is started, so the tests of the
-//!   features only a `JobSpec` carries reach them until they are deleted. A
-//!   container the agent made is labelled ([`label::KEYING`]) `job`, and a restart adopts only
-//!   a container so labelled. The job's
-//!   environment is delivered: it goes to the runtime in [`RunSpec::env`], and a container
-//!   runtime sets it over the image's own variables (a name in both takes the job's value),
-//!   and the macOS native one over the environment it builds for the run; a runtime that
-//!   cannot carry it ([`Runtime::check_env`]) answers the start `env-unsupported` and runs
-//!   nothing. A
-//!   `JobStop` for a held job asks it to stop (the stop grace, then the kill) and it ends
-//!   `killed`, once however often it comes; for a job the agent does not hold it retires the id (as the fence
-//!   bullet below says) and lists it in
-//!   `retired_jobs` (the newest [`RETIRED_LISTED`]) in every heartbeat until a reply's
-//!   `retired_acks` names it, the answer that the job is stopped and gone. A stop's optional
-//!   `reason` is reported once ([`Event::StopReasoned`]) and a reply's `unknown_jobs` when it
-//!   changes ([`Event::UnknownToServer`]); neither changes what is stopped.
+//!   features only a `JobSpec` carries reach them until they are deleted. A container the
+//!   agent made is labelled ([`label::KEYING`]) `job`, and a restart adopts only a container
+//!   so labelled. The job's environment is delivered: it goes to the runtime in
+//!   [`RunSpec::env`], and a container runtime sets it over the image's own variables (a
+//!   name in both takes the job's value), and the macOS native one over the environment it
+//!   builds for the run; a runtime that cannot carry it ([`Runtime::check_env`]) answers the
+//!   start `env-unsupported` and runs nothing. A `JobStop` for a held job asks it to stop
+//!   (the stop grace, then the kill) and it ends `killed`, once however often it comes; for a job the agent does not hold it retires
+//!   the id (as the fence bullet below says) and lists it in `retired_jobs` (the newest
+//!   [`RETIRED_LISTED`]) in every heartbeat until a reply's `retired_acks` names it, the
+//!   answer that the job is stopped and gone. A stop's optional `reason` is reported once
+//!   ([`Event::StopReasoned`]) and a reply's `unknown_jobs` when it changes
+//!   ([`Event::UnknownToServer`]); neither changes what is stopped.
 //! - **A job start whose fence is retired runs never.** The fence is the job id with the
 //!   allocation id (`js_agent_wire::START_FENCE_CAPABILITY`, which the hello reports). The
 //!   fence of a job that ended is retired when the job leaves the listing; that of a job
-//!   the server stopped, or that the agent did not start for silence, when the stop
-//!   is asked, and it is in the state root before the stop is reported; a stop of a job
-//!   the agent does not hold names no allocation and retires every fence of the job, unless
-//!   it says the job's attempt here was replaced and an attempt of the job the agent held
-//!   has ended with its fence retired (the stop is then for that attempt, and retires
-//!   nothing more). Such
-//!   a start is skipped (`Skip::FenceRetired`) before anything is booked or made; the same
-//!   job under a new allocation is a new fence and runs.
-//! - **A silence of the server stops the starts, not the running jobs**
+//!   the server stopped, or that the agent stopped for silence, when the stop is asked, and
+//!   it is in the state root before the stop is reported; a stop of a job the agent does not
+//!   hold names no allocation and retires every fence of the job, unless it says the job's
+//!   attempt here was replaced and an attempt of the job the agent held has ended with its
+//!   fence retired (the stop is then for that attempt, and retires nothing more). Such a
+//!   start is skipped (`Skip::FenceRetired`) before anything is booked or made; the same job
+//!   under a new allocation is a new fence and runs.
+//! - **A silence of the server stops the starts, then the jobs**
 //!   ([`Lifecycle::stop_on_silence`], `--silence-stop`, see [`DEFAULT_SILENCE_STOP`] for the
 //!   bound). Contact is any answer the server wrote to a hello or a heartbeat (a JSON body,
-//!   whatever its status), stamped on the lifecycle's clock by the session ([`Contact`]); a
-//!   reply the worker had no room for counts. Once the server has not been heard for the
-//!   bound, every job that waits to start is ended as a `JobStop` ends one (nothing is made),
-//!   its fence is retired and its result is `failed_to_start` with the detail
-//!   `silence-stop`, once for each silence; every start that comes while the silence lasts
-//!   is refused with the same code. A job whose container runs is left to run to its own
-//!   limits, and its result is held until the server acknowledges it: the server never
-//!   places a job again for its host's silence (past its `silence_limit` it ends the job
-//!   `lost` with its room still booked and stops it when the host is heard again), while the
-//!   start timeout of a job that has not started may end that attempt sooner. A contact ends the silence, and
-//!   starts that follow are judged as above.
+//!   whatever its status), stamped on the lifecycle's clock by the session ([`Contact`]).
+//!   Once the server has not been heard for the bound, every job that waits to start is
+//!   ended as a `JobStop` ends one (nothing is made), its fence is retired and its result is
+//!   `failed_to_start` with the detail `silence-stop`, once for each silence; every start
+//!   that comes while the silence lasts is refused with the same code. A job whose container
+//!   runs is left alone until the job bound `A` (`Lifecycle::stop_jobs_on_silence`): the
+//!   welcome's `silence_limit_ms` less the stop grace less [`SILENCE_MARGIN`], counted from
+//!   the last 200 welcome or heartbeat answer. At `A` every job held (running, waiting to
+//!   start, creating) has its fence retired and is stopped at once, with one stop grace for
+//!   all; each result says `killed` (`failed_to_start` if it had not started) with the
+//!   detail `silence-stop`. A welcome without a limit clears it: then no running job is
+//!   stopped for silence, and each runs to its own limits. A contact ends the silence.
 //! - **A start that must be refused creates nothing** and is answered with a result of
 //!   outcome `failed_to_start` and the refusal code as its detail, held like any other
 //!   result: a host job on an agent without `--allow-host-jobs`
@@ -140,15 +138,17 @@
 //! - **A restart loses no running job.** [`Lifecycle::adopt`] finds the containers the
 //!   agent labelled, before the first heartbeat of the new process, and lists them first,
 //!   so the server never sees a gap that would make it run the work twice. A labelled
-//!   container no job can stand for (bad or repeated labels, a booking outside the offer
-//!   or beside one already taken over, a number of jobs beyond what a heartbeat can
-//!   list, or a keying label other than `job`, as on a container an older release's run
-//!   start made) is stopped and removed by its own id and recorded as a [`Finding`]. One that
+//!   container no job can stand for (bad or repeated labels, a GPU not offered or held by
+//!   a job already taken over, a number of jobs beyond what a heartbeat can list, or a
+//!   keying label other than `job`, as on a container an older release's run start made)
+//!   is stopped and removed by its own id and recorded as a [`Finding`]. One that
 //!   cannot be removed holds what its labels say it booked (the whole offer when they do
 //!   not say) and is stopped and removed again at every step, so nothing is left running
-//!   with nothing booked for it. Containers are taken over in the order of their age
-//!   (those that have exited first, then the longest running), so an offer lowered since
-//!   the last start evicts the newest jobs that no longer fit.
+//!   with nothing booked for it. CPU, memory and disk refuse none: the job service packs
+//!   a host by measured load, so the bookings of the running jobs may add up past the
+//!   offer, and they are all kept. Containers are taken over in the order of their age
+//!   (those that have exited first, then the longest running), so of two on one GPU the
+//!   newer is evicted.
 //!
 //! - **A scratch quota bounds the run before anything is written** (`--scratch-quota`, see
 //!   [`RunQuota`]). A run books its own `disk_bytes` or the quota's default (the number the
@@ -286,7 +286,10 @@
 //!   `--allow-fuse-jobs` is refused at start on every other runtime
 //!   ([`crate::platform::FUSE_JOBS_NEED_CRUN`]). [`Config::allow_fuse_jobs`] is the switch the
 //!   lifecycle honours: it is on only where the agent reported `fuse-jobs`, and a start with
-//!   `fuse` is refused without it (`fuse-jobs-not-allowed`) and creates nothing.
+//!   `fuse` is refused without it (`fuse-jobs-not-allowed`) and creates nothing. The device
+//!   alone (`--allow-fuse-device`, a start with `fuse_device`) is the same through
+//!   [`crate::platform::FUSE_DEVICE_NEED_CRUN`], [`Config::allow_fuse_device`], `fuse-device`
+//!   and `fuse-device-not-allowed`.
 //!
 //! # The threading contract of the runtime seam
 //!
@@ -309,6 +312,8 @@
 //! the flags ([`Local`]) and the hello's shape ([`Capacity::of`]).
 
 mod codes;
+pub mod drain_bound;
+pub mod egress_label;
 mod event;
 mod finding;
 pub mod handover;
@@ -374,8 +379,8 @@ pub use runtime::{
 pub use scratch::{DirLayout, ScratchRoot};
 pub use settle::{DEFAULT_SETTLE, MAX_SETTLE_MS, settle};
 pub use silence::{
-    Contact, DEFAULT_SILENCE_STOP, MAX_SILENCE_STOP_SECS, SILENCE_STOP_GRACE_RATIO, fits_grace,
-    silence_stop,
+    Contact, DEFAULT_SILENCE_STOP, MAX_SILENCE_STOP_SECS, SILENCE_MARGIN, SILENCE_STOP_GRACE_RATIO,
+    fits_grace, fits_limit, silence_stop,
 };
 pub use taint::{
     DEFAULT_TAINT_RECHECK, MARKER_FILE, MAX_TAINT_RECHECK_MS, StateRoot, clearable, recheck_every,
@@ -390,8 +395,10 @@ pub trait Clock {
     fn now_ms(&self) -> u64;
 
     /// The Unix time now in milliseconds, for a start's timeline
-    /// ([`StartTimeline::received_at_ms`]) and for nothing else: no decision reads it. `None`
-    /// for a clock that has none, which is what this returns unless the clock says otherwise.
+    /// ([`StartTimeline::received_at_ms`]) and for the age of the silence of the server
+    /// against the job bound (the larger of this and the monotonic age counts), and for
+    /// nothing else. `None` for a clock that has none, which is what this returns unless the
+    /// clock says otherwise.
     fn unix_ms(&self) -> Option<u64> {
         None
     }
@@ -522,6 +529,9 @@ pub struct Config {
     /// Whether a start with `fuse` may run here: the agent was given `--allow-fuse-jobs` and
     /// reported `fuse-jobs` (its probe found the kernel and `/dev/fuse` fit).
     pub allow_fuse_jobs: bool,
+    /// Whether a start with `fuse_device` may run here: the agent was given
+    /// `--allow-fuse-device` and reported `fuse-device`.
+    pub allow_fuse_device: bool,
     /// The roots a mount may name.
     pub mounts: MountRoots,
     /// Where the runs' scratch directories go.
@@ -623,6 +633,9 @@ pub struct Local {
     /// job the FUSE device. The agent reports `fuse-jobs` only with it, and only when its
     /// probe finds the host fit ([`crate::fuse_env`]).
     pub allow_fuse_jobs: bool,
+    /// `--allow-fuse-device`, which only the crun runtime takes; the agent reports
+    /// `fuse-device` only with it, and only when [`crate::fuse_env::device`] finds the host fit.
+    pub allow_fuse_device: bool,
 }
 
 /// The file in the state root that holds the native agent's lease journal.
@@ -781,6 +794,7 @@ impl Local {
         let egress = std::mem::take(&mut jobs.egress);
         let allow_host_jobs = jobs.allow_host_jobs;
         let allow_fuse_jobs = jobs.allow_fuse_jobs;
+        let allow_fuse_device = jobs.allow_fuse_device;
         let providers = jobs.providers();
         Ok(Self {
             watch,
@@ -809,6 +823,7 @@ impl Local {
             vm: None,
             allow_host_jobs,
             allow_fuse_jobs,
+            allow_fuse_device,
         })
     }
 }

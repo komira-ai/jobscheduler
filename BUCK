@@ -10,27 +10,44 @@ export_file(
     mode = "reference",
     visibility = ["PUBLIC"],
 )
-export_file(
-    name = "docs/http-gateway.md",
-    src = "docs/http-gateway.md",
-    mode = "reference",
-    visibility = ["PUBLIC"],
-)
 
 # The black-box tests of a release: the published bytes (the .debs, the macOS package, the server
 # image) started and driven from outside. release.yml's job `blackbox`, the gate before the farm,
-# builds this target on the build farm after `publish` (buildrules runs a test as a build action,
-# so the build is the run), and only when it passed is the farm told about the release
-# (docs/release.md, step 8a). Each black-box test target joins `test_deps`. The gate's other tests
-# are the release jobs `check-apt` and `beta-macos-first-install`, which `blackbox` needs. A
-# `blackbox_test` (buildrules rules/blackbox) runs under `buck2 test`, not `buck2 build`: the gate
-# runs its targets once it calls `buck2 test` with the release's own package
-# (`-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`).
+# runs `buck2 test //:blackbox` on the build farm after `publish`, with the release's own js-agent
+# package in place of the package each test pins (`-c blackbox.js_agent_url=...
+# -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`), and only when every test
+# passed is the farm told about the release (docs/release.md, step 8a). The gate's other tests
+# are the release jobs `check-apt` and `beta-macos-first-install`, which `blackbox` needs.
+#
+# Each `blackbox_test` of the repository is in BLACKBOX_TESTS, one to a line in sorted order
+# (crates/xtask/tests/release_workflow/blackbox.rs refuses a suite that misses one). The list is
+# the suite's `tests`, which `buck2 test` follows to the tests it runs: a `test_suite` is not a
+# test itself, and `buck2 test` of it alone, with `test_deps` only, would run nothing. It is also
+# its `test_deps`, so `buck2 build //:blackbox` builds each test's driver and package.
+BLACKBOX_TESTS = [
+    # The update hook's prepare of the js-agent .deb refuses an update whose agent would not
+    # start on the host's flags (a mount root missing).
+    "//blackbox/js-agent-prepare:test",
+    # The install smoke: the package's tmpfiles.d walk, and the install page's server and agent.
+    "//crates/js-blackbox:install_smoke",
+    # The released agent with the farm's flags against this repository's job service: J1, the
+    # service unreachable, restarted, answering errors, busy, and its name not found.
+    "//crates/js-blackbox:released_blackbox",
+    # The package's own update hook driven as hostkeeper runs it, with a stand-in of systemctl.
+    "//crates/js-blackbox:update_hook",
+    # The released js-lease-server's queue: order by class, backfill under load, and its store's
+    # cost a heartbeat.
+    "//crates/js-queue-blackbox:released_blackbox",
+    # The released js-lease-server's placement: bookings follow the taught curves at every
+    # placement of three bursts.
+    "//crates/js-server-blackbox:placer",
+    # The released js-lease-server's restart: the classes booked by curve, and a class's booking,
+    # are the same at the first readiness after a SIGTERM and a start over the same store.
+    "//crates/js-server-blackbox:restart",
+]
+
 test_suite(
     name = "blackbox",
-    test_deps = [
-        # The update hook's prepare of the js-agent .deb refuses an update whose agent would not
-        # start on the host's flags (a mount root missing).
-        "//blackbox/js-agent-prepare:test",
-    ],
+    test_deps = BLACKBOX_TESTS,
+    tests = BLACKBOX_TESTS,
 )

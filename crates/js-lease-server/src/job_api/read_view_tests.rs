@@ -104,6 +104,7 @@ fn full_shown() -> v1::JobSpec {
             accelerator: None,
             isolation: v1::Isolation::Host.into(),
             xcode: "16C5032a".to_owned(),
+            fuse_device: false,
         }),
         wall_limit_seconds: Some(600),
         network: v1::NetworkLevel::AllowList.into(),

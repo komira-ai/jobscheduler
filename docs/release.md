@@ -66,7 +66,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    it, and publishes it in one call. Publishing creates the tag `vX.Y.Z` on the commit. It refuses a
    Debian package or an image without its bundle. It leaves the macOS archives (`*-aarch64-apple-darwin.tar.gz`) out: step 6a adds them.
 
-6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it, since on a hosted runner the test cannot pass yet (its verdict is FAIL on the POSIX named semaphore row, and the launch agent is not exercised), see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
+6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it, since on a hosted runner the test cannot pass yet (the launch agent is not exercised), see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
 The tag is made last, by that one call, so a run that fails earlier leaves no tag and no public
 release: at worst a draft, which only people who can write to the repository see. Re-run the failed
 jobs from the run's page (below): the run continues the draft of the version, adds the files it
@@ -120,25 +120,34 @@ next push that ships code. Nothing runs on a timer.
    service `js-server` on the update coordinator and waits for it to converge.
 8a. `blackbox`, the gate before the farm: the black-box tests of the release, the published bytes
    started and driven from outside, after `publish`. They are one Buck2 target, `//:blackbox` (a
-   `test_suite` in the root `BUCK` file, which each black-box test target joins), named in
-   `release.yml` alone: `blackbox` calls `farm.yml`, whose last step builds that target on the build
-   farm in place of `//:ci`, with `local: 0` ([farm.md](farm.md); buildrules runs a test as a build
-   action, so the build is the run). `cp-deploy-digest` (step 9) and `desired` (step 10) need it to
-   pass, so a red black-box test tells the farm nothing, `release-red` (step 11) reports it, and the
-   next fix is the next release. The suite holds no test target yet; the black-box tests today are
-   two jobs of the release that `blackbox` needs, and it runs only when both passed: `check-apt`
-   (step 7: js-agent installed from the suite `testing` on amd64 and arm64) and
-   `beta-macos-first-install` (step 6a: the release's macOS package installed for the first time
-   on a hosted Mac through hostkeeper's installer and the update hook, then updated). A test that
-   failed, or was skipped, holds it back: a release whose apt jobs are off (no settings, so
+   `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository:
+   the update hook's prepare, the install smoke, the released agent, the update hook, and the
+   released server's placement, restart and queue, below),
+   named in `release.yml` alone: `blackbox` calls `farm.yml`, whose last step runs `buck2 test` of
+   that target on the build farm in place of `buck2 build //:ci`, with `local: 0`
+   ([farm.md](farm.md)), on the release's own js-agent package: `blackbox-package` reads its
+   address, SHA-256 and size from the files `publish` uploaded (`cargo xtask release
+   blackbox-package`, the package held to `SHA256SUMS`), and the step passes them as
+   `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`,
+   which each test of the agent runs on in place of the package it pins (the server's tests run on
+   the server release they pin: the `js_agent` values change no other package). A test that fails
+   fails the step.
+   `cp-deploy-digest` (step 9) and `desired` (step 10) need it to pass, so a red black-box test
+   tells the farm nothing, `release-red` (step 11) reports it, and the next fix is the next
+   release. The black-box tests that are jobs of the release are the two others `blackbox` needs,
+   and it runs only when both passed: `check-apt` (step 7: js-agent installed from the suite
+   `testing` on amd64 and arm64) and `beta-macos-first-install` (step 6a: the release's macOS
+   package installed for the first time on a hosted Mac through hostkeeper's installer and the
+   update hook, then updated). A test that failed, or was skipped, holds it back: a release whose apt jobs are off (no settings, so
    `check-apt` is skipped) deploys nothing. So does a build farm that cannot be reached: nothing is
    deployed until it answers and the failed jobs are re-run. `blackbox`, `cp-deploy-digest` and
    `cp-deploy` each start their `if:` with `!cancelled() && !failure()` and name every job they
    wait for by `needs.<job>.result == 'success'`: GitHub's implied `success()` is false when any
    job up the chain was skipped, and the apt jobs' retry slots under `check-apt` are skipped on
    every release whose first write meets no conflict, so a job that left it to the implied
-   `success()` would never run. `cargo test -p xtask --test release_workflow` holds the job, the
-   jobs around it and the suite to this, and runs release scenarios (a normal release, an apt
+   `success()` would never run. `cargo test -p xtask --test release_workflow` holds the job,
+   `blackbox-package`, the jobs around it and the suite (every `blackbox_test` in its `tests`)
+   to this, and runs release scenarios (a normal release, an apt
    conflict resolved by a retry slot, a failed or skipped black-box test, a failed gate) through
    a model of that rule (`skip_rule`).
 9. `cp-deploy-digest` and `cp-deploy` (off until their variables are set, below), once `blackbox`
@@ -298,7 +307,7 @@ control and its files back:
 | `/usr/bin/js-agent` | 0755 | the release binary, byte for byte |
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
-| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=93%` on the jobs together and `MemoryMin=512M` for the agent |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -532,26 +541,26 @@ SHA-256 as the pin, and the manifest:
 | `minHostkeeper` | `0.1.225`, the first hostkeeper whose daemon runs a native entry's hook command |
 | `installerBounds` | stage 600, activate 300, remove 300 |
 
-The update steps do not drain a host whose agent can hand its jobs over (a crun host whose
-running agent prints `stops: drain handover` in `js-agent --version`, with the unit unchanged
+The update steps do not drain a host whose agent can hand its jobs over (a crun host whose running
+agent prints `stops: drain handover` in `js-agent --version`, with the unit unchanged (see below)
 and, where the flags file sets an `--egress` ceiling, `egress-handover` on the `stops:` line of
-both the running and the staged agent): `prepare` neither cordons nor waits. When both agents
-also list `in-place` on that line, `cutover` and `rollback` hand the jobs over in place: they
-write the handover file in the agent's state root and send SIGHUP to the unit's main process
-(`systemctl kill --kill-whom=main --signal=SIGHUP`), and the agent hands over and runs its
-program again as the same process, so the unit is not stopped and not started and the hook waits
-until the agent has removed the file. Otherwise they write the file before they stop the unit, so
-the stopping agent exits within seconds leaving its jobs to the agent started next, which adopts
-them; that is allowed only on a systemd older than 258, and a host with a newer systemd (or whose
-`systemctl --version` cannot be read) whose agents do not both list `in-place` drains instead
-(systemd 258 starts a service's first process in the unit's own cgroup, which the jobs a stop
-leaves keep from taking one). Under an egress ceiling each job's wiring stays in the kernel and
-its record in the state root's `egress` directory, from which the new agent takes the wiring over
-(docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). A start that fails after the
-cutover says in its report that the staged release is installed and its agent is not running; a
-rollback whose start fails says that the previous release is installed again but its agent is
-not running. The timeouts above cover the drain of any other host, and the in-place wait is
-bounded by the cutover's and the rollback's stop bounds.
+both the running and the staged agent): `prepare` neither cordons nor waits. When both agents also
+list `in-place` on that line, `cutover` and `rollback` hand the jobs over in place: they write the
+handover file in the agent's state root and send SIGHUP to the unit's main process, and the agent
+hands over and runs its program again as the same process, and the hook waits until the agent has
+removed the file. Otherwise they write the file before they stop the unit, so the stopping agent
+exits within seconds leaving its jobs to the agent started next, which adopts them; that is allowed
+only on a systemd older than 258, and a host with a newer systemd (or whose `systemctl --version`
+cannot be read) whose agents do not both list `in-place` drains instead (systemd 258 starts a
+service's first process in the unit's own cgroup, which the jobs a stop leaves keep from taking
+one). A unit that changes only in the memory keys or `--supervisor-memory-min` hands over by stop
+and start; other unit changes drain. Under an egress ceiling each job's wiring stays in the kernel
+and its record in the state root's `egress` directory, from which the new agent takes the wiring
+over (docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). A start that fails after
+the cutover says in its report that the staged release is installed and its agent is not running; a
+rollback whose start fails says that the previous release is installed again but its agent is not
+running. The timeouts above cover the drain of any other host, and the in-place wait is bounded by
+the cutover's and the rollback's stop bounds.
 
 The two maintenance steps. `drain` writes the hold file in the agent's state root, cordons the
 host on the lease server and returns once the host is idle (no lease, no running job, not
@@ -822,25 +831,97 @@ same release, which it runs in its own process with the control host's command l
 (`crates/js-blackbox/farm/js-server.args`: TLS on every listener, hosts admitted by their certificates,
 the store a SQLite file in place of Postgres; the test's own arguments are the SQLite store's and
 a pool of its own, which the agent joins, since an agent that runs no job reports none of the
-capabilities the farm's pools ask for), behind a TCP switch it can cut. It reads the job service's host list and the agent's health route, and says
-`PASS`, `FAIL` or `NOT RUN` for each scenario:
+capabilities the farm's pools ask for), behind a TCP router that can cut the agent off or send it
+to a stand-in that answers in the server's place (the server's certificate, one status and a
+coded body for every request). The agent reaches the server by a name that is in no file of the
+image: the driver first makes a user and a mount namespace of its own (its user mapped to root
+there) and binds a hosts file of its own over the job's read-only /etc/hosts in them, which names
+the server, so that it can take the name away while the agent runs. It reads the job service's
+host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario.
+A scenario that finds the agent exited (a scenario before it ended it) starts the same program
+again first, so each fails on its own:
 
 | Scenario | Passes when |
 |---|---|
 | J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
 | The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
 | The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
+| `server-errors`: the server answers 503 (`state-write-failed`) for 6 s, then 404 (`not-found`) for 6 s | through each and until the host is in a session again (within 60 s), the agent does not exit, every listing of the hosts answers and none shows the host lost (the spans are shorter than the 15 s grace by more than a heartbeat on each side and the agent's longest wait between two tries), and the stand-in answered at least one request of each |
+| `server-busy`: the server answers 503 (`session-unavailable`) for 90 s, longer than the grace | the agent does not exit, the stand-in answered at least 12 requests (one for each half of the 15 s grace), and the agent is in a session within the grace of the server's answering again |
+| `name-not-found`: the server's name taken out of the hosts file after the agent reached it, and the server restarted | the agent does not exit, and for 30 s (twice the grace) after the restart at least one listing is read and none shows the host lost; then the host is in a session (within 60 s), the name still not found |
 
-What the farm's job cannot hold yet: the server's name not found after the first contact (the
-job's /etc/hosts and /etc/resolv.conf are read-only mounts and the released agent, a static program,
-reads nothing else, so the driver names the server `localhost` and cannot take the name away), a
-job of the agent (its crun runtime needs root, so the agent
+The package is pinned at 0.1.609, the newest release when these scenarios were written.
+
+What the farm's job cannot hold yet: a restart of the agent without the host listed lost (an
+agent that runs no job never hands its process over to the next one, so the restarted agent is
+refused `host-live` until the grace passes; komira-ai/jobscheduler#1284's hand-over is the job
+runtime's, which needs root), a job of the agent (its crun runtime needs root, so the agent
 runs no job and refuses the farm's job runtime flags, kept in
-`crates/js-blackbox/farm/js-agent-jobs.flags`), an update of the agent from one package to the next
-(the runner puts one package at each path), and the server's image (no container runtime).
+`crates/js-blackbox/farm/js-agent-jobs.flags`), so a job killed on the server's errors cannot show,
+an update of the agent from one package to the next (the runner puts one package at each path),
+and the server's image (no container runtime).
 
-The target is not yet one of the gate's tests: it is not in the suite `//:blackbox`, and the gate's
-build of that suite (`buck2 build`) runs no `blackbox_test`.
+The target is one of the gate's tests (the suite `//:blackbox`, step 8a), run on each release's
+own package.
+
+## The black-box tests of the released server's placement
+
+`//crates/js-server-blackbox:placer` and `//crates/js-server-blackbox:restart` are `blackbox_test`s
+of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
+release tarball (pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
+PostgreSQL 16, pinned there too), each written again as a Debian package by the target's packer
+(`tests/bin/pack.rs`), are unpacked onto the farm's base image. The test's driver, the binary
+`js-server-blackbox-placer` or `js-server-blackbox-restart` (`tests/bin/placer.rs`,
+`tests/bin/restart.rs`, sharing `tests/bin/driver/`), runs with the root as its one argument; the
+test is its exit status. A run of another release passes its tarball in place of
+the pin with `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+-c blackbox.js_lease_server_size=...`.
+
+The driver starts the released server as a child process with the control host's command line
+(`crates/js-blackbox/farm/js-server.args`) over the Postgres, which it starts beside it, and is
+everything else the server talks to: three stand-in agents on the agent wire (hosts of 88 cores and
+256 GiB that run nothing and report, when each job's run is over, the CPU and memory its replay
+profile says it measured), and the client that submits jobs on the job service's gateway. No other
+program of this repository runs.
+
+| Test | Passes when |
+|---|---|
+| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most four young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the server's own fullest booked CPU slot of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
+
+`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
+targets are gate tests (the suite `//:blackbox`, step 8a), on the server release they pin.
+
+## The black-box test of the update hook
+
+`//crates/js-blackbox:update_hook` is a third `blackbox_test` of the same package (pinned as
+`released_blackbox`'s is, and replaced the same way). Its driver, the binary
+`js-blackbox-update-hook` (`crates/js-blackbox/tests/bin/update_hook.rs`), runs the package's own
+`js-agent update-hook` steps as hostkeeper runs them, in hostkeeper's place, against a running
+agent of the package (`--no-jobs`) in a session with this repository's js-lease-server. It lays
+out what a host gives the hook below the image's /var/lib (the previous and the staged release,
+the release link, the state directory, the agent's state root, the host's flags file and the
+params of an update) in a user namespace of its own where the job's user is root (the hook holds
+its state directory to be root's), and puts a stand-in of systemd's `systemctl` at
+/usr/bin/systemctl (a copy of the driver, which writes each request down; the driver stops the
+agent with SIGTERM for a stop and starts the agent of the release the link names for a start,
+and says systemd 255). The runner puts one package at each path, so the previous release's agent
+is the package's own program, named in the params as the target's version with `-previous`.
+The params also carry `token_file`, which the hook of earlier releases requires and the current
+one ignores, so a run of an earlier package reads them. Each scenario starts a server, an agent,
+a stand-in and an update of its own, so one that fails leaves no record or cordon for the next.
+
+| Scenario | Passes when |
+|---|---|
+| `mount-root-missing` | with the host's flags naming a mount root that is not there (`--mount-root-ro=trees=...`), `prepare` exits 75 with `host_setup_missing` naming `--mount-root-ro trees`, leaves no record and no cordon, asks systemd for nothing, the running agent is still in a session, and stopped and started again it is in a session within 60 s |
+| `memory-only-unit-change` | with the staged unit differing only in `MemoryMin=` and `--supervisor-memory-min`, `prepare` exits 0 saying the cutover hands the jobs over by a stop and a start with no cordon and no drain, for `Service.MemoryMin`; its record is a hand-over with no cordon, the server lists none, and nothing is asked of systemd; `rollback` then exits 0 and leaves no record |
+| `server-call-hangs` | with every call to the lease server hanging (the flags name a port that takes the connection and never answers) and an update that drains, `prepare` exits 75 with `lease_unreachable`, class `environment`, naming the params' `defer_retry_secs` (240) for its next try, while a call of its was seen hanging; the server lists no cordon, and `rollback` with the server back exits 0 and leaves no record |
+| `exec-start-change-drains-under-the-update-bound` | with the staged unit's `ExecStart` changed (`--stop-grace`), `prepare` exits 0 saying the unit changes, its record places the cordon and drains under the update's own bound (`bounded_drain`), and the server lists the cordon; `cutover` exits 0 having stopped the unit once, the drain bound file holding at the stop a bound of more than 0 and at most 300 s (never the agent's `drain_wait_secs`, 3600), the file gone once the unit is down, and the new agent started; `verify` and `cleanup` exit 0, the cordon lifted and no record left |
+
+What it cannot hold yet: the same update on a Mac under launchd with no tierstore mount (its
+cutover and rollback), since a black-box job on the farm's Macs runs as an account that is not
+root and the hook's launchd job is root's; and a job of the agent running through the update.
+It is one of the gate's tests (the suite `//:blackbox`, step 8a).
 
 ## The install smoke
 
@@ -860,8 +941,36 @@ the binary `js-blackbox-install-smoke` (`crates/js-blackbox/tests/bin/install_sm
 What the farm's job cannot do, which a host's install does: run dpkg and the package's maintainer
 script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is an
 ordinary user, and the agent's job runtime needs root). The page's "Submit a job" is not run. The
-test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. Nothing
-starts it on a schedule yet, and it is not in the suite `//:blackbox`.
+test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. It is
+one of the gate's tests (the suite `//:blackbox`, step 8a).
+
+## The black-box test of the released lease server
+
+`//crates/js-queue-blackbox:released_blackbox` is a `blackbox_test` of the released
+js-lease-server: its queue order, its backfill and its store's cost, read only through what it
+serves (the job API, the agents' wire and `/metrics`). `buck2 test` runs it on the build farm, on the
+farm's base image, with two packages unpacked onto it: the server read out of its release archive
+(pinned to a release in `crates/js-queue-blackbox/BUCK`; another release's archive is passed with
+`-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
+-c blackbox.js_lease_server_size=...`), and buildrules' pinned Postgres with its `pg_run`. Both are
+written as a build by the crate's packer (`tests/bin/pack.rs`). The driver, the binary
+`js-queue-blackbox-driver` (`crates/js-queue-blackbox/tests/bin/driver.rs`), starts a private
+Postgres under `pg_run` (a unix socket, no network), applies the store's schema to a database for each
+scenario, as the control host's installer does, and starts the server with the control host's command
+line (`crates/js-blackbox/farm/js-server.args`) over that database. Every host is a stand-in: a
+scripted fixture of the agents' wire with a certificate the driver mints, not the agent. It says
+`passed` or `FAILED` for each scenario, with what broke, and the test is its exit status:
+
+| Scenario | Passes when |
+|---|---|
+| Q1, queue order by class | with the farm's flags as a configuration file that adds a client of class `release` and one of class `pr-check`, and one host with room for one job: of twenty pr-check jobs and then one release job, the release job is placed before every pr-check job submitted less than 30 minutes before it (by the server's own queued times), and the jobs of a class are placed in the order they were submitted |
+| Q2, backfill under load | with three hosts each running a job that leaves room for small jobs and not for the big one, a big job and then 120 small ones: in each of four passes the big job waits, small jobs are placed, and exactly one host is held for the big job; once that host's job ends, the big job is placed on it within three passes, ahead of every small job there |
+| Q3, the store's cost | with sixteen full hosts sending load readings, over 20 and then 2,000 queued jobs: a window of heartbeat rounds that change nothing starts no thread for a store call (`js_store_call_threads_total` 0, and fewer thread ids handed out than four a heartbeat), writes no queued job's status (`js_queue_status_writes_total` flat), and runs no more statements a heartbeat at 2,000 queued than at 20; a SubmitJob runs no more statements at 2,000 queued than at 20 |
+
+The red runs it is held to are the releases before each fix: v0.1.562 (no job classes: it refuses the
+configuration's `class`), v0.1.568 (no backfill: no small job is placed while the big one waits) and
+v0.1.487 (a thread for each Postgres statement, and none of the counters). It is one of the gate's
+tests (the suite `//:blackbox`, step 8a), on the server release it pins.
 
 ## The smoke bundle
 
@@ -1041,7 +1150,7 @@ whose upload did not finish is deleted before it is uploaded again.
 | `plan`, `build`, `sums`, `attest` or `verify` failed | No tag, no release | Re-run failed jobs. After `verify` failed nothing was published; fix the cause (a change to the workflow is a new push) or re-run. |
 | An apt job of `testing` failed, or all three attempts lost the race | The release is published; the suite holds this version or not | Re-run failed jobs: a re-run of a read job reads again, and a write never puts other bytes in the pool under a name it holds. A package already in the pool is accepted when its bytes are equal. |
 | `check-apt` failed | The release and `testing` hold the version; `stable` does not | Nothing is promoted, and `blackbox` is skipped, so neither `desired` nor the control-plane deploy runs: hosts and the control plane keep their version. Fix forward: the next release supersedes it in `testing`. |
-| `beta-macos-pkg`, `beta-macos-first-install` or another black-box test failed, or `blackbox` itself (its build on the build farm) did | The release is published (and in `stable` when `check-apt` passed), but not deployed: the farm and the control plane keep their version; RELEASE-RED is open | Fix forward with a new push, or re-run the failed jobs (once the build farm answers, when it was the cause): `blackbox` runs again, and `desired` and the control-plane deploy follow when it passes. |
+| `beta-macos-pkg`, `beta-macos-first-install` or another black-box test failed, or `blackbox` itself (a test of its suite on the build farm, or the farm) did | The release is published (and in `stable` when `check-apt` passed), but not deployed: the farm and the control plane keep their version; RELEASE-RED is open | Fix forward with a new push, or re-run the failed jobs (once the build farm answers, when it was the cause): `blackbox` runs again, and `desired` and the control-plane deploy follow when it passes. |
 | Another beta job or `promote-macos` failed | The release is published and deployed; RELEASE-RED is open | Fix forward with a new push; its green release run closes the issue. Re-running the failed jobs adds the macOS archives when the four beta jobs `promote-macos` needs pass. |
 | A run that `turn` gave the turn failed after it, and a newer release has been published since | The failed run is older than what is deployed | Do not re-run its failed jobs: a re-run keeps its `turn`, and its `gamma` or control-plane deploy would move those back to the older version (`desired` checks and starts nothing for an older release, so hostkeeper is not moved). Fix forward. |
 | `turn` failed or timed out | Nothing published by this run | A newer push releases the change. `turn` fails on an error reading the runs or releases, or after three hours waiting for an older run's `deployed`. |

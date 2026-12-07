@@ -26,5 +26,9 @@ SourceWithAttempt: 0a 06 68 6f 73 74 2d 31 12 08 6a 73 2e 6a 6f 62 2d 31 18 02 2
 KeptAttempt: 0a 08 6a 73 2e 6a 6f 62 2d 31 10 03
 # SweepRequestWithAttempts: the SweepRequest above, and keep_attempts the KeptAttempt above
 SweepRequestWithAttempts: 0a 06 68 6f 73 74 2d 31 12 08 6a 73 2e 6a 6f 62 2d 31 12 08 6a 73 2e 6a 6f 62 2d 32 1a 0c 0a 08 6a 73 2e 6a 6f 62 2d 31 10 03
+# SourceTrusted: the Source above, attempt 3, principal_class TRUSTED (1)
+SourceTrusted: 0a 06 68 6f 73 74 2d 31 12 08 6a 73 2e 6a 6f 62 2d 31 18 02 20 03 28 01
+# SourceUntrusted: the Source above, attempt 3, principal_class UNTRUSTED (2)
+SourceUntrusted: 0a 06 68 6f 73 74 2d 31 12 08 6a 73 2e 6a 6f 62 2d 31 18 02 20 03 28 02
 # SweepResponse: released 5
 SweepResponse: 08 05

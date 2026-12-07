@@ -140,6 +140,7 @@ fn offered(root: &std::path::Path, extra: &[&str]) -> (String, Vec<String>) {
         &host.platform,
         &host.commands,
         &host.files,
+        host.metal,
         host.site(),
         "0",
         None,

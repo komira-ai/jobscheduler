@@ -43,6 +43,8 @@ mod dispatch;
 #[cfg(target_os = "linux")]
 mod drain;
 #[cfg(target_os = "linux")]
+mod drain_bound;
+#[cfg(target_os = "linux")]
 mod e2e;
 #[cfg(target_os = "linux")]
 mod ends;
@@ -73,6 +75,8 @@ mod refused;
 mod session;
 #[cfg(target_os = "linux")]
 mod silence;
+#[cfg(target_os = "linux")]
+mod silence_bound;
 mod system;
 #[cfg(target_os = "linux")]
 mod taint_health;
@@ -213,6 +217,7 @@ pub fn plan(dir: &Scratch, machine: &FakeMachine, step_every: Duration) -> Plan 
         },
         allow_host_jobs: false,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         mounts: MountRoots::new(&[]).unwrap(),
         scratch: ScratchRoot::open(&private(dir, "scratch")).unwrap(),
         files: Some(FilesRoot::open(&private(dir, "files")).unwrap()),
@@ -287,6 +292,8 @@ pub fn start(dir: &Scratch, machine: &FakeMachine) -> Worker {
 /// limit, the image of a job pinned by digest and nothing else asked of it.
 pub fn job_start(id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: id.to_owned(),
         allocation_id: format!("alloc-{id}"),
         image: "registry.example/job:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
@@ -309,6 +316,7 @@ pub fn job_start(id: &str) -> JobStartSpec {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

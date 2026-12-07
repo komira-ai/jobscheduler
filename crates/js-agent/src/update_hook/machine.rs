@@ -48,7 +48,8 @@ use js_update_hook::peek;
 use crate::Login;
 use crate::cli::{Cli, parse_agent_flags, resolve_host_id};
 use crate::facts::{
-    CommandRunner, FileReader, Platform, SystemCommands, SystemFiles, detect, host_id, machine_id,
+    CommandRunner, FileReader, MetalDevices, Platform, SystemCommands, SystemFiles, detect,
+    host_id, machine_id, system_metal_devices,
 };
 use crate::flags_file::{self, FileFacts};
 use crate::lifecycle::StateRoot;
@@ -465,6 +466,17 @@ impl StateView for Root {
     fn handover_pending(&self) -> Result<bool, PortError> {
         self.open().map_or(Ok(false), StateView::handover_pending)
     }
+
+    fn request_drain_bound(&self, secs: u64) -> Result<(), PortError> {
+        match self.open() {
+            Some(root) => root.request_drain_bound(secs),
+            None => Err(PortError::Io("there is no state root".to_owned())),
+        }
+    }
+
+    fn withdraw_drain_bound(&self) -> Result<(), PortError> {
+        self.open().map_or(Ok(()), StateView::withdraw_drain_bound)
+    }
 }
 
 /// The unit manager of this platform: on a Mac, [`launch_units`], gated on the flags file.
@@ -577,7 +589,7 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
 /// Mac that gains an Xcode gives a different line. Off a Mac the line has no `xcode` part and
 /// nothing is listed. Whether an Xcode is ready, and its simulator runtimes
 /// ([`crate::xcode::survey`]), are not part of the line: a change in those is advertised when
-/// the agent next starts.
+/// the agent next starts. `metal` lists a Mac's Metal devices, as for the agent ([`detect`]).
 ///
 /// # Errors
 /// A fact cannot be read (see [`detect`]).
@@ -585,8 +597,9 @@ pub fn host_facts(
     platform: &Platform,
     runner: &dyn CommandRunner,
     files: &dyn FileReader,
+    metal: MetalDevices,
 ) -> Result<String, String> {
-    let detected = detect(platform, runner, files)?;
+    let detected = detect(platform, runner, files, metal)?;
     let (os_version, _) = crate::os_version::report(platform, runner);
     let devices: Vec<String> = detected
         .gpus
@@ -617,7 +630,8 @@ pub fn host_facts(
     Ok(line)
 }
 
-/// [`Facts`] on a machine: [`host_facts`] of `platform`, read through `runner` and `files`.
+/// [`Facts`] on a machine: [`host_facts`] of `platform`, read through `runner`, `files` and
+/// `metal`.
 pub struct SystemFacts<'a> {
     /// The platform the facts are read on.
     pub platform: Platform,
@@ -625,11 +639,13 @@ pub struct SystemFacts<'a> {
     pub runner: &'a dyn CommandRunner,
     /// Reads the files the facts are read from.
     pub files: &'a dyn FileReader,
+    /// Lists a Mac's Metal devices: [`system_metal_devices`] outside a test.
+    pub metal: MetalDevices,
 }
 
 impl Facts for SystemFacts<'_> {
     fn read(&self) -> Result<String, String> {
-        host_facts(&self.platform, self.runner, self.files)
+        host_facts(&self.platform, self.runner, self.files, self.metal)
     }
 }
 
@@ -678,6 +694,7 @@ pub fn run_maintain(
         platform: Platform::current(),
         runner: &commands,
         files: &SystemFiles,
+        metal: system_metal_devices,
     };
     let env = MaintainEnv {
         lease: &lease,
@@ -819,6 +836,42 @@ mod tests {
         open.withdraw_handover().unwrap();
         assert!(!file.exists());
         open.withdraw_handover().unwrap();
+    }
+
+    /// Asserts an update's drain bound through the hook's state root: with no state root it
+    /// cannot be asked (the error says why) and withdrawing it is a no-op; with one, the request
+    /// writes the bound the agent reads and the withdrawal removes it, twice over. It catches a
+    /// bound reported as asked where no agent could read it.
+    #[test]
+    fn a_drain_bound_is_asked_in_the_state_root_and_cannot_be_without_one() {
+        use crate::lifecycle::drain_bound::{self, DRAIN_BOUND_FILE, DrainBound};
+        let absent = Root::Absent;
+        assert_eq!(
+            absent.request_drain_bound(300).unwrap_err().to_string(),
+            "there is no state root"
+        );
+        assert!(absent.withdraw_drain_bound().is_ok());
+
+        let dir = js_testkit::dir::TestDir::under(std::env::temp_dir(), "hook-root-drain-bound");
+        let path = dir.path().join("state");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let open = Root::Open(crate::lifecycle::StateRoot::open(&path).unwrap());
+        open.request_drain_bound(120).unwrap();
+        let owner = rustix::process::geteuid().as_raw();
+        assert_eq!(
+            drain_bound::read(&path, owner),
+            DrainBound::Asked(std::time::Duration::from_secs(120))
+        );
+        open.withdraw_drain_bound().unwrap();
+        assert!(!path.join(DRAIN_BOUND_FILE).exists());
+        open.withdraw_drain_bound().unwrap();
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "not a directory").unwrap();
+        assert!(open.request_drain_bound(120).is_err());
+        assert!(open.withdraw_drain_bound().is_err());
     }
 
     /// Asserts the look at the request through the hook's state root: with no state root it is

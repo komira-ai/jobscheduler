@@ -33,6 +33,8 @@ const IMAGE: &str = "registry.example/job:1@sha256:0123456789abcdef0123456789abc
 /// A valid job start for `job`, whose allocation is `alloc-<job>`.
 pub(super) fn spec(job: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job.to_owned(),
         allocation_id: format!("alloc-{job}"),
         image: IMAGE.to_owned(),
@@ -55,6 +57,7 @@ pub(super) fn spec(job: &str) -> JobStartSpec {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

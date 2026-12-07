@@ -16,6 +16,8 @@ const IMAGE: &str =
 /// A job start with its required fields and the Xcode `xcode`.
 fn start(xcode: Option<&str>) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: "job-1".into(),
         allocation_id: "alloc-1".into(),
         image: IMAGE.into(),
@@ -38,6 +40,7 @@ fn start(xcode: Option<&str>) -> JobStartSpec {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

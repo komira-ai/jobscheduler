@@ -58,6 +58,7 @@ fn a_command_runs_in_a_fresh_vm_and_the_vm_is_destroyed() {
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels: [(label::KIND.to_owned(), label::VM_KIND.to_owned())].into(),
         bundle: None,
         network: Default::default(),

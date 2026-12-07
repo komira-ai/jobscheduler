@@ -118,8 +118,9 @@
 "files:10000" = "allowed"
 
 [leave]
-# Named semaphores are left allowed on purpose (Python's multiprocessing needs them).
-"leave:named-semaphore" = "allowed"
+# The profile lets a job create a named semaphore only under Python multiprocessing's prefix
+# `/mp-`; the probe's `/jsiso.<token>` is refused (EPERM), so no marker is made.
+"leave:named-semaphore" = "denied"
 # System V objects are not denied by the profile; the removal takes the uid's.
 "leave:sysv-semaphore" = "allowed"
 "leave:sysv-shared-memory" = "allowed"
@@ -162,9 +163,10 @@
 
 [find-same-slot]
 # The next account of the same slot (same uid, a fresh record and home) finds nothing the
-# last job left, except a named semaphore: no interface of macOS lists one, so nothing can
-# remove it but its name (find does, on this slot).
-"find:named-semaphore" = "found"
+# last job left. The named semaphore was never made (leave: denied), so it answers that it
+# does not exist; one made under `/mp-` would still be found, since no interface of macOS
+# lists one and nothing can remove it but its name.
+"find:named-semaphore" = "gone"
 "find:sysv-semaphore" = "gone"
 "find:sysv-shared-memory" = "gone"
 "find:preferences" = "gone"
@@ -204,8 +206,9 @@
 "find:file:bundle-store" = "gone"
 
 [find-other-slot]
-# The semaphore's name is the host's, not the account's: another account sees it exists.
-"find:named-semaphore" = "found"
+# The named semaphore was never made (leave: denied). One made under `/mp-` would be found
+# here too: its name is the host's, not the account's.
+"find:named-semaphore" = "gone"
 "find:sysv-semaphore" = "gone"
 "find:sysv-shared-memory" = "gone"
 "find:preferences" = "gone"

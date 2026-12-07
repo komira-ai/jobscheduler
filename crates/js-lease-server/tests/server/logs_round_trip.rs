@@ -261,6 +261,7 @@ impl Cell {
             exclusive_refused: None,
             load: None,
             disk_gib: None,
+            providers_down: None,
             jobs,
             retired_jobs: Vec::new(),
             log_grant_state: Some(self.grant.state()),
@@ -371,6 +372,7 @@ impl Cell {
     /// The job listed as running.
     fn running(job: &Job) -> Vec<HeldJob> {
         vec![HeldJob {
+            memory_bytes: None,
             job_id: job.start.job_id.clone(),
             state: HeldState::Running,
             result: None,
@@ -405,6 +407,7 @@ impl Cell {
             host_memory: false,
         };
         let ended = vec![HeldJob {
+            memory_bytes: None,
             job_id: job.start.job_id.clone(),
             state: HeldState::ExitedUnacked,
             result: Some(result),

@@ -125,6 +125,11 @@ impl Files {
         Files::new(argv, (agent_port, job_port), client_token, server_pem)
     }
 
+    /// The server's agents' port on the loopback, where the router sends the agent.
+    pub fn agent_addr(&self) -> std::net::SocketAddr {
+        std::net::SocketAddr::from(([127, 0, 0, 1], self.agent_port))
+    }
+
     /// The files of a server whose command line is `argv` (`js-lease-server` first), whose agents'
     /// and job service's ports are `ports`, and which the driver calls with `client_token`;
     /// `pem` is its certificate, empty for a server without TLS.

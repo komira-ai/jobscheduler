@@ -51,9 +51,11 @@ fn ports(list: &[u16]) -> Ports {
     Ports::new(list).expect("ports")
 }
 
-/// The last eight lines of every profile, written out here on its own.
+/// The last ten lines of every profile, written out here on its own.
 const FLOOR_TEXT: &str = "(deny mach-register)
 (deny ipc-posix-shm-write-create)
+(deny ipc-posix-sem-create)
+(allow ipc-posix-sem-create (ipc-posix-name-prefix \"/mp-\"))
 (deny job-creation)
 (deny lsopen)
 (deny file-read* file-write* (subpath \"/private/var/protected/sfanalytics\") (subpath \"/private/var/protected/trustd/private\"))
@@ -418,6 +420,35 @@ fn the_argv_is_sandbox_exec_parameters_profile_program_and_arguments() {
     ];
     assert_eq!(argv, expected);
     assert_eq!(SANDBOX_EXEC, "/usr/bin/sandbox-exec");
+}
+
+/// Asserts that every network level's profile names the creation of a POSIX named semaphore
+/// in exactly two lines, a deny of every name and then the grant of the `multiprocessing`
+/// prefix `/mp-` alone, and that the deny follows `(allow default)`. Catches a grant placed
+/// before the deny (the deny would win and break Python's locks), a grant with a wider name
+/// filter, a second line that reopens creation, and a floor that lost the deny.
+#[test]
+fn a_run_creates_a_named_semaphore_only_under_the_multiprocessing_prefix() {
+    let deny = "(deny ipc-posix-sem-create)";
+    let grant = "(allow ipc-posix-sem-create (ipc-posix-name-prefix \"/mp-\"))";
+    for net in [
+        Net::Off,
+        Net::LoopbackUnix,
+        Net::Remote(ports(&[443])),
+        Net::On,
+    ] {
+        let text = text_of(&Policy::base(layout(), caps(net.clone())).unwrap());
+        let lines: Vec<&str> = text.lines().collect();
+        let sem: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| line.contains("ipc-posix-sem"))
+            .collect();
+        assert_eq!(sem, [deny, grant], "{net:?}:\n{text}");
+        let at = |rule: &str| lines.iter().position(|line| *line == rule).unwrap();
+        assert_eq!(at(grant), at(deny) + 1, "{net:?}");
+        assert!(at("(allow default)") < at(deny), "{net:?}");
+    }
 }
 
 /// Every combination the builder can emit ends with the floor, in order, and a policy

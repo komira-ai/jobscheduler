@@ -71,7 +71,7 @@ use crate::job_alloc::{self, Freed};
 use crate::job_expiry::JobLimits;
 use crate::job_held;
 use crate::job_retry::{self, Settled};
-use crate::job_start::start_of;
+use crate::job_start::{StartClasses, start_of};
 use crate::job_store::ServerJobs;
 use crate::logs::LogGrants;
 use crate::metrics::MetricsSink;
@@ -158,6 +158,10 @@ pub(crate) struct BeatContext<'a> {
     /// The builds of the Xcodes the host's agent reported ([`js_caps::XCODE`], split on `,`);
     /// a start whose job names a build is built only for a host that reported it.
     pub(crate) xcodes: &'a [String],
+    /// What the two classes of a start are read from: whether the host's agent reported
+    /// `egress-target=yes`, and the clients the configuration in force marks trusted
+    /// ([`StartClasses`]).
+    pub(crate) classes: StartClasses<'a>,
     /// What the registry books for the host, which a start of the whole host books; `None`
     /// when it is not known.
     pub(crate) shape: Option<&'a Resources>,

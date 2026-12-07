@@ -19,7 +19,11 @@ fn classed(class: JobClass) -> JobRecord {
 // back.
 #[test]
 fn a_class_is_one_byte_under_tag_81_and_reads_back() {
-    for (class, code) in [(JobClass::PrCheck, 1u8), (JobClass::Release, 2)] {
+    for (class, code) in [
+        (JobClass::PrCheck, 1u8),
+        (JobClass::Release, 2),
+        (JobClass::Target, 3),
+    ] {
         let row = job_row(&classed(class));
         assert_eq!(field_of(&row, CLASS), Some(vec![code]), "{class:?}");
         assert_eq!(decode_job(&row), Ok(classed(class)), "{class:?}");
@@ -40,11 +44,21 @@ fn a_job_of_the_default_class_writes_the_row_it_wrote_before() {
     assert_eq!(read.class, JobClass::Default);
 }
 
+// Catches a target job written as another byte or under another tag, read back as another
+// class, and a row of one that is not the row of the default class once the tag is gone.
+#[test]
+fn a_target_row_is_byte_3_and_without_it_is_the_row_of_the_default_class() {
+    let row = job_row(&classed(JobClass::Target));
+    assert_eq!(field_of(&row, CLASS), Some(vec![3]));
+    assert_eq!(decode_job(&row), Ok(classed(JobClass::Target)));
+    assert_eq!(without(&row, CLASS), job_row(&full_job()));
+}
+
 // Catches a value a later build wrote refused (hiding the job), read as a class, or dropped when
 // the row is written again: no byte, a byte no class has, the default's own byte, and two bytes.
 #[test]
 fn a_value_this_build_does_not_read_is_the_default_and_is_written_back() {
-    let values: [&[u8]; 4] = [&[], &[3], &[0], &[1, 2]];
+    let values: [&[u8]; 4] = [&[], &[4], &[0], &[1, 2]];
     for value in values {
         let later = with(&job_row(&full_job()), CLASS, value);
         let read = decode_job(&later).expect("a later build's class reads");

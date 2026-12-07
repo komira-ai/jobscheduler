@@ -21,7 +21,10 @@ use crate::usage::{NodeSampler, Sampler};
 use crate::{Failure, Services, crun, crun_host, disk};
 
 mod claims;
+mod crun_only;
+
 pub(crate) use claims::{claim, report};
+pub use crun_only::{FUSE_DEVICE_NEED_CRUN, FUSE_JOBS_NEED_CRUN, HOST_JOBS_NEED_CRUN};
 
 /// What `--version` prints after the version: the runtimes this build runs jobs with, on a
 /// line a script can read (`js-agent --version | grep -x 'runtimes: docker crun'`): `crun`, and
@@ -32,10 +35,12 @@ pub(crate) use claims::{claim, report};
 /// agents of an update on a host with an egress ceiling: the one it stops leaves the runs'
 /// network wiring in place, and the one it starts adopts it; and `in-place`: SIGHUP to the main
 /// process, with a handover request in the state root, hands the runs over and runs the program
-/// again in the same process, so the unit is not stopped and systemd starts nothing.
+/// again in the same process, so the unit is not stopped and systemd starts nothing; and
+/// `drain-bound`: a drain that finds the update hook's bound in the state root stops the runs
+/// once it has passed (see [`crate::lifecycle::drain_bound`]).
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place"
+    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound"
 );
 
 /// The one warning of an agent that runs its jobs through the container engine.
@@ -79,6 +84,11 @@ pub struct Flags {
     /// and reports neither. Without it such a start creates nothing and is refused.
     #[arg(long)]
     pub allow_fuse_jobs: bool,
+    /// Give a contained job that asks for it the FUSE device alone: `/dev/fuse`, no capability,
+    /// the usual seccomp filter. Taken with the crun runtime only. The agent reports
+    /// `fuse-device` when the kernel is at least 4.18 and `/dev/fuse` is the FUSE device.
+    #[arg(long)]
+    pub allow_fuse_device: bool,
     /// A directory whose listing (names, sizes, modification and status change times,
     /// inodes, owners and modes of its entries) the post-job checks compare with the
     /// listing taken when the host was last known clean; a change taints the host. May be
@@ -259,11 +269,22 @@ pub struct Flags {
     /// (`--container-bin`) always has network none.
     #[arg(long, value_name = "none|allow-list|open")]
     pub egress: Option<String>,
-    /// An endpoint an `allow-list` job may reach, `IPV4:PORT` or `CIDR:PORT` (TCP; a prefix
-    /// of 24 to 32, outside 169.254.0.0/16 and the pool); repeatable, at most 16; at least
-    /// one is required by `--egress allow-list`, none by `--egress open`.
+    /// An endpoint an `allow-list` job of no class may reach, `IPV4:PORT` or `CIDR:PORT` (TCP;
+    /// a prefix of 24 to 32, outside 169.254.0.0/16 and the pool); repeatable, at most 16; with
+    /// `--egress allow-list` at least one of this and `--egress-target-allow` is required, none
+    /// with `--egress open`.
     #[arg(long, value_name = "IP:PORT")]
     pub egress_allow: Vec<String>,
+    /// An endpoint a job of the class `target` (a build target's job, which the server marks
+    /// in its start) may reach at the level `allow-list`, in place of the `--egress-allow` list,
+    /// which such a job never reaches: `IPV4:PORT` or `CIDR:PORT` (TCP; a prefix of 24 to 32,
+    /// outside 169.254.0.0/16 and the pool); repeatable, at most 16, none by default (a
+    /// `target` job then reaches nothing, resolvers included). The `--egress-dns` resolvers are
+    /// the class's too. An address, never a name. Needs `--egress allow-list` or `open`; with
+    /// `allow-list` at least one of this and `--egress-allow` is required. The hello reports
+    /// the capability `egress-target` under either ceiling.
+    #[arg(long, value_name = "IP:PORT")]
+    pub egress_target_allow: Vec<String>,
     /// A resolver a job with a network may ask (UDP and TCP, port 53), and the only
     /// nameserver of its `/etc/resolv.conf`; an IPv4 address, repeatable, at most 4. Without
     /// one a job resolves no name. Needs `--egress allow-list` or `open`.
@@ -405,12 +426,17 @@ impl Flags {
             ("--allow-container-engine", self.allow_container_engine),
             ("--allow-host-jobs", self.allow_host_jobs),
             ("--allow-fuse-jobs", self.allow_fuse_jobs),
+            ("--allow-fuse-device", self.allow_fuse_device),
             ("--cpu-ceiling", self.cpu_ceiling.is_some()),
             ("--watch-dir", !self.watch_dirs.is_empty()),
             ("--settle-ms", self.settle_ms.is_some()),
             ("--taint-recheck-ms", self.taint_recheck_ms.is_some()),
             ("--egress", self.egress.is_some()),
             ("--egress-allow", !self.egress_allow.is_empty()),
+            (
+                "--egress-target-allow",
+                !self.egress_target_allow.is_empty(),
+            ),
             ("--egress-dns", !self.egress_dns.is_empty()),
             (
                 "--egress-forward-port",
@@ -666,6 +692,8 @@ pub(crate) struct Jobs {
     pub(crate) allow_host_jobs: bool,
     /// `--allow-fuse-jobs`.
     pub(crate) allow_fuse_jobs: bool,
+    /// `--allow-fuse-device`.
+    pub(crate) allow_fuse_device: bool,
     /// `--mount-provider` and `--mount-provider-wait`, checked.
     providers: MountProviders,
 }
@@ -739,8 +767,7 @@ impl Jobs {
 }
 
 /// The job flags of a Linux agent checked: the engine's settings from its flags (or the
-/// settings of `crun`), `--allow-host-jobs` and `--allow-fuse-jobs` (which `crun` alone takes,
-/// [`HOST_JOBS_NEED_CRUN`], [`FUSE_JOBS_NEED_CRUN`]), the egress ceiling (above none on `crun`
+/// settings of `crun`), the flags `crun` alone takes ([`crun_only`]), the egress ceiling (above none on `crun`
 /// only), `--settle-ms` and `--taint-recheck-ms`. `mounts` are the mount roots, which `crun`
 /// binds beneath.
 ///
@@ -758,12 +785,7 @@ pub(crate) fn jobs(
         Some(_) => DirLayout::Searchable,
         None => DirLayout::Private,
     };
-    if os.allow_host_jobs && start.is_none() {
-        return Err(HOST_JOBS_NEED_CRUN.to_owned());
-    }
-    if os.allow_fuse_jobs && start.is_none() {
-        return Err(FUSE_JOBS_NEED_CRUN.to_owned());
-    }
+    crun_only::check(os, start.is_some())?;
     let crun = start.map(|settings| settings.with_host_jobs(os.allow_host_jobs));
     let egress = egress_of(os, crun.is_some())?;
     let crun = crun.map(|settings| settings.with_mount_roots(mounts));
@@ -786,6 +808,7 @@ pub(crate) fn jobs(
         host_second_samples: cli.samples.host_second_samples,
         allow_host_jobs: os.allow_host_jobs,
         allow_fuse_jobs: os.allow_fuse_jobs,
+        allow_fuse_device: os.allow_fuse_device,
         providers: MountProviders::from_flags(
             &cli.providers.mount_providers,
             &cli.providers.mount_provider_users,
@@ -817,14 +840,6 @@ pub(crate) fn neighbours(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
-/// Why `--allow-host-jobs` is refused at start on an agent whose runtime is not `crun`.
-pub const HOST_JOBS_NEED_CRUN: &str = "--allow-host-jobs: only the crun runtime launches a \
-     host job; the container engine (--allow-container-engine) runs contained jobs only";
-
-/// Why `--allow-fuse-jobs` is refused at start on an agent whose runtime is not `crun`.
-pub const FUSE_JOBS_NEED_CRUN: &str = "--allow-fuse-jobs: only the crun runtime gives a job the \
-     FUSE device; the container engine (--allow-container-engine) does not";
-
 /// The `--egress*` flags, checked, for an agent whose runtime is `crun` when `crun`. Only
 /// `crun` enforces a ceiling, so a ceiling above none on the engine is refused rather than
 /// run with no network at all.
@@ -833,6 +848,7 @@ fn egress_of(os: &Flags, crun: bool) -> Result<crate::egress::Config, String> {
     let config = Config::from_flags(&Flags {
         mode: os.egress.as_deref(),
         allow: &os.egress_allow,
+        target_allow: &os.egress_target_allow,
         dns: &os.egress_dns,
         forward_ports: &os.egress_forward_port,
         pool: os.egress_pool.as_deref(),

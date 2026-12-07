@@ -43,8 +43,8 @@
 //! js call PACKAGE.SERVICE/METHOD --request PATH|-
 //! ```
 //!
-//! These commands are not written here: `cargo xtask gen-job-surface` generates their table
-//! from the service definition in `js-proto` ([`jobs::surface`]), and [`jobs`] builds the
+//! These commands are not written here: the build generates their table (crate
+//! js-job-surface, into `OUT_DIR`) from the service definition in `js-proto` ([`jobs::surface`]), and [`jobs`] builds the
 //! command line from it, so a call added to the definition is a command with no hand-written
 //! code. `js <command> --help` shows each flag with the comment of its field. The global
 //! flags mean the same for every command: the `--server` rule, the token file and

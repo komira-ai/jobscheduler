@@ -371,14 +371,6 @@ impl Profile {
         self.p90_with(&self.weights(at_ms), slot)
     }
 
-    /// [`Profile::slot_p90`] of every start slot at `at_ms`, the runs weighed once.
-    pub(crate) fn slot_p90s(&self, at_ms: u64) -> Vec<Option<u32>> {
-        let weights = self.weights(at_ms);
-        (0..START_SLOTS)
-            .map(|slot| self.p90_with(&weights, slot))
-            .collect()
-    }
-
     /// [`Profile::slot_mean`] of every start slot at `at_ms`, the runs weighed once.
     pub(crate) fn slot_means(&self, at_ms: u64) -> Vec<Option<u32>> {
         let weights = self.weights(at_ms);

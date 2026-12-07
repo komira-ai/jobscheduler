@@ -886,11 +886,10 @@ fn a_run_reads_its_own_childs_path_and_not_another_users_process() {
 }
 
 /// `posix <verb> <name>`: `make` creates a POSIX shared memory object and keeps it,
-/// `open` opens one that exists, `unlink` removes one, and `sem` creates a named
-/// semaphore and removes it again. Prints `ok`, or the `errno` of the call that failed.
+/// `open` opens one that exists and `unlink` removes one. Prints `ok`, or the `errno` of the
+/// call that failed. (Named semaphores are `runner_semaphores.rs`'s.)
 const POSIX_C: &str = r#"#include <errno.h>
 #include <fcntl.h>
-#include <semaphore.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -909,11 +908,6 @@ int main(int argc, char **argv) {
         close(fd);
     } else if (strcmp(verb, "unlink") == 0) {
         if (shm_unlink(name) != 0) return failed();
-    } else if (strcmp(verb, "sem") == 0) {
-        sem_t *sem = sem_open(name, O_CREAT | O_EXCL, 0600, 1);
-        if (sem == SEM_FAILED) return failed();
-        sem_close(sem);
-        if (sem_unlink(name) != 0) return failed();
     } else {
         return 2;
     }
@@ -940,16 +934,14 @@ fn said(out: &Output) -> String {
 /// Catches: a run that can create a POSIX shared memory object, which outlives it and
 /// which the next run of the same reused uid could open by its name (no interface lists
 /// the names, so the reset cannot remove it). The control creates one without the
-/// sandbox, so the refusal is the profile's; a run can still open an object that exists
-/// and create a named semaphore, which the profile leaves allowed.
+/// sandbox, so the refusal is the profile's; a run can still open an object that exists.
 #[test]
-fn a_run_cannot_create_posix_shared_memory_and_can_open_it_and_make_a_semaphore() {
+fn a_run_cannot_create_posix_shared_memory_and_can_open_it() {
     let scene = Scene::new("posix", "run");
     let probe = posix_probe(&scene);
     let pid = std::process::id();
     let kept = format!("/jsmp-{pid}-kept");
     let refused = format!("/jsmp-{pid}-run");
-    let semaphore = format!("/jsmp-{pid}-sem");
 
     let made = control(&probe, &args(&["make", kept.as_str()]));
     assert_eq!(said(&made), "ok", "control make: {}", describe(&made));
@@ -976,7 +968,4 @@ fn a_run_cannot_create_posix_shared_memory_and_can_open_it_and_make_a_semaphore(
         "nothing was left: {}",
         describe(&left)
     );
-
-    let sem = scene.sandboxed(Net::Off, &probe, &args(&["sem", semaphore.as_str()]));
-    assert_eq!(said(&sem), "ok", "sandboxed semaphore: {}", describe(&sem));
 }

@@ -14,6 +14,8 @@ const IMAGE: &str = "registry.example/job:1@sha256:0123456789abcdef0123456789abc
 /// A job start of `job_id` whose sink names the prefix `prefix` in the bucket `bucket`.
 fn start(job_id: &str, bucket: &str, prefix: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job_id.to_owned(),
         allocation_id: format!("alloc-{job_id}"),
         image: IMAGE.to_owned(),
@@ -42,6 +44,7 @@ fn start(job_id: &str, bucket: &str, prefix: &str) -> JobStartSpec {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),

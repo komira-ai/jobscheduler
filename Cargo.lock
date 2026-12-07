@@ -1159,8 +1159,10 @@ dependencies = [
  "js-update-hook",
  "js-vm-lease",
  "libc",
+ "nix 0.31.3",
  "objc2",
  "objc2-foundation",
+ "objc2-metal",
  "objc2-open-directory",
  "plist",
  "prost",
@@ -1252,7 +1254,9 @@ dependencies = [
  "js-system-clock",
  "js-testkit",
  "js-types",
+ "nix 0.31.3",
  "rcgen",
+ "rustls",
  "serde_json",
  "tokio",
 ]
@@ -1321,6 +1325,7 @@ dependencies = [
  "hyper",
  "js-client",
  "js-conformance",
+ "js-job-surface",
  "js-proto",
  "js-testkit",
  "prost",
@@ -1341,6 +1346,7 @@ dependencies = [
  "hyper-util",
  "js-agent-wire",
  "js-conformance",
+ "js-job-surface",
  "js-proto",
  "js-testkit",
  "nix 0.31.3",
@@ -1512,6 +1518,17 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "js-job-surface"
+version = "0.1.0"
+dependencies = [
+ "js-proto",
+ "js-testkit",
+ "prost",
+ "prost-types",
+ "thiserror",
 ]
 
 [[package]]
@@ -1781,8 +1798,10 @@ dependencies = [
  "hyper-util",
  "js-caps",
  "prost",
+ "prost-reflect",
  "prost-types",
  "protox",
+ "thiserror",
  "tokio",
  "tonic",
  "tonic-prost",
@@ -1863,6 +1882,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-queue-blackbox"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "js-blackbox",
+ "js-state",
+ "postgres",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tar",
+ "thiserror",
+ "toml",
+ "ureq",
+]
+
+[[package]]
 name = "js-registry"
 version = "0.1.0"
 dependencies = [
@@ -1926,6 +1962,23 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "js-server-blackbox"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "js-blackbox",
+ "js-client",
+ "js-state",
+ "js-system-clock",
+ "js-testkit",
+ "rcgen",
+ "rustix",
+ "serde_json",
+ "tar",
 ]
 
 [[package]]
@@ -2078,6 +2131,23 @@ dependencies = [
  "js-state",
  "js-testkit",
  "js-types",
+ "thiserror",
+]
+
+[[package]]
+name = "js-vm-image"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "hex",
+ "js-testkit",
+ "lzma-rs",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
  "thiserror",
 ]
 
@@ -2453,6 +2523,17 @@ dependencies = [
  "bitflags",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-metal"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -4240,6 +4321,7 @@ dependencies = [
  "js-client",
  "js-elastic",
  "js-handover-check",
+ "js-job-surface",
  "js-lease-server",
  "js-mac-provision",
  "js-oci",

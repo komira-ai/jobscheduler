@@ -156,11 +156,11 @@ pub struct RunSpec {
     /// Container or host. The backend decides what a host job gets; the lifecycle only
     /// carries the field.
     pub isolation: Isolation,
-    /// Whether the job is given the FUSE device: `/dev/fuse` and `CAP_SYS_ADMIN` of its own
-    /// user namespace, with io_uring allowed. Set by a job start that asks for it
-    /// ([`JobStartSpec::fuse`](js_agent_wire::JobStartSpec::fuse)) and was admitted only
-    /// where the agent was started with `--allow-fuse-jobs`; only the crun runtime gives it.
+    /// Whether the job is given the FUSE device and `CAP_SYS_ADMIN` of its own user namespace,
+    /// io_uring allowed (a start's `fuse`, admitted only under `--allow-fuse-jobs`); crun only.
     pub fuse: bool,
+    /// The FUSE device alone, no capability (a start's `fuse_device`, `--allow-fuse-device`).
+    pub fuse_device: bool,
     /// The network level the job was admitted at: never above the runtime's
     /// [`Runtime::network_ceiling`]. A backend that wires networks gives the container that
     /// level; `none` is loopback only.
@@ -512,6 +512,14 @@ pub trait Runtime {
     /// The runtime cannot stop it.
     fn stop(&mut self, id: &RunHandle, grace: Duration) -> Result<(), RuntimeError>;
 
+    /// [`Runtime::stop`] of every container in `ids` at once: all are asked to stop, all
+    /// share the one `grace`, and those still there are killed together. One answer for each
+    /// id, in order. The default stops them one after another, right for a runtime whose
+    /// stop does not wait.
+    fn stop_all(&mut self, ids: &[RunHandle], grace: Duration) -> Vec<Result<(), RuntimeError>> {
+        ids.iter().map(|id| self.stop(id, grace)).collect()
+    }
+
     /// Removes the container, running or not. Removing one that is gone succeeds.
     ///
     /// # Errors
@@ -850,7 +858,7 @@ pub trait Runtime {
     }
 
     /// The mount roots (`--mount-root`, `--mount-root-ro`) that cannot serve now, by name, each
-    /// with why: a Mac's trees root (`--native-trees-root`) that is not mounted. Asked at every
+    /// with why: a Mac's trees root that is not mounted, a crun root that has gone. Asked at every
     /// step, `now_ms` on the lifecycle's clock; the answer of that step stands for every start
     /// admitted in it, and the next step asks again, so a root that comes back serves the next
     /// start with no restart. The default finds none.

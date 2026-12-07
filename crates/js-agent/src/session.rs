@@ -109,10 +109,13 @@
 //!   that is down) and an answer that never came (a transport error, a reply later than the
 //!   transport's limit) are not. Once the server has not been heard for the silence bound
 //!   the worker's lifecycle stops starting work (it ends the jobs that wait to start and
-//!   refuses new starts) and keeps its running jobs.
-//!   A welcome whose grace plus the stop grace the bound does not outlast ends the session
-//!   with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]): such a bound
-//!   could refuse the starts of a host the server still counts as present.
+//!   refuses new starts). Its jobs it stops at the job bound, which counts from a second
+//!   stamp ([`Worker::applied`]) made at a 200 welcome or a 200 heartbeat answer only, the
+//!   answers the server counts its silence limit from; a 503 or a 409 does not move it. The
+//!   limit comes in the welcome ([`Worker::set_silence_limit`]); a welcome without it clears
+//!   it. A welcome whose grace plus the stop grace the bound does not outlast ends the
+//!   session with [`Step::Failed`] naming `--silence-stop` ([`Worker::check_grace`]), and one
+//!   whose limit leaves no job bound beside the stop grace ends it naming `--stop-grace`.
 //! - A worker that has ended ends the session with [`Step::Failed`]. So does one that is
 //!   found gone without having said so (a reply that finds nobody to read the queue), and
 //!   one that has been inside a single order or step for longer than its calls can take
@@ -158,6 +161,15 @@
 //! success. A beat that failed, or was refused, is followed by a beat that says it again; a new
 //! session starts again from the hello's value. A gauge with no answer adds no field.
 //!
+//! # Mount providers down
+//!
+//! The worker's snapshot names the mount providers the agent finds down
+//! ([`Lifecycle::providers_down`](crate::lifecycle::Lifecycle::providers_down)). A heartbeat
+//! carries the list in `providers_down` whenever it names a provider, so a server that did not
+//! take an earlier one learns it from the next; once every provider serves again it carries the
+//! empty list until a heartbeat that carried it is answered with a success, and then none
+//! (the module `told`); a new session starts again from none.
+//!
 //! # Usage
 //!
 //! A session given an [`Outbox`] ([`Session::with_usage`]) tells it the heartbeat interval
@@ -186,6 +198,7 @@ use crate::dispatch::Cell;
 use crate::exclusive::{Fields, Hold, PREPARE_TIMEOUT, Quiesce};
 use crate::health::Health;
 use crate::lifecycle::Clock;
+use crate::lifecycle::drain_bound::{self, DrainBound};
 use crate::lifecycle::handover::{self, Handover};
 use crate::logs::HostGrant;
 use crate::refused_body::{code_of, field_of, reason_of, supported_of};
@@ -201,10 +214,12 @@ const BUSY_CAP: Duration = Duration::from_secs(60);
 mod fatal;
 mod note;
 mod reason;
+mod told;
 mod verdict;
 pub use fatal::Fatal;
 pub use note::Note;
 pub use reason::Reason;
+use told::Told;
 use verdict::{Verdict, verdict};
 
 /// The route of the hello.
@@ -240,7 +255,8 @@ pub enum Step {
     /// The agent ends: the server refused the host for good.
     Fatal(Fatal),
     /// The agent ends: the job worker is gone, so the jobs would run unsupervised; or the
-    /// silence bound is too short for the grace the welcome named.
+    /// silence bound is too short for the grace the welcome named, or the stop grace too long
+    /// for its silence limit.
     Failed(String),
 }
 
@@ -321,6 +337,9 @@ pub struct Session<'a> {
     told: Option<u64>,
     /// The free disk the heartbeat in flight carries.
     saying: Option<u64>,
+    /// The mount providers down the server last took (none at a welcome), and what the
+    /// heartbeat in flight carries of them.
+    down: Told,
     /// The host's live-log credential, when the agent uploads live logs.
     log_grant: Option<Arc<HostGrant>>,
     /// The last tick's wait may end when the worker has news ([`Session::beats_on_news`]).
@@ -361,6 +380,7 @@ impl<'a> Session<'a> {
             disk: None,
             told: None,
             saying: None,
+            down: Told::default(),
             log_grant: None,
             news: false,
             seq: 0,
@@ -387,6 +407,15 @@ impl<'a> Session<'a> {
         let owner = rustix::process::geteuid().as_raw();
         let read = |root: &&Path| handover::read(root, owner);
         self.handover.as_ref().map_or(Handover::Absent, read)
+    }
+
+    /// What the state root says of an update's drain bound now (see
+    /// [`crate::lifecycle::drain_bound`]), in the state root the session looks in for a
+    /// handover; absent for a session given none.
+    pub fn drain_bound(&self) -> DrainBound {
+        let owner = rustix::process::geteuid().as_raw();
+        let read = |root: &&Path| drain_bound::read(root, owner);
+        self.handover.as_ref().map_or(DrainBound::Absent, read)
     }
 
     /// Whether the next process of the agent can adopt the runs of this session: it was given
@@ -643,11 +672,12 @@ impl<'a> Session<'a> {
             .disk
             .and_then(|gauge| gauge.gib())
             .filter(|gib| Some(*gib) != self.told);
+        let down = self.down.say(jobs.providers_down.clone());
         let tainted = jobs.tainted.unwrap_or_default();
         self.health
             .iter()
             .for_each(|health| health.own_taint(tainted, jobs.taint_detail.as_deref()));
-        let message = self.heartbeat_message(live, lease, jobs, load);
+        let message = self.heartbeat_message(live, lease, jobs, (load, down));
         let sent = self.post(HEARTBEAT_PATH, message);
         if let Some(outbox) = &self.usage {
             settle(outbox, &sent);
@@ -660,7 +690,7 @@ impl<'a> Session<'a> {
         live: &Live,
         lease: Fields,
         jobs: Snapshot,
-        load: Option<NodeLoad>,
+        (load, providers_down): (Option<NodeLoad>, Option<Vec<String>>),
     ) -> Result<Value, ValidationError> {
         // The lease puts the agent in a phase only when nothing else does.
         let phase = match (self.phase, lease.phase) {
@@ -682,6 +712,7 @@ impl<'a> Session<'a> {
             exclusive_refused: lease.refused,
             load,
             disk_gib: self.saying,
+            providers_down,
             jobs: jobs.jobs,
             retired_jobs: jobs.retired_jobs,
             log_grant_state: self.log_grant.as_ref().map(|cell| cell.state()),
@@ -726,8 +757,13 @@ impl<'a> Session<'a> {
     }
 
     fn registered(&mut self, welcome: &Welcome) -> Step {
-        let grace = |jobs: &Jobs<'_>| jobs.worker.check_grace(welcome.grace_ms);
-        if let Some(Err(why)) = self.jobs.as_ref().map(grace) {
+        let limit = welcome.silence_limit_ms.map(Duration::from_millis);
+        let checked = |jobs: &Jobs<'_>| {
+            jobs.worker.applied();
+            jobs.worker.check_grace(welcome.grace_ms)?;
+            jobs.worker.set_silence_limit(limit)
+        };
+        if let Some(Err(why)) = self.jobs.as_ref().map(checked) {
             return Step::Failed(why);
         }
         if let Some(cell) = self.dispatch {
@@ -742,6 +778,7 @@ impl<'a> Session<'a> {
         });
         self.proven = false;
         self.seq = 0;
+        self.down = Told::default();
         self.told = self
             .hello
             .capabilities
@@ -784,7 +821,9 @@ impl<'a> Session<'a> {
         self.live = kept.then_some(live);
         match verdict {
             Verdict::Done => {
+                self.jobs.iter().for_each(|jobs| jobs.worker.applied());
                 self.told = self.saying.or(self.told);
+                self.down.taken();
                 self.beat_done(&answer.body, interval)
             }
             Verdict::Conflict => self.rehello(code),

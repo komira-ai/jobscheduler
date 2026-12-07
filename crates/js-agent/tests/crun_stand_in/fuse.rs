@@ -1,5 +1,6 @@
 //! The FUSE device in the bundle of a contained run: a run with `fuse` gets `/dev/fuse` and
-//! `CAP_SYS_ADMIN` of its own user namespace, a plain run gets neither.
+//! `CAP_SYS_ADMIN` of its own user namespace, a run with `fuse_device` gets `/dev/fuse` alone,
+//! a plain run gets neither.
 
 use js_agent::lifecycle::{RunSpec, Runtime};
 use serde_json::{Value, json};
@@ -85,4 +86,45 @@ fn a_fuse_run_gets_the_fuse_device_and_cap_sys_admin_and_a_plain_run_gets_neithe
         );
     }
     assert_eq!(plain["process"]["noNewPrivileges"], json!(true));
+}
+
+/// Proves a run with `fuse_device` reaches the bundle as the FUSE device alone: the one node
+/// `/dev/fuse` (character 10:229, mode 0666) with its device rule, every one of the five
+/// capability sets empty, `noNewPrivileges` on, and the seccomp filter of a plain run (no
+/// io_uring call). Catches a `fuse_device` that never leaves the lifecycle's run, and the
+/// device-only run built as the capability mode.
+#[test]
+fn a_device_only_run_gets_dev_fuse_and_no_capability() {
+    let node = Node::new("fuse-device-bundle");
+    let device = bundle_of(
+        &node,
+        &RunSpec {
+            fuse_device: true,
+            ..node.spec("d1-hold")
+        },
+    );
+    assert_eq!(device_paths(&device), ["/dev/fuse"]);
+    let fuse = &device["linux"]["devices"][0];
+    assert_eq!(
+        (
+            &fuse["type"],
+            &fuse["major"],
+            &fuse["minor"],
+            &fuse["fileMode"]
+        ),
+        (&json!("c"), &json!(10), &json!(229), &json!(0o666))
+    );
+    assert_eq!(
+        device["linux"]["resources"]["devices"],
+        json!([
+            {"allow": false, "access": "rwm"},
+            {"allow": true, "type": "c", "major": 10, "minor": 229, "access": "rw"},
+        ])
+    );
+    for set in SETS {
+        assert_eq!(device["process"]["capabilities"][set], json!([]), "{set}");
+    }
+    assert_eq!(device["process"]["noNewPrivileges"], json!(true));
+    let plain = bundle_of(&node, &node.spec("p2-hold"));
+    assert_eq!(device["linux"]["seccomp"], plain["linux"]["seccomp"]);
 }

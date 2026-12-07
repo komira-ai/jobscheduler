@@ -1,4 +1,4 @@
-//! [`Fs`]: the directory of the runs' mounts and the roots opened when the agent starts, the
+//! [`Fs`]: the directory of the runs' mounts and the roots checked when the agent starts, the
 //! lookups of host paths on the pool, an assembly asked once and taken once, a discard, and
 //! the check after a job, with the fakes of [`super::tests`].
 
@@ -19,7 +19,7 @@ use crate::pool::Poll;
 use crate::pool::THREADS;
 
 /// The file systems of a test: the mounts in `dir`, the roots `data` (read-write) and `ro`.
-fn open(dir: &TestDir, paths: Paths) -> (Fs, Arc<Mounts>) {
+pub(super) fn open(dir: &TestDir, paths: Paths) -> (Fs, Arc<Mounts>) {
     let (data, ro) = (dir.path().join("data"), dir.path().join("ro"));
     for root in [&data, &ro] {
         fs::create_dir_all(root.join("tree/sub")).expect("a root");
@@ -62,7 +62,7 @@ fn a_parent_only_root_could_search_is_opened_to_search() {
 }
 
 /// A start's file system of the mounts `mounts` alone.
-fn job(mounts: Vec<JobMount>) -> JobFs {
+pub(super) fn job(mounts: Vec<JobMount>) -> JobFs {
     JobFs {
         layers: Vec::new(),
         mounts,
@@ -774,7 +774,7 @@ fn a_call_with_an_unchanged_fs_only_polls() {
 
 /// Asks the pool for the assembly of the run `run`, once its lookups have answered: the run's
 /// lease is `lease-<run>`, and `start` its host paths.
-fn assembly_asked(fs_: &mut Fs, dir: &TestDir, run: &str, start: &JobFs) {
+pub(super) fn assembly_asked(fs_: &mut Fs, dir: &TestDir, run: &str, start: &JobFs) {
     let lease_name = format!("lease-{run}");
     until(|| match fs_.resolve((run, &lease_name), "", start, 0) {
         FsPrepared::Pending => None,

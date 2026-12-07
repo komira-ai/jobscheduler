@@ -56,10 +56,12 @@ use js_caps::{EXEC, FLAG_SET, RUNTIME};
 use js_mac_session::full_disk_access::FullDiskAccess;
 use js_types::ExecMode;
 
-/// The lines `--version` prints after the version: the runtime, and the ways a stop can go.
+/// The lines `--version` prints after the version: the runtime, and the ways a stop can go
+/// (`drain-bound`: a drain that finds the update hook's bound in the state root stops the runs
+/// once it has passed, see [`crate::lifecycle::drain_bound`]).
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: native\nstops: drain native-handover"
+    "\nruntimes: native\nstops: drain native-handover drain-bound"
 );
 
 /// The refusal of a flag that only a Linux build has (`name` is a flag of
@@ -442,6 +444,8 @@ pub(crate) struct Jobs {
     pub(crate) allow_host_jobs: bool,
     /// No FUSE device: only the crun runtime gives it.
     pub(crate) allow_fuse_jobs: bool,
+    /// Nor the FUSE device alone.
+    pub(crate) allow_fuse_device: bool,
     /// The mount providers (`--mount-provider`): a job takes a provider's tree as a
     /// read-only mount only.
     providers: MountProviders,
@@ -485,6 +489,7 @@ pub(crate) fn jobs(
         host_second_samples: cli.samples.host_second_samples,
         allow_host_jobs: false,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         providers,
     })
 }

@@ -25,6 +25,8 @@ const REPLY: &str = include_str!("fixtures/v0.1.135/reply.json");
 /// A valid job start of the job `job_id`, with no sink.
 fn start_of(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job_id.into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image: format!("ubuntu:24.04@{DIGEST}"),
@@ -51,6 +53,7 @@ fn start_of(job_id: &str) -> JobStartSpec {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }
@@ -711,6 +714,7 @@ fn a_reply_with_a_maximum_credential_fits_the_reply_bound() {
 fn log_fields_are_omitted_when_empty() {
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(result_with(None)),
@@ -741,6 +745,7 @@ fn an_inconsistent_logs_report_does_not_refuse_the_heartbeat() {
         assert_eq!(result.validate(), Ok(()));
         assert_eq!(result.logs_report(), None);
         let job = HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(result),
@@ -777,6 +782,7 @@ fn logs_report_round_trips() {
     round_trip(&result);
     let beat = Heartbeat {
         jobs: vec![HeldJob {
+            memory_bytes: None,
             job_id: "build-42".into(),
             state: HeldState::ExitedUnacked,
             result: Some(result),

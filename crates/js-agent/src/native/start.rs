@@ -4,8 +4,8 @@
 //! 1. `checked`: the body, its environment and the start's, the working directory and the
 //!    Xcode the start names are checked, and the account pool must be open.
 //! 2. `bundle-pinned`: the bundle the start names is pinned (a start that pins none has the
-//!    step all the same), and the lease is written to the journal (synced), before any
-//!    account is lent.
+//!    step all the same), and the lease is written to the journal (with no sync: the
+//!    journal's Durability, `native/journal.rs`), before any account is lent.
 //! 3. `account-lent`: the pool lends the run an account that never ran a job, under the job
 //!    name of its lease ([`accounts::job_of`]).
 //! 4. `folder-made`: the run directory `<home>/exec` with `.home` and `.tmp` in it, owned by
@@ -14,10 +14,11 @@
 //! 5. `inputs-linked`: the run's files are given to the account, its mount inputs staged
 //!    and its job mounts linked into `exec/` (`native/files.rs`, `native/mounts.rs`), its
 //!    working directory made, and its bundle's writable trees cloned into `exec/.trees`.
-//! 6. `profile-built`: the account's own per-user temporary and cache folders are found (asked
-//!    of the system as the account), and the Seatbelt profile of the run is built
-//!    (`native/profile.rs`), granting writes to the run directory and to those two folders,
-//!    and a connect to each host port the start names.
+//! 6. `profile-built`: the account's own per-user temporary and cache folders are found
+//!    (asked of the system as the account the first time a start has an account of its
+//!    slot, then kept for the slot and checked again at each start), and the Seatbelt
+//!    profile of the run is built (`native/profile.rs`), granting writes to the run
+//!    directory and to those two folders, and a connect to each host port the start names.
 //! 7. `supervisor-started`: `js-agent __supervise-native` is started through the
 //!    [`Launcher`], with the run's environment (and nothing else), its working directory,
 //!    and its three log files in the scratch directory as standard input, output and error.
@@ -116,9 +117,9 @@ impl NativeRuntime {
         self.next += 1;
         // A start that cannot have its bundle has no account lent at all.
         let pinned = self.pin_bundle(spec, native, &lease)?;
-        // Written and synced before the pool hears of the lease, so a process that dies
-        // between the two leaves a lease to drop and not an account nobody knows of (which
-        // the pool's next open retires anyway).
+        // Written before the pool hears of the lease, so a process that dies between the two
+        // leaves a lease to drop and not an account nobody knows of (which the pool's next
+        // open retires anyway). No sync: a host that stops leaves no run to take back.
         self.journal
             .add(&lease)
             .map_err(|why| fail(&"the lease journal", &why))?;
@@ -488,6 +489,7 @@ fn probe(scratch: PathBuf) -> RunSpec {
         slot: 0,
         isolation: Isolation::Contained,
         fuse: false,
+        fuse_device: false,
         labels: Default::default(),
         bundle: None,
         network: Default::default(),

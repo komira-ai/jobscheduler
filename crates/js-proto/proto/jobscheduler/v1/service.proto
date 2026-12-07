@@ -27,11 +27,23 @@
 // as a method. The gateway answers a call that succeeds 200, or the status the method's
 // http_success_status option names (SubmitJob: 201, also for a repeated submit, which
 // answers the same body).
+//
+// Agent access. Each method also carries a buildrules.mcp.access option, the class an MCP
+// catalog reads to decide whether an agent may call it as a tool (buildrules/mcp/options.proto,
+// a byte-for-byte copy of buildrules' file): ACCESS_READ for a call whose comment says it
+// changes nothing, ACCESS_WRITE for a call that changes state, and ACCESS_HIDDEN for a call
+// that is never a tool: one whose request carries a secret (SubmitJob: JobFile.contents and
+// Callback.signing_key), one that can hold the call open (GetLogs with follow), and an
+// operator-only call that needs the operator's hands outside the call (ClearHostTaint,
+// RetireHost). A new method is classified when it is added; the js-proto tests refuse a
+// method without a class and a class its comment disagrees with. The option changes nothing
+// on the wire and nothing the gateway or the server does.
 
 syntax = "proto3";
 
 package jobscheduler.v1;
 
+import "buildrules/mcp/options.proto";
 import "jobscheduler/v1/fleet.proto";
 import "jobscheduler/v1/job.proto";
 import "jobscheduler/v1/usage.proto";
@@ -51,6 +63,7 @@ service JobService {
   // retry after a lost answer never runs the work twice. The job is recorded as queued
   // before the answer; the call never waits for placement. A refusal records nothing.
   rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse) {
+    option (buildrules.mcp.access) = ACCESS_HIDDEN;
     option (google.api.http) = {
       post: "/v1/jobs"
       body: "*"
@@ -60,6 +73,7 @@ service JobService {
   // Reads a job: its state, its host once placed, its times, its host's silence, and why it
   // waits with its placement attempts and newest events. Changes nothing.
   rpc GetJob(GetJobRequest) returns (GetJobResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/jobs/{job_id}"
     };
@@ -67,6 +81,7 @@ service JobService {
   // Lists jobs by state, label, client and the time they were queued, a page at a time.
   // Changes nothing.
   rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/jobs"
     };
@@ -75,6 +90,7 @@ service JobService {
   // job is cancelled at once; a placed, starting or running job is asked to stop and is
   // cancelled when its host reports it stopped; an ended job is unchanged.
   rpc CancelJob(CancelJobRequest) returns (CancelJobResponse) {
+    option (buildrules.mcp.access) = ACCESS_WRITE;
     option (google.api.http) = {
       post: "/v1/jobs/{job_id}:cancel"
       body: "*"
@@ -83,6 +99,7 @@ service JobService {
   // Reads the result of an ended job, for the retention window after it ended. A job that
   // has not ended has no result, and the call is refused. Changes nothing.
   rpc GetResult(GetResultRequest) returns (GetResultResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/jobs/{job_id}/result"
     };
@@ -92,12 +109,14 @@ service JobService {
   // the job runs and for the retention window after it ended, optionally waiting a bounded
   // time for new bytes. Changes nothing.
   rpc GetLogs(GetLogsRequest) returns (GetLogsResponse) {
+    option (buildrules.mcp.access) = ACCESS_HIDDEN;
     option (google.api.http) = {
       get: "/v1/jobs/{job_id}/logs"
     };
   }
   // Lists the hosts, each with the resources booked on it. Changes nothing.
   rpc ListHosts(ListHostsRequest) returns (ListHostsResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/hosts"
     };
@@ -106,6 +125,7 @@ service JobService {
   // lapses unless it is extended. It holds for its whole length with nothing renewing it,
   // over restarts of the host's agent and of the server. Jobs already on the host go on.
   rpc CordonHost(CordonHostRequest) returns (CordonHostResponse) {
+    option (buildrules.mcp.access) = ACCESS_WRITE;
     option (google.api.http) = {
       post: "/v1/hosts/{host_id}:cordon"
       body: "*"
@@ -114,6 +134,7 @@ service JobService {
   // Lifts a host's cordon, whoever placed it. Lifting a host that is not cordoned changes
   // nothing.
   rpc UncordonHost(UncordonHostRequest) returns (UncordonHostResponse) {
+    option (buildrules.mcp.access) = ACCESS_WRITE;
     option (google.api.http) = {
       post: "/v1/hosts/{host_id}:uncordon"
       body: "*"
@@ -128,6 +149,7 @@ service JobService {
   // host's taint again, so the operator moves the agent's marker and its owed-* records
   // aside first, or lets the agent clear it itself.
   rpc ClearHostTaint(ClearHostTaintRequest) returns (ClearHostTaintResponse) {
+    option (buildrules.mcp.access) = ACCESS_HIDDEN;
     option (google.api.http) = {
       post: "/v1/hosts/{host_id}:cleartaint"
       body: "*"
@@ -145,6 +167,7 @@ service JobService {
   // several servers over one store, the same call on each forgets that server's record.
   // The call does not reach the agent.
   rpc RetireHost(RetireHostRequest) returns (RetireHostResponse) {
+    option (buildrules.mcp.access) = ACCESS_HIDDEN;
     option (google.api.http) = {
       post: "/v1/hosts/{host_id}:retire"
       body: "*"
@@ -152,18 +175,21 @@ service JobService {
   }
   // Lists the pools. Changes nothing.
   rpc ListPools(ListPoolsRequest) returns (ListPoolsResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/pools"
     };
   }
   // Lists the machine providers. Changes nothing.
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/providers"
     };
   }
   // Lists the ended bookings, a page at a time. Changes nothing.
   rpc GetUsage(GetUsageRequest) returns (GetUsageResponse) {
+    option (buildrules.mcp.access) = ACCESS_READ;
     option (google.api.http) = {
       get: "/v1/usage"
     };

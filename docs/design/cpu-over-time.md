@@ -261,7 +261,7 @@ teaches the class: a run slowed by contention may only raise it, as today.
   maximum for minimal tolerance of out-of-memory kills, the 98th percentile for low tolerance, and between them the
   larger of the 60th percentile and half the peak; then a 10 to 15% margin and the maximum over the last hour.
 - **What is taken here:** #1035's rule, with the peak of each run's non-file memory (`memory.current` less
-  `file - shmem`, sampled about once a second into the result's `memory_series`, pairs combined by their maximum)
+  `file - shmem` and `slab_reclaimable`, sampled about once a second into the result's `memory_series`, pairs combined by their maximum)
   in place of `memory.peak`, which also counts the page cache of files the job read (`sizing.md`, 7.7). The maximum
   over recent runs is Autopilot's choice for minimal tolerance, which is ours because a job here may not be killed.
 - **The host's measured memory:** the whole host's non-file memory (`host_nonfile_bytes` of the heartbeat's load,
@@ -273,7 +273,7 @@ teaches the class: a run slowed by contention may only raise it, as today.
   records per placement whether a booking that followed them would have placed the job sooner or not at all, and per
   host how the projection compared with the next reading. It books nothing ([placement-profiles-live.md](placement-profiles-live.md)
   section 2, "Memory over time, in shadow", which also has what the recorded peaks say). Booking memory by each job's
-  memory curve at its own age, slot by slot, on the memory curve hosts (every curve host unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
+  memory curve at its own age, slot by slot, on the memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
 
 ## 5. The placement rule
 

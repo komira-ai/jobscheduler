@@ -1,0 +1,48 @@
+[package]
+name = "js-vm-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The Linux VM guest image, built as the Buck2 target //images/vm-guest:blackbox
+# (docs/design/vm-leases-linux.md, section 2.7): the build actions of that target and its test
+# (`js-vm-image`), and the program the guest runs before systemd to put an overlay over its
+# read-only root (`js-vm-overlay-init`). No async runtime and no network: every input is a
+# pinned file the build hands over.
+
+# The build actions and the test of the image (src/main.rs, src/cli.rs).
+[[bin]]
+name = "js-vm-image"
+path = "src/main.rs"
+
+# The guest's first program, before systemd (src/overlay.rs). Copied into the image.
+[[bin]]
+name = "js-vm-overlay-init"
+path = "src/bin/overlay_init.rs"
+
+# What the tests put in place of the guest's init: it records how it was run
+# (tests/bin/fake_init.rs). Not shipped.
+[[bin]]
+name = "js-vm-image-fake-init"
+path = "tests/bin/fake_init.rs"
+
+[dependencies]
+clap.workspace = true
+flate2.workspace = true
+hex.workspace = true
+lzma-rs.workspace = true
+ruzstd.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+js-testkit = { path = "../js-testkit" }
+
+[lints]
+workspace = true

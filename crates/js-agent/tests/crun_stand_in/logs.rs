@@ -281,6 +281,8 @@ fn private(node: &Node, name: &str) -> std::path::PathBuf {
 /// The job start of `job_id` on the node's image, uploading to the test's store.
 fn job_start(node: &Node, job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job_id.to_owned(),
         allocation_id: format!("alloc-{job_id}"),
         image: node.image(),
@@ -309,6 +311,7 @@ fn job_start(node: &Node, job_id: &str) -> JobStartSpec {
         kind: Default::default(),
         isolation: Default::default(),
         fuse: false,
+        fuse_device: false,
         layers: Vec::new(),
         mounts: Vec::new(),
         host_ports: Vec::new(),
@@ -335,6 +338,7 @@ fn the_result_is_reported_before_the_final_is_written() {
         },
         allow_host_jobs: false,
         allow_fuse_jobs: false,
+        allow_fuse_device: false,
         mounts: MountRoots::new(&[]).expect("no mount roots"),
         scratch: ScratchRoot::open(&private(&node, "life-scratch")).expect("scratch"),
         files: None,

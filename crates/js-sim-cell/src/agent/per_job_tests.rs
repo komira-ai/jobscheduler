@@ -69,6 +69,8 @@ fn fresh_io() -> Io {
 /// A start of `job` under `allocation`, its command `command`.
 fn start_of(job: &str, allocation: &str, command: &[&str]) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        egress_class: None,
+        principal: None,
         job_id: job.to_owned(),
         allocation_id: allocation.to_owned(),
         image: SIM_RUN_IMAGE.to_owned(),
@@ -95,6 +97,7 @@ fn start_of(job: &str, allocation: &str, command: &[&str]) -> Command {
         host_ports: Vec::new(),
         placed_at_ms: None,
         fuse: false,
+        fuse_device: false,
         xcode: None,
         sizing: None,
     }))
