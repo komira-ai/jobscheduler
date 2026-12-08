@@ -506,28 +506,24 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
 
 ### 3.10 A host whose starts all fail
 
-A start the agent refuses ends at once, and its allocation is freed within two beats. A host whose agent refuses every start therefore
-always reads as the emptiest host, and it wins most placements while the hosts that run their jobs are busy. The 15-minute bar of
-section 3.5 keeps each retried job off it, but every new job, and every job a client runs again under a new id, is still offered to it.
-So the server holds such a host back (`crates/js-lease-server/src/host_starts.rs`):
+A refused start ends at once and its allocation is freed within two beats, so a host whose agent refuses every start always reads as
+the emptiest host and wins most placements. The bar of section 3.5 keeps each retried job off it, but every new job, and every job a
+client runs again under a new id, is still offered to it. So the server holds such a host back (`crates/js-lease-server/src/host_starts.rs`):
 
-- **What counts.** The results the host itself lists. A start refused for a cause of the host counts against it: a refusal that a
-  policy of every attempt would retry (no code, a code the server does not know, `input-unavailable` and the like). A refusal for the
-  job's own fault (the codes of section 3.3 that never retry) does not, since every host would give it. Nor does a refusal that sends
-  the job back to the queue by design (`host-held`, `no-capacity`, `bundle-pending`, `input-unavailable: provider-wait`), which has
-  bounds and bars of its own, even when it ends the job (its bound spent, or a cancel asked for). A job the listing moves to running, from placed or starting, clears the count: the host started it,
-  whatever it then exits with. A job's own failure is never a start failure.
-- **Where it is kept.** In the host's `node/` row (`starts`: the refusals in a row since its last start, the probes refused, and the
-  next probe time on the store's clock), written by the beat that applied the listing. Every server reads the same row, so a host held
-  back is held back for every pass, and a server's restart forgets nothing. A hello keeps it.
+- **What counts.** The results the host itself lists. A start refused for a cause of the host counts against it: a refusal a policy
+  of every attempt would retry (no code, a code the server does not know, `input-unavailable` and the like). A refusal for the job's
+  own fault (the codes of section 3.3 that never retry) does not, nor does one that sends the job back by design (`host-held`,
+  `no-capacity`, `bundle-pending`, `input-unavailable: provider-wait`), even when it ends the job. A job the listing moves to running
+  clears the count, whatever it then exits with. A job's own failure is never a start failure.
+- **Where it is kept.** In the host's `node/` row (`starts`: refusals in a row since its last start, probes refused, next probe time
+  on the store's clock), written by the beat that applied the listing. Every server reads the same row, a restart forgets nothing,
+  and a hello keeps it.
 - **Held back.** After 3 refusals in a row, no pass offers the host until its probe time, 30 s after the refusal that held it back.
-- **Probed.** From its probe time a pass offers the host for one job, and offers it nothing while a job placed there at or after that
-  time holds an allocation (the probe). A probe refused sets the next probe time later: 60 s, then 120 s, 240 s and at most 300 s after
-  the refusal. A refusal before the probe time (a job placed before the host was held back) is counted and moves nothing. So a
-  held-back host is sent at most one job per wait, and at most one every 5 minutes once the waits have grown. A probe that ends with
-  no counted refusal (sent back to the queue by design, or cancelled) frees its allocation and moves no probe time, so the next pass
-  may send another: such a host answers, and only a counted refusal or a start says whether it can start a job.
-- **Recovered.** A probe that starts clears the count, and the host takes placements as any other again. No cordon, no operator step.
+- **Probed.** From its probe time a pass offers the host for one job, and nothing while a job placed there at or after that time
+  holds an allocation (the probe). A refused probe moves the next probe time to 60 s, then 120 s, 240 s and at most 300 s after the
+  refusal; a refusal before the probe time (a job placed before the host was held back) is counted and moves nothing. A probe that
+  ends with no counted refusal (sent back by design, or cancelled) moves no probe time, so the next pass may send another. A probe
+  that starts clears the count, and the host takes placements as any other again: no cordon, no operator step.
 - **What an operator sees.** A warning when the host is held back and when a probe is refused (with the wait to the next one), an info
   line when it takes placements again, and `js_host_start_streak_total{host, change}` with `change` one of `held-back`,
   `probe-refused`, `recovered`. `js_agent_start_refusals_total{host, code}` still counts every refusal.
