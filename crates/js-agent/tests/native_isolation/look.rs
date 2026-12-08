@@ -23,23 +23,23 @@
 //!   answer it does not know fails it loudly, never passes it;
 //! - `ps`, `ipcs`, `find`: no not-found answer; any status but 0 is a failed look.
 //!
-//! The same care applies to run A's seeds. A kind counts as COVERED when it was seeded, when
-//! the product profile refused the seed with a SANDBOX denial (the job could not create the
-//! state, so nothing can carry over), or (an agent) when it has no path (`no_path.rs`).
-//! The denial must carry the SANDBOX's own signature: the kernel's `Sandbox: <proc>(<pid>)
-//! deny(` line in the failure, or a bare `EPERM`/`EACCES` that the unified log (read from the
-//! start of run A) confirms as that seed's by such a line whose pid is the process that tried
-//! the seed, and which carries the seed's token or the kind's operation. That pid is the tool that failed (its pid is in the failure, and it must be one
-//! the run printed), or, when no tool is named, the job's own process alone: the first pid a
-//! run prints ([`JobProcs::own`]). Another tool of the job and the process it left running are
-//! never that pid. Neither a token nor an operation counts from any other pid, and a tool's
-//! operation (a `launchd` line, say) never counts when the job's own write failed and no tool
-//! ran. A bare `EPERM` or `EACCES` alone is an ordinary permission failure (a
-//! home with the wrong owner, a tool that is not executable) and proves nothing, like any
-//! other failure (`ENOSPC`, a missing tool, a crash). The denied row is recorded as refused by
+//! The same care applies to run A's seeds. A kind counts as COVERED when it was seeded, when the
+//! product profile refused the seed with a SANDBOX denial (the job could not create the state, so
+//! nothing can carry over), or (an agent) when it has no path (`no_path.rs`). The denial must carry
+//! the SANDBOX's own signature: the kernel's `Sandbox: <proc>(<pid>) deny(` line in the failure, or
+//! a bare `EPERM`/`EACCES` that the unified log (read from the start of run A) confirms as that
+//! seed's by such a line whose pid is the process that tried the seed, and which carries the seed's
+//! token or the kind's operation. That pid is the tool that failed (its pid is in the failure, and
+//! it must be one the run printed), or, when no tool is named, the job's own process alone: the
+//! first pid a run prints ([`JobProcs::own`]). No other pid counts, not another tool of the job nor
+//! the process it left running, and a tool's operation (a `launchd` line, say) never counts when
+//! the job's own write failed and no tool ran. A launch agent's failed `launchctl` needs only its
+//! `job-creation` line (`job_creation.rs`). A bare `EPERM` or `EACCES` is an ordinary permission
+//! failure (a home with the wrong owner, a tool that is not executable) and proves nothing, like
+//! any other failure (`ENOSPC`, a missing tool, a crash). The denied row is recorded as refused by
 //! the profile. The minimum set (a file, a process, a keychain item, a launchd agent, shared
-//! memory) is met when each kind is covered, and at least one item must have been really
-//! seeded by the job (an agent loaded by root does not count).
+//! memory) is met when each kind is covered, and at least one item must have been really seeded by
+//! the job (an agent loaded by root does not count).
 
 use std::io::{self, Read as _};
 use std::path::Path;
@@ -203,7 +203,7 @@ pub fn content_with_token(bytes: &[u8], tokens: &[Token]) -> bool {
 pub const LOADED_BY_ROOT: &str = "loaded by root";
 
 /// Whether a seed failure could be a sandbox denial that the unified log may confirm: a
-/// permission failure (`EPERM`, `EACCES`). Anything else never is.
+/// permission failure (`EPERM`, `EACCES`); a launch agent's `launchctl` is `job_creation.rs`'s.
 pub fn is_permission_failure(text: &str) -> bool {
     let text = text.to_lowercase();
     [

@@ -17,9 +17,11 @@
 # It is called, never started by a pull request: by release.yml's `beta-macos-isolation` on a
 # push to main, which reports its verdict (a failure is a red release run and a RELEASE-RED
 # issue) but does not hold back `promote-macos`. On a hosted runner the test cannot pass today:
-# its minimum set is not met, because launchd refuses the launch agent of the uid's `user/<uid>`
-# domain to the job and to root with "Bootstrap failed: 5: Input/output error" (the uid has no
-# login session there), which the design does not take as the proof that the kind has no path.
+# its minimum set is met and nothing of run A survives, but it ends at PASS-WITH-UNEXERCISED,
+# because seven kinds (the system temp file, the defaults key, POSIX shared memory and the POSIX
+# semaphore, the two /var/folders files and /Users/Shared) fail with a bare "Operation not
+# permitted" that the unified log there does not confirm: it holds no sandbox line of the job's
+# own process.
 # The gate belongs on a farm Mac, whose pool uids are real accounts; see
 # docs/design/jobscheduler-design.md, section 12.2, and docs/design/mac-isolation-on-farm.md. A
 # manual run (`gh workflow run
