@@ -100,7 +100,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// Records the hello of `host` as its row: the next epoch (one more than the row's, 1 for
     /// a host with none), what `hello` announces, no load, the first listing pending, no beat
     /// applied, no container missed, and `heard_at` the store's time now; the row's listing-clean
-    /// flag and the fields a later build wrote are kept. The row is written at its absence or
+    /// flag, its orphans, its start streak and the fields a later build wrote are kept. The row is written at its absence or
     /// at the version read; a write that loses to another server's reads the row again and
     /// writes the epoch after that one's, so two hellos never take one epoch. Returns the row
     /// written, with its version.
@@ -524,6 +524,9 @@ fn hello_record(
             orphans: before
                 .map(|before| before.state.orphans.clone())
                 .unwrap_or_default(),
+            // A hello does not show the host can start a job: its streak goes on until a start
+            // succeeds.
+            starts: before.map(|before| before.state.starts).unwrap_or_default(),
         },
         last_beat: None,
         heard_at: now,

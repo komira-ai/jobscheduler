@@ -10,7 +10,8 @@
 //! reads so too, as on the wire: fail closed), no load, the first listing applied, the last
 //! listing clean, no beat applied, no container missed, no agent process (a hello from an agent
 //! that sent none), no agent version, no orphan. The two listing flags are markers named so
-//! that their absence is that default (`FIRST_LISTING_PENDING`, `LISTING_UNCLEAN`).
+//! that their absence is that default (`FIRST_LISTING_PENDING`, `LISTING_UNCLEAN`). The start
+//! streak reads as none refused, no probe refused and no probe time when its tags are absent.
 //!
 //! The agent version, the swap size and the agent's start time are each written with the epoch of
 //! the hello that gave it, and read only while that is the row's epoch. A build that does not know the tag carries it, so a hello such a
@@ -31,7 +32,9 @@ use super::{
     text_map_of, text_of, texts, texts_of, time, time_of, u64_of,
 };
 use crate::error::JobStoreError;
-use crate::node::{AppliedBeat, LoadReading, NodeRecord, NodeState, Orphan, SessionDigest};
+use crate::node::{
+    AppliedBeat, LoadReading, NodeRecord, NodeState, Orphan, SessionDigest, StartStreak,
+};
 
 /// The tags of a host's row.
 pub(crate) mod node_tag {
@@ -81,6 +84,13 @@ pub(crate) mod node_tag {
     /// epoch: that epoch (u64), then the limit in milliseconds (u64); absent when that welcome
     /// carried none.
     pub const SILENCE_LIMIT_MS: u16 = 19;
+    /// The starts the host refused in a row for a cause of its own (u32); absent for none.
+    pub const STARTS_FAILED: u16 = 50;
+    /// When the host may next be sent a job while the server holds it back (time); absent
+    /// while it does not.
+    pub const NEXT_PROBE: u16 = 51;
+    /// The probes of the held-back host that were refused (u32); absent for none.
+    pub const PROBES_REFUSED: u16 = 52;
     /// Present (empty) when the row holds the host's announced shape, in the six tags after.
     pub const CLAIM: u16 = 20;
     /// Present (empty) when the row holds the shape the pool books, in the six tags after.
@@ -281,6 +291,14 @@ fn ending_value(orphans: &BTreeMap<String, Orphan>) -> Option<Vec<u8>> {
     (!ending.is_empty()).then(|| texts(&ending))
 }
 
+/// The u32 a value of four bytes holds.
+fn u32_of(tag: u16, value: Vec<u8>) -> Result<u32, DecodeError> {
+    let bytes: [u8; 4] = value
+        .try_into()
+        .map_err(|_| DecodeError::BadLength { tag })?;
+    Ok(u32::from_be_bytes(bytes))
+}
+
 /// The session digest a value holds.
 fn session_of(tag: u16, value: Vec<u8>) -> Result<SessionDigest, DecodeError> {
     let bytes: [u8; 32] = value
@@ -351,6 +369,17 @@ pub(crate) fn encode_node(node: &NodeRecord) -> Result<Vec<u8>, JobStoreError> {
         row.put(t::ORPHANS, orphans_value(&state.orphans));
     }
     row.put_opt(t::ORPHANS_ENDING, ending_value(&state.orphans));
+    let failed = state.starts.failed;
+    row.put_opt(
+        t::STARTS_FAILED,
+        (failed > 0).then(|| failed.to_be_bytes().to_vec()),
+    );
+    row.put_opt(t::NEXT_PROBE, state.starts.next_probe.map(time));
+    let probes = state.starts.probes;
+    row.put_opt(
+        t::PROBES_REFUSED,
+        (probes > 0).then(|| probes.to_be_bytes().to_vec()),
+    );
     row.put_opt(t::AGENT_PROCESS, node.agent_process.as_deref().map(text));
     row.put_opt(
         t::AGENT_VERSION,
@@ -410,6 +439,11 @@ pub(crate) fn decode_node(row: &[u8]) -> Result<NodeRecord, DecodeError> {
     let seen = fields.opt(t::ORPHANS, |_, value| Ok(value))?;
     let ending = fields.opt(t::ORPHANS_ENDING, texts_of)?;
     let orphans = orphans_of(seen, ending)?;
+    let starts = StartStreak {
+        failed: fields.opt(t::STARTS_FAILED, u32_of)?.unwrap_or(0),
+        probes: fields.opt(t::PROBES_REFUSED, u32_of)?.unwrap_or(0),
+        next_probe: fields.opt(t::NEXT_PROBE, time_of)?,
+    };
     let agent_process = fields.opt(t::AGENT_PROCESS, text_of)?;
     // A version another epoch's hello gave is not that of the agent in this epoch's session.
     let agent_version = fields
@@ -450,6 +484,7 @@ pub(crate) fn decode_node(row: &[u8]) -> Result<NodeRecord, DecodeError> {
             last_listing_clean,
             missing_in_a_row,
             orphans,
+            starts,
         },
         last_beat,
         heard_at,

@@ -504,6 +504,29 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   memory runs under the same job id, so it writes the job's outputs again into the same output mount: kbf's put directory of the
   killed attempt is the one the next attempt writes, which kbf must allow, as it must for any later retry it asks for.
 
+### 3.10 A host whose starts all fail
+
+A refused start frees its allocation within two beats, so a host whose agent refuses every start reads as the emptiest and wins
+most placements; the bar of section 3.5 keeps only retried jobs off it. So the server holds such a host back (`host_starts.rs`):
+
+- **What counts.** The results the host itself lists. A start refused for a cause of the host counts against it: a refusal a policy of
+  every attempt would retry (no code, an unknown code, `input-unavailable` and the like). A refusal for the job's own fault (the codes
+  of section 3.3 that never retry) does not, nor does one that sends the job back by design (`host-held`, `no-capacity`,
+  `bundle-pending`, `input-unavailable: provider-wait`), even when it ends the job. Only the code says the job is at fault: a job
+  refused for its own cause with no code or an unknown one counts against each host it is sent to, up to the bound of 3. A job the
+  listing moves to running clears the count, whatever it then exits with; a failure after the start never counts.
+- **Where it is kept.** In the host's `node/` row (`starts`: refusals in a row, probes refused, next probe time on the store's clock),
+  written by the beat that applied the listing. Every server reads it, a restart forgets nothing, and a hello keeps it.
+- **Held back, then probed.** After 3 refusals in a row, no pass offers the host until its probe time, 30 s later; from then a pass
+  offers it for one job, and nothing while a job placed there at or after that time holds an allocation (the probe). A refused
+  probe moves the next probe time to 60 s, then 120 s, 240 s and at most 300 s after the refusal; a refusal before the probe time
+  (a job placed before the host was held back) is counted and moves nothing. A probe that ends with no counted refusal (sent back by
+  design, or cancelled) moves no probe time, so the next pass may send another. A probe that starts clears the count, and the host
+  takes placements as any other again: no cordon, no operator step.
+- **What an operator sees.** A warning when the host is held back and when a probe is refused (with the wait to the next one), an info
+  line when it takes placements again, and `js_host_start_streak_total{host, change}` with `change` one of `held-back`,
+  `probe-refused`, `recovered`. `js_agent_start_refusals_total{host, code}` still counts every refusal.
+
 ## 4. API, configuration and metrics
 
 - **No new refusal code.** Every new check at submit is an invalid-argument error, because none of them is a fault of capacity or of
@@ -512,6 +535,7 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   address rule of section 5.3.
 - **Metrics.** `js_job_retries_total{outcome}` (outcome: `start-failed`, `host-lost`, `memory` or `host-memory`), `js_job_attempts_exhausted_total`,
   `js_callback_deliveries_total{result}` and `js_callback_pending`.
+- **Host start streak.** `js_host_start_streak_total{host, change}` (section 3.10).
 - **Gateway.** No new route: the fields ride on `POST /v1/jobs`, `GET /v1/jobs/{job_id}` and `GET /v1/jobs/{job_id}/logs` (the new
   `attempt` query parameter). The schema test's word filter (`CAPACITY_WORDS` in `crates/js-proto/tests/schema.rs`) refuses none of the
   new names.

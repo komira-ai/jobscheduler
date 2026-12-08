@@ -284,6 +284,11 @@ js_placement_refusals_total{host="host-b",reason="booked-memory"} 2
 # TYPE js_agent_start_refusals_total counter
 js_agent_start_refusals_total{host="host-a",code="no-capacity"} 2
 js_agent_start_refusals_total{host="host-b",code="input-not-allowed"} 1
+# HELP js_host_start_streak_total Changes of a host's start streak this server wrote, by host and change: held-back (its agent refused its last starts for a cause of the host, so no pass offers it until one probe job may be sent), probe-refused (the probe job sent to a held-back host was refused, and the next probe waits longer) and recovered (a held-back host started a job and takes placements again).
+# TYPE js_host_start_streak_total counter
+js_host_start_streak_total{host="host-a",change="held-back"} 1
+js_host_start_streak_total{host="host-a",change="probe-refused"} 2
+js_host_start_streak_total{host="host-b",change="recovered"} 1
 # HELP js_agent_bodies_too_large_total Agents' hellos and heartbeats refused 413 body-too-large, their body over the cap the server reads (65536 bytes), by route. The agent ends at such an answer, so each is an agent that stopped.
 # TYPE js_agent_bodies_too_large_total counter
 js_agent_bodies_too_large_total{route="hello"} 1

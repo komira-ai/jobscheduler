@@ -176,6 +176,9 @@ async fn fixture(name: &str) -> Fixture {
     }
     (0..2).for_each(|_| recorder.start_refused(&host_a, "no-capacity"));
     recorder.start_refused(&host_b, "input-not-allowed");
+    recorder.host_start_streak(&host_a, StreakChange::HeldBack);
+    (0..2).for_each(|_| recorder.host_start_streak(&host_a, StreakChange::ProbeRefused));
+    recorder.host_start_streak(&host_b, StreakChange::Recovered);
     // Two passes held by the brake, then one not, then one holding three hosts: the counter
     // counts the held passes, and the gauge is the last pass's.
     [4, 2, 0, 3]

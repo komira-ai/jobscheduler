@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::{HeldRun, HeldState, LOAD_ADMISSION_CAPABILITY, Phase, Taint};
-use js_jobs::interfere::{INJECTED, Interfere};
-use js_jobs::{Capacity, JobId, NodeHello, NodeRow, NodeState, ScaleMark};
+use js_jobs::interfere::{INJECTED, Interfere, Read};
+use js_jobs::{Capacity, JobId, NodeHello, NodeRow, NodeState, ScaleMark, StartStreak};
 use js_registry::{Credential, HostState};
 use js_sched_placer::place::SchedPlacer;
 use js_state::fake::{Fake, Flaw};
@@ -595,4 +595,84 @@ fn a_lost_host_offered_by_its_row_keeps_the_shape_its_hello_told_the_engine() {
     let worker = js_sched_placer::map::worker(&host("near-capped"));
     let capacity = engine.sched().capacity(&worker).unwrap();
     assert_eq!(capacity.memory_bytes, CUT);
+}
+
+/// Asserts how a pass offers a host whose row's start streak holds it back
+/// ([`crate::host_starts`]): before its probe time it is heard from and not offered; from its
+/// probe time it is offered for one job (`start_limit` 1) while a host with no streak is offered
+/// with none; and once a job was placed there at or after its probe time (the probe), it is not
+/// offered again. Catches a host whose starts all fail offered as free room, a probe offered for
+/// every job its room holds, and a second probe sent before the first one's result.
+#[test]
+fn a_host_held_back_by_its_starts_is_offered_only_for_its_probe() {
+    let w = world("rows_held_back", false);
+    for name in ["far-open", "far-held"] {
+        w.serving_row(name);
+        w.bind_with(name, json!({}));
+    }
+    let now = w.jobs.now().unwrap();
+    let hold = |next_probe| {
+        let row = w.jobs.read_node(&host("far-held")).unwrap().unwrap();
+        let starts = StartStreak {
+            failed: 3,
+            probes: 0,
+            next_probe: Some(next_probe),
+        };
+        let state = NodeState {
+            starts,
+            ..row.record.state.clone()
+        };
+        assert!(w.jobs.settle_node(&row, state).unwrap().is_some());
+    };
+    hold(now.saturating_add(Duration::from_secs(30)));
+    // A store whose clock cannot be read offers nothing: the pass places nothing.
+    w.store.fail_clock(true);
+    let failed = w.offered().map(drop).unwrap_err();
+    assert!(failed.contains(INJECTED), "{failed}");
+    w.store.fail_clock(false);
+    let offered = w.offered().unwrap();
+    assert!(offered.hello.contains(&host("far-held")));
+    assert!(!offered.open.contains_key(&host("far-held")));
+    assert_eq!(offered.open[&host("far-open")].start_limit, None);
+
+    hold(now);
+    let offered = w.offered().unwrap();
+    assert_eq!(offered.open[&host("far-held")].start_limit, Some(1));
+    assert_eq!(offered.open[&host("far-open")].start_limit, None);
+
+    // A read of the probed host's allocations that fails offers nothing either.
+    let mut reads_before = 0;
+    while let Err(error) = {
+        w.store.fail_read_after(reads_before);
+        w.offered()
+    } {
+        assert!(error.contains(INJECTED), "{reads_before}: {error}");
+        reads_before += 1;
+    }
+    w.store.fail_read_after(usize::MAX);
+    assert!(reads_before >= 5, "{reads_before}");
+    // Nor does a failed read of the allocations on the host due a probe, the read that says
+    // whether its probe was sent: the pass fails rather than send a second probe.
+    w.store.take_reads();
+    w.offered().unwrap();
+    let probe_read = w
+        .store
+        .take_reads()
+        .iter()
+        .position(|read| matches!(read, Read::Scan(prefix) if prefix.ends_with("/far-held/")));
+    w.store.fail_read_after(probe_read.unwrap());
+    let failed = w.offered().map(drop).unwrap_err();
+    assert!(failed.contains(INJECTED), "{failed}");
+    w.store.fail_read_after(usize::MAX);
+
+    placed(
+        &w.jobs,
+        "job-probe",
+        "far-held",
+        on_the_machine(1),
+        booked(1),
+    );
+    let offered = w.offered().unwrap();
+    assert!(!offered.open.contains_key(&host("far-held")));
+    assert!(offered.open.contains_key(&host("far-open")));
 }

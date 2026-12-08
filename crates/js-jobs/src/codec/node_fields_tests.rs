@@ -13,7 +13,9 @@ use super::{decode_node, encode_node};
 use crate::codec::tests::{at, framed, with, without};
 use crate::codec::{Carried, DecodeError, FORMAT, LATER_FORMAT, field_of};
 use crate::ids::JobId;
-use crate::node::{AppliedBeat, LoadReading, NodeRecord, NodeState, Orphan, SessionDigest};
+use crate::node::{
+    AppliedBeat, LoadReading, NodeRecord, NodeState, Orphan, SessionDigest, StartStreak,
+};
 
 fn host(text: &str) -> HostId {
     HostId::new(text).expect("a host")
@@ -83,6 +85,7 @@ fn full_node() -> NodeRecord {
             last_listing_clean: false,
             missing_in_a_row: BTreeMap::from([(job("job-1"), 1), (job("job-2"), 2)]),
             orphans: BTreeMap::new(),
+            starts: StartStreak::default(),
         },
         last_beat: Some(AppliedBeat {
             epoch: 3,
@@ -115,6 +118,7 @@ fn bare_node() -> NodeRecord {
             last_listing_clean: true,
             missing_in_a_row: BTreeMap::new(),
             orphans: BTreeMap::new(),
+            starts: StartStreak::default(),
         },
         last_beat: None,
         heard_at: at(2),
@@ -347,6 +351,7 @@ fn a_row_with_only_the_required_fields_reads_as_the_defaults() {
                 last_listing_clean: true,
                 missing_in_a_row: BTreeMap::new(),
                 orphans: BTreeMap::new(),
+                starts: StartStreak::default(),
             },
             last_beat: None,
             heard_at: at(6),
@@ -847,4 +852,55 @@ fn an_end_of_a_job_that_is_no_orphan_is_passed_by() {
     assert_eq!(decode_node(&stray), Ok(node));
     let alone = decode_node(&without(&stray, 15)).map(|node| node.state.orphans);
     assert_eq!(alone, Ok(BTreeMap::new()));
+}
+
+// Catches a start streak lost or changed on the way through a row, and a change of the bytes an
+// earlier build reads: the refused starts are a u32 under tag 50, the next probe a time under tag
+// 51 and the refused probes a u32 under tag 52, each absent when it is none, so a row with no
+// streak (the bare row, pinned above) and a row an earlier build wrote read as none refused, no
+// probe refused and no probe time.
+#[test]
+fn the_start_streak_reads_back_as_written_and_its_layout_is_pinned() {
+    let mut node = bare_node();
+    node.state.starts = StartStreak {
+        failed: 4,
+        probes: 2,
+        next_probe: Some(StoreTime::from_duration(Duration::new(8, 9))),
+    };
+    let row = node_row(&node);
+    assert_eq!(decode_node(&row), Ok(node.clone()));
+    assert_eq!(field_of(&row, 50), Some(4u32.to_be_bytes().to_vec()));
+    assert_eq!(field_of(&row, 51), Some(time(8, 9)));
+    assert_eq!(field_of(&row, 52), Some(2u32.to_be_bytes().to_vec()));
+
+    node.state.starts = StartStreak {
+        failed: 1,
+        probes: 0,
+        next_probe: None,
+    };
+    let row = node_row(&node);
+    assert_eq!((field_of(&row, 51), field_of(&row, 52)), (None, None));
+    assert_eq!(decode_node(&row), Ok(node));
+
+    let row = node_row(&bare_node());
+    let tags = [50, 51, 52].map(|tag| field_of(&row, tag));
+    assert_eq!(tags, [None, None, None]);
+    assert_eq!(
+        decode_node(&required_only()).map(|node| node.state.starts),
+        Ok(StartStreak::default())
+    );
+}
+
+// Catches a streak field that does not parse taken for one: a count that is not four bytes and
+// a probe time that is not a time are each the error that names the field.
+#[test]
+fn every_malformed_start_streak_field_is_an_error() {
+    let row = node_row(&bare_node());
+    for tag in [50, 51, 52] {
+        assert_eq!(
+            decode_node(&with(&row, tag, &[0, 1])),
+            Err(DecodeError::BadLength { tag }),
+            "tag {tag}"
+        );
+    }
 }

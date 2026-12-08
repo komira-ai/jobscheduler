@@ -17,7 +17,8 @@
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
 //!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`, `memory-curve`,
 //!   `provider-down`),
-//!   and each job start a host's agent refused, by host and refusal code, each try of a job's
+//!   and each job start a host's agent refused, by host and refusal code, each change of a
+//!   host's start streak, by host (`js_host_start_streak_total`, [`streak`]), each try of a job's
 //!   completion callback whose answer was
 //!   recorded, by its result, and each attempt of a job that ended in a way that retries and
 //!   was followed by another (`js_job_retries_total`, by `outcome`: `start-failed`,
@@ -83,7 +84,7 @@
 //!   measured. They carry no label.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
-//! code, a host's id, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
+//! code, a host's id, a change of a host's start streak, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, an ended job's state and reason, a kind of memory kill and how its job came out, a
 //! decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
@@ -102,6 +103,7 @@ mod render;
 mod requests;
 mod scrape;
 mod start;
+mod streak;
 mod work;
 
 use std::cell::Cell;
@@ -126,6 +128,7 @@ use histogram::Histogram;
 pub(crate) use process::Process;
 pub(crate) use requests::{PassJobs, PlacementPass};
 pub(crate) use scrape::router;
+pub(crate) use streak::StreakChange;
 
 /// Told of each event the metrics count. Called on the paths that make the event happen, so
 /// a method neither blocks nor calls back into the server: it bumps a counter.
@@ -162,6 +165,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// the code when it is 1 to 64 characters of `a-z`, `0-9` and `-`, and under `other`
     /// otherwise, so an agent's text never makes a label value of its own choosing.
     fn start_refused(&self, _host: &HostId, _code: &str) {}
+    /// `host`'s start streak changed as `change` says ([`crate::host_starts`]); by default,
+    /// nothing is counted.
+    fn host_start_streak(&self, _host: &HostId, _change: StreakChange) {}
     /// A pass wrote the queue status of a job it did not place, in a commit of its own; by
     /// default, nothing is counted.
     fn queue_status_written(&self) {}
@@ -687,6 +693,8 @@ pub(crate) struct Recorder {
     acquires: Mutex<BTreeMap<String, Acquires>>,
     refusals: Mutex<BTreeMap<(String, &'static str), u64>>,
     start_refusals: Mutex<BTreeMap<(String, String), u64>>,
+    /// The changes of hosts' start streaks ([`streak`]).
+    streaks: streak::Streaks,
     retries: [AtomicU64; RETRY_OUTCOMES.len()],
     attempts_exhausted: AtomicU64,
     /// The ends of jobs, by state and reason, and those after a kill for memory ([`ends`]).
@@ -722,6 +730,7 @@ impl Default for Recorder {
             acquires: Mutex::default(),
             refusals: Mutex::default(),
             start_refusals: Mutex::default(),
+            streaks: streak::Streaks::default(),
             retries: Default::default(),
             attempts_exhausted: AtomicU64::new(0),
             ends: ends::Ends::default(),
@@ -786,6 +795,10 @@ impl MetricsSink for Recorder {
             .entry((host.as_str().to_owned(), reason))
             .or_default();
         *seen += 1;
+    }
+
+    fn host_start_streak(&self, host: &HostId, change: StreakChange) {
+        self.streaks.note(host, change);
     }
 
     fn start_refused(&self, host: &HostId, code: &str) {

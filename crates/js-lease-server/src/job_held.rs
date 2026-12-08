@@ -186,6 +186,21 @@ fn provider_wait(detail: &str) -> bool {
         && parts.next().and_then(|word| word.strip_prefix(' ')) == Some(refusal::PROVIDER_WAIT)
 }
 
+/// Whether a refusal's `detail` is one of the codes [`held_or_end`] sends a job back to the queue
+/// for (`host-held`, `no-capacity`, `bundle-pending`, `input-unavailable: provider-wait`), as the
+/// agent lists it or as the end of a job such refusals sent back too often names it ([`named`]):
+/// the host's word that it cannot take the job now, never a sign that it cannot start one
+/// ([`crate::host_starts`]).
+pub(crate) fn requeues_by_design(detail: &str) -> bool {
+    let code = detail.split(':').next().unwrap_or_default();
+    let held = [
+        refusal::HOST_HELD,
+        refusal::NO_CAPACITY,
+        refusal::BUNDLE_PENDING,
+    ];
+    held.contains(&code) | provider_wait(detail)
+}
+
 /// The detail of the refusal that ends a job hosts sent back too often: `code` and then each
 /// host that refused the job for it, `earlier` and then `host`, once each in the order each
 /// first refused it.

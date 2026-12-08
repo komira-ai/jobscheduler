@@ -67,6 +67,7 @@ use js_jobs::{
 use js_types::{CpuSeries, HostId, MemorySeries, Os, Resources};
 use tracing::warn;
 
+use crate::host_starts::StartSign;
 use crate::job_alloc::{self, Freed};
 use crate::job_expiry::JobLimits;
 use crate::job_held;
@@ -107,6 +108,9 @@ pub(crate) struct JobReply {
     /// What the listing decided beside the live allocations, which a reply built again for
     /// the same listing keeps ([`commands_now`]).
     pub(crate) judged: Judged,
+    /// What the listing's committed results and moves showed of the host's starts, in listing
+    /// order, which its row's start streak takes ([`crate::host_starts`]).
+    pub(crate) starts: Vec<StartSign>,
 }
 
 /// What [`commit_listing`] found.
@@ -119,6 +123,8 @@ struct Reported {
     /// The listed job ids the store holds no record of ([`Listed::Unknown`]), each with
     /// whether the host listed its result.
     unknown: BTreeMap<String, bool>,
+    /// What the committed listing showed of the host's starts ([`JobReply::starts`]).
+    starts: Vec<StartSign>,
 }
 
 /// What the store holds of a job a host lists, for that host ([`judge`]).
@@ -264,6 +270,7 @@ pub(crate) fn serve(
         unknown_jobs: reported.unknown.into_keys().collect(),
         orphans,
         judged,
+        starts: reported.starts,
     })
 }
 
@@ -358,7 +365,7 @@ fn commit_listing(
             held.result.as_ref().map(|_| Ack::Stale),
         );
         let ack = match judge(jobs, context.host, held)? {
-            Listed::Placed(job) => report(jobs, context, *job, held)?,
+            Listed::Placed(job) => report(jobs, context, *job, held, &mut reported.starts)?,
             Listed::Stop(reason) => {
                 reported.stopped.insert(id, reason);
                 stale
@@ -443,12 +450,14 @@ pub(crate) fn unknown_of(
 
 /// Commits what the host reports of `job`, which it holds: a state moves the job forward, a
 /// result ends it ([`commit_result`]). Returns the verdict on the result, if one was listed
-/// and read.
+/// and read; what the commit showed of the host's starts is pushed onto `starts`: a move to
+/// running from placed or starting is a start ([`StartSign::Started`]).
 fn report(
     jobs: &ServerJobs,
     context: &BeatContext<'_>,
     job: JobRecord,
     held: &HeldJob,
+    starts: &mut Vec<StartSign>,
 ) -> Result<Option<Ack>, JobStoreError> {
     let Some(result) = &held.result else {
         match held.state {
@@ -456,6 +465,9 @@ fn report(
             HeldState::Running => {
                 let before = job.state;
                 let job = advance(jobs, job, JobState::Running)?;
+                if moved_to_running(before, &job) {
+                    starts.push(StartSign::Started);
+                }
                 tell_started(context, before, &job);
                 job
             }
@@ -463,7 +475,15 @@ fn report(
         };
         return Ok(None);
     };
-    commit_result(jobs, context, job, result)
+    let (ack, sign) = commit_result(jobs, context, job, result)?;
+    starts.extend(sign);
+    Ok(ack)
+}
+
+/// Whether a listing moved `job` to running from `before`, placed or starting: its host
+/// started it.
+fn moved_to_running(before: JobState, job: &JobRecord) -> bool {
+    matches!(before, JobState::Placed | JobState::Starting) & (job.state == JobState::Running)
 }
 
 /// Commits the result the host of `context` lists for `job`, which it holds, and returns the
@@ -487,17 +507,24 @@ fn report(
 /// lists none) once, when the requeue or the end it brings is committed, whether it is sent
 /// back to the queue or ends the job; a duplicate, a stale listing and a commit that fails are
 /// not told.
+///
+/// Beside the verdict, what the committed result shows of the host's starts
+/// ([`crate::host_starts`]): a result of a job that ran, of one placed or starting, is a start
+/// ([`StartSign::Started`]); a start refused for a cause of the host
+/// ([`job_retry::host_refused`]) whose end or retry was committed is a refusal
+/// ([`StartSign::Refused`]); nothing for any other result, a requeue of a start refused as held,
+/// for capacity or while a bundle or a provider is awaited, a duplicate and a stale listing.
 fn commit_result(
     jobs: &ServerJobs,
     context: &BeatContext<'_>,
     job: JobRecord,
     result: &JobResult,
-) -> Result<Option<Ack>, JobStoreError> {
+) -> Result<(Option<Ack>, Option<StartSign>), JobStoreError> {
     let Some(end) = end_of(&job, result) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if job.state.is_ended() {
-        return Ok(Some(Ack::Duplicate));
+        return Ok((Some(Ack::Duplicate), None));
     }
     // A refused start is told once its outcome is committed: a requeue or an end that fails
     // is the beat's error, and the agent lists the result again.
@@ -508,7 +535,7 @@ fn commit_result(
     };
     let Some(end) = job_held::held_or_end(jobs, context.host, &job, end, &context.limits)? else {
         tell_refused();
-        return Ok(Some(Ack::Accepted));
+        return Ok((Some(Ack::Accepted), None));
     };
     let ran = matches!(
         end,
@@ -518,10 +545,15 @@ fn commit_result(
             | JobEnd::HostMemory { .. }
             | JobEnd::InputFailed { .. }
     );
+    let before = job.state;
     let job = if ran {
         advance(jobs, job, JobState::Running)?
     } else {
         job
+    };
+    let sign = match moved_to_running(before, &job) {
+        true => Some(StartSign::Started),
+        false => job_retry::host_refused(&end, &job.id).then_some(StartSign::Refused),
     };
     let failure = match &end {
         JobEnd::FailedToStart(failure) | JobEnd::Refused { failure, .. } => Some(*failure),
@@ -537,11 +569,11 @@ fn commit_result(
                     .into_iter()
                     .for_each(|failure| context.metrics.start_failed(failure));
             }
-            Ok(Some(Ack::Accepted))
+            Ok((Some(Ack::Accepted), sign))
         }
         Err(JobStoreError::IllegalTransition { from, to, .. }) => {
             warn!(host = %context.host, job = %job.id, ?from, ?to, "a listed end the job's state cannot take is answered stale");
-            Ok(Some(Ack::Stale))
+            Ok((Some(Ack::Stale), None))
         }
         Err(error) => Err(error),
     }
@@ -553,8 +585,7 @@ fn commit_result(
 /// job that was running already, one the listing could not move (ended, or queued again) and
 /// one without both stamps is not told.
 fn tell_started(context: &BeatContext<'_>, before: JobState, job: &JobRecord) {
-    let moved =
-        matches!(before, JobState::Placed | JobState::Starting) & (job.state == JobState::Running);
+    let moved = moved_to_running(before, job);
     let stamps = job.started_at.zip(job.placed_at).filter(|_| moved);
     if let Some((started_at, placed_at)) = stamps {
         let took = started_at.since(placed_at);
