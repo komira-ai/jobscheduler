@@ -9,7 +9,9 @@ use std::io::{Cursor, Read, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use js_guest::wire::{End, GuestMsg, HostMsg, RunRequest, VERSION, read_frame, write_frame};
+use js_guest::wire::{
+    End, GuestMsg, HostMsg, Refusal, RunRequest, VERSION, read_frame, write_frame,
+};
 
 use super::*;
 use crate::guest_system::{CommandSystem, Tools};
@@ -256,6 +258,69 @@ fn the_dial_serves_the_command_then_syncs_unmounts_the_outputs_and_reboots() {
     for (call, seen) in system.seen.borrow().iter().skip(3) {
         assert!(seen >= end, "{call} came before Exited was sent");
     }
+    drop(host);
+}
+
+/// Proves a dial boot given no disks mounts and formats nothing, serves the command, and
+/// still syncs, unmounts the outputs and reboots. Catches a boot that needs both disks to
+/// run, and one that skips the end of the boot when it prepared nothing.
+#[test]
+fn a_dial_without_disks_prepares_nothing_and_still_reboots() {
+    let mut boot = Boot::new(Transport::Vsock(5002));
+    boot.args.inputs_disk = None;
+    boot.args.outputs_disk = None;
+    let outputs = boot.args.outputs.clone();
+    let log = Log::default();
+    let (_host, guest) = scripted(Some(true_command()));
+    let system = Fake::new(&log);
+    serve_dialed(&system, boot.args, vec![guest], &log, &Rc::default()).expect("served");
+
+    assert_eq!(
+        *log.borrow(),
+        [
+            "dial 5002".to_owned(),
+            "sync".to_owned(),
+            format!("umount {}", outputs.display()),
+            "reboot".to_owned(),
+        ]
+    );
+}
+
+/// Proves a dialed connection whose first request is refused as bad stays open: the next
+/// request on it runs, and the boot ends with the reboot after its `Exited`, on one dial.
+/// Catches a guest that hangs up (and reboots) on a refusal that ran nothing, which would
+/// end the VM before its command ran.
+#[test]
+fn a_bad_request_over_the_dial_keeps_the_connection_for_the_next() {
+    let boot = Boot::new(Transport::Vsock(5002));
+    let log = Log::default();
+    let (mut host, guest) = scripted(None);
+    let mut bad = true_command();
+    bad.cwd = "absent".into();
+    write_frame(&mut host, &HostMsg::Run(bad).encode()).expect("bad run");
+    write_frame(&mut host, &HostMsg::Run(true_command()).encode()).expect("run");
+    let system = Fake::new(&log).watching(host.try_clone().expect("clone"));
+    serve_dialed(&system, boot.args, vec![guest], &log, &Rc::default()).expect("served");
+
+    let received = system.received.borrow();
+    let messages: Vec<GuestMsg> = guest_messages(&received)
+        .into_iter()
+        .map(|(msg, _)| msg)
+        .collect();
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert!(matches!(messages[0], GuestMsg::Ready { .. }));
+    assert!(matches!(
+        messages[1],
+        GuestMsg::Refused {
+            reason: Refusal::BadRequest,
+            ..
+        }
+    ));
+    assert!(matches!(messages[2], GuestMsg::Started { .. }));
+    assert!(matches!(&messages[3], GuestMsg::Exited(exit) if exit.end == End::Exited(0)));
+    let log = log.borrow();
+    assert_eq!(log.iter().filter(|c| c.starts_with("dial")).count(), 1);
+    assert_eq!(log.last().map(String::as_str), Some("reboot"));
     drop(host);
 }
 
