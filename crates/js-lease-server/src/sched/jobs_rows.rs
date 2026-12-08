@@ -125,18 +125,19 @@ pub(super) fn booked_capacity(shape: &Shape, claim: Option<&Shape>) -> Capacity 
     }
 }
 
-/// The hosts of the `live` rows whose start streak holds them back at `now`, on the store's
-/// clock ([`host_starts::admit`]), each with how a pass may offer it: a host whose probe time
-/// has come is a probe only while it holds no live allocation made at or after that time (the
+/// The hosts of the `live` rows whose start streak holds them back now, on the store's clock
+/// ([`host_starts::admit`]), each with how a pass may offer it: a host whose probe time has
+/// come is a probe only while it holds no live allocation made at or after that time (the
 /// probe a pass already placed), and is held back otherwise.
 ///
 /// # Errors
-/// The [`js_jobs::JobStoreError`] of a read of a probed host's allocations.
+/// The [`js_jobs::JobStoreError`] of a read of the store's clock or of a probed host's
+/// allocations.
 fn held_back(
     jobs: &ServerJobs,
     live: &BTreeMap<HostId, NodeRow>,
-    now: StoreTime,
 ) -> Result<BTreeMap<HostId, Admit>, js_jobs::JobStoreError> {
+    let now = jobs.now()?;
     let mut held = BTreeMap::new();
     for (host, row) in live {
         let streak = &row.record.state.starts;
@@ -278,8 +279,7 @@ impl Agents {
         let taints = jobs.host_taints().map_err(|error| error.to_string())?;
         let marks = jobs.host_marks().map_err(|error| error.to_string())?;
         let unclean = jobs.unclean_nodes().map_err(|error| error.to_string())?;
-        let now = jobs.now().map_err(|error| error.to_string())?;
-        let held_back = held_back(jobs, &live, now).map_err(|error| error.to_string())?;
+        let held_back = held_back(jobs, &live).map_err(|error| error.to_string())?;
         let stored = self
             .store
             .scan_stored()
