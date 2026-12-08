@@ -291,7 +291,7 @@ pub use memory_retry::{
 };
 pub use node::{
     AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Orphan,
-    Retire, SessionDigest,
+    Retire, SessionDigest, StartStreak,
 };
 pub use queue::{JobEvent, MAX_JOB_EVENTS, QueueTrail};
 pub use record::{

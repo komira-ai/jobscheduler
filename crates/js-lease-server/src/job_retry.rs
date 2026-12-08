@@ -46,7 +46,7 @@
 use std::time::Duration;
 
 use js_jobs::{
-    AttemptRecord, Booked, HostMemoryRetry, JobEnd, JobRecord, JobState, JobStoreError,
+    AttemptRecord, Booked, HostMemoryRetry, JobEnd, JobId, JobRecord, JobState, JobStoreError,
     MemoryRetry, StartFailure, host_memory_retry, memory_retry,
 };
 use js_types::{AttemptEnd, Decision, RetryPolicy, decide};
@@ -107,6 +107,26 @@ fn start_failed(failure: StartFailure, code: &str) -> AttemptEnd {
             code: code.to_owned(),
         },
     }
+}
+
+/// Whether `end` is a start its host refused for a cause of the host ([`crate::host_starts`]):
+/// a start failure that a policy of every attempt would retry. A start refused for the job's own
+/// fault, which every host would refuse, is not; nor is a start refused for capacity, nor one of
+/// the refusals that send a job back to the queue by design, even when it ends the job (its
+/// bound spent, or a cancel asked for, [`crate::job_held::requeues_by_design`]), nor any end of a
+/// job that started (`job` is the job's id, which the decision reads).
+pub(crate) fn host_refused(end: &JobEnd, job: &JobId) -> bool {
+    let start = match end {
+        JobEnd::FailedToStart(_) => true,
+        JobEnd::Refused { detail, .. } => !crate::job_held::requeues_by_design(detail),
+        _ => false,
+    };
+    let every = RetryPolicy {
+        max_attempts: u32::MAX,
+        initial_backoff: None,
+        max_backoff: None,
+    };
+    start & (decide(&every, &attempt_end(end), 1, job) != Decision::End)
 }
 
 /// What follows the current attempt of `job` when it ends as `end` (see the module docs):

@@ -36,9 +36,10 @@
 //!   more and is answered from the rows as they stand.
 //! - **The listing flags are the row's**: whether the first listing since the hello is still
 //!   to be applied, whether the last listing was clean, and for an agent that sends no sequence
-//!   how many applied beats in a row left out each confirmed container. The beat that applies
-//!   the listing writes them at the version it wrote ([`settle`]); when a newer beat moved the
-//!   row first, that beat's own write stands.
+//!   how many applied beats in a row left out each confirmed container, and the host's start
+//!   streak ([`crate::host_starts`]). The beat that applies the listing writes them at the
+//!   version it wrote ([`settle`]); when a newer beat moved the row first, that beat's own write
+//!   stands.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -57,7 +58,9 @@ use tracing::warn;
 use super::{Refused, STATE_WRITE_FAILED};
 use crate::admit::reports_silence_bound;
 use crate::agents::{Agents, taints};
+use crate::host_starts::{self, StartSign};
 use crate::job_store::ServerJobs;
+use crate::metrics::MetricsSink;
 use crate::util::blocking;
 
 /// Puts what the store holds of `host` into the registry before its hello is judged, its
@@ -330,26 +333,37 @@ fn reading(load: &NodeLoad) -> LoadReading {
 
 /// Records in `row`, at the version the beat wrote, what its applied listing left: the first
 /// listing since the hello is applied, whether the listing was `clean`, the confirmed
-/// containers `missing` left out by applied beats in a row, and the host's `orphans`. When a
-/// newer beat or hello moved the row first, nothing is written, and that one's own write
-/// stands. A write that fails is logged: the flag stays as it was, and the next beat's listing
-/// (the agent's whole account) is judged as the first again.
+/// containers `missing` left out by applied beats in a row, the host's `orphans`, and its start
+/// streak after the starts the listing showed (`signs`, [`host_starts::after`] at the beat's
+/// time, the row's `heard_at`). When a newer beat or hello moved the row first, nothing is
+/// written, and that one's own write stands. A write that fails is logged: the flag stays as it
+/// was, and the next beat's listing (the agent's whole account) is judged as the first again;
+/// the starts it showed are then not counted. A change of the streak that was written is
+/// logged and counted to `metrics` ([`host_starts::tell`]).
 pub(super) fn settle(
     jobs: &ServerJobs,
     row: &NodeRow,
     clean: bool,
     (missing, orphans): (BTreeMap<JobId, u32>, BTreeMap<String, Orphan>),
+    (signs, metrics): (&[StartSign], &dyn MetricsSink),
 ) {
+    let (before, now) = (row.record.state.starts, row.record.heard_at);
+    let starts = host_starts::after(before, signs, now);
     let state = NodeState {
         first_listing_pending: false,
         last_listing_clean: clean,
         missing_in_a_row: missing,
         orphans,
+        starts,
         ..row.record.state.clone()
     };
-    if let Err(error) = jobs.settle_node(row, state) {
-        let host = &row.record.host;
-        warn!(%error, %host, "a heartbeat's listing flags could not be written to its host's row");
+    let host = &row.record.host;
+    match jobs.settle_node(row, state) {
+        Ok(Some(_)) => host_starts::tell(host, (&before, &starts), now, metrics),
+        Ok(None) => {}
+        Err(error) => {
+            warn!(%error, %host, "a heartbeat's listing flags could not be written to its host's row");
+        }
     }
 }
 

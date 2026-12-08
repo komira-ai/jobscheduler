@@ -504,6 +504,34 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   memory runs under the same job id, so it writes the job's outputs again into the same output mount: kbf's put directory of the
   killed attempt is the one the next attempt writes, which kbf must allow, as it must for any later retry it asks for.
 
+### 3.10 A host whose starts all fail
+
+A start the agent refuses ends at once, and its allocation is freed within two beats. A host whose agent refuses every start therefore
+always reads as the emptiest host, and it wins most placements while the hosts that run their jobs are busy. The 15-minute bar of
+section 3.5 keeps each retried job off it, but every new job, and every job a client runs again under a new id, is still offered to it.
+So the server holds such a host back (`crates/js-lease-server/src/host_starts.rs`):
+
+- **What counts.** The results the host itself lists. A start refused for a cause of the host counts against it: a refusal that a
+  policy of every attempt would retry (no code, a code the server does not know, `input-unavailable` and the like). A refusal for the
+  job's own fault (the codes of section 3.3 that never retry) does not, since every host would give it. Nor does a refusal that sends
+  the job back to the queue by design (`host-held`, `no-capacity`, `bundle-pending`, `input-unavailable: provider-wait`), which has
+  bounds and bars of its own, even when it ends the job (its bound spent, or a cancel asked for). A job the listing moves to running, from placed or starting, clears the count: the host started it,
+  whatever it then exits with. A job's own failure is never a start failure.
+- **Where it is kept.** In the host's `node/` row (`starts`: the refusals in a row since its last start, the probes refused, and the
+  next probe time on the store's clock), written by the beat that applied the listing. Every server reads the same row, so a host held
+  back is held back for every pass, and a server's restart forgets nothing. A hello keeps it.
+- **Held back.** After 3 refusals in a row, no pass offers the host until its probe time, 30 s after the refusal that held it back.
+- **Probed.** From its probe time a pass offers the host for one job, and offers it nothing while a job placed there at or after that
+  time holds an allocation (the probe). A probe refused sets the next probe time later: 60 s, then 120 s, 240 s and at most 300 s after
+  the refusal. A refusal before the probe time (a job placed before the host was held back) is counted and moves nothing. So a
+  held-back host is sent at most one job per wait, and at most one every 5 minutes once the waits have grown. A probe that ends with
+  no counted refusal (sent back to the queue by design, or cancelled) frees its allocation and moves no probe time, so the next pass
+  may send another: such a host answers, and only a counted refusal or a start says whether it can start a job.
+- **Recovered.** A probe that starts clears the count, and the host takes placements as any other again. No cordon, no operator step.
+- **What an operator sees.** A warning when the host is held back and when a probe is refused (with the wait to the next one), an info
+  line when it takes placements again, and `js_host_start_streak_total{host, change}` with `change` one of `held-back`,
+  `probe-refused`, `recovered`. `js_agent_start_refusals_total{host, code}` still counts every refusal.
+
 ## 4. API, configuration and metrics
 
 - **No new refusal code.** Every new check at submit is an invalid-argument error, because none of them is a fault of capacity or of
@@ -512,6 +540,7 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
   address rule of section 5.3.
 - **Metrics.** `js_job_retries_total{outcome}` (outcome: `start-failed`, `host-lost`, `memory` or `host-memory`), `js_job_attempts_exhausted_total`,
   `js_callback_deliveries_total{result}` and `js_callback_pending`.
+- **Host start streak.** `js_host_start_streak_total{host, change}` (section 3.10).
 - **Gateway.** No new route: the fields ride on `POST /v1/jobs`, `GET /v1/jobs/{job_id}` and `GET /v1/jobs/{job_id}/logs` (the new
   `attempt` query parameter). The schema test's word filter (`CAPACITY_WORDS` in `crates/js-proto/tests/schema.rs`) refuses none of the
   new names.

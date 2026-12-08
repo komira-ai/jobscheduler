@@ -23,6 +23,7 @@ use super::*;
 use crate::agent_api::job_rig::{OneClock, tables_on};
 use crate::clock::SharedClock;
 use crate::job_store::ServerIds;
+use crate::metrics::NoMetrics;
 
 #[path = "agent_api_rows_beat_tests.rs"]
 mod beat;
@@ -750,7 +751,13 @@ fn settle_writes_the_flags_at_the_version_the_beat_wrote() {
     assert!(row.record.state.first_listing_pending);
 
     let missing = BTreeMap::from([(job("job-a"), 1)]);
-    settle(&jobs, &row, false, (missing.clone(), BTreeMap::new()));
+    settle(
+        &jobs,
+        &row,
+        false,
+        (missing.clone(), BTreeMap::new()),
+        (&[], &NoMetrics),
+    );
     let state = world.row("host-a").record.state;
     assert!(!state.first_listing_pending);
     assert!(!state.last_listing_clean);
@@ -759,12 +766,24 @@ fn settle_writes_the_flags_at_the_version_the_beat_wrote() {
     // A newer beat moved the row: this settle, of the version it wrote before, writes nothing.
     let newer = applied(2);
     assert_ne!(newer.version, row.version);
-    settle(&jobs, &row, true, (BTreeMap::new(), BTreeMap::new()));
+    settle(
+        &jobs,
+        &row,
+        true,
+        (BTreeMap::new(), BTreeMap::new()),
+        (&[], &NoMetrics),
+    );
     assert_eq!(world.row("host-a"), newer);
 
     // A failed write leaves the flags as they were.
     world.store.fail_after(0);
-    settle(&jobs, &newer, true, (BTreeMap::new(), BTreeMap::new()));
+    settle(
+        &jobs,
+        &newer,
+        true,
+        (BTreeMap::new(), BTreeMap::new()),
+        (&[], &NoMetrics),
+    );
     assert_eq!(world.row("host-a"), newer);
 }
 

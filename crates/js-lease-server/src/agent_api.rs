@@ -529,7 +529,8 @@ async fn serve_jobs(
             // own (design section 8, row 37), on whichever server places.
             if let Ok((served, _)) = &served {
                 let left = (served.missing.clone(), served.orphans.clone());
-                rows::settle(&inputs.jobs, row, served.clean, left);
+                let starts = (served.starts.as_slice(), metrics);
+                rows::settle(&inputs.jobs, row, served.clean, left, starts);
             }
             served
         };
@@ -603,6 +604,7 @@ fn rows_answer(
         unknown_jobs: unknown.into_keys().collect(),
         orphans: BTreeMap::new(),
         judged,
+        starts: Vec::new(),
     })
 }
 

@@ -69,6 +69,10 @@ pub struct OpenHost {
     /// on the host; a job that books the whole host is not held to it. Empty, the default:
     /// every provider its hello reports serves.
     pub providers_down: BTreeSet<String>,
+    /// The most jobs a pass may place on the host: a host its server holds back for its
+    /// refused starts is offered for one, its probe. `None`, the default: as many as its room
+    /// takes.
+    pub start_limit: Option<u32>,
 }
 
 /// What a job of `booked` books on a host whose agent books `quota_disk_bytes` for a job that
@@ -130,12 +134,20 @@ impl Line {
 #[derive(Debug, Clone, Default)]
 pub struct Room {
     lines: BTreeMap<HostId, Line>,
+    /// For each open host offered with a start limit ([`OpenHost::start_limit`]), the jobs the
+    /// pass may still place on it.
+    starts_left: BTreeMap<HostId, u32>,
 }
 
 impl Room {
     /// The ledger of the hosts `open`, each with the sum of the allocations of `live` that book
-    /// on it (those whose step is booked or releasing, as the store sums them).
+    /// on it (those whose step is booked or releasing, as the store sums them), and the jobs a
+    /// host offered with a start limit may take.
     pub fn of(open: &BTreeMap<HostId, OpenHost>, live: &[AllocationRecord]) -> Self {
+        let starts_left = open
+            .iter()
+            .filter_map(|(host, offer)| Some((host.clone(), offer.start_limit?)))
+            .collect();
         let mut lines: BTreeMap<HostId, Line> = open
             .iter()
             .filter_map(|(host, offer)| {
@@ -156,30 +168,39 @@ impl Room {
                 line.booking = plus(line.booking, &allocation.booked);
             }
         }
-        Self { lines }
+        Self { lines, starts_left }
+    }
+
+    /// Whether the pass may place another job on `host` by its start limit: a host offered with
+    /// none always may.
+    fn may_start(&self, host: &HostId) -> bool {
+        self.starts_left.get(host).is_none_or(|left| *left > 0)
     }
 
     /// Whether `host` has room for `booked`, as the store's capacity check reads it (with the
-    /// memory capacity of a host whose memory the walk judges, [`Room::judge_memory`]); a host
-    /// with no capacity always has.
+    /// memory capacity of a host whose memory the walk judges, [`Room::judge_memory`]), and may
+    /// take another job by its start limit; a host with no capacity always has room.
     pub fn fits(&self, host: &HostId, booked: Booked) -> bool {
-        self.lines.get(host).is_none_or(|line| {
-            let booked = on_host(booked, line.quota_disk_bytes);
-            line.held_to().has_room(&line.booking, &booked)
-        })
+        self.may_start(host)
+            & self.lines.get(host).is_none_or(|line| {
+                let booked = on_host(booked, line.quota_disk_bytes);
+                line.held_to().has_room(&line.booking, &booked)
+            })
     }
 
     /// Whether `host` has room for `booked` on every axis but its CPU, which the caller judges
-    /// (a host that books by CPU curve); a host with no capacity always has.
+    /// (a host that books by CPU curve), and may take another job by its start limit; a host
+    /// with no capacity always has room.
     pub fn fits_without_cpu(&self, host: &HostId, booked: Booked) -> bool {
-        self.lines.get(host).is_none_or(|line| {
-            let booked = on_host(booked, line.quota_disk_bytes);
-            let capacity = Capacity {
-                cpu_millis: u64::MAX,
-                ..line.held_to()
-            };
-            capacity.has_room(&line.booking, &booked)
-        })
+        self.may_start(host)
+            & self.lines.get(host).is_none_or(|line| {
+                let booked = on_host(booked, line.quota_disk_bytes);
+                let capacity = Capacity {
+                    cpu_millis: u64::MAX,
+                    ..line.held_to()
+                };
+                capacity.has_room(&line.booking, &booked)
+            })
     }
 
     /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it slot by slot
@@ -200,16 +221,18 @@ impl Room {
     }
 
     /// Whether `host` has room for `booked` on every axis but its memory, which the memory shadow
-    /// judges by its own projection; a host with no capacity always has.
+    /// judges by its own projection, and may take another job by its start limit; a host with no
+    /// capacity always has room.
     pub(crate) fn fits_without_memory(&self, host: &HostId, booked: Booked) -> bool {
-        self.lines.get(host).is_none_or(|line| {
-            let booked = on_host(booked, line.quota_disk_bytes);
-            let capacity = Capacity {
-                memory_bytes: u64::MAX,
-                ..line.capacity
-            };
-            capacity.has_room(&line.booking, &booked)
-        })
+        self.may_start(host)
+            & self.lines.get(host).is_none_or(|line| {
+                let booked = on_host(booked, line.quota_disk_bytes);
+                let capacity = Capacity {
+                    memory_bytes: u64::MAX,
+                    ..line.capacity
+                };
+                capacity.has_room(&line.booking, &booked)
+            })
     }
 
     /// The memory `host` can book, which a placement on it is held to; `None` for a host with no
@@ -257,8 +280,11 @@ impl Room {
         })
     }
 
-    /// Adds a placement of `booked` on `host` to its sum.
+    /// Adds a placement of `booked` on `host` to its sum, and takes one from its start limit.
     pub fn add(&mut self, host: &HostId, booked: Booked) {
+        if let Some(left) = self.starts_left.get_mut(host) {
+            *left = left.saturating_sub(1);
+        }
         if let Some(line) = self.lines.get_mut(host) {
             let booked = on_host(booked, line.quota_disk_bytes);
             line.booking = plus(line.booking, &booked);

@@ -87,6 +87,27 @@ pub struct NodeState {
     /// here with their age until the host stops listing them, and the host takes no job while
     /// it lists one. Empty for a row a build from before the field wrote.
     pub orphans: BTreeMap<String, Orphan>,
+    /// The starts the host's agent refused for a cause of the host, in a row since it last
+    /// started a job, and when the host may next be sent one ([`StartStreak`]). A hello keeps
+    /// it; the default (none refused) for a row a build from before the field wrote.
+    pub starts: StartStreak,
+}
+
+/// The starts a host's agent refused in a row for a cause of the host, as its row keeps them
+/// ([`NodeState::starts`]): what the server reads to stop treating a host whose starts all fail
+/// as free room. The server decides what counts and when the host is held back; the row only
+/// keeps the count and the time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StartStreak {
+    /// The starts refused for a cause of the host since the host last moved a job to running;
+    /// 0 for a host that started its last job, or was never sent one.
+    pub failed: u32,
+    /// Of those, the ones refused at or after the probe time while the server held the host
+    /// back: its probes that were refused, each of which makes the next wait longer.
+    pub probes: u32,
+    /// When the host may next be sent a job, on the store's clock, while the server holds it
+    /// back; `None` while it does not.
+    pub next_probe: Option<StoreTime>,
 }
 
 /// A job a host lists that the store holds no record of, as the host's row keeps it

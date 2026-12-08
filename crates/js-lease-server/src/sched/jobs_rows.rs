@@ -22,6 +22,12 @@
 //! Each open host carries the mount providers its agent reports down, as this server's
 //! registry holds them ([`js_registry::Registry::providers_down`]), so that a job naming one is
 //! not placed there: a host held by another server's registry carries none.
+//!
+//! A host whose row says its agent refused its last starts for a cause of the host is held back
+//! ([`crate::host_starts`]): before its probe time it is not offered; from then it is offered
+//! for one job ([`OpenHost::start_limit`]), and only while it holds no live allocation made at or
+//! after that time, so the probe a pass placed keeps every later pass from placing another until
+//! its result moves the probe time on or clears the streak.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +38,7 @@ use js_jobs::{Capacity, HOST_JOB_TAINT, HostTaint, JobId, NodeRow};
 use js_registry::{Binding, HostState, HostView, quota_default};
 use js_sched::ceiling::ceiling_of;
 use js_sched_placer::place::SchedPlacer;
+use js_state::StoreTime;
 use js_types::{HostId, Shape, Timestamp};
 
 use super::engine::jobs::{OpenHost, open_to_jobs};
@@ -39,6 +46,7 @@ use super::rank::rank;
 use crate::admit::{reports_host_jobs, reports_load_admission, reports_start_fence};
 use crate::agents::Agents;
 use crate::config::CpuSlack;
+use crate::host_starts::{self, Admit};
 use crate::job_store::ServerJobs;
 
 /// What a pass offers: the open hosts, the hosts heard from (whose marks of whole-host jobs
@@ -79,6 +87,9 @@ pub(crate) struct RowsRead {
     unclean: BTreeSet<HostId>,
     /// The bindings the store holds (none in file mode).
     stored: BTreeMap<HostId, Binding>,
+    /// The live rows' hosts that their start streak holds back ([`held_back`]), each with how
+    /// a pass may offer it: not at all ([`Admit::HeldBack`]) or for one job ([`Admit::Probe`]).
+    held_back: BTreeMap<HostId, Admit>,
 }
 
 /// What a host of `shape` can book under load admission: the shape it is booked at (what it
@@ -112,6 +123,39 @@ pub(super) fn booked_capacity(shape: &Shape, claim: Option<&Shape>) -> Capacity 
         disk_bytes: least(booked.disk_bytes(), offered.map(|r| r.disk_bytes())),
         accelerators: least(booked.gpus(), offered.map(|r| r.gpus())),
     }
+}
+
+/// The hosts of the `live` rows whose start streak holds them back at `now`, on the store's
+/// clock ([`host_starts::admit`]), each with how a pass may offer it: a host whose probe time
+/// has come is a probe only while it holds no live allocation made at or after that time (the
+/// probe a pass already placed), and is held back otherwise.
+///
+/// # Errors
+/// The [`js_jobs::JobStoreError`] of a read of a probed host's allocations.
+fn held_back(
+    jobs: &ServerJobs,
+    live: &BTreeMap<HostId, NodeRow>,
+    now: StoreTime,
+) -> Result<BTreeMap<HostId, Admit>, js_jobs::JobStoreError> {
+    let mut held = BTreeMap::new();
+    for (host, row) in live {
+        let streak = &row.record.state.starts;
+        let admit = match host_starts::admit(streak, now) {
+            Admit::Open => continue,
+            Admit::HeldBack => Admit::HeldBack,
+            Admit::Probe => {
+                let since = streak.next_probe.unwrap_or(StoreTime::ZERO);
+                let probing = jobs.live_on(host)?;
+                let sent = probing.iter().any(|(made, _)| made.created_at >= since);
+                match sent {
+                    true => Admit::HeldBack,
+                    false => Admit::Probe,
+                }
+            }
+        };
+        held.insert(host.clone(), admit);
+    }
+    Ok(held)
 }
 
 /// What the pass knows of one host before it is offered: the shape it is held to, its claim,
@@ -234,6 +278,8 @@ impl Agents {
         let taints = jobs.host_taints().map_err(|error| error.to_string())?;
         let marks = jobs.host_marks().map_err(|error| error.to_string())?;
         let unclean = jobs.unclean_nodes().map_err(|error| error.to_string())?;
+        let now = jobs.now().map_err(|error| error.to_string())?;
+        let held_back = held_back(jobs, &live, now).map_err(|error| error.to_string())?;
         let stored = self
             .store
             .scan_stored()
@@ -246,6 +292,7 @@ impl Agents {
             marks: marks.into_keys().collect(),
             unclean,
             stored: stored.unwrap_or_default(),
+            held_back,
         });
         *self
             .rows_read
@@ -264,6 +311,7 @@ impl Agents {
             marks,
             unclean,
             stored,
+            held_back,
             ..
         } = read;
         // The registry's bindings are the newest of the hosts it holds.
@@ -317,6 +365,8 @@ impl Agents {
             };
             let closed = taints.contains_key(host) | marks.contains(host) | bound_taint;
             let closed = closed | unclean.contains(host);
+            let admit = held_back.get(host).copied().unwrap_or(Admit::Open);
+            let closed = closed | (admit == Admit::HeldBack);
             let here = view.is_none_or(|view| open_here(view, now, row.is_some()));
             if !(seen.open & !closed & here) {
                 continue;
@@ -345,6 +395,7 @@ impl Agents {
                 quota_disk_bytes: capabilities.and_then(quota_default),
                 start_fence: capabilities.is_some_and(reports_start_fence),
                 providers_down: down.remove(host).unwrap_or_default(),
+                start_limit: (admit == Admit::Probe).then_some(1),
             };
             offered.open.insert(host.clone(), offer);
         }

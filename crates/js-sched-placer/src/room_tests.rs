@@ -361,3 +361,42 @@ fn a_host_out_of_memory_by_its_bookings_has_a_booked_memory_refusal_and_no_other
         ))
     );
 }
+
+/// Asserts that a host offered with a start limit takes that many placements and then no more,
+/// whatever room it has, on each way a walk asks (with and without its CPU, and without its
+/// memory, as the memory shadow asks), while a host
+/// offered with none takes as many as its room holds; a host with a limit and no capacity is
+/// held to its limit too. Catches a held-back host offered for one probe job that a pass fills
+/// with every job that fits.
+#[test]
+fn a_host_offered_with_a_start_limit_takes_that_many_jobs() {
+    let roomy = capacity(64_000, 64 * GIB, 64 * GIB);
+    let limited = OpenHost {
+        start_limit: Some(1),
+        ..offer(roomy, false)
+    };
+    let bare = OpenHost {
+        start_limit: Some(1),
+        ..OpenHost::default()
+    };
+    let open = BTreeMap::from([
+        (host("a"), limited),
+        (host("b"), offer(roomy, false)),
+        (host("c"), bare),
+    ]);
+    let mut room = Room::of(&open, &[]);
+    let job = shape(1000, GIB, GIB);
+    for name in ["a", "b", "c"] {
+        assert!(room.fits(&host(name), job), "{name} before a placement");
+        assert!(room.fits_without_cpu(&host(name), job), "{name}");
+        assert!(room.fits_without_memory(&host(name), job), "{name}");
+        room.add(&host(name), job);
+    }
+    assert!(!room.fits(&host("a"), job));
+    assert!(!room.fits_without_cpu(&host("a"), job));
+    assert!(!room.fits_without_memory(&host("a"), job));
+    assert!(!room.fits(&host("c"), job));
+    assert!(room.fits(&host("b"), job));
+    room.add(&host("a"), job);
+    assert!(!room.fits(&host("a"), job), "a limit spent stays spent");
+}

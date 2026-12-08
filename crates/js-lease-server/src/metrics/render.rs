@@ -281,6 +281,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     callbacks(&mut out, recorder);
     refusals(&mut out, recorder);
     start_refusals(&mut out, recorder);
+    recorder.streaks.render(&mut out);
     bodies_too_large(&mut out, recorder);
     unknown(&mut out, recorder);
     acquires(&mut out, recorder);
