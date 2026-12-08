@@ -223,6 +223,7 @@ pub(crate) fn queue_job(scratch: &Scratch, id: &str) {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     };
     let new = NewJob {
         id: Some(JobId::parse(id).unwrap()),

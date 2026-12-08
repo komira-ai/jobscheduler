@@ -93,7 +93,7 @@ pub(super) fn live(
         disk_bytes: 0,
         accelerators: 0,
     };
-    engine.take_job(&job, &on, booked, Vec::new());
+    engine.take_job(&job, &on, booked, Vec::new(), false);
     let mut bits = [0u8; 16];
     let bytes = name.as_bytes();
     bits[..bytes.len().min(16)].copy_from_slice(&bytes[..bytes.len().min(16)]);

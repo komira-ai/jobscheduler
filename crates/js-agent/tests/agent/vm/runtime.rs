@@ -167,7 +167,7 @@ fn a_third_vm_is_refused_and_a_new_one_runs_once_one_ends() {
     driver.wait_for(&vm("run-b"), Step::Exec);
     assert_eq!(rt.slots().free(), 0);
 
-    let refused = rt.check_vm().unwrap_err();
+    let refused = rt.check_vm("").unwrap_err();
     assert_eq!(refused.code, refusal::NO_CAPACITY);
     assert_eq!(refused.why, NoVmSlot.to_string());
     let third = rt.create_and_start(&spec("run-c", &["c"])).unwrap_err();
@@ -181,7 +181,7 @@ fn a_third_vm_is_refused_and_a_new_one_runs_once_one_ends() {
     driver.finish(&vm("run-a"));
     assert_eq!(ended(&mut rt, &driver, &a), exited(0));
     rt.remove(&a).unwrap();
-    assert_eq!(rt.check_vm(), Ok(()));
+    assert_eq!(rt.check_vm(""), Ok(()));
     let c = rt.create_and_start(&spec("run-c", &["c"])).unwrap();
     driver.wait_for(&vm("run-c"), Step::Exec);
     assert_eq!(driver.peak(), 2);
@@ -542,6 +542,7 @@ fn sized() -> VmPlatform {
         allowance_mib: 64,
         min_guest_mib: 256,
         cgroups: None,
+        store: None,
     }
 }
 

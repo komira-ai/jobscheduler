@@ -33,7 +33,7 @@ fn life(dir: &Scratch, driver: Option<&Arc<FakeDriver>>) -> (Lifecycle, FakeRunt
 }
 
 /// A job start of `job_id`, as the server's JSON says it, with `extra` over it.
-fn start_of(job_id: &str, extra: &Value) -> Command {
+pub(super) fn start_of(job_id: &str, extra: &Value) -> Command {
     let mut body = json!({
         "job_id": job_id,
         "allocation_id": format!("alloc-{job_id}"),
@@ -56,7 +56,7 @@ fn vm_start(job_id: &str) -> Command {
 }
 
 /// The listing of `job_id`.
-fn listing(life: &Lifecycle, job_id: &str) -> HeldJob {
+pub(super) fn listing(life: &Lifecycle, job_id: &str) -> HeldJob {
     let jobs = life.held_jobs().into_iter();
     jobs.into_iter().find(|job| job.job_id == job_id).unwrap()
 }
@@ -64,7 +64,11 @@ fn listing(life: &Lifecycle, job_id: &str) -> HeldJob {
 /// Steps the lifecycle until `job_id` has a result, once its VM's thread has reported the
 /// end (the driver was asked to stop the VM); the cleanup after it takes a bounded number
 /// of steps.
-fn result_of(life: &mut Lifecycle, driver: &FakeDriver, job_id: &str) -> js_agent_wire::JobResult {
+pub(super) fn result_of(
+    life: &mut Lifecycle,
+    driver: &FakeDriver,
+    job_id: &str,
+) -> js_agent_wire::JobResult {
     driver.wait_for(&vm(job_id), Step::Stop);
     for _ in 0..8 {
         life.step();
@@ -76,7 +80,7 @@ fn result_of(life: &mut Lifecycle, driver: &FakeDriver, job_id: &str) -> js_agen
 }
 
 /// The refusal `job_id` was answered with.
-fn refused(events: &[Event], job_id: &str) -> (&'static str, String) {
+pub(super) fn refused(events: &[Event], job_id: &str) -> (&'static str, String) {
     let found = events.iter().find_map(|event| match event {
         Event::Refused { run_id, code, why } if run_id == job_id => Some((*code, why.clone())),
         _ => None,

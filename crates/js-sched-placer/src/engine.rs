@@ -63,6 +63,8 @@ pub mod jobs;
 mod jobs_backfill;
 #[path = "jobs_oldest.rs"]
 pub mod jobs_oldest;
+#[path = "jobs_request.rs"]
+mod jobs_request;
 #[path = "jobs_retry.rs"]
 mod jobs_retry;
 #[path = "jobs_seen.rs"]
@@ -522,19 +524,20 @@ impl Engine {
 }
 
 /// The recovered operation named `key` that stands for a booking of `booked` on `host`, the
-/// whole host when `whole`, numbered as `placed` says: charged its CPU and memory as it books
+/// whole host when `whole`, numbered as `placed` says, a lease of `kind` (a VM job's is
+/// [`LeaseKind::Vm`], whose `booked` holds its VM slot): charged its CPU and memory as it books
 /// them.
 fn recovered_as(
     placed: Placed,
     host: &HostId,
-    key: WorkKey,
+    (key, kind): (WorkKey, LeaseKind),
     (booked, whole): (js_types::sched::Resources, bool),
 ) -> Recovered {
     let number = placed.operation.0;
     let request = Request {
         key,
         qos: Qos::Batch,
-        kind: LeaseKind::Action,
+        kind,
         resources: booked,
         needs: js_caps::Request::default(),
         hermetic: false,
@@ -716,7 +719,7 @@ mod tests {
                 disk_bytes: 0,
                 accelerators: 0,
             };
-            engine.take_job(&job, &b, booked, Vec::new());
+            engine.take_job(&job, &b, booked, Vec::new(), false);
         }
         (engine, b)
     }
@@ -823,7 +826,7 @@ mod tests {
                 disk_bytes: 0,
                 accelerators: 0,
             };
-            engine.take_job(&job, &b, booked, Vec::new());
+            engine.take_job(&job, &b, booked, Vec::new(), false);
         }
         engine.heard(&b, Some(&measured(1, 0, GIB)), at(5_000));
         engine.heard(&b, Some(&measured(2, 9_000, GIB)), at(10_000));

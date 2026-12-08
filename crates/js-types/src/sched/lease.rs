@@ -63,7 +63,10 @@ pub enum LeaseKind {
     /// The whole machine: every core, byte and GPU of the worker, with no other lease
     /// beside it.
     WholeMachine,
-    /// A macOS guest VM. Planned: no front accepts it. The agent's VM backend is built.
+    /// A guest VM of its own: its CPUs and memory booked in full, plus one of the worker's VM
+    /// slots ([`Resources::vms`](crate::sched::Resources::vms)). The job service places a job
+    /// that runs in a VM (`runtime = vm`) as this kind, on a worker that reports the `vm`
+    /// driver, a free VM slot and the job's guest image.
     Vm,
 }
 

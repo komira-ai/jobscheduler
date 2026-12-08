@@ -117,6 +117,7 @@ fn beat_under(
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits,
     };

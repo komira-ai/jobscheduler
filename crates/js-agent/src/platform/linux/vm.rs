@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use js_agent_wire::Hello;
 
 use crate::vm::check::{VmHostFacts, start_check};
-use crate::vm::{VmSettings, report, schedulable_slots};
+use crate::vm::{VM_IMAGE_CAPABILITY, VmSettings, report, schedulable_slots, store_image};
 
 /// The VM flags of the Linux build, flattened into [`super::Flags`].
 #[derive(Debug, clap::Args)]
@@ -18,8 +18,10 @@ pub struct VmFlags {
     /// the `js-vmm` binary, started as `js-vmm lease --store <dir>`, as root, once for each VM,
     /// to make and drive the VMs: Firecracker microVMs started through the jailer. A VM start
     /// then runs in a fresh VM and is destroyed when it ends, as many at once as the host has
-    /// schedulable whole CPUs, and the hello reports `vm.slots`, `vm.max_cpus` and
-    /// `vm.max_mem_gib`. The backend is offered only when the host passes the start check
+    /// schedulable whole CPUs, and the hello reports `vm.slots`, `vm.max_cpus`,
+    /// `vm.max_mem_gib` and `vm.image` (the image in `--vm-store`'s `base`, as
+    /// `<name>@sha256:<hex>`: its manifest's name and the SHA-256 of the manifest file). A VM
+    /// start for another image is refused `image-unavailable`. The backend is offered only when the host passes the start check
     /// (`/dev/kvm` answering API version 12, the cgroup version 2 controllers `memory`, `cpu`
     /// and `pids` offered to the agent's unit, the binaries of `--vm-store`'s `bin` matching
     /// their manifest, the user `jsvm`, and no cgroup named `firecracker`); when it does not,
@@ -28,7 +30,8 @@ pub struct VmFlags {
     /// not with `--no-jobs` or `--allow-container-engine`.
     #[arg(long, value_name = "PATH")]
     pub vm_driver: Option<PathBuf>,
-    /// The directory of the VM backend: `base/` holds the guest image, `bin/` the
+    /// The directory of the VM backend: `base/` holds the guest image (`vmlinux`, `rootfs.ext4` and
+    /// `manifest.json`), `bin/` the
     /// `firecracker` and `jailer` binaries and their `manifest.json` (the SHA-256 of each),
     /// `runs/` each run's disks and `jail/` the jailer's chroots. Needs `--vm-driver`.
     #[arg(long, value_name = "DIR")]
@@ -78,12 +81,25 @@ pub(super) fn offer(
 }
 
 /// Puts the VM capabilities into `hello` when the backend is on (`vm`): one slot for each
-/// schedulable whole CPU of the shape the hello offers. With the backend off the hello has no
-/// `vm.*` key.
-pub(super) fn report_vm(hello: &mut Hello, vm: Option<&VmSettings>) {
-    if vm.is_some() {
-        let slots = schedulable_slots(hello.shape.cpu_millis);
-        report(hello, slots);
+/// schedulable whole CPU of the shape the hello offers, and `vm.image`, the reference of the
+/// image in the store (`<name>@sha256:<hex>`, [`store_image`]). A store whose manifest cannot
+/// be read or does not make a reference is reported without `vm.image`, and the warning line
+/// that says why comes back. With the backend off the hello has no `vm.*` key.
+pub(super) fn report_vm(hello: &mut Hello, vm: Option<&VmSettings>) -> Option<String> {
+    let vm = vm?;
+    let slots = schedulable_slots(hello.shape.cpu_millis);
+    report(hello, slots);
+    match store_image(vm.store()) {
+        Ok(image) => {
+            hello
+                .capabilities
+                .insert(VM_IMAGE_CAPABILITY.to_owned(), image.to_string());
+            None
+        }
+        Err(why) => Some(format!(
+            "--vm-store: no guest image is reported, so no VM job is sent \
+             here: {why}"
+        )),
     }
 }
 

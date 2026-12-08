@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -25,8 +25,10 @@ use std::time::Duration;
 
 use js_agent_wire::limits::{MAX_LOG_STREAM_LEN, MAX_WALL_MS};
 use js_agent_wire::{JobUsage, LogTail, refusal};
+use js_types::VmImage;
 use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
 
+use super::image::store_image;
 use super::lease::Lease;
 use super::{NoVmSlot, VM_SLOTS, VmSlot, VmSlots};
 use crate::cli_runtime::tail_of;
@@ -70,16 +72,22 @@ pub struct VmPlatform {
     pub min_guest_mib: u64,
     /// Where the lease cgroups are made; `None` makes none.
     pub cgroups: Option<VmCgroups>,
+    /// The VM store (`--vm-store`) whose image a start must name: its `base/manifest.json` is
+    /// read at each admission ([`super::image::store_image`]) and a start whose image has
+    /// another digest is refused. `None` (a Mac's) checks no image.
+    pub store: Option<PathBuf>,
 }
 
 impl VmPlatform {
-    /// The Mac's: [`VM_SLOTS`] slots, no allowance, no minimum guest and no cgroups.
+    /// The Mac's: [`VM_SLOTS`] slots, no allowance, no minimum guest, no cgroups and no image
+    /// check.
     pub fn mac() -> Self {
         Self {
             slots: VM_SLOTS,
             allowance_mib: 0,
             min_guest_mib: 0,
             cgroups: None,
+            store: None,
         }
     }
 }
@@ -273,6 +281,26 @@ fn life(
     };
     drop(slot);
     let _ = reports.send(Report::Destroyed(ended));
+}
+
+/// Whether the store at `store` holds the guest image `wanted` (by digest, whatever the name),
+/// read from its manifest now, so an image lost or replaced since the hello is seen.
+fn check_image(store: &Path, wanted: &str) -> Result<(), NativeRefusal> {
+    let unavailable = |why: String| NativeRefusal {
+        code: refusal::IMAGE_UNAVAILABLE,
+        why,
+    };
+    let wanted = VmImage::parse(wanted)
+        .map_err(|why| unavailable(format!("the start's image is not a guest image: {why}")))?;
+    let held = store_image(store)
+        .map_err(|why| unavailable(format!("this host's guest image is unavailable: {why}")))?;
+    match held.same_image(&wanted) {
+        true => Ok(()),
+        false => Err(unavailable(format!(
+            "this host does not hold the guest image {}",
+            wanted.digest()
+        ))),
+    }
 }
 
 /// The runtime of VM runs; see the [module](self).
@@ -488,7 +516,10 @@ impl Runtime for VmRuntime {
         names.into_iter().map(line).collect()
     }
 
-    fn check_vm(&self) -> Result<(), NativeRefusal> {
+    fn check_vm(&self, image: &str) -> Result<(), NativeRefusal> {
+        if let Some(store) = &self.platform.store {
+            check_image(store, image)?;
+        }
         match self.slots.free() {
             0 => Err(NativeRefusal {
                 code: refusal::NO_CAPACITY,

@@ -5,7 +5,8 @@
 //! and a request is placed by the capabilities the hosts reported. A pool without the
 //! setting (an agent or joined pool) places every host on its own shape, as before, but for
 //! the keys its agent reports in every pool: its accelerators, `os_version`, its memory cap,
-//! and a native job's Unix sockets and mounts (`unix-sockets`, `local-mounts`: the job API's
+//! a VM host's slots and guest image (`vm.slots`, `vm.image`), and
+//! a native job's Unix sockets and mounts (`unix-sockets`, `local-mounts`: the job API's
 //! `spec.native`), so a job that asks for them is placed on a Mac of a joined pool, as the
 //! farm's Macs are (`crates/js-blackbox/farm/pool-mac.toml`), whose agent reported both, and
 //! not on one whose agent reported less, where the scheduler names each key the host misses.
@@ -122,6 +123,37 @@ fn the_placer_is_told_the_capabilities_the_hello_reported_only_when_the_pool_pla
     let name = ProviderId::new("builders").unwrap();
     let plain = PoolConfig::new(name, class(), floor(), 4);
     assert_eq!(placed(plain), ["up a 8000 "]);
+}
+
+/// Asserts that the placer is told the `vm.slots` and `vm.image` a host's hello reported in a
+/// pool that does not place by hello as well as in one that does. The host reports 2 slots and
+/// one image. Catches a VM host of a joined pool told to the placer with no VM slot or image, so
+/// that no VM job is ever placed on it.
+#[test]
+fn the_vm_slots_and_image_a_hello_reported_reach_the_placer_in_a_pool_that_does_not_place_by_hello()
+{
+    let image = format!("base@sha256:{}", "ab".repeat(32));
+    let mut said = hello("a");
+    said.capabilities.insert("vm.slots".into(), "2".into());
+    said.capabilities.insert("vm.image".into(), image.clone());
+    let name = ProviderId::new("builders").unwrap();
+    let told = Arc::new(Shapes::default());
+    let (registry, _) = told_by(PoolConfig::new(name, class(), floor(), 4), &told);
+    say(&registry, &said);
+    assert_eq!(
+        told.said(),
+        [format!("up a 8000 vm.image={image},vm.slots=2")]
+    );
+
+    let told = Arc::new(Shapes::default());
+    let (registry, _) = told_by(by_hello(), &told);
+    say(&registry, &said);
+    let lines = told.said();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].ends_with(&format!("vm.image={image},vm.slots=2")),
+        "{lines:?}"
+    );
 }
 
 /// Catches: the reported value written over the pool's where both name a key (a pool that

@@ -6,6 +6,8 @@
 #[cfg(target_os = "macos")]
 mod agent;
 mod helper;
+#[cfg(target_os = "linux")]
+mod image;
 mod lifecycle;
 #[cfg(target_os = "linux")]
 mod linux;

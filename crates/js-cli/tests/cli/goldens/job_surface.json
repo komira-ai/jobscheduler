@@ -551,6 +551,44 @@
         "oneof": null,
         "repeated": false,
         "required": false
+      },
+      {
+        "doc": "What the job runs in. Unspecified: the host's own runtime, as container. With vm the job runs in a VM of its own: vm must be given, and image, layers, a GPU, the whole host and isolation host are refused (naming spec.vm, spec.image, spec.layers, spec.needs.gpus, spec.needs.wholeHost, spec.constraints.isolation); it is placed only on a host that reports vm.slots of at least 1 and its image in vm.image, and started there as a VM. It is part of the job a same-id resubmit is compared on. A server released before this field skips it, and vm with it, and refuses the job for its empty image; its answer's spec then has no runtime.",
+        "field": [
+          "spec",
+          "runtime"
+        ],
+        "kind": "Enum([(\"unspecified\", \"RUNTIME_UNSPECIFIED\"), (\"container\", \"RUNTIME_CONTAINER\"), (\"vm\", \"RUNTIME_VM\")])",
+        "name": "spec.runtime",
+        "oneof": null,
+        "repeated": false,
+        "required": false
+      },
+      {
+        "doc": "The guest image: NAME@sha256:HEX, NAME 1 to 56 bytes of a-z, 0-9, dot, underscore and dash starting with a letter or digit, HEX the 64 lower-case hex digits of the SHA-256 of the image's manifest. Required. The job is placed only on a host that reports an image of that digest (whatever its name) in vm.image; a host that no longer holds it refuses the start image-unavailable. Refused naming spec.vm.image otherwise.",
+        "field": [
+          "spec",
+          "vm",
+          "image"
+        ],
+        "kind": "Text",
+        "name": "spec.vm.image",
+        "oneof": null,
+        "repeated": false,
+        "required": false
+      },
+      {
+        "doc": "The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64. Refused naming spec.vm.outputs otherwise. Empty: none. Recorded and echoed; the copy itself is later work, and no output is copied yet.",
+        "field": [
+          "spec",
+          "vm",
+          "outputs"
+        ],
+        "kind": "Text",
+        "name": "spec.vm.outputs",
+        "oneof": null,
+        "repeated": true,
+        "required": false
       }
     ],
     "idempotency": "Unknown",

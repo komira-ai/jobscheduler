@@ -56,6 +56,7 @@ mod result_fields;
 pub(crate) mod rootfs_fields;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
+mod vm_fields;
 mod whole_fields;
 
 pub(crate) use attempt_fields::{decode_attempt_row, encode_attempt_row};
@@ -75,7 +76,7 @@ pub(crate) const FORMAT: u8 = 1;
 /// the attempts 69 to 73 in `attempt_fields`, the usage's CPU tags 60 to 62, the series 64 and 65
 /// and the usage's swap peak 74 in `result_fields`, the lost cause 75 in `lost_fields`, the
 /// memory after a kill at the job's own limit 77 in `memory_retry_fields`, the class 81 in
-/// `class_fields`).
+/// `class_fields`, the VM 83 in `vm_fields`).
 pub(crate) mod job_tag {
     /// The job's id (text).
     pub const ID: u16 = 1;
@@ -380,6 +381,7 @@ fn put_spec(row: &mut Writer, spec: &JobSpec) {
     key_fields::put(row, &spec.labels, spec.history_key.as_ref());
     attempt_fields::put_retry(row, spec.retry.as_ref());
     callback_fields::put_spec(row, spec.callback.as_ref());
+    vm_fields::put_spec(row, spec.vm.as_ref());
 }
 
 /// The row of `job`.
@@ -859,11 +861,7 @@ fn take_spec(fields: &mut Fields) -> Result<JobSpec, DecodeError> {
     let wall_limit_secs = fields.need(t::WALL_LIMIT_SECS, u64_of)?;
     let network = fields.opt(t::NETWORK, network_of)?.unwrap_or_default();
     let ports = fields.opt(t::PORTS, ports_of)?.unwrap_or_default();
-    let files = file_fields::take_files(fields)?;
-    let labels = key_fields::take_labels(fields)?;
     let (layers, mounts, host_ports) = rootfs_fields::take_spec(fields)?;
-    let history_key = key_fields::take_history_key(fields)?;
-    let retry = attempt_fields::take_retry(fields)?;
     Ok(JobSpec {
         image,
         command,
@@ -874,14 +872,15 @@ fn take_spec(fields: &mut Fields) -> Result<JobSpec, DecodeError> {
         wall_limit_secs,
         network,
         ports,
-        files,
-        labels,
+        files: file_fields::take_files(fields)?,
+        labels: key_fields::take_labels(fields)?,
         layers,
         mounts,
         host_ports,
-        history_key,
-        retry,
+        history_key: key_fields::take_history_key(fields)?,
+        retry: attempt_fields::take_retry(fields)?,
         callback: callback_fields::take_spec(fields)?,
+        vm: vm_fields::take_spec(fields)?,
     })
 }
 

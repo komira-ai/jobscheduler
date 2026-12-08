@@ -31,12 +31,12 @@ use std::time::Duration;
 
 use js_agent_wire::{HeartbeatReply, HeldJob, HeldState, NetworkCeiling};
 use js_jobs::ClientName;
-use js_types::{Clock, HostId, Os, Resources, Shape};
+use js_types::{Clock, HostId, Os, Resources, Shape, VmImage};
 use tracing::warn;
 
 use crate::admit::{
-    reported_mount_providers, reported_os, reported_xcodes, reports_dispatch_poll,
-    reports_egress_target, reports_host_jobs, reports_layered_rootfs,
+    reported_mount_providers, reported_os, reported_vm_images, reported_xcodes,
+    reports_dispatch_poll, reports_egress_target, reports_host_jobs, reports_layered_rootfs,
 };
 use crate::agents::Agents;
 use crate::held_beat::Watch;
@@ -99,6 +99,7 @@ pub(super) struct Inputs {
     pub(super) layered_rootfs: bool,
     pub(super) mount_providers: Vec<String>,
     pub(super) xcodes: Vec<String>,
+    pub(super) vm_images: Vec<VmImage>,
     /// Whether the host's agent reported `egress-target=yes` ([`reports_egress_target`]).
     pub(super) egress_target: bool,
     /// The clients marked trusted when the beat (or the poll) was read ([`HostFacts::trusted`]).
@@ -138,6 +139,7 @@ impl Inputs {
             layered_rootfs: reports_layered_rootfs(capabilities),
             mount_providers: reported_mount_providers(capabilities),
             xcodes: reported_xcodes(capabilities),
+            vm_images: reported_vm_images(capabilities),
             egress_target: reports_egress_target(capabilities),
             trusted: facts.trusted.clone(),
             os: reported_os(capabilities),
@@ -160,6 +162,7 @@ impl Inputs {
             layered_rootfs: self.layered_rootfs,
             mount_providers: &self.mount_providers,
             xcodes: &self.xcodes,
+            vm_images: &self.vm_images,
             classes: StartClasses {
                 egress_target: self.egress_target,
                 trusted: &self.trusted,

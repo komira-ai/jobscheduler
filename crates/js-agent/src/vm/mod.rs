@@ -15,7 +15,10 @@
 //!
 //! On Linux the backend is on only when the start check passes (`check`): it reads the
 //! host once at start and, when something is missing, the agent logs which check failed,
-//! reports no `vm.*` key and runs its containers as before.
+//! reports no `vm.*` key and runs its containers as before. A Linux host also names the one
+//! guest image its store holds, `<store>/base/manifest.json`, in the hello's `vm.image`
+//! ([`store_image`]), and refuses a VM start for another image
+//! ([`js_agent_wire::refusal::IMAGE_UNAVAILABLE`]); a Mac checks no image.
 //!
 //! - [`VmSlots`]: the gate of the two VMs a host runs at once. A third is refused
 //!   ([`NoVmSlot`]), never queued, and a slot is given back on every way a run ends.
@@ -30,6 +33,7 @@ pub mod check;
 #[cfg(target_os = "linux")]
 mod check_system;
 mod helper;
+mod image;
 mod lease;
 mod runtime;
 mod split;
@@ -43,6 +47,7 @@ use js_vm_lease::VmDriver;
 #[cfg(target_os = "linux")]
 pub use self::check_system::{KVM_DEVICE, SystemFacts};
 pub use self::helper::{HelperDriver, HelperLaunch, Launch, Launched};
+pub use self::image::store_image;
 pub use self::runtime::{MIN_GUEST_MIB, VMM_ALLOWANCE_MIB, VmCgroups, VmPlatform, VmRuntime};
 pub use self::split::WithVms;
 use crate::lifecycle::Runtime;
@@ -57,6 +62,9 @@ pub const SLOTS_CAPABILITY: &str = "vm.slots";
 pub const MAX_CPUS_CAPABILITY: &str = "vm.max_cpus";
 /// The hello capability that says how many GiB of memory one VM may be given.
 pub const MAX_MEM_GIB_CAPABILITY: &str = "vm.max_mem_gib";
+/// The hello capability that names the guest image a Linux host's store holds,
+/// `<name>@sha256:<hex>` ([`store_image`]); a Mac reports none.
+pub const VM_IMAGE_CAPABILITY: &str = "vm.image";
 
 /// A VM start found both VM slots held: it is refused, never queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -247,7 +255,9 @@ pub fn with_vms(
             let driver = machine.vm_driver(settings)?;
             let vms = match settings.provision() {
                 None => VmRuntime::new(driver),
-                Some(provision) => VmRuntime::with_platform(driver, platform_of(provision)),
+                Some(provision) => {
+                    VmRuntime::with_platform(driver, platform_of(provision, settings.store()))
+                }
             };
             Ok(Box::new(WithVms::new(vms, runtime)))
         }
@@ -255,8 +265,9 @@ pub fn with_vms(
 }
 
 /// What a Linux host's VM runtime is made with: a slot for each schedulable whole CPU, the
-/// VMM's allowance and the smallest guest, and the agent's lease cgroups.
-fn platform_of(provision: &Provision) -> VmPlatform {
+/// VMM's allowance and the smallest guest, the agent's lease cgroups and the store whose image
+/// a start must name.
+fn platform_of(provision: &Provision, store: &Path) -> VmPlatform {
     VmPlatform {
         slots: schedulable_slots(provision.cpu_millis),
         allowance_mib: VMM_ALLOWANCE_MIB,
@@ -265,6 +276,7 @@ fn platform_of(provision: &Provision) -> VmPlatform {
             mount: provision.cgroup_mount.clone(),
             parent: provision.cgroup_parent.clone(),
         }),
+        store: Some(store.to_owned()),
     }
 }
 

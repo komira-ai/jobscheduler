@@ -574,6 +574,7 @@ pub fn spec_of(needs: Needs) -> JobSpec {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     }
 }
 

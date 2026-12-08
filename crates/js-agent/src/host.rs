@@ -26,6 +26,7 @@ use crate::facts::{
 };
 use crate::identity;
 use crate::os_version;
+use crate::vm::VM_IMAGE_CAPABILITY;
 
 /// The hello, and what the operator should be told about how it was made. It is the host's hello
 /// as prepared by [`offer`], not a `js_elastic` offer (a cloud catalog entry for a machine type).
@@ -70,7 +71,8 @@ fn class(
 /// architecture in the one spelling (`arm64`, never `aarch64`). The keys of the host
 /// contract and the network ceiling (`egress`, `egress-ports`) are detected too and cannot be
 /// given, nor can `mount-provider.<name>` (a host reports the providers its `--mount-provider`
-/// flags name) or a key under `sim.` (a Mac reports the simulator runtimes its Xcodes list).
+/// flags name), a key under `sim.` (a Mac reports the simulator runtimes its Xcodes list) or
+/// `vm.image` (a Linux host reports the guest image its VM store holds, like `vm.slots`).
 fn capabilities(
     platform: &Platform,
     given: &[(String, String)],
@@ -87,6 +89,7 @@ fn capabilities(
                 | LOAD_ADMISSION_CAPABILITY
                 | EGRESS_CAPABILITY
                 | EGRESS_PORTS_CAPABILITY
+                | VM_IMAGE_CAPABILITY
         ) || DETECTED_KEYS.contains(key)
             || key.starts_with(crate::xcode::sim::SIM_PREFIX)
             || is_mount_provider_key(key)

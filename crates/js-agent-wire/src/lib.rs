@@ -83,7 +83,8 @@
 //! ceiling covers it.
 //! `JobStartSpec::kind` is one more ([`StartKind`]: an older agent would run a VM start as
 //! an action): a server sends `kind: vm` only to a host whose hello reports `vm.slots`, the
-//! capability an agent with the VM backend sends, and an unknown kind is a decode error
+//! capability an agent with the VM backend sends, and lists the start's `image` (the guest
+//! image of a VM start) under `vm.image`, and an unknown kind is a decode error
 //! like an unknown `Isolation`.
 //! `JobStartSpec::isolation` is one more ([`Isolation`]: an older agent would run a host start
 //! contained): a server sends `isolation: host` only to a host whose hello reports

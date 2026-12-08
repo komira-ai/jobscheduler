@@ -287,6 +287,7 @@ fn queued_job(id: &str, disk_bytes: u64) -> NewJob {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     };
     NewJob {
         id: Some(JobId::parse(id).unwrap()),

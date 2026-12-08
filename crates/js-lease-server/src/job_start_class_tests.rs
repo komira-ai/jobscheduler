@@ -53,6 +53,7 @@ fn build_classed(
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses {
                 egress_target,
                 trusted,
@@ -140,6 +141,7 @@ fn build_native(
             layered_rootfs: true,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses {
                 egress_target: false,
                 trusted,

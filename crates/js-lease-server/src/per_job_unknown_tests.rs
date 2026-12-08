@@ -64,6 +64,7 @@ fn beat(
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits: JobLimits {
             orphan_after: after,

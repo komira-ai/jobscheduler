@@ -116,21 +116,24 @@ use js_jobs::{
     JobStoreError, Needs, NetworkPolicy, Placement,
 };
 use js_registry::{HostState, HostView, WholeNodeConfig};
+use js_sched::Event;
 use js_sched::ceiling::within_ceiling;
 use js_sched::queue_status::{self, Outcome};
-use js_sched::{Event, Request};
 use js_types::Timestamp;
-use js_types::sched::{FarmTime, LeaseId as SchedLeaseId, LeaseKind, OperationId, Qos, WorkKey};
-use js_types::{EXEC_KEY, HostId, JobNetwork, QueueCode, QueueNote, Resources};
+use js_types::sched::{FarmTime, LeaseId as SchedLeaseId, LeaseKind, OperationId, WorkKey};
+use js_types::{HostId, JobNetwork, QueueCode, QueueNote};
 use tracing::warn;
 
 use super::curve_room::shadow::ShadowRound;
 use super::jobs_backfill::JobWalk;
+use super::jobs_request::booking;
+pub(crate) use super::jobs_request::job_capabilities;
+pub use super::jobs_request::job_request;
 use super::jobs_retry::placeable;
 use super::jobs_walker::{Walker, walker};
 use super::whole_jobs::{WholeJobStep, WholeJobs};
 use super::{Engine, Placed, recovered_as};
-use crate::map::{self, MapError};
+use crate::map;
 use crate::place::SchedPlacer;
 use crate::room::{self, Room};
 use crate::sizes::{bounds_of, day_of};
@@ -217,15 +220,17 @@ impl Engine {
     }
 
     /// Takes up the allocation of `job` on `host`, booking `booked` and the host ports
-    /// `host_ports`, as a lease recovered after a restart is: held there (on a host that has not
-    /// said hello yet, until its first heartbeat lists it or the engine's grace runs out), and
-    /// never placed again by the engine alone.
+    /// `host_ports`, and one VM slot as a VM lease when `vm` (the job runs in a VM), as a lease
+    /// recovered after a restart is: held there (on a host that has not said hello yet, until
+    /// its first heartbeat lists it or the engine's grace runs out), and never placed again by
+    /// the engine alone.
     pub(super) fn take_job(
         &mut self,
         job: &JobId,
         host: &HostId,
         booked: Booked,
         host_ports: Vec<u16>,
+        vm: bool,
     ) {
         let placed = Placed {
             lease: SchedLeaseId::new(0, self.taken),
@@ -233,9 +238,13 @@ impl Engine {
         };
         self.taken = self.taken.saturating_add(1);
         let key = WorkKey::new("job", job.as_str());
-        let _ = self
-            .sched
-            .take_in(recovered_as(placed, host, key, booking(booked)));
+        let (resources, whole) = booking(booked);
+        let (kind, resources) = match vm {
+            true => (LeaseKind::Vm, resources.with_vms(1)),
+            false => (LeaseKind::Action, resources),
+        };
+        let recovered = recovered_as(placed, host, (key, kind), (resources, whole));
+        let _ = self.sched.take_in(recovered);
         self.hold_job(job, host, host_ports, placed);
     }
 
@@ -261,8 +270,9 @@ impl Engine {
     /// job table (design section 6.2): one the table no longer holds live, or holds on
     /// another host, is let go; one the scheduler gave up (its host silent past the engine's
     /// grace) is taken up again, since silence frees nothing; one the engine does not hold
-    /// (the table's after a restart) is taken up.
-    pub fn sync_jobs(&mut self, live: &[AllocationRecord]) {
+    /// (the table's after a restart) is taken up, as a VM lease with its VM slot when `is_vm`
+    /// says its job runs in a VM (asked only of an allocation the engine does not hold).
+    pub fn sync_jobs(&mut self, live: &[AllocationRecord], is_vm: impl Fn(&JobId) -> bool) {
         let live: BTreeMap<&JobId, &AllocationRecord> = live
             .iter()
             .map(|allocation| (&allocation.job, allocation))
@@ -285,7 +295,14 @@ impl Engine {
             .collect();
         for allocation in missing {
             let ports = allocation.host_ports.clone();
-            self.take_job(&allocation.job, &allocation.host, allocation.booked, ports);
+            let vm = is_vm(&allocation.job);
+            self.take_job(
+                &allocation.job,
+                &allocation.host,
+                allocation.booked,
+                ports,
+                vm,
+            );
         }
     }
 
@@ -540,68 +557,6 @@ impl Engine {
     }
 }
 
-/// The scheduler's request for the queued `job`, which needs `resources`: its capabilities
-/// (`layered-rootfs` among them for a job with layers, mounts or host ports), with its `os`,
-/// `arch` and `exec` when it names them, as platform requirements, its GPU class as
-/// `gpu.kind`, and the booking of `resources`, as an `action` lease at `batch` urgency, named
-/// by its job id. Admission asks a host for the same `exec`, so a job is placed only where it
-/// was admitted.
-///
-/// # Errors
-/// As [`map::needs_of`].
-pub fn job_request(job: &JobRecord, resources: &Resources) -> Result<Request, MapError> {
-    let capabilities = job_capabilities(job);
-    Ok(Request {
-        key: WorkKey::new("job", job.id.as_str()),
-        qos: Qos::Batch,
-        kind: LeaseKind::Action,
-        resources: map::booking(resources),
-        needs: map::needs_of(&capabilities, resources)?,
-        hermetic: false,
-        do_not_cache: true,
-        whole_worker: false,
-        pin: None,
-    })
-}
-
-/// What `job` requires of a host's capabilities: its constraints' capabilities, with its
-/// `os`, `arch` and `exec` when it names them. The request of a queued job ([`job_request`])
-/// and of a whole-host job (`crate::engine::whole_jobs`) are made of it, so both are placed
-/// only on a host of the platform they name.
-pub(crate) fn job_capabilities(job: &JobRecord) -> js_types::Capabilities {
-    let constraints = &job.spec.constraints;
-    let mut capabilities = constraints.capabilities.clone();
-    let exec = constraints.exec.map(|mode| mode.name().to_owned());
-    let named = [
-        ("os", constraints.os.clone()),
-        ("arch", constraints.arch.clone()),
-        (EXEC_KEY, exec),
-    ];
-    let named = named
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)));
-    capabilities.extend(named);
-    capabilities
-}
-
-/// The scheduler's booking of `booked`, and whether it is the whole host.
-fn booking(booked: Booked) -> (js_types::sched::Resources, bool) {
-    match booked {
-        Booked::Shape {
-            cpu_millis,
-            memory_bytes,
-            disk_bytes,
-            accelerators,
-        } => {
-            let resources = js_types::sched::Resources::new(cpu_millis, memory_bytes)
-                .with_gpus(accelerators)
-                .with_disk_bytes(disk_bytes);
-            (resources, false)
-        }
-        Booked::WholeHost => (js_types::sched::Resources::new(0, 0), true),
-    }
-}
-
 /// Where the start of each committed placement goes: a host is told of a placement only
 /// through this, and only after the store reported the commit.
 pub trait JobStarts {
@@ -745,7 +700,13 @@ impl SchedPlacer {
         };
         let steps = {
             let mut engine = self.engine();
-            engine.sync_jobs(live);
+            // The job of an allocation the engine does not hold is read from the store, once,
+            // after a restart; a read that fails takes it up as an action, which books no VM
+            // slot, and the host's agent still refuses a VM it has no slot for.
+            engine.sync_jobs(live, |job| {
+                let record = jobs.get_job(job).ok().flatten();
+                record.is_some_and(|record| record.spec.vm.is_some())
+            });
             engine.rank_hosts(hosts.open);
             engine.set_room(Room::of(hosts.open, live));
             engine.whole_jobs(&input, now)
