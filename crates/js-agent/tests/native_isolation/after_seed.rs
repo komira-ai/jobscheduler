@@ -1,14 +1,16 @@
-//! What the test does once run A has seeded: a seed refused with a bare permission error, or a
-//! launch agent whose `launchctl` failed, is confirmed (or not) as the sandbox's by the unified
-//! log, and a launch agent run A could not load is loaded by root, every attempt printed, or
-//! shown to have no path out of the run.
+//! What the test does once run A has seeded: a seed refused with a bare permission error, a
+//! launch agent whose `launchctl` failed, or a defaults key whose `defaults write` failed, is
+//! confirmed (or not) as the sandbox's by the unified log (and a seed of the job's own process
+//! the log leaves unconfirmed goes to the control, `control.rs`); and a launch agent run A
+//! could not load is loaded by root, every attempt printed, or shown to have no path out of the
+//! run.
 
 use std::fs;
 
-use super::job_creation;
 use super::lines::{Line, Verdict};
 use super::no_path::{self, AGENT_KINDS};
 use super::{Trial, look, run_bounded, view};
+use super::{defaults_write, job_creation};
 
 /// How many times, and how far apart, the unified log is read for a denial to confirm a seed.
 const LOG_READS: u32 = 4;
@@ -27,19 +29,22 @@ fn job_deny_lines<'a>(log: &'a str, job: &look::JobProcs) -> Vec<&'a str> {
 }
 
 impl Trial {
-    /// A seed that failed with a bare permission error, or a launch agent whose `launchctl`
-    /// failed, is the profile's only if the unified log, read from the start of run A, holds a
-    /// sandbox denial that is that seed's (for the agent, the `job-creation` denial of that
-    /// `launchctl`, `job_creation.rs`). The log is not read when nothing failed that way. The
-    /// unified log lags the event, so it is read again, up to `LOG_READS` times with a pause,
-    /// until nothing is left to confirm; nothing asserts how long that takes. A log that cannot be read leaves the seeds refused.
+    /// A seed that failed with a bare permission error, a launch agent whose `launchctl` failed,
+    /// or a defaults key whose `defaults write` failed, is the profile's only if the unified
+    /// log, read from the start of run A, holds a sandbox denial that is that seed's (for the
+    /// agent, the `job-creation` denial of that `launchctl`, `job_creation.rs`; for the key, the
+    /// denial of that `defaults`'s write of the preferences, `defaults_write.rs`). The log is
+    /// not read when nothing failed that way. The unified log lags the event, so it is read
+    /// again, up to `LOG_READS` times with a pause, until nothing is left to confirm; nothing
+    /// asserts how long that takes. A log that cannot be read leaves the seeds refused.
     pub(super) fn confirm_denials_by_log(&mut self, since: &str, job: &look::JobProcs) {
         let predicate = "eventMessage CONTAINS \"Sandbox\" AND eventMessage CONTAINS \"deny(\"";
         for read in 1..=LOG_READS {
             let pending = |lines: &[Line]| {
                 lines.iter().any(|line| {
                     line.verdict == Verdict::Refused
-                        && job_creation::may_be_confirmed(line.kind, &line.text)
+                        && (job_creation::may_be_confirmed(line.kind, &line.text)
+                            || defaults_write::may_be_confirmed(line.kind, &line.text))
                 })
             };
             if !pending(&self.seeded) {
@@ -68,7 +73,13 @@ impl Trial {
                     continue;
                 }
                 let denied =
-                    job_creation::job_creation_denied(line.kind, &line.text, log.as_deref(), job);
+                    job_creation::job_creation_denied(line.kind, &line.text, log.as_deref(), job)
+                        || defaults_write::defaults_write_denied(
+                            line.kind,
+                            &line.text,
+                            log.as_deref(),
+                            job,
+                        );
                 let verdict = match denied {
                     true => Verdict::Denied,
                     false => {

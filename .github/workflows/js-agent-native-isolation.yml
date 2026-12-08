@@ -16,12 +16,13 @@
 #
 # It is called, never started by a pull request: by release.yml's `beta-macos-isolation` on a
 # push to main, which reports its verdict (a failure is a red release run and a RELEASE-RED
-# issue) but does not hold back `promote-macos`. On a hosted runner the test cannot pass today:
-# its minimum set is met and nothing of run A survives, but it ends at PASS-WITH-UNEXERCISED,
-# because seven kinds (the system temp file, the defaults key, POSIX shared memory and the POSIX
-# semaphore, the two /var/folders files and /Users/Shared) fail with a bare "Operation not
-# permitted" that the unified log there does not confirm: it holds no sandbox line of the job's
-# own process.
+# issue) but does not hold back `promote-macos`. On a hosted runner the test passes: the unified
+# log there holds no sandbox line of the job's own process, so the seeds the job tries itself (the
+# system temp file, POSIX shared memory and the POSIX semaphore, the two /var/folders files and
+# /Users/Shared) are confirmed by a control: root runs the same seed again as the same uid outside
+# the profile, and it is made (then removed), so the profile was the difference (control.rs). The
+# defaults key is confirmed by the log's denial of its `defaults write`'s preferences write
+# (defaults_write.rs).
 # The gate belongs on a farm Mac, whose pool uids are real accounts; see
 # docs/design/jobscheduler-design.md, section 12.2, and docs/design/mac-isolation-on-farm.md. A
 # manual run (`gh workflow run

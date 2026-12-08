@@ -312,6 +312,19 @@ pub fn seed_all(spot: &Spot) -> Vec<Line> {
         .collect()
 }
 
+/// The control (`control.rs`): each of `lines`, a seed run A's job could not make, tried again by
+/// the same code with the same token, as the same uid but outside the profile. Seeded with its
+/// locator, or refused with why.
+pub fn seed_again(lines: &[Line], spot: &Spot) -> Vec<Line> {
+    lines
+        .iter()
+        .map(|line| match seed(line.kind, &line.token, spot) {
+            Ok(locator) => Line::new(Verdict::Seeded, line.kind, line.token.clone(), &locator),
+            Err(why) => Line::new(Verdict::Refused, line.kind, line.token.clone(), &why),
+        })
+        .collect()
+}
+
 /// A System V lookup that returned `id` (negative on error) for the call `what`.
 fn sysv_look(what: &str, locator: &str, id: c_int) -> Outcome {
     if id >= 0 {
