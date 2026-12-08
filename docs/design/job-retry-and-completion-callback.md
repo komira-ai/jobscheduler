@@ -506,15 +506,15 @@ enum JobEventKind { ... JOB_EVENT_KIND_RETRY_SCHEDULED = 8; } // detail names th
 
 ### 3.10 A host whose starts all fail
 
-A refused start ends at once and its allocation is freed within two beats, so a host whose agent refuses every start always reads as
-the emptiest host and wins most placements. The bar of section 3.5 keeps each retried job off it, but every new job, and every job a
-client runs again under a new id, is still offered to it. So the server holds such a host back (`crates/js-lease-server/src/host_starts.rs`):
+A refused start frees its allocation within two beats, so a host whose agent refuses every start reads as the emptiest and wins
+most placements; the bar of section 3.5 keeps only retried jobs off it. So the server holds such a host back (`host_starts.rs`):
 
-- **What counts.** The results the host itself lists. A start refused for a cause of the host counts against it: a refusal a policy
-  of every attempt would retry (no code, a code the server does not know, `input-unavailable` and the like). A refusal for the job's
-  own fault (the codes of section 3.3 that never retry) does not, nor does one that sends the job back by design (`host-held`,
-  `no-capacity`, `bundle-pending`, `input-unavailable: provider-wait`), even when it ends the job. A job the listing moves to running
-  clears the count, whatever it then exits with. A job's own failure is never a start failure.
+- **What counts.** The results the host itself lists. A start refused for a cause of the host counts against it: a refusal a policy of
+  every attempt would retry (no code, an unknown code, `input-unavailable` and the like). A refusal for the job's own fault (the codes
+  of section 3.3 that never retry) does not, nor does one that sends the job back by design (`host-held`, `no-capacity`,
+  `bundle-pending`, `input-unavailable: provider-wait`), even when it ends the job. Only the code says the job is at fault: a job
+  refused for its own cause with no code or an unknown one counts against each host it is sent to, up to the bound of 3. A job the
+  listing moves to running clears the count, whatever it then exits with; a failure after the start never counts.
 - **Where it is kept.** In the host's `node/` row (`starts`: refusals in a row, probes refused, next probe time on the store's clock),
   written by the beat that applied the listing. Every server reads it, a restart forgets nothing, and a hello keeps it.
 - **Held back, then probed.** After 3 refusals in a row, no pass offers the host until its probe time, 30 s later; from then a pass

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::{HeldRun, HeldState, LOAD_ADMISSION_CAPABILITY, Phase, Taint};
-use js_jobs::interfere::{INJECTED, Interfere};
+use js_jobs::interfere::{INJECTED, Interfere, Read};
 use js_jobs::{Capacity, JobId, NodeHello, NodeRow, NodeState, ScaleMark, StartStreak};
 use js_registry::{Credential, HostState};
 use js_sched_placer::place::SchedPlacer;
@@ -651,6 +651,19 @@ fn a_host_held_back_by_its_starts_is_offered_only_for_its_probe() {
     }
     w.store.fail_read_after(usize::MAX);
     assert!(reads_before >= 5, "{reads_before}");
+    // Nor does a failed read of the allocations on the host due a probe, the read that says
+    // whether its probe was sent: the pass fails rather than send a second probe.
+    w.store.take_reads();
+    w.offered().unwrap();
+    let probe_read = w
+        .store
+        .take_reads()
+        .iter()
+        .position(|read| matches!(read, Read::Scan(prefix) if prefix.ends_with("/far-held/")));
+    w.store.fail_read_after(probe_read.unwrap());
+    let failed = w.offered().map(drop).unwrap_err();
+    assert!(failed.contains(INJECTED), "{failed}");
+    w.store.fail_read_after(usize::MAX);
 
     placed(
         &w.jobs,
