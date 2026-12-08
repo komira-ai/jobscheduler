@@ -52,3 +52,5 @@ A launch agent kind (`user/<uid>`, `gui/<uid>`) is covered without being seeded 
 - Root's `launchctl print` shows the domain absent, or present without the agent.
 
 A job whose bootstrap works has seeded the agent, and an agent that survives fails the test.
+
+A launch agent kind is also covered as denied by the profile, without this evidence, when the job's own `launchctl` failed and the unified log holds the kernel's sandbox line denying that `launchctl` (its pid, one the run printed) the operation `job-creation`. The profile has `(deny job-creation)`, and launchd answers that denial with "Bootstrap failed: 5: Input/output error". Error 5 without that line still proves nothing.
