@@ -193,7 +193,7 @@ mod tests {
                 r#"network: Unspecified, ports: [], host_ports: [], native: None, "#,
                 r#"files: [JobFile { name: "upload-url", contents_len: 16, .. }], priority: 0, "#,
                 r#"labels: {}, history_key: "", layers: [], mounts: [], "#,
-                r#"retry: None, callback: None }) }"#,
+                r#"retry: None, callback: None, runtime: Unspecified, vm: None }) }"#,
             )
         );
     }
@@ -253,7 +253,7 @@ mod tests {
                 r#"network: Unspecified, ports: [], host_ports: [], native: None, files: [], "#,
                 r#"priority: 0, labels: {}, history_key: "", layers: [], mounts: [], "#,
                 r#"retry: None, callback: Some(Callback { url_origin: "https://h.example", "#,
-                r#"signing_key_len: 32, deadline_seconds: Some(60), .. }) }) }"#,
+                r#"signing_key_len: 32, deadline_seconds: Some(60), .. }), runtime: Unspecified, vm: None }) }"#,
             )
         );
     }

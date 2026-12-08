@@ -641,13 +641,13 @@ pub trait Runtime {
     /// Whether this runtime runs a VM start ([`js_agent_wire::StartKind::Vm`]) now, asked at
     /// admission before anything is created for one. The default runs none, which is every
     /// runtime but the VM one ([`crate::vm::WithVms`]): a VM start is refused
-    /// [`refusal::VM_UNAVAILABLE`]. The VM runtime refuses one when both of its VM slots are
-    /// held ([`refusal::NO_CAPACITY`]).
+    /// [`refusal::VM_UNAVAILABLE`]. The VM runtime refuses one whose `image` its Linux store
+    /// lacks ([`refusal::IMAGE_UNAVAILABLE`]), or when no slot is free ([`refusal::NO_CAPACITY`]).
     ///
     /// # Errors
     ///
     /// The code the start is refused with, and why.
-    fn check_vm(&self) -> Result<(), NativeRefusal> {
+    fn check_vm(&self, _image: &str) -> Result<(), NativeRefusal> {
         Err(NativeRefusal {
             code: refusal::VM_UNAVAILABLE,
             why: "this agent runs no VMs".to_owned(),

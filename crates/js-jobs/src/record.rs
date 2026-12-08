@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use js_agent_wire::{HostPort, JobMount, JobStartSpec, Layer};
 use js_state::StoreTime;
-use js_types::{ExecMode, HistoryKey, HostId, ImageDigestRef, Labels, Resources, RetryPolicy};
+use js_types::{
+    ExecMode, HistoryKey, HostId, ImageDigestRef, Labels, Resources, RetryPolicy, VmImage,
+};
 use sha2::{Digest as _, Sha256};
 
 use crate::attempt::AttemptTrail;
@@ -193,6 +195,19 @@ impl JobFiles {
     }
 }
 
+/// What a VM job (`runtime = vm`, `docs/design/vm-leases-linux.md`, section 1.1) asks of its VM
+/// beyond the job's own fields: the guest image it boots, and the guest paths to copy out of the
+/// VM after it stops (recorded; no output is copied yet). Its CPUs are its `cpu_millis` rounded up to whole CPUs, and its memory is
+/// its `memory_bytes`, the whole booking; its command and arguments are the job's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmJob {
+    /// The guest image, by the digest of its manifest; a host is chosen only when it reports
+    /// an image of that digest.
+    pub image: VmImage,
+    /// The guest paths to copy out after the VM stops: absolute, distinct, at most 64.
+    pub outputs: Vec<String>,
+}
+
 /// A job as it was submitted: everything the idempotency check compares (design section 5.3, step
 /// 2). The priority is not here, because a resubmit may change it and still be the same job.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +253,9 @@ pub struct JobSpec {
     /// The completion callback, if the job asks for one: its key as submitted on a new job,
     /// and its digest in every job read back ([`crate::CallbackKey`]).
     pub callback: Option<JobCallback>,
+    /// The job's VM, when it runs in a fresh VM of its own (`runtime = vm`); `None` when it runs
+    /// in the host's own runtime, as every job did before the field.
+    pub vm: Option<VmJob>,
 }
 
 impl JobSpec {
@@ -274,6 +292,7 @@ impl JobSpec {
             history_key,
             retry,
             callback,
+            vm,
         } = self;
         (*image == submitted.image)
             & (*command == submitted.command)
@@ -292,6 +311,7 @@ impl JobSpec {
             & (*history_key == submitted.history_key)
             & (*retry == submitted.retry)
             & same_callback(callback.as_ref(), submitted.callback.as_ref())
+            & (*vm == submitted.vm)
     }
 
     /// This spec with its files' contents replaced by their digests: what an ended job keeps.

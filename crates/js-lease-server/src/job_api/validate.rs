@@ -27,6 +27,7 @@
 //! | `spec.layers`, `spec.mounts` | the rules of `rootfs` | `field: spec.layers[i].<name>`, `spec.mounts[i].<name>` |
 //! | `spec.retry` | a `maxBackoffSeconds` given below the effective initial wait (`initialBackoffSeconds`, 10 when absent, cut to 3600) is refused, and nothing else is: `maxAttempts` has no ceiling | `field: spec.retry.maxBackoffSeconds` |
 //! | `spec.callback` | the rules of `callback_check` | `field: spec.callback.url: <code>`, `spec.callback.signingKey: bad-length` |
+//! | `spec.runtime`, `spec.vm` | `runtime` unspecified or `container` with no `vm`, or `vm` with `runtime` `vm`; a `vm.image` that is a [`VmImage`] (`NAME@sha256:<64 hex>`); at most [`MAX_VM_OUTPUTS`] `vm.outputs`, each an absolute path in normal form ([`js_types::path::absolute`]), no two equal ([`js_types::path::distinct`]); beside `runtime` `vm`: a `spec.command`, and no `spec.image`, no `spec.layers`, no `spec.mounts`, no GPUs, no accelerator, not `needs.wholeHost`, not `isolation` `host`; such a job needs no image and no layers | `field: spec.runtime`, `spec.vm`, `spec.vm.image`, `spec.vm.outputs`, `spec.command`, `spec.image`, `spec.layers`, `spec.mounts`, `spec.needs.gpus`, `spec.constraints.accelerator`, `spec.needs.wholeHost`, `spec.constraints.isolation` |
 //!
 //! The cross-field rules (an empty image, its command, `exec`, `needs.wholeHost` and
 //! `isolation` beside the layers, mounts and host ports) are checked once those fields are, and
@@ -74,14 +75,14 @@ use js_caps::{
     FLAG_SET, FUSE_DEVICE, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, mount_provider_key,
 };
 use js_jobs::{
-    Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy,
+    Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy, VmJob,
 };
 use js_proto::v1;
 use js_types::{
     ACCEL_COUNT_KEY, ACCEL_FORM_FACTOR_KEY, ACCEL_INTERCONNECT_KEY, ACCEL_MEMORY_GIB_KEY,
     ACCEL_MODEL_KEY, ACCEL_VENDOR_KEY, AcceleratorNeed, ExecMode, HistoryKey, ImageDigestRef,
-    IsaLevel, JobIdFault, Labels, OS_VERSION_KEY, Os, Requirements, Resources, RetryPolicy,
-    normalise_arch,
+    IsaLevel, JobIdFault, Labels, MAX_VM_OUTPUTS, OS_VERSION_KEY, Os, Requirements, Resources,
+    RetryPolicy, VmImage, normalise_arch,
 };
 // The network level a job asks a host for, by a name of its own: the type's own name followed
 // by a path separator reads as the server's network module to the source scan of design
@@ -166,9 +167,12 @@ pub(crate) fn job(
     let mounts = rootfs::mounts(&spec.mounts)?;
     let retry = retry(spec.retry.as_ref())?;
     let callback = callback_check::callback(spec.callback.as_ref(), callbacks)?;
+    let vm = vm(spec, &layers)?;
     let accelerator = AcceleratorNeed::requested(&capabilities, resources.shape())
         .map_err(|_| Fault::Field("spec.constraints.accelerator"))?;
-    imageless(image.as_ref(), &spec.command, &layers)?;
+    if vm.is_none() {
+        imageless(image.as_ref(), &spec.command, &layers)?;
+    }
     let layered = !(layers.is_empty() & mounts.is_empty() & host_ports.is_empty());
     if rootfs::needs_container(&layers, &host_ports) {
         kept.exec = match kept.exec {
@@ -260,6 +264,7 @@ pub(crate) fn job(
         history_key,
         retry,
         callback,
+        vm,
     };
     Ok(Valid {
         id,
@@ -267,6 +272,57 @@ pub(crate) fn job(
         priority: spec.priority,
         wanted,
     })
+}
+
+/// The VM a job runs in: none for a job of the host's own runtime, else its image and the guest
+/// paths to copy out. A VM job names a command, and no `spec.image`, no layers, no GPU, no
+/// accelerator, not the whole host and not `isolation` `host`: a VM gives none of them. It names
+/// no mounts either, until the guest's input disk carries them.
+fn vm(spec: &v1::JobSpec, layers: &[Layer]) -> Result<Option<VmJob>, Fault> {
+    let wants_vm = match v1::Runtime::try_from(spec.runtime) {
+        Ok(v1::Runtime::Unspecified | v1::Runtime::Container) => false,
+        Ok(v1::Runtime::Vm) => true,
+        Err(_) => return Err(Fault::Field("spec.runtime")),
+    };
+    let Some(given) = spec.vm.as_ref().filter(|_| wants_vm) else {
+        return match spec.vm.is_some() | wants_vm {
+            true => Err(Fault::Field("spec.vm")),
+            false => Ok(None),
+        };
+    };
+    let image = VmImage::parse(&given.image).map_err(|_| Fault::Field("spec.vm.image"))?;
+    let outputs = given.outputs.iter().map(String::as_str).collect::<Vec<_>>();
+    let outputs_ok = (outputs.len() <= MAX_VM_OUTPUTS)
+        && outputs
+            .iter()
+            .all(|path| js_types::path::absolute(path).is_ok())
+        && js_types::path::distinct(&outputs).is_ok();
+    let needs = spec.needs.clone().unwrap_or_default();
+    let constraints = spec.constraints.clone().unwrap_or_default();
+    let refused = [
+        (!outputs_ok, "spec.vm.outputs"),
+        (spec.command.is_empty(), "spec.command"),
+        (!spec.image.is_empty(), "spec.image"),
+        (!layers.is_empty(), "spec.layers"),
+        (!spec.mounts.is_empty(), "spec.mounts"),
+        (needs.gpus > 0, "spec.needs.gpus"),
+        (
+            constraints.accelerator.is_some(),
+            "spec.constraints.accelerator",
+        ),
+        (needs.whole_host, "spec.needs.wholeHost"),
+        (
+            constraints.isolation == i32::from(v1::Isolation::Host),
+            "spec.constraints.isolation",
+        ),
+    ];
+    match refused.into_iter().find(|(refused, _)| *refused) {
+        Some((_, field)) => Err(Fault::Field(field)),
+        None => Ok(Some(VmJob {
+            image,
+            outputs: given.outputs.clone(),
+        })),
+    }
 }
 
 /// The command of a job without an image: an absolute path, since no image configuration

@@ -872,3 +872,6 @@ async fn a_results_cpu_series_reaches_the_job_row_and_the_usage_history() {
     assert_eq!(row_of(&with).expect("a row").cpu_series, stored);
     assert_eq!(row_of(&without).expect("a row").cpu_series, None);
 }
+
+#[path = "agent_api_job_vm_cases.rs"]
+mod vm;

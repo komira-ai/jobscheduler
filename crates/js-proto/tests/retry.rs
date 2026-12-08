@@ -288,7 +288,7 @@ fn the_retry_fields_are_numbered_after_the_shipped_ones() {
     );
     assert_eq!(
         added(&set, "JobSpec", 62),
-        pairs(&[("retry", 70), ("callback", 71)])
+        pairs(&[("retry", 70), ("callback", 71), ("runtime", 72), ("vm", 73)])
     );
     assert_eq!(added(&set, "JobResult", 13), pairs(&[("attempt", 13)]));
     // The memory series came after the attempt, at the next number, and the placement's

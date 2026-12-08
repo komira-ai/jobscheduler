@@ -73,6 +73,7 @@ fn refusal_codes_snapshot() {
         refusal::INVALID_LOG_SINK,
         refusal::INVALID_LOG_CREDENTIAL,
         refusal::VM_UNAVAILABLE,
+        refusal::IMAGE_UNAVAILABLE,
         refusal::TREE_UNAVAILABLE,
         refusal::TREE_INVALID,
         refusal::TREE_READ_FAILED,
@@ -106,7 +107,7 @@ fn refusal_codes_snapshot() {
          body-too-large exclusive-not-ready no-capable-host no-matching-pool not-ready invalid-program invalid-env native-unsupported invalid-bundle bundle-digest-required quota-unavailable \
          network-above-ceiling port-above-ceiling ports-not-supported \
          platform-mismatch image-unsupported-here run-unsupported env-unsupported image-not-allowed \
-         invalid-log-sink invalid-log-credential vm-unavailable \
+         invalid-log-sink invalid-log-credential vm-unavailable image-unavailable \
          tree-unavailable tree-invalid tree-read-failed tree-stalled tree-placement-unsupported \
          tree-unsupported-here outputs-unsupported-here too-many-inputs-here cwd-in-tree \
          input-not-allowed input-unavailable provider-refused provider-failed rootfs-unsupported-here \

@@ -361,9 +361,9 @@ fn every_host_question_is_the_other_runtimes() {
     fake.kill_for_host_memory("left");
     assert!(with.host_memory_kill(&RunHandle(leaked.clone())));
     assert_eq!(with.places_in_cgroup(), alone.places_in_cgroup());
-    assert_eq!(with.check_vm(), Ok(()));
+    assert_eq!(with.check_vm(""), Ok(()));
     assert_eq!(
-        alone.check_vm().unwrap_err().code,
+        alone.check_vm("").unwrap_err().code,
         refusal::VM_UNAVAILABLE,
         "a runtime without VMs runs none"
     );

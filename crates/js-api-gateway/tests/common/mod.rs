@@ -484,6 +484,11 @@ pub fn spec() -> JobSpec {
             signing_key: Vec::new(),
             deadline_seconds: Some(0),
         }),
+        runtime: js_proto::v1::Runtime::Vm.into(),
+        vm: Some(js_proto::v1::VmSpec {
+            image: "base@sha256:0123456789abcdef".to_owned(),
+            outputs: vec!["/out/result".to_owned(), "/out/log".to_owned()],
+        }),
     }
 }
 

@@ -94,7 +94,7 @@ fn running_booking() -> Booked {
 fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> Booked {
     let (job, on) = (JobId::parse(name).unwrap(), host("a"));
     let booked = running_booking();
-    engine.take_job(&job, &on, booked, Vec::new());
+    engine.take_job(&job, &on, booked, Vec::new(), false);
     let held = LiveJob {
         allocation: AllocationId::from_bits([7; 16]),
         host: on,

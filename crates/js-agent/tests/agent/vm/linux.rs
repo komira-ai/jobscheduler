@@ -43,6 +43,7 @@ pub fn platform(dir: &Scratch) -> VmPlatform {
             mount,
             parent: "/actions".to_owned(),
         }),
+        store: None,
     }
 }
 
@@ -491,6 +492,7 @@ fn the_platforms_slot_count_is_the_gate() {
         allowance_mib: 0,
         min_guest_mib: 0,
         cgroups: None,
+        store: None,
     };
     let mut rt = VmRuntime::with_platform(driver.clone(), platform);
     let ids: Vec<RunHandle> = ["a", "b", "c"]
@@ -502,7 +504,7 @@ fn the_platforms_slot_count_is_the_gate() {
         .collect();
     assert_eq!(rt.slots().free(), 0);
     let words = "all 3 VM slots are in use: another VM is refused, never queued";
-    let refused = rt.check_vm().unwrap_err();
+    let refused = rt.check_vm("").unwrap_err();
     assert_eq!(
         (refused.code, refused.why.as_str()),
         (refusal::NO_CAPACITY, words)
@@ -521,7 +523,7 @@ fn the_platforms_slot_count_is_the_gate() {
     ));
     rt.remove(&ids[0]).unwrap();
     assert_eq!(rt.slots().free(), 1);
-    assert_eq!(rt.check_vm(), Ok(()));
+    assert_eq!(rt.check_vm(""), Ok(()));
     for (id, n) in ids.iter().zip(["a", "b", "c"]).skip(1) {
         driver.finish(&vm(&format!("run-{n}")));
         rt.remove(id).unwrap();

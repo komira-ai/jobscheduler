@@ -1,9 +1,8 @@
 //! A server with the job tables over a store that can fail a commit, hosts registered with or
-//! without the `per-job` capability, and a fake of an agent that speaks the per-job messages,
-//! for the tests of the heartbeat's per-job half and of the job pass. Nothing here waits on
-//! time: the registry's clock and the store's clock are manual. In a rig made by
-//! [`clocked_rig`] they are one clock a test moves ([`Rig::advance`]); in one made by
-//! [`logging_rig`] the test moves the registry's, and the store keeps a clock of its own.
+//! without the `per-job` capability, and a fake agent speaking the per-job messages, for the
+//! tests of the heartbeat's per-job half and of the job pass. Nothing waits on time: the
+//! registry's and the store's clocks are manual. In a [`clocked_rig`] they are one clock a test
+//! moves ([`Rig::advance`]); in a [`logging_rig`] the test moves the registry's clock only.
 //!
 //! A server with a log sink ([`logging_rig`]) mints its host credentials with js-logmint's
 //! fake minter over js-logstore's fake store, both on the server's clock; its hosts say hello
@@ -84,6 +83,7 @@ pub(crate) fn spec() -> JobSpec {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     }
 }
 

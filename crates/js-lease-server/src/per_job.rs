@@ -64,7 +64,7 @@ use js_jobs::{
     JobEnd, JobId, JobRecord, JobState, JobStoreError, LogLengths, Orphan, Output, ResourceUsage,
     StartFailure,
 };
-use js_types::{CpuSeries, HostId, MemorySeries, Os, Resources};
+use js_types::{CpuSeries, HostId, MemorySeries, Os, Resources, VmImage};
 use tracing::warn;
 
 use crate::job_alloc::{self, Freed};
@@ -158,6 +158,10 @@ pub(crate) struct BeatContext<'a> {
     /// The builds of the Xcodes the host's agent reported ([`js_caps::XCODE`], split on `,`);
     /// a start whose job names a build is built only for a host that reported it.
     pub(crate) xcodes: &'a [String],
+    /// The guest images the host's agent reported (`vm.image`) when it also reported `vm.slots`
+    /// of at least one, else none; a start whose job runs in a VM is built only for a host
+    /// that lists an image of the job's digest.
+    pub(crate) vm_images: &'a [VmImage],
     /// What the two classes of a start are read from: whether the host's agent reported
     /// `egress-target=yes`, and the clients the configuration in force marks trusted
     /// ([`StartClasses`]).

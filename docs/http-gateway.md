@@ -527,7 +527,16 @@ answer from what the commit returned; neither holds anything of its own outside 
    `bad-port`, `not-printable-ascii` or `too-long`; a host that is an address literal must pass the server's address rule, else
    `spec.callback.url: refused-address` (a host that is a name is resolved and judged when the callback is sent); and a `signingKey`
    of 32 to 64 bytes (base64 in JSON), else `spec.callback.signingKey: bad-length`. The `deadlineSeconds` is not checked: absent
-   is 86400, and any value is cut to the job's retention end. These refusals repeat neither the URL nor the key. The layers,
+   is 86400, and any value is cut to the job's retention end. These refusals repeat neither the URL nor the key. The runtime (`spec.runtime`,
+   `docs/design/vm-leases-linux.md`, section 1.1) is unspecified or `container` (the host's own runtime) or `vm`; an unknown
+   number is refused naming `spec.runtime`. With `vm`, `spec.vm` must be given (else refused naming `spec.vm`; it is also
+   refused with any other runtime), its `image` must be `NAME@sha256:<64 hex>` (else `spec.vm.image`), and its `outputs` at most 64
+   absolute, distinct guest paths (else `spec.vm.outputs`; recorded and echoed, not yet copied out); the job needs a
+   `spec.command` (else refused naming it); `spec.image`, `spec.layers` and `spec.mounts`, a GPU (`spec.needs.gpus`), an
+   accelerator (`spec.constraints.accelerator`), the whole host (`spec.needs.wholeHost`) and isolation `host`
+   (`spec.constraints.isolation`) are each refused by their own name, and the empty-image rule does not apply. A refusal
+   never repeats the image or a path. The job is placed only on a host that reports `vm.slots` of at least 1 and the image's
+   digest in `vm.image`, and a read echoes `runtime` and `vm` back; a job of any other runtime echoes neither. The layers,
    mounts and host ports (`docs/design/job-rootfs.md`, section 2.5) are at most 16, 64 and
    16; each layer and mount has one source this server knows (else refused naming
    `spec.layers[<i>]` or `spec.mounts[<i>]`, "no source this server knows"); a host path is

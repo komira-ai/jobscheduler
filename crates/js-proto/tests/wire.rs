@@ -163,15 +163,15 @@ fn submit_defaults_are_no_network_and_no_ports() {
         NetworkLevel::Unspecified.as_str_name(),
         "NETWORK_LEVEL_UNSPECIFIED"
     );
-    // job.proto: enum_type 1 (NetworkLevel), value 0; message_type 4 (JobSpec), field 8
+    // job.proto: enum_type 2 (NetworkLevel), value 0; message_type 5 (JobSpec), field 8
     // (network). Descriptor paths: 5 is enum_type, 2 its value; 4 is message_type, 2 its
     // field.
     assert_eq!(
-        comment("jobscheduler/v1/job.proto", &[5, 1, 2, 0]),
+        comment("jobscheduler/v1/job.proto", &[5, 2, 2, 0]),
         " Not given: read as none, the default.\n"
     );
     assert_eq!(
-        comment("jobscheduler/v1/job.proto", &[4, 4, 2, 8]),
+        comment("jobscheduler/v1/job.proto", &[4, 5, 2, 8]),
         " What the job may reach over the network. Unspecified: none.\n"
     );
 }

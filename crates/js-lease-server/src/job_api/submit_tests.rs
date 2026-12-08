@@ -32,6 +32,9 @@ mod provider;
 #[path = "submit_native_tests.rs"]
 mod native;
 
+#[path = "submit_vm_tests.rs"]
+mod vm;
+
 #[path = "submit_xcode_tests.rs"]
 mod xcode;
 

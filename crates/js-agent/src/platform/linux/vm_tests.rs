@@ -10,14 +10,19 @@ use std::path::{Path, PathBuf};
 use clap::Parser as _;
 use js_agent_wire::{Hello, Phase, ProtocolRange, WireShape};
 use js_testkit::dir::TestDir;
+use sha2::{Digest as _, Sha256};
 
 use super::{offer, report_vm};
 use crate::cli::Cli;
 use crate::vm::check::tests::{Host, STORE, good};
 use crate::vm::check::{CgroupPlace, MANIFEST};
 use crate::vm::{
-    MAX_CPUS_CAPABILITY, MAX_MEM_GIB_CAPABILITY, Provision, SLOTS_CAPABILITY, VmSettings,
+    MAX_CPUS_CAPABILITY, MAX_MEM_GIB_CAPABILITY, Provision, SLOTS_CAPABILITY, VM_IMAGE_CAPABILITY,
+    VmSettings,
 };
+
+/// The manifest of an image named `guest`, as the image builder writes it.
+const IMAGE_MANIFEST: &str = "{\n  \"files\": {},\n  \"name\": \"guest\"\n}\n";
 
 /// A scratch directory holding a `js-vmm` file and a store with a `base` directory, and the
 /// settings its paths make.
@@ -92,11 +97,15 @@ fn vm_keys(hello: &Hello) -> Vec<&str> {
 /// back with the cgroup mount and the `actions` cgroup the check found, nothing is logged, and
 /// the hello of a host with 7500 thousandths of CPU and 32 GiB reports `vm.slots` 7,
 /// `vm.max_cpus` 7 and `vm.max_mem_gib` 32, the count the worker sizes the runtime with
-/// ([`VmSettings::sized_for`]). Catches a passing host that gets no backend, slots that are not
-/// the schedulable whole CPUs, and a runtime in another cgroup than the hello's host.
+/// ([`VmSettings::sized_for`]), and exactly one `vm.image` entry,
+/// `guest@sha256:<SHA-256 of the manifest's bytes>`, that the hello accepts. Catches a passing
+/// host that gets no backend, slots that are not the schedulable whole CPUs, a runtime in
+/// another cgroup than the hello's host, and an image reference made of anything but the
+/// manifest file's bytes.
 #[test]
 fn a_host_that_passes_the_check_is_offered_vms_with_a_slot_for_each_whole_cpu() {
     let (_dir, wanted) = settings("vm-offer-pass");
+    fs::write(wanted.store().join("base/manifest.json"), IMAGE_MANIFEST).unwrap();
     let host = host_at(wanted.store());
     let mut err = Vec::new();
     let offered = offer(Some(wanted.clone()), &host, &mut err).unwrap();
@@ -117,8 +126,21 @@ fn a_host_that_passes_the_check_is_offered_vms_with_a_slot_for_each_whole_cpu() 
     );
 
     let mut hello = hello(7500);
-    report_vm(&mut hello, Some(&sized));
+    assert_eq!(report_vm(&mut hello, Some(&sized)), None);
     let got = |key: &str| hello.capabilities.get(key).cloned();
+    let image = format!(
+        "guest@sha256:{}",
+        hex::encode(Sha256::digest(IMAGE_MANIFEST))
+    );
+    assert_eq!(got(VM_IMAGE_CAPABILITY), Some(image));
+    assert_eq!(
+        hello
+            .capabilities
+            .keys()
+            .filter(|key| key.as_str() == "vm.image")
+            .count(),
+        1
+    );
     assert_eq!(got(SLOTS_CAPABILITY).as_deref(), Some("7"));
     assert_eq!(got(MAX_CPUS_CAPABILITY).as_deref(), Some("7"));
     assert_eq!(got(MAX_MEM_GIB_CAPABILITY).as_deref(), Some("32"));
@@ -149,7 +171,7 @@ fn a_host_that_asked_for_no_vms_is_not_checked_and_reports_none() {
     assert_eq!(offer(None, &Never, &mut err), None);
     assert!(err.is_empty());
     let mut hello = hello(8000);
-    report_vm(&mut hello, None);
+    assert_eq!(report_vm(&mut hello, None), None);
     assert_eq!(vm_keys(&hello), Vec::<&str>::new());
 }
 
@@ -257,8 +279,62 @@ fn each_failed_start_check_logs_its_name_and_reports_no_vm_key() {
         assert_eq!(offered, None, "{name}");
         assert_eq!(String::from_utf8(err).unwrap(), warning(&why), "{name}");
         let mut hello = hello(8000);
-        report_vm(&mut hello, offered.as_ref());
+        assert_eq!(report_vm(&mut hello, offered.as_ref()), None);
         assert_eq!(vm_keys(&hello), Vec::<&str>::new(), "{name}");
+    }
+}
+
+/// Asserts that a host that passed the check but whose store has no manifest, a manifest that is
+/// not JSON, a manifest without a name, or a manifest whose name is not an image name, reports
+/// `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib` and no `vm.image`, and that each returns one
+/// warning line that names the manifest and why. Catches a host that reports an image it does
+/// not hold, and one that drops its VM slots because its image is unreadable.
+#[test]
+fn a_store_without_a_usable_manifest_reports_the_slots_and_no_image() {
+    let (_dir, wanted) = settings("vm-image-bad");
+    let path = wanted.store().join("base/manifest.json");
+    let at = path.display();
+    let cases = [
+        (
+            None,
+            format!("{at}: No such file or directory (os error 2)"),
+        ),
+        (
+            Some("not json"),
+            format!("{at}: not an image manifest: expected ident at line 1 column 2"),
+        ),
+        (
+            Some("{}"),
+            format!("{at}: not an image manifest: missing field `name` at line 1 column 2"),
+        ),
+        (
+            Some("{\"name\": \"Bad Name\"}"),
+            format!(
+                "{at}: the name of a guest image must be 1 to 56 bytes of a-z, 0-9, dot, \
+                 underscore and dash, starting with a letter or digit"
+            ),
+        ),
+    ];
+    for (text, why) in cases {
+        match text {
+            Some(text) => fs::write(&path, text).unwrap(),
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        let mut hello = hello(4000);
+        let warning = report_vm(&mut hello, Some(&wanted)).unwrap();
+        assert_eq!(
+            warning,
+            format!(
+                "--vm-store: no guest image is reported, so no VM job is sent \
+                 here: {why}"
+            )
+        );
+        assert_eq!(
+            vm_keys(&hello),
+            ["vm.max_cpus", "vm.max_mem_gib", "vm.slots"]
+        );
     }
 }
 

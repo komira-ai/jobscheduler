@@ -140,7 +140,7 @@ impl Rig {
             ..NodeLoad::default()
         };
         let live = self.tables.jobs.live_allocations().unwrap();
-        self.placer.engine().sync_jobs(&live);
+        self.placer.engine().sync_jobs(&live, |_| false);
         self.set(5_000);
         self.placer.heard(&host(name), Some(&reading(1, 0)));
         self.set(10_000);

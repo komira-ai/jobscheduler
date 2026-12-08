@@ -1,0 +1,111 @@
+//! How a start follows from a job that runs in a VM (`spec.vm`): its kind, its image, what it
+//! books, and the hosts it is sent to.
+
+use js_agent_wire::StartKind;
+use js_jobs::VmJob;
+use js_types::VmImage;
+
+use super::*;
+
+/// The guest image the VM jobs of these tests name.
+fn guest() -> VmImage {
+    VmImage::of("linux-base", &"c".repeat(64)).unwrap()
+}
+
+/// A placed job that runs in a VM from [`guest`], with no container image.
+fn vm_records() -> (JobRecord, AllocationRecord) {
+    let (mut job, allocation) = records();
+    job.spec.image = None;
+    job.spec.vm = Some(VmJob {
+        image: guest(),
+        outputs: Vec::new(),
+    });
+    (job, allocation)
+}
+
+/// The start of `job` for `allocation` to `host-a`, whose agent reports the guest images
+/// `reported`.
+fn build_vm(
+    job: &JobRecord,
+    allocation: &AllocationRecord,
+    reported: &[VmImage],
+) -> Result<js_agent_wire::JobStartSpec, Unsendable> {
+    let host = HostId::new("host-a").unwrap();
+    start_of(
+        job,
+        allocation,
+        &BeatContext {
+            host: &host,
+            ceiling: &allow_list(),
+            host_jobs: false,
+            shape: None,
+            os: None,
+            logs: None,
+            polls_dispatch: false,
+            metrics: &NoMetrics,
+            layered_rootfs: false,
+            mount_providers: &[],
+            xcodes: &[],
+            vm_images: reported,
+            classes: StartClasses::none(),
+            limits: crate::job_expiry::JobLimits::DEFAULT,
+        },
+    )
+}
+
+/// A VM job's start is `kind: vm` whose image is the job's guest image, with the allocation's
+/// booking as booked (CPU millis and the whole memory, which the agent rounds and splits), and it
+/// validates as the agent checks it; a host that lists the same digest under another name
+/// takes it. Catches a VM job started as an action, the image lost or replaced by the empty
+/// container image, and a booking rewritten on the way.
+#[test]
+fn a_vm_job_starts_as_kind_vm_with_its_guest_image_and_its_booking() {
+    let (job, allocation) = vm_records();
+    let held = [VmImage::of("renamed", &"c".repeat(64)).unwrap()];
+    let start = build_vm(&job, &allocation, &held).unwrap();
+    assert_eq!(start.kind, StartKind::Vm);
+    assert_eq!(start.image, guest().as_str());
+    assert!(start.layers.is_empty());
+    assert_eq!(start.booked.cpu_millis, 1500);
+    assert_eq!(start.booked.memory_bytes, 1 << 30);
+    assert_eq!(start.validate(), Ok(()));
+    assert_eq!(start.require_pinned(), Ok(()));
+    let wire = serde_json::to_value(&start).unwrap();
+    assert_eq!(wire["kind"], "vm");
+    assert_eq!(wire["image"], guest().as_str());
+}
+
+/// A VM job is not sent to a host that reports no guest image, or only one of another digest,
+/// with the text the log and the start timeout show. Catches a VM start sent to an agent that
+/// would run it as an action (an agent without the VM backend) or refuse it for the image.
+#[test]
+fn a_vm_job_is_not_sent_to_a_host_that_does_not_report_its_image() {
+    let (job, allocation) = vm_records();
+    let refused = Err(Unsendable::VmNotReported(guest().to_string()));
+    assert_eq!(build_vm(&job, &allocation, &[]), refused);
+    let other = [VmImage::of("linux-base", &"d".repeat(64)).unwrap()];
+    assert_eq!(build_vm(&job, &allocation, &other), refused);
+    assert_eq!(
+        Unsendable::VmNotReported(guest().to_string()).to_string(),
+        format!(
+            "the job requires the VM image {} and the host does not report it",
+            guest()
+        )
+    );
+}
+
+/// A container job's start stays `kind: action`: the wire has no `kind` key and the image is the
+/// job's container image, whether or not the host reports guest images. Catches the kind sent
+/// on every start (an older agent would fail to read it) and a container image replaced by a
+/// guest image.
+#[test]
+fn a_container_job_starts_as_an_action_with_no_kind_on_the_wire() {
+    let (job, allocation) = records();
+    for held in [Vec::new(), vec![guest()]] {
+        let start = build_vm(&job, &allocation, &held).unwrap();
+        assert_eq!(start.kind, StartKind::Action);
+        assert_eq!(start.image, image());
+        let wire = serde_json::to_value(&start).unwrap();
+        assert!(wire.get("kind").is_none());
+    }
+}

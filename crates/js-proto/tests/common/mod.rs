@@ -67,6 +67,8 @@ pub fn spec(contents: &str) -> JobSpec {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        runtime: Default::default(),
+        vm: None,
     }
 }
 

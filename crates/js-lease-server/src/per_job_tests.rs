@@ -7,15 +7,14 @@ use std::time::Duration;
 
 use js_agent_wire::{
     CpuPeak as WirePeak, CpuSeries as WireSeries, CpuThrottle as WireThrottle, HeartbeatReply,
-    HeldJob, HeldState, JobResult, JobUsage, MemorySeries as WireMemorySeries, NetworkCeiling,
-    Outcome,
+    HeldJob, HeldState, JobResult, JobUsage, NetworkCeiling, Outcome,
 };
 use js_jobs::{
     Booked, CpuPeak, CpuThrottle, JobEnd, JobRecord, JobSpec, JobState, JobStoreError, Needs,
     Output, ResourceUsage, ResultReason, StartFailure,
 };
 use js_state::{Store, StoreError};
-use js_types::{CpuSeries, HostId, MemorySeries, Resources};
+use js_types::{CpuSeries, HostId, Resources};
 
 use super::{BeatContext, Command, NO_EXIT_CODE, RowState, end_of, serve};
 use crate::agent_api::job_rig::{BOOKED, placed, result, spec, spec_once, starts, stops, tables};
@@ -28,6 +27,8 @@ fn host() -> HostId {
 
 #[path = "per_job_requeue_tests.rs"]
 mod requeue;
+#[path = "per_job_series_tests.rs"]
+mod series;
 
 fn listed(job_id: &str, state: HeldState, result: Option<JobResult>) -> HeldJob {
     HeldJob {
@@ -60,6 +61,7 @@ fn a_retired_id_that_is_no_job_id_is_acknowledged() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -100,6 +102,7 @@ fn a_listed_state_that_names_no_step_moves_nothing() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -148,6 +151,7 @@ fn a_failed_end_commit_is_an_error() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -197,6 +201,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -228,6 +233,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -277,6 +283,7 @@ fn a_whole_host_job_is_started_only_once_ready_and_never_stopped_while_preparing
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
@@ -610,6 +617,7 @@ pub(super) fn listed_end(
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
@@ -942,59 +950,4 @@ fn the_cpu_series_of_a_result_is_stored_as_reported_and_none_when_not() {
         (output.cpu_series, output.stdout),
         (None, "done\n".to_owned())
     );
-}
-
-/// A result that carries a memory series ends the job with it stored in its output as reported
-/// (its granularity, points, run length and partial flag), beside a usage and with none; a
-/// result without one stores none; and a series whose granularity does not fit 16 bits (which
-/// the job rows cannot hold) or is not a power of two is dropped, the rest of the result still
-/// stored. It catches a series dropped on the way to the stored result, one tied to the usage,
-/// and one the store cannot keep stored.
-#[test]
-fn the_memory_series_of_a_result_is_stored_as_reported_and_none_when_not() {
-    let (_store, jobs) = tables();
-    let (job, _) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
-    let wire = WireMemorySeries {
-        granularity_secs: 4,
-        points: vec![0, 300, 70_000],
-        run_usec: 9_000_000,
-        partial: true,
-    };
-    let stored = MemorySeries::new(4, vec![0, 300, 70_000], 9_000_000, true);
-    let output_of = |result: &JobResult| match end_of(&job, result) {
-        Some(JobEnd::Exited { output, .. }) => output,
-        other => panic!("an exit, not {other:?}"),
-    };
-    let mut reported = ended(Outcome::Succeeded, Some(0));
-    reported.memory_series = Some(wire.clone());
-    assert_eq!(output_of(&reported).memory_series, stored);
-    assert_eq!(output_of(&reported).usage, None);
-
-    reported.usage = Some(JobUsage {
-        peak_memory_bytes: 1 << 20,
-        cpu_usage_usec: 1,
-        cpu_throttle: None,
-        cpu_pressure_some_usec: None,
-        cpu_peak: None,
-        peak_swap_bytes: None,
-    });
-    assert_eq!(output_of(&reported).memory_series, stored);
-    assert!(output_of(&reported).usage.is_some());
-    assert_eq!(
-        output_of(&ended(Outcome::Succeeded, Some(0))).memory_series,
-        None
-    );
-
-    for granularity_secs in [1 << 20, 3] {
-        let mut bad = ended(Outcome::Succeeded, Some(0));
-        bad.memory_series = Some(WireMemorySeries {
-            granularity_secs,
-            ..wire.clone()
-        });
-        let output = output_of(&bad);
-        assert_eq!(
-            (output.memory_series, output.stdout),
-            (None, "done\n".to_owned())
-        );
-    }
 }

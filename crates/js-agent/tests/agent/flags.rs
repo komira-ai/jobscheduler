@@ -156,7 +156,8 @@ fn gpu_class_names_offered_gpus_only() {
 
 /// Asserts that `os` and `arch` cannot be set as capabilities, that an operator
 /// capability of another name is passed on, and that a label the wire refuses (the
-/// reserved prefix) ends the program before it says hello.
+/// reserved prefix) ends the program before it says hello. A host's own guest image
+/// (`vm.image`) cannot be given either: a forged one would be sent VM jobs its store lacks.
 #[test]
 fn detected_capabilities_and_bad_labels_are_refused() {
     let said = refused(&["--capability", "os=linux"], &mac_host());
@@ -173,6 +174,11 @@ fn detected_capabilities_and_bad_labels_are_refused() {
     );
     let said = refused(&["--capability", "xcode=16C5032a"], &mac_host());
     assert!(said.contains("--capability: xcode is detected"), "{said}");
+    let said = refused(&["--capability", "vm.image=a@sha256:0"], &mac_host());
+    assert!(
+        said.contains("--capability: vm.image is detected"),
+        "{said}"
+    );
     let said = refused(&["--label", "jobscheduler.dev/pool=other"], &mac_host());
     assert!(said.contains("the hello is not acceptable"), "{said}");
 }

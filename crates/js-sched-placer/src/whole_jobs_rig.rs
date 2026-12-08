@@ -113,7 +113,7 @@ pub(crate) fn engine_with(settings: Settings, hosts: &[Candidate]) -> Engine {
     for candidate in hosts {
         for held in &candidate.leases {
             let (job, booked) = (held_job(held), booked_by(held));
-            engine.take_job(&job, &candidate.host, booked, Vec::new());
+            engine.take_job(&job, &candidate.host, booked, Vec::new(), false);
         }
     }
     engine
@@ -156,6 +156,7 @@ pub(crate) fn spec_of(needs: Needs, wall_limit_secs: u64) -> JobSpec {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     }
 }
 

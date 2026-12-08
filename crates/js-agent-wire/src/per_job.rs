@@ -239,7 +239,9 @@ pub struct JobStartSpec {
     pub log_sink: Option<LogSink>,
     /// What the start runs in ([`StartKind`]): absent for the agent's own runtime, `vm` for a
     /// fresh VM; an unknown value fails to decode. An agent that predates the field ignores
-    /// it, so a server sends `vm` only to a host whose hello reports `vm.slots`.
+    /// it, so a server sends `vm` only to a host whose hello reports `vm.slots` and lists the
+    /// start's `image` under `vm.image`. For a `vm` start `image` is the guest image
+    /// (`<name>@sha256:<hex>`), not a container image, and `layers` are empty.
     #[serde(default, skip_serializing_if = "StartKind::is_action")]
     pub kind: StartKind,
     /// How the job is confined ([`Isolation`]): absent for `contained`, `host` for a job that
