@@ -33,9 +33,9 @@
 //! it must be one the run printed), or, when no tool is named, the job's own process alone: the
 //! first pid a run prints ([`JobProcs::own`]). No other pid counts, not another tool of the job nor
 //! the process it left running, and a tool's operation (a `launchd` line, say) never counts when
-//! the job's own write failed and no tool ran. A launch agent's failed `launchctl` needs only its
-//! `job-creation` line (`job_creation.rs`). A bare `EPERM` or `EACCES` is an ordinary permission
-//! failure (a home with the wrong owner, a tool that is not executable) and proves nothing, like
+//! the job's own write failed and no tool ran. Other routes: `job_creation.rs` (a launch agent),
+//! `defaults_write.rs` (a defaults key), `own_check.rs` (the job's own sandbox's answer). Else a
+//! bare `EPERM`/`EACCES` (a wrong owner, a tool that is not executable) proves nothing, as does
 //! any other failure (`ENOSPC`, a missing tool, a crash). The denied row is recorded as refused by
 //! the profile. The minimum set (a file, a process, a keychain item, a launchd agent, shared
 //! memory) is met when each kind is covered, and at least one item must have been really seeded by

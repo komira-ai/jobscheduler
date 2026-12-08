@@ -23,8 +23,11 @@
 //!    seeded or the profile denied the seed with the sandbox's own signature (the kernel's
 //!    `Sandbox: <proc>(<pid>) deny(` line, or a bare permission error the unified log confirms
 //!    as that seed's by the job's own pid, see `look.rs`; or, for a launch agent, the log's
-//!    `job-creation` denial of the job's failed `launchctl`, see `job_creation.rs`): the job
-//!    could not create the state, so nothing can carry over. Any other
+//!    `job-creation` denial of the job's failed `launchctl`, see `job_creation.rs`; for a
+//!    defaults key, the log's denial of its failed `defaults write`'s write of the preferences,
+//!    see `defaults_write.rs`; or, for a seed the job's own process tried, a permission error
+//!    followed by its own sandbox's answer that it denies that seed, see `own_check.rs`): the
+//!    job could not create the state, so nothing can carry over. Any other
 //!    seed failure, a bare EPERM/EACCES included, proves nothing. A run that did not cover at
 //!    least a file, a process, a keychain item, a launchd agent and shared memory, or seeded
 //!    nothing itself, fails. A launch agent that root loaded is labelled "loaded by root" and
@@ -92,10 +95,12 @@
 
 mod after_seed;
 mod child;
+mod defaults_write;
 mod job_creation;
 mod lines;
 mod look;
 mod no_path;
+mod own_check;
 mod report;
 mod token;
 mod views;

@@ -34,9 +34,9 @@ pub fn job_creation_denied(kind: Kind, text: &str, log: Option<&str>, job: &JobP
         return false;
     };
     job.pids.contains(&pid)
-        && log
-            .lines()
-            .any(|line| denial_of(line) == Some((pid, OPERATION)))
+        && log.lines().any(|line| {
+            denial_of(line).map(|(pid, operation, _)| (pid, operation)) == Some((pid, OPERATION))
+        })
 }
 
 /// The pid of the `launchctl` whose failure `text` is ([`look::tool_failure`]), when `kind` is
@@ -49,14 +49,17 @@ fn launchctl_pid(kind: Kind, text: &str) -> Option<u32> {
     }
 }
 
-/// `(pid, operation)` of a kernel sandbox line, `Sandbox: <name>(<pid>) deny(<n>) <operation>
-/// ...`; none for any other line.
-fn denial_of(line: &str) -> Option<(u32, &str)> {
+/// `(pid, operation, target)` of a kernel sandbox line, `Sandbox: <name>(<pid>) deny(<n>)
+/// <operation> <target>`, the target trimmed and empty when the line names none; none for any
+/// other line.
+pub fn denial_of(line: &str) -> Option<(u32, &str, &str)> {
     let (name, pid) = look::parse_sandbox_line(line)?;
     let head = format!("Sandbox: {name}({pid}) deny(");
     let rest = &line[line.find(&head)? + head.len()..];
     let (_, rest) = rest.split_once(") ")?;
-    Some((pid, rest.split_whitespace().next()?))
+    let rest = rest.trim_start();
+    let operation = rest.split_whitespace().next()?;
+    Some((pid, operation, rest[operation.len()..].trim()))
 }
 
 #[cfg(test)]
