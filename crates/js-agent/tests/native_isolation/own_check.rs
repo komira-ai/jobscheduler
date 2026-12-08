@@ -39,8 +39,6 @@ unsafe extern "C" {
     static SANDBOX_CHECK_NO_REPORT: c_int;
 }
 
-/// `SANDBOX_FILTER_NONE`: the operation is checked with no argument.
-const FILTER_NONE: c_int = 0;
 /// `SANDBOX_FILTER_PATH`: the argument is a path.
 const FILTER_PATH: c_int = 1;
 
@@ -116,14 +114,11 @@ pub fn check_ipc(kind: Kind) -> Option<String> {
     };
     let (pid, raw) = own_pid();
     let answer = match CString::new(operation) {
-        // SAFETY: the operation is NUL-ended and outlives the call; a check with no filter
-        // takes no variadic argument; the flag is read by value.
+        // SAFETY: the operation is NUL-ended and outlives the call; the flag alone is the
+        // filter `SANDBOX_FILTER_NONE` (0), which takes no variadic argument; the flag is read
+        // by value.
         Ok(c_operation) => unsafe {
-            sandbox_check(
-                raw,
-                c_operation.as_ptr(),
-                FILTER_NONE | SANDBOX_CHECK_NO_REPORT,
-            )
+            sandbox_check(raw, c_operation.as_ptr(), SANDBOX_CHECK_NO_REPORT)
         },
         Err(_) => -1,
     };
@@ -164,8 +159,9 @@ fn split_mark(text: &str) -> Option<(&str, Answer<'_>)> {
 /// Whether `text`, run A's failure of a seed of `kind` with `token`, carries the job's own
 /// sandbox's denial of that seed: the job's own call failed with a permission error (no tool is
 /// named), and the [`mark`] after it is the job's own process's (the first pid `job` printed)
-/// answer 1 for the seed's operation and, for a file, the seed's own path. Any other kind,
-/// answer, pid, operation or path, or no mark, confirms nothing.
+/// answer 1 for the seed's operation and, for a file, the very path whose write failed (in the
+/// form [`canonical`] gives it). Any other kind, answer, pid, operation or path, or no mark,
+/// confirms nothing.
 pub fn own_check_denied(kind: Kind, token: &Token, text: &str, job: &JobProcs) -> bool {
     let Some((before, check)) = split_mark(text) else {
         return false;
@@ -178,9 +174,12 @@ pub fn own_check_denied(kind: Kind, token: &Token, text: &str, job: &JobProcs) -
         | Kind::UserTempDir
         | Kind::UserCacheDir
         | Kind::SharedFile => {
+            let failed = before
+                .split_once(": ")
+                .map(|(path, _)| canonical(Path::new(path)));
             check.operation == FILE_CREATE
                 && check.argument.ends_with(&file)
-                && before.contains(&format!("{file}: "))
+                && failed.as_deref() == Some(check.argument)
         }
         Kind::PosixShm => {
             check.operation == SHM_CREATE
@@ -373,7 +372,8 @@ mod tests {
 
     /// Asserts that the answer must be about the seed itself: another operation (a write of
     /// data, the other POSIX operation), a path of another token, a path argument for a POSIX
-    /// object, a failure of another call, and a failure named for a tool confirm nothing.
+    /// object, the seed's name in another directory, a failure of another call, and a failure
+    /// named for a tool confirm nothing.
     /// Catches the sandbox's answer about something else taken as this seed's.
     #[test]
     fn an_answer_about_another_operation_or_seed_confirms_nothing() {
@@ -399,6 +399,18 @@ mod tests {
             Kind::SystemTempFile,
             &tok,
             &other_file,
+            &job()
+        ));
+        // The same seed's name in another directory than the one whose write failed.
+        let other_dir = format!(
+            "/Users/Shared/iso-{}: Operation not permitted (os error 1){}",
+            tok.as_str(),
+            mark(5006, FILE_CREATE, &path, 1)
+        );
+        assert!(!own_check_denied(
+            Kind::SystemTempFile,
+            &tok,
+            &other_dir,
             &job()
         ));
         let swapped = ipc_failure("sem_open", SHM_CREATE, 5006, 1);
