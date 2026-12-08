@@ -61,6 +61,7 @@ impl Engine {
             new,
             limit,
             measured_cpu_millis: None,
+            terms: None,
         })
     }
 }

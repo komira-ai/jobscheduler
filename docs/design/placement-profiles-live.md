@@ -271,6 +271,9 @@ learned less with every full host, the opposite of what the reading corrects.
 - **The flat number is unchanged.** A class's flat number (the median of its runs' mean CPU) is what its
   `cpu.weight` and a job with no curve book; only the curve learns the demand.
 - **The check line** logs the run as learned: its mean, peak and errors are those of the series the curve learned.
+  After its other fields it logs the mean of the series as the run recorded it (`cpu_recorded_mean_millicores`) and
+  how far over its cores the host was over the run (`cpu_squeeze_permille`, the windows weighted by time; 1000 where
+  it was not, or where the server did not hear the host), so the learned mean reads beside the recorded one.
 
 ### A class with no kept run: one flat number
 - **What it is.** `flat` is the class's sustained level: the median of its last 32 runs' mean CPU, rounded up to a

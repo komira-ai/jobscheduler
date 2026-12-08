@@ -39,7 +39,10 @@
 //! slowed run may only raise its class). The series it teaches is the one the run would have
 //! recorded on a host with room for it: where the readings of its host showed the host over its
 //! cores while it ran, its points are raised and its seconds shortened by how far over ([`demand`]),
-//! and the check line logs that series. It teaches the memory profile when it succeeded and
+//! and the check line logs that series, and after its other fields the mean of the series as the
+//! run recorded it (`cpu_recorded_mean_millicores`) and how far over its cores the host was over
+//! the run (`cpu_squeeze_permille`, 1000 where it was not or was never heard), so the learned mean
+//! can be read beside what the run recorded. It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
 //! no memory curve for the class. The profiles of all classes hold at most
@@ -267,6 +270,37 @@ struct Read {
     partial: bool,
 }
 
+impl Read {
+    /// The run's seconds as the learner reads the series ([`js_sizing::RunSeries`]):
+    /// `granularity_secs` a point, the last point up to the run rounded up to a whole second, at
+    /// least one second and at most a point; 0 for a series with no point.
+    fn secs(&self) -> u64 {
+        let g = u64::from(self.granularity_secs.max(1));
+        match self.points.len() as u64 {
+            0 => 0,
+            n => self
+                .run_usec
+                .div_ceil(1_000_000)
+                .clamp((n - 1) * g + 1, n * g),
+        }
+    }
+
+    /// The series' mean as the learner reads it ([`Checked::actual_mean`]): its work over its
+    /// seconds ([`Read::secs`]), rounded half up, in its unit; `None` for a series with no point.
+    fn mean(&self) -> Option<u32> {
+        let (secs, g) = (self.secs(), u64::from(self.granularity_secs.max(1)));
+        let work: u128 = (self.points.iter().enumerate())
+            .map(|(i, point)| {
+                let len = secs.saturating_sub(i as u64 * g).min(g);
+                u128::from(*point) * u128::from(len)
+            })
+            .sum();
+        let secs = u128::from(secs);
+        let mean = (work * 2 + secs).checked_div(secs * 2)?;
+        Some(u32::try_from(mean).unwrap_or(u32::MAX))
+    }
+}
+
 /// What one dimension (CPU or memory) of a run came to.
 #[derive(Debug, Clone, Copy)]
 struct Part {
@@ -274,6 +308,13 @@ struct Part {
     status: &'static str,
     /// What the check found; `None` when the run was not checked.
     checked: Option<Checked>,
+    /// The mean of the series as the run recorded it, before its host's squeeze was taken out
+    /// ([`Squeeze::demand`]), in the profile's unit; `None` when the run was not checked, and
+    /// for memory, whose series is learned as recorded.
+    recorded_mean: Option<u32>,
+    /// How far over its cores the run's host was over the run, in thousandths
+    /// ([`demand::permille`]); `None` when the run was not checked, and for memory.
+    squeeze_permille: Option<u64>,
 }
 
 impl Part {
@@ -282,6 +323,20 @@ impl Part {
         Self {
             status,
             checked: None,
+            recorded_mean: None,
+            squeeze_permille: None,
+        }
+    }
+
+    /// `self` with the mean of `read`, the series as the run recorded it, and the squeeze of its
+    /// host over it, when the run was checked: what the check line logs beside the mean the
+    /// class learned.
+    fn recorded(self, read: Option<&Read>, squeeze: Option<&Squeeze>) -> Self {
+        let read = read.filter(|_| self.checked.is_some());
+        Self {
+            recorded_mean: read.and_then(Read::mean),
+            squeeze_permille: read.map(|read| demand::permille(squeeze, read)),
+            ..self
         }
     }
 }
@@ -299,6 +354,8 @@ struct Shown {
     curve_error: Option<u64>,
     flat_error: Option<u64>,
     fit_permille: Option<u64>,
+    recorded_mean: Option<u64>,
+    squeeze_permille: Option<u64>,
 }
 
 impl Shown {
@@ -321,6 +378,8 @@ impl Shown {
             curve_error: checked.and_then(|checked| checked.curve_error).map(scale),
             flat_error: checked.and_then(|checked| checked.flat_error).map(scale),
             fit_permille: checked.and_then(|checked| checked.window.fit_permille()),
+            recorded_mean: part.recorded_mean.map(value),
+            squeeze_permille: part.squeeze_permille,
         }
     }
 }
@@ -414,6 +473,8 @@ fn part(
     Part {
         status,
         checked: Some(checked),
+        recorded_mean: None,
+        squeeze_permille: None,
     }
 }
 
@@ -540,7 +601,8 @@ impl Profiles {
             usage_usec,
             cpu_agrees,
             squeeze,
-        );
+        )
+        .recorded(cpu.as_ref(), squeeze);
         let learned = part(
             &mut class.memory,
             memory.as_ref(),
@@ -673,6 +735,8 @@ impl Profiles {
                 memory_curve_error = memory.curve_error,
                 memory_flat_error = memory.flat_error,
                 memory_fit_permille = memory.fit_permille,
+                cpu_recorded_mean_millicores = cpu.recorded_mean,
+                cpu_squeeze_permille = cpu.squeeze_permille,
                 "a run was checked against its class's profile"
             );
         }

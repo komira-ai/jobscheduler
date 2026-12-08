@@ -43,6 +43,7 @@ fn refusal(kind: RefusalKind, counted: u64, new: u64, limit: u64) -> Refusal {
         new,
         limit,
         measured_cpu_millis: None,
+        terms: None,
     }
 }
 

@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use js_jobs::JobId;
-use js_sched::{HostRefusal, Refusal, RefusalKind};
+use js_sched::{CurveTerms, HostRefusal, Refusal, RefusalKind};
 use js_types::HostId;
 use js_types::sched::WorkerId;
 use tracing::{debug, info, warn};
@@ -214,7 +214,10 @@ fn joined(named: &BTreeSet<String>) -> String {
 }
 
 /// The figures of a refusal: `counted + new > limit`, with the unit of its kind; for CPU, the
-/// load the host's fresh reading measured, or that it had none and was charged by bookings.
+/// load the host's fresh reading measured, or that it had none and was charged by bookings; for
+/// `cpu-curve`, after them, the slot `counted` was read at and what filled the host's table there
+/// (`slot=10 charges=82000m booked=2000m reading=1000m`, [`js_sched::CurveTerms`]), the three
+/// summing to `counted`.
 fn figures(refusal: &Refusal) -> String {
     let (unit, scale) = match refusal.kind {
         RefusalKind::Cpu | RefusalKind::CpuCurve | RefusalKind::UnreadCpu => ("m", 1),
@@ -235,6 +238,18 @@ fn figures(refusal: &Refusal) -> String {
         }
         (RefusalKind::Cpu, None) => text.push_str(" (no fresh load reading: charged by bookings)"),
         _ => {}
+    }
+    if let (RefusalKind::CpuCurve, Some(terms)) = (refusal.kind, refusal.terms) {
+        let CurveTerms {
+            slot,
+            charges,
+            booked,
+            reading,
+        } = terms;
+        let _ = write!(
+            text,
+            " slot={slot} charges={charges}m booked={booked}m reading={reading}m"
+        );
     }
     text
 }

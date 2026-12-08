@@ -3,8 +3,10 @@
 
 use js_types::sched::usage::NodeLoad;
 
-use super::{MOST_PERMILLE, MOST_WINDOWS, ONE, Read, Squeeze, Squeezes, Window, squeeze};
-use crate::engine::rig::{at, host};
+use super::{MOST_PERMILLE, MOST_WINDOWS, ONE, Read, Squeeze, Squeezes, Window, permille, squeeze};
+use crate::engine::rig::{Tables, at, host};
+use crate::sizes::Curves;
+use crate::sizes::curve_rig::series_run;
 
 /// The cores of a host of the tests, in millicores.
 const CORES: u64 = 88_000;
@@ -379,4 +381,131 @@ fn the_ceiling_holds_at_the_cores_and_never_lowers_a_point() {
     };
     assert_eq!(unknown.held(320, MOST_PERMILLE), ONE);
     assert_eq!(unknown.demand(&half), None);
+}
+
+/// The check line a run of 600 s at 8 cores (128 sixteenths, a point every 8 s: 75 points; a
+/// CPU series holds at most 128, at a granularity that is a power of two) on host `a`
+/// logs when it is freed while serving, the host heard over the run as `over` says: a reading at
+/// its start and one at its end (both heard once it ended, at the farm times they were taken), `busy` millicores busy and some task waiting for a CPU `waited`
+/// thousandths of the time; `None`: the host never heard.
+fn check_line(over: Option<(u64, u64)>) -> String {
+    let (lines, _guard) = super::super::tests::capture();
+    let tables = Tables::new();
+    let mut sizes = super::super::tests::sizes_with(Curves::Shadow);
+    let mut agent = Agent::new();
+    let job = series_run(&tables, ("r", "c"), (&[128; 75], 8));
+    // The run lasted its series' 600 s up to the end its result records: the readings bound
+    // exactly that span, as the squeeze reads it.
+    let end = crate::sizes::millis(job.result.as_ref().unwrap().timing.ended_at.as_duration());
+    let start = end - 600_000;
+    if let Some((busy, waited)) = over {
+        sizes.host_read(&host("a"), &agent.load(), CORES, at(start));
+        let load = agent.after(end - start, busy, waited);
+        sizes.host_read(&host("a"), &load, CORES, at(end));
+    }
+    sizes.freed_run(job, super::super::tests::bk());
+    let checked: Vec<String> = lines
+        .taken()
+        .into_iter()
+        .filter(|line| line.contains("a run was checked against its class's profile"))
+        .collect();
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    checked[0].clone()
+}
+
+/// Asserts that the check line logs the run's recorded mean and its host's squeeze beside the
+/// mean its class learned, after the line's other fields. A run of 600 s at 8 cores on a host
+/// whose windows read a squeeze of 1.25 (88 cores busy, some task waiting a quarter of the time:
+/// 110 cores demanded) is learned as 10 cores for 480 s, and its line carries
+/// `cpu_mean_millicores=10000`, `cpu_recorded_mean_millicores=8000` and
+/// `cpu_squeeze_permille=1250`. The same run on a host at 80 of its 88 cores with nothing waiting,
+/// and on a host the server never heard, is learned as recorded and carries 8000, 8000 and 1000.
+/// Catches a line that does not say what the run recorded or how far its host was squeezed, a
+/// recorded mean taken from the learned series, and new fields put among the old ones (a reader
+/// that matches the old fields in order would miss them).
+#[test]
+fn check_line_logs_recorded_mean_beside_learned() {
+    let squeezed = check_line(Some((CORES, 250)));
+    assert!(
+        squeezed.contains(" cpu_mean_millicores=10000 "),
+        "{squeezed}"
+    );
+    assert!(
+        squeezed.ends_with(" cpu_recorded_mean_millicores=8000 cpu_squeeze_permille=1250"),
+        "{squeezed}"
+    );
+    for over in [Some((80_000, 0)), None] {
+        let line = check_line(over);
+        assert!(line.contains(" cpu_mean_millicores=8000 "), "{line}");
+        assert!(
+            line.ends_with(" cpu_recorded_mean_millicores=8000 cpu_squeeze_permille=1000"),
+            "{over:?}: {line}"
+        );
+    }
+}
+
+/// Asserts that the recorded mean the check line logs is the mean the learner reads of the same
+/// series ([`js_sizing::Checked::actual_mean`]): for a series of whole points, one whose last
+/// point the run ends inside (2 s points, a run of 3 s: 16 for 2 s and 32 for 1 s, 21 rounded),
+/// one whose run ends past its last point (held to it: 24), one whose run ends before its last
+/// point starts (held to a second of it: 21), one whose mean rounds half up (5 and 6 over 2 s: 5.5, 6), and
+/// a granularity of 0 (read as 1). A series with no point has no seconds and no mean. Catches a
+/// mean over the points' count rather than the run's seconds, a last point read whole, and a mean
+/// rounded another way than the learner's, any of which would log a recorded mean other than the
+/// learned one on a host that was not squeezed.
+#[test]
+fn the_recorded_mean_is_the_mean_the_learner_reads() {
+    let series = [
+        read(vec![16; 10], 1, 10_000_000),
+        read(vec![16, 32], 2, 3_000_000),
+        read(vec![16, 32], 2, 9_000_000),
+        read(vec![16, 32], 2, 500_000),
+        read(vec![5, 6], 1, 2_000_000),
+        read(vec![8, 24, 40], 0, 3_000_000),
+    ];
+    let means: Vec<Option<u32>> = series.iter().map(Read::mean).collect();
+    assert_eq!(
+        means,
+        [Some(16), Some(21), Some(24), Some(21), Some(6), Some(24)]
+    );
+    for read in &series {
+        let mut profile = js_sizing::Profile::new(js_sizing::CPU_UNIT);
+        let run = js_sizing::RunSeries {
+            granularity_secs: read.granularity_secs,
+            points: &read.points,
+            run_usec: read.run_usec,
+        };
+        let learned = profile.check_and_learn(run, 0, true).actual_mean;
+        assert_eq!(read.mean(), Some(learned), "{read:?}");
+    }
+    let empty = read(Vec::new(), 2, 4_000_000);
+    assert_eq!((empty.secs(), empty.mean()), (0, None));
+}
+
+/// Asserts the squeeze the check line logs for a run: its host's windows weighted by how much of
+/// the run's seconds each covers, 1 where none does. A run of 600 s whose first 300 s a window of
+/// 1.25 covers reads 1.125; whose whole run it covers, 1.25; a run on a host never heard reads 1;
+/// and a series with no point reads its host over its first second. Catches a squeeze taken from
+/// the first or the last window alone, one not weighted by time, and a division by a run of no
+/// seconds.
+#[test]
+fn a_runs_squeeze_is_its_hosts_windows_over_its_seconds() {
+    let windows = |to_ms| {
+        vec![Window {
+            from_ms: 0,
+            to_ms,
+            permille: 1_250,
+        }]
+    };
+    let squeeze = |to_ms| Squeeze {
+        start_ms: 0,
+        cores: CORES,
+        windows: windows(to_ms),
+    };
+    let run = read(vec![128; 300], 2, 600_000_000);
+    assert_eq!(permille(Some(&squeeze(300_000)), &run), 1_125);
+    assert_eq!(permille(Some(&squeeze(600_000)), &run), 1_250);
+    assert_eq!(permille(None, &run), ONE);
+    let empty = read(Vec::new(), 2, 0);
+    assert_eq!(permille(Some(&squeeze(600_000)), &empty), 1_250);
 }

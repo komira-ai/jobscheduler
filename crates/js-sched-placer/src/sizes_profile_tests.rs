@@ -260,20 +260,23 @@ fn shadow_learns_each_class_and_logs_one_line_per_run_freed() {
             "{PREFIX} job=a0 class=a cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
              cpu_mean_millicores=1000 cpu_peak_millicores=1000 cpu_overruns=0 \
              cpu_usable_series=1 memory=\"learned\" \
-             memory_runs=1 memory_shaped=false memory_mean_mib=1024 memory_peak_mib=1024"
+             memory_runs=1 memory_shaped=false memory_mean_mib=1024 memory_peak_mib=1024 \
+             cpu_recorded_mean_millicores=1000 cpu_squeeze_permille=1000"
         ),
         format!(
             "{PREFIX} job=a1 class=a cpu=\"learned\" cpu_runs=2 cpu_shaped=false \
              cpu_mean_millicores=1000 cpu_level_millicores=1000 cpu_peak_millicores=1000 \
              cpu_overruns=0 cpu_usable_series=2 \
              memory=\"learned\" memory_runs=2 memory_shaped=false memory_mean_mib=1024 \
-             memory_level_mib=1024 memory_peak_mib=1024"
+             memory_level_mib=1024 memory_peak_mib=1024 cpu_recorded_mean_millicores=1000 \
+             cpu_squeeze_permille=1000"
         ),
         format!(
             "{PREFIX} job=b0 class=b cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
              cpu_mean_millicores=2000 cpu_peak_millicores=2000 cpu_overruns=0 \
              cpu_usable_series=1 memory=\"learned\" \
-             memory_runs=1 memory_shaped=false memory_mean_mib=2048 memory_peak_mib=2048"
+             memory_runs=1 memory_shaped=false memory_mean_mib=2048 memory_peak_mib=2048 \
+             cpu_recorded_mean_millicores=2000 cpu_squeeze_permille=1000"
         ),
     ];
     assert_eq!(lines.checked(), expected);
@@ -496,6 +499,8 @@ fn a_series_that_is_missing_partial_or_disagreeing_is_skipped() {
     for ((line, cpu), memory) in logged.iter().zip(statuses).zip(memory) {
         assert!(line.contains(cpu) && line.contains(memory), "{line}");
         assert!(!line.contains("cpu_runs"), "{line}");
+        assert!(!line.contains("cpu_recorded_mean"), "{line}");
+        assert!(!line.contains("cpu_squeeze"), "{line}");
     }
     let profile = class(&sizes, &skipped[0]);
     assert_eq!((profile.cpu.runs(), profile.memory.runs()), (0, 2));
@@ -576,7 +581,7 @@ fn a_run_checked_against_eight_runs_logs_its_predicted_level_and_peak_and_both_e
              cpu_mean_millicores=375 cpu_level_millicores=250 cpu_peak_millicores=3000 \
              cpu_predicted_peak_millicores=2000 cpu_curve_error=4000 cpu_flat_error=17500 \
              cpu_fit_permille=228 cpu_overruns=1 cpu_usable_series=9 \
-             memory=\"no-series\""
+             memory=\"no-series\" cpu_recorded_mean_millicores=375 cpu_squeeze_permille=1000"
         )
     );
 }

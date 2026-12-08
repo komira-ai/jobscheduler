@@ -66,7 +66,7 @@ use js_jobs::{
     AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, IdSource, JobId, JobRecord,
     JobStore, Needs,
 };
-use js_sched::{LoadView, Refusal, RefusalKind};
+use js_sched::{CurveTerms, LoadView, Refusal, RefusalKind};
 use js_sizing::{CURVE_SLOTS, Curve, Key, TAIL_SLOT};
 use js_types::sched::{FarmTime, WorkerId};
 use js_types::{CpuBasis, HostId, Slots};
@@ -233,7 +233,20 @@ impl HostTable {
         booking.iter().enumerate().find(over).map(|(slot, _)| slot)
     }
 
-    /// The first slot at which a job booking `booking` does not fit, as a refusal.
+    /// What filled the table at `slot`: the jobs' charges as the readings correct them, what the
+    /// scheduler books beyond the jobs, and what the reading's excess faded there adds beyond
+    /// that (the residual is the larger of the two), so the three sum to [`HostTable::load`].
+    fn terms(&self, slot: usize) -> CurveTerms {
+        CurveTerms {
+            slot,
+            charges: self.read_charge(slot),
+            booked: self.booked,
+            reading: faded(self.above, slot).saturating_sub(self.booked),
+        }
+    }
+
+    /// The first slot at which a job booking `booking` does not fit, as a refusal that names the
+    /// slot and what filled the table there ([`HostTable::terms`]).
     fn first_over(&self, booking: &[u64]) -> Option<Refusal> {
         self.first_slot_over(booking).map(|slot| Refusal {
             kind: RefusalKind::CpuCurve,
@@ -241,6 +254,7 @@ impl HostTable {
             new: booking.get(slot).copied().unwrap_or(0),
             limit: self.limit,
             measured_cpu_millis: None,
+            terms: Some(self.terms(slot)),
         })
     }
 
