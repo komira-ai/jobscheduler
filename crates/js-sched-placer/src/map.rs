@@ -12,6 +12,7 @@
 //! | `Shape` accelerator ([`Shape::accelerator`]) | the host's `accelerator.*` report entries ([`Accelerator::to_capabilities`]), and its `gpu.kind` |
 //! | a request's `accelerator.*` capabilities | passed to the scheduler's `needs` as they are; `gpu.kind` is the family of `accelerator.model`, else of the class |
 //! | `Shape` | the host's capacity and the `NodeCaps` its node report would give, serving ordinary and whole-machine work |
+//! | `Shape` capability `vm.slots` (a count, 1 or more) | the `vm` driver, and the VM slots of the host's capacity (`vms`); absent or 0, neither |
 //! | `HostId` | `WorkerId`, same text |
 //! | `sched::LeaseId` | its text in the API, `<term>-<seq>` |
 
@@ -31,6 +32,13 @@ const DRIVER: &str = "container";
 /// serves the pool's whole-node requests, which the engine queues as whole-machine
 /// requests (`crate::engine::whole`).
 const WHOLE_DRIVER: &str = "native-whole-machine";
+
+/// The driver of a VM request (`LeaseKind::Vm`): a host serves it when its shape reports
+/// `vm.slots` of 1 or more.
+const VM_DRIVER: &str = "vm";
+
+/// The report key that counts a host's VM slots; the agent reports it and no request names it.
+const VM_SLOTS: &str = "vm.slots";
 
 /// The platform key that carries a GPU class.
 const GPU_KIND: &str = "gpu.kind";
@@ -77,7 +85,9 @@ pub fn booking(resources: &Resources) -> js_types::sched::Resources {
 /// entries from its accelerator ([`Shape::accelerator`]: the canonical family, the count and
 /// whatever the alias table or the shape's own `accelerator.*` capabilities state of the
 /// variant; a class that is not a model name is reported as `gpu.kind` as written), the
-/// `container` driver and the whole-machine one, and every capability entry the scheduler
+/// `container` driver and the whole-machine one, the `vm` driver when the shape's `vm.slots`
+/// capability is 1 or more (its capacity then holds that many VM slots, `vms`; absent or 0 it
+/// holds none and the host serves no VM lease), and every capability entry the scheduler
 /// reads. A capability named
 /// like one of those the resources or the accelerator decide is ignored. A shape must name
 /// its `arch`.
@@ -97,6 +107,10 @@ pub fn host(shape: &Shape) -> Result<(js_types::sched::Resources, NodeCaps), Map
         .collect();
     entries.push(("drivers".into(), DRIVER.into()));
     entries.push(("drivers".into(), WHOLE_DRIVER.into()));
+    let slots = vm_slots(shape);
+    if slots >= 1 {
+        entries.push(("drivers".into(), VM_DRIVER.into()));
+    }
     entries.push(("cpus".into(), (resources.cpu_millis() / 1000).to_string()));
     entries.push((
         "mem_gib".into(),
@@ -117,7 +131,14 @@ pub fn host(shape: &Shape) -> Result<(js_types::sched::Resources, NodeCaps), Map
         (None, None) => {}
     }
     let caps = NodeCaps::from_report(entries.iter().map(|(k, v)| (k.as_str(), v.as_str())))?;
-    Ok((booking(resources), caps))
+    Ok((booking(resources).with_vms(slots), caps))
+}
+
+/// How many VM slots `shape` reports (`vm.slots`): 0 when it reports none or text that is not a
+/// count (which [`host`] refuses as a report entry).
+fn vm_slots(shape: &Shape) -> u64 {
+    let text = shape.capabilities().get(VM_SLOTS);
+    text.and_then(|text| text.parse().ok()).unwrap_or(0)
 }
 
 /// The canonical family of a GPU class or model through the alias table, or the text as
@@ -593,5 +614,69 @@ mod tests {
                 capability: "nvidia-a100".into(),
             }
         );
+    }
+
+    /// The `vm` driver and the VM slots of a host's capacity.
+    fn vm_node(slots: &[(&str, &str)]) -> (js_types::sched::Resources, NodeCaps) {
+        host(&shape(resources(8000, 16 << 30, 0, None), slots)).unwrap()
+    }
+
+    /// A VM lease of `image` booking 2 cores and 4 GiB and one VM slot.
+    fn vm_job(image: &str) -> SchedRequest {
+        let asked = request(resources(2000, 4 << 30, 0, None), &[("vm.image", image)]);
+        SchedRequest {
+            kind: LeaseKind::Vm,
+            resources: booking(&asked.resources).with_vms(1),
+            ..job(&asked, "vm").unwrap()
+        }
+    }
+
+    /// Asserts that a host reporting `vm.slots` of 3 serves the `vm` lease kind and has 3 VM
+    /// slots, and that a host reporting 0 or nothing has no `vm` driver and no slot, while it
+    /// still serves actions. Catches a VM host booked with no slot, a host without VM slots
+    /// taken for a VM host, and a `vm.slots` count dropped or clamped to two.
+    #[test]
+    fn a_host_reports_the_vm_driver_and_its_slots_from_vm_slots() {
+        let (capacity, caps) = vm_node(&[("vm.slots", "3")]);
+        assert_eq!(capacity.vms, 3);
+        assert!(caps.drivers.contains("vm"));
+        assert!(
+            LeaseKind::Vm
+                .drivers()
+                .iter()
+                .any(|d| caps.drivers.contains(*d))
+        );
+        assert!(caps.drivers.contains("container"));
+        for slots in [&[("vm.slots", "0")][..], &[][..]] {
+            let (capacity, caps) = vm_node(slots);
+            assert_eq!(capacity.vms, 0);
+            assert!(!caps.drivers.contains("vm"));
+            assert!(caps.drivers.contains("container"));
+        }
+        let (_, caps) = vm_node(&[("vm.slots", "1")]);
+        assert!(caps.drivers.contains("vm"));
+    }
+
+    /// Asserts that a VM lease for an image runs on a host with a VM slot that reports an image
+    /// of the same digest under any name, and on no host that reports another digest, no image,
+    /// no slot (`vm.slots=0` or absent), or a slot count of which none is free. Catches an image
+    /// matched by name, a VM lease served by a host with no VM driver, and one that books no
+    /// slot.
+    #[test]
+    fn a_vm_lease_runs_only_on_a_host_with_a_slot_and_the_images_digest() {
+        let wanted = format!("base@sha256:{}", "ab".repeat(32));
+        let other = format!("base@sha256:{}", "cd".repeat(32));
+        let renamed = format!("renamed@sha256:{}", "ab".repeat(32));
+        let lease = vm_job(&wanted);
+        let runs_on = |caps: &[(&str, &str)]| {
+            let (capacity, node) = vm_node(caps);
+            lease.runnable_on(&node, &capacity)
+        };
+        assert!(runs_on(&[("vm.slots", "1"), ("vm.image", &wanted)]));
+        assert!(runs_on(&[("vm.slots", "1"), ("vm.image", &renamed)]));
+        assert!(!runs_on(&[("vm.slots", "1"), ("vm.image", &other)]));
+        assert!(!runs_on(&[("vm.slots", "1")]));
+        assert!(!runs_on(&[("vm.slots", "0"), ("vm.image", &wanted)]));
+        assert!(!runs_on(&[("vm.image", &wanted)]));
     }
 }

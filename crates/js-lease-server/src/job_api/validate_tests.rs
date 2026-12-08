@@ -134,6 +134,7 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     };
     let accelerator = AcceleratorNeed::requested(&capabilities, &resources).unwrap();
     assert!(accelerator.is_some());
@@ -954,5 +955,7 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
 
 #[path = "validate_fuse_tests.rs"]
 mod fuse;
+#[path = "validate_vm_tests.rs"]
+mod vm;
 #[path = "validate_whole_tests.rs"]
 mod whole;

@@ -434,7 +434,7 @@ impl PoolConfig {
     /// `accelerator.*` capabilities are those of the claim, which a hello validated, and
     /// not the pool's, so placement sees the host's real family, variant facts and
     /// measured memory, and so are its `os_version` and the keys only its agent knows
-    /// ([`REPORTED_KEYS`]: its memory cap, Unix sockets and mounts); in a pool that places by
+    /// ([`REPORTED_KEYS`]: its memory cap, Unix sockets, mounts, VM slots and guest image); in a pool that places by
     /// hello ([`Self::placing_by_hello`]) the
     /// claim's other capabilities the pool's shape does not name are added too. A host
     /// already listed and free is listed again with that shape.
@@ -477,8 +477,16 @@ impl PoolConfig {
 /// The capabilities a registered host is placed by as its claim reports them in every pool, the
 /// pool's own value of each dropped ([`placement_shape`]): its memory cap
 /// ([`MEMORY_CAP_BYTES`]), and the Unix sockets ([`UNIX_SOCKETS`]) and mounts ([`LOCAL_MOUNTS`])
-/// its agent gives a native job, which only the agent knows it can give.
-const REPORTED_KEYS: [&str; 3] = [MEMORY_CAP_BYTES, UNIX_SOCKETS, LOCAL_MOUNTS];
+/// its agent gives a native job, which only the agent knows it can give, and the VM slots
+/// (`vm.slots`) and guest image (`vm.image`) its agent reports, which only the agent knows it
+/// can run.
+const REPORTED_KEYS: [&str; 5] = [
+    MEMORY_CAP_BYTES,
+    UNIX_SOCKETS,
+    LOCAL_MOUNTS,
+    "vm.image",
+    "vm.slots",
+];
 
 /// The shape a registered host is placed on: the resources it is booked at (`booked`, what
 /// its claim reports: [`PoolConfig::booked_from`]) and the capabilities `booked` names (the
@@ -490,7 +498,8 @@ const REPORTED_KEYS: [&str; 3] = [MEMORY_CAP_BYTES, UNIX_SOCKETS, LOCAL_MOUNTS];
 /// for what a native job may ask of the host beyond its network level ([`REPORTED_KEYS`]: Unix
 /// sockets and mounts below its run directory): the claim's, whatever the pool's shape names,
 /// so a joined pool's Mac takes a job that asks for them when its agent reported it can give
-/// them, and never when it did not. With `by_hello`
+/// them, and never when it did not. VM slots and the guest image are the claim's the same way,
+/// so a VM job is placed only on a host whose agent reported both. With `by_hello`
 /// ([`PoolConfig::placing_by_hello`]) the claim's other capabilities are added where
 /// `booked` does not name them; where both name one, the pool's value stays. The claim's
 /// `os_version` ([`OS_VERSION_KEY`]) replaces the pool's in every pool, as the accelerator

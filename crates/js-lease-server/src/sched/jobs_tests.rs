@@ -435,6 +435,7 @@ fn a_crash_between_placement_and_the_host_call_resolves_by_observation() {
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
@@ -524,6 +525,7 @@ fn only_absent_frees_an_allocation() {
                     layered_rootfs: false,
                     mount_providers: &[],
                     xcodes: &[],
+                    vm_images: &[],
                     classes: StartClasses::none(),
                     limits: crate::job_expiry::JobLimits::DEFAULT,
                 };

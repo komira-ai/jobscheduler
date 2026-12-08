@@ -244,6 +244,11 @@ pub fn same_id_different_job_is_a_conflict<B: Backend>(backend: &B) {
         ("a host port's job port", |spec| {
             spec.host_ports[0].container_port = Some(7172);
         }),
+        ("a VM", |spec| {
+            let image = js_types::VmImage::of("guest", &"a".repeat(64)).expect("an image");
+            let outputs = Vec::new();
+            spec.vm = Some(crate::VmJob { image, outputs });
+        }),
     ];
     for &(field, change) in changes {
         let mut spec = full_spec();

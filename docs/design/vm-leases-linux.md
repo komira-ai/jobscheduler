@@ -37,12 +37,13 @@ booting VMs come from one probe run as root on one node (section 4); the others 
 
 ### 1.1 What a client books
 
-A client books a VM with the fields of a job it already sends, plus one additive field. The job API has no VM field
-today: `Constraints.exec` is `container` or `sandbox-exec` (`crates/js-proto/proto/jobscheduler/v1/job.proto:10`
-and `:91`, `crates/js-types/src/job.rs:43`), and the job service always starts the agent's own runtime
-(`crates/js-lease-server/src/job_start.rs:344`, `kind: Default::default()`). The field is the one
-[vm-backend.md](vm-backend.md) ("`JobSpec`: additive fields") already designs; this page builds it for both
-operating systems.
+A client books a VM with the fields of a job it already sends, plus two additive fields, `JobSpec.runtime` and
+`JobSpec.vm` (`crates/js-proto/proto/jobscheduler/v1/job.proto`, `Runtime` and `VmSpec`). `Constraints.exec`
+stays `container` or `sandbox-exec`: it is the host's mode, not the job's runtime. The job service starts a job
+with `runtime = vm` as `kind: vm` (`crates/js-lease-server/src/job_start.rs`, `start_of`) and every other job in
+the agent's own runtime. The fields are the ones [vm-backend.md](vm-backend.md) ("`JobSpec`: additive fields")
+designs, with the guest image named by digest (`vm.image`) in place of a base image's name; this page builds them
+for both operating systems.
 
 | What the client sets | Field | Rule |
 |---|---|---|
@@ -51,8 +52,8 @@ operating systems.
 | CPUs | `Needs.cpu_millis` (existing) | Rounded up to whole CPUs, the guest's vCPU count (`crates/js-agent/src/vm/runtime.rs:108`). |
 | Memory | `Needs.memory_bytes` (existing) | The whole booking: guest RAM plus the VMM's overhead (section 3.1). |
 | Lifetime | `JobSpec.wall_limit_seconds` (existing) | The run is stopped at it, counted on the agent's clock (`crates/js-agent-wire/src/per_job.rs`, `wall_ms`). |
-| Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (new) | Copied out of the guest after it stops (section 2.5). |
-| Inputs | the job's existing read-only `mounts` and run files | Given to the guest on a read-only disk (section 2.5). |
+| Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (new) | Copied out of the guest after it stops (section 2.5). The job service records and echoes them; no output is copied yet. |
+| Inputs | the job's existing read-only `mounts` and run files | Given to the guest on a read-only disk (section 2.5). Until that disk is built the job service refuses `mounts` on a VM job (`spec.mounts`) and the agent refuses run files. |
 
 The command and its arguments are the job's existing `command` and `args`, run in the guest as root. A VM has no
 network device, no GPU and no run body, as on the Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`,
@@ -113,8 +114,7 @@ When it passes, the hello reports the keys that exist for the Mac today (`crates
 plus the image list: `vm.slots` (section 1.5), `vm.max_cpus`, `vm.max_mem_gib`, and one `vm.image` entry per guest
 image in the store, in the `<name>@sha256:<hex>` form `js-caps` matches. When it fails, the agent reports no `vm.*`
 key and logs which check failed; it serves containers as before. The placer reports the driver `vm` for a host with
-`vm.slots` at least 1, and fills the host's `vms` from `vm.slots` (today it reports only `container` and
-`native-whole-machine`, `crates/js-sched-placer/src/map.rs:98-99`, and never sets `vms`, which stays 0).
+`vm.slots` at least 1, and fills the host's `vms` from `vm.slots` (`crates/js-sched-placer/src/map.rs`, `host`).
 
 ### 1.5 How many VMs a host runs
 

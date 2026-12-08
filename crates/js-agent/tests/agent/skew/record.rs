@@ -39,7 +39,7 @@ use crate::host_certs::{Identities, server_flags};
 #[cfg(target_os = "linux")]
 use crate::jobs::fake::{FakeMachine, HANG_GUARD};
 #[cfg(target_os = "linux")]
-use crate::jobs::{private, user};
+use crate::jobs::{freed, private, user};
 #[cfg(target_os = "linux")]
 use crate::server::Agent;
 use crate::support::Scratch;
@@ -254,9 +254,14 @@ pub fn spawn_polling(
 }
 
 /// Plays [`SCENARIO`] on `running`: each beat lets one wait pass and waits for the next,
-/// then for the worker to be done with the reply; `act` does the submitter's part. Returns
-/// every wait the agent asked for (the first is the one after its hello) and what the
-/// program printed once it was asked to stop.
+/// then for the worker to be done with the reply; `act` does the submitter's part. After
+/// [`Act::Ack`] it waits until the worker has freed the job ([`freed`]): the job's cleanup
+/// (its run directories and the check after it) goes on off the worker after the step that
+/// took the acknowledgement, which [`Handle::settle`] does not wait for. So the last beat
+/// lists nothing, and the stop's drain sends its one `draining` heartbeat and ends; a drain
+/// that found the job still held would ask for a wait that no step of the play opens.
+/// Returns every wait the agent asked for (the first is the one after its hello) and what
+/// the program printed once it was asked to stop.
 #[cfg(target_os = "linux")]
 pub fn play(running: Spawned, mut act: impl FnMut(Act)) -> (Vec<Duration>, Ran) {
     let Spawned {
@@ -278,6 +283,9 @@ pub fn play(running: Spawned, mut act: impl FnMut(Act)) -> (Vec<Duration>, Ran) 
                 act(other);
                 // The worker has acted on what the act made reach the agent.
                 assert!(worker.settle());
+                if let Act::Ack = other {
+                    freed(&worker);
+                }
             }
         }
     }

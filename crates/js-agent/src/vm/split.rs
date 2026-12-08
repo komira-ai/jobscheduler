@@ -166,8 +166,8 @@ impl Runtime for WithVms {
         self.other.check_image()
     }
 
-    fn check_vm(&self) -> Result<(), NativeRefusal> {
-        self.vms.check_vm()
+    fn check_vm(&self, image: &str) -> Result<(), NativeRefusal> {
+        self.vms.check_vm(image)
     }
 
     fn runs_image_runs(&self) -> bool {

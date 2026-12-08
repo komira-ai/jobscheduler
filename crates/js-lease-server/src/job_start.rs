@@ -20,6 +20,11 @@
 //! `allow-list`; a native (Mac) job never has it, its allow-list being the host's packet filter,
 //! and neither does a job at another level, which reaches what its level gives.
 //!
+//! A job that runs in a VM (`spec.vm`) is sent as `kind: vm` with the guest image as the start's
+//! `image` and what its allocation booked (the agent rounds the CPUs up; the memory is the whole
+//! booking), and only to a host whose hello reported `vm.slots` and the image ([`BeatContext::vm_images`]);
+//! every other start is `kind: action`.
+//!
 //! An allocation that books the whole host books what the registry books for the host: its
 //! CPU, memory and disk ([`BeatContext::shape`]). The wall limit is the allocation's own when
 //! it records one (a job backfilled on a marked host is cut to the time left in the tail),
@@ -29,7 +34,7 @@ use std::collections::BTreeSet;
 
 use js_agent_wire::{
     BUNDLE_PROGRAM_PREFIX, BookedFrom, BookedResources, EgressClass, Isolation, JobStartSpec,
-    NetworkLevel, PrincipalClass, RunFile, RunSpec, StartSizing,
+    NetworkLevel, PrincipalClass, RunFile, RunSpec, StartKind, StartSizing,
 };
 use js_caps::{FUSE_DEVICE, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, is_mount_provider_key};
 use js_jobs::{
@@ -87,6 +92,13 @@ pub(crate) enum Unsendable {
     /// it is never sent such a job. It names the build.
     #[error("the job requires Xcode {0} and the host does not report it")]
     XcodeNotReported(String),
+    /// The job runs in a VM (`spec.vm`) and the host's hello did not report `vm.slots` of at
+    /// least one together with a `vm.image` of the job's image (the same digest); an agent
+    /// from before the field would run a `vm` start as an action, and one without the image
+    /// would refuse it (`image-unavailable`), so it is never sent such a job. It names the
+    /// image as the job gives it.
+    #[error("the job requires the VM image {0} and the host does not report it")]
+    VmNotReported(String),
     /// The job is of the class `target`, runs in a container at the network level `allow-list`,
     /// and the host's hello did not report `egress-target=yes`
     /// ([`js_agent_wire::EGRESS_TARGET_CAPABILITY`]); an agent from before the class would
@@ -172,6 +184,11 @@ impl StartClasses<'_> {
 /// put it on a host whose agent reported that key, and an agent that did not refuses the start
 /// (`fuse-device-not-allowed`). No start carries `fuse`: the job API cannot ask for that mode.
 ///
+/// A job that runs in a VM (`spec.vm`) starts as [`StartKind::Vm`] with `image` the job's guest
+/// image (`<name>@sha256:<hex>`); it is sent only to a host whose agent reported `vm.slots` of
+/// at least one and an image of the same digest ([`BeatContext::vm_images`]), else it is
+/// [`Unsendable::VmNotReported`]. Every other job starts as [`StartKind::Action`].
+///
 /// Every start carries the principal class of the job's client ([`PrincipalClass`]), and a start
 /// of a job of the class `target` that runs in a container at the network level `allow-list`
 /// carries the egress class `target` ([`EgressClass`]); it is sent only to a host whose agent
@@ -229,6 +246,14 @@ pub(crate) fn start_of(
     let listed = |build: &String| context.xcodes.contains(build);
     if !xcode.as_ref().is_none_or(listed) {
         return Err(Unsendable::XcodeNotReported(xcode.unwrap_or_default()));
+    }
+    if let Some(vm) = &spec.vm
+        && !context
+            .vm_images
+            .iter()
+            .any(|held| held.same_image(&vm.image))
+    {
+        return Err(Unsendable::VmNotReported(vm.image.to_string()));
     }
     let booked = match allocation.booked {
         Booked::WholeHost => whole_host(context.shape)?,
@@ -325,11 +350,14 @@ pub(crate) fn start_of(
         principal: Some(principal),
         job_id: job.id.to_string(),
         allocation_id: allocation.allocation_id.to_string(),
-        image: spec
-            .image
-            .as_ref()
-            .map(|image| format!("{}@{}", image.name(), image.digest()))
-            .unwrap_or_default(),
+        image: match &spec.vm {
+            Some(vm) => vm.image.to_string(),
+            None => spec
+                .image
+                .as_ref()
+                .map(|image| format!("{}@{}", image.name(), image.digest()))
+                .unwrap_or_default(),
+        },
         command,
         run,
         os,
@@ -341,7 +369,10 @@ pub(crate) fn start_of(
         network,
         ports,
         log_sink,
-        kind: Default::default(),
+        kind: match spec.vm {
+            Some(_) => StartKind::Vm,
+            None => StartKind::Action,
+        },
         isolation,
         layers: spec.layers.clone(),
         mounts: spec.mounts.clone(),

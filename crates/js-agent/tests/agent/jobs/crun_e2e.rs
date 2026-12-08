@@ -633,6 +633,9 @@ fn a_crun_agent_runs_a_job_through_crun() {
     );
     let held = HostClaim::take(node.dir.path(), "h1").expect_err("the id is held");
     assert!(held.to_string().contains(&std::process::id().to_string()));
+    // The job's cleanup goes on off the worker after its result was acknowledged: a stop
+    // before it is done would drain with one more wait that nothing opens.
+    freed(&rig.worker);
     let ran = rig.agent.stop();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
     assert!(!ran.err.contains("does not start jobs"), "{}", ran.err);

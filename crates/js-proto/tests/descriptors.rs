@@ -85,11 +85,11 @@ const PACKAGE_COUNTS: [(&str, Counts); 4] = [
     (
         "jobscheduler/v1/job.proto",
         Counts {
-            messages: 22,
+            messages: 23,
             map_entries: 2,
-            fields: 130,
-            enums: 15,
-            enum_values: 77,
+            fields: 134,
+            enums: 16,
+            enum_values: 80,
             extensions: 0,
         },
     ),
@@ -287,7 +287,7 @@ fn counts_of_job_service() {
             total(|c| c.enum_values),
             total(|c| c.extensions),
         ],
-        [71, 5, 311, 23, 109, 1]
+        [72, 5, 315, 24, 112, 1]
     );
 }
 

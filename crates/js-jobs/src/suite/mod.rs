@@ -711,6 +711,7 @@ pub(crate) fn full_spec() -> JobSpec {
         ),
         retry: Some(policy(3)),
         callback: None,
+        vm: None,
     }
 }
 

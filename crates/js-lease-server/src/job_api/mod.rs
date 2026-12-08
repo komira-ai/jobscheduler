@@ -178,6 +178,8 @@ mod read_tests;
 #[cfg(test)]
 mod read_view_tests;
 #[cfg(test)]
+mod read_vm_tests;
+#[cfg(test)]
 mod reload_tests;
 #[cfg(test)]
 mod scan_tests;

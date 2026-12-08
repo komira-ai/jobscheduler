@@ -61,6 +61,7 @@ fn spec(class: &str) -> JobSpec {
         history_key: Default::default(),
         retry: None,
         callback: None,
+        vm: None,
     }
 }
 

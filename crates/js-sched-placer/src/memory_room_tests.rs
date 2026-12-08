@@ -26,7 +26,7 @@ use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, Needs};
 use js_sched::RefusalKind;
 use js_sizing::MEMORY_SLOTS;
 use js_types::sched::usage::NodeLoad;
-use js_types::sched::{LeaseId as SchedLeaseId, Resources as SchedResources, WorkKey};
+use js_types::sched::{LeaseId as SchedLeaseId, LeaseKind, Resources as SchedResources, WorkKey};
 use js_types::{HostId, Resources, Shape};
 
 use super::super::curve_room::LiveJob;
@@ -194,7 +194,7 @@ pub(super) fn running(
         disk_bytes: 0,
         accelerators: 0,
     };
-    engine.take_job(&job, &on, booked, Vec::new());
+    engine.take_job(&job, &on, booked, Vec::new(), false);
     let mut bits = [0u8; 16];
     bits[..name.len()].copy_from_slice(name.as_bytes());
     let held = LiveJob {
@@ -220,7 +220,8 @@ fn take_action(engine: &mut Engine, on: &str, (name, memory): (&str, u64)) {
     };
     engine.taken = engine.taken.saturating_add(1);
     let booked = (SchedResources::new(1_000, memory), false);
-    let recovered = recovered_as(placed, &host(on), WorkKey::new("action", name), booked);
+    let key = (WorkKey::new("action", name), LeaseKind::Action);
+    let recovered = recovered_as(placed, &host(on), key, booked);
     assert!(engine.sched.take_in(recovered));
 }
 

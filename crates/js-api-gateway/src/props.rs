@@ -16,7 +16,7 @@ use js_proto::v1::job_service_server::JobService;
 use js_proto::v1::{
     Accelerator, Callback, CancelJobRequest, Constraints, GetJobRequest, HostPort, JobFile,
     JobSpec, Layer, ListJobsRequest, Mount, NativeOptions, Needs, PortForward, ProviderSource,
-    RetryPolicy, SubmitJobRequest, SubmitJobResponse, layer, mount,
+    RetryPolicy, SubmitJobRequest, SubmitJobResponse, VmSpec, layer, mount,
 };
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use proptest::collection::{btree_map, vec};
@@ -269,6 +269,13 @@ fn retry_and_callback() -> impl Strategy<Value = (Option<RetryPolicy>, Option<Ca
     (proptest::option::of(retry), proptest::option::of(callback))
 }
 
+/// A job spec's runtime, any listed value, and its VM, absent or with any image text and any
+/// outputs.
+fn runtime_and_vm() -> impl Strategy<Value = (i32, Option<VmSpec>)> {
+    let vm = (text(), vec(text(), 0..4)).prop_map(|(image, outputs)| VmSpec { image, outputs });
+    (variant(3), proptest::option::of(vm))
+}
+
 /// A job spec's native options, absent or with either flag set or not.
 fn native_options() -> impl Strategy<Value = Option<NativeOptions>> {
     let flags = (any::<bool>(), any::<bool>());
@@ -295,45 +302,56 @@ fn job_spec() -> impl Strategy<Value = JobSpec> {
         text(),
         native_options(),
     );
-    (strings, resources, rest, rootfs(), retry_and_callback()).prop_map(
-        |(
-            (job_id, image, command, args, env),
-            (needs, constraints, wall_limit_seconds, network),
-            (ports, files, priority, labels, history_key, native),
-            (host_ports, layers, mounts),
-            (retry, callback),
-        )| JobSpec {
-            job_id,
-            image,
-            command,
-            args,
-            env: env.into_iter().collect(),
-            needs,
-            constraints,
-            wall_limit_seconds,
-            network,
-            ports: ports
-                .into_iter()
-                .map(|(host_port, container_port)| PortForward {
-                    host_port,
-                    container_port,
-                })
-                .collect(),
-            files: files
-                .into_iter()
-                .map(|(name, contents)| JobFile { name, contents })
-                .collect(),
-            priority,
-            labels: labels.into_iter().collect(),
-            host_ports,
-            native,
-            layers,
-            mounts,
-            history_key,
-            retry,
-            callback,
-        },
+    (
+        strings,
+        resources,
+        rest,
+        rootfs(),
+        retry_and_callback(),
+        runtime_and_vm(),
     )
+        .prop_map(
+            |(
+                (job_id, image, command, args, env),
+                (needs, constraints, wall_limit_seconds, network),
+                (ports, files, priority, labels, history_key, native),
+                (host_ports, layers, mounts),
+                (retry, callback),
+                (runtime, vm),
+            )| JobSpec {
+                job_id,
+                image,
+                command,
+                args,
+                env: env.into_iter().collect(),
+                needs,
+                constraints,
+                wall_limit_seconds,
+                network,
+                ports: ports
+                    .into_iter()
+                    .map(|(host_port, container_port)| PortForward {
+                        host_port,
+                        container_port,
+                    })
+                    .collect(),
+                files: files
+                    .into_iter()
+                    .map(|(name, contents)| JobFile { name, contents })
+                    .collect(),
+                priority,
+                labels: labels.into_iter().collect(),
+                host_ports,
+                native,
+                layers,
+                mounts,
+                history_key,
+                retry,
+                callback,
+                runtime,
+                vm,
+            },
+        )
 }
 
 fn list_jobs() -> impl Strategy<Value = ListJobsRequest> {
@@ -419,6 +437,8 @@ fn word() -> impl Strategy<Value = String> {
             "hostPort",
             "files",
             "constraints",
+            "runtime",
+            "vm",
             "accelerator",
             "count",
             "network",

@@ -24,7 +24,7 @@ use js_registry::{HostMark, HostState as RegistryState, HostView as RegistryView
 use js_sched::admission_ever::{
     Admission, CatalogView, HostState, HostView, PoolLimits, ProviderView, can_ever_serve,
 };
-use js_types::{HostId, Os, Requirements, Shape};
+use js_types::{HostId, Os, Requirements, Shape, VmImage};
 use tracing::warn;
 
 use crate::catalogs::{Cached, Catalogs};
@@ -244,6 +244,25 @@ pub(crate) fn reported_xcodes(capabilities: &BTreeMap<String, String>) -> Vec<St
         .flatten()
         .filter(|build| !build.is_empty())
         .map(str::to_owned)
+        .collect()
+}
+
+/// The guest images of `capabilities`, those a host's hello reported, list under `vm.image`:
+/// the value split on `,` (one reference, or a list), each piece that parses as a
+/// [`VmImage`], in the order given; none unless `vm.slots` is a whole number of at least one,
+/// since a host with no VM slot is never sent a VM start.
+pub(crate) fn reported_vm_images(capabilities: &BTreeMap<String, String>) -> Vec<VmImage> {
+    let slots = capabilities
+        .get("vm.slots")
+        .and_then(|slots| slots.parse::<u64>().ok())
+        .unwrap_or(0);
+    capabilities
+        .get("vm.image")
+        .filter(|_| slots >= 1)
+        .map(|images| images.split(','))
+        .into_iter()
+        .flatten()
+        .filter_map(|image| VmImage::parse(image).ok())
         .collect()
 }
 
@@ -516,6 +535,41 @@ mod tests {
         assert_eq!(reported_xcodes(&with("16E140")), ["16E140"]);
         assert!(reported_xcodes(&with("")).is_empty());
         assert!(reported_xcodes(&BTreeMap::new()).is_empty());
+    }
+
+    /// Asserts that a hello's `vm.image` is read as its references (one, or a comma list, a
+    /// piece that is no reference skipped) only when `vm.slots` is a whole number of at least
+    /// one, and none for a host with no slots, a slot count that is not a number, no `vm.image`
+    /// or none that parses. Catches an image taken from a host that cannot run a VM, and one
+    /// bad piece hiding the others.
+    #[test]
+    fn vm_images_are_reported_only_by_a_host_with_vm_slots() {
+        let one = format!("linux-base@sha256:{}", "c".repeat(64));
+        let two = format!("other@sha256:{}", "d".repeat(64));
+        let with = |slots: Option<&str>, images: Option<&str>| {
+            let mut caps = BTreeMap::new();
+            if let Some(slots) = slots {
+                caps.insert("vm.slots".to_owned(), slots.to_owned());
+            }
+            if let Some(images) = images {
+                caps.insert("vm.image".to_owned(), images.to_owned());
+            }
+            reported_vm_images(&caps)
+        };
+        let names = |images: Vec<VmImage>| -> Vec<String> {
+            images.iter().map(VmImage::to_string).collect()
+        };
+        assert_eq!(
+            names(with(Some("2"), Some(&one))),
+            std::slice::from_ref(&one)
+        );
+        let listed = format!("{one},nonsense,{two}");
+        assert_eq!(names(with(Some("1"), Some(&listed))), [one, two]);
+        assert!(with(Some("0"), Some("x")).is_empty());
+        assert!(with(None, Some(&listed)).is_empty());
+        assert!(with(Some("many"), Some(&listed)).is_empty());
+        assert!(with(Some("2"), None).is_empty());
+        assert!(with(Some("2"), Some("nonsense")).is_empty());
     }
 }
 

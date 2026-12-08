@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use js_agent_wire::{HostPort, JobMount, Layer, MountMode, MountSource, PortProtocol, Propagation};
-use js_types::{CpuSeries, ExecMode, HistoryKey, Labels, ReservedKey};
+use js_types::{CpuSeries, ExecMode, HistoryKey, Labels, ReservedKey, VmImage};
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
@@ -18,7 +18,7 @@ use proptest::test_runner::RngSeed;
 use super::tests::{allocation, at, bare_job, full_job, full_result, shape};
 use super::*;
 use crate::callback::{CallbackKey, JobCallback, KeyDigest};
-use crate::record::{Exclusion, FileDigest, Isolation, JobFiles, SizedFrom};
+use crate::record::{Exclusion, FileDigest, Isolation, JobFiles, SizedFrom, VmJob};
 use crate::result::{CpuPeak, CpuThrottle};
 use crate::result::{JobResult, JobTiming, LogLengths, ResourceUsage, ResultReason};
 use crate::rows;
@@ -203,12 +203,13 @@ fn spec() -> impl Strategy<Value = JobSpec> {
             history_key(),
             proptest::option::of(retry_policy()),
             callback(),
+            vm(),
         ),
     )
         .prop_map(
             |(
                 ((digit, layers, mounts, host_ports), command, args, env, needs, constraints),
-                (wall, network, ports, files, labels, history_key, retry, callback),
+                (wall, network, ports, files, labels, history_key, retry, callback, vm),
             )| {
                 let image = digit.map(|digit| format!("team/app:1@{}", digest(digit)));
                 JobSpec {
@@ -232,6 +233,7 @@ fn spec() -> impl Strategy<Value = JobSpec> {
                     history_key,
                     retry,
                     callback,
+                    vm,
                 }
             },
         )
@@ -246,6 +248,21 @@ fn history_key() -> impl Strategy<Value = Option<HistoryKey>> {
 }
 
 /// A job's callback as a row holds it, or none: any URL, its key's digest, any deadline or none.
+/// A VM job's own part: none, or an image of one of three digests with up to three outputs.
+fn vm() -> impl Strategy<Value = Option<VmJob>> {
+    let asked = (
+        prop::sample::select(vec!['a', 'b', '0']),
+        vec(any_text(), 0..3),
+    );
+    proptest::option::of(asked.prop_map(|(digit, outputs)| {
+        let hex = digit.to_string().repeat(64);
+        VmJob {
+            image: VmImage::of("guest", &hex).expect("an image"),
+            outputs,
+        }
+    }))
+}
+
 fn callback() -> impl Strategy<Value = Option<JobCallback>> {
     let asked = (
         any_text(),

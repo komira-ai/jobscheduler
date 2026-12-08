@@ -150,6 +150,17 @@ Options:
       --spec.retry.max-backoff-seconds <DURATION>
           The longest wait, jitter included. Absent: the larger of 300 and the initial wait. Cut to 3600. A duration: 90, 90s, 15m or 2h.
 
+      --spec.runtime <NAME>
+          What the job runs in. Unspecified: the host's own runtime, as container. With vm the job runs in a VM of its own: vm must be given, and image, layers, a GPU, the whole host and isolation host are refused (naming spec.vm, spec.image, spec.layers, spec.needs.gpus, spec.needs.wholeHost, spec.constraints.isolation); it is placed only on a host that reports vm.slots of at least 1 and its image in vm.image, and started there as a VM. It is part of the job a same-id resubmit is compared on. A server released before this field skips it, and vm with it, and refuses the job for its empty image; its answer's spec then has no runtime.
+          
+          [possible values: unspecified, container, vm]
+
+      --spec.vm.image <TEXT>
+          The guest image: NAME@sha256:HEX, NAME 1 to 56 bytes of a-z, 0-9, dot, underscore and dash starting with a letter or digit, HEX the 64 lower-case hex digits of the SHA-256 of the image's manifest. Required. The job is placed only on a host that reports an image of that digest (whatever its name) in vm.image; a host that no longer holds it refuses the start image-unavailable. Refused naming spec.vm.image otherwise.
+
+      --spec.vm.outputs <TEXT>
+          The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64. Refused naming spec.vm.outputs otherwise. Empty: none. Recorded and echoed; the copy itself is later work, and no output is copied yet. Repeat for more.
+
       --spec.wall-limit-seconds <DURATION>
           The most seconds the job may run, counted from running. The service refuses a job without one (absent or 0, wall-time-not-positive) and one above its ceiling (wall-time-above-ceiling). A duration: 90, 90s, 15m or 2h.
 

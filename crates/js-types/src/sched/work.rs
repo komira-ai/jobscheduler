@@ -89,7 +89,7 @@ impl WorkKey {
 /// GPUs are whole and exclusive: a request books whole GPUs, and a booked GPU is
 /// another lease's only once the lease holding it ends. VM slots are counted the same
 /// way: a node's `vms` is how many VMs may run on it at once. A node's `vms` is
-/// filled from its `vm.slots` report (at most two), and a VM lease (the `vm` lease kind) books
+/// filled from its `vm.slots` report (one slot per VM the host runs at once), and a VM lease (the `vm` lease kind) books
 /// one of them together with its CPUs and memory. Scratch disk is booked the same way as
 /// GPUs: a request's `disk_bytes` is held from its grant until its lease ends, and a node
 /// takes a request only while its free disk holds it.

@@ -458,6 +458,7 @@ async fn the_log_lengths_are_stored_with_the_result_and_swept_with_it() {
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };
@@ -511,6 +512,7 @@ async fn a_sink_the_agent_would_refuse_is_left_out_of_the_start() {
         layered_rootfs: false,
         mount_providers: &[],
         xcodes: &[],
+        vm_images: &[],
         classes: StartClasses::none(),
         limits: crate::job_expiry::JobLimits::DEFAULT,
     };

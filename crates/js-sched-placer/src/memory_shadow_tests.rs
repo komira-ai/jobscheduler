@@ -90,7 +90,7 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         disk_bytes: 0,
         accelerators: 0,
     };
-    engine.take_job(&job, &on, booked, Vec::new());
+    engine.take_job(&job, &on, booked, Vec::new(), false);
     let held = LiveJob {
         allocation: AllocationId::from_bits([7; 16]),
         host: on,

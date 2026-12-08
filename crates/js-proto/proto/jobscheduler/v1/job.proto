@@ -16,6 +16,16 @@ enum ExecMode {
   EXEC_MODE_SANDBOX_EXEC = 2;
 }
 
+// What a job runs in (docs/design/vm-leases-linux.md, section 1.1).
+enum Runtime {
+  // Not given: the host's own runtime, as RUNTIME_CONTAINER.
+  RUNTIME_UNSPECIFIED = 0;
+  // The host's own runtime: a container, or a native program on a Mac.
+  RUNTIME_CONTAINER = 1;
+  // A fresh VM of its own, booted from JobSpec.vm.image for the job and destroyed when it ends.
+  RUNTIME_VM = 2;
+}
+
 // What a job may reach over the network (design section 5.8). A host refuses at start a
 // job that asks for more than its agent allows; it never runs a job with less than it
 // asked for. Nothing enforces the level yet.
@@ -137,6 +147,25 @@ message JobFile {
   string contents = 2;
 }
 
+// What a job of runtime vm asks of its VM beyond the job's own fields
+// (docs/design/vm-leases-linux.md, section 1.1). The guest runs the job's command and args as
+// root; its CPUs are Needs.cpu_millis rounded up to whole CPUs, and its memory is
+// Needs.memory_bytes, the whole booking (guest memory and the VM's own overhead together). A
+// VM has no network device and no GPU. A job of runtime vm names a command and no mounts (the
+// guest's input disk is later work).
+message VmSpec {
+  // The guest image: NAME@sha256:HEX, NAME 1 to 56 bytes of a-z, 0-9, dot, underscore and
+  // dash starting with a letter or digit, HEX the 64 lower-case hex digits of the SHA-256 of
+  // the image's manifest. Required. The job is placed only on a host that reports an image of
+  // that digest (whatever its name) in vm.image; a host that no longer holds it refuses the
+  // start image-unavailable. Refused naming spec.vm.image otherwise.
+  string image = 1;
+  // The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64.
+  // Refused naming spec.vm.outputs otherwise. Empty: none. Recorded and echoed; the copy
+  // itself is later work, and no output is copied yet.
+  repeated string outputs = 2;
+}
+
 // A job as the client submits it: one OCI image run to completion (design section 3.2).
 message JobSpec {
   // The job's id: 1 to 100 bytes of letters, digits, dot, underscore and dash (design
@@ -223,6 +252,18 @@ message JobSpec {
   // of the job a same-id resubmit is compared on, its key by digest. A server released before
   // this field skips it and calls nothing back; its answer's spec then has no callback.
   Callback callback = 71;
+  // What the job runs in. Unspecified: the host's own runtime, as container. With vm the job
+  // runs in a VM of its own: vm must be given, and image, layers, a GPU, the whole host and
+  // isolation host are refused (naming spec.vm, spec.image, spec.layers, spec.needs.gpus,
+  // spec.needs.wholeHost, spec.constraints.isolation); it is placed only on a host that reports
+  // vm.slots of at least 1 and its image in vm.image, and started there as a VM. It is part of
+  // the job a same-id resubmit is compared on. A server released before this field skips it,
+  // and vm with it, and refuses the job for its empty image; its answer's spec then has no
+  // runtime.
+  Runtime runtime = 72;
+  // The job's VM, with runtime vm. Absent: none; given with any other runtime it is refused
+  // naming spec.vm.
+  VmSpec vm = 73;
 }
 
 // Another attempt after a start failure or a lost host

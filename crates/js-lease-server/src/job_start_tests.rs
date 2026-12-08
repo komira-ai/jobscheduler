@@ -83,6 +83,7 @@ fn build_for(
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -328,6 +329,7 @@ fn build_layered(
             layered_rootfs,
             mount_providers: &[],
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -517,6 +519,7 @@ fn build_providers(
             layered_rootfs: true,
             mount_providers: reported,
             xcodes: &[],
+            vm_images: &[],
             classes: StartClasses::none(),
             limits: crate::job_expiry::JobLimits::DEFAULT,
         },
@@ -608,6 +611,7 @@ fn build_xcodes(
             layered_rootfs: false,
             mount_providers: &[],
             xcodes: reported,
+            vm_images: &[],
             classes: StartClasses::none(),
             polls_dispatch: false,
             limits: crate::job_expiry::JobLimits::DEFAULT,
@@ -978,3 +982,6 @@ mod os;
 
 #[path = "job_start_class_tests.rs"]
 mod class;
+
+#[path = "job_start_vm_tests.rs"]
+mod vm;

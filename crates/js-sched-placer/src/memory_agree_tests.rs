@@ -147,7 +147,7 @@ fn running(engine: &mut Engine, name: &str, (model, flat): (&JobRecord, u64), ag
         disk_bytes: 0,
         accelerators: 0,
     };
-    engine.take_job(&job, &host("a"), booked, Vec::new());
+    engine.take_job(&job, &host("a"), booked, Vec::new(), false);
     let mut bits = [0u8; 16];
     bits[..name.len()].copy_from_slice(name.as_bytes());
     let held = LiveJob {

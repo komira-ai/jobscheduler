@@ -26,6 +26,8 @@
 //! job's completion callback is signed with its [`SigningKey`], and each try of it comes to a
 //! [`CallbackAnswer`].
 //!
+//! A VM job's guest image is a [`VmImage`], named by the digest of its manifest.
+//!
 //! The paths a job names are held to one set of rules, [`path`], which the server and the
 //! agent share, as they share [`text::hidden`], the characters no text a log may show can
 //! hold.
@@ -69,6 +71,7 @@ mod shape;
 mod size_class;
 mod start;
 pub mod text;
+mod vm_image;
 
 pub use accel::{
     ACCEL_COUNT_KEY, ACCEL_FORM_FACTOR_KEY, ACCEL_INTERCONNECT_KEY, ACCEL_KEYS,
@@ -114,3 +117,4 @@ pub use retry::{AttemptEnd, Decision, RetryPolicy, decide};
 pub use shape::{Capabilities, Shape, os_major};
 pub use size_class::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL, SizeClass};
 pub use start::{RefusalCode, StartSpec};
+pub use vm_image::{MAX_VM_IMAGE_NAME_LEN, MAX_VM_OUTPUTS, VmImage, VmImageError};

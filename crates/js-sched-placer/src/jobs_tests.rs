@@ -94,7 +94,7 @@ impl Rig {
                 .engine()
                 .host_up(&candidate.host, &candidate.shape, at(0));
         }
-        placer.engine().sync_jobs(&tables.occupy(&hosts));
+        placer.engine().sync_jobs(&tables.occupy(&hosts), |_| false);
         Self {
             placer,
             clock,
@@ -938,3 +938,6 @@ mod xcode;
 
 #[path = "jobs_os_version_tests.rs"]
 mod os_version;
+
+#[path = "jobs_vm_tests.rs"]
+mod vm;

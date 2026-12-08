@@ -65,6 +65,11 @@ pub const NATIVE_UNSUPPORTED: &str = "native-unsupported";
 /// without the VM backend (`--vm-driver`). The agent answers it `failed_to_start` and
 /// creates nothing.
 pub const VM_UNAVAILABLE: &str = "vm-unavailable";
+/// A VM start ([`crate::StartKind::Vm`]) on a Linux agent whose store does not hold the guest
+/// image the start names (its `image`, compared by digest): the image was never there, was
+/// replaced, or its manifest was lost or damaged since the agent reported it. The agent
+/// answers it `failed_to_start` and clones nothing. A Mac agent checks no image.
+pub const IMAGE_UNAVAILABLE: &str = "image-unavailable";
 /// A start whose `os` or `arch` is not the platform its image's config says it is built
 /// for, or whose image names a platform outside the set a start can name (`linux`,
 /// `darwin`; `amd64`, `arm64`). The refusal's `field` is `os` or `arch`, or `image.os` or

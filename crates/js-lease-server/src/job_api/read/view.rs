@@ -29,6 +29,8 @@
 //! - The `unix-sockets` and `local-mounts` capabilities a submit records for a native job are
 //!   shown as its `native` options, which are absent when the job holds neither.
 //! - A job without an image (a root of layers alone) shows an empty image.
+//! - A job that runs in a VM shows `runtime` `vm` and its `vm` (the image's reference, the
+//!   guest paths); every other job shows `runtime` unspecified and no `vm`.
 //! - The record keeps every mode, propagation and protocol of a job's mounts and host ports
 //!   in its explicit form, and every host port's job port, as a submit recorded them: they are
 //!   shown so, never unspecified and never absent. An absent `sub_path` is shown empty. The
@@ -371,6 +373,15 @@ fn spec(id: &str, spec: &JobSpec, priority: i32) -> v1::JobSpec {
             .map_or_else(String::new, |class| class.as_str().to_owned()),
         retry: spec.retry.as_ref().map(retry),
         callback: spec.callback.as_ref().map(callback),
+        runtime: match spec.vm {
+            Some(_) => v1::Runtime::Vm,
+            None => v1::Runtime::Unspecified,
+        }
+        .into(),
+        vm: spec.vm.as_ref().map(|vm| v1::VmSpec {
+            image: vm.image.as_str().to_owned(),
+            outputs: vm.outputs.clone(),
+        }),
     }
 }
 
