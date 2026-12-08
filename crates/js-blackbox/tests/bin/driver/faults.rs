@@ -7,8 +7,10 @@
 //! agent never met the fault.
 
 use js_blackbox::{
-    BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, GRACE, LOST, NAME_SPAN, SESSION_WITHIN, Seen,
+    BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, GRACE, Heard, LOST, NAME_SPAN, SESSION_WITHIN, Seen,
 };
+use js_system_clock::SystemMonotonic;
+use js_types::Monotonic;
 
 use crate::host::watch;
 use crate::scenarios::Rig;
@@ -57,19 +59,24 @@ fn faulted(
 
 /// The server answers every request of the agent with 503 (`state-write-failed`, its store
 /// not written) for [`ERROR_SPAN`], and once it is back with 404 (`not-found`, a route a proxy in
-/// front of it does not have) for as long. Through each, and until the host is in a session
-/// again (within [`SESSION_WITHIN`]), the agent does not exit and no listing shows the host
-/// lost: the spans are shorter than the grace by more than the agent's longest wait between two
-/// tries. Catches an agent that ends on a 404 (an error that only an operator can resolve) or
-/// waits past the grace between its tries.
+/// front of it does not have) for as long. Each span starts from a host the server has just
+/// heard ([`Rig::steady`]). Through each, and until the host is in a session again (within
+/// [`SESSION_WITHIN`]: the server answered a hello or heartbeat of the agent after the span and
+/// lists the host live), the agent does not exit and no listing shows the host lost: one span is
+/// shorter than the grace by more than the agent's longest wait between two tries. The 404 span
+/// does not start until the agent was heard after the 503 span: a listing still live because the
+/// grace has not run out would let the two spans run back to back, longer than the grace.
+/// Catches an agent that ends on a 404 (an error that only an operator can resolve) or waits
+/// past the grace between its tries.
 pub fn server_errors(rig: &mut Rig) -> Result<(), String> {
     for (status, code) in [(503, "state-write-failed"), (404, "not-found")] {
         rig.steady()?;
         let answered = faulted(rig, (status, code), ERROR_SPAN, kept)?;
+        let mut heard = Heard::default();
         let back = watch(|w| {
             w.hold_until(SESSION_WITHIN, &mut || -> Result<bool, String> {
                 kept(rig)?;
-                Ok(matches!(rig.session_now(), Seen::Yes))
+                Ok(matches!(rig.heard_now(&mut heard), Seen::Yes))
             })
         });
         back.kept(&format!(
@@ -121,9 +128,14 @@ pub fn name_not_found(rig: &mut Rig) -> Result<(), String> {
     outcome
 }
 
-/// The restart and the hold of [`name_not_found`], with the name taken away.
+/// The restart and the hold of [`name_not_found`], with the name taken away. How long the
+/// restart took is reported beside the outcome, and judges nothing: the host's silence through a
+/// restart is that time and the agent's wait for its next try.
 fn restarted_unnamed(rig: &mut Rig) -> Result<(), String> {
+    let clock = SystemMonotonic::default();
+    let began = clock.reading();
     rig.server.restart(&rig.files);
+    let took = clock.reading().saturating_sub(began).as_millis();
     let mut seen = 0u32;
     let held = watch(|w| {
         w.hold(NAME_SPAN, &mut || -> Result<(), String> {
@@ -141,7 +153,7 @@ fn restarted_unnamed(rig: &mut Rig) -> Result<(), String> {
         })
     });
     held.kept(&format!(
-        "for {} s after the restart with the server's name not found, the host is never shown lost",
+        "for {} s after the restart ({took} ms) with the server's name not found, the host is never shown lost",
         NAME_SPAN.as_secs()
     ))?;
     if seen == 0 {
@@ -151,7 +163,7 @@ fn restarted_unnamed(rig: &mut Rig) -> Result<(), String> {
         .in_session(SESSION_WITHIN)
         .map_err(|e| format!("with the server's name not found: {e}"))?;
     println!(
-        "name-not-found: {seen} listing(s) read in {} s, the host never shown lost; in a session {} ms after",
+        "name-not-found: the restart took {took} ms; {seen} listing(s) read in {} s, the host never shown lost; in a session {} ms after",
         NAME_SPAN.as_secs(),
         back.as_millis()
     );

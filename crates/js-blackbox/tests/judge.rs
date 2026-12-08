@@ -1,5 +1,6 @@
 //! The judge of the black-box test, on its own: the wait and the hold on a clock the test moves,
-//! the reader of the host list on answers written out here, the farm's shapes rendered, the
+//! the reader of the host list on answers written out here, the reader of the server's answered
+//! agent requests on metrics written out here and on the server's own metrics golden, the farm's shapes rendered, the
 //! tmpfiles.d judge, and the install smoke's shapes held to the install page and to what the server
 //! takes. Nothing here waits, starts a program or opens a socket.
 
@@ -9,9 +10,9 @@ use std::time::Duration;
 
 use js_blackbox::{
     AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, FARM_POOL, GRACE,
-    Held, HostSeen, INSTALL_POOL, INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL, NAME_SPAN,
-    OUTAGE, PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK, Waited, Watch,
-    arguments, directories, host, render, walk_problems,
+    Heard, Held, HostSeen, INSTALL_POOL, INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL,
+    NAME_SPAN, OUTAGE, PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK, Waited,
+    Watch, agent_answers, arguments, directories, host, render, walk_problems,
 };
 use js_types::Monotonic;
 use serde_json::json;
@@ -291,6 +292,96 @@ fn a_host_is_read_from_the_list_by_its_id() {
     assert_eq!(host(&list, "absent"), None);
     assert_eq!(host(&json!({}), "blackbox-node"), None);
     assert_eq!(host(&json!({"hosts": {}}), "blackbox-node"), None);
+}
+
+/// The `# TYPE` line of the server's request count, which every metrics text below declares.
+const REQUESTS_TYPE: &str = "# TYPE js_requests_total counter\n";
+
+#[test]
+fn the_agents_answered_requests_are_its_hellos_and_heartbeats_summed() {
+    let text = format!(
+        "{REQUESTS_TYPE}js_requests_total{{route=\"/v1/agent/hello\"}} 3\n\
+         js_requests_total{{route=\"GetJob\"}} 40\n\
+         js_requests_total{{route=\"/v1/agent/heartbeat\"}} 17\n\
+         js_request_statements_total{{route=\"/v1/agent/heartbeat\"}} 900\n"
+    );
+    // Another route and another family of the same route are not the agent's answers.
+    assert_eq!(agent_answers(&text), Some(20));
+    // A route the server has answered nothing on has no sample yet, and counts 0.
+    let beats_only =
+        format!("{REQUESTS_TYPE}js_requests_total{{route=\"/v1/agent/heartbeat\"}} 2\n");
+    assert_eq!(agent_answers(&beats_only), Some(2));
+    assert_eq!(agent_answers(REQUESTS_TYPE), Some(0));
+}
+
+#[test]
+fn metrics_that_are_not_the_servers_or_hold_no_count_answer_nothing() {
+    // No `# TYPE` line for the family: not the server's metrics (an empty answer, another
+    // program's page), so no count is made up for it.
+    assert_eq!(agent_answers(""), None);
+    assert_eq!(
+        agent_answers("js_requests_total{route=\"/v1/agent/heartbeat\"} 5\n"),
+        None
+    );
+    assert_eq!(
+        agent_answers("# TYPE js_requests_total_other counter\n"),
+        None
+    );
+    // A sample of an agent route whose value is not a count.
+    for value in ["1.5", "NaN", "-1", ""] {
+        let text =
+            format!("{REQUESTS_TYPE}js_requests_total{{route=\"/v1/agent/hello\"}} {value}\n");
+        assert_eq!(agent_answers(&text), None, "value {value:?}");
+    }
+}
+
+#[test]
+fn the_agent_is_heard_only_once_the_count_grows_past_its_first_reading() {
+    let mut heard = Heard::default();
+    // The first count is the baseline, however large: a host listed live at the wait's start
+    // has not been heard by that alone.
+    assert_eq!(
+        heard.see(Ok(7)),
+        Seen::No("the server had answered 7 hello(s) and heartbeat(s) when the wait began".into())
+    );
+    // The same count again (a probe before the agent's next request) is not yet.
+    assert_eq!(
+        heard.see(Ok(7)),
+        Seen::No("the server has answered no hello or heartbeat since it had answered 7".into())
+    );
+    // One more answer is the agent heard, and it stays heard for the rest of the wait, so a
+    // listing that is not live yet can be probed again.
+    assert_eq!(heard.see(Ok(8)), Seen::Yes);
+    assert_eq!(heard.see(Ok(8)), Seen::Yes);
+}
+
+#[test]
+fn a_count_that_cannot_be_read_is_not_yet_and_sets_no_baseline() {
+    let mut heard = Heard::default();
+    // A failed read at the wait's start is not yet, and is not taken as a count of 0, which
+    // the next reading would pass.
+    assert_eq!(
+        heard.see(Err("GET /metrics: 503".into())),
+        Seen::No("GET /metrics: 503".into())
+    );
+    assert!(matches!(heard.see(Ok(3)), Seen::No(_)));
+    // A failed read after the baseline is not yet either, and keeps the baseline.
+    assert_eq!(heard.see(Err("refused".into())), Seen::No("refused".into()));
+    assert!(matches!(heard.see(Ok(3)), Seen::No(_)));
+    assert_eq!(heard.see(Ok(4)), Seen::Yes);
+    // A count below the baseline (a server restarted under the wait) is not the agent heard.
+    let mut restarted = Heard::default();
+    assert!(matches!(restarted.see(Ok(50)), Seen::No(_)));
+    assert!(matches!(restarted.see(Ok(2)), Seen::No(_)));
+}
+
+#[test]
+fn the_servers_own_metrics_are_read_as_the_driver_reads_them() {
+    // The golden of the server's `/metrics` (js-lease-server's scrape test renders it): two
+    // heartbeats answered, no hello. A change of the family's name or of the route's label
+    // there fails this before the black-box driver waits on a count that never grows.
+    let golden = repository_file("crates/js-lease-server/src/metrics/golden.prom");
+    assert_eq!(agent_answers(&golden), Some(2));
 }
 
 fn values(pairs: &[(&'static str, &str)]) -> BTreeMap<&'static str, String> {

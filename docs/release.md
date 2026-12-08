@@ -837,7 +837,8 @@ coded body for every request). The agent reaches the server by a name that is in
 image: the driver first makes a user and a mount namespace of its own (its user mapped to root
 there) and binds a hosts file of its own over the job's read-only /etc/hosts in them, which names
 the server, so that it can take the name away while the agent runs. It reads the job service's
-host list and the agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario.
+host list, the server's metrics (how many hellos and heartbeats of the agent it answered) and the
+agent's health route, and says `PASS`, `FAIL` or `NOT RUN` for each scenario.
 A scenario that finds the agent exited (a scenario before it ended it) starts the same program
 again first, so each fails on its own:
 
@@ -846,7 +847,7 @@ again first, so each fails on its own:
 | J1, the released agent with the farm's flags | the host is listed live with the package's version and the agent's health route answers 200 within 60 s of the agent's start |
 | The server unreachable for 60 s | the agent is back in a session within 30 s of the server's return |
 | The server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within 60 s) |
-| `server-errors`: the server answers 503 (`state-write-failed`) for 6 s, then 404 (`not-found`) for 6 s | through each and until the host is in a session again (within 60 s), the agent does not exit, every listing of the hosts answers and none shows the host lost (the spans are shorter than the 15 s grace by more than a heartbeat on each side and the agent's longest wait between two tries), and the stand-in answered at least one request of each |
+| `server-errors`: the server answers 503 (`state-write-failed`) for 6 s, then 404 (`not-found`) for 6 s | each span starts from a host the server has just heard (the driver waits for the server to answer a hello or heartbeat of the agent, not only for a listing that is still live); through each and until the host is in a session again (within 60 s: the server answered the agent after the span and lists the host live), the agent does not exit, every listing of the hosts answers and none shows the host lost (one span is shorter than the 15 s grace by more than a heartbeat on each side and the agent's longest wait between two tries; two back to back are not), and the stand-in answered at least one request of each |
 | `server-busy`: the server answers 503 (`session-unavailable`) for 90 s, longer than the grace | the agent does not exit, the stand-in answered at least 12 requests (one for each half of the 15 s grace), and the agent is in a session within the grace of the server's answering again |
 | `name-not-found`: the server's name taken out of the hosts file after the agent reached it, and the server restarted | the agent does not exit, and for 30 s (twice the grace) after the restart at least one listing is read and none shows the host lost; then the host is in a session (within 60 s), the name still not found |
 

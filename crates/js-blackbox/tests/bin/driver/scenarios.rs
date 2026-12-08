@@ -12,14 +12,15 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use js_blackbox::{
-    BACK_WITHIN, HostSeen, LIVE, LOST, OUTAGE, SESSION_WITHIN, Seen, host as host_of,
+    BACK_WITHIN, Heard, HostSeen, LIVE, LOST, OUTAGE, SESSION_WITHIN, Seen, agent_answers,
+    host as host_of,
 };
 use js_client::Client;
 use js_testkit::dir::TestDir;
 
 use crate::agent::{self, Agent, HOST_ID, NAMED_SERVER};
 use crate::faults::{name_not_found, server_busy, server_errors};
-use crate::host::watch;
+use crate::host::{http_get, watch};
 use crate::namespace::Hosts;
 use crate::pki::{ca, host_identity, server_identity};
 use crate::router::Router;
@@ -165,9 +166,50 @@ impl Rig {
         )
     }
 
-    /// The start of every scenario after J1: the host in a session.
+    /// How many hellos and heartbeats of agents the running server has answered, from its
+    /// `/metrics`, or why that cannot be read.
+    pub fn answered(&self) -> Result<u64, String> {
+        let addr = self
+            .files
+            .metrics
+            .ok_or_else(|| "the server's command line names no metrics port".to_owned())?;
+        let (status, body) = http_get(addr, "/metrics")?;
+        if status != 200 {
+            return Err(format!("GET /metrics: {status} {body}"));
+        }
+        agent_answers(&body)
+            .ok_or_else(|| format!("GET /metrics: no count of the agents' requests in {body:?}"))
+    }
+
+    /// One probe of a wait for the server to have heard the agent since the wait began
+    /// (`heard`, the wait's own) and then to list the host in a session ([`Rig::session_now`]).
+    pub fn heard_now(&self, heard: &mut Heard) -> Seen {
+        match heard.see(self.answered()) {
+            Seen::Yes => self.session_now(),
+            not_yet => not_yet,
+        }
+    }
+
+    /// Waits up to `limit` for the server to answer a hello or heartbeat of the agent after this
+    /// call, and then to list the host in a session: how long it took, or why not. Unlike
+    /// [`Rig::in_session`], a listing that is still live only because the grace has not run out
+    /// does not count.
+    pub fn heard(&self, limit: Duration) -> Result<Duration, String> {
+        let mut heard = Heard::default();
+        watch(|w| w.until(limit, &mut || self.heard_now(&mut heard))).within(
+            &format!(
+                "heard by the server and in a session with js-agent {}",
+                self.agent.version
+            ),
+            limit,
+        )
+    }
+
+    /// The start of every scenario after J1: the host in a session, heard by the server since
+    /// this call ([`Rig::heard`]), so a scenario's fault never starts from a host the server has
+    /// not heard for most of the grace.
     pub fn steady(&self) -> Result<(), String> {
-        self.in_session(SESSION_WITHIN)
+        self.heard(SESSION_WITHIN)
             .map(|_| ())
             .map_err(|e| format!("not in a session to start from: {e}"))
     }
