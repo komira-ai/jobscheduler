@@ -726,5 +726,9 @@ mod retry_tests;
 mod retry_end_tests;
 
 #[cfg(test)]
+#[path = "agent_api_black_hole_tests.rs"]
+mod black_hole_tests;
+
+#[cfg(test)]
 #[path = "agent_api_cluster_tests.rs"]
 mod cluster_tests;
