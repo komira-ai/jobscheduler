@@ -6,7 +6,7 @@
 mod common;
 
 use js_proto::FILE_DESCRIPTOR_SET;
-use js_proto::v1::{JobSpec, Runtime, SubmitJobRequest, VmSpec};
+use js_proto::v1::{Job, JobSpec, Runtime, SubmitJobRequest, VmSpec};
 use prost::Message;
 use prost_types::FileDescriptorSet;
 
@@ -48,6 +48,20 @@ fn a_spec_of_the_previous_release_has_no_runtime_and_no_vm() {
     let old_bytes = spec.encode_to_vec();
     let again = JobSpec::decode(old_bytes.as_slice()).expect("the bytes decode");
     assert_eq!(again.encode_to_vec(), old_bytes);
+}
+
+/// Asserts that a job the previous release wrote (golden/job.hex) reads here with a spec of
+/// runtime unspecified and no VM, and is otherwise the job it wrote, so a read of a job stored
+/// before the fields shows a container job. Catches a read that fills in a runtime or a VM the
+/// stored job never had.
+#[test]
+fn a_job_of_the_previous_release_reads_with_no_runtime_and_no_vm() {
+    let old_bytes = golden_bytes(include_str!("golden/job.hex"));
+    let read = Job::decode(old_bytes.as_slice()).expect("this reader decodes the old bytes");
+    let spec = read.spec.as_ref().expect("the golden job has a spec");
+    assert_eq!(spec.runtime, Runtime::Unspecified as i32);
+    assert_eq!(spec.vm, None);
+    assert_eq!(read, common::job());
 }
 
 /// Asserts that the two fields are written under their numbers: the runtime as a varint under

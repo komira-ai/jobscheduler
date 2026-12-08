@@ -559,7 +559,10 @@ mod tests {
         let names = |images: Vec<VmImage>| -> Vec<String> {
             images.iter().map(VmImage::to_string).collect()
         };
-        assert_eq!(names(with(Some("2"), Some(&one))), [one.clone()]);
+        assert_eq!(
+            names(with(Some("2"), Some(&one))),
+            std::slice::from_ref(&one)
+        );
         let listed = format!("{one},nonsense,{two}");
         assert_eq!(names(with(Some("1"), Some(&listed))), [one, two]);
         assert!(with(Some("0"), Some("x")).is_empty());
