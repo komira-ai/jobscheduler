@@ -1,9 +1,10 @@
 # VM leases on the Linux hosts
 
-Status: design. Every part below is **Designed**: nothing on `main` builds it yet, and section 5 says which pull
-request builds each part. What this design reuses is **Built**: the `vm` lease kind, the agent's VM runtime, the
+Status: design. Steps 1, 2 and 3a of section 5 are on `main`; every other part is **Designed**, and section 5 says
+which pull request builds each part. What this design reuses is **Built**: the `vm` lease kind, the agent's VM runtime, the
 driver seam `js-vm-lease`, the helper driver and the guest protocol `js-guest-wire`, all of them for macOS today
-([vm-backend.md](vm-backend.md) section 5.14).
+([vm-backend.md](vm-backend.md) section 5.14). Section 9 is an addendum: how a VM job takes its action tree as a
+read-only provider mount and gives its outputs back to its put mount.
 
 A farm job is an ordinary user in a crun container. It has no root, no capability, no systemd and only loopback
 (`docs/release.md`, "The black-box test of the released agent"). The black-box suites of `js-agent` (jobs mode) and
@@ -52,8 +53,8 @@ for both operating systems.
 | CPUs | `Needs.cpu_millis` (existing) | Rounded up to whole CPUs, the guest's vCPU count (`crates/js-agent/src/vm/runtime.rs:108`). |
 | Memory | `Needs.memory_bytes` (existing) | The whole booking: guest RAM plus the VMM's overhead (section 3.1). |
 | Lifetime | `JobSpec.wall_limit_seconds` (existing) | The run is stopped at it, counted on the agent's clock (`crates/js-agent-wire/src/per_job.rs`, `wall_ms`). |
-| Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (new) | Copied out of the guest after it stops (section 2.5). The job service records and echoes them; no output is copied yet. |
-| Inputs | the job's existing read-only `mounts` and run files | Given to the guest on a read-only disk (section 2.5). Until that disk is built the job service refuses `mounts` on a VM job (`spec.mounts`) and the agent refuses run files. |
+| Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (new) | Copied out of the guest after it stops into the job's put mount (sections 2.5 and 9). The job service records and echoes them; no output is copied yet. |
+| Inputs | the job's existing `mounts`: the action tree as a read-only provider mount, and one read-write put mount (section 9) | The read-only mounts go to the guest on a read-only disk (sections 2.5 and 9). Until steps 3b and 3c the job service refuses `mounts` on a VM job (`spec.mounts`). The agent refuses run files. |
 
 The command and its arguments are the job's existing `command` and `args`, run in the guest as root. A VM has no
 network device, no GPU and no run body, as on the Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`,
@@ -74,6 +75,7 @@ The result is the result every job already gets (`JobResult`, `job.proto:601`), 
 - **Output files.** The declared outputs, copied into the job's read-write mount, where a container job would have
   written them ([vm-backend.md](vm-backend.md) lifecycle step 7, komira-ai/jobscheduler#1187). Whether kbf reads them
   from there for a farm action as it does for a container action is **UNVERIFIED**; step 3 of section 5 settles it.
+  Section 9 says how the outputs reach the put mount.
 
 ### 1.3 What a black-box Buck2 target writes
 
@@ -240,7 +242,7 @@ same settings into the VM runtime, so the lease cgroup sits where every lease's 
 The guest agent is `kbf-guest` (`crates/js-guest`), and the protocol is `js-guest-wire` version 1 (`Hello` with a
 32-byte token, `Run`, `Kill`; `Ready`, `Refused`, `Started`, `Exited`). On the Mac the guest dials the host's vsock
 port 5002 and the helper bridges that connection to `runs/<name>/exec.sock` (`EXEC_PORT`, `lease_system.rs`). Linux
-keeps the protocol and the port. Four parts of the guest agent change:
+keeps the protocol and the port. Four parts of the guest agent change (section 9.4 adds the job's mounts and the working directory `/work`):
 
 - **The Linux vsock dial.** Firecracker hands a connection the guest makes to host port `P` to the Unix socket
   `<uds_path>_P` on the host (https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md,
@@ -271,10 +273,12 @@ Firecracker has no virtio-fs; the Mac driver reads stdout and stderr from the ou
 only, so the disks below are **UNVERIFIED** (section 8):
 
 - **Inputs disk** (read-only): the helper makes an ext4 image of the run's inputs with `mkfs.ext4 -d <dir>` (a
-  regular file, no root and no mount needed) and attaches it read-only. The guest mounts it at `/inputs`.
+  regular file, no root and no mount needed) and attaches it read-only. The guest mounts it at `/inputs`. Section
+  9.4 says what the image holds when the job has mounts.
 - **Outputs disk** (read-write): a sparse file of a fixed size (a store setting) that the guest agent formats and
   mounts at `/outputs` at start. The guest agent writes the command's `stdout` and `stderr` there, as it writes them
-  to the outputs share on the Mac, and copies the declared outputs there when the command ends.
+  to the outputs share on the Mac. The command writes its declared outputs on this disk through a bind at the put
+  mount's target (section 9.4).
 - **Collect after the guest's reboot.** The disk is consistent only after the guest has unmounted it. So on Linux the driver's
   `collect` first waits for the guest's own reboot to end Firecracker (2.8), then reads the disk. The guest is untrusted, so the host never mounts
   its disk in the host kernel: the helper reads it with a userspace ext4 reader (e2fsprogs' `debugfs -R rdump`, or a
@@ -395,7 +399,8 @@ covers that (**UNVERIFIED**: the measurement of many VMs at once, section 4, giv
 From the guest outward:
 
 1. **KVM**: the guest runs in hardware virtualization and sees only the devices the VMM gives it: at most five block
-   devices (root, writable layer, seed, inputs, outputs), a vsock and a serial console. No network device, no shared directory.
+   devices (root, writable layer, seed, inputs, outputs), and one more read-only disk for each read-only mount of the
+   job, at most eight (section 9.2); a vsock and a serial console. No network device, no shared directory.
 2. **Firecracker**: a small device model, with seccomp filters per thread, on by default
    (https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md, "Threat containment").
 3. **The jailer**: Firecracker runs in a chroot after `pivot_root`, in its own mount and PID namespaces, as the
@@ -489,7 +494,9 @@ of section 4 already answered whether Firecracker serves.
    `blackbox` stage only.
 3. **The client side.** `JobSpec.runtime` and `JobSpec.vm` (additive, with the previous-release test of B8), the
    start's `kind: vm` and image in `job_start.rs`, the placer's `vm` driver and `vms`, `vm.image` in the hello, kbf's
-   `kbf-lease=vm`, and buildrules' `vm_image`.
+   `kbf-lease=vm`, and buildrules' `vm_image`. Step 3a (komira-ai/jobscheduler#1433) built the part in this
+   repository. Section 9.7 adds steps 3b (the agent and the driver carry the mounts and the outputs) and 3c (the job
+   service accepts mounts on a VM job). Step 3d is kbf's and buildrules' part.
 4. **The first suite.** The agent's jobs-mode black-box suite runs in a VM, as one target of `//:blackbox`.
 5. **hostkeeper's service-manager suite** in a VM, in hostkeeper's repository, with the same rule.
 6. **Close komira-ai/jobscheduler#1413**: the nested-runtime fallback is no longer needed.
@@ -534,3 +541,205 @@ snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 | A guest with up to five virtio block devices (root, writable layer, seed, inputs, outputs) boots with `pci=off`, and its early-boot overlay root works | Step 1's image test and step 2 |
 | The guest agent reads the token from the seed disk; the helper builds the inputs disk with `mkfs.ext4 -d` and reads the outputs disk after the guest's reboot with a userspace ext4 reader | Step 2 |
 | `--new-pid-ns` on our hosts, and `SIGKILL` of Firecracker ending every process of its PID namespace | The first suite (step 4) |
+
+## 9. Addendum: the action tree as a read-only provider mount, the outputs to the put mount
+
+Status: **Designed**. Nothing on `main` builds it. It changes sections 1.1, 1.2, 2.4, 2.5, 3.3 and 5 (each points
+here) and adds steps 3b and 3c to section 5. Steps 2 (komira-ai/jobscheduler#1429) and 3a
+(komira-ai/jobscheduler#1433) are on `main`. This section names what it adds to them.
+
+### 9.1 End state
+
+A VM job asks for its action tree as a Mac job does for a farm action. The output declaration is different.
+
+- **The action tree** is a `READ_ONLY` mount whose source is a node-local provider (`Mount.provider`, `job.proto`,
+  `ProviderSource`). The client sets the same `provider`, `ref`, `target` and `sub_path` as for a Mac job. kbf sets
+  its targets below `/work`.
+- **The put mount** is the job's one `READ_WRITE` mount. For kbf it is the put directory at `/work/.kbf-out`.
+- **`vm.outputs`** name the files that the job writes below the put mount's target, as guest paths
+  (`/work/.kbf-out/pack`). A Mac action declares no output, because the Mac agent commits the put directory itself
+  ([mac-one-program.md](mac-one-program.md) section 14). A VM job declares its outputs, because nothing in the guest
+  reaches the host.
+
+What the client gets:
+
+- In the guest, each mount is at its target. The command runs in `/work`, as in a container job
+  ([job-rootfs.md](job-rootfs.md) section 2.3).
+- The guest reads each `READ_ONLY` mount from an **inputs disk** of its own: a read-only virtio block device.
+  Firecracker has no shared folders (section 2.5). The host gives the guest no path of its own.
+- The command writes its outputs on the outputs disk, through a bind at the put mount's target. After the guest
+  exits, the helper copies each `vm.outputs` file from the outputs disk into the put mount, at the same path below
+  the mount. The copy ends before the job's result is sent. A client that reads the put mount after the job ends
+  finds the outputs there, as for a container job.
+
+What stays refused:
+
+- **Layers.** A VM job names no `spec.layers`. The guest image is the whole root. The job service refuses layers on a
+  VM job today, and this addendum keeps that refusal: `crates/js-lease-server/src/job_api/validate.rs`, function
+  `vm`, the entry `(!layers.is_empty(), "spec.layers")`, and the `spec.runtime`, `spec.vm` row of the module's table.
+  The refusal names `field: spec.layers`. The agent refuses them too (9.4).
+- **`spec.image`**, GPUs, an accelerator, a whole host and `isolation = host`: unchanged (the same function).
+- **Run files** (`spec.files`): the agent still refuses them (`admit_vm`, `files-unsupported`).
+- **`COPY_ON_WRITE` mounts**, a second `READ_WRITE` mount, and more than eight `READ_ONLY` mounts: refused at submit
+  (9.3).
+
+### 9.2 What a VM job may name in `mounts`
+
+| Mount | On a VM job |
+|---|---|
+| `READ_ONLY`, a provider's tree or a host path, at most eight | Made into an inputs disk of its own. The guest binds it at its target, read-only, `nosuid` and `nodev`, and `noexec` when the mount sets `no_exec`. |
+| `READ_WRITE`, at most one: the put mount | Never given to the guest. The guest binds a directory of its outputs disk at the target, read-write. The helper copies `vm.outputs` from that directory into the mount after the guest exits. |
+| `COPY_ON_WRITE` | Refused at submit, `field: spec.mounts[i].mode`. |
+| A second `READ_WRITE` mount | Refused at submit, `field: spec.mounts[i].mode`. |
+| A ninth `READ_ONLY` mount | Refused at submit, `field: spec.mounts`. Each such mount is one block device, and the guest has a fixed number of them (3.3). |
+| A target at or below `/inputs` or `/outputs` | Refused at submit, `field: spec.mounts[i].target`. These are the guest's own mount points. |
+
+A VM job does not need `no_exec` on a tree. On the Mac a tree must be `no_exec`, because the tree's files would run
+on the host ([job-rootfs.md](job-rootfs.md) section 5.4). In a VM the files run in the guest, and the suite binary is
+an input (section 1.3). Every other rule of a mount (its target, `sub_path` and `propagation`) is the server's rule for
+every job ([job-rootfs.md](job-rootfs.md) section 2.5).
+
+### 9.3 The job service (adds step 3c)
+
+`crates/js-lease-server/src/job_api/validate.rs`, function `vm`:
+
+- It accepts `spec.mounts` on a VM job, with the rules of 9.2.
+- It keeps the 3a rules for `vm.outputs` (at most 64 absolute, distinct paths). It does not refuse an output outside
+  the put mount: a job that step 3a accepted stays accepted (B8). The agent copies no such output and names it in the
+  finding `outputs-failed` (9.5).
+- A VM job with mounts records the capability `vm-mounts=true`, and not `layered-rootfs=true`: the guest makes its
+  mounts, not the agent's `crun`. Its `Requirements.layered_rootfs` (`crates/js-types`) stays false. It still records
+  `mount-provider.<name>=true` for each provider it names (`rootfs::providers`), so that the host must also run the
+  provider.
+- The function's comment ("It names no mounts either, until the guest's input disk carries them"), the module's table
+  row, the comment of `VmSpec.outputs` in `job.proto` and the VM job paragraph of `docs/http-gateway.md` change with
+  it.
+
+The capability touches these other places:
+
+- `crates/js-caps`: a constant `VM_MOUNTS` (`host.rs`), the key in `EXACT_KEYS` (`matching.rs`), and a row in the
+  report table (`report.rs`). Without it a hello's `vm-mounts` is skipped and a request that names it never matches.
+- `crates/js-sched/src/admission_ever.rs` derives `layered-rootfs=true` for a request with layers, mounts or host
+  ports. For a VM job with mounts it derives `vm-mounts=true` in its place.
+- `crates/js-jobs/src/record.rs`, `uses_layered_rootfs`: false for a VM job. `crates/js-lease-server/src/job_start.rs`,
+  `start_of`, sends a job with mounts only to a host that reports `layered-rootfs` today. For a VM job with mounts it
+  asks for `vm-mounts` (read from the hello in `agent_api/held.rs` and `admit.rs`, as `layered-rootfs` is). The
+  provider gate (`mount-provider.<name>`, `BeatContext::mount_providers`) does not change.
+- `crates/js-registry/src/config.rs`: `REPORTED_KEYS` gains `vm-mounts`, so that a pool that does not place by hello
+  also gives the placer the key from the host's claim. The array's length changes with it.
+
+The start of a VM job carries its mounts on the existing `fs` of the agent start, as for a container job.
+
+### 9.4 The agent, the driver and the guest (adds step 3b)
+
+**The agent** (`crates/js-agent`):
+
+- **Admission.** Today `admit_fs` (`lifecycle/machine/rootfs.rs`) refuses every start with a file system when the
+  start is a VM (`given.vm || !self.runtime.layered_rootfs()`, `rootfs-unsupported-here`). Step 3b changes that
+  check for a VM start. It refuses layers and `COPY_ON_WRITE` mounts (`rootfs-unsupported-here`), a second
+  `READ_WRITE` mount and a ninth `READ_ONLY` mount (`input-not-allowed`), and lets the rest through to the provider
+  checks that follow. The server never sends these. The agent checks again because it is the last place that can stop
+  a job that would run without its tree. The header comment of `lifecycle/machine/vm.rs` ("no mounts") changes.
+- **Resolution.** A job start's file system is resolved by `Runtime::resolve_fs` and `assemble_fs`. Today the split
+  runtime sends both to the container runtime for every run (`vm/split.rs`). Step 3b routes them, and `discard_fs`,
+  to the VM runtime for a VM run. The VM runtime asks the provider to prepare and mount each tree, and resolves each
+  host path beneath the agent's roots, with the code the container runtime uses
+  ([job-rootfs.md](job-rootfs.md) section 4.2). Its `layered_rootfs` stays false.
+- **The hello.** The Linux agent reports `vm-mounts=true` when the VM backend is on. `report_mount_providers`
+  (`contract.rs`) reports the providers where it reports `layered-rootfs` or `vm-mounts`. The Mac agent reports no
+  `vm-mounts`.
+- **Outputs.** The VM runtime gives the driver the outputs at `collect`. It keeps the outcome of the copy and returns
+  a failure as `RuntimeError::outputs` from `Runtime::remove`, so that the lifecycle records `outputs-failed`, as
+  for a Mac run (`lifecycle/machine/cleanup.rs`). Today the runtime only logs a failed `collect` (`vm/runtime.rs`).
+
+**The driver seam** (`crates/js-vm-lease`, additive, as the optional `cgroup` of `boot` in step 2):
+
+- `VmDriver::boot` and the protocol's `Boot` request gain the run's mount table: for each mount, its index, its
+  target, its mode, `no_exec`, and for a `READ_ONLY` mount its resolved host directory.
+- `ExecRequest` and the protocol's `RunCommand` request gain the outputs, as paths below the outputs disk
+  (`m/<index>/<rest>`), so that the guest reports on them.
+- `VmDriver::collect` and the protocol's `Collect` request gain the outputs to copy, the put mount's resolved host
+  directory, and the owner ids of the files it writes.
+- Each new field is optional. A request without them parses as before, and an older helper skips them. The Mac
+  helper ignores them. No Mac gets a VM job with mounts, because no Mac reports `vm-mounts`.
+
+**The Linux helper** (`crates/js-vmm/src/lease_linux.rs`, `lease_linux_disks.rs`):
+
+- **The inputs disks.** On `Boot`, the helper makes one image per `READ_ONLY` mount, `inputs-<index>.ext4`, with
+  `mkfs.ext4 -d <resolved directory>`: no root and no mount are needed (2.5). `mkfs.ext4 -d` copies a link as a link
+  and does not follow it. The helper sizes each image from its directory's bytes plus a margin. Today the one inputs
+  image has a fixed size of 256 MiB (`INPUTS_BYTES`). The existing inputs disk stays, and holds `mounts.json`: the
+  mount table (index, target, mode, `no_exec`). Each image is attached read-only, with the drive id
+  `inputs-<index>`. An image that cannot be made fails the start as `vm-clone-failed`, naming the mount.
+- **The outputs.** On `Collect`, after Firecracker has exited (2.5), the helper reads each output from the outputs
+  disk with the userspace ext4 reader, as the `jsvm` user. Today `ext4::tail_of` reads only the tail of a file in the
+  disk's root directory. Step 3b extends it to read a whole regular file at a path, with the same bounds on every
+  field. The helper streams each file into the put mount and does not keep a whole file in memory. The size of the
+  outputs disk is the only bound on what a run gives back.
+- **The write into the put mount.** The helper runs as root (2.2). It writes with its file-system ids set to the
+  owner ids of the `Collect` request: the ids of a container job's writes (`sub_uid + 1000`,
+  [docs/runbooks/fuse-layers-and-mounts.md](../runbooks/fuse-layers-and-mounts.md) section 1). It opens each
+  directory beneath the put mount's directory and follows no link. It writes each file under a temporary name in its
+  directory, then renames it to its name. A reader of the put mount thus never sees a part of a file. The Mac's
+  three-name commit (mac-one-program.md section 14) belongs to the Mac's put ingest and is not used here.
+
+**The guest** (`crates/js-guest`, `kbf-guest` on Linux):
+
+- At start it mounts the inputs disk at `/inputs`, as today, and reads `/inputs/mounts.json`.
+- When it gets `Run`, before it starts the command, it makes the binds in order of target, parents first
+  ([job-rootfs.md](job-rootfs.md) section 2.3). For a `READ_ONLY` mount it mounts the device `inputs-<index>`
+  read-only at the target. For the `READ_WRITE` mount it binds a new directory `/outputs/m/<index>` at the target. It
+  makes each target's parent directories on its writable root. A mount that fails refuses the run (`BadRequest`),
+  which the runtime reports as `vm-guest-protocol`.
+- The command runs in `/work`. Today `run::check` resolves `cwd` against the inputs share, so an empty `cwd` is
+  `/inputs`. Step 3b gives `ServerConfig` a working directory apart from the inputs share, set by a flag that the
+  Linux guest's unit passes (`/work`). An empty `cwd` is then that directory. The guest makes `/work` when no mount
+  gives it. Without the flag the guest works as today, and a test keeps that.
+- The guest reports on the `outputs` of `RunRequest` after the command (`report_outputs`), as today. The guest wire
+  (`js-guest-wire` version 1) does not change.
+
+### 9.5 Failures
+
+| Case | What happens |
+|---|---|
+| The provider refuses the ref, fails, or does not mount in time | As for every job: `provider-refused`, `provider-failed` or `input-unavailable: provider-wait` (the server requeues the last). The agent makes nothing for the VM. |
+| An inputs image cannot be made (no space in the store, a read error of the source) | `failed_to_start`, `vm-clone-failed`, naming the mount. The helper removes the run's files, as for every failed clone. |
+| A mount in the guest fails | `failed_to_start`, `vm-guest-protocol`. |
+| A declared output is missing, is not a regular file, or is not below the put mount's target (or the job has no put mount) | The helper does not copy it. The agent records the finding `outputs-failed` with the paths. The exit status does not change. |
+| The outputs disk is not clean (the run was stopped with `SIGKILL`, 2.8) | The helper copies no output, and the agent records `outputs-failed`. The exit status does not change. |
+| A write into the put mount fails | The files already renamed stay. The helper removes the temporary file, and the agent records `outputs-failed`. The exit status does not change, as on the Mac. |
+| An agent without `vm-mounts` | It gets no VM job with mounts: the placer and the start gate do not send one (9.3). |
+
+### 9.6 What does not change
+
+- The `vm` lease kind, the scheduler's booking of a VM, `JobSpec.runtime` and `JobSpec.vm`: no proto field is added.
+  A VM job uses the existing `mounts` and `vm.outputs`, and the job service accepts every VM job that step 3a accepts.
+- The agent wire: the start already carries the file system. The guest wire (`js-guest-wire` version 1).
+- The Mac: its driver, its shares, its hello and its native jobs.
+- The memory rule (B14): the disks are files in the store, and no memory limit is added.
+- What a VM gives a job: no network device, no GPU, no run files, no layers.
+
+### 9.7 Order of work
+
+- **Step 3b, the agent and the driver**, in one pull request: the optional fields of `boot`, `ExecRequest` and
+  `collect` and of the protocol's `Boot`, `RunCommand` and `Collect`; the inputs images and the output copy in the
+  Linux helper; the whole-file read of `ext4`; the guest's mounts and working directory; `admit_fs` for a VM start;
+  the split runtime's routing of the file system; `vm-mounts` and the providers in the hello; `outputs-failed` from
+  the VM runtime. The guest unit's flag goes to `images/vm-guest/`. Tests run against `FakeDriver` and the helper's
+  process and disk seams, as in step 2. The B8 tests of the protocol: a request without the new fields parses on the
+  new helper, and a request with them parses on a reader of the previous release, which skips them.
+- **Step 3c, the job service**, after 3b: the mount rules of 9.2 in `validate.rs`, `vm-mounts` in `js-caps`,
+  `js-sched`, `js-jobs`, `js-registry` and the start gate, and the docs of 9.3. Interfaces land before the code that
+  uses them (P7): no server sends mounts to a VM host until hosts report `vm-mounts`.
+- **Step 3d**, kbf's `kbf-lease=vm` and buildrules' `vm_image` (the rest of step 3 in section 5). kbf sends the
+  mounts that it sends for a Mac action, and names its pack in `vm.outputs`.
+- Step 4 runs after 3d. Its suite reaches the guest as inputs on these disks (1.3).
+
+### 9.8 Claims not yet shown
+
+| Claim | Settled by |
+|---|---|
+| `mkfs.ext4 -d` makes an image of a provider's lazy tree, reading each file once and following no link out of it | Step 3b's test of the image |
+| A guest with up to eight inputs disks beside the five block devices of 3.3 boots with `pci=off` | Step 3b, then the first suite (step 4) |
+| A put directory of `tierstore fs` takes a file that the helper writes and renames with the job's host ids, as it takes a container job's | Step 4, the first suite |
+| The time to copy a large action tree onto the inputs disks is small beside the run | Step 4 measures it |
