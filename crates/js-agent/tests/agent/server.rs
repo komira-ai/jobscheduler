@@ -658,11 +658,11 @@ impl Agent {
     }
 
     /// Asks the agent to stop, as a signal would, and returns what it printed once it ends.
-    /// It answers no wait after the stop: an agent with a job worker drains, and its drain
-    /// asks for a wait while the worker still holds a job (one whose cleanup goes on off the
-    /// worker included) or owes the server a result or a retired job id. A test that stops
-    /// such an agent waits with `jobs::freed` first, or lets the drain's waits pass with
-    /// [`Agent::stop_draining`].
+    /// It opens no wait the agent asks for after the stop: an agent with a job worker drains,
+    /// and its drain asks for a wait while the worker still holds a job (one whose cleanup
+    /// goes on off the worker included) or owes the server a result or a retired job id. A
+    /// test that stops such an agent waits with `jobs::freed` first, or lets the drain's
+    /// waits pass with `Agent::stop_draining` (Linux).
     pub fn stop(self) -> Ran {
         self.go.send(Wake::Stop).unwrap();
         self.handle.join().unwrap()
