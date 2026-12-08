@@ -5,20 +5,26 @@
 //! farm's base image, and the driver (tests/bin/driver.rs) starts it, with the flags of the farm's
 //! shape ([`AGENT_FLAGS`]), against this repository's js-lease-server, which the driver runs with
 //! the control host's command line ([`SERVER_ARGS`]). It drives both only from outside: the job
-//! service's API, the agent's health route, the files the package ships. This crate is the part of
+//! service's API, the server's metrics, the agent's health route, the files the package ships. This crate is the part of
 //! it that decides: the pass conditions as numbers (the constants below), the wait that measures
 //! them on an injected clock ([`Watch`]: the driver's is the system's, and it waits for real; the
 //! judge's tests move a clock of their own), the reader of the job service's host list
-//! ([`host`]), and the farm's shapes with the values a test fills in ([`render`]).
+//! ([`host`]) and of how many of the agents' requests the server answered ([`agent_answers`]),
+//! and the farm's shapes with the values a test fills in ([`render`]).
 //!
 //! # The pass conditions
+//!
+//! A scenario's fault starts only after the server has answered the agent: before each, the
+//! driver waits until the server answered a hello or heartbeat of the agent after the wait began
+//! ([`Heard`], over [`agent_answers`]) and lists the host live. A listing that is still live only
+//! because the grace has not run out does not count.
 //!
 //! | scenario | passes when |
 //! |---|---|
 //! | J1, the released agent with the farm's flags | the host is in a session (listed live by the server with the package's version, its health route 200) within [`SESSION_WITHIN`] of the agent's start |
 //! | the server unreachable for [`OUTAGE`] | the agent is back in a session within [`BACK_WITHIN`] of the server's return |
 //! | the server restarted | at least one listing of the hosts is read after the restart and none shows the host lost, until the host is in a session again (within [`SESSION_WITHIN`]) |
-//! | the server answers 503, then 404, each for [`ERROR_SPAN`] | through each and until the host is in a session again (within [`SESSION_WITHIN`]), the agent does not exit, every listing of the hosts answers and none shows the host lost, and the stand-in answered at least one request |
+//! | the server answers 503, then 404, each for [`ERROR_SPAN`] | through each and until the host is in a session again (within [`SESSION_WITHIN`]: the server answered a hello or heartbeat of the agent after the span, and lists the host live), the agent does not exit, every listing of the hosts answers and none shows the host lost, and the stand-in answered at least one request |
 //! | the server busy (503) for [`BUSY_SPAN`], longer than the grace | the agent does not exit, the stand-in answered at least [`BUSY_TRIES`] requests (one for each half of the grace), and the agent is in a session within [`GRACE`] of the server's answering again |
 //! | the server's name not found after the first contact, and the server restarted | the agent does not exit, and for [`NAME_SPAN`] (twice the grace) after the restart at least one listing is read and none shows the host lost; then the host is in a session (within [`SESSION_WITHIN`]), the name still not found |
 //!
@@ -49,7 +55,7 @@ mod watch;
 
 use std::time::Duration;
 
-pub use read::{HostSeen, host};
+pub use read::{AGENT_ROUTES, Heard, HostSeen, REQUESTS, agent_answers, host};
 pub use render::{arguments, render};
 pub use walk::{TMPFILES, WALK, directories, walk_problems};
 pub use watch::{Held, Seen, Waited, Watch};
@@ -70,6 +76,9 @@ pub const GRACE: Duration = Duration::from_secs(15);
 
 /// How long the server answers the agent with one error (503, then 404): shorter than the
 /// grace by more than a heartbeat on each side and the agent's longest wait between two tries.
+/// That holds for one span from a host the server has just heard, so each span starts from one
+/// (the driver waits for the server to answer the agent before it), never from the end of the
+/// other: two spans back to back are longer than the grace.
 pub const ERROR_SPAN: Duration = Duration::from_secs(6);
 
 /// How long the server is busy (503 to every request): longer than the grace, and long enough

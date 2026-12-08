@@ -8,8 +8,9 @@
 //! ships, with the farm's connection and identity flags (`farm/js-agent.flags`) and `--no-jobs`,
 //! against this repository's js-lease-server, which it runs with the control host's command line
 //! (`farm/js-server.args`) behind a TCP router that can also send the agent to a stand-in
-//! answering errors in the server's place, and reads the job service's host list and the agent's
-//! health route (scenarios.rs, faults.rs). The agent reaches the server by a name that a hosts
+//! answering errors in the server's place, and reads the job service's host list, the server's
+//! metrics (how many of the agent's requests it answered) and the agent's health route
+//! (scenarios.rs, faults.rs). The agent reaches the server by a name that a hosts
 //! file of the driver's gives (namespace.rs): the driver first makes a user and a mount namespace
 //! of its own and binds that file over the job's /etc/hosts there, so that it can take the name
 //! away. The pass conditions are the constants of the library (`js_blackbox`), measured on the

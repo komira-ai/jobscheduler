@@ -58,6 +58,9 @@ pub struct Files {
     pub client_token: PathBuf,
     /// The server's certificate (public, PEM), which the driver and the agent trust.
     pub pem: PathBuf,
+    /// Where the server answers `/metrics` (plain HTTP, on the loopback), when its command line
+    /// names a port for them.
+    pub metrics: Option<std::net::SocketAddr>,
 }
 
 impl Files {
@@ -122,7 +125,10 @@ impl Files {
         .unwrap_or_else(|e| panic!("the server's arguments: {e}"));
         let mut argv = vec!["js-lease-server".to_owned()];
         argv.extend(arguments(&args));
-        Files::new(argv, (agent_port, job_port), client_token, server_pem)
+        Files {
+            metrics: Some(std::net::SocketAddr::from(([127, 0, 0, 1], metrics_port))),
+            ..Files::new(argv, (agent_port, job_port), client_token, server_pem)
+        }
     }
 
     /// The server's agents' port on the loopback, where the router sends the agent.
@@ -132,7 +138,7 @@ impl Files {
 
     /// The files of a server whose command line is `argv` (`js-lease-server` first), whose agents'
     /// and job service's ports are `ports`, and which the driver calls with `client_token`;
-    /// `pem` is its certificate, empty for a server without TLS.
+    /// `pem` is its certificate, empty for a server without TLS. Its metrics are not read.
     pub fn new(argv: Vec<String>, ports: (u16, u16), client_token: PathBuf, pem: PathBuf) -> Files {
         Files {
             argv,
@@ -140,6 +146,7 @@ impl Files {
             job_port: ports.1,
             client_token,
             pem,
+            metrics: None,
         }
     }
 }
