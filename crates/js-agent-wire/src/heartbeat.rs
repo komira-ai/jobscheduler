@@ -224,7 +224,6 @@ pub struct Heartbeat {
     #[serde(default)]
     pub session: String,
     /// The host's phase.
-    #[serde(rename = "host_phase")]
     pub phase: Phase,
     /// Every run the agent holds, results not yet acknowledged included. It stays on the
     /// wire because every previous release sends and reads it; an agent of this release
