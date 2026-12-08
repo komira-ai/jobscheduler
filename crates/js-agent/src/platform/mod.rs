@@ -70,7 +70,7 @@ pub const LINUX_ONLY: &[&str] = &[
 /// The flags only a macOS build has (its [`Flags`] there), without the leading `--`. A Linux
 /// build refuses each by name; a test of the macOS build holds the list to the flags clap
 /// knows there.
-pub const MACOS_ONLY: [&str; 20] = [
+pub const MACOS_ONLY: [&str; 18] = [
     "native-accounts",
     "native-account-range",
     "native-account-ready",
@@ -89,6 +89,10 @@ pub const MACOS_ONLY: [&str; 20] = [
     "native-trees-root",
     "native-put-root",
     "native-put-user",
-    "vm-driver",
-    "vm-store",
 ];
+
+/// The flags both builds have, each as its own runtime flag (the VM backend's, beside `crun` on
+/// Linux and beside the native runtime on a Mac), without the leading `--`. Neither platform's
+/// list refuses them; a test of either build holds the flags clap knows there to its own list
+/// and these.
+pub const BOTH_BUILDS: [&str; 2] = ["vm-driver", "vm-store"];

@@ -614,6 +614,10 @@ impl Worker {
         let stop_grace = plan.config.stop_grace;
         let (contact, applied) = (Contact::default(), Contact::default());
         let (bound, thread_contact) = (plan.silence_stop, (contact.clone(), applied.clone()));
+        // A Linux host runs a VM for each schedulable whole CPU: the runtime, the worker's and the
+        // rescue's, is told the CPUs the host offers.
+        let offered = plan.config.capacity.cpu_millis;
+        plan.vm = plan.vm.take().map(|vm| vm.sized_for(offered));
         let rescue = Rescue::new(
             plan.machine.clone(),
             plan.backend.clone(),

@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-/// The VM helper for macOS VM leases: feasibility probes and the base-image builder.
+/// The VM helper for VM leases: feasibility probes and the base-image builder.
 ///
-/// Every command that touches the hypervisor runs on macOS only. It prints one JSON
-/// object on stdout.
+/// Every command that touches the hypervisor runs on macOS only, except `lease`, which
+/// also runs on Linux. It prints one JSON object on stdout.
 #[derive(Debug, Parser)]
 #[command(name = "js-vmm", version)]
 pub struct Cli {
@@ -39,7 +39,8 @@ pub enum Cmd {
     /// it. The host agent starts this as a child process, one for each VM.
     #[command(hide = true)]
     Lease {
-        /// The store: the base image in `base`, each VM under `runs/`.
+        /// The store: the base image in `base`, each VM under `runs/` (on Linux also the
+        /// Firecracker and jailer binaries in `bin/` and the jails in `jail/`).
         #[arg(long)]
         store: PathBuf,
     },

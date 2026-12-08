@@ -60,7 +60,6 @@ fn without_a_hypervisor_every_subcommand_refuses() {
             "image",
         ),
         (vec!["vm-run", "--spec", "/nonexistent"], "vm-run"),
-        (vec!["lease", "--store", "/nonexistent"], "lease"),
     ] {
         let (code, out, err) = go(None, &args);
         assert_eq!(code, REFUSED, "{name}");
@@ -632,15 +631,125 @@ fn a_bases_recorded_sizes_round_trip_and_an_old_base_has_none() {
     assert_eq!(crate::bundle::recorded_sizing(&dir), None);
 }
 
-/// Asserts that the lease mode refuses off macOS, saying why, with status 2 and nothing on
-/// stdout. Catches a Linux host that would answer the agent with a driver that boots
-/// nothing.
-#[cfg(not(target_os = "macos"))]
+/// Asserts that the lease mode refuses where no driver exists (neither macOS nor Linux),
+/// saying why, with status 2 and nothing on stdout. Catches a host that would answer the
+/// agent with a driver that boots nothing.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[test]
-fn the_lease_mode_refuses_off_macos() {
+fn the_lease_mode_refuses_where_no_driver_exists() {
     let sys = FakeSystem::new();
     let (code, out, err) = go(Some(&sys), &["lease", "--store", "/nonexistent"]);
     assert_eq!(code, REFUSED);
     assert_eq!(out, "");
     assert_eq!(err, "js-vmm lease: VM leases run on macOS only\n");
+}
+
+/// Asserts that on Linux the lease mode is served without a `System`: `run` with none
+/// answers a `leftovers` line from the store's own runs and jails, and ends with status 0
+/// when its input ends. Catches a Linux helper that refuses the lease mode like every other
+/// command, or one that serves the Mac's stub.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_lease_mode_serves_the_linux_driver_without_a_system() {
+    let store = tmp("app-lease");
+    std::fs::create_dir_all(store.join("runs").join("run-7")).expect("run");
+    std::fs::create_dir_all(store.join("jail").join("firecracker").join("run-3")).expect("jail");
+    let cli = Cli::parse_from(["js-vmm", "lease", "--store", store.to_str().expect("path")]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut input = std::io::Cursor::new(b"{\"op\":\"leftovers\"}\n".to_vec());
+    let code = run(cli, None, Timing::instant(), &mut input, &mut out, &mut err);
+    assert_eq!(format!("{code:?}"), OK);
+    assert_eq!(String::from_utf8(err).expect("utf8"), "");
+    let reply: Value = serde_json::from_slice(&out).expect("one json line");
+    assert_eq!(reply["names"], serde_json::json!(["run-3", "run-7"]));
+}
+
+/// A writer whose every write fails.
+#[cfg(target_os = "linux")]
+struct Closed;
+
+#[cfg(target_os = "linux")]
+impl std::io::Write for Closed {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the agent closed the pipe"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Asserts that on Linux a lease mode whose replies cannot be written ends with status 1
+/// and one line on standard error naming the cause. Catches a helper that exits 0 when its
+/// agent has gone, or one that fails without saying why.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_lease_mode_fails_when_its_replies_cannot_be_written() {
+    let store = tmp("app-lease-closed");
+    let cli = Cli::parse_from(["js-vmm", "lease", "--store", store.to_str().expect("path")]);
+    let mut err = Vec::new();
+    let mut input = std::io::Cursor::new(b"{\"op\":\"leftovers\"}\n".to_vec());
+    let code = run(
+        cli,
+        None,
+        Timing::instant(),
+        &mut input,
+        &mut Closed,
+        &mut err,
+    );
+    assert_eq!(format!("{code:?}"), FAILED);
+    assert_eq!(
+        String::from_utf8(err).expect("utf8"),
+        "js-vmm lease: the agent closed the pipe\n"
+    );
+}
+
+/// Asserts that on Linux the other commands still refuse without a `System`. Catches the
+/// lease mode's early return swallowing every command.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_only_the_lease_mode_runs_without_a_system() {
+    let (code, out, err) = go(None, &["vm-run", "--spec", "/nonexistent"]);
+    assert_eq!(code, REFUSED);
+    assert_eq!(out, "");
+    assert!(err.contains("`vm-run` needs macOS"), "{err}");
+}
+
+/// Asserts that on Linux the lease mode is served the same when the caller passes a
+/// `System` as when it passes none: input that ends at once ends with status 0 and nothing
+/// on either stream. Catches a dispatch that serves the lease mode only for a helper
+/// without a `System`, or one that refuses it with the Mac's stub.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_lease_mode_serves_the_linux_driver_when_a_system_is_given() {
+    let store = tmp("app-lease-system");
+    let sys = FakeSystem::new();
+    let (code, out, err) = go(
+        Some(&sys),
+        &["lease", "--store", store.to_str().expect("path")],
+    );
+    assert_eq!(code, OK);
+    assert_eq!(out, "");
+    assert_eq!(err, "");
+}
+
+/// Asserts that every command line names its command as the refusal says it, the lease
+/// mode included. Catches a refusal that names the wrong command.
+#[test]
+fn each_command_names_itself() {
+    for (args, name) in [
+        (vec!["lease", "--store", "/s"], "lease"),
+        (vec!["vm-run", "--spec", "/s"], "vm-run"),
+        (vec!["probe", "g1", "--work-dir", "/w"], "probe"),
+        (vec!["probe-bench", "--work-dir", "/w"], "probe-bench"),
+        (
+            vec![
+                "image", "base", "--ipsw", "x", "--sha256", "y", "--out", "/o",
+            ],
+            "image",
+        ),
+    ] {
+        let cli = Cli::parse_from(std::iter::once("js-vmm").chain(args.iter().copied()));
+        assert_eq!(crate::app::name_of(&cli.command), name);
+    }
 }

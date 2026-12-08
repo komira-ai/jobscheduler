@@ -113,16 +113,17 @@ struct Launched {
 
 /// What `kill` and `run_command` share.
 #[derive(Default)]
-struct Control {
-    killed: bool,
+pub(crate) struct Control {
+    /// Whether [`VmDriver::kill`] was called.
+    pub(crate) killed: bool,
     /// Present from ready until the command has ended.
-    killer: Option<Killer<UnixStream>>,
+    pub(crate) killer: Option<Killer<UnixStream>>,
 }
 
 impl Control {
     /// Writes `Kill` to the guest, if a command can be running. A write that fails means
     /// the guest is gone, which ends the command as well.
-    fn strike(&mut self) {
+    pub(crate) fn strike(&mut self) {
         if let Some(killer) = self.killer.as_mut() {
             let _ = killer.kill();
         }
@@ -138,7 +139,7 @@ struct VmState {
 
 /// A lock that a panicking thread did not make unusable: the data behind these locks is
 /// plain state that every use re-checks.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -194,7 +195,7 @@ fn read_token(path: &Path) -> io::Result<[u8; TOKEN_LEN]> {
 }
 
 /// A fresh token from the kernel's random source.
-fn random_token() -> io::Result<[u8; TOKEN_LEN]> {
+pub(crate) fn random_token() -> io::Result<[u8; TOKEN_LEN]> {
     read_token(Path::new("/dev/urandom"))
 }
 
@@ -241,7 +242,8 @@ impl<S: System + Send + Sync> VmDriver for SystemDriver<S> {
         Ok(())
     }
 
-    fn boot(&self, vm: &VmName, size: VmSize) -> Result<(), VmError> {
+    /// The Mac has no cgroup: `_cgroup` is ignored.
+    fn boot(&self, vm: &VmName, size: VmSize, _cgroup: Option<&Path>) -> Result<(), VmError> {
         let state = self.state(vm, Step::Boot)?;
         let fail = |why: String| VmError::step(vm, Step::Boot, why);
         let mut launched = lock(&state.launched);

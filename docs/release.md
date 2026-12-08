@@ -309,7 +309,7 @@ control and its files back:
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
 | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
-| `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit |
+| `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit and the VM user `jsvm` |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
 | `/usr/share/js-agent/crun_host_setup.sh` | 0755 | `packaging/js-agent/crun_host_setup.sh`, the held host setup script |
 | `/usr/share/js-agent/tmpfiles.conf` | 0644 | `packaging/js-agent/tmpfiles.conf`, the directories of that unit, which its `ExecStartPre` applies (outside tmpfiles.d, so boot reads only the crun unit's file) |

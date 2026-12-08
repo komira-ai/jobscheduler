@@ -7,10 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# The VM helper for macOS VM leases. It holds the feasibility probes (`probe`,
+# The VM helper for VM leases (macOS and Linux). It holds the feasibility probes (`probe`,
 # `probe-bench`), the base-image builder (`image base`) and the lifecycle of a lease's VM
-# (`src/lease_system.rs`), which js-agent drives as a child process (`js-vmm lease`). It is the one binary that
-# needs the virtualization entitlement; every Virtualization.framework call lives in
+# (`src/lease_system.rs` on macOS, `src/lease_linux.rs` on Linux), which js-agent drives as a
+# child process (`js-vmm lease`). It is the one binary that needs the virtualization entitlement; every Virtualization.framework call lives in
 # `src/vz/`, macOS only. Its signing test stays in kbf until the signing tooling moves.
 [[bin]]
 name = "js-vmm"
@@ -39,7 +39,13 @@ rustix = { workspace = true, features = ["process"] }
 objc2-foundation = { workspace = true, features = ["NSString", "NSURL", "NSError", "NSArray", "NSData", "NSDictionary", "NSFileHandle", "NSValue", "NSObject", "NSEnumerator", "NSRunLoop", "NSDate", "NSFileManager", "NSProcessInfo"] }
 objc2-virtualization.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The pidfd of a Firecracker the Linux driver signals (src/lease_linux_host.rs).
+rustix = { workspace = true, features = ["process"] }
+
 [dev-dependencies]
+# The ext4 reader's tests (src/ext4_tests.rs) unpack gzipped images from tests/fixtures/ext4.
+flate2.workspace = true
 js-testkit = { path = "../js-testkit" }
 serde_json.workspace = true
 

@@ -114,6 +114,14 @@ pub trait Machine: Send + Sync {
         crate::vm::system_driver(settings)
     }
 
+    /// The host the VM backend's start check reads (`/dev/kvm`, the cgroups, the store's
+    /// binaries and the user database): called once, on the thread that starts the agent, when
+    /// the agent was given `--vm-driver`. By default the machine's own.
+    #[cfg(target_os = "linux")]
+    fn vm_host(&self) -> Arc<dyn crate::vm::check::VmHostFacts> {
+        Arc::new(crate::vm::SystemFacts::system())
+    }
+
     /// The client of the node-local mount providers `sockets` (`--mount-provider`: each
     /// provider's name, the socket it serves on and the uid it runs as), for the agent that registered as
     /// `host_id`, which names itself to them. Called on the worker thread, once, when the
@@ -225,6 +233,13 @@ impl Machine for System {
     #[cfg(target_os = "linux")]
     fn egress_port(&self) -> Option<Arc<dyn crate::crun::EgressPort>> {
         self.crun.egress.clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn vm_host(&self) -> Arc<dyn crate::vm::check::VmHostFacts> {
+        // The check reads the cgroup the crun runtime sets up, so the two name one cgroup.
+        let facts = crate::vm::SystemFacts::new(crate::vm::KVM_DEVICE, self.crun.cgroups.clone());
+        Arc::new(facts)
     }
 
     fn usage_clock(&self) -> Box<dyn UsageClock> {

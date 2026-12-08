@@ -755,8 +755,13 @@ mod tests {
         let own = crate::platform::LINUX_ONLY;
         #[cfg(target_os = "macos")]
         let own = crate::platform::MACOS_ONLY;
-        let listed: BTreeSet<&str> = own.iter().copied().collect();
-        assert_eq!(listed.len(), own.len(), "a name is listed twice");
+        let both = crate::platform::BOTH_BUILDS;
+        let listed: BTreeSet<&str> = own.iter().chain(&both).copied().collect();
+        assert_eq!(
+            listed.len(),
+            own.len() + both.len(),
+            "a name is listed twice"
+        );
         assert_eq!(known, listed);
         let cli = super::Cli::try_parse_from(["js-agent", "--server", "s", "--pool", "p"]);
         let given = cli.expect("a command line").os.given();
@@ -798,6 +803,7 @@ mod tests {
         }
         let listed: BTreeSet<String> = crate::platform::MACOS_ONLY
             .iter()
+            .chain(&crate::platform::BOTH_BUILDS)
             .map(|name| (*name).to_owned())
             .collect();
         assert_eq!(fields, listed);

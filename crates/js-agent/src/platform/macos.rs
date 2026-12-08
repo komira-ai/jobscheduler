@@ -7,7 +7,9 @@
 //! # Flags
 //!
 //! The flags of this build only, refused by name in a Linux build (`super::MACOS_ONLY`); the
-//! flags both builds have are in the crate's module doc.
+//! flags both builds have are in the crate's module doc. The two VM flags (`--vm-driver` and
+//! `--vm-store`, `super::BOTH_BUILDS`) are taken by both builds and listed here for what they mean
+//! on a Mac.
 //!
 //! | flag | meaning |
 //! |---|---|
@@ -22,8 +24,8 @@
 //! | `--native-trees-root <path>` | (macOS build only) the mount point under which the `--mount-provider` serves every job's trees (tierstore's one NFS mount of the Mac); must be a `--mount-root-ro` that no `--mount-root` names, with no other mount root above or below it, and needs `--mount-provider`; the agent starts whether or not a file system is mounted on it, and whether or not it is there yet (its parent must be): while the table of mounts lists none on it (read at every step of the lifecycle, never the root itself), the host stays live and every provider is down, which one `provider-down` finding says when it begins (`the provider tierstore is down (the mount root trees: /private/var/tierstore/fs is not mounted): ...`) and one `provider-serves` finding when it ends, and each start that names a provider fails `input-unavailable` at once; the next start after the mount appears is served, with no restart of the agent; a start that names no provider is not held to it; it is the one mount root that is not a read deny of every run: a run's profile denies reads below it and grants back the run's own trees; a job's mount below it must be read-only and `no_exec` (`input-not-allowed`) |
 //! | `--native-put-root <path>` | (macOS build only) the put ingest's directory (tierstore's put root): a read-write mount of `<this>/cas/b/<build>/<nonce>` at `/work/<rest>` is a run's put target, never linked into its folder nor granted in its profile; after the run the agent commits the run's `<rest>/pack` there as it is (`pack.part`, `pack.sha256-<hex>.part`, `pack`) and notes the key, digest and size as the finding `outputs-committed`; any other mount beneath it is refused (`input-not-allowed`); it is no `--mount-root` and every run's profile denies reads below it; needs `--native-put-user` and `--native-accounts` |
 //! | `--native-put-user <user>` | (macOS build only) the user the tierstore node runs as, by name or number (a number is its uid and its group): the folders of each key become its and each run's put directory its group's (mode 0770); needs `--native-put-root` |
-//! | `--vm-driver <path>` | turns the VM backend on (see [`vm`]): the absolute path of the signed `js-vmm` binary, started as `js-vmm lease` (one process for each VM, through the disclaiming spawner) to make and drive the VMs; a VM start (`kind: vm`) then runs in a fresh VM cloned from the base image and destroyed when it ends, at most two at once (a third is refused `no-capacity`), and the hello reports `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib`; without it a VM start is refused `vm-unavailable`; macOS build only; needs `--vm-store` and `--native-accounts` |
-//! | `--vm-store <dir>` | (macOS build only) the directory of the VM backend: the base image in `base` and each run's clone under `runs/`, on one APFS volume; needs `--vm-driver` |
+//! | `--vm-driver <path>` | (both builds; this is the Mac's) turns the VM backend on (see [`vm`]): the absolute path of the signed `js-vmm` binary, started as `js-vmm lease` (one process for each VM, through the disclaiming spawner) to make and drive the VMs; a VM start (`kind: vm`) then runs in a fresh VM cloned from the base image and destroyed when it ends, at most two at once (a third is refused `no-capacity`), and the hello reports `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib`; without it a VM start is refused `vm-unavailable`; on a Mac it needs `--vm-store` and `--native-accounts` |
+//! | `--vm-store <dir>` | (both builds; this is the Mac's) the directory of the VM backend: the base image in `base` and each run's clone under `runs/`, on one APFS volume on a Mac; needs `--vm-driver` |
 //! | `--native-tool-root <path>` | (macOS build only) a directory a native start's program must lie under; repeatable; by default `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`; needs `--native-accounts` |
 //! | `--native-deny-read <path>` | (macOS build only) a path no native run may read, beside the agent's roots, token, instance and CA files, `--native-accounts`, `/etc/kcpassword` and the places only the privacy controls guard (`native/fence.rs`); repeatable; must exist; needs `--native-accounts` |
 //! | `--native-max-file-mib <n>` | (macOS build only) the most MiB any one file a native run writes may reach, its output included (the run's `RLIMIT_FSIZE`); by default 4096; a run that writes more is ended by `SIGXFSZ`; needs `--native-accounts` |
@@ -187,7 +189,7 @@ pub struct Flags {
     /// group's. Needs `--native-put-root`.
     #[arg(long, value_name = "USER")]
     pub native_put_user: Option<String>,
-    /// Turns the VM backend on (macOS build only, beside `--native-accounts`): the
+    /// Turns the VM backend on (both builds take it; on a Mac it goes beside `--native-accounts`): the
     /// absolute path of the signed `js-vmm` binary, started as `js-vmm lease` for each VM. A
     /// VM start then runs in a fresh VM cloned from the base image and destroyed when it
     /// ends, at most two at once, and the hello reports `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib`. Without it a VM start is
@@ -195,7 +197,8 @@ pub struct Flags {
     #[arg(long, value_name = "PATH")]
     pub vm_driver: Option<PathBuf>,
     /// The directory of the VM backend: the base image in `base` and each run's clone under
-    /// `runs/`, on one APFS volume so a clone is a copy-on-write copy. Needs `--vm-driver`.
+    /// `runs/`; on a Mac, on one APFS volume so a clone is a copy-on-write copy. Needs
+    /// `--vm-driver`.
     #[arg(long, value_name = "DIR")]
     pub vm_store: Option<PathBuf>,
 }
@@ -695,7 +698,7 @@ pub(crate) fn report(
         &local.providers,
     );
     if local.vm.is_some() {
-        crate::vm::report(hello);
+        crate::vm::report(hello, crate::vm::VM_SLOTS);
     }
     Ok(Some(found))
 }

@@ -1,15 +1,16 @@
-# The guest agent (docs/design/vm-leases-linux.md, section 2.4): it runs as root, which only this
-# unit allows (--root-guest), reads its token from the read-only seed disk (Firecracker gives a
-# disk's drive id as its serial), and runs the one command of the boot in /inputs, writing to
-# /outputs. --root-guest and the vsock dial to the host (in place of today's --unix-socket) come
-# with kbf-guest's step 2 (section 5); until then the binary refuses this command line.
+# The guest agent (docs/design/vm-leases-linux.md, sections 2.4 and 2.5): it runs as root, which
+# only this unit allows (--root-guest), reads its token from the read-only seed disk (Firecracker
+# gives a disk's drive id as its serial), mounts the inputs disk read-only at /inputs, formats the
+# outputs disk and mounts it at /outputs, dials the host's vsock port 5002, and runs the one command
+# of the boot in /inputs, writing to /outputs. When the command's run is reported it unmounts
+# /outputs and reboots the guest, so no restart policy is set: the guest runs one command per boot.
 [Unit]
 Description=kbf-guest, the job service's agent in the VM
-BindsTo=dev-disk-by\x2did-virtio\x2dseed.device
-After=dev-disk-by\x2did-virtio\x2dseed.device local-fs.target
+BindsTo=dev-disk-by\x2did-virtio\x2dseed.device dev-disk-by\x2did-virtio\x2dinputs.device dev-disk-by\x2did-virtio\x2doutputs.device
+After=dev-disk-by\x2did-virtio\x2dseed.device dev-disk-by\x2did-virtio\x2dinputs.device dev-disk-by\x2did-virtio\x2doutputs.device local-fs.target
 
 [Service]
-ExecStart=/usr/local/bin/kbf-guest serve --root-guest --token-file /dev/disk/by-id/virtio-seed --inputs /inputs --outputs /outputs
+ExecStart=/usr/local/bin/kbf-guest serve --root-guest --vsock-port 5002 --token-file /dev/disk/by-id/virtio-seed --inputs-disk /dev/disk/by-id/virtio-inputs --inputs /inputs --outputs-disk /dev/disk/by-id/virtio-outputs --outputs /outputs
 
 [Install]
 WantedBy=multi-user.target

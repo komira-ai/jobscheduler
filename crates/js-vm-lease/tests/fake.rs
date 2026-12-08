@@ -27,7 +27,7 @@ const SIZE: VmSize = VmSize {
 /// Runs a whole life of `name` on `driver`.
 fn whole_life(driver: &FakeDriver, name: &VmName) -> ExecEnd {
     driver.clone_base(name).unwrap();
-    driver.boot(name, SIZE).unwrap();
+    driver.boot(name, SIZE, None).unwrap();
     driver.wait_ready(name).unwrap();
     let end = driver.run_command(name, &request()).unwrap();
     driver.collect(name, 16).unwrap();
@@ -52,7 +52,7 @@ fn every_call_is_recorded_in_order() {
         calls,
         [
             Call::Clone(one.clone()),
-            Call::Boot(one.clone(), SIZE),
+            Call::Boot(one.clone(), SIZE, None),
             Call::WaitReady(one.clone()),
             Call::Exec(one.clone(), request()),
             Call::Collect(one.clone(), 16),
@@ -149,7 +149,7 @@ fn a_step_told_to_fail_fails_once() {
         let one = vm("run-1");
         let call = |driver: &FakeDriver| match step {
             Step::Clone => driver.clone_base(&one),
-            Step::Boot => driver.boot(&one, SIZE),
+            Step::Boot => driver.boot(&one, SIZE, None),
             Step::Ready => driver.wait_ready(&one),
             Step::Exec => driver.run_command(&one, &request()).map(|_| ()),
             Step::Collect => driver.collect(&one, 1).map(|_| ()),

@@ -33,7 +33,8 @@ use crate::wire::{
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A byte stream the agent can serve: a Unix socket in tests and on the host side, a
-/// virtio socket in the guest (planned).
+/// virtio socket in a Linux guest (a connected `AF_VSOCK` socket is held as a
+/// [`UnixStream`], see [`crate::vsock::connect_host`]).
 pub trait Stream: Read + Write + Send + Sized + 'static {
     /// A second handle on the same stream, for a reader thread.
     ///
@@ -84,13 +85,29 @@ pub struct Config {
 pub struct Agent {
     config: Config,
     ran: bool,
+    end_with_run: bool,
 }
 
 impl Agent {
     #[must_use]
     /// The agent for `config`, before its command has started.
     pub fn new(config: Config) -> Self {
-        Self { config, ran: false }
+        Self {
+            config,
+            ran: false,
+            end_with_run: false,
+        }
+    }
+
+    /// Makes a connection end as soon as the command's run has been reported (`Exited`
+    /// sent, or a start that failed refused), instead of when the host closes it. A request
+    /// refused as bad runs nothing, so the connection stays for the next one. The Linux guest
+    /// reboots once the run is over, and the host may hold its end open until the guest
+    /// is gone, so the guest cannot wait for the host to close first.
+    #[must_use]
+    pub fn ending_with_the_run(mut self) -> Self {
+        self.end_with_run = true;
+        self
     }
 
     /// Whether this boot's command has started.
@@ -203,7 +220,12 @@ impl Agent {
     ) -> io::Result<()> {
         loop {
             match rx.recv() {
-                Ok(Ok(HostMsg::Run(req))) => self.run(stream, rx, &req)?,
+                Ok(Ok(HostMsg::Run(req))) => {
+                    self.run(stream, rx, &req)?;
+                    if self.end_with_run && self.ran {
+                        return Ok(());
+                    }
+                }
                 Ok(Ok(HostMsg::Kill)) => {}
                 Ok(Ok(HostMsg::Hello { .. })) => {
                     send(

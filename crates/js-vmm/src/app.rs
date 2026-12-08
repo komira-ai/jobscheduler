@@ -12,7 +12,8 @@ use crate::report::{Report, Status};
 use crate::system::System;
 use crate::{bench, e3, gates, image, matrix, prime};
 
-fn name_of(cmd: &Cmd) -> &'static str {
+/// The name the command line gave `cmd`, as the refusal without a `System` says it.
+pub(crate) fn name_of(cmd: &Cmd) -> &'static str {
     match cmd {
         Cmd::Probe(_) => "probe",
         Cmd::ProbeBench(_) => "probe-bench",
@@ -92,7 +93,8 @@ fn bench_cmd(sys: &dyn System, args: &BenchArgs, timing: Timing, roots: &matrix:
 }
 
 /// Runs the command. `sys` is `None` where there is no hypervisor to drive (a platform
-/// other than macOS): everything but `--help` and `--version` then refuses with status 2.
+/// other than macOS): everything but `--help` and `--version` then refuses with status 2,
+/// except `lease` on Linux, which drives Firecracker and needs no [`System`].
 pub fn run(
     cli: Cli,
     sys: Option<&dyn System>,
@@ -116,6 +118,12 @@ pub(crate) fn run_in(
     err: &mut dyn Write,
 ) -> ExitCode {
     let Some(sys) = sys else {
+        // Linux serves the lease mode without a `System`: its VMs are Firecracker's, not
+        // Virtualization.framework's.
+        #[cfg(target_os = "linux")]
+        if let Cmd::Lease { store } = &cli.command {
+            return lease(store, input, out, err);
+        }
         let _ = writeln!(
             err,
             "js-vmm: `{}` needs macOS with Virtualization.framework (the commands that touch a VM run on macOS only)",
@@ -238,9 +246,32 @@ fn lease(
     }
 }
 
-/// The lease mode off macOS, reached only with a test's [`System`]: there is no real VM to
-/// serve.
-#[cfg(not(target_os = "macos"))]
+/// The lease mode on Linux: serves the driver of the VMs of `store` over this machine's own
+/// host (the jailer, Firecracker and the disk tools) until `input` ends. The helper runs as
+/// root, as the agent does; it does not change its nice.
+#[cfg(target_os = "linux")]
+fn lease(
+    store: &Path,
+    input: &mut (dyn BufRead + Send),
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let driver = crate::lease_linux::LinuxDriver::new(
+        crate::lease_linux_host::RealVmHost::new(),
+        store.to_owned(),
+    );
+    match js_vm_lease::protocol::serve(&driver, input, out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(err, "js-vmm lease: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The lease mode on a platform with neither: reached only with a test's [`System`], there
+/// is no real VM to serve.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn lease(
     _store: &Path,
     _input: &mut (dyn BufRead + Send),

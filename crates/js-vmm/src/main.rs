@@ -1,5 +1,5 @@
 //! `js-vmm`: see the library's documentation. On a platform other than macOS every
-//! command except `--help` and `--version` refuses.
+//! command except `--help`, `--version` and, on Linux, `lease` refuses.
 
 use std::process::ExitCode;
 

@@ -1,12 +1,13 @@
 //! [`VmRuntime`] alone: the order of a VM's life, its end on every path, and the gate of
 //! two VMs at once.
 
+use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use js_agent::lifecycle::{Body, Exit, RunHandle, Runtime, Status};
-use js_agent::vm::{NoVmSlot, VM_SLOTS, VmRuntime};
+use js_agent::vm::{NoVmSlot, VM_SLOTS, VmPlatform, VmRuntime};
 use js_agent_wire::limits::{MAX_LOG_STREAM_LEN, MAX_WALL_MS};
 use js_agent_wire::{LogTail, NativeSpec, NetworkLevel, refusal};
 use js_vm_lease::fake::{Call, FakeDriver};
@@ -70,7 +71,8 @@ fn a_run_clones_boots_execs_collects_and_destroys_in_that_order() {
                 VmSize {
                     cpus: 2,
                     memory_mib: 1025
-                }
+                },
+                None
             ),
             Call::WaitReady(one.clone()),
             Call::Exec(
@@ -307,8 +309,8 @@ impl VmDriver for Wrapped {
         }
         self.inner.clone_base(vm)
     }
-    fn boot(&self, vm: &VmName, size: VmSize) -> Result<(), VmError> {
-        self.inner.boot(vm, size)
+    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
+        self.inner.boot(vm, size, cgroup)
     }
     fn wait_ready(&self, vm: &VmName) -> Result<(), VmError> {
         self.inner.wait_ready(vm)
@@ -530,4 +532,74 @@ fn leftover_vms_are_destroyed_when_reclaimed() {
         runtime(&broken).reclaim(),
         ["vm: the VM store cannot be listed: the fake was told to fail"]
     );
+}
+
+/// A platform of the Linux numbers with no cgroups: two slots, the VMM allowance of 64 MiB and
+/// a minimum guest of 256 MiB.
+fn sized() -> VmPlatform {
+    VmPlatform {
+        slots: 2,
+        allowance_mib: 64,
+        min_guest_mib: 256,
+        cgroups: None,
+    }
+}
+
+/// The size a run of `memory_bytes` booked boots with under `platform`, or the reason it is
+/// refused (with the slot free and no call made to the driver).
+fn booted_with(platform: VmPlatform, memory_bytes: u64) -> Result<u64, String> {
+    let driver = Arc::new(FakeDriver::new());
+    let mut rt = VmRuntime::with_platform(driver.clone(), platform);
+    let mut run = spec("run-1", &["x"]);
+    run.memory_bytes = memory_bytes;
+    match rt.create_and_start(&run) {
+        Err(refused) => {
+            assert_eq!(rt.slots().free(), rt.slots().count());
+            assert_eq!(driver.calls(), Vec::<Call>::new());
+            Err(refused.to_string())
+        }
+        Ok(id) => {
+            driver.wait_for(&vm("run-1"), Step::Boot);
+            let size = driver.calls().into_iter().find_map(|call| match call {
+                Call::Boot(_, size, _) => Some(size.memory_mib),
+                _ => None,
+            });
+            let _ = ended(&mut rt, &driver, &id);
+            rt.remove(&id).unwrap();
+            Ok(size.unwrap())
+        }
+    }
+}
+
+/// Asserts that the guest's memory is the booking rounded up to whole MiB less the allowance
+/// (a byte over 1 GiB boots 1025 - 64 MiB), that the least booking (320 MiB) boots the
+/// minimum guest of 256 MiB, that a booking below it (319 MiB) is refused naming the booking and
+/// the least with the slot free and the driver untouched, and that the Mac's platform sizes
+/// a run to its booking exactly, whatever its size (even none). Catches an allowance not taken
+/// out of the guest (the VMM's memory booked twice), a guest below its floor, and a Mac whose
+/// sizes moved.
+#[test]
+fn the_guest_is_the_booking_less_the_vmm_allowance() {
+    assert_eq!(booted_with(sized(), (1 << 30) + 1), Ok(1025 - 64));
+    assert_eq!(booted_with(sized(), 320 << 20), Ok(256));
+    assert_eq!(
+        booted_with(sized(), 319 << 20),
+        Err("a VM run books 319 MiB of memory, below the 320 MiB a VM needs (64 MiB for the VMM and 256 MiB for the guest)".to_owned())
+    );
+    assert_eq!(booted_with(VmPlatform::mac(), (1 << 30) + 1), Ok(1025));
+    assert_eq!(booted_with(VmPlatform::mac(), 1 << 20), Ok(1));
+}
+
+/// Asserts that `VmPlatform::mac` is what `VmRuntime::new` runs on: [`VM_SLOTS`] slots, no
+/// allowance, no minimum guest and no cgroups. Catches a Mac runtime that changes when the
+/// Linux platform does.
+#[test]
+fn the_mac_platform_is_the_default() {
+    let mac = VmPlatform::mac();
+    assert_eq!(
+        (mac.slots, mac.allowance_mib, mac.min_guest_mib, mac.cgroups),
+        (VM_SLOTS, 0, 0, None)
+    );
+    let driver = Arc::new(FakeDriver::new());
+    assert_eq!(VmRuntime::new(driver).slots().count(), VM_SLOTS);
 }

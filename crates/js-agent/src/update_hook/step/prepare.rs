@@ -304,7 +304,7 @@ enum Drain {
     PreviousKeepsNoNative,
     /// On launchd: the staged agent does not list `native-handover`.
     StagedAdoptsNoNative,
-    /// On launchd: the host's flags turn the VM backend on, or cannot be read.
+    /// The host's flags turn the VM backend on (or, on launchd, cannot be read).
     VmBackend,
     /// A rerun of a prepare that began as a drain, whose conditions now allow a hand-over.
     Decided,
@@ -369,16 +369,15 @@ impl Drain {
 /// `Ok` when this update hands the agent's runs over to the new agent at the cutover, instead
 /// of draining the host, and otherwise the first condition, in a fixed order, that makes it
 /// drain. On launchd it is [`hands_over_native`]. On systemd: with the crun runtime, whose runs
-/// outlive the agent and are adopted by its next process; with the same unit, or one that differs
-/// only in keys a start takes up with the runs left in the unit's cgroup (see
-/// [`plan_change`]; any other change is started from an empty cgroup, see `cutover`); and with a
-/// previous agent that takes the request: the previous release's agent lists `handover` on its
-/// `stops:` line of `--version`. An agent from before the handover would
-/// read the stop as a drain and hold the cutover for its whole drain wait. On a host with an
-/// egress ceiling in its flags (`env.egress`) the runs have wiring, and the agent that is
-/// stopped must leave it and the agent that starts must adopt it: both list `egress-handover`
-/// (the staged agent is the one that starts, and the one a rollback stops). An agent without
-/// the word would cut the runs' network or remove the runs.
+/// outlive the agent and are adopted by its next process, and no VM backend (`env.vms`: a VM run
+/// is never adopted); with the same unit, or one that differs only in keys a start takes up with
+/// the runs left in the unit's cgroup (see [`plan_change`]; any other change is started from an
+/// empty cgroup, see `cutover`); and with a previous agent that takes the request: the previous
+/// release's agent lists `handover` on its `stops:` line of `--version`. An agent from before
+/// the handover would read the stop as a drain and hold the cutover for its whole drain wait. On a host with an
+/// egress ceiling in its flags (`env.egress`) the runs have wiring, which the agent stopped must
+/// leave and the agent started must adopt: both list `egress-handover` (the staged agent starts,
+/// and a rollback stops it). One without the word would cut the runs' network or remove them.
 ///
 /// The way it hands over is then in place when both the previous and the staged agent list
 /// `in-place` and the unit is the same: the unit is signalled and never stopped, so systemd
@@ -397,8 +396,10 @@ fn hands_over(
     if env.manager == Manager::Launchd {
         return hands_over_native(env, params, change, previous);
     }
-    if params.settings.runtime != "crun" {
-        return Err(Drain::NotCrun);
+    match (params.settings.runtime.as_str(), env.vms) {
+        ("crun", false) => {}
+        ("crun", true) => return Err(Drain::VmBackend),
+        _ => return Err(Drain::NotCrun),
     }
     if change.is_some_and(|change| !change.at_start) {
         return Err(Drain::UnitChanges);

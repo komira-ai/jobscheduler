@@ -8,6 +8,7 @@
 //! as long as it needs them.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -22,8 +23,8 @@ pub const HANG_GUARD: Duration = Duration::from_secs(120);
 pub enum Call {
     /// [`VmDriver::clone_base`].
     Clone(VmName),
-    /// [`VmDriver::boot`], with the size.
-    Boot(VmName, VmSize),
+    /// [`VmDriver::boot`], with the size and the cgroup directory.
+    Boot(VmName, VmSize, Option<PathBuf>),
     /// [`VmDriver::wait_ready`].
     WaitReady(VmName),
     /// [`VmDriver::run_command`], with the request.
@@ -61,7 +62,7 @@ impl Call {
     pub fn vm(&self) -> Option<&VmName> {
         match self {
             Self::Clone(vm)
-            | Self::Boot(vm, _)
+            | Self::Boot(vm, ..)
             | Self::WaitReady(vm)
             | Self::Exec(vm, _)
             | Self::Kill(vm)
@@ -270,8 +271,8 @@ impl VmDriver for FakeDriver {
         }
     }
 
-    fn boot(&self, vm: &VmName, size: VmSize) -> Result<(), VmError> {
-        self.record(Call::Boot(vm.clone(), size))?;
+    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
+        self.record(Call::Boot(vm.clone(), size, cgroup.map(Path::to_path_buf)))?;
         let mut state = self.lock();
         state.live.insert(vm.clone());
         state.peak = state.peak.max(state.live.len());

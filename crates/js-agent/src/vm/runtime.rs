@@ -4,24 +4,85 @@
 //! and destroys the VM, gives back the VM slot and reports that too. The lifecycle's
 //! worker waits on a VM in two calls only: [`Runtime::stop`], for at most its grace before it
 //! forces the VM off, and [`Runtime::remove`], for the destroy.
+//!
+//! On a Linux host ([`VmPlatform::cgroups`]) each run also has a lease cgroup,
+//! `vm-<run id>` in the agent's actions cgroup, made before the VM's thread starts and
+//! removed by [`Runtime::remove`] once the VM is destroyed (so its counters can be read
+//! until then). The VM's monitor runs in the lease's child `vmm`. Whenever the VM cannot be
+//! stopped or destroyed, the lease's `cgroup.kill` ends whatever of it is left and the stop
+//! and destroy are asked again, by a helper that never boots and so is outside the lease; a
+//! destroy that fails twice, or a lease that cannot be removed, is a failed removal, which
+//! the lifecycle takes as a host that may still hold the VM (it taints the host)
+//! (`docs/design/vm-leases-linux.md`, 2.3, 2.8 and 3.1).
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use js_agent_wire::limits::{MAX_LOG_STREAM_LEN, MAX_WALL_MS};
-use js_agent_wire::{LogTail, refusal};
+use js_agent_wire::{JobUsage, LogTail, refusal};
 use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
 
-use super::{VmSlot, VmSlots};
+use super::lease::Lease;
+use super::{NoVmSlot, VM_SLOTS, VmSlot, VmSlots};
 use crate::cli_runtime::tail_of;
 use crate::facts::Streams;
 use crate::lifecycle::{
     Body, Exit, Found, NativeRefusal, RunHandle, RunSpec, Runtime, RuntimeError, Status,
 };
+
+/// What the VMM needs of memory beyond the guest's own, in MiB: the lease books the guest's
+/// memory plus this, and the guest is sized as the booking less this. It is a first value,
+/// not a measured overhead (`docs/design/vm-leases-linux.md`, 3.1): Firecracker states a few
+/// MiB for itself, and the rest is left for what the host spends on the guest's behalf.
+pub const VMM_ALLOWANCE_MIB: u64 = 64;
+
+/// The least memory a guest is given on Linux, in MiB. It is this change's choice, not a
+/// measured floor: a systemd guest of the VM image needs about this much to boot and run a
+/// command, so a booking below [`VMM_ALLOWANCE_MIB`] plus this is refused.
+pub const MIN_GUEST_MIB: u64 = 256;
+
+/// Where the cgroups of a Linux host's VM leases are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmCgroups {
+    /// The cgroup version 2 mount.
+    pub mount: PathBuf,
+    /// The cgroup the leases' cgroups are made in (the agent's actions cgroup), relative to
+    /// the mount and starting with `/`.
+    pub parent: String,
+}
+
+/// What differs between the hosts a [`VmRuntime`] runs on: a Mac has [`VM_SLOTS`] slots, books
+/// exactly the guest's memory and has no lease cgroup; a Linux host has as many slots as it
+/// has schedulable CPUs, books [`VMM_ALLOWANCE_MIB`] over the guest's memory and a lease cgroup
+/// for each VM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmPlatform {
+    /// How many VMs run at once.
+    pub slots: usize,
+    /// The MiB of a booking that are the VMM's, not the guest's.
+    pub allowance_mib: u64,
+    /// The fewest MiB a guest is given; a booking below the allowance plus this is refused.
+    pub min_guest_mib: u64,
+    /// Where the lease cgroups are made; `None` makes none.
+    pub cgroups: Option<VmCgroups>,
+}
+
+impl VmPlatform {
+    /// The Mac's: [`VM_SLOTS`] slots, no allowance, no minimum guest and no cgroups.
+    pub fn mac() -> Self {
+        Self {
+            slots: VM_SLOTS,
+            allowance_mib: 0,
+            min_guest_mib: 0,
+            cgroups: None,
+        }
+    }
+}
 
 /// What a VM's thread reports, in order: how the command ended, then how the VM's end
 /// went.
@@ -45,6 +106,8 @@ struct Run {
     tail: Option<LogTail>,
     /// How the destroy went, once its thread said.
     destroyed: Option<Result<(), VmError>>,
+    /// The run's lease cgroup, on a host that has them.
+    lease: Option<Arc<Lease>>,
 }
 
 impl Run {
@@ -104,12 +167,65 @@ fn code_of(end: ExecEnd) -> i32 {
 }
 
 /// The size of a run's VM: its CPU booking rounded up to whole CPUs (at least one) and its
-/// memory booking rounded up to whole MiB.
-fn size_of(spec: &RunSpec) -> VmSize {
+/// memory booking rounded up to whole MiB, less the platform's allowance for the VMM.
+///
+/// # Errors
+///
+/// The booking is below the allowance plus the platform's minimum guest.
+fn size_of(spec: &RunSpec, platform: &VmPlatform) -> Result<VmSize, RuntimeError> {
     let cpus = spec.cpu_millis.div_ceil(1000).max(1);
-    VmSize {
+    let booked_mib = spec.memory_bytes.div_ceil(1 << 20);
+    let needed_mib = platform
+        .allowance_mib
+        .saturating_add(platform.min_guest_mib);
+    if booked_mib < needed_mib {
+        return Err(RuntimeError::new(format!(
+            "a VM run books {booked_mib} MiB of memory, below the {needed_mib} MiB a VM needs ({} MiB for the VMM and {} MiB for the guest)",
+            platform.allowance_mib, platform.min_guest_mib
+        )));
+    }
+    Ok(VmSize {
         cpus: u32::try_from(cpus).unwrap_or(u32::MAX),
-        memory_mib: spec.memory_bytes.div_ceil(1 << 20),
+        memory_mib: booked_mib.saturating_sub(platform.allowance_mib),
+    })
+}
+
+/// What a start says when every slot of `slots` is held: [`NoVmSlot`]'s words for the Mac's
+/// two, and the count's own for any other.
+fn full_words(slots: &VmSlots) -> String {
+    match slots.count() == VM_SLOTS {
+        true => NoVmSlot.to_string(),
+        false => format!(
+            "all {} VM slots are in use: another VM is refused, never queued",
+            slots.count()
+        ),
+    }
+}
+
+/// What a VM's thread holds besides the VM: its slot, its cancel mark, and its lease.
+struct Held {
+    slot: VmSlot,
+    cancel: Arc<AtomicBool>,
+    lease: Option<Arc<Lease>>,
+}
+
+/// How the VM's end went, with a lease: its `cgroup.kill` is written whatever the stop and
+/// destroy (`first`) said, to end what is left of the VM. When they failed, the stop and the
+/// destroy are asked once more: the driver starts a helper for each call, one that never
+/// boots and so is never in the lease, which the kill ends and so does not end it.
+fn end_in_lease(
+    driver: &dyn VmDriver,
+    name: &VmName,
+    lease: &Lease,
+    first: Result<(), VmError>,
+) -> Result<(), VmError> {
+    lease.kill();
+    match first {
+        Ok(()) => Ok(()),
+        Err(why) => {
+            tracing::warn!(vm = %name, "the VM was not stopped and destroyed, so it is again: {why}");
+            driver.stop(name).and(driver.destroy(name))
+        }
     }
 }
 
@@ -117,16 +233,22 @@ fn size_of(spec: &RunSpec) -> VmSize {
 fn life(
     driver: &dyn VmDriver,
     (name, size, request): (VmName, VmSize, ExecRequest),
-    (slot, cancel): (VmSlot, Arc<AtomicBool>),
+    held: Held,
     reports: &Sender<Report>,
 ) {
+    let Held {
+        slot,
+        cancel,
+        lease,
+    } = held;
+    let vmm = lease.as_deref().map(Lease::vmm_dir);
     let steps = || {
         driver.clone_base(&name)?;
         // A stop that came before the clone existed is the run's own mark: nothing boots.
         if cancel.load(Ordering::SeqCst) {
             return Ok((ExecEnd::Killed, None));
         }
-        driver.boot(&name, size)?;
+        driver.boot(&name, size, vmm.as_deref())?;
         driver.wait_ready(&name)?;
         let end = driver.run_command(&name, &request)?;
         // Output that cannot be read costs the result its tail, never its end.
@@ -144,25 +266,45 @@ fn life(
     // of this name that an earlier process left is destroyed with it.)
     let stopped = driver.stop(&name);
     let destroyed = driver.destroy(&name);
+    let ended = stopped.and(destroyed);
+    let ended = match lease.as_deref() {
+        Some(lease) => end_in_lease(driver, &name, lease, ended),
+        None => ended,
+    };
     drop(slot);
-    let _ = reports.send(Report::Destroyed(stopped.and(destroyed)));
+    let _ = reports.send(Report::Destroyed(ended));
 }
 
 /// The runtime of VM runs; see the [module](self).
 pub struct VmRuntime {
     driver: Arc<dyn VmDriver>,
+    platform: VmPlatform,
     slots: VmSlots,
     runs: BTreeMap<RunHandle, Run>,
 }
 
 impl VmRuntime {
-    /// A runtime whose VMs `driver` makes, with [`super::VM_SLOTS`] slots.
+    /// A runtime whose VMs `driver` makes, as a Mac runs them: [`VM_SLOTS`] slots, the
+    /// booking is the guest's memory, no lease cgroups ([`VmPlatform::mac`]).
     pub fn new(driver: Arc<dyn VmDriver>) -> Self {
+        Self::with_platform(driver, VmPlatform::mac())
+    }
+
+    /// A runtime whose VMs `driver` makes, on the host `platform` describes.
+    pub fn with_platform(driver: Arc<dyn VmDriver>, platform: VmPlatform) -> Self {
         Self {
             driver,
-            slots: VmSlots::default(),
+            slots: VmSlots::new(platform.slots),
+            platform,
             runs: BTreeMap::new(),
         }
+    }
+
+    /// The lease of the VM `name`, as an earlier process of the agent made it; `None` when the
+    /// host has no lease cgroups.
+    fn lease_named(&self, name: &VmName) -> Option<Lease> {
+        let cgroups = self.platform.cgroups.as_ref()?;
+        Lease::at(cgroups, name.as_str())
     }
 
     /// Whether `id` names a run of this runtime that is not yet removed.
@@ -178,8 +320,10 @@ impl VmRuntime {
 
 impl Runtime for VmRuntime {
     /// Takes a VM slot and starts the run's VM on a thread of its own; the slot is given
-    /// back when the VM is destroyed, however the run ends. Both slots held is
-    /// [`super::NoVmSlot`]: the start is refused, never queued.
+    /// back when the VM is destroyed, however the run ends. Every slot held is
+    /// [`super::NoVmSlot`]: the start is refused, never queued. On a host with lease cgroups
+    /// the run's is made first, and a booking too small for a VM is refused before anything
+    /// is made.
     fn create_and_start(&mut self, spec: &RunSpec) -> Result<RunHandle, RuntimeError> {
         let Body::Container { args, .. } = &spec.body else {
             return Err(RuntimeError::new("a VM runs a command, not a native body"));
@@ -189,10 +333,21 @@ impl Runtime for VmRuntime {
         if self.runs.contains_key(&id) {
             return Err(RuntimeError::new(format!("run {name} already has a VM")));
         }
+        let size = size_of(spec, &self.platform)?;
         let slot = self
             .slots
             .acquire()
-            .map_err(|full| RuntimeError::new(full.to_string()))?;
+            .map_err(|_| RuntimeError::new(full_words(&self.slots)))?;
+        // Before the VM's thread, so that nothing of the VM ever runs outside the lease. A
+        // failure leaves nothing: the slot goes with `slot`, and the cgroup was removed.
+        let lease = match &self.platform.cgroups {
+            Some(cgroups) => {
+                let booking = (spec.cpu_millis, spec.memory_bytes);
+                let made = Lease::make(cgroups, name.as_str(), booking);
+                Some(Arc::new(made.map_err(RuntimeError::new)?))
+            }
+            None => None,
+        };
         // The lifecycle ends the run at its wall limit (a stop, then the kill); the guest's
         // own bound is the wire's longest, a backstop only.
         let request = ExecRequest {
@@ -201,12 +356,13 @@ impl Runtime for VmRuntime {
             timeout_ms: MAX_WALL_MS,
         };
         let (sender, reports) = channel();
-        let (driver, vm) = (
-            Arc::clone(&self.driver),
-            (name.clone(), size_of(spec), request),
-        );
+        let (driver, vm) = (Arc::clone(&self.driver), (name.clone(), size, request));
         let cancel = Arc::new(AtomicBool::new(false));
-        let held = (slot, Arc::clone(&cancel));
+        let held = Held {
+            slot,
+            cancel: Arc::clone(&cancel),
+            lease: lease.clone(),
+        };
         std::thread::spawn(move || life(&*driver, vm, held, &sender));
         let run = Run {
             name,
@@ -215,6 +371,7 @@ impl Runtime for VmRuntime {
             ended: None,
             tail: None,
             destroyed: None,
+            lease,
         };
         self.runs.insert(id.clone(), run);
         Ok(id)
@@ -235,7 +392,8 @@ impl Runtime for VmRuntime {
     ///
     /// # Errors
     ///
-    /// The VM could not be forced off.
+    /// The VM could not be forced off (the lease's `cgroup.kill` is written first, so the VM
+    /// is ended all the same).
     fn stop(&mut self, id: &RunHandle, grace: Duration) -> Result<(), RuntimeError> {
         let Some(run) = self.runs.get_mut(id) else {
             return Ok(());
@@ -250,6 +408,9 @@ impl Runtime for VmRuntime {
                 Ok(report) => run.note(report),
                 Err(_) => {
                     let forced = self.driver.stop(&run.name);
+                    if let (Err(_), Some(lease)) = (&forced, &run.lease) {
+                        lease.kill();
+                    }
                     forced.map_err(|why| RuntimeError::new(why.to_string()))?;
                 }
             }
@@ -257,8 +418,9 @@ impl Runtime for VmRuntime {
         Ok(())
     }
 
-    /// Waits until the run's VM is destroyed, and forgets the run. A failed destroy is an
-    /// error: something of the VM may be left on the host.
+    /// Waits until the run's VM is destroyed, and forgets the run, with its lease cgroup. A
+    /// failed destroy is an error: something of the VM may be left on the host. So is a lease
+    /// cgroup that cannot be removed: a process may be left in it.
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
         let Some(mut run) = self.runs.remove(id) else {
             return Ok(());
@@ -269,8 +431,11 @@ impl Runtime for VmRuntime {
                 Err(_) => run.lost(),
             }
         }
-        match run.destroyed {
-            Some(Err(why)) => Err(RuntimeError::new(why.to_string())),
+        // Removed whether or not the destroy went well: the lease was killed by then.
+        let removed = run.lease.as_deref().map(Lease::remove);
+        match (run.destroyed, removed) {
+            (Some(Err(why)), _) => Err(RuntimeError::new(why.to_string())),
+            (_, Some(Err(why))) => Err(RuntimeError::new(why)),
             _ => Ok(()),
         }
     }
@@ -285,13 +450,37 @@ impl Runtime for VmRuntime {
         Ok(self.runs.get(id).and_then(|run| run.tail.clone()))
     }
 
-    /// Stops and destroys every VM whose clone an earlier process of the agent left.
+    /// The lease cgroup of the run `id`, while the run is held and the cgroup is there.
+    fn cgroup(&mut self, id: &RunHandle) -> Option<PathBuf> {
+        let lease = self.runs.get(id)?.lease.as_ref()?;
+        lease.exists().then(|| lease.dir().to_path_buf())
+    }
+
+    /// What the run's lease cgroup counted, as a container's is read. It is read until the
+    /// removal removes the cgroup, which is after the VM's end.
+    fn usage(&mut self, id: &RunHandle) -> Option<JobUsage> {
+        self.runs.get(id)?.lease.as_ref()?.usage()
+    }
+
+    /// Stops and destroys every VM whose clone an earlier process of the agent left. Each VM's
+    /// lease cgroup, if the earlier process made one, is killed first (a helper that died
+    /// leaves its VMM in it) and removed after.
     fn reclaim(&mut self) -> Vec<String> {
         let names = match self.driver.leftovers() {
             Ok(names) => names,
             Err(why) => return vec![format!("vm: {why}")],
         };
-        let end = |name: &VmName| self.driver.stop(name).and(self.driver.destroy(name));
+        let end = |name: &VmName| {
+            let lease = self.lease_named(name).filter(Lease::exists);
+            if let Some(lease) = &lease {
+                lease.kill();
+            }
+            let ended = self.driver.stop(name).and(self.driver.destroy(name));
+            let removed = lease.as_ref().map(Lease::remove);
+            ended
+                .map_err(|why| why.to_string())
+                .and(removed.unwrap_or(Ok(())))
+        };
         let line = |name: VmName| match end(&name) {
             Ok(()) => format!("vm: destroyed the VM {name} an earlier process left"),
             Err(why) => format!("vm: {why}"),
@@ -303,7 +492,7 @@ impl Runtime for VmRuntime {
         match self.slots.free() {
             0 => Err(NativeRefusal {
                 code: refusal::NO_CAPACITY,
-                why: super::NoVmSlot.to_string(),
+                why: full_words(&self.slots),
             }),
             _ => Ok(()),
         }
