@@ -12,9 +12,8 @@ publish.workspace = true
 # image and runs the driver, tests/bin/driver.rs, which starts the agent with the farm's flags against
 # this repository's js-lease-server and drives both from outside. The library is what the driver
 # judges by: the pass conditions as numbers, the wait that measures them on an injected clock, the
-# reader of the job service's host list and of the server's count of the agents' answered requests,
-# and the farm's flag and command-line shapes (farm/) with what fills them in. Its own tests
-# (tests/judge.rs) run everywhere. A second blackbox_test,
+# reader of the job service's host list, and the farm's flag and command-line shapes (farm/) with
+# what fills them in. Its own tests (tests/judge.rs) run everywhere. A second blackbox_test,
 # `install_smoke` (driver tests/bin/install_smoke.rs), is a clean install of the same package as the
 # install page has a user make one; its shapes are in install/. A third, `update_hook` (driver
 # tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it.
