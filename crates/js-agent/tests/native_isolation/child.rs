@@ -14,7 +14,6 @@ use super::look::{
     Outcome, SeedFailure, classify_defaults, classify_errno, classify_path, classify_security,
     classify_seed_failure, readback_matches, tool_failure,
 };
-use super::own_check;
 use super::token::Token;
 
 // The calls libc has no declaration of on macOS. All take C strings or plain integers.
@@ -86,17 +85,6 @@ fn errno(what: &str) -> String {
     format!("{what}: {}", std::io::Error::last_os_error())
 }
 
-/// The failure of a POSIX `kind`'s create call `what`: its errno, and for a permission error the
-/// job's own sandbox's answer about the operation (`own_check.rs`).
-fn posix_failure(kind: Kind, what: &str) -> String {
-    let error = std::io::Error::last_os_error();
-    let check = match own_check::is_permission_errno(&error) {
-        true => own_check::check_ipc(kind).unwrap_or_default(),
-        false => String::new(),
-    };
-    format!("{what}: {error}{check}")
-}
-
 /// The C string of `name`, or none when it holds a NUL. Never panics: the cleanup runs on
 /// text a run printed.
 fn cstring(name: &str) -> Option<CString> {
@@ -107,16 +95,8 @@ fn key_of(locator: &str) -> Option<c_int> {
     locator.strip_prefix("key=")?.parse().ok()
 }
 
-/// A file at `path` holding the token; for a write refused with a permission error, the
-/// failure carries the job's own sandbox's answer about creating it (`own_check.rs`).
 fn file_at(path: &Path, token: &Token) -> Result<String, String> {
-    std::fs::write(path, token.as_str()).map_err(|why| {
-        let check = match own_check::is_permission_errno(&why) {
-            true => own_check::check_path(path),
-            false => String::new(),
-        };
-        format!("{}: {why}{check}", path.display())
-    })?;
+    std::fs::write(path, token.as_str()).map_err(|why| format!("{}: {why}", path.display()))?;
     Ok(path.display().to_string())
 }
 
@@ -253,7 +233,7 @@ fn seed(kind: Kind, token: &Token, spot: &Spot) -> Result<String, String> {
                 )
             };
             if fd < 0 {
-                return Err(posix_failure(kind, "shm_open"));
+                return Err(errno("shm_open"));
             }
             // SAFETY: `fd` is the descriptor just opened. The object outlives it.
             unsafe { libc::close(fd) };
@@ -273,7 +253,7 @@ fn seed(kind: Kind, token: &Token, spot: &Spot) -> Result<String, String> {
                 )
             };
             if sem == SEM_FAILED {
-                return Err(posix_failure(kind, "sem_open"));
+                return Err(errno("sem_open"));
             }
             // SAFETY: `sem` was just returned by `sem_open`.
             unsafe { sem_close(sem) };
@@ -328,6 +308,19 @@ pub fn seed_all(spot: &Spot) -> Vec<Line> {
                     SeedFailure::Other => Line::new(Verdict::Refused, kind, token, &why),
                 },
             }
+        })
+        .collect()
+}
+
+/// The control (`control.rs`): each of `lines`, a seed run A's job could not make, tried again by
+/// the same code with the same token, as the same uid but outside the profile. Seeded with its
+/// locator, or refused with why.
+pub fn seed_again(lines: &[Line], spot: &Spot) -> Vec<Line> {
+    lines
+        .iter()
+        .map(|line| match seed(line.kind, &line.token, spot) {
+            Ok(locator) => Line::new(Verdict::Seeded, line.kind, line.token.clone(), &locator),
+            Err(why) => Line::new(Verdict::Refused, line.kind, line.token.clone(), &why),
         })
         .collect()
 }

@@ -26,7 +26,8 @@
 //!    `job-creation` denial of the job's failed `launchctl`, see `job_creation.rs`; for a
 //!    defaults key, the log's denial of its failed `defaults write`'s write of the preferences,
 //!    see `defaults_write.rs`; or, for a seed the job's own process tried, a permission error
-//!    followed by its own sandbox's answer that it denies that seed, see `own_check.rs`): the
+//!    where a control, the same seed as the same uid outside the profile, made it, see
+//!    `control.rs`): the
 //!    job could not create the state, so nothing can carry over. Any other
 //!    seed failure, a bare EPERM/EACCES included, proves nothing. A run that did not cover at
 //!    least a file, a process, a keychain item, a launchd agent and shared memory, or seeded
@@ -95,12 +96,12 @@
 
 mod after_seed;
 mod child;
+mod control;
 mod defaults_write;
 mod job_creation;
 mod lines;
 mod look;
 mod no_path;
-mod own_check;
 mod report;
 mod token;
 mod views;
@@ -165,6 +166,7 @@ fn child_of_the_runs() {
                 println!("{}", line.encode());
             }
         }
+        "control" => control::role(),
         "look" => {
             let path = std::env::var(HANDOFF).expect("the test names the seeded list");
             let text = fs::read_to_string(&path).expect("the seeded list is readable");
@@ -460,6 +462,7 @@ impl Trial {
             pids: ran_a.pids.clone(),
         };
         self.confirm_denials_by_log(&started, &job);
+        self.confirm_by_control(uid, &home_a);
         // The job's own home, where it left its files, is below the run directory.
         self.bootstrap_agents_as_root(uid, &home_a.join("exec").join(".home"));
         println!("{}", self.seeded_table());

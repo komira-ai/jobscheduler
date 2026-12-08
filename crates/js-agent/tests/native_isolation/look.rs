@@ -34,7 +34,7 @@
 //! first pid a run prints ([`JobProcs::own`]). No other pid counts, not another tool of the job nor
 //! the process it left running, and a tool's operation (a `launchd` line, say) never counts when
 //! the job's own write failed and no tool ran. Other routes: `job_creation.rs` (a launch agent),
-//! `defaults_write.rs` (a defaults key), `own_check.rs` (the job's own sandbox's answer). Else a
+//! `defaults_write.rs` (a defaults key), `control.rs` (a control outside the profile). Else a
 //! bare `EPERM`/`EACCES` (a wrong owner, a tool that is not executable) proves nothing, as does
 //! any other failure (`ENOSPC`, a missing tool, a crash). The denied row is recorded as refused by
 //! the profile. The minimum set (a file, a process, a keychain item, a launchd agent, shared
