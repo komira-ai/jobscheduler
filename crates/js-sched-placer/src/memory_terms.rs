@@ -12,7 +12,7 @@
 //! refused changes.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use js_jobs::JobId;
 use js_sizing::memory_slot_ms;
@@ -235,8 +235,8 @@ impl fmt::Display for MemoryTerms {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ahead_s = memory_slot_ms(self.slot).0 / 1_000;
         let (all, reported) = self.counts;
-        write!(
-            out,
+        // Written to a `String`, which cannot fail, then to `out` once.
+        let mut text = format!(
             " slot={} ahead={ahead_s}s jobs={}MiB leases={}MiB residual={}MiB reading={}MiB \
              reported={reported}/{all} held={}MiB above_held={}MiB top=[",
             self.slot,
@@ -246,7 +246,7 @@ impl fmt::Display for MemoryTerms {
             mib(self.reading),
             mib(self.held),
             mib(self.above_held),
-        )?;
+        );
         for (n, job) in self.top.iter().enumerate() {
             let sep = if n == 0 { "" } else { "; " };
             let class = job.class.as_deref().unwrap_or("-");
@@ -256,27 +256,28 @@ impl fmt::Display for MemoryTerms {
             let held = job
                 .held
                 .map_or_else(|| "-".to_owned(), |held| format!("{}MiB", mib(held)));
-            write!(
-                out,
+            let _ = write!(
+                text,
                 "{sep}{} {class} age={age} charge={}MiB held={held} by={}",
                 job.job,
                 mib(job.charge),
                 job.by.as_str()
-            )?;
+            );
         }
-        out.write_str("] classes=[")?;
+        text.push_str("] classes=[");
         for (n, class) in self.classes.iter().enumerate() {
             let sep = if n == 0 { "" } else { "; " };
-            write!(
-                out,
+            let _ = write!(
+                text,
                 "{sep}{} n={} charge={}MiB held={}MiB",
                 class.class,
                 class.jobs,
                 mib(class.charge),
                 mib(class.held)
-            )?;
+            );
         }
-        out.write_str("]")
+        text.push(']');
+        out.write_str(&text)
     }
 }
 
