@@ -71,6 +71,19 @@ fn the_share_is_held_to_the_agents_own_hard_limit() {
     let got = budget(FARM_MAC, AGENT_HARD, slots(1)).unwrap();
     assert_eq!((got.per_process(), got.bound()), (65_536, Bound::Agent));
     assert_eq!(got.jobs_total(), 65_536);
+    // An agent limit equal to the share or to the per-process cap holds nothing: the share, or
+    // the cap, is named.
+    let got = budget(FARM_MAC, Some(61_440), slots(4)).unwrap();
+    assert_eq!((got.per_process(), got.bound()), (61_440, Bound::Share));
+    let capped = HostFiles {
+        max_files_per_proc: 10_240,
+        ..FARM_MAC
+    };
+    let got = budget(capped, Some(10_240), slots(1)).unwrap();
+    assert_eq!(
+        (got.per_process(), got.bound()),
+        (10_240, Bound::PerProcess)
+    );
 }
 
 /// With no hard limit of the agent's own (`RLIM_INFINITY`), a share above the kernel's

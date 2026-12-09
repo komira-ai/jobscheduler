@@ -64,9 +64,9 @@ const OPEN_FILES: u64 = 400;
 const SH_BLOCK: u64 = 1024;
 
 /// What the job does: prints its ids (its group list from the kernel, through `act`), its
-/// process limits, its file-size limits in [`SH_BLOCK`]s and its open-file limits, waits for a line on its input (the
-/// test looks at its audit session meanwhile), then writes twice the file limit and prints how
-/// `dd` ended.
+/// process limits, its file-size limits in [`SH_BLOCK`]s and its open-file limits, waits for a
+/// line on its input (the test looks at its audit session meanwhile), then writes twice the
+/// file limit and prints how `dd` ended.
 fn job(act: &str) -> String {
     format!(
         r#"echo "ids $(/usr/bin/id -u) $(/usr/bin/id -g) $('{act}' groups)"
@@ -303,10 +303,10 @@ fn ready(folders: &Folders, supervisor: &mut Child) -> Ready {
 /// ids (it dropped for good: root cannot be regained); the job and the supervisor are in one new
 /// audit session, which is not this test's, and `asid_of` (the kernel's answer by pid, `auditon`)
 /// gives the id the supervisor read back from its own session when it opened it (`getaudit_addr`,
-/// in the ready record); the process, file-size and open-file limits are set soft and hard; and a write past
-/// the file-size limit stops at exactly the limit. Catches a drop that keeps root's groups or its
-/// real uid, a session that is not opened (the job would stay in the agent's), and limits that are
-/// not set.
+/// in the ready record); the process, file-size and open-file limits are set soft and hard; and a
+/// write past the file-size limit stops at exactly the limit. Catches a drop that keeps root's
+/// groups or its real uid, a session that is not opened (the job would stay in the agent's), and
+/// limits that are not set.
 #[test]
 #[ignore = "needs root on macOS: run by beta.yml's root step"]
 fn as_root_the_supervisor_drops_opens_a_session_and_sets_the_limits() {

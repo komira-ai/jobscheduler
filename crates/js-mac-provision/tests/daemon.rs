@@ -143,7 +143,8 @@ fn number_of_files(text: &str, key: &str) -> Option<u64> {
 
 /// The agent starts with 65536 open files, soft and hard, and not with launchd's default soft
 /// limit of 256: it serves many runs at once, each with pipes, log streams, lease files and
-/// connections, and the jobs it starts inherit its limit. Catches a plist that sets no
+/// connections. The supervisors it starts inherit its limit, and each lowers its job's to the
+/// job's share of the Mac's open-file table. Catches a plist that sets no
 /// `SoftResourceLimits`, or a soft limit above its hard one, which launchd refuses.
 #[test]
 fn the_agent_starts_with_65536_open_files_soft_and_hard() {
