@@ -84,7 +84,10 @@ fn the_share_is_held_to_the_kernels_per_process_cap() {
         ..FARM_MAC
     };
     let got = budget(capped, None, slots(2)).unwrap();
-    assert_eq!((got.per_process(), got.bound()), (10_240, Bound::PerProcess));
+    assert_eq!(
+        (got.per_process(), got.bound()),
+        (10_240, Bound::PerProcess)
+    );
     let got = budget(FARM_MAC, None, slots(4)).unwrap();
     assert_eq!((got.per_process(), got.bound()), (61_440, Bound::Share));
     let got = budget(FARM_MAC, None, slots(1)).unwrap();
