@@ -21,6 +21,7 @@ pub(crate) fn spec(record_dir: &Path) -> SuperviseSpec {
         args: vec!["-c".to_owned(), "exit 0".to_owned()],
         max_file_bytes: 1 << 30,
         max_processes: 256,
+        max_open_files: Some(2457),
         record_dir: record_dir.display().to_string(),
         parent: None,
     }
@@ -51,6 +52,28 @@ fn a_spec_reads_back_as_it_was_written_and_its_file_is_removed() {
     let path = written(dir.path(), &text, 0o600);
     assert_eq!(read_spec(&path).unwrap(), want);
     assert!(!path.exists());
+}
+
+/// A spec of an earlier release names no open-file limit: it reads as one that sets none
+/// (the job keeps the limit the supervisor inherited), and a spec that names one reads it back.
+/// Catches a supervisor that refuses the spec an agent of the release before wrote, across an
+/// update, or that loses the limit on its way from the agent.
+#[test]
+fn a_spec_without_an_open_file_limit_reads_as_setting_none() {
+    let dir = scratch("open-files");
+    let mut text = serde_json::to_value(spec(dir.path())).unwrap();
+    let limit = text.as_object_mut().unwrap().remove("max_open_files");
+    assert_eq!(limit, Some(serde_json::json!(2457)));
+    let earlier = parse(&text.to_string()).unwrap();
+    assert_eq!(
+        earlier,
+        SuperviseSpec {
+            max_open_files: None,
+            ..spec(dir.path())
+        }
+    );
+    let named = serde_json::to_string(&spec(dir.path())).unwrap();
+    assert_eq!(parse(&named).unwrap().max_open_files, Some(2457));
 }
 
 /// Every refusal of the text, each by its own message: an unknown field, text that is not

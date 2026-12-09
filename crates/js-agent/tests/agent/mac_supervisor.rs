@@ -84,6 +84,7 @@ fn spec(
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         max_file_bytes: 1 << 40,
         max_processes: processes,
+        max_open_files: None,
         record_dir: folders.records.display().to_string(),
         parent: None,
     }

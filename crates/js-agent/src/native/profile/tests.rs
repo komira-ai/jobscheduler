@@ -38,6 +38,7 @@ fn config() -> NativeConfig {
         journal: PathBuf::from("/srv/state/native-leases"),
         max_file_bytes: 1 << 30,
         max_processes: 512,
+        max_open_files: None,
         egress: None,
         full_disk_access: FullDiskAccess::Granted,
     }
