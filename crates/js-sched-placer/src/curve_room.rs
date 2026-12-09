@@ -104,6 +104,9 @@ pub(super) struct LiveJob {
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
     /// projected at its flat memory booking.
     pub(super) memory_key: Option<Key>,
+    /// The name of its class ([`class_name`]), once its record is read, when it left its memory
+    /// at 0: what a `memory-curve` refusal of its host names it by ([`super::memory_terms`]).
+    pub(super) memory_class: Option<String>,
     /// When it started, in milliseconds since the epoch, once it has.
     pub(super) started_ms: Option<u64>,
 }
@@ -520,6 +523,7 @@ impl Engine {
                     key: None,
                     kind: None,
                     memory_key: None,
+                    memory_class: None,
                     started_ms: None,
                 });
         }
@@ -541,6 +545,7 @@ impl Engine {
             held.key = leaves_cpu(job).then(|| key.clone());
             held.kind = leaves_cpu(job).then(|| kind.clone()).flatten();
             held.memory_key = leaves_memory(job).then(|| key.clone());
+            held.memory_class = leaves_memory(job).then(|| class_name(job));
             held.started_ms = started;
         });
     }

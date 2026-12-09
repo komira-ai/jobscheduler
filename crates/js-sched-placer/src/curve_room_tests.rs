@@ -105,6 +105,7 @@ pub(super) fn live(
         key: class.map(crate::sizes::JobSizes::key_of),
         kind: None,
         memory_key: None,
+        memory_class: None,
         started_ms: age_ms.map(|age| NOW_MS - age),
     };
     engine.book.live.insert(job, held);

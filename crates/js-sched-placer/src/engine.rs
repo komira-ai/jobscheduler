@@ -75,6 +75,8 @@ mod jobs_walker;
 mod memory_room;
 #[path = "memory_shadow.rs"]
 mod memory_shadow;
+#[path = "memory_terms.rs"]
+mod memory_terms;
 pub use jobs_seen::TablesFrom;
 #[path = "refusals.rs"]
 pub mod refusals;

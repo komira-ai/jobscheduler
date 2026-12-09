@@ -158,6 +158,7 @@ fn running(engine: &mut Engine, name: &str, (model, flat): (&JobRecord, u64), ag
         key: None,
         kind: None,
         memory_key: Some(JobSizes::key_of(model)),
+        memory_class: None,
         started_ms: Some(NOW_MS - age_ms),
     };
     engine.book.live.insert(job, held);

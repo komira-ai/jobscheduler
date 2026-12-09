@@ -384,6 +384,27 @@ most the host's schedulable memory at every slot. The first slot over refuses it
 memory `H(k)` held there, the candidate's `booking(k)` and the limit. Jobs whose peaks come at different ages
 share a host; jobs whose peaks would meet are refused.
 
+**What the refusal says filled the charge.** After those figures, the refusal (on the pass's line `a host refused
+queued jobs in this pass`, and on its debug line) says what made up `H(k)` at the slot it names:
+
+```
+memory-curve x1 (latest job c-2: counted 13772MiB + new 12416MiB > limit 20480MiB slot=0 ahead=0s jobs=13772MiB
+leases=0MiB residual=0MiB reading=1356MiB reported=0/2 held=0MiB above_held=0MiB top=[c-1 compile age=-
+charge=12416MiB held=- by=curve; run-1 compile age=30s charge=1356MiB held=- by=curve] classes=[compile n=2
+charge=13772MiB held=0MiB])
+```
+
+- `slot` and `ahead`: the first slot over, and how far ahead it starts.
+- `jobs`, `leases`, `residual`: `S(k)`, `L` and `R`; they sum to `counted`.
+- `reading`: the host's fresh reading. `reported`: how many of the host's jobs have a fresh report of what they hold,
+  of how many. `held`: what those jobs hold. `above_held`: what those jobs are charged at the slot beyond it.
+- `top`: the five jobs charged the most at the slot, each with its class (`-`: it named its memory), its age (`-`:
+  not started, or placed by this walk), its charge there, what it reports holding (`-`: no fresh report) and what set
+  the charge (`by`): `curve` (its class's row), `flat` (its flat booking), `held` (its own report, above its row) or
+  `floor` (its class's live floor, above its row and its report).
+- `classes`: the five classes whose jobs on the host are charged the most at the slot, with how many jobs, their
+  charge there and what they hold.
+
 ### What it covers, and what it does not
 - **It covers a peak still ahead on the clock.** Suppose a job whose class peaks at 20 s is now 10 s old. At the
   slots around 20 s its row holds that peak, so it counts there; before and after, it counts less.

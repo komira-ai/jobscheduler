@@ -66,6 +66,7 @@ use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
 use super::memory_room::{held_at_least, present_of};
+use super::memory_terms::Part;
 use crate::curves::MemoryShadowView;
 use crate::sizes::{Curves, JobSizes, class_name};
 
@@ -433,6 +434,7 @@ impl Engine {
             }
             None => false,
         };
+        self.placed_part(walker, judged, host, now);
         let class = self.memory.queued.get(&walker.job);
         let class = class.map_or("", |queued| queued.class.as_str());
         let view = &mut self.memory.view;
@@ -462,6 +464,33 @@ impl Engine {
             }
             (false, None) => view.remaining_same = view.remaining_same.saturating_add(1),
         }
+    }
+
+    /// Keeps `walker`, which the walk at `now` placed on `host` and whose charge from age 0
+    /// `judged` holds, beside the host's jobs, for what a later `memory-curve` refusal of the
+    /// host says filled its charge ([`super::memory_terms`]): its class's curve from age 0 (its
+    /// flat booking when it has none) before its class's live floor raised it.
+    fn placed_part(&mut self, walker: &Walker, judged: &Judged, host: &HostId, now: FarmTime) {
+        let key = self.memory_key_of(&walker.job);
+        let flat = walker.charge.memory_bytes;
+        let curve = key
+            .as_ref()
+            .and_then(|key| self.memory_charge(key, flat, now));
+        let base = curve
+            .as_ref()
+            .map_or_else(|| vec![flat; MEMORY_SLOTS], |curve| curve.ahead(0));
+        let queued = self.memory.queued.get(&walker.job);
+        let class = queued.filter(|_| key.is_some()).map(|q| q.class.clone());
+        let part = Part {
+            job: walker.job.clone(),
+            class,
+            age_ms: None,
+            ahead: judged.age0.clone(),
+            base,
+            curved: curve.is_some(),
+            held: None,
+        };
+        self.remaining.placed(host, part);
     }
 
     /// Ends the memory shadow's walk at `now`: keeps each host's projection, for the readings
