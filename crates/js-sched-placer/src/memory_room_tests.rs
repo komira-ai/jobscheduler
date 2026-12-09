@@ -38,7 +38,7 @@ use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{queued_of, teach_memory};
-use crate::sizes::{Curves, JobSizes};
+use crate::sizes::{Curves, JobSizes, class_name};
 
 /// The farm time of the walks, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
@@ -59,12 +59,12 @@ fn margined(mib: u64) -> u64 {
 }
 
 /// What a class holding 1 GiB is charged: 1 GiB with the margin.
-fn low() -> u64 {
+pub(super) fn low() -> u64 {
     margined(1024)
 }
 
 /// What a class holding 10 GiB is charged: 10 GiB with the margin.
-fn peak() -> u64 {
+pub(super) fn peak() -> u64 {
     margined(10_240)
 }
 
@@ -127,7 +127,7 @@ pub(super) fn world(
 
 /// What a job of `class` books flat on a host of `memory_bytes`: the memory the walk gives a
 /// queued job of the class when no memory curve is judged.
-fn flat_of(class: &str, memory_bytes: u64) -> u64 {
+pub(super) fn flat_of(class: &str, memory_bytes: u64) -> u64 {
     let (mut engine, tables) = world(
         (Curves::Off, CurveSettings::default()),
         &["a"],
@@ -205,6 +205,7 @@ pub(super) fn running(
         key: None,
         kind: None,
         memory_key: class.map(JobSizes::key_of),
+        memory_class: class.map(class_name),
         started_ms: age_ms.map(|age| NOW_MS - age),
     };
     engine.book.live.insert(job, held);

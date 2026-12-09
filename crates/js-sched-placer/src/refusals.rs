@@ -34,6 +34,7 @@ use tracing::{debug, info, warn};
 
 use super::Engine;
 use super::jobs::PassMetrics;
+use super::memory_terms::MemoryTerms;
 use crate::map;
 
 /// The reason a host refused a queued job for a mount provider down there that the job names,
@@ -44,13 +45,19 @@ const PROVIDER_DOWN: &str = "provider-down";
 /// there that it named.
 type DownTally = (u64, JobId, BTreeSet<String>);
 
-/// How often a host refused for one kind in a walk, and the latest of them.
+/// How often a host refused for one kind in a walk, and the latest of them, with what filled
+/// the host's memory charge when the latest is a `memory-curve` refusal.
 #[derive(Debug, Clone)]
 struct Tally {
     count: u64,
     job: JobId,
     latest: Refusal,
+    memory: Option<MemoryTerms>,
 }
+
+/// The latest refusal of a host for a kind: its job, its figures and, for `memory-curve`, what
+/// filled the host's memory charge at the slot it names.
+type Latest = (JobId, Refusal, Option<MemoryTerms>);
 
 /// The refusals of a walk, per host and kind, until the pass takes them.
 #[derive(Debug, Default)]
@@ -65,7 +72,7 @@ pub(crate) struct Book {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Refused {
     /// Per host, per kind: the refusals and the latest one's job and figures.
-    hosts: BTreeMap<HostId, BTreeMap<RefusalKind, (u64, JobId, Refusal)>>,
+    hosts: BTreeMap<HostId, BTreeMap<RefusalKind, (u64, Latest)>>,
     /// Per host: the refusals for a provider down ([`PROVIDER_DOWN`]), the latest one's job and
     /// the providers down there that it named.
     down: BTreeMap<HostId, DownTally>,
@@ -89,11 +96,24 @@ impl Engine {
 
     /// Logs that `worker` refused `job` for `refusal` and adds it to the book.
     pub(super) fn book_refusal(&mut self, job: &JobId, worker: WorkerId, refusal: Refusal) {
+        self.book_memory_refusal(job, worker, refusal, None);
+    }
+
+    /// [`Engine::book_refusal`], with `memory` what filled the host's memory charge at the slot
+    /// a `memory-curve` refusal names ([`super::memory_terms`]): the debug line and the pass's
+    /// line say it after the refusal's figures.
+    pub(super) fn book_memory_refusal(
+        &mut self,
+        job: &JobId,
+        worker: WorkerId,
+        refusal: Refusal,
+        memory: Option<MemoryTerms>,
+    ) {
         debug!(
             job = %job,
             host = %worker,
             reason = refusal.kind.as_str(),
-            detail = %figures(&refusal),
+            detail = %detail(&refusal, memory.as_ref()),
             "a host refused a queued job"
         );
         let tallies = self.refused.hosts.entry(worker).or_default();
@@ -101,10 +121,12 @@ impl Engine {
             count: 0,
             job: job.clone(),
             latest: refusal,
+            memory: None,
         });
         tally.count = tally.count.saturating_add(1);
         tally.job = job.clone();
         tally.latest = refusal;
+        tally.memory = memory;
     }
 
     /// Logs that `host` was refused `job` because the providers `named`, which the job names,
@@ -135,7 +157,7 @@ impl Engine {
         let hosts = book.hosts.into_iter().filter_map(|(worker, kinds)| {
             let kinds = kinds
                 .into_iter()
-                .map(|(kind, t)| (kind, (t.count, t.job, t.latest)))
+                .map(|(kind, t)| (kind, (t.count, (t.job, t.latest, t.memory))))
                 .collect();
             map::host_id(&worker).ok().map(|host| (host, kinds))
         });
@@ -160,14 +182,21 @@ impl Refused {
         self.hosts
             .get(host)
             .and_then(|kinds| kinds.get(&kind))
-            .map_or(0, |(count, _, _)| *count)
+            .map_or(0, |(count, _)| *count)
     }
 
     /// The job and figures of the latest refusal of `host` for `kind`.
     #[must_use]
     pub fn latest(&self, host: &HostId, kind: RefusalKind) -> Option<(&JobId, &Refusal)> {
-        let (_, job, latest) = self.hosts.get(host)?.get(&kind)?;
+        let (_, (job, latest, _)) = self.hosts.get(host)?.get(&kind)?;
         Some((job, latest))
+    }
+
+    /// What filled `host`'s memory charge at the slot its latest `memory-curve` refusal names.
+    #[cfg(test)]
+    pub(super) fn memory_terms(&self, host: &HostId) -> Option<&MemoryTerms> {
+        let (_, (_, _, memory)) = self.hosts.get(host)?.get(&RefusalKind::MemoryCurve)?;
+        memory.as_ref()
     }
 
     /// Tells `metrics` each refusal by host and kind, and logs one info line per host: its
@@ -178,11 +207,12 @@ impl Refused {
         let hosts: BTreeSet<&HostId> = self.hosts.keys().chain(self.down.keys()).collect();
         for host in hosts {
             let mut said = Vec::new();
-            for (kind, (count, job, latest)) in self.hosts.get(host).into_iter().flatten() {
+            for (kind, (count, (job, latest, memory))) in self.hosts.get(host).into_iter().flatten()
+            {
                 for _ in 0..*count {
                     metrics.refused(host, kind.as_str());
                 }
-                let latest = figures(latest);
+                let latest = detail(latest, memory.as_ref());
                 let kind = kind.as_str();
                 said.push(format!("{kind} x{count} (latest job {job}: {latest})"));
             }
@@ -211,6 +241,16 @@ impl Refused {
 fn joined(named: &BTreeSet<String>) -> String {
     let names: Vec<&str> = named.iter().map(String::as_str).collect();
     names.join(", ")
+}
+
+/// The figures of `refusal` ([`figures`]), then, for a `memory-curve` refusal, what filled the
+/// host's memory charge at the slot it names (`memory`, [`MemoryTerms`]).
+fn detail(refusal: &Refusal, memory: Option<&MemoryTerms>) -> String {
+    let mut text = figures(refusal);
+    if let Some(memory) = memory {
+        let _ = write!(text, "{memory}");
+    }
+    text
 }
 
 /// The figures of a refusal: `counted + new > limit`, with the unit of its kind; for CPU, the

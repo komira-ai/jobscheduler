@@ -493,6 +493,10 @@ fn shadow_keeps_each_live_jobs_memory_class_and_start() {
     let held = &engine.book.live[&JobId::parse("started").unwrap()];
     assert_eq!((held.flat_millis, held.memory_bytes), (1_000, 64 * MIB));
     assert!(held.memory_key.is_none() & held.key.is_some());
+    assert_eq!(
+        held.memory_class, None,
+        "a named memory is charged by no class"
+    );
     assert!(held.started_ms.is_some());
     drop(engine);
     assert!(placer.memory_shadow_view().is_some());

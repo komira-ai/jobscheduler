@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobId, JobRecord};
+use js_sched::RefusalKind;
 use js_sizing::{MEMORY_SLOTS, TAIL_SLOT};
 use js_types::{HostId, ManualClock, Timestamp};
 
@@ -252,6 +253,44 @@ fn reports_below_the_curve_lower_no_charge_and_net_the_reading_of_what_is_held()
     let ahead = [vec![7 * TAIL; 60], vec![35 * GIB; MEMORY_SLOTS - 60]].concat();
     assert_eq!(charged.jobs, ahead);
     assert_eq!(charged.residual, USED - 35 * GIB);
+}
+
+/// Asserts what a `memory-curve` refusal says filled the charge when the jobs' reports and their
+/// class's floor set it: of the seven jobs of `grows` 200 s old, five report 5 GiB, `run-6`
+/// reports 30 GiB and `run-7` nothing. `run-6` holds 30 GiB, so its class's live floor charges
+/// every one of the seven 30 GiB at every slot: 210 GiB of jobs, and the reading's 210 GiB less
+/// what the jobs it saw hold (5 x 5 + 30, and `run-7`'s charge now, 30) is a residual of
+/// 125 GiB. The eighth is refused at slot 0 with 335 GiB counted, and the terms name it: the jobs
+/// 210 GiB, the residual 125 GiB, the reading 210 GiB, six of seven reporting 55 GiB held and
+/// charged 125 GiB beyond it, the five charged the most (a tie of 30 GiB, by id) `by=floor` with
+/// the 5 GiB each holds, and one class of seven jobs. Catches terms that hide a charge the floor
+/// set behind the curve, a reading's residual not named, and a report counted for a job with
+/// none.
+#[test]
+fn a_memory_curve_refusal_names_the_floor_and_the_reports_behind_the_charge() {
+    let mut farm = Farm::new(Some(200_000));
+    let mut memory: BTreeMap<String, u64> = (1..=5).map(|n| (job_id(n), 5 * GIB)).collect();
+    memory.insert(job_id(6), 30 * GIB);
+    (farm.engine).jobs_memory_heard(&host("a"), &memory, at(NOW_MS - 1_000));
+    let eighth = queued_of(&farm.tables, "eighth", "grows");
+    let open = open_of(&[("a", Some(ROOM))]);
+    let decided = walk(&mut farm.engine, &[eighth], &open, &farm.booked, NOW_MS);
+    assert!(decided.is_empty(), "{decided:?}");
+    let refused = farm.engine.take_refused();
+    let (_, latest) = refused
+        .latest(&host("a"), RefusalKind::MemoryCurve)
+        .unwrap();
+    assert_eq!(latest.counted, 335 * GIB);
+    let terms = refused.memory_terms(&host("a")).unwrap().to_string();
+    let job = |n: usize| format!("run-{n} grows age=200s charge=30720MiB held=5120MiB by=floor");
+    let top: Vec<String> = (1..=5).map(job).collect();
+    let expected = format!(
+        " slot=0 ahead=0s jobs=215040MiB leases=0MiB residual=128000MiB reading=215040MiB \
+         reported=6/7 held=56320MiB above_held=128000MiB top=[{}] classes=[grows n=7 \
+         charge=215040MiB held=56320MiB]",
+        top.join("; ")
+    );
+    assert_eq!(terms, expected);
 }
 
 /// Asserts a job with no report (an agent from before the report, a runtime that records no

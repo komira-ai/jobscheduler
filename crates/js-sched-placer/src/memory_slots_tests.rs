@@ -122,6 +122,7 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
         key: None,
         kind: None,
         memory_key: Some(JobSizes::key_of(&record)),
+        memory_class: None,
         started_ms: Some(NOW_MS - age_ms),
     };
     engine.book.live.insert(record.id, held);
