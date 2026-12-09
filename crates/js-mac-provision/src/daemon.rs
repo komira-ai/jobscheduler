@@ -16,9 +16,10 @@
 //!
 //! The agent starts with 65536 open files, soft and hard (`SoftResourceLimits` and
 //! `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256: it
-//! serves many runs at once, each with pipes, log streams, lease files and connections, and the
-//! jobs it starts inherit its limit. The kernel holds the limit to its own per-process
-//! cap (`kern.maxfilesperproc`) where that is lower.
+//! serves many runs at once, each with pipes, log streams, lease files and connections. The
+//! supervisors it starts inherit its limit, and each lowers its job's to the job's share of the
+//! Mac's open-file table (`js-agent`'s `native::open_files`). The kernel holds the limit to its
+//! own per-process cap (`kern.maxfilesperproc`) where that is lower.
 //!
 //! The agent runs at nice -10 (`Nice`), above the jobs it runs, so a Mac kept busy by its jobs
 //! still takes a start at once: the Mac's form of the `cpu.weight` the Linux agent gives its own

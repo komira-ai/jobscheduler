@@ -77,7 +77,11 @@ every exit, at most once in 30 seconds (`ThrottleInterval`). A refusal is read f
 `/Library/Application Support/js-agent/log/js-agent.err.log`.
 It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
 `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256, and the
-supervisors and jobs it starts inherit the limit.
+supervisors it starts inherit the limit. Each process of a native job gets less: its slot's
+share of half of the Mac's open-file table (`kern.maxfiles`, read at start, shared over the
+slots of `--native-account-range`), so the jobs together never fill the table the Mac's own
+services open files from. The agent logs the share at start (`native: <n> open files for each
+process of a job`).
 It runs at nice -10 (`Nice`), so a Mac its jobs keep busy still takes a start at once. A child
 inherits its parent's nice, so a native job's supervisor, and `js-vmm lease` for a VM job, put
 themselves back at 0 before the job runs: the jobs run at 0, as they did before, and nothing caps

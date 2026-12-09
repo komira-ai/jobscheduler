@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use js_agent_wire::PortRange;
+use js_mac_pool::open_files::OpenFiles;
 use js_mac_pool::seatbelt::{AbsPath, ReadModel};
 use js_mac_session::full_disk_access::FullDiskAccess;
 
@@ -217,6 +218,7 @@ impl NativeSettings {
                 journal: journal.to_path_buf(),
                 max_file_bytes,
                 max_processes,
+                max_open_files: None,
                 egress: egress.map(|policy| Arc::new(policy) as Arc<dyn Enforcer>),
                 full_disk_access: FullDiskAccess::Undetermined,
             },
@@ -353,6 +355,17 @@ impl NativeSettings {
     #[must_use]
     pub fn with_full_disk_access(mut self, state: FullDiskAccess) -> Self {
         self.config.full_disk_access = state;
+        self
+    }
+
+    /// The same settings with the open files of each process of a run held to the share
+    /// `budget` gives it of the host's open-file table: half of `kern.maxfiles` shared over the
+    /// pool's slots ([`js_mac_pool::open_files::budget`], which the agent works out at start).
+    /// The flags alone say nothing of the host's table, so settings are made with none, which
+    /// leaves each run the agent's own limit.
+    #[must_use]
+    pub fn with_open_files(mut self, budget: OpenFiles) -> Self {
+        self.config.max_open_files = Some(budget.per_process());
         self
     }
 

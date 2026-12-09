@@ -33,6 +33,11 @@ pub struct SuperviseSpec {
     pub max_file_bytes: u64,
     /// The most processes the slot uid may have (`RLIMIT_NPROC`, soft and hard).
     pub max_processes: u32,
+    /// The most files each process of the job may hold open (`RLIMIT_NOFILE`, soft and hard):
+    /// its slot's share of the host's open-file table (`js_mac_pool::open_files`). `None` (a
+    /// spec of an earlier release, or a test's) sets none: the job keeps the supervisor's own.
+    #[serde(default)]
+    pub max_open_files: Option<u64>,
     /// The directory the records are written in: absolute, made by the agent, root's, mode
     /// 0700, in the run's scratch.
     pub record_dir: String,

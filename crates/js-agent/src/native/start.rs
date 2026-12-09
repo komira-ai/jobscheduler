@@ -306,6 +306,7 @@ impl NativeRuntime {
                 // The supervisor waits on the job as the account, so it is one of the
                 // account's processes.
                 max_processes: self.config.max_processes.saturating_add(1),
+                max_open_files: self.config.max_open_files,
                 record_dir: records.display().to_string(),
                 parent: Some(std::process::id()),
             },

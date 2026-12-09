@@ -9,7 +9,8 @@ publish.workspace = true
 
 # The pool of Mac users and what runs as them. Today: the Seatbelt profile builder, a
 # pure function from a typed policy to profile text and the `sandbox-exec` argv, the
-# allow-list read model with its start-up self-test, and the catalog of host Xcodes.
+# allow-list read model with its start-up self-test, the catalog of host Xcodes, and the
+# open-file budget of the jobs.
 
 [dependencies]
 js-bundle = { path = "../js-bundle" }
