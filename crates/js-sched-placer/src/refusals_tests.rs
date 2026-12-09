@@ -365,12 +365,15 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
             js_sched::RefusalKind::BookedMemory,
             (
                 2,
-                job.clone(),
-                refusal(
-                    js_sched::RefusalKind::BookedMemory,
-                    20 * GIB,
-                    16 * GIB,
-                    32 * GIB,
+                (
+                    job.clone(),
+                    refusal(
+                        js_sched::RefusalKind::BookedMemory,
+                        20 * GIB,
+                        16 * GIB,
+                        32 * GIB,
+                    ),
+                    None,
                 ),
             ),
         ),
@@ -378,8 +381,11 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
             js_sched::RefusalKind::ColdCap,
             (
                 1,
-                job.clone(),
-                refusal(js_sched::RefusalKind::ColdCap, 3, 1, 3),
+                (
+                    job.clone(),
+                    refusal(js_sched::RefusalKind::ColdCap, 3, 1, 3),
+                    None,
+                ),
             ),
         ),
     ]);
