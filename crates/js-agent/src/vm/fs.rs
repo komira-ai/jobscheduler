@@ -160,11 +160,14 @@ impl Prep {
         let MountSource::HostPath { path } = &mount.source else {
             return None;
         };
-        let sub_path = mount.sub_path.as_deref();
+        let (sub_path, writes) = (
+            mount.sub_path.as_deref(),
+            mount.mode == MountMode::ReadWrite,
+        );
         let lookup = self
             .lookups
             .iter()
-            .find(|lookup| lookup.is_of(path, sub_path))?;
+            .find(|lookup| lookup.is_of(path, sub_path, writes))?;
         match &lookup.state {
             Looked::Found(dir) => Some(dir.as_path()),
             Looked::Asked(_) | Looked::Refused(_) => None,
