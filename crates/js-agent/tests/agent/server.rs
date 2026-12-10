@@ -661,8 +661,10 @@ impl Agent {
     /// It opens no wait the agent asks for after the stop: an agent with a job worker drains,
     /// and its drain asks for a wait while the worker still holds a job (one whose cleanup
     /// goes on off the worker included) or owes the server a result or a retired job id. A
-    /// test that stops such an agent waits with `jobs::freed` first, or lets the drain's
-    /// waits pass with `Agent::stop_draining` (Linux).
+    /// test that stops such an agent lets the drain's waits pass with `Agent::stop_draining`
+    /// (Linux), or waits with `jobs::freed` first when no stop of a job can reach the worker
+    /// after it dropped the job (a stop that does leaves a retired id that only a heartbeat
+    /// clears).
     pub fn stop(self) -> Ran {
         self.go.send(Wake::Stop).unwrap();
         self.handle.join().unwrap()
@@ -676,7 +678,28 @@ impl Agent {
     /// drain that would go on for ever.
     #[cfg(target_os = "linux")]
     pub fn stop_draining(self) -> (Ran, Vec<Duration>) {
-        self.go.send(Wake::Stop).unwrap();
+        self.drain_from(Wake::Stop)
+    }
+
+    /// Lets the wait the agent is in pass, and then each wait it asks for, until it ends;
+    /// returns what it printed and the waits it asked for after the one it was in. It is how
+    /// a test ends an agent that is already draining (after [`Agent::signal`]): a drain beats
+    /// again while the worker holds a job or owes the server a result or a retired job id,
+    /// and a retired id can come from a stop the dispatch poll hands the worker on a thread
+    /// of its own, after the job was dropped, which only the next heartbeat's reply
+    /// acknowledges. So how many waits the drain asks for is the agent's to decide, and the
+    /// test answers each one; the bound on their number only ends a drain that would go on
+    /// for ever.
+    #[cfg(target_os = "linux")]
+    pub fn drain_out(self) -> (Ran, Vec<Duration>) {
+        self.drain_from(Wake::Elapsed)
+    }
+
+    /// Wakes the agent's current wait with `first`, then lets each wait it asks for pass until
+    /// it ends ([`Agent::stop_draining`], [`Agent::drain_out`]).
+    #[cfg(target_os = "linux")]
+    fn drain_from(self, first: Wake) -> (Ran, Vec<Duration>) {
+        self.go.send(first).unwrap();
         let mut waits = Vec::new();
         loop {
             match self.slept.recv_timeout(HANG_GUARD) {
@@ -688,7 +711,7 @@ impl Agent {
                 // The agent's thread has ended, and its gate with it.
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
-                    panic!("the agent neither ended nor waited after its stop")
+                    panic!("the agent neither ended nor waited while it drained")
                 }
             }
         }

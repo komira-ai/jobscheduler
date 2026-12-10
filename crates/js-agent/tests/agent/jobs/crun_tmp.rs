@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use js_agent::lifecycle::TMP_INODES;
 use js_agent::quota::{Call, FakeQuota, ProjectId, ProjectIds};
 
+use super::cleaned;
 use super::crun_e2e::{NODE_IN_USE, Rig, crun_flags, node};
 use super::crun_machine::CrunMachine;
-use super::freed;
 use crate::server::POOL_RUNS_QUICK_TOML;
 use crate::support::code;
 
@@ -74,8 +74,11 @@ fn a_crun_agent_bounds_each_jobs_tmp_directory_in_a_project_of_its_own() {
         rig.beat();
     }
     assert!(!dir.exists(), "the temporary directory outlived its job");
-    freed(&rig.worker);
-    let ran = rig.agent.stop();
+    // A beat that listed the acknowledged job while its cleanup went on is answered with a
+    // stop of it, which can reach the worker after it dropped the job: the drain beats until
+    // that retired id is acknowledged, so each of its waits is let pass.
+    cleaned(&rig.worker);
+    let (ran, _) = rig.agent.stop_draining();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
 
