@@ -169,16 +169,17 @@ fn the_class_books_its_long_runs_peak_flat() {
 /// Asserts the farm's case, the over-count this change is for: nineteen jobs of `mixed`, 2 s to 74
 /// s old (4 s apart) and each reporting 1 GiB on a host that shows 20 GiB in use, are each charged
 /// their short runs' 8 GiB peak with the margin only around their 96th to 128th second and 1 GiB
-/// with the margin before it and after it to their 256th, and nothing after, as nine in ten of the
-/// runs that reached their age had ended by then: the host's charge at its fullest is the peaks of
-/// the jobs whose peaks meet there, far below nineteen peaks, and a queued job of `mixed` (its own
-/// peak 96 s to 128 s ahead) is placed on the host that books 128 GiB. The sum of each job's own
-/// peak (nineteen of about 9,958 MiB and the queued one's) is above what the host books: only the
-/// charge slot by slot places it. Before, each job was charged the two long runs' 24 GiB with the
-/// margin at every slot from its 256th second on, nineteen of about 29,619 MiB at once from 254 s
-/// ahead, and the queued job was refused there as `memory-curve`. Catches a young job of a class
-/// with rare long runs charged as one of them at the ages only they reached, and a host's charge
-/// that adds its jobs' peaks whatever the slot.
+/// with the margin before it and after it to their 256th, and after it only the 1 GiB each reports
+/// holding now (a job is charged at least that at every slot), as nine in ten of the runs that
+/// reached their age had ended by then: the host's charge at its fullest is the peaks of the jobs
+/// whose peaks meet there, far below nineteen peaks, and a queued job of `mixed` (its own peak 96 s
+/// to 128 s ahead) is placed on the host that books 128 GiB. The sum of each job's own peak
+/// (nineteen of about 9,958 MiB and the queued one's) is above what the host books: only the charge
+/// slot by slot places it. Before, each job was charged the two long runs' 24 GiB with the margin
+/// at every slot from its 256th second on, nineteen of about 29,619 MiB at once from 254 s ahead,
+/// and the queued job was refused there as `memory-curve`. Catches a young job of a class with rare
+/// long runs charged as one of them at the ages only they reached, and a host's charge that adds
+/// its jobs' peaks whatever the slot.
 #[test]
 fn jobs_of_a_class_with_rare_long_runs_are_charged_what_most_of_its_runs_held() {
     let (mut engine, tables) = taught(Curves::On);
@@ -192,7 +193,7 @@ fn jobs_of_a_class_with_rare_long_runs_are_charged_what_most_of_its_runs_held() 
     assert_eq!(host_charge.residual, GIB);
     let peak = margined(8_192);
     assert!(host_charge.jobs.iter().all(|slot| *slot < 11 * peak));
-    assert_eq!(host_charge.jobs[MEMORY_SLOTS - 1], 0);
+    assert_eq!(host_charge.jobs[MEMORY_SLOTS - 1], RUNNING * HELD);
     assert!((RUNNING + 1) * peak > ROOM);
     let queued = queued_of(&tables, "new-mixed", "mixed");
     let decided = walk(&mut engine, &[queued], &open, &booked, NOW_MS);

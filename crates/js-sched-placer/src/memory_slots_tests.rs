@@ -325,18 +325,19 @@ fn jobs_of_a_class_with_two_long_runs_in_ten_are_each_charged_the_long_runs() {
     assert!(fullest.max().unwrap() <= room);
 }
 
-/// Asserts the other side of the line: with nine short runs and one long one (one in ten, not
-/// more), a new job of the class is charged the short runs' 2 GiB with the margin and nothing
-/// after 20 s, so all fifteen queued jobs fit on host `a` of 251 GiB in one walk and none is
-/// refused. Catches a slot's percentile taken over only the runs still running there, which
-/// charged each young job the long run's 46 GiB and placed at most five.
+/// Asserts the other side of the line: with nine short runs and one long one taught first, so that
+/// it weighs least and is under one in ten of the class's decay weight, a new job of the class is
+/// charged the short runs' 2 GiB with the margin and nothing after 20 s, so all fifteen queued jobs
+/// fit on host `a` of 251 GiB in one walk and none is refused. Catches a slot's percentile taken
+/// over only the runs still running there, which charged each young job the long run's 46 GiB and
+/// placed at most five.
 #[test]
 fn jobs_of_a_class_with_one_long_run_in_ten_are_charged_what_nine_in_ten_held() {
     let (mut engine, tables, open) = host_a(251 * GIB, USED);
     let short = series(&[(20, 2048)]);
     let long = series(&[(20, 2048), (100, 46 * 1024)]);
     for at in 0..10 {
-        let points = if at == 9 { &long } else { &short };
+        let points = if at == 0 { &long } else { &short };
         let run = memory_run(&tables, (&format!("build-run-{at}"), "build"), points);
         assert!(engine.sizes().observe(&run, run_booking()), "{}", run.id);
     }
