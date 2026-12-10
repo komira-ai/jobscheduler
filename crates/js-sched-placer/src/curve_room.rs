@@ -888,6 +888,10 @@ impl SchedPlacer {
     }
 }
 
+#[path = "curve_fill.rs"]
+mod fill;
+pub(super) use fill::Fill;
+
 #[path = "curve_shadow.rs"]
 pub(super) mod shadow;
 
