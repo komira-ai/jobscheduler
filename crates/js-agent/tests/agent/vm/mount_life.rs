@@ -335,7 +335,7 @@ fn a_container_start_and_a_vm_start_are_prepared_by_their_own_runtimes() {
     for _ in 0..4 {
         rig.life.step();
     }
-    assert!(rig.logged("resolve job-host").len() >= 1);
+    assert!(!rig.logged("resolve job-host").is_empty());
     assert_eq!(rig.logged("assemble job-host").len(), 1);
     assert_eq!(rig.logged("resolve job-vm"), Vec::<String>::new());
     assert_eq!(rig.logged("assemble job-vm"), Vec::<String>::new());
