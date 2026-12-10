@@ -334,9 +334,11 @@ impl<H: VmHost> LinuxDriver<H> {
         holder: &Path,
     ) -> Result<(), String> {
         let tree = lease_linux_snapshot::snapshot(source, holder)?;
-        let size = measure(&tree).map_err(|e| e.to_string())?;
         let image = layout.run_file(&image_name(index));
-        make_sparse(&image, image_bytes(&size))
+        // The copy was just made by this process, so `measure` failing is no different from
+        // the sparse file failing: both are the image that could not be made.
+        let size = measure(&tree)
+            .and_then(|size| make_sparse(&image, image_bytes(&size)).map(|()| size))
             .map_err(|e| format!("make {}: {e}", image.display()))?;
         self.host
             .mkfs_ext4(&image, Some(&tree), Some(inode_count(&size)))

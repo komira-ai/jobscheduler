@@ -10,7 +10,7 @@ use js_vm_lease::OwnerIds;
 
 use super::guest::{exited, ready, recv, send, spawn_guest};
 use super::*;
-use crate::lease_linux_fake::{USER, listing};
+use crate::lease_linux_fake::{MkfsHook, USER, listing};
 use crate::lease_linux_mounts::{image_bytes, inode_count, measure};
 
 /// The owner ids of the copied files in these tests (the fake host runs the writes as the
@@ -323,7 +323,7 @@ fn a_link_made_in_the_source_after_the_lookup_is_not_followed_into_the_image() {
     std::os::unix::fs::symlink(&outside, src.join("escape")).expect("link");
     let (moved, at) = (r.dir.join("tree0.moved"), src.clone());
     let to = outside.clone();
-    let swap: Box<dyn FnMut() + Send> = Box::new(move || {
+    let swap: MkfsHook = Box::new(move || {
         std::fs::rename(&at, &moved).expect("move the source");
         std::os::unix::fs::symlink(&to, &at).expect("a link at the source");
     });

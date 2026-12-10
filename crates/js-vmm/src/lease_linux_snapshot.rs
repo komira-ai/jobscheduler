@@ -139,7 +139,7 @@ impl Copier<'_> {
     /// the owner, mode and times of `from`. `shown` is `from`'s path for an error, `rel` its
     /// path below the source.
     fn dir(&mut self, from: &File, to: &File, shown: &Path, rel: &Path) -> Result<(), String> {
-        let at = |e: io::Error| format!("{}: {e}", shown.display());
+        let at = at(shown);
         for name in names(from).map_err(at)? {
             let name = OsStr::from_bytes(&name);
             self.entry(from, to, name, &shown.join(name), &rel.join(name))?;
@@ -156,7 +156,7 @@ impl Copier<'_> {
         shown: &Path,
         rel: &Path,
     ) -> Result<(), String> {
-        let at = |e: io::Error| format!("{}: {e}", shown.display());
+        let at = at(shown);
         let opened = match openat(from, name, ENTRY, Mode::empty()) {
             Err(Errno::LOOP) => return copy_link(from, to, name).map_err(at),
             opened => File::from(opened.map_err(io::Error::from).map_err(at)?),
@@ -199,6 +199,11 @@ impl Copier<'_> {
         io::copy(&mut from, &mut copy)?;
         keep(&copy, meta)
     }
+}
+
+/// An error of the entry at `shown` (its path below the source's), as its text.
+fn at(shown: &Path) -> impl Fn(io::Error) -> String + Copy + '_ {
+    move |e| format!("{}: {e}", shown.display())
 }
 
 /// The names of the directory `dir`, without `.` and `..`, sorted.

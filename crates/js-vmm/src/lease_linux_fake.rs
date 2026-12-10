@@ -54,6 +54,9 @@ pub enum Ev {
     Remove(PathBuf),
 }
 
+/// What a `mkfs_ext4` does first ([`Script::before_mkfs`]).
+pub type MkfsHook = Box<dyn FnMut() + Send>;
+
 /// What the fake does, which a test changes before it boots.
 pub struct Script {
     /// Whether the jailer writes the pid file.
@@ -86,7 +89,7 @@ pub struct Script {
     pub fs_ids_fail: Option<VmUser>,
     /// What a `mkfs_ext4` of an image whose path ends with the text does first, before it
     /// looks at the directory: what a job could do while the real tool walks it.
-    pub before_mkfs: Option<(&'static str, Box<dyn FnMut() + Send>)>,
+    pub before_mkfs: Option<(&'static str, MkfsHook)>,
 }
 
 /// The fake host.
