@@ -1,6 +1,7 @@
 //! The layout of the rows, pinned byte for byte.
 
 use super::*;
+use crate::record::Booked;
 
 // Catches a change to the bytes of a row: the format byte, a tag's number, the tag order,
 // the width of a tag, a length or a time, or the framing of a list or map. The rows are

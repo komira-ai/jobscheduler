@@ -452,6 +452,7 @@ fn a_placement_from_a_picture_another_server_changed_does_not_book_the_host() {
         memory_bytes: 8 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     only_a.open.get_mut(&host("a")).unwrap().capacity = Some(capacity);
     rig.queue_whole_cores("late");

@@ -10,7 +10,7 @@ use js_types::{CpuSeries, ExecMode, HostId, Labels, MemorySeries};
 use super::result_fields::job_result_tag;
 use super::whole_fields::job_whole_tag;
 use super::*;
-use crate::record::Exclusion;
+use crate::record::{Booked, Exclusion};
 use crate::result::{JobResult, JobTiming, LogLengths, ResourceUsage, ResultReason};
 use crate::suite::{full_spec, whole_host_spec};
 

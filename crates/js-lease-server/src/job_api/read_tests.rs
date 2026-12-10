@@ -414,6 +414,7 @@ fn used() -> ResourceUsage {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     }
 }
 

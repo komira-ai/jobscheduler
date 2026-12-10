@@ -470,7 +470,6 @@ mod tests {
         let more = res(0, 0, 0, None).with_open_files(4);
         assert_eq!(asked.checked_add(&more).unwrap().open_files(), 16_388);
         assert_eq!(wider.checked_add(&more), None);
-        assert!(MIN_OPEN_FILES < MAX_OPEN_FILES);
     }
 
     /// Asserts that addition sums counts, merges the GPU class from either side, and

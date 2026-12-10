@@ -18,7 +18,7 @@ use proptest::test_runner::RngSeed;
 use super::tests::{allocation, at, bare_job, full_job, full_result, shape};
 use super::*;
 use crate::callback::{CallbackKey, JobCallback, KeyDigest};
-use crate::record::{Exclusion, FileDigest, Isolation, JobFiles, SizedFrom, VmJob};
+use crate::record::{Booked, Exclusion, FileDigest, Isolation, JobFiles, SizedFrom, VmJob};
 use crate::result::{CpuPeak, CpuThrottle};
 use crate::result::{JobResult, JobTiming, LogLengths, ResourceUsage, ResultReason};
 use crate::rows;
