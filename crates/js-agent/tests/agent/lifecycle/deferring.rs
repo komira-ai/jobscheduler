@@ -1,7 +1,9 @@
 //! A runtime whose create of the runs a test names is under way (`Pending`) until the test
 //! releases it, as a crun create on its pool is, and whose removal of the containers a test
-//! names is under way until the test releases it, as a crun removal on its pool is; every
-//! other call, and every other run, is the wrapped [`FakeRuntime`]'s. Nothing here waits: the
+//! names is under way until the test releases it, as a crun removal on its pool is, and whose
+//! containers a test names are past their share of the open-file table (`open_files_over`), as
+//! a native run's sample finds; every other call, and every other run, is the wrapped
+//! [`FakeRuntime`]'s. Nothing here waits: the
 //! create is the wrapped runtime's `create_and_start`, and the removal its `remove`, made at
 //! the step after the release.
 
@@ -51,6 +53,8 @@ struct Gate {
     watched: Option<PathBuf>,
     /// What the watched file held at each `stop_all`, in order; none when it was not there.
     watched_at_stop: Vec<Option<String>>,
+    /// Why each container named here is past its share of the open-file table, by container.
+    over_files: BTreeMap<String, String>,
 }
 
 /// The test's hand on the gate of a [`Deferring`] runtime.
@@ -111,6 +115,13 @@ impl Control {
     /// no file.
     pub fn watched_at_stop(&self) -> Vec<Option<String>> {
         self.0.borrow().watched_at_stop.clone()
+    }
+
+    /// Makes `container` one whose processes are past their share of the open-file table for
+    /// `why` (`Runtime::open_files_over`), as a native run's sample finds.
+    pub fn over_open_files(&self, container: &str, why: &str) {
+        let mut gate = self.0.borrow_mut();
+        gate.over_files.insert(container.to_owned(), why.to_owned());
     }
 
     /// How often the lifecycle asked about the removal of the container `id`.
@@ -300,6 +311,9 @@ impl Runtime for Deferring {
     }
     fn host_port_lost(&self, id: &RunHandle) -> Option<String> {
         self.inner.host_port_lost(id)
+    }
+    fn open_files_over(&self, id: &RunHandle) -> Option<String> {
+        self.gate.0.borrow().over_files.get(&id.0).cloned()
     }
     fn layered_rootfs(&self) -> bool {
         self.inner.layered_rootfs()

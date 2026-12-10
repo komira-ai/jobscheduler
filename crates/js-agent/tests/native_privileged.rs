@@ -191,6 +191,7 @@ fn opened(state: &Path, journal: PathBuf, read_denies: Vec<AbsPath>) -> NativeCo
         max_file_bytes: 1 << 30,
         max_processes: 512,
         max_open_files: None,
+        job_open_files: None,
         egress: None,
         full_disk_access: FullDiskAccess::Granted,
     }

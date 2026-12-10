@@ -8,21 +8,24 @@
 //! (`NativeRuntime::without_new_session`).
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use js_agent::lifecycle::{Exit, RunHandle, RunSpec, Runtime, Status};
 use js_agent::mac_accounts::Settings;
 use js_agent::mac_supervisor::SystemLauncher;
+use js_agent::mac_usage::macos::open_files_of;
+use js_agent::mac_usage::{ProcUsage, ProcessUsage};
 use js_agent::native::{Ceiling, NativeConfig, NativeRuntime, ReadAllow};
 use js_agent_wire::NativeSpec;
 use js_mac_pool::seatbelt::{AbsPath, ReadModel};
 
 use super::{
-    FakeAccounts, Scratch, TERM, config, native, open_pool, pool_settings, reopen_pool, settle,
-    spec_in,
+    FakeAccounts, POLLS, Scratch, TERM, config, native, open_pool, pool_settings, reopen_pool,
+    settle, spec_in,
 };
 
 fn exited(code: i32) -> Status {
@@ -81,6 +84,14 @@ impl MacRig {
     fn restart(&mut self) {
         let next = self.reopened();
         drop(std::mem::replace(&mut self.rt, next));
+    }
+
+    /// The same rig with the usage of a run's processes read by `usage`.
+    fn sampling(self, usage: Arc<dyn ProcessUsage>) -> Self {
+        Self {
+            rt: self.rt.with_process_usage(usage),
+            ..self
+        }
     }
 
     fn spec(&self, run_id: &str, body: NativeSpec) -> RunSpec {
@@ -732,4 +743,132 @@ fn the_allow_read_models_self_test_passes_under_the_real_supervisor_and_profile(
         .live()
         .unwrap();
     assert_eq!(live, Vec::<String>::new());
+}
+
+/// `libproc`'s filter of the processes whose parent is a given pid (`sys/proc_info.h`).
+const PROC_PPID_ONLY: u32 = 6;
+
+/// The pids whose parent is `pid`, from `libproc`.
+fn children(pid: i32) -> Vec<i32> {
+    let Ok(parent) = u32::try_from(pid) else {
+        return Vec::new();
+    };
+    let mut pids = vec![0 as libc::pid_t; 256];
+    let room = i32::try_from(pids.len() * size_of::<libc::pid_t>()).unwrap();
+    // SAFETY: `pids` is ours, `room` bytes long, and outlives the call, which writes at most
+    // that many bytes and returns how many it wrote.
+    let wrote =
+        unsafe { libc::proc_listpids(PROC_PPID_ONLY, parent, pids.as_mut_ptr().cast(), room) };
+    if wrote <= 0 {
+        return Vec::new();
+    }
+    pids.truncate(wrote.unsigned_abs() as usize / size_of::<libc::pid_t>());
+    pids.retain(|&pid| pid > 1);
+    pids
+}
+
+/// The usage of one stand-in job's own processes: the shell whose pid it holds once the job
+/// wrote it, and every descendant of that shell, each with its open descriptors as the agent
+/// reads them on a Mac ([`open_files_of`]). The slot's uid here is the test's own, which runs
+/// the tests' other processes too, so the job's processes are found by their parents, not by
+/// the uid.
+#[derive(Default)]
+struct JobTree {
+    root: AtomicI32,
+}
+
+impl JobTree {
+    /// Each process of the tree, by pid, with the descriptors it holds.
+    fn held(&self) -> Vec<(i32, u64)> {
+        let mut pids = match self.root.load(Ordering::Relaxed) {
+            0 => Vec::new(),
+            root => vec![root],
+        };
+        let mut next = 0;
+        while let Some(&pid) = pids.get(next) {
+            pids.extend(children(pid));
+            next += 1;
+        }
+        let read = pids.into_iter().map(|pid| (pid, open_files_of(pid)));
+        read.filter_map(|(pid, held)| Some((pid, held?))).collect()
+    }
+}
+
+impl ProcessUsage for JobTree {
+    fn of_uid(&self, _uid: u32) -> io::Result<Vec<ProcUsage>> {
+        let held = self.held().into_iter().map(|(_, open_files)| ProcUsage {
+            open_files,
+            ..ProcUsage::default()
+        });
+        Ok(held.collect())
+    }
+}
+
+/// The stand-in job: three subshells, each holding seven descriptors on `/dev/null` beside its
+/// three standard ones, which say so (`ready1` to `ready3`) and wait for `go`; the job's shell
+/// writes its pid to `pid` and waits for them.
+const MANY_PROCESSES: &str = "for i in 1 2 3; do \
+    ( exec 3</dev/null 4</dev/null 5</dev/null 6</dev/null 7</dev/null 8</dev/null 9</dev/null; \
+      : > ready$i; while [ ! -e go ]; do /bin/sleep 0.01; done ) & \
+    done; echo $$ > pid; wait";
+
+/// Runs [`MANY_PROCESSES`] under the real supervisor, each of its processes held to 64 open
+/// files, its processes together to `share`; once the job's shell and its three subshells
+/// hold their descriptors, polls it once (one sample) and returns what the runtime then says
+/// of its open files, and what each of its processes held; the job is then let go and ends.
+fn many_processes_against(share: u64) -> (Option<String>, Vec<(i32, u64)>) {
+    let tree = Arc::new(JobTree::default());
+    let mut rig = MacRig::with(&format!("open-files-{share}"), |config, _| {
+        config.max_open_files = Some(64);
+        config.job_open_files = Some(share);
+    })
+    .sampling(tree.clone());
+    let id = rig.start("r1", "/bin/sh", &["-c", MANY_PROCESSES]);
+    let exec = rig.exec();
+    let written = ["pid", "ready1", "ready2", "ready3"].map(|name| exec.join(name));
+    let mut ready = false;
+    for _ in 0..POLLS {
+        let pid = fs::read_to_string(&written[0]).ok();
+        let pid = pid.and_then(|pid| pid.trim().parse::<i32>().ok());
+        if let Some(pid) = pid.filter(|_| written.iter().all(|path| path.exists())) {
+            tree.root.store(pid, Ordering::Relaxed);
+            ready = true;
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(
+        ready,
+        "the stand-in job never said its processes hold their files"
+    );
+    assert_eq!(rig.rt.poll(&id).unwrap(), Status::Running);
+    let said = rig.rt.open_files_over(&id);
+    let held = tree.held();
+    fs::write(exec.join("go"), b"").unwrap();
+    assert_eq!(rig.settle(&id), exited(0));
+    rig.rt.remove(&id).unwrap();
+    (said, held)
+}
+
+/// Asserts, with the real supervisor, that a job whose processes each stay within their
+/// `RLIMIT_NOFILE` but together pass the job's share of the open-file table is found past it:
+/// the stand-in's shell and three subshells each hold fewer than their 64, the three
+/// subshells alone hold 30, and the runtime says the job is past its share of 24, naming the
+/// share; with a share of 1000 the same job is within it and the runtime says nothing. Catches
+/// a per-job bound that is only the per-process limit (no process here reaches it), and one
+/// that counts the job's processes wrong on a Mac.
+#[test]
+fn a_job_whose_processes_together_pass_its_open_file_share_is_found_past_it() {
+    let (said, held) = many_processes_against(24);
+    assert!(held.len() >= 4, "{held:?}");
+    assert!(held.iter().all(|(_, files)| *files < 64), "{held:?}");
+    let total: u64 = held.iter().map(|(_, files)| files).sum();
+    assert!(total >= 30, "{held:?}");
+    let said = said.expect("the job is past its share");
+    assert!(
+        said.contains("more than its share of the host's open-file table, 24 "),
+        "{said}"
+    );
+    let (within, _) = many_processes_against(1000);
+    assert_eq!(within, None);
 }

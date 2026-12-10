@@ -259,6 +259,11 @@ pub struct NativeConfig {
     /// sets at start ([`NativeSettings::with_open_files`]). `None` sets none: the run keeps the
     /// agent's own limit.
     pub max_open_files: Option<u64>,
+    /// The most open files all the processes of a run may hold together: its slot's share of
+    /// half of the host's open-file table (`js_mac_pool::open_files::OpenFiles::per_job`),
+    /// which the agent sets at start. Past it, the lifecycle stops the run
+    /// ([`crate::mac_usage::open_files`]). `None` holds the sum to nothing.
+    pub job_open_files: Option<u64>,
     /// The check that the pf anchor of the pool is in force. Required when `network` is
     /// [`Ceiling::On`]: the runtime does not open without it. A ceiling of [`Ceiling::Open`]
     /// has none: nothing filters its jobs.
@@ -667,6 +672,13 @@ fn gate(config: &NativeConfig) -> Result<(), RuntimeError> {
 impl Runtime for NativeRuntime {
     fn create_and_start(&mut self, spec: &RunSpec) -> Result<RunHandle, RuntimeError> {
         self.start(spec)
+    }
+
+    /// The first sample of `id`'s processes that held more open files than its share, as the
+    /// result of its stop says it.
+    fn open_files_over(&self, id: &RunHandle) -> Option<String> {
+        let over = self.runs.get(&id.0)?.job.as_ref()?.over?;
+        Some(over.to_string())
     }
 
     /// The steps of the start of `id` ([`STEPS`]), each with when it was done; once.

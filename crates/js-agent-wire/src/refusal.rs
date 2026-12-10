@@ -321,6 +321,11 @@ pub const SILENCE_STOP: &str = "silence-stop";
 /// because the server asked: a drain past its wait, or a wind-down after the server refused
 /// the agent for good. The end is the host's (the server ends it as lost).
 pub const HOST_STOP: &str = "host-stop";
+/// As the detail of a `killed` result: the agent stopped the job because its processes held
+/// more open files together than its share of the host's open-file table (a macOS native
+/// job: the table is the whole host's, and its processes' per-process limit does not bound
+/// their sum). The end is the job's own, not the host's.
+pub const OPEN_FILES_OVER: &str = "open-files-over";
 /// As the detail of a `failed_to_start` result: a start the agent refused because its host
 /// is held (its hold file is there: the host is being drained for an update, or its update
 /// halted). Nothing was created. It is the host's state and not the run's, and, unlike

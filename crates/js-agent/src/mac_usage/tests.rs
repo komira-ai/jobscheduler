@@ -13,6 +13,7 @@ fn process(cpu: u64, mib: u64) -> ProcUsage {
     ProcUsage {
         cpu_usec: cpu,
         footprint_bytes: mib * MIB,
+        open_files: 0,
     }
 }
 

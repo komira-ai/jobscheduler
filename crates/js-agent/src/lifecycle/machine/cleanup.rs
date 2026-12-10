@@ -29,7 +29,8 @@ use crate::lifecycle::{
 const REMIND_HELD_MS: u64 = 3_600_000;
 
 impl Lifecycle {
-    /// Watches one running job: the wall-time limit, a stop that is owed, the exit.
+    /// Watches one running job: the wall-time limit, its share of the host's open-file table, a
+    /// stop that is owed, the exit.
     pub(super) fn supervise(&mut self, index: usize, events: &mut Vec<Event>) {
         let now = self.clock.now_ms();
         let Self {
@@ -55,6 +56,16 @@ impl Lifecycle {
         if !matches!(seen, Ok(Status::Exited(_))) && !runtime.ends_held(&id) {
             if job.cause.is_none() && now >= job.deadline_ms {
                 job.cause = Some(Cause::TimedOut);
+            }
+            // A run whose processes held more open files together than its share of the
+            // host's table is stopped before it fills the table, which every `open` of the
+            // host, the agent's own included, draws on.
+            if job.cause.is_none()
+                && let Some(why) = runtime.open_files_over(&id)
+            {
+                let message = format!("run {}: {why}", job.run_id);
+                job.note(code::OPEN_FILES_OVER, message, events);
+                job.cause = Some(Cause::OpenFilesOver);
             }
             let gone = matches!(seen, Ok(Status::Gone));
             if job.cause.is_some() && !job.stop_sent && !gone {

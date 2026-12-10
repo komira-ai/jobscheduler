@@ -175,7 +175,9 @@ are in [silent-host.md](silent-host.md). A server that does not see the capabili
 An agent also reports `killed` with the detail `host-stop` each job it stopped for its own end rather than at the server's word
 (a drain past its wait, a wind-down after a refusal for good). The server ends a job reported `killed` with that detail (or with
 `silence-stop`, as an earlier agent reports a job it stopped for a silence) as lost, the host's end, which its retry policy retries
-on another host; a `killed` result without one is a stop the server asked for. A `failed_to_start` with `silence-stop` is a refusal
+on another host; a `killed` result without one is a stop the server asked for, or the job's own end: an agent on macOS reports
+`killed` with the detail `open-files-over` a job it stopped because its processes together held more than its share of the
+host's open-file table, which the server ends as the job's own failed exit, not as lost. A `failed_to_start` with `silence-stop` is a refusal
 for a cause of the host's, which the retry policy retries too.
 A run start is fenced by its run id alone, as before.
 
