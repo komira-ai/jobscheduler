@@ -86,6 +86,15 @@ pub fn write_in(
     path: &str,
     fill: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<(), String> {
+    write_boxed(root, path, Box::new(fill))
+}
+
+/// What a fill is to [`write_boxed`]: one function body for every caller's fill, so each
+/// of its paths counts as run whichever caller ran it.
+type Fill<'a> = Box<dyn FnOnce(&mut File) -> Result<(), String> + 'a>;
+
+/// [`write_in`], with the fill boxed.
+fn write_boxed(root: BorrowedFd<'_>, path: &str, fill: Fill<'_>) -> Result<(), String> {
     let (dirs, name) = split_path(path).map_err(|e| e.to_string())?;
     // The directory entered last, none while the file is in the root.
     let mut entered: Option<OwnedFd> = None;
