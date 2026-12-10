@@ -356,7 +356,10 @@ pub fn studio(dir: &Path) -> LeaseServer {
 /// Xcode command-line tools hostkeeper's prerequisite installs. `--native-deny-read` of the
 /// account pool is left out too: the agent denies every run a read of `--native-accounts` by
 /// itself, and the flag needs the directory to be there at start, which on a first install it
-/// is not (the pool makes it only once the agent holds Full Disk Access).
+/// is not (the pool makes it only once the agent holds Full Disk Access). The account pool has
+/// ten slots: the agent shares half of `kern.maxfiles` over the slots as each job process's
+/// open files and refuses to start below 256 a process, and the hosted runner's table (30720)
+/// gives a hundred slots only 153 each.
 fn flags(server: &str) -> String {
     [
         "# js-agent flags of the HostGroup mac-build, as the Mac config package installs them.",
@@ -368,7 +371,7 @@ fn flags(server: &str) -> String {
         "--host-key=/var/lib/hostkeeper/identity/host.key",
         "# The native runtime's account pool.",
         &format!("--native-accounts={NATIVE_ACCOUNTS}"),
-        "--native-account-range=700-799",
+        "--native-account-range=700-709",
         "--native-account-ready=1",
         "# No network for a job: no pf anchor and no --native-pf-* flag.",
         "--native-network=off",
