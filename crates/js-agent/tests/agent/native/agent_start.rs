@@ -139,6 +139,35 @@ fn the_limit_flags_go_through_the_mac_agents_start() {
     }
 }
 
+/// Asserts each job's share of the host's open-file table through the whole macOS agent's
+/// start, from the host's limits as its command runner reads them: the farm's table (491,520)
+/// over the 10 slots of `501-510` holds the open files of all of a run's processes together to
+/// 24,576, and a table of 20,480 to 1024, in the settings the native runtime is made with,
+/// even where the agent's own hard limit holds each process lower; the shares over the slots
+/// fit half of each table. Catches a start that installs the per-process share and leaves a
+/// run's processes together unheld, and a job's share taken from the per-process limit.
+#[test]
+fn each_jobs_share_of_the_open_file_table_goes_through_the_mac_agents_start() {
+    let dir = Scratch::new("native-job-files-agent");
+    let base = native_flags(&dir);
+    let refs: Vec<&str> = base.iter().map(String::as_str).collect();
+    let args = flags(&refs);
+    for (answer, want) in [(FARM_OPEN_FILES, 24_576), ("20480\n245760\n", 1024)] {
+        let mut host = mac_host();
+        host.commands = host.commands.with(OPEN_FILES_CMD, Ok(answer));
+        let (script, sent) = Script::new(vec![welcome(1)]);
+        let connector = ScriptConnector::of(script);
+        let mut sleeper = CountingSleeper::stopping_at(1);
+        let machine = Arc::new(FakeMachine::new());
+        let jobs: Jobs<'_> = (machine.clone(), None);
+        let ran = run_on(&args, &host, &connector, &mut sleeper, &mut Lowest, jobs);
+        assert_eq!(ran.status(), code(0), "{answer:?}: {}", ran.err);
+        assert!(!sent.borrow().is_empty(), "{answer:?}: no hello");
+        assert_eq!(machine.job_files_seen(), vec![Some(want)], "{answer:?}");
+        assert!(want * 10 <= HostFiles::parse(answer).unwrap().max_files / 2);
+    }
+}
+
 /// The share a start on a host whose `sysctl` answer is `answer` gives each process of a run
 /// over `slots` slots, held to this process's own hard limit, as the agent (which runs in this
 /// process here) holds it to its own.

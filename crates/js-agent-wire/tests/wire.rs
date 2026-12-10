@@ -94,6 +94,7 @@ fn refusal_codes_snapshot() {
         refusal::HOST_PORT_LOST,
         refusal::SILENCE_STOP,
         refusal::HOST_STOP,
+        refusal::OPEN_FILES_OVER,
         refusal::HOST_HELD,
         refusal::NO_FULL_DISK_ACCESS,
     ];
@@ -112,7 +113,7 @@ fn refusal_codes_snapshot() {
          tree-unsupported-here outputs-unsupported-here too-many-inputs-here cwd-in-tree \
          input-not-allowed input-unavailable provider-refused provider-failed rootfs-unsupported-here \
          mount-target-unsupported-here host-port-remap-unsupported-here input-unreadable \
-         host-port-lost silence-stop host-stop host-held no-full-disk-access"
+         host-port-lost silence-stop host-stop open-files-over host-held no-full-disk-access"
     );
 }
 

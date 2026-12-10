@@ -202,3 +202,58 @@ fn the_sysctl_answer_reads_as_the_two_limits_or_is_refused_by_name() {
         "not kern.maxfiles and kern.maxfilesperproc, two numbers on two lines: \"491520\\n\""
     );
 }
+
+/// Each job's share of the table, which the agent holds the sum over the job's processes to,
+/// is its slot's share of half of `kern.maxfiles`, whatever holds each process lower: 2457
+/// with the pool's 100 slots (the process's share too); 245,760 with one slot, while each
+/// process is held to the agent's 65,536 or, with no agent limit, to the kernel's per-process
+/// cap of 245,760 (equal there); and 61,440 on the hosted runner's 122,880 table with one slot.
+/// Catches a job's share taken from the per-process limit (one slot's job of many processes
+/// would be stopped at 65,536 while its slot's share of the table is free) and one taken from
+/// the whole table.
+#[test]
+fn each_job_gets_its_slots_share_of_half_the_table_whatever_holds_each_process() {
+    let runner = HostFiles {
+        max_files: 122_880,
+        max_files_per_proc: 61_440,
+    };
+    let cases = [
+        (FARM_MAC, AGENT_HARD, 100, 2457, 2457),
+        (FARM_MAC, AGENT_HARD, 1, 65_536, 245_760),
+        (FARM_MAC, None, 1, 245_760, 245_760),
+        (runner, AGENT_HARD, 1, 61_440, 61_440),
+    ];
+    for (host, agent, count, per_process, per_job) in cases {
+        let got = budget(host, agent, slots(count)).unwrap();
+        assert_eq!(
+            (got.per_process(), got.per_job()),
+            (per_process, per_job),
+            "{host:?} {agent:?} {count}"
+        );
+    }
+}
+
+/// For every slot count from 1 to 4000, on the farm's table and on the hosted runner's, the
+/// jobs' shares over every slot fit half of `kern.maxfiles`, and no job's share is below what
+/// one of its processes may hold. Catches a job's share that lets the slots together pass the
+/// jobs' half of the table, and one below the per-process limit (a job of one process would
+/// then be stopped while it is within its `RLIMIT_NOFILE`).
+#[test]
+fn the_jobs_shares_over_the_slots_never_pass_half_the_table() {
+    let runner = HostFiles {
+        max_files: 122_880,
+        max_files_per_proc: 61_440,
+    };
+    for host in [FARM_MAC, runner] {
+        for count in 1..=4000 {
+            let Ok(got) = budget(host, AGENT_HARD, slots(count)) else {
+                continue;
+            };
+            assert!(
+                got.per_job() * u64::from(count) <= host.max_files / 2,
+                "{host:?} {count}"
+            );
+            assert!(got.per_job() >= got.per_process(), "{host:?} {count}");
+        }
+    }
+}
