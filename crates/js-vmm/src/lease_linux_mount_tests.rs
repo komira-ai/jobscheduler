@@ -10,7 +10,7 @@ use js_vm_lease::OwnerIds;
 
 use super::guest::{exited, ready, recv, send, spawn_guest};
 use super::*;
-use crate::lease_linux_fake::USER;
+use crate::lease_linux_fake::{USER, listing};
 use crate::lease_linux_mounts::{image_bytes, inode_count, measure};
 
 /// The owner ids of the copied files in these tests (the fake host runs the writes as the
@@ -108,11 +108,27 @@ fn the_mount_table_is_in_the_inputs_directory_before_the_inputs_image_is_made() 
     );
 }
 
+/// What the fake tool found in the directory it made `image` of.
+fn filled_of(r: &Rig, image: &str) -> Vec<String> {
+    let image = r.layout().run_file(image);
+    let filled = lock(&r.host().filled).clone();
+    let found = filled.into_iter().find(|(made, _)| *made == image);
+    found.expect("the image was filled").1
+}
+
+/// What the directory `dir` holds, as the fake tool lists it.
+fn listed(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    listing(dir, "", &mut out);
+    out
+}
+
 /// Asserts each read-only mount gets an image `inputs-<index>.ext4` of the size its
-/// directory plans, made by `mkfs.ext4 -d` of the mount's directory with the planned inode
-/// count, after the inputs image, in the order of the mounts, and the put mount gets none.
-/// Catches an image made from the wrong directory, one of a fixed size, and one for the put
-/// mount.
+/// directory plans, made by `mkfs.ext4 -d` of the private copy `inputs-<index>.copy/tree`
+/// of the mount's directory, which holds what the directory holds, with the planned inode
+/// count, after the inputs image, in the order of the mounts; the put mount gets none, and
+/// no copy is left after the boot. Catches an image made from the wrong directory, one of a
+/// fixed size, one for the put mount, and a copy of a job's tree left in the run.
 #[test]
 fn each_read_only_mount_gets_an_image_sized_from_its_directory() {
     let r = Rig::new();
@@ -129,7 +145,13 @@ fn each_read_only_mount_gets_an_image_sized_from_its_directory() {
             std::fs::metadata(&image).expect("image").len(),
             image_bytes(&size)
         );
-        want.push(Ev::Mkfs(image.clone(), Some(from)));
+        let copy = run.join(format!("inputs-{index}.copy"));
+        assert!(!copy.exists(), "{}", copy.display());
+        assert_eq!(
+            filled_of(&r, &format!("inputs-{index}.ext4")),
+            listed(&from)
+        );
+        want.push(Ev::Mkfs(image.clone(), Some(copy.join("tree"))));
         want.push(Ev::MkfsInodes(image, inode_count(&size)));
     }
     let made: Vec<Ev> = events
@@ -279,6 +301,101 @@ fn an_image_that_cannot_be_made_fails_the_boot_naming_the_mount_and_removes_what
         "{err}"
     );
     assert!(!r.layout().run_file("inputs-0.ext4").exists());
+}
+
+/// Asserts a link made in a mount's directory after the agent looked it up is in the image
+/// as a link, and a swap of the directory itself for a link while the tool walks it (the
+/// fake tool swaps it before it looks) does not reach the image: the tool walks a copy made
+/// before, and nothing of the directory beside the tree, which holds a secret, is in it.
+/// Catches an image, made as root, that holds a file the job could not read because the job
+/// put a link in its own mount.
+#[test]
+fn a_link_made_in_the_source_after_the_lookup_is_not_followed_into_the_image() {
+    let r = Rig::new();
+    let outside = r.dir.join("outside");
+    std::fs::create_dir_all(&outside).expect("outside");
+    std::fs::write(outside.join("secret"), "not the job's").expect("secret");
+    let src = source(&r, "tree0", 2);
+    std::fs::create_dir_all(src.join("sub")).expect("sub");
+    std::fs::write(src.join("sub").join("kept"), "x").expect("kept");
+    let mount = [read_only(0, "/work/src", false, &src)];
+    // The lookup gave `src`; the job then makes a link in it.
+    std::os::unix::fs::symlink(&outside, src.join("escape")).expect("link");
+    let (moved, at) = (r.dir.join("tree0.moved"), src.clone());
+    let to = outside.clone();
+    let swap: Box<dyn FnMut() + Send> = Box::new(move || {
+        std::fs::rename(&at, &moved).expect("move the source");
+        std::os::unix::fs::symlink(&to, &at).expect("a link at the source");
+    });
+    lock(&r.host().script).before_mkfs = Some(("inputs-0.ext4", swap));
+    boot_with(&r, &mount).expect("boot");
+    assert_eq!(
+        filled_of(&r, "inputs-0.ext4"),
+        [
+            format!("escape -> {}", outside.display()),
+            "f0".to_owned(),
+            "f1".to_owned(),
+            "sub/".to_owned(),
+            "sub/kept".to_owned(),
+        ]
+    );
+}
+
+/// Asserts a mount's directory that is a link when the boot makes its image fails the boot
+/// with `vm-clone-failed` naming the mount and the directory, before an image or a copy is
+/// made. Catches an image of the tree a link points at, put in the place of the directory
+/// the agent looked up.
+#[test]
+fn a_source_that_is_a_link_fails_the_boot_before_its_image_is_made() {
+    let r = Rig::new();
+    r.cloned();
+    let target = source(&r, "elsewhere", 1);
+    let src = r.dir.join("tree0");
+    std::os::unix::fs::symlink(&target, &src).expect("link");
+    let err = err_of(r.driver.boot(
+        &r.vm,
+        Rig::size(),
+        None,
+        &[read_only(0, "/work/src", false, &src)],
+    ));
+    let want = format!(
+        "VM run-1: boot failed: vm-clone-failed: mount 0 (/work/src): {}: ",
+        src.display()
+    );
+    assert!(err.starts_with(&want), "{err}");
+    let run = r.layout().run();
+    assert!(!run.join("inputs-0.ext4").exists());
+    assert!(!run.join("inputs-0.copy").exists());
+    let image = run.join("inputs-0.ext4");
+    assert!(
+        !r.host()
+            .events()
+            .iter()
+            .any(|e| matches!(e, Ev::Mkfs(made, _) if *made == image))
+    );
+}
+
+/// Asserts a copy that a boot which crashed left in the run is removed before the image is
+/// made, and the image holds the mount's directory alone. Catches a boot that fails on the
+/// leftover, and an image that holds the files of the leftover.
+#[test]
+fn a_copy_a_crashed_boot_left_is_removed_first() {
+    let r = Rig::new();
+    r.cloned();
+    let left = r.layout().run_file("inputs-0.copy").join("tree");
+    std::fs::create_dir_all(&left).expect("leftover");
+    std::fs::write(left.join("stale"), "x").expect("stale");
+    let src = source(&r, "tree0", 1);
+    r.driver
+        .boot(
+            &r.vm,
+            Rig::size(),
+            None,
+            &[read_only(0, "/work/src", false, &src)],
+        )
+        .expect("boot");
+    assert_eq!(filled_of(&r, "inputs-0.ext4"), ["f0"]);
+    assert!(!r.layout().run_file("inputs-0.copy").exists());
 }
 
 /// Asserts a table that cannot be written (the inputs directory is gone) fails the boot

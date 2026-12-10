@@ -2,7 +2,8 @@
 //! 9.4): each file is written beneath the mount's directory, at its path, without following
 //! a link, and a reader of the directory never sees part of a file.
 //!
-//! The directory of the mount is opened once, before the ids are switched ([`open_dir`]).
+//! The directory of the mount is opened once, before the ids are switched, and not through
+//! a link ([`open_dir`]).
 //! Each file is then written by [`write_in`] from that descriptor: every directory of its
 //! path is opened from the one before it with `O_NOFOLLOW | O_DIRECTORY` (and made, with
 //! the caller's file-system ids as its owner, when it is not there), so a link that a job
@@ -47,15 +48,16 @@ const TEMP_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
-/// The directory `dir` of the put mount, to write beneath.
+/// The directory `dir` of the put mount, to write beneath. It is opened with `O_NOFOLLOW`,
+/// as every directory below it is: a link at `dir` itself is refused, not followed.
 ///
 /// # Errors
 ///
-/// The text names the directory: it is not there or is not a directory.
+/// The text names the directory: it is not there, is not a directory, or is a link.
 pub fn open_dir(dir: &Path) -> Result<OwnedFd, String> {
     OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(dir)
         .map(OwnedFd::from)
         .map_err(|e| format!("open {}: {e}", dir.display()))
