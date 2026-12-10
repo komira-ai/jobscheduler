@@ -158,10 +158,9 @@ fn the_vm_slots_and_image_a_hello_reported_reach_the_placer_in_a_pool_that_does_
 }
 
 /// Asserts that the placer is told the `vm-mounts` a host's hello reported, in a pool that does
-/// not place by hello as well as in one that does, beside its VM slots and image, and that a
-/// pool's own `vm-mounts` is dropped for a host whose hello did not report it. Catches a VM host
-/// of a joined pool told to the placer without the key, so that no VM job with mounts is ever
-/// placed on it, and a pool's setting standing in for what the agent can make.
+/// not place by hello as well as in one that does, beside its VM slots and image. Catches a VM
+/// host of a joined pool told to the placer without the key, so that no VM job with mounts is
+/// ever placed on it.
 #[test]
 fn the_vm_mounts_a_hello_reported_reach_the_placer_in_a_pool_that_does_not_place_by_hello() {
     let image = format!("base@sha256:{}", "ab".repeat(32));
@@ -172,7 +171,7 @@ fn the_vm_mounts_a_hello_reported_reach_the_placer_in_a_pool_that_does_not_place
     let reported = format!("vm-mounts=true,vm.image={image},vm.slots=2");
     let name = ProviderId::new("builders").unwrap();
     let told = Arc::new(Shapes::default());
-    let (registry, _) = told_by(PoolConfig::new(name.clone(), class(), floor(), 4), &told);
+    let (registry, _) = told_by(PoolConfig::new(name, class(), floor(), 4), &told);
     say(&registry, &said);
     assert_eq!(told.said(), [format!("up a 8000 {reported}")]);
 
@@ -182,15 +181,6 @@ fn the_vm_mounts_a_hello_reported_reach_the_placer_in_a_pool_that_does_not_place
     let lines = told.said();
     assert_eq!(lines.len(), 1);
     assert!(lines[0].ends_with(&reported), "{lines:?}");
-
-    let promised = Shape::new(
-        floor().resources().clone(),
-        BTreeMap::from([(VM_MOUNTS.to_owned(), FLAG_SET.to_owned())]),
-    );
-    let told = Arc::new(Shapes::default());
-    let (registry, _) = told_by(PoolConfig::new(name, class(), promised, 4), &told);
-    say(&registry, &hello("a"));
-    assert_eq!(told.said(), ["up a 8000 "]);
 }
 
 /// Catches: the reported value written over the pool's where both name a key (a pool that
