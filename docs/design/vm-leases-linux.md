@@ -679,7 +679,7 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   each entry from its directory's descriptor with `O_NOFOLLOW` and copies a link as a link, a file from the opened
   descriptor, and a directory through it. It keeps each entry's owner, mode and times, and keeps two names of one
   file as two names of one copy. It refuses a pipe, a socket or a device, and does not copy extended attributes.
-  The copy is removed once the image is made, or not. The helper sizes each image from the copy's bytes plus a
+  The copy is removed whether or not the image was made. The helper sizes each image from the copy's bytes plus a
   margin. Today the one inputs
   image has a fixed size of 256 MiB (`INPUTS_BYTES`). The existing inputs disk stays, and holds `mounts.json`: the
   mount table (index, target, mode, `no_exec`). Each image is attached read-only, with the drive id
