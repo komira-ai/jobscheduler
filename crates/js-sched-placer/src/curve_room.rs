@@ -915,6 +915,10 @@ mod pass_tests;
 mod canary_tests;
 
 #[cfg(test)]
+#[path = "curve_spread_tests.rs"]
+mod spread_tests;
+
+#[cfg(test)]
 #[path = "curve_squeeze_tests.rs"]
 mod squeeze_tests;
 
