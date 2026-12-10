@@ -147,8 +147,8 @@ fn from_age(age_ms: u64, from_ms: u64) -> std::ops::Range<usize> {
     first.unwrap_or(MEMORY_SLOTS)..MEMORY_SLOTS
 }
 
-/// Asserts the rig: `mixed` books flat its long runs' 24 GiB with the margin (the second largest
-/// peak of its runs), rounded up to less than 256 MiB more, so the long runs' figures are not
+/// Asserts the rig: `mixed` books flat its long runs' 24 GiB with the margin (the 95th percentile
+/// of its runs' peaks), rounded up to less than 256 MiB more, so the long runs' figures are not
 /// held to the flat booking; and a new job's row is its short runs' 8 GiB peak with the margin
 /// at its 96th to 128th second. Catches a rig whose numbers are not the ones the tests here reason
 /// from.
@@ -166,19 +166,19 @@ fn the_class_books_its_long_runs_peak_flat() {
     assert_eq!(*fresh.iter().max().unwrap(), margined(8_192));
 }
 
-/// Asserts the farm's case, the over-count this change is for: nineteen jobs of `mixed`, 2 s to
-/// 74 s old (4 s apart) and each reporting 1 GiB on a host that shows 20 GiB in use, are each
-/// charged their short runs' 8 GiB peak with the margin only around their 96th to 128th second and
-/// 1 GiB with the margin before it and after it to their 256th, and nothing after, as nine in ten
-/// of the runs that reached their age had ended by then: the host's charge at its fullest is the
-/// peaks of the jobs whose peaks meet there, far below nineteen peaks, and a queued job of
-/// `mixed` (its own peak 96 s to 128 s ahead) is placed on the host that books 128 GiB. The sum
-/// of each job's own peak (nineteen of 9,958 MiB and the queued one's) is above what the host
-/// books: only the charge slot by slot places it. Before, each job was charged the two long runs'
-/// 24 GiB with the margin at every slot from its 256th second on, nineteen of 29,620 MiB at once
-/// from 254 s ahead, and the queued job was refused there as `memory-curve`. Catches a young job
-/// of a class with rare long runs charged as one of them at the ages only they reached, and a
-/// host's charge that adds its jobs' peaks whatever the slot.
+/// Asserts the farm's case, the over-count this change is for: nineteen jobs of `mixed`, 2 s to 74
+/// s old (4 s apart) and each reporting 1 GiB on a host that shows 20 GiB in use, are each charged
+/// their short runs' 8 GiB peak with the margin only around their 96th to 128th second and 1 GiB
+/// with the margin before it and after it to their 256th, and nothing after, as nine in ten of the
+/// runs that reached their age had ended by then: the host's charge at its fullest is the peaks of
+/// the jobs whose peaks meet there, far below nineteen peaks, and a queued job of `mixed` (its own
+/// peak 96 s to 128 s ahead) is placed on the host that books 128 GiB. The sum of each job's own
+/// peak (nineteen of about 9,958 MiB and the queued one's) is above what the host books: only the
+/// charge slot by slot places it. Before, each job was charged the two long runs' 24 GiB with the
+/// margin at every slot from its 256th second on, nineteen of about 29,619 MiB at once from 254 s
+/// ahead, and the queued job was refused there as `memory-curve`. Catches a young job of a class
+/// with rare long runs charged as one of them at the ages only they reached, and a host's charge
+/// that adds its jobs' peaks whatever the slot.
 #[test]
 fn jobs_of_a_class_with_rare_long_runs_are_charged_what_most_of_its_runs_held() {
     let (mut engine, tables) = taught(Curves::On);
@@ -203,9 +203,9 @@ fn jobs_of_a_class_with_rare_long_runs_are_charged_what_most_of_its_runs_held() 
 /// Asserts that jobs placed together whose peaks meet are still refused: four queued jobs of
 /// `mixed`, each charged its short runs' 8 GiB peak with the margin at its 96th to 128th second,
 /// peak together, so a host that books 32 GiB and shows 1 GiB in use takes three (1 GiB and three
-/// times 9,958 MiB is 30,898 MiB) and refuses the fourth at the slot of its peak, counting the
-/// three. Catches a charge that lets jobs of one class placed together, whose peaks meet, overfill
-/// a host.
+/// times about 9,958 MiB is about 30,899 MiB) and refuses the fourth at the slot of its peak,
+/// counting the three. Catches a charge that lets jobs of one class placed together, whose peaks
+/// meet, overfill a host.
 #[test]
 fn jobs_of_the_class_placed_together_whose_peaks_meet_are_still_refused() {
     let (mut engine, tables) = taught(Curves::On);

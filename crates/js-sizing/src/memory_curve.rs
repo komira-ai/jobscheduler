@@ -168,10 +168,10 @@ impl MemoryCurve {
         self.reach[slot.min(TAIL_SLOT)]
     }
 
-    /// The figure at `slot`: the booking (the 90th percentile by run of what the kept runs held
-    /// there, with the margin) where at least [`MIN_SLOT_RUNS`] kept runs reached it, the
-    /// largest of those runs with the margin where one to three did, and the flat booking where
-    /// none did.
+    /// The figure at `slot`: the booking (the 90th percentile by run of what every kept run held
+    /// there, a run that had ended holding nothing, with the margin) where at least
+    /// [`MIN_SLOT_RUNS`] kept runs reached it, the largest of those runs with the margin where
+    /// one to three did, and the flat booking where none did.
     fn figure(&self, slot: usize) -> u64 {
         if self.reach[slot] >= MIN_SLOT_RUNS {
             self.booking[slot]
@@ -181,9 +181,10 @@ impl MemoryCurve {
     }
 
     /// What a job `age_ms` old holds now, in bytes: the figure at its own slot (the booking, the
-    /// 90th percentile by run, where at least [`MIN_SLOT_RUNS`] kept runs reached it, the
-    /// largest of the one to three that did with the margin, never above flat), and the flat
-    /// booking when none did (the job has outlived every kept run); never above its remaining
+    /// 90th percentile by run over every kept run, a run that had ended holding nothing, so 0
+    /// where nine in ten by weight had ended, where at least [`MIN_SLOT_RUNS`] kept runs reached
+    /// it, the largest of the one to three that did with the margin, never above flat), and the
+    /// flat booking when none did (the job has outlived every kept run); never above its remaining
     /// maximum, so that what a job is charged is never below what it is taken to hold, and a
     /// reading above what the charges took the jobs to hold counts in full beside them.
     #[must_use]

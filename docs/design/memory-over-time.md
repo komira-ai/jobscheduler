@@ -755,8 +755,8 @@ The minimum, in the repository's simulator and unit tests:
   remaining-peak number each would have filled; two whose peaks fall at the same slot are refused as
   `memory-curve` at that slot, naming the memory held, the candidate's figure and the limit.
 - **The row:** `ahead(age)` is the by-run 90th percentile of what the runs that reached the job's slot held at each
-  slot, an ended run holding 0, margined and held to flat, 0 where the percentile is 0, and never above the
-  remaining maximum; a job in the tail or past every kept run gets its remaining maximum at every slot.
+  slot, an ended run holding 0, margined and held to flat, 0 where the percentile is 0, and, for a job younger than
+  128 s, never above the remaining maximum; a job past every kept run gets the flat booking at every slot.
 - **Judged host:** the room and the store test no memory on it (capacity `u64::MAX`); `booked_memory_refusal`
   still reports the flat figures; two servers deciding on one host are kept apart by `Placement::seen`.
 - **The sparse end:** in a class where 1 to 3 kept runs reached a slot, a younger job's charge counts those runs'
