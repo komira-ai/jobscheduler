@@ -167,10 +167,10 @@
 //! the most the run held in each span of [`TAIL_SPAN_SECS`] after 128 s ([`MEMORY_SLOTS`] in
 //! all: the start slots, then [`TAIL_SPANS`] spans, the last open-ended). A [`MemoryCurve`] reads
 //! a memory profile and its spans into what a job of the class would hold at each of those slots
-//! of its age (the 90th percentile by run of what the kept runs held there, as
-//! [`MemoryCurve::ahead`] charges a job at age 0), with the margin of the flat memory booking
-//! and never above it: once the profile has scored [`CHECK_RUNS`] runs for the per-slot shadow
-//! ([`MemoryCurve::of`]), and from its first kept run for the booking
+//! of its age (the 90th percentile by run of what the kept runs held there, a run that had ended
+//! holding nothing, as [`MemoryCurve::ahead`] charges a job at age 0), with the margin of the flat
+//! memory booking and never above it: once the profile has scored [`CHECK_RUNS`] runs for the
+//! per-slot shadow ([`MemoryCurve::of`]), and from its first kept run for the booking
 //! ([`MemoryCurve::from_first_run`]). Its remaining maximum
 //! ([`MemoryCurve::remaining_max`]) is what a job of a given age is charged as still to hold
 //! from then on, the 90th percentile by run of what the kept runs that reached that age still

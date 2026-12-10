@@ -6,10 +6,10 @@
 //! [`TailSpans`] keeps beside it, for each kept memory run, the most it held in each span of
 //! [`TAIL_SPAN_SECS`] of its age from 128 s on ([`TAIL_SPANS`] of them, the last holding the most
 //! from its start to the run's end): a [`crate::MemoryCurve`] read with them charges a job at
-//! each age ahead what the runs that reached that age held there, and nothing once every such run
-//! had ended. A run the spans do not hold (one a server kept before it kept spans) is taken to
-//! hold its peak after 128 s in each span it reached, which is what a curve without spans
-//! charges.
+//! each age ahead what the runs that reached the job's own age held there, a run that had ended by
+//! then holding nothing. A run the spans do not hold (one a server kept before it kept spans) is
+//! taken to hold its peak after 128 s in each span it reached, which is what a curve without
+//! spans charges.
 //!
 //! A memory charge is judged at [`MEMORY_SLOTS`] slots ahead: the 64 slots of 2 s of the first
 //! 128 s, then one of [`TAIL_SPAN_SECS`] for each tail span, the last from
