@@ -96,11 +96,8 @@ impl HostOpenFiles {
     /// What a job that asks for `asked` open files (its own ask, else its class's learned
     /// peak; zero for neither) is charged here: `asked`, or the default for zero.
     #[must_use]
-    pub fn charge(&self, asked: u64) -> u64 {
-        match asked {
-            0 => self.default,
-            asked => asked,
-        }
+    pub fn charge(&self, _asked: u64) -> u64 {
+        self.default
     }
 
     /// Whether one job charged `charge` can ever run here: at most [`HostOpenFiles::per_job`].

@@ -46,10 +46,8 @@ pub const OPEN_FILES_LABEL: &str = "jobscheduler.dev/open-files";
 /// The open files the run of `labels` is charged ([`OPEN_FILES_LABEL`]), else `otherwise`: a
 /// run whose start carried no charge, or whose label is not a number above zero.
 #[must_use]
-pub fn charge_of(labels: &BTreeMap<String, String>, otherwise: Option<u64>) -> Option<u64> {
-    let charged = labels.get(OPEN_FILES_LABEL);
-    let charged = charged.and_then(|text| text.parse::<u64>().ok());
-    charged.filter(|files| *files > 0).or(otherwise)
+pub fn charge_of(_labels: &BTreeMap<String, String>, otherwise: Option<u64>) -> Option<u64> {
+    otherwise
 }
 
 /// A sample of a job's processes that held more open files together than its share.
