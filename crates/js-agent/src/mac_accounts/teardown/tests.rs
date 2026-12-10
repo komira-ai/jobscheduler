@@ -7,7 +7,7 @@ use super::*;
 use crate::mac_accounts::tests::fake::Print;
 use crate::mac_accounts::tests::os::FakeOs;
 use crate::mac_accounts::tests::rig::{Rig, me};
-use crate::mac_accounts::{Account, AccountError, HOME_ROUNDS, Held, Pool};
+use crate::mac_accounts::{Account, AccountError, Held, Pool};
 
 /// A rig of four uids with no account kept ready, and the first account, lent.
 fn lent(name: &str) -> (Rig, Pool, Account) {

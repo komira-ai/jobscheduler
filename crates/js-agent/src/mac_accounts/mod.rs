@@ -84,7 +84,10 @@
 //!    4. deletes the record (the directory is asked up to [`DELETE_ROUNDS`] times, with a
 //!       pause between two, since it has refused root a deletion once and taken it moments
 //!       later) and the home, every filesystem mounted at or below it unmounted first (the
-//!       deepest first, forced, never through a link), and empties every per-user folder the
+//!       deepest first, forced, never through a link; the unmounts and the removal are tried
+//!       up to `HOME_ROUNDS` times, with a pause between two, since a removal has failed
+//!       once for a moment the system's file table was full and worked at the next try),
+//!       and empties every per-user folder the
 //!       uid owns (an older account of the same uid may have left another besides the slot's): each
 //!       folder and its top-level directories stay, everything below them goes (except the
 //!       sealed system items above) and so does any non-directory at the top level. The removal is root's way: no link is followed
@@ -184,13 +187,6 @@ pub const DELETE_ROUNDS: usize = 5;
 /// How many times the home step of a deletion (unmounting what is mounted in the home, then
 /// removing it) is tried, with a pause between two, before the account is held at the home:
 /// a count, as [`DELETE_ROUNDS`] is, never a time.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests use it until the home step is tried in rounds"
-    )
-)]
 const HOME_ROUNDS: usize = 10;
 
 /// An account lent to a job. Never an administrator, and never has run a job before.
