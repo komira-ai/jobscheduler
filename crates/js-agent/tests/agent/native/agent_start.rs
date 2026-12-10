@@ -3,25 +3,28 @@
 //! has, a worker that cannot start, the Full Disk Access it judges from its own file reader,
 //! and the self-test it runs before the hello. The agent's other flags are in `agent.rs`.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use js_agent::native::grant::PRIVACY_DIR;
 use js_caps::FULL_DISK_ACCESS;
+use js_mac_pool::open_files::{HostFiles, budget};
 use serde_json::Value;
 
 use super::agent::{hello_on, hello_with, native_flags};
 use super::{Failing, Rig};
 use crate::jobs::fake::{Build, FakeMachine};
 use crate::support::{
-    CountingSleeper, Jobs, Lowest, Scratch, Script, ScriptConnector, code, flags, mac_host, run_on,
-    run_on_defaulted, welcome,
+    CountingSleeper, FARM_OPEN_FILES, Jobs, Lowest, OPEN_FILES_CMD, Scratch, Script,
+    ScriptConnector, code, flags, mac_host, run_on, run_on_defaulted, welcome,
 };
 
 /// Asserts the resource limit flags through the whole macOS agent, as its command line and its
 /// start read them: beside a native agent's flags, no limit flag gives the native runtime the
 /// defaults (4096 MiB a file, 512 processes), and `--native-max-file-mib 128` (the least)
 /// with `--native-max-processes 64` gives it 128 MiB in bytes and 64 processes, each agent
-/// saying hello. A size below 128, a 0, a size that does not fit in bytes and a process count
+/// saying hello; either way each process of a run gets its slot's share of the host's
+/// open-file table. A size below 128, a 0, a size that does not fit in bytes and a process count
 /// of `u32::MAX` end the agent with status 2 before the hello, by exact text; with
 /// `--no-jobs` each flag is refused by name. Catches a Mac agent that drops a limit given on
 /// its command line, checks it only in a struct no command line reaches, or starts with a
@@ -52,8 +55,9 @@ fn the_limit_flags_go_through_the_mac_agents_start() {
         let said_hello = !sent.borrow().is_empty();
         (ran, said_hello, machine.limits_seen())
     };
-    let started: [(&[&str], (u64, u32)); 2] = [
-        (&[], (4096 << 20, 512)),
+    let open_files = Some(share_of(FARM_OPEN_FILES, 10));
+    let started: [(&[&str], (u64, u32, Option<u64>)); 2] = [
+        (&[], (4096 << 20, 512, open_files)),
         (
             &[
                 "--native-max-file-mib",
@@ -61,7 +65,7 @@ fn the_limit_flags_go_through_the_mac_agents_start() {
                 "--native-max-processes",
                 "64",
             ],
-            (128 << 20, 64),
+            (128 << 20, 64, open_files),
         ),
     ];
     for (extra, limits) in started {
@@ -132,6 +136,87 @@ fn the_limit_flags_go_through_the_mac_agents_start() {
             "{flag}"
         );
         assert!(sent.borrow().is_empty(), "{flag}: something was sent");
+    }
+}
+
+/// The share a start on a host whose `sysctl` answer is `answer` gives each process of a run
+/// over `slots` slots, held to this process's own hard limit, as the agent (which runs in this
+/// process here) holds it to its own.
+fn share_of(answer: &str, slots: u32) -> u64 {
+    let host = HostFiles::parse(answer).unwrap();
+    let own = rustix::process::getrlimit(rustix::process::Resource::Nofile).maximum;
+    let slots = NonZeroU32::new(slots).unwrap();
+    budget(host, own, slots).unwrap().per_process()
+}
+
+/// Asserts the open-file budget through the whole macOS agent's start, from the host's limits
+/// as its command runner reads them (`sysctl -n kern.maxfiles kern.maxfilesperproc`, answered
+/// by a stand-in): the farm's table (491,520) over the 10 slots of `501-510` gives each process
+/// of a run 24,576 open files (or the agent's own hard limit where that is lower), and a table
+/// of 20,480 gives 1024, each in the settings the native runtime is made with. The sum over the
+/// slots stays within half the table. A table of 4000 leaves 200, below the floor, and ends the
+/// agent with status 2 before the hello naming `--native-account-range`; a `sysctl` that does
+/// not run, or prints one number, ends it naming `--native-accounts` and the command; each by
+/// its exact text. Catches a start that reads the limits but never installs the share (every
+/// run would keep the agent's own 65,536), and one that starts on limits it could not read.
+#[test]
+fn the_open_file_budget_goes_through_the_mac_agents_start() {
+    let dir = Scratch::new("native-open-files-agent");
+    let base = native_flags(&dir);
+    let refs: Vec<&str> = base.iter().map(String::as_str).collect();
+    let args = flags(&refs);
+    let run = |answer: Result<&str, &str>| {
+        let mut host = mac_host();
+        host.commands = host.commands.with(OPEN_FILES_CMD, answer);
+        let (script, sent) = Script::new(vec![welcome(1)]);
+        let connector = ScriptConnector::of(script);
+        let mut sleeper = CountingSleeper::stopping_at(1);
+        let machine = Arc::new(FakeMachine::new());
+        let jobs: Jobs<'_> = (machine.clone(), None);
+        let ran = run_on(&args, &host, &connector, &mut sleeper, &mut Lowest, jobs);
+        let said_hello = !sent.borrow().is_empty();
+        let seen: Vec<Option<u64>> = machine.limits_seen().iter().map(|seen| seen.2).collect();
+        (ran, said_hello, seen)
+    };
+    let own = rustix::process::getrlimit(rustix::process::Resource::Nofile).maximum;
+    for (answer, want) in [(FARM_OPEN_FILES, 24_576), ("20480\n245760\n", 1024)] {
+        let share = share_of(answer, 10);
+        assert_eq!(share, own.map_or(want, |own| want.min(own)), "{answer:?}");
+        assert!(share * 10 <= HostFiles::parse(answer).unwrap().max_files / 2);
+        let (ran, said_hello, seen) = run(Ok(answer));
+        assert_eq!(ran.status(), code(0), "{answer:?}: {}", ran.err);
+        assert!(said_hello, "{answer:?}: no hello");
+        assert_eq!(seen, vec![Some(share)], "{answer:?}");
+    }
+    let refused: [(Result<&str, &str>, &str); 3] = [
+        (
+            Ok("4000\n245760\n"),
+            "--native-account-range: 10 slots leave each process of a job 200 open files (the \
+             slots' share of half of kern.maxfiles 4000), below the 256 launchd gives a program: \
+             give fewer slots",
+        ),
+        (
+            Err("sysctl: not found"),
+            "--native-accounts: /usr/sbin/sysctl -n kern.maxfiles kern.maxfilesperproc: sysctl: \
+             not found",
+        ),
+        (
+            Ok("491520\n"),
+            "--native-accounts: /usr/sbin/sysctl -n kern.maxfiles kern.maxfilesperproc: not \
+             kern.maxfiles and kern.maxfilesperproc, two numbers on two lines: \"491520\\n\"",
+        ),
+    ];
+    for (answer, why) in refused {
+        let (ran, said_hello, seen) = run(answer);
+        assert_eq!(ran.status(), code(2), "{why}: {}", ran.err);
+        assert_eq!(
+            ran.err.lines().last(),
+            Some(format!("js-agent: {why}").as_str()),
+            "{}",
+            ran.err
+        );
+        assert!(!said_hello, "{why}");
+        assert_eq!(seen, Vec::<Option<u64>>::new(), "{why}");
     }
 }
 

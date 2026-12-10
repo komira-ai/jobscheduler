@@ -93,6 +93,10 @@ pub const PROFILER_CMD: &str = "/usr/sbin/system_profiler SPDisplaysDataType -js
 pub const CPU_CMD: &str = "/usr/bin/getconf _NPROCESSORS_ONLN";
 pub const MEMSIZE_CMD: &str = "/usr/sbin/sysctl -n hw.memsize";
 pub const OS_VERSION_CMD: &str = "/usr/sbin/sysctl -n kern.osproductversion";
+pub const OPEN_FILES_CMD: &str = "/usr/sbin/sysctl -n kern.maxfiles kern.maxfilesperproc";
+/// What [`OPEN_FILES_CMD`] prints on a farm Mac: `kern.maxfiles` 491,520 and
+/// `kern.maxfilesperproc` 245,760.
+pub const FARM_OPEN_FILES: &str = "491520\n245760\n";
 pub const IOREG_CMD: &str = "/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice";
 
 /// `nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits` on
@@ -469,6 +473,7 @@ pub fn mac_host() -> Host {
             .with(CPU_CMD, Ok("10\n"))
             .with(MEMSIZE_CMD, Ok("17179869184\n"))
             .with(OS_VERSION_CMD, Ok("26.1\n"))
+            .with(OPEN_FILES_CMD, Ok(FARM_OPEN_FILES))
             .with(PROFILER_CMD, Ok(APPLE_M2))
             .with(IOREG_CMD, Ok(&ioreg())),
         files: FakeFiles::default(),

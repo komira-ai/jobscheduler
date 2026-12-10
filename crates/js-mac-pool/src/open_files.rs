@@ -9,7 +9,7 @@
 //! supervisors and the system's services. The jobs' half is shared out evenly over the account
 //! pool's slots, which bound how many jobs run at once (a run holds one slot), and each process
 //! of a job is held to its slot's share ([`budget`]). The sum of the shares over every slot
-//! then fits the jobs' half whatever runs.
+//! then fits the jobs' half: one process of each slot can never fill the table.
 //!
 //! The share is per process: a job that opens files in many processes at once can hold up to
 //! its processes (`RLIMIT_NPROC`) times its share. What the budget rules out is the job
@@ -27,7 +27,7 @@ use std::num::NonZeroU32;
 /// most a macOS program can count on without raising its own.
 pub const MIN_PER_PROCESS: u64 = 256;
 
-/// The host's limits on open files, as `sysctl` reads them.
+/// The host's limits on open files, as `sysctl` reads them ([`HostFiles::parse`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostFiles {
     /// `kern.maxfiles`: the entries of the system's open-file table.
@@ -35,6 +35,31 @@ pub struct HostFiles {
     /// `kern.maxfilesperproc`: the most open files any one process may hold.
     pub max_files_per_proc: u64,
 }
+
+impl HostFiles {
+    /// The two limits from what `sysctl -n kern.maxfiles kern.maxfilesperproc` prints: two
+    /// unsigned decimal numbers, one a line, in that order (spaces around each are ignored).
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError`]: anything else, with the text it was given.
+    pub fn parse(text: &str) -> Result<Self, ParseError> {
+        let refused = || ParseError(text.to_owned());
+        let mut lines = text.lines().map(|line| line.trim().parse::<u64>());
+        match (lines.next(), lines.next(), lines.next()) {
+            (Some(Ok(max_files)), Some(Ok(max_files_per_proc)), None) => Ok(Self {
+                max_files,
+                max_files_per_proc,
+            }),
+            _ => Err(refused()),
+        }
+    }
+}
+
+/// `sysctl` printed something other than the two limits [`HostFiles::parse`] reads.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("not kern.maxfiles and kern.maxfilesperproc, two numbers on two lines: {0:?}")]
+pub struct ParseError(pub String);
 
 /// What holds a process's share where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

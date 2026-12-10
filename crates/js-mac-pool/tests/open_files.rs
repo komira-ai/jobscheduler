@@ -4,7 +4,7 @@
 
 use std::num::NonZeroU32;
 
-use js_mac_pool::open_files::{Bound, BudgetError, HostFiles, MIN_PER_PROCESS, budget};
+use js_mac_pool::open_files::{Bound, BudgetError, HostFiles, MIN_PER_PROCESS, ParseError, budget};
 
 /// The limits of the Apple silicon Macs of the farm: `kern.maxfiles` 491,520 and
 /// `kern.maxfilesperproc` 245,760.
@@ -173,5 +173,32 @@ fn the_report_says_the_budget() {
         "65536 open files for each process of a job (RLIMIT_NOFILE, soft and hard), held by the \
          agent's own hard limit: 1 slots x 65536 = 65536 of kern.maxfiles 491520; the host keeps \
          425984"
+    );
+}
+
+/// What `sysctl -n kern.maxfiles kern.maxfilesperproc` prints reads as the two limits, in that
+/// order, spaces around each ignored; an answer of one line, three lines, a word, a negative
+/// number or nothing is refused with the full message naming the text. Catches an agent that
+/// would take a half-read answer as a limit of its own making.
+#[test]
+fn the_sysctl_answer_reads_as_the_two_limits_or_is_refused_by_name() {
+    assert_eq!(HostFiles::parse("491520\n245760\n"), Ok(FARM_MAC));
+    assert_eq!(HostFiles::parse(" 491520 \n245760"), Ok(FARM_MAC));
+    for text in [
+        "491520\n",
+        "491520\n245760\n1\n",
+        "many\n245760\n",
+        "-1\n245760\n",
+        "",
+    ] {
+        assert_eq!(
+            HostFiles::parse(text),
+            Err(ParseError(text.to_owned())),
+            "{text:?}"
+        );
+    }
+    assert_eq!(
+        HostFiles::parse("491520\n").unwrap_err().to_string(),
+        "not kern.maxfiles and kern.maxfilesperproc, two numbers on two lines: \"491520\\n\""
     );
 }

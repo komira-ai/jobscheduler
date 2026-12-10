@@ -308,6 +308,9 @@ pub(crate) struct Start {
     /// The Xcodes the hello lists ([`crate::host::PreparedHello::xcodes`]), which the native
     /// runtime runs a job that names one with.
     xcodes: Vec<crate::xcode::Xcode>,
+    /// The host's open-file limits, read before the hello by an agent that runs native jobs
+    /// ([`native::open_files::read_host`]): its runs' open files are shared out of them.
+    host_files: Option<js_mac_pool::open_files::HostFiles>,
 }
 
 impl Start {
@@ -366,6 +369,7 @@ pub(crate) fn open(
                 bundles: None,
                 vm: None,
                 xcodes: Vec::new(),
+                host_files: None,
             }),
         };
     }
@@ -376,6 +380,7 @@ pub(crate) fn open(
                 .to_owned(),
         ));
     }
+    let host_files = native::open_files::read_host(services.commands).map_err(usage)?;
     let bundles = match bundle {
         Some(settings) => services
             .bundle
@@ -388,6 +393,7 @@ pub(crate) fn open(
         bundles,
         vm: vm.map_err(Failure::Usage)?,
         xcodes: Vec::new(),
+        host_files: Some(host_files),
     })
 }
 
@@ -646,9 +652,12 @@ pub(crate) fn complete(
             // refuses jobs by.
             let privacy = std::path::Path::new(native::grant::PRIVACY_DIR);
             let held = native::grant::ask(files.entries(privacy).map(drop));
-            // The host's open-file table is read once, here: each run's processes are held to
-            // their slot's share of it for this agent's life.
-            let open_files = native::open_files::of_host(native.config().accounts.slots)?;
+            // The host's open-file table, read once at the start's check: each run's processes
+            // are held to their slot's share of it for this agent's life.
+            let host = start.host_files.ok_or_else(|| {
+                "--native-accounts: the host's open-file limits were not read".to_owned()
+            })?;
+            let open_files = native::open_files::of_host(host, native.config().accounts.slots)?;
             tracing::info!("native: {open_files}");
             let native = native
                 .with_full_disk_access(held)
