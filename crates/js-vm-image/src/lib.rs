@@ -12,6 +12,8 @@
 //! | `rootfs` | [`rootfs`] | the ext4 root file system: a pinned Ubuntu 24.04 root with packages and the image's own files over it ([`tree`]), made by `mkfs.ext4 -d` and given its owners, modes and devices by `debugfs` |
 //! | `image` | [`manifest`] | the image directory and its reference, `<name>@sha256:<SHA-256 of the manifest>` |
 //! | `check` | [`check`] | the image's test |
+//! | `payload` | [`payload`] | the VM payload package: the driver helper, Firecracker and its jailer with their manifest, and the guest image, as one Debian package |
+//! | `payload-check` | [`payload_read`] | the package's test |
 //!
 //! The programs an action runs (make, mkfs.ext4, debugfs, e2fsck) go through one seam
 //! ([`exec`]), so the tests run every action against fakes. [`overlay`] is the program the guest
@@ -25,6 +27,8 @@ pub mod kconfig;
 pub mod kernel;
 pub mod manifest;
 pub mod overlay;
+pub mod payload;
+pub mod payload_read;
 pub mod rootfs;
 pub mod tree;
 

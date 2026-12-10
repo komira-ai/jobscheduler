@@ -1128,6 +1128,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "clap",
+ "flate2",
  "getrandom 0.2.17",
  "hex",
  "hostkeeper-hook",
@@ -1157,6 +1158,7 @@ dependencies = [
  "js-treestore",
  "js-types",
  "js-update-hook",
+ "js-vm-image",
  "js-vm-lease",
  "libc",
  "nix 0.31.3",
@@ -2173,6 +2175,7 @@ dependencies = [
  "hex",
  "js-guest",
  "js-testkit",
+ "js-vm-image",
  "js-vm-lease",
  "libc",
  "objc2",

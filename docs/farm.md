@@ -14,7 +14,7 @@ One use of it holds the release back. `release.yml` calls `farm.yml` as its job 
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
 last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci
-//images/vm-guest:test`, with the same setup and `local: 0` (a build of a test target runs no
+//images/vm-guest:test //packaging/js-vm-payload:test`, with the same setup and `local: 0` (a build of a test target runs no
 test), and the release tells the fleet about itself only when every test passed
 ([release.md](release.md), step 8a). So
 while the build farm cannot be reached, a release is published but not deployed; re-run its failed
@@ -45,8 +45,10 @@ The members listed below leave out some of these steps. The summary line must re
    (`buck2 build buildrules//cli:buildrules --out <file>`).
 3. `cargo xtask farm-table` checks the generated table with it, and refuses a stale one and hands
    over its fix (below).
-4. komira's buck2-farm action builds `//:ci` and `//images/vm-guest:test`, the test of the Linux VM
-   guest image, which builds the image ([images/vm-guest/README.md](../images/vm-guest/README.md)).
+4. komira's buck2-farm action builds `//:ci`, `//images/vm-guest:test`, the test of the Linux VM
+   guest image, which builds the image ([images/vm-guest/README.md](../images/vm-guest/README.md)),
+   and `//packaging/js-vm-payload:test`, the test of the VM payload package, which builds the
+   package ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)).
 
 Both buck2 commands that reach the build farm run through the buck2-farm action, under its watchdog
 (below, "A dead connection to the build farm"). Its second step fails a run that does not say
@@ -178,7 +180,7 @@ neither. Then:
 
 ```sh
 buck2 build //crates/js-sched-placer:test    # one member's tests
-buck2 build //:ci //images/vm-guest:test     # what farm.yml builds
+buck2 build //:ci //images/vm-guest:test //packaging/js-vm-payload:test   # what farm.yml builds
 buck2 log what-failed                        # the failing actions and their commands
 ```
 
@@ -301,7 +303,9 @@ The same step builds `//images/vm-guest:test`. Its inputs are pinned, so it come
 unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either builds the kernel,
 the toolchain and the root again, which took 76 minutes on the farm in one build of the branch
 that added it (the build's log, from its start to the image action, queueing included), alongside
-`//:ci` and within the step's 120.
+`//:ci` and within the step's 120. It builds `//packaging/js-vm-payload:test` too, from that image,
+js-vmm and Firecracker's pinned release; it is built again when one of them or `crates/js-vm-image`
+changed.
 
 A pull request's build and a build of `main` share the build farm's action cache, as every build of
 every repository on the build farm does: a result one writes, the other reads. The cache is keyed

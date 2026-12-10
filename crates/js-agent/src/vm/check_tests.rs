@@ -6,8 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{
-    CONTROLLERS, CgroupPlace, KVM_API_VERSION, MANIFEST, Passed, Unavailable, VmHostFacts,
-    start_check,
+    CONTROLLERS, CgroupPlace, IMAGE_FILES, KVM_API_VERSION, MANIFEST, Passed, Unavailable,
+    VmHostFacts, start_check,
 };
 
 /// The SHA-256 of the bytes `abc`.
@@ -18,6 +18,12 @@ const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 /// The store of the host under test.
 pub(crate) const STORE: &str = "/store";
+
+/// The driver of the host under test.
+pub(crate) const DRIVER: &str = "/usr/bin/js-vmm";
+
+/// The manifest of the guest image of the host under test.
+pub(crate) const IMAGE_MANIFEST: &str = "{\"files\": {}, \"name\": \"guest\"}\n";
 
 /// A host made of maps.
 #[derive(Clone)]
@@ -59,7 +65,8 @@ impl Host {
 }
 
 /// A host that passes: KVM answers 12, the unit's cgroup offers all three controllers, the
-/// manifest names the two binaries' hashes and they match, and `jsvm` is user 990.
+/// driver and the guest image are there, the manifest names the two binaries' hashes and they
+/// match, and `jsvm` is user 990.
 pub(crate) fn good() -> Host {
     let mut host = Host {
         kvm: Ok(KVM_API_VERSION),
@@ -79,6 +86,11 @@ pub(crate) fn good() -> Host {
         "/cg/unit.slice/agent.service/cgroup.controllers",
         "cpu io memory pids",
     );
+    host.put(DRIVER, "js-vmm");
+    host.put(&format!("{STORE}/base/manifest.json"), IMAGE_MANIFEST);
+    for name in IMAGE_FILES {
+        host.put(&format!("{STORE}/base/{name}"), name);
+    }
     let manifest = format!("{{\"firecracker\": \"{ABC}\", \"jailer\": \"{EMPTY}\"}}");
     host.put(&format!("{STORE}/bin/{MANIFEST}"), &manifest);
     host.put(&format!("{STORE}/bin/firecracker"), "abc");
@@ -92,7 +104,9 @@ pub(crate) fn good() -> Host {
 
 /// The failure of the check on `host`, as the agent's log line prints it.
 fn fails(host: &Host) -> String {
-    start_check(host, Path::new(STORE)).unwrap_err().to_string()
+    start_check(host, Path::new(DRIVER), Path::new(STORE))
+        .unwrap_err()
+        .to_string()
 }
 
 /// Asserts that a host that meets every point of the check passes, and that the result names
@@ -101,7 +115,7 @@ fn fails(host: &Host) -> String {
 /// hands the runtime another cgroup than the one the crun runtime makes its leases in.
 #[test]
 fn a_host_that_meets_every_point_passes_and_names_the_leases_cgroup() {
-    let passed = start_check(&good(), Path::new(STORE)).unwrap();
+    let passed = start_check(&good(), Path::new(DRIVER), Path::new(STORE)).unwrap();
     assert_eq!(
         passed,
         Passed {
@@ -243,7 +257,56 @@ fn a_manifest_or_binary_that_does_not_match_fails_its_check() {
         &manifest,
         &format!("{{\"firecracker\": \"{upper}\", \"jailer\": \"{EMPTY}\", \"extra\": 1}}"),
     );
-    assert!(start_check(&host, Path::new(STORE)).is_ok());
+    assert!(start_check(&host, Path::new(DRIVER), Path::new(STORE)).is_ok());
+}
+
+/// Asserts that a host without the driver, without the guest image's manifest or with one that
+/// does not name an image, or without the kernel or the root disk, fails the `driver` or
+/// `image` check, each naming the missing file and the package that installs it. Catches an
+/// agent that exits at every start of its unit when its flags are on before its payload is
+/// installed, and one that offers VMs it cannot boot.
+#[test]
+fn a_missing_payload_file_fails_its_check_naming_the_file() {
+    let mut host = good();
+    host.remove(DRIVER);
+    assert_eq!(
+        fails(&host),
+        "driver: /usr/bin/js-vmm is missing: --vm-driver names the js-vmm binary, which the \
+         js-vm-payload package installs"
+    );
+
+    let manifest = format!("{STORE}/base/manifest.json");
+    let mut host = good();
+    host.remove(&manifest);
+    assert_eq!(
+        fails(&host),
+        "image: /store/base/manifest.json cannot be read: not found; the js-vm-payload package \
+         installs the guest image there"
+    );
+    host.put(&manifest, "{}");
+    assert_eq!(
+        fails(&host),
+        "image: /store/base/manifest.json: not an image manifest: missing field `name` at line 1 \
+         column 2"
+    );
+    host.put(&manifest, "{\"name\": \"Guest\"}");
+    assert_eq!(
+        fails(&host),
+        "image: /store/base/manifest.json: the name of a guest image must be 1 to 56 bytes of \
+         a-z, 0-9, dot, underscore and dash, starting with a letter or digit"
+    );
+
+    for name in IMAGE_FILES {
+        let mut host = good();
+        host.remove(&format!("{STORE}/base/{name}"));
+        assert_eq!(
+            fails(&host),
+            format!(
+                "image: /store/base/{name} is missing: the js-vm-payload package installs the \
+                 guest image there"
+            )
+        );
+    }
 }
 
 /// Asserts that a host whose user database cannot be read, has no `jsvm`, has one with a
@@ -290,18 +353,33 @@ fn a_firecracker_cgroup_at_the_root_fails_its_check() {
     );
 }
 
-/// Asserts that the checks run in the order the design lists them: a host that fails two of
-/// them reports the first. Catches a log line that names a later check while an earlier one
+/// Asserts that the checks run in the order the design lists them: a host that fails several of
+/// them reports the first, and once that is fixed the next (`kvm`, `driver`, `image`, `jailer`,
+/// `user`). Catches a log line that names a later check while an earlier one
 /// also fails, which a fix of the named one would not clear.
 #[test]
 fn the_first_failing_check_is_the_one_reported() {
     let mut host = good();
     host.kvm = Ok(1);
+    host.remove(DRIVER);
+    host.remove(&format!("{STORE}/base/vmlinux"));
+    host.remove(&format!("{STORE}/bin/jailer"));
     host.remove("/etc/passwd");
     host.present.insert(PathBuf::from("/cg/firecracker"));
-    assert!(fails(&host).starts_with("kvm: "));
+    let mut order = vec![fails(&host)];
     host.kvm = Ok(KVM_API_VERSION);
-    assert!(fails(&host).starts_with("user: "));
+    order.push(fails(&host));
+    host.put(DRIVER, "js-vmm");
+    order.push(fails(&host));
+    host.put(&format!("{STORE}/base/vmlinux"), "vmlinux");
+    order.push(fails(&host));
+    host.put(&format!("{STORE}/bin/jailer"), "");
+    order.push(fails(&host));
+    let checks: Vec<&str> = order
+        .iter()
+        .map(|line| line.split(':').next().unwrap_or_default())
+        .collect();
+    assert_eq!(checks, ["kvm", "driver", "image", "jailer", "user"]);
 }
 
 /// Asserts that a failure prints as its check, a colon and the reason, which the agent's log
