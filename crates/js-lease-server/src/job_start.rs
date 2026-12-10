@@ -80,6 +80,11 @@ pub(crate) enum Unsendable {
         "the job names layers, mounts or host ports and the host does not report layered-rootfs"
     )]
     RootfsNotReported,
+    /// The job runs in a VM (`spec.vm`) and names mounts, and the host's hello did not report
+    /// `vm-mounts`; an agent that does not report it would refuse the start or run the guest
+    /// without the job's trees, so it is never sent such a job.
+    #[error("the job runs in a VM with mounts and the host does not report vm-mounts")]
+    VmMountsNotReported,
     /// The job requires the capability of a node-local mount provider (`mount-provider.<name>`,
     /// from a layer or a mount that names the provider) and the host's hello did not report it;
     /// an agent without the provider cannot make the tree, and one from before provider
@@ -175,7 +180,9 @@ impl StartClasses<'_> {
 ///
 /// A job that runs on the machine itself is sent only to a host whose agent reported
 /// `host-jobs` ([`BeatContext::host_jobs`]), and one with layers, mounts or host ports only to
-/// a host whose agent reported `layered-rootfs` ([`BeatContext::layered_rootfs`]); a job that
+/// a host whose agent reported `layered-rootfs` ([`BeatContext::layered_rootfs`]), and a VM job
+/// with mounts only to a host whose agent reported `vm-mounts` ([`BeatContext::vm_mounts`]),
+/// its mounts carried in the start's `mounts` as a container job's are; a job that
 /// requires a `mount-provider.<name>` capability is sent only to a host whose agent reported
 /// each such key ([`BeatContext::mount_providers`]); a job that names an Xcode build (the
 /// capability `xcode`) is sent only to a host whose agent listed that build
@@ -232,6 +239,9 @@ pub(crate) fn start_of(
     }
     if spec.uses_layered_rootfs() & !context.layered_rootfs {
         return Err(Unsendable::RootfsNotReported);
+    }
+    if spec.uses_vm_mounts() & !context.vm_mounts {
+        return Err(Unsendable::VmMountsNotReported);
     }
     let unreported = spec
         .constraints

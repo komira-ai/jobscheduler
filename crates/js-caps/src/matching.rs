@@ -12,6 +12,7 @@
 //! | `os`, `os_image`, `cpu.model`, `page_size`, `gpu.kind` | exact |
 //! | `exec` | exact, and a mode name: `container` or `sandbox-exec` |
 //! | `layered-rootfs` | exact: a job with layers, mounts or host ports asks for `true` |
+//! | `vm-mounts` | exact: a VM job with mounts asks for `true` |
 //! | `fuse-device`, `fuse-jobs`, `fuse-uring` | exact: a job that needs the FUSE device asks for `true` (`fuse-device` for the device alone, `fuse-uring` for FUSE over io_uring) |
 //! | `unix-sockets`, `local-mounts` | exact: a native job that asks for Unix sockets below its run directory, or to mount a file system there, asks for `true` |
 //! | `mount-provider.<name>` | exact: a job with a layer or a mount from the provider `<name>` asks for `true` |
@@ -112,7 +113,7 @@ impl fmt::Display for Consumable {
 }
 
 /// Keys compared as exact strings.
-const EXACT_KEYS: [&str; 12] = [
+const EXACT_KEYS: &[&str] = &[
     "os",
     "os_image",
     "cpu.model",
@@ -121,6 +122,7 @@ const EXACT_KEYS: [&str; 12] = [
     crate::host::EXEC,
     crate::host::LAYERED_ROOTFS,
     crate::host::LOCAL_MOUNTS,
+    crate::host::VM_MOUNTS,
     crate::host::FUSE_DEVICE,
     crate::host::FUSE_JOBS,
     crate::host::FUSE_URING,

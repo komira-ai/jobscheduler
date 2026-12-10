@@ -131,3 +131,89 @@ async fn a_resubmit_with_another_image_is_a_conflict() {
     assert_eq!(again.id, "same");
     assert_eq!(rows(&writes.jobs), 1);
 }
+
+/// The VM job `id` of [`vm_job`] with a provider's tree as a `READ_ONLY` mount and a put
+/// directory as its `READ_WRITE` mount, copying out `/work/out/pack`.
+fn mounted_vm_job(id: &str) -> v1::JobSpec {
+    let tree = v1::Mount {
+        source: Some(v1::mount::Source::Provider(v1::ProviderSource {
+            provider: "tierstore".to_owned(),
+            r#ref: "tree-1".to_owned(),
+        })),
+        target: "/work/src".to_owned(),
+        ..v1::Mount::default()
+    };
+    let put = v1::Mount {
+        source: Some(v1::mount::Source::HostPath("/srv/put".to_owned())),
+        target: "/work/out".to_owned(),
+        mode: v1::MountMode::ReadWrite.into(),
+        ..v1::Mount::default()
+    };
+    v1::JobSpec {
+        mounts: vec![tree, put],
+        vm: Some(v1::VmSpec {
+            image: guest("c"),
+            outputs: vec!["/work/out/pack".to_owned()],
+        }),
+        ..vm_job(id, &guest("c"))
+    }
+}
+
+/// Asserts admission of a VM job with mounts over the registry's hosts: while no host reports
+/// `vm-mounts` as `true` (one reports nothing, one `false`, one only `layered-rootfs` and the
+/// provider) it is refused `no-capable-host` over both transports and nothing is recorded,
+/// while the same VM job without mounts is admitted; once a host reports `vm-mounts` and the
+/// provider it is recorded as queued, its mounts kept and `vm-mounts=true` among its
+/// capabilities, not `layered-rootfs`. Catches a VM job with mounts queued where no host can
+/// make them, and one refused where a host can.
+#[tokio::test]
+async fn a_vm_job_with_mounts_is_admitted_only_when_a_host_reports_vm_mounts() {
+    let mut rig = clocked_rig("submit_vm_mounts", false, NEVER);
+    let writes = served(&rig).await;
+    let refused = (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({ "error": "no-capable-host" }),
+    );
+    let host = |value: Option<&str>, layered: bool| {
+        let mut capabilities = json!({
+            "per-job": "true",
+            "arch": "x86_64",
+            "mount-provider.tierstore": "true",
+        });
+        if let Some(value) = value {
+            capabilities["vm-mounts"] = json!(value);
+        }
+        if layered {
+            capabilities["layered-rootfs"] = json!("true");
+        }
+        capabilities
+    };
+    rig.register_with("host-a", host(None, false));
+    rig.register_with("host-b", host(Some("false"), false));
+    rig.register_with("host-c", host(None, true));
+    for via in Via::BOTH {
+        let answer = writes.submit(via, &mounted_vm_job("vm-m")).await;
+        assert_eq!(answer.unwrap_err(), refused, "{via:?}");
+    }
+    assert_eq!(rows(&rig.jobs), 0);
+    let plain = writes
+        .submit(Via::Json, &vm_job("vm-p", &guest("c")))
+        .await
+        .unwrap();
+    assert_eq!(plain.state(), v1::JobState::Queued);
+    rig.register_with("host-d", host(Some("true"), false));
+    for (at, via) in Via::BOTH.into_iter().enumerate() {
+        let named = format!("vm-m{at}");
+        let made = writes.submit(via, &mounted_vm_job(&named)).await.unwrap();
+        assert_eq!(made.state(), v1::JobState::Queued, "{via:?}");
+        let stored = writes.jobs.get_job(&id(&named)).unwrap().unwrap();
+        assert_eq!(stored.spec.mounts.len(), 2, "{via:?}");
+        let capabilities = &stored.spec.constraints.capabilities;
+        assert_eq!(
+            capabilities.get("vm-mounts").map(String::as_str),
+            Some("true")
+        );
+        assert!(!capabilities.contains_key("layered-rootfs"), "{via:?}");
+    }
+    assert_eq!(rows(&rig.jobs), 3);
+}

@@ -260,10 +260,19 @@ pub struct JobSpec {
 
 impl JobSpec {
     /// Whether the job names layers, mounts or host ports, so that only a host that reports
-    /// `layered-rootfs` may be sent it.
+    /// `layered-rootfs` may be sent it. The mounts of a VM job do not count: its guest makes
+    /// them, and it asks for `vm-mounts` instead ([`Self::uses_vm_mounts`]).
     #[must_use]
     pub fn uses_layered_rootfs(&self) -> bool {
-        !(self.layers.is_empty() & self.mounts.is_empty() & self.host_ports.is_empty())
+        let mounts = self.mounts.is_empty() | self.vm.is_some();
+        !(self.layers.is_empty() & mounts & self.host_ports.is_empty())
+    }
+
+    /// Whether the job runs in a VM and names mounts, so that only a host that reports
+    /// `vm-mounts` may be sent it (`docs/design/vm-leases-linux.md`, section 9).
+    #[must_use]
+    pub fn uses_vm_mounts(&self) -> bool {
+        self.vm.is_some() & !self.mounts.is_empty()
     }
 
     /// Whether `self`, a stored job, and `submitted` are the same job (design section 5.3,

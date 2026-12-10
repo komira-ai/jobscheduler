@@ -37,6 +37,7 @@ use tracing::warn;
 use crate::admit::{
     reported_mount_providers, reported_os, reported_vm_images, reported_xcodes,
     reports_dispatch_poll, reports_egress_target, reports_host_jobs, reports_layered_rootfs,
+    reports_vm_mounts,
 };
 use crate::agents::Agents;
 use crate::held_beat::Watch;
@@ -97,6 +98,7 @@ pub(super) struct Inputs {
     pub(super) ceiling: NetworkCeiling,
     pub(super) host_jobs: bool,
     pub(super) layered_rootfs: bool,
+    pub(super) vm_mounts: bool,
     pub(super) mount_providers: Vec<String>,
     pub(super) xcodes: Vec<String>,
     pub(super) vm_images: Vec<VmImage>,
@@ -137,6 +139,7 @@ impl Inputs {
             ceiling: NetworkCeiling::from_capabilities(capabilities).unwrap_or_default(),
             host_jobs: reports_host_jobs(capabilities),
             layered_rootfs: reports_layered_rootfs(capabilities),
+            vm_mounts: reports_vm_mounts(capabilities),
             mount_providers: reported_mount_providers(capabilities),
             xcodes: reported_xcodes(capabilities),
             vm_images: reported_vm_images(capabilities),
@@ -160,6 +163,7 @@ impl Inputs {
             ceiling: &self.ceiling,
             host_jobs: self.host_jobs,
             layered_rootfs: self.layered_rootfs,
+            vm_mounts: self.vm_mounts,
             mount_providers: &self.mount_providers,
             xcodes: &self.xcodes,
             vm_images: &self.vm_images,

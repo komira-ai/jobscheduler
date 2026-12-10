@@ -55,6 +55,7 @@ fn demand(need: Option<AcceleratorNeed>) -> Demand {
         network: Default::default(),
         host_ports: Vec::new(),
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: Vec::new(),
     }
 }

@@ -54,6 +54,7 @@ fn spec() -> SubmitSpec {
         network: JobNetwork::None,
         host_ports: Vec::new(),
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: Vec::new(),
     };
     SubmitSpec::new(
