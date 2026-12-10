@@ -5,7 +5,8 @@
 //! and a request is placed by the capabilities the hosts reported. A pool without the
 //! setting (an agent or joined pool) places every host on its own shape, as before, but for
 //! the keys its agent reports in every pool: its accelerators, `os_version`, its memory cap,
-//! a VM host's slots and guest image (`vm.slots`, `vm.image`), and
+//! a VM host's slots and guest image (`vm.slots`, `vm.image`) and whether it makes a VM job's
+//! mounts (`vm-mounts`), and
 //! a native job's Unix sockets and mounts (`unix-sockets`, `local-mounts`: the job API's
 //! `spec.native`), so a job that asks for them is placed on a Mac of a joined pool, as the
 //! farm's Macs are (`crates/js-blackbox/farm/pool-mac.toml`), whose agent reported both, and
@@ -16,7 +17,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use js_caps::{FLAG_SET, LOCAL_MOUNTS, UNIX_SOCKETS};
+use js_caps::{FLAG_SET, LOCAL_MOUNTS, UNIX_SOCKETS, VM_MOUNTS};
 use js_registry::{Placer, PoolConfig, Registry};
 use js_types::{ExecMode, HostId, ProviderId, Request, Resources, Shape};
 use js_types::{ManualClock, Timestamp};
@@ -154,6 +155,42 @@ fn the_vm_slots_and_image_a_hello_reported_reach_the_placer_in_a_pool_that_does_
         lines[0].ends_with(&format!("vm.image={image},vm.slots=2")),
         "{lines:?}"
     );
+}
+
+/// Asserts that the placer is told the `vm-mounts` a host's hello reported, in a pool that does
+/// not place by hello as well as in one that does, beside its VM slots and image, and that a
+/// pool's own `vm-mounts` is dropped for a host whose hello did not report it. Catches a VM host
+/// of a joined pool told to the placer without the key, so that no VM job with mounts is ever
+/// placed on it, and a pool's setting standing in for what the agent can make.
+#[test]
+fn the_vm_mounts_a_hello_reported_reach_the_placer_in_a_pool_that_does_not_place_by_hello() {
+    let image = format!("base@sha256:{}", "ab".repeat(32));
+    let mut said = hello("a");
+    said.capabilities.insert("vm.slots".into(), "2".into());
+    said.capabilities.insert("vm.image".into(), image.clone());
+    said.capabilities.insert(VM_MOUNTS.into(), FLAG_SET.into());
+    let reported = format!("vm-mounts=true,vm.image={image},vm.slots=2");
+    let name = ProviderId::new("builders").unwrap();
+    let told = Arc::new(Shapes::default());
+    let (registry, _) = told_by(PoolConfig::new(name.clone(), class(), floor(), 4), &told);
+    say(&registry, &said);
+    assert_eq!(told.said(), [format!("up a 8000 {reported}")]);
+
+    let told = Arc::new(Shapes::default());
+    let (registry, _) = told_by(by_hello(), &told);
+    say(&registry, &said);
+    let lines = told.said();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].ends_with(&reported), "{lines:?}");
+
+    let promised = Shape::new(
+        floor().resources().clone(),
+        BTreeMap::from([(VM_MOUNTS.to_owned(), FLAG_SET.to_owned())]),
+    );
+    let told = Arc::new(Shapes::default());
+    let (registry, _) = told_by(PoolConfig::new(name, class(), promised, 4), &told);
+    say(&registry, &hello("a"));
+    assert_eq!(told.said(), ["up a 8000 "]);
 }
 
 /// Catches: the reported value written over the pool's where both name a key (a pool that

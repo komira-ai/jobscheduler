@@ -150,6 +150,7 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
         network: Reach::Open,
         host_ports: vec![8080],
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: Vec::new(),
     };
     let expected = Valid {

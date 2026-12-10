@@ -18,6 +18,7 @@
 //! | [`BUNDLE`] | the held bundle manifest digests, `sha256:<hex>`, comma-separated | the agent has a bundle store and holds at least one bundle |
 //! | [`BUNDLE_ROOT`] | the absolute path of the bundle store | the agent has a bundle store |
 //! | [`LAYERED_ROOTFS`] | [`FLAG_SET`] | the agent reads a job start's layers, mounts and host ports, and its runtime and kernel can make them (or refuse by name what they cannot) |
+//! | [`VM_MOUNTS`] | [`FLAG_SET`] | the agent runs VM jobs and makes a VM job's mounts in its guest: each `READ_ONLY` mount an inputs disk, the `READ_WRITE` mount the place its outputs are copied to |
 //! | [`FULL_DISK_ACCESS`] | `granted`, `not-granted` or `undetermined` | the agent runs native jobs on a Mac and found at start whether it holds Full Disk Access; only `granted` runs native jobs |
 //! | [`FUSE_DEVICE`] | [`FLAG_SET`] | the agent gives a contained job that asks for it the FUSE device alone, no capability (`--allow-fuse-device`), its kernel is at least 4.18, and `/dev/fuse` is the kernel's FUSE device (char 10:229) |
 //! | [`FUSE_JOBS`] | [`FLAG_SET`] | the agent runs contained jobs that ask for FUSE (`--allow-fuse-jobs`), its kernel is at least 6.14, and `/dev/fuse` is the kernel's FUSE device (char 10:229) |
@@ -26,10 +27,10 @@
 //! | [`XCODE`] | the builds of the Xcodes installed in `/Applications` that answered the agent's survey, ascending, comma-separated | the agent runs on macOS and at least one Xcode is ready |
 //! | [`UNIX_SOCKETS`] | [`FLAG_SET`] | the agent runs native jobs on a Mac and its `--native-network` ceiling is loopback or above, so it can give a job Unix sockets below the run's own directory |
 //! | [`LOCAL_MOUNTS`] | [`FLAG_SET`] | the agent runs native jobs on a Mac, which can allow a job to mount a file system below its own run directory and unmounts it when the run ends |
-//! | `mount-provider.<name>` ([`mount_provider_key`]) | [`FLAG_SET`] | the agent reports layered rootfs and was given the node-local provider `<name>` (`--mount-provider`) |
+//! | `mount-provider.<name>` ([`mount_provider_key`]) | [`FLAG_SET`] | the agent reports layered rootfs or VM mounts and was given the node-local provider `<name>` (`--mount-provider`) |
 //!
 //! A job request may require [`EXEC`] (the same mode), [`DISK_GIB`] (at least that
-//! much free disk), [`LAYERED_ROOTFS`], [`FUSE_DEVICE`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
+//! much free disk), [`LAYERED_ROOTFS`], [`VM_MOUNTS`], [`FUSE_DEVICE`], [`FUSE_JOBS`], [`FUSE_URING`], a `mount-provider.<name>` key (the same
 //! value), [`XCODE`] (one build the host has), [`OS_VERSION`] (at least that major
 //! version), [`UNIX_SOCKETS`] and [`LOCAL_MOUNTS`]; see [`crate::Request`]. The provider keys are a family, not names, so they are
 //! not among [`DETECTED_KEYS`]: [`is_mount_provider_key`] says whether a key is one.
@@ -144,6 +145,16 @@ pub const GPU_PASSTHROUGH: &str = "gpu-passthrough";
 /// exactly.
 pub const LAYERED_ROOTFS: &str = "layered-rootfs";
 
+/// The capability key of an agent that runs a VM job's `mounts` (`js_agent_wire::JobStartSpec`
+/// of the kind `vm`) in its guest: each `READ_ONLY` mount an inputs disk of the VM, the one
+/// `READ_WRITE` mount the place the job's outputs are copied to after the guest exits
+/// (`docs/design/vm-leases-linux.md`, section 9). Its value is [`FLAG_SET`]. An agent without it
+/// refuses a VM start with mounts, so a VM job that names any is placed only on a host that
+/// reports this key, and its start is sent only there; such a job does not ask for
+/// [`LAYERED_ROOTFS`], since the guest makes its mounts, not the agent's container runtime. A
+/// request compares it exactly.
+pub const VM_MOUNTS: &str = "vm-mounts";
+
 /// The capability key of an agent that gives a contained job the FUSE device alone
 /// (`--allow-fuse-device`): `/dev/fuse` and its device rule, no capability and the job's usual
 /// seccomp filter, so the job mounts FUSE from a user namespace it makes itself. Its value is
@@ -206,6 +217,7 @@ pub const DETECTED_KEYS: &[&str] = &[
     BUNDLE,
     BUNDLE_ROOT,
     LAYERED_ROOTFS,
+    VM_MOUNTS,
     FUSE_DEVICE,
     FUSE_JOBS,
     FUSE_URING,

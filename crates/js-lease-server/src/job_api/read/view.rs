@@ -34,7 +34,8 @@
 //! - The record keeps every mode, propagation and protocol of a job's mounts and host ports
 //!   in its explicit form, and every host port's job port, as a submit recorded them: they are
 //!   shown so, never unspecified and never absent. An absent `sub_path` is shown empty. The
-//!   `layered-rootfs` capability a submit records beside them has no field and is not shown.
+//!   `layered-rootfs` capability a submit records beside them, and the `vm-mounts` capability it
+//!   records for a VM job's mounts, have no field and are not shown.
 //! - The record keeps the agent's code of a start it refused: it is the job's
 //!   `start_failure_detail`, empty for every other job.
 //! - The record keeps why a job was lost when its end recorded a cause (a host silent past the

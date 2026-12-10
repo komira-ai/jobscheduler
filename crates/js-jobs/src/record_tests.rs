@@ -210,3 +210,37 @@ fn a_capacity_has_room_for_a_booking_only_when_every_axis_fits() {
         "a sum that overflows is no room"
     );
 }
+
+/// Asserts, over every mix of layers, mounts and host ports, each with and without a VM, which
+/// host key a job's start needs: `layered-rootfs` for layers, host ports, or a container job's
+/// mounts, and `vm-mounts` for a VM job's mounts alone, so a VM job with mounts and a host
+/// port needs both and a VM job with none needs neither. Catches a VM job's mounts sent only
+/// to a host with a container runtime's layered root, and the key asked of a VM job that names
+/// no mount.
+#[test]
+fn a_vm_job_s_mounts_need_vm_mounts_and_every_other_root_field_a_layered_root() {
+    let image = js_types::VmImage::of("guest", &"c".repeat(64)).expect("an image");
+    for vm in [false, true] {
+        for named in 0..8_u8 {
+            let (layers, mounts, ports) = (named & 1 != 0, named & 2 != 0, named & 4 != 0);
+            let mut spec = crate::suite::full_spec();
+            if !layers {
+                spec.layers.clear();
+            }
+            if !mounts {
+                spec.mounts.clear();
+            }
+            if !ports {
+                spec.host_ports.clear();
+            }
+            spec.vm = vm.then(|| VmJob {
+                image: image.clone(),
+                outputs: Vec::new(),
+            });
+            let case = format!("vm {vm} layers {layers} mounts {mounts} ports {ports}");
+            let layered = layers | ports | (mounts & !vm);
+            assert_eq!(spec.uses_layered_rootfs(), layered, "{case}");
+            assert_eq!(spec.uses_vm_mounts(), mounts & vm, "{case}");
+        }
+    }
+}

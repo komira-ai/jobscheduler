@@ -151,8 +151,12 @@ message JobFile {
 // (docs/design/vm-leases-linux.md, section 1.1). The guest runs the job's command and args as
 // root; its CPUs are Needs.cpu_millis rounded up to whole CPUs, and its memory is
 // Needs.memory_bytes, the whole booking (guest memory and the VM's own overhead together). A
-// VM has no network device and no GPU. A job of runtime vm names a command and no mounts (the
-// guest's input disk is later work).
+// VM has no network device and no GPU. A job of runtime vm names a command. Its mounts
+// (JobSpec.mounts) are made in the guest (docs/design/vm-leases-linux.md, section 9.2): at most
+// eight READ_ONLY mounts, each an inputs disk of its own, and at most one READ_WRITE mount, the
+// put mount its outputs are copied to; no COPY_ON_WRITE mount and no target at or below /inputs
+// or /outputs, each refused naming the mount's field. A job with mounts is placed only on a host
+// that reports vm-mounts.
 message VmSpec {
   // The guest image: NAME@sha256:HEX, NAME 1 to 56 bytes of a-z, 0-9, dot, underscore and
   // dash starting with a letter or digit, HEX the 64 lower-case hex digits of the SHA-256 of
@@ -161,8 +165,10 @@ message VmSpec {
   // start image-unavailable. Refused naming spec.vm.image otherwise.
   string image = 1;
   // The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64.
-  // Refused naming spec.vm.outputs otherwise. Empty: none. Recorded and echoed; the copy
-  // itself is later work, and no output is copied yet.
+  // Refused naming spec.vm.outputs otherwise. Empty: none. A host that reports vm-mounts copies
+  // each output below the target of the job's READ_WRITE mount into that mount after the guest
+  // exits, and names one it does not copy (missing, not a regular file, or not below that
+  // target) in the finding outputs-failed; the service does not refuse such an output.
   repeated string outputs = 2;
 }
 

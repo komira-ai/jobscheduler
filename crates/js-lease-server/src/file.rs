@@ -761,6 +761,7 @@ impl Elastic<'_> {
             network: Default::default(),
             host_ports: Vec::new(),
             layered_rootfs: false,
+            vm_mounts: false,
             mount_providers: Vec::new(),
         };
         let shape = Shape::new(resources, BTreeMap::new());

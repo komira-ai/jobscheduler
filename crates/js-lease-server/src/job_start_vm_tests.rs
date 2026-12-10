@@ -24,11 +24,22 @@ fn vm_records() -> (JobRecord, AllocationRecord) {
 }
 
 /// The start of `job` for `allocation` to `host-a`, whose agent reports the guest images
-/// `reported`.
+/// `reported` and neither `layered-rootfs` nor `vm-mounts`.
 fn build_vm(
     job: &JobRecord,
     allocation: &AllocationRecord,
     reported: &[VmImage],
+) -> Result<js_agent_wire::JobStartSpec, Unsendable> {
+    build_vm_on(job, allocation, reported, (false, false))
+}
+
+/// The start of `job` for `allocation` to `host-a`, whose agent reports the guest images
+/// `reported`, and `layered-rootfs` and `vm-mounts` as `(layered_rootfs, vm_mounts)` say.
+fn build_vm_on(
+    job: &JobRecord,
+    allocation: &AllocationRecord,
+    reported: &[VmImage],
+    (layered_rootfs, vm_mounts): (bool, bool),
 ) -> Result<js_agent_wire::JobStartSpec, Unsendable> {
     let host = HostId::new("host-a").unwrap();
     start_of(
@@ -43,7 +54,8 @@ fn build_vm(
             logs: None,
             polls_dispatch: false,
             metrics: &NoMetrics,
-            layered_rootfs: false,
+            layered_rootfs,
+            vm_mounts,
             mount_providers: &[],
             xcodes: &[],
             vm_images: reported,
@@ -108,4 +120,41 @@ fn a_container_job_starts_as_an_action_with_no_kind_on_the_wire() {
         let wire = serde_json::to_value(&start).unwrap();
         assert!(wire.get("kind").is_none());
     }
+}
+
+/// A VM job with a `READ_ONLY` mount and its put mount is sent only to a host whose agent
+/// reported `vm-mounts`, whether or not it reported `layered-rootfs`, and its start carries
+/// the mounts as given; with neither key, or `layered-rootfs` alone, it is
+/// [`Unsendable::VmMountsNotReported`], with the text the log and the start timeout show. A VM
+/// job without mounts needs neither key, and a container job's mounts still need
+/// `layered-rootfs` and not `vm-mounts`. Catches a VM job's mounts sent to an agent that cannot
+/// make them in its guest, and a container runtime's layered root taken for it.
+#[test]
+fn a_vm_job_with_mounts_is_sent_only_to_a_host_that_reports_vm_mounts() {
+    let (mut job, allocation) = vm_records();
+    let mut put = mount_of("/srv/put", "/work/out");
+    put.mode = MountMode::ReadWrite;
+    job.spec.mounts = vec![mount_of("/srv/tree", "/work/src"), put];
+    let held = [guest()];
+    for reports in [(false, false), (true, false)] {
+        let refused = build_vm_on(&job, &allocation, &held, reports);
+        assert_eq!(refused, Err(Unsendable::VmMountsNotReported), "{reports:?}");
+    }
+    for reports in [(false, true), (true, true)] {
+        let start = build_vm_on(&job, &allocation, &held, reports).unwrap();
+        assert_eq!(start.kind, StartKind::Vm, "{reports:?}");
+        assert_eq!(start.mounts, job.spec.mounts, "{reports:?}");
+        assert!(start.layers.is_empty(), "{reports:?}");
+    }
+    assert_eq!(
+        Unsendable::VmMountsNotReported.to_string(),
+        "the job runs in a VM with mounts and the host does not report vm-mounts"
+    );
+    let (plain, _) = vm_records();
+    assert!(build_vm_on(&plain, &allocation, &held, (false, false)).is_ok());
+    let (mut container, allocation) = records();
+    container.spec.mounts = vec![mount_of("/srv/tree", "/work/src")];
+    let refused = build_vm_on(&container, &allocation, &[], (false, true));
+    assert_eq!(refused, Err(Unsendable::RootfsNotReported));
+    assert!(build_vm_on(&container, &allocation, &[], (true, false)).is_ok());
 }

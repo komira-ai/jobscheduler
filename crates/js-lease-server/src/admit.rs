@@ -17,7 +17,7 @@ use js_agent_wire::{
     DISPATCH_CAPABILITY, EGRESS_TARGET_CAPABILITY, HELD_BEAT_CAPABILITY, HOST_JOBS_CAPABILITY,
     LOAD_ADMISSION_CAPABILITY, SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
-use js_caps::{FLAG_SET, LAYERED_ROOTFS, XCODE, is_mount_provider_key};
+use js_caps::{FLAG_SET, LAYERED_ROOTFS, VM_MOUNTS, XCODE, is_mount_provider_key};
 use js_elastic::CapacityProvider;
 use js_jobs::{Isolation, ScaleMark};
 use js_registry::{HostMark, HostState as RegistryState, HostView as RegistryView, Registry};
@@ -199,6 +199,12 @@ pub(crate) fn reports_dispatch_poll(capabilities: &BTreeMap<String, String>) -> 
 /// mounts and host ports ([`LAYERED_ROOTFS`] is exactly [`FLAG_SET`]).
 pub(crate) fn reports_layered_rootfs(capabilities: &BTreeMap<String, String>) -> bool {
     capabilities.get(LAYERED_ROOTFS).map(String::as_str) == Some(FLAG_SET)
+}
+
+/// Whether `capabilities`, those a host's hello reported, say its agent makes a VM job's mounts
+/// in its guest ([`VM_MOUNTS`] is exactly [`FLAG_SET`]).
+pub(crate) fn reports_vm_mounts(capabilities: &BTreeMap<String, String>) -> bool {
+    capabilities.get(VM_MOUNTS).map(String::as_str) == Some(FLAG_SET)
 }
 
 /// The value a host's agent reports [`EGRESS_TARGET_CAPABILITY`] with.
@@ -471,6 +477,30 @@ mod tests {
         }
         let host_jobs = BTreeMap::from([(HOST_JOBS_CAPABILITY.to_owned(), "true".to_owned())]);
         assert!(!reports_layered_rootfs(&host_jobs));
+    }
+
+    /// Asserts that a hello reports VM mounts only with the capability `vm-mounts` set to
+    /// exactly `true`: absent, `false`, another case, `1` or a padded value do not, and
+    /// `layered-rootfs=true` does not stand for it, nor it for `layered-rootfs`. Catches a host
+    /// that reports nothing, or only a container runtime's layered root, sent a VM job with
+    /// mounts.
+    #[test]
+    fn vm_mounts_is_reported_only_by_the_value_true() {
+        let said = |value: Option<&str>| {
+            let caps: BTreeMap<String, String> = value
+                .map(|value| (VM_MOUNTS.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+            reports_vm_mounts(&caps)
+        };
+        assert!(said(Some("true")));
+        for other in [None, Some("false"), Some("TRUE"), Some("1"), Some("true ")] {
+            assert!(!said(other), "{other:?}");
+        }
+        let layered = BTreeMap::from([(LAYERED_ROOTFS.to_owned(), "true".to_owned())]);
+        assert!(!reports_vm_mounts(&layered));
+        let mounted = BTreeMap::from([(VM_MOUNTS.to_owned(), "true".to_owned())]);
+        assert!(!reports_layered_rootfs(&mounted));
     }
 
     /// Asserts that a hello reports the egress class `target` only by the value `yes` under

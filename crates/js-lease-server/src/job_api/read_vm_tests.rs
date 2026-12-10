@@ -1,7 +1,10 @@
 //! What `GetJob` shows of a VM job (`read/view.rs`): its runtime and its `vm`, read over both
 //! transports by the rig of `read_tests.rs`.
 
-use js_jobs::{JobSpec, VmJob};
+use std::collections::BTreeMap;
+
+use js_agent_wire::{JobMount, MountMode, MountSource, Propagation};
+use js_jobs::{Constraints, JobSpec, VmJob};
 use js_proto::v1;
 use js_types::VmImage;
 
@@ -50,4 +53,59 @@ async fn get_job_shows_the_runtime_and_vm_of_a_vm_job() {
         .expect("a spec");
     assert_eq!(plain.runtime, i32::from(v1::Runtime::Unspecified));
     assert_eq!(plain.vm, None);
+}
+
+/// Asserts that a VM job recorded with mounts shows them as recorded, explicit, and that the
+/// `vm-mounts` capability the submit recorded beside them is shown in no field: its
+/// constraints read back as the defaults. Catches a requirement the server adds for itself
+/// that leaks into the constraints a client reads, which a resubmit of the shown job would then
+/// carry as its own.
+#[tokio::test]
+async fn the_vm_mounts_capability_of_a_vm_job_is_not_shown() {
+    let clock = clock();
+    let rig = Rig::over(over_fake(&clock), clock).await;
+    let image = format!("guest@sha256:{}", "c".repeat(64));
+    let put = JobMount {
+        source: MountSource::HostPath {
+            path: "/srv/put".to_owned(),
+        },
+        target: "/work/out".to_owned(),
+        mode: MountMode::ReadWrite,
+        sub_path: None,
+        no_exec: false,
+        propagation: Propagation::Private,
+    };
+    queue(
+        &rig.jobs,
+        "vm-m",
+        JobSpec {
+            image: None,
+            vm: Some(VmJob {
+                image: VmImage::parse(&image).unwrap(),
+                outputs: vec!["/work/out/pack".to_owned()],
+            }),
+            constraints: Constraints {
+                capabilities: BTreeMap::from([("vm-mounts".to_owned(), "true".to_owned())]),
+                ..Constraints::default()
+            },
+            mounts: vec![put],
+            ..spec(&[])
+        },
+    );
+    let shown = rig
+        .get_job("vm-m")
+        .await
+        .expect("read")
+        .spec
+        .expect("a spec");
+    assert_eq!(shown.constraints, Some(v1::Constraints::default()));
+    let expected = v1::Mount {
+        source: Some(v1::mount::Source::HostPath("/srv/put".to_owned())),
+        target: "/work/out".to_owned(),
+        mode: v1::MountMode::ReadWrite.into(),
+        propagation: v1::MountPropagation::Private.into(),
+        ..v1::Mount::default()
+    };
+    assert_eq!(shown.mounts, [expected]);
+    assert!(!format!("{shown:?}").contains("vm-mounts"));
 }

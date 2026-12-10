@@ -25,6 +25,7 @@ fn wanted() -> Requirements {
         network: JobNetwork::None,
         host_ports: Vec::new(),
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: Vec::new(),
     }
 }
@@ -521,6 +522,40 @@ fn a_layered_job_is_capable_only_on_a_host_that_reports_layered_rootfs() {
         HOST
     );
     assert_eq!(can_ever_serve(&wanted(), &[silent], &[]), HOST);
+}
+
+/// Asserts that a VM job with mounts is capable only on a host that reports `vm-mounts=true`: a
+/// host that reports nothing, another value, or only `layered-rootfs=true` is not capable, and
+/// a pool with one that reports it admits through that host; a host that reports only
+/// `vm-mounts` is not capable for a container job's layered root. Catches admission that queues a VM job with mounts no host can
+/// be sent, and one key taken for the other.
+#[test]
+fn a_vm_job_with_mounts_is_capable_only_on_a_host_that_reports_vm_mounts() {
+    let mounted = Requirements {
+        vm_mounts: true,
+        ..wanted()
+    };
+    let silent = host("h1");
+    let other = advertising("h2", &[("vm-mounts", "false")]);
+    let layered_only = advertising("h3", &[("layered-rootfs", "true")]);
+    let reporting = advertising("h4", &[("vm-mounts", "true")]);
+    let lacking = [silent, other, layered_only.clone()];
+    assert_eq!(can_ever_serve(&mounted, &lacking, &[]), Admission::Refuse);
+    let mut pool = lacking.to_vec();
+    pool.push(reporting.clone());
+    assert_eq!(can_ever_serve(&mounted, &pool, &[]), HOST);
+    let layered = Requirements {
+        layered_rootfs: true,
+        ..wanted()
+    };
+    assert_eq!(
+        can_ever_serve(&layered, std::slice::from_ref(&reporting), &[]),
+        Admission::Refuse
+    );
+    assert_eq!(can_ever_serve(&layered, &[layered_only], &[]), HOST);
+    assert!(required(&mounted).contains_key("vm-mounts"));
+    assert!(!required(&mounted).contains_key("layered-rootfs"));
+    assert!(!required(&wanted()).contains_key("vm-mounts"));
 }
 
 /// Asserts that a job naming mount providers is capable only on a host that reports

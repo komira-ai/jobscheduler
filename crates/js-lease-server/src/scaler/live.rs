@@ -416,6 +416,7 @@ mod tests {
             network: js_types::JobNetwork::None,
             host_ports: Vec::new(),
             layered_rootfs: false,
+            vm_mounts: false,
             mount_providers: Vec::new(),
         }
     }
