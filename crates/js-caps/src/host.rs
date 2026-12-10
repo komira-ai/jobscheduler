@@ -144,6 +144,13 @@ pub const GPU_PASSTHROUGH: &str = "gpu-passthrough";
 /// exactly.
 pub const LAYERED_ROOTFS: &str = "layered-rootfs";
 
+/// The capability key of a Linux agent whose VM backend is on and whose VMs take a job's
+/// mounts: a VM start's read-only mounts reach the guest as disks of their own and its one
+/// read-write mount receives the declared outputs after the guest ends. Its value is
+/// [`FLAG_SET`]. An agent without it gives a VM job no mounts, so a VM job that names mounts
+/// is placed only on a host that reports this key.
+pub const VM_MOUNTS: &str = "vm-mounts";
+
 /// The capability key of an agent that gives a contained job the FUSE device alone
 /// (`--allow-fuse-device`): `/dev/fuse` and its device rule, no capability and the job's usual
 /// seccomp filter, so the job mounts FUSE from a user namespace it makes itself. Its value is

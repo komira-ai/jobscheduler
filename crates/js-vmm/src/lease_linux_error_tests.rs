@@ -10,7 +10,7 @@ use crate::lease_linux_fake::USER;
 /// Boots with the lease's cgroup and returns the failure of the boot.
 fn failed_boot(r: &Rig) -> String {
     r.cloned();
-    err_of(r.driver.boot(&r.vm, Rig::size(), Some(&Rig::cgroup())))
+    err_of(r.driver.boot(&r.vm, Rig::size(), Some(&Rig::cgroup()), &[]))
 }
 
 /// Asserts a pid file that cannot be read, here a directory in its place, is a failed stop
@@ -51,7 +51,7 @@ fn a_token_that_cannot_be_made_fails_the_boot() {
     let r = Rig::new();
     r.cloned();
     lock(&r.host().script).token_fails = true;
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert_eq!(err, "VM run-1: boot failed: a token: no entropy");
     assert!(!r.layout().jail().exists());
 }
@@ -64,7 +64,7 @@ fn a_chown_that_fails_fails_the_boot_and_names_the_file() {
     let r = Rig::new();
     r.cloned();
     lock(&r.host().script).chown_fails = Some(SEED);
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert_eq!(
         err,
         format!(
@@ -84,7 +84,7 @@ fn an_inputs_image_that_cannot_be_made_fails_the_boot() {
     let r = Rig::new();
     lock(&r.host().script).mkfs_fails = Some(INPUTS_IMAGE);
     r.cloned();
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert_eq!(
         err,
         "VM run-1: boot failed: make the inputs image: mkfs refused"
@@ -140,9 +140,9 @@ fn a_missing_or_blank_jailer_log_adds_nothing_to_the_error() {
     r.cloned();
     lock(&r.host().script).pid_file = false;
     let want = "VM run-1: boot failed: the jailer left no pid file";
-    assert_eq!(err_of(r.driver.boot(&r.vm, Rig::size(), None)), want);
+    assert_eq!(err_of(r.driver.boot(&r.vm, Rig::size(), None, &[])), want);
     std::fs::write(r.layout().run_file(JAILER_LOG), " \n\t\n").expect("log");
-    assert_eq!(err_of(r.driver.boot(&r.vm, Rig::size(), None)), want);
+    assert_eq!(err_of(r.driver.boot(&r.vm, Rig::size(), None, &[])), want);
 }
 
 /// Asserts a store whose path is not UTF-8 makes the jailer's command line fail with the

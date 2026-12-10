@@ -119,6 +119,7 @@ impl Lifecycle {
                 sizing: spec.sizing.clone().map(StartSizing::checked),
                 egress_class: spec.egress_class,
                 principal: spec.principal,
+                vm_outputs: spec.vm_outputs.clone(),
             };
             self.admit_and_start(&run, &given, received, events);
             // The start always leaves its job last, running or refused.

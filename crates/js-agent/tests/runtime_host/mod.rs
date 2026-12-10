@@ -295,6 +295,7 @@ impl RuntimeHost {
         let scratch = self.runs.join(run_id);
         at("make", &scratch, mkdir(&scratch, 0o700))?;
         Ok(RunSpec {
+            vm_outputs: Vec::new(),
             run_id: run_id.to_owned(),
             body: Body::Container {
                 image: self.image.clone(),

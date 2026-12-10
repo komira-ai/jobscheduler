@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use js_agent::crun::{CgroupSettings, CgroupSource, Seams};
-use js_agent::lifecycle::{RunHandle, Runtime, Status};
+use js_agent::lifecycle::{MountRoots, RunHandle, Runtime, Status};
 use js_agent::vm::check::CgroupPlace;
 use js_agent::vm::{
     Provision, VMM_ALLOWANCE_MIB, VmCgroups, VmPlatform, VmRuntime, VmSettings, with_vms,
@@ -20,7 +20,9 @@ use js_agent::vm::{
 use js_agent::{Machine as _, System};
 use js_agent_wire::refusal;
 use js_vm_lease::fake::{Call, FakeDriver};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, Step, VmDriver, VmError, VmMount, VmName, VmSize,
+};
 
 use super::{ended, spec, vm};
 use crate::jobs::fake::FakeMachine;
@@ -44,6 +46,7 @@ pub fn platform(dir: &Scratch) -> VmPlatform {
             parent: "/actions".to_owned(),
         }),
         store: None,
+        mounts: None,
     }
 }
 
@@ -138,8 +141,14 @@ impl VmDriver for Spy {
         }
         self.inner.clone_base(vm)
     }
-    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
-        self.inner.boot(vm, size, cgroup)
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        cgroup: Option<&Path>,
+        mounts: &[VmMount],
+    ) -> Result<(), VmError> {
+        self.inner.boot(vm, size, cgroup, mounts)
     }
     fn wait_ready(&self, vm: &VmName) -> Result<(), VmError> {
         self.inner.wait_ready(vm)
@@ -150,8 +159,13 @@ impl VmDriver for Spy {
     fn kill(&self, vm: &VmName) {
         self.inner.kill(vm);
     }
-    fn collect(&self, vm: &VmName, tail: usize) -> Result<Collected, VmError> {
-        self.inner.collect(vm, tail)
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail: usize,
+        copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError> {
+        self.inner.collect(vm, tail, copy)
     }
     /// Whether the stop fails is decided before the fake's stop, which may let a held command
     /// end: the VM's thread then stops it too, and must not take this stop's failure.
@@ -219,7 +233,8 @@ fn a_vm_run_has_a_lease_cgroup_without_memory_limits() {
             cpus: 2,
             memory_mib: 1025 - 64
         },
-        Some(lease.join("vmm"))
+        Some(lease.join("vmm")),
+        Vec::new()
     )));
     driver.finish(&vm("run-1"));
     let _ = rt.remove(&id);
@@ -280,7 +295,8 @@ fn a_booking_below_the_allowance_and_the_minimum_guest_is_refused() {
                 memory_mib: 256,
                 ..
             },
-            Some(_)
+            Some(_),
+            _
         )
     )));
     assert_eq!(ended(&mut rt, &driver, &id), super::runtime_exit(0));
@@ -493,6 +509,7 @@ fn the_platforms_slot_count_is_the_gate() {
         min_guest_mib: 0,
         cgroups: None,
         store: None,
+        mounts: None,
     };
     let mut rt = VmRuntime::with_platform(driver.clone(), platform);
     let ids: Vec<RunHandle> = ["a", "b", "c"]
@@ -663,7 +680,13 @@ fn the_vm_runtime_of_a_linux_host_is_made_from_its_provision() {
     let driver = Arc::new(FakeDriver::new().holding());
     let machine = FakeMachine::new().with_vms(&driver);
     let other = FakeRuntime::new(&Log::default(), &ManualClock::default());
-    let mut rt = with_vms(&machine, Some(&settings), Box::new(other)).unwrap();
+    let mut rt = with_vms(
+        &machine,
+        Some(&settings),
+        &MountRoots::default(),
+        Box::new(other),
+    )
+    .unwrap();
 
     let id = rt.create_and_start(&spec("run-1", &["x"])).unwrap();
     driver.wait_for(&vm("run-1"), Step::Exec);
@@ -674,7 +697,8 @@ fn the_vm_runtime_of_a_linux_host_is_made_from_its_provision() {
             cpus: 2,
             memory_mib: 1025 - VMM_ALLOWANCE_MIB
         },
-        Some(lease.join("vmm"))
+        Some(lease.join("vmm")),
+        Vec::new()
     )));
     let refused = rt.create_and_start(&spec("run-2", &["x"])).unwrap_err();
     assert_eq!(

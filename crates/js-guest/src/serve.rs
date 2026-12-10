@@ -47,6 +47,16 @@ pub(crate) fn root_allowed(is_linux: bool, root_guest: bool, vsock: bool) -> Res
     Ok(())
 }
 
+/// Whether `--workdir` may be given: only with `--vsock-port`, the Linux guest's dial. A Unix
+/// socket is served as on a Mac, where the command's working directory is in the inputs
+/// share.
+pub(crate) fn workdir_allowed(workdir: bool, vsock: bool) -> Result<(), String> {
+    if workdir && !vsock {
+        return Err("kbf-guest: --workdir is only for serve with --vsock-port".to_owned());
+    }
+    Ok(())
+}
+
 /// What `serve` was started with.
 #[derive(Clone, Debug)]
 pub(crate) struct ServeArgs {
@@ -58,6 +68,9 @@ pub(crate) struct ServeArgs {
     pub(crate) inputs: PathBuf,
     /// The outputs directory: a share, or the mount point of the outputs disk.
     pub(crate) outputs: PathBuf,
+    /// The directory of the command's working directory, apart from `inputs`, if the run has
+    /// one (the Linux guest's `/work`).
+    pub(crate) workdir: Option<PathBuf>,
     /// The block device to mount read-only at `inputs`, if the inputs are a disk.
     pub(crate) inputs_disk: Option<PathBuf>,
     /// The block device to format and mount at `outputs`, if the outputs are a disk.
@@ -141,10 +154,16 @@ pub(crate) fn bind(socket: &std::path::Path) -> Result<UnixListener, String> {
 }
 
 /// The agent for this boot.
-pub(crate) fn agent(token: [u8; TOKEN_LEN], inputs: PathBuf, outputs: PathBuf) -> Agent {
+pub(crate) fn agent(
+    token: [u8; TOKEN_LEN],
+    inputs: PathBuf,
+    outputs: PathBuf,
+    workdir: Option<PathBuf>,
+) -> Agent {
     Agent::new(Config {
         token,
         inputs,
+        workdir,
         outputs,
         session: session::manager_name(),
         hello_timeout: HELLO_TIMEOUT,
@@ -158,7 +177,7 @@ pub(crate) fn serve_on(
     inputs: PathBuf,
     outputs: PathBuf,
 ) -> Result<(), String> {
-    let served = agent(token, inputs, outputs).serve(listener);
+    let served = agent(token, inputs, outputs, None).serve(listener);
     served.map_err(|e| format!("accepting: {e}"))
 }
 
@@ -302,6 +321,21 @@ mod tests {
         );
     }
 
+    /// Proves `--workdir` is allowed only with the dial, over every combination. Catches the
+    /// flag accepted with a Unix socket, where the Mac's command would silently work in the
+    /// inputs share it was meant to leave.
+    #[test]
+    fn workdir_is_allowed_only_for_the_dial() {
+        for vsock in [false, true] {
+            assert_eq!(workdir_allowed(false, vsock), Ok(()));
+        }
+        assert_eq!(workdir_allowed(true, true), Ok(()));
+        assert_eq!(
+            workdir_allowed(true, false),
+            Err("kbf-guest: --workdir is only for serve with --vsock-port".to_owned())
+        );
+    }
+
     /// Proves exactly one transport is accepted. Catches both being taken (the socket
     /// silently winning) and neither (a guest that serves nothing).
     #[test]
@@ -334,6 +368,7 @@ mod tests {
             outputs: dir.to_path_buf(),
             inputs_disk: disk,
             outputs_disk: None,
+            workdir: None,
         };
         let refused = "--vsock-port, --inputs-disk and --outputs-disk run inside a Linux guest";
         assert_eq!(

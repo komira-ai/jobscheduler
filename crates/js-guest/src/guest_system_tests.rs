@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use super::*;
+use crate::test_dir::TestDir;
 
 /// Tools that record each command line as one string and succeed.
 #[derive(Default)]
@@ -43,6 +44,56 @@ fn mount_is_read_only_only_when_asked() {
             "mount -t ext4 -o ro /dev/i /inputs",
             "mount -t ext4 /dev/o /outputs"
         ]
+    );
+}
+
+/// Proves a run's read-only mount is `mount -t ext4 -o ro,nosuid,nodev` and gains `noexec`
+/// only when asked, and that a bind is `mount --bind <source> <target>` with no read-only
+/// option. Catches a tree mounted with setuid files or device nodes honoured, a `noexec`
+/// that is always or never given, and a put mount that cannot be written.
+#[test]
+fn a_runs_mounts_are_read_only_trees_and_a_plain_bind() {
+    let system = CommandSystem(Recording::default());
+    for no_exec in [false, true] {
+        system
+            .mount_read_only(Path::new("/dev/i0"), Path::new("/work"), no_exec)
+            .expect("mounted");
+    }
+    system
+        .bind(Path::new("/outputs/m/1"), Path::new("/work/out"))
+        .expect("bound");
+    assert_eq!(
+        lines(&system),
+        [
+            "mount -t ext4 -o ro,nosuid,nodev /dev/i0 /work",
+            "mount -t ext4 -o ro,nosuid,nodev,noexec /dev/i0 /work",
+            "mount --bind /outputs/m/1 /work/out",
+        ]
+    );
+}
+
+/// Proves directories are made with the file system and not a program: the directory and
+/// its absent parents are made, one that is there is not an error, and a path below a file is
+/// reported with its path. Catches a mount point that is not made (the mount then fails)
+/// and a failure that is lost.
+#[test]
+fn directories_are_made_with_their_parents_and_a_failure_names_the_path() {
+    let dir = TestDir::under(std::env::temp_dir(), "kg-guest-system-dirs");
+    let system = CommandSystem(Recording::default());
+    let deep = dir.join("a/b/c");
+    system.make_dirs(&deep).expect("made");
+    system.make_dirs(&deep).expect("made again");
+    assert!(deep.is_dir());
+    assert!(lines(&system).is_empty());
+
+    let file = dir.join("file");
+    std::fs::write(&file, b"x").expect("file");
+    let err = system
+        .make_dirs(&file.join("below"))
+        .expect_err("not a directory");
+    assert!(
+        err.starts_with(&format!("making {}: ", file.join("below").display())),
+        "{err}"
     );
 }
 

@@ -346,6 +346,7 @@ pub(crate) fn start_of(
         false => PrincipalClass::Untrusted,
     };
     let mut start = JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class,
         principal: Some(principal),
         job_id: job.id.to_string(),

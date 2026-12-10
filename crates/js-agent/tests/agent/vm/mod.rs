@@ -11,6 +11,10 @@ mod image;
 mod lifecycle;
 #[cfg(target_os = "linux")]
 mod linux;
+mod mount_life;
+mod mount_rig;
+mod mount_runtime;
+mod outputs;
 mod rescue;
 mod runtime;
 mod settings;
@@ -34,6 +38,7 @@ pub fn vm(run_id: &str) -> VmName {
 /// The run of a VM start `run_id` that runs `args`: 1.5 CPUs and 1 GiB and one byte.
 pub fn spec(run_id: &str, args: &[&str]) -> RunSpec {
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: run_id.to_owned(),
         body: Body::Container {
             image:

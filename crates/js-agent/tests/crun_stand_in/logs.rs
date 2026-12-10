@@ -281,6 +281,7 @@ fn private(node: &Node, name: &str) -> std::path::PathBuf {
 /// The job start of `job_id` on the node's image, uploading to the test's store.
 fn job_start(node: &Node, job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.to_owned(),

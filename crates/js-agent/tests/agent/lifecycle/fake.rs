@@ -67,6 +67,8 @@ struct State {
     blind: bool,
     /// What `places_in_cgroup` answers.
     places: bool,
+    /// What `container_ids` answers; none by default, as the trait's default.
+    ids: Option<(u32, u32)>,
     /// The log tail `log_tail` answers for the container of a run.
     tails: BTreeMap<String, LogTail>,
     /// What `logs_report` answers for a run, by run id.
@@ -362,6 +364,12 @@ impl FakeRuntime {
         self.state.borrow_mut().places = on;
     }
 
+    /// From now on `container_ids` answers `ids`, as a runtime that runs containers as the
+    /// job user's subordinate ids does.
+    pub fn give_container_ids(&self, ids: (u32, u32)) {
+        self.state.borrow_mut().ids = Some(ids);
+    }
+
     /// How many times the scripted checks were told the host is idle (`CheckHook::idle`).
     pub fn idles(&self) -> u32 {
         self.state.borrow().idles
@@ -610,6 +618,10 @@ impl FakeRuntime {
 impl Runtime for FakeRuntime {
     fn layered_rootfs(&self) -> bool {
         self.state.borrow().fs.is_some()
+    }
+
+    fn container_ids(&self) -> Option<(u32, u32)> {
+        self.state.borrow().ids
     }
 
     fn owns_host_path(&self, path: &str) -> bool {

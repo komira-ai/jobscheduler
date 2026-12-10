@@ -455,6 +455,7 @@ fn the_hello_reports_a_mount_provider_only_where_layered_rootfs_is() {
 /// A heartbeat reply that starts the job `j1` with `isolation = host`.
 fn host_start() -> crate::support::Reply {
     let start = JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: "j1".to_owned(),

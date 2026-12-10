@@ -467,6 +467,7 @@ pub(super) fn fresh_dir(dir: &Path) -> std::io::Result<()> {
 /// scratch directory `scratch`.
 fn probe(scratch: PathBuf) -> RunSpec {
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: "self-test".to_owned(),
         body: Body::Native(NativeSpec {
             program: "/usr/bin/true".to_owned(),

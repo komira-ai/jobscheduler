@@ -27,6 +27,7 @@ fn request() -> ExecRequest {
         argv: vec!["make".to_owned()],
         env: Vec::new(),
         timeout_ms: 1000,
+        outputs: Vec::new(),
     }
 }
 
@@ -85,7 +86,7 @@ fn a_vms_life_goes_through_one_helper_of_its_own() {
     let (helpers, launches) = served(&driver);
     let one = vm("run-1");
     helpers.clone_base(&one).unwrap();
-    helpers.boot(&one, SIZE, None).unwrap();
+    helpers.boot(&one, SIZE, None, &[]).unwrap();
     assert_eq!(
         helpers.wait_ready(&one),
         Err(VmError::step(
@@ -100,11 +101,12 @@ fn a_vms_life_goes_through_one_helper_of_its_own() {
         Ok(ExecEnd::Exited(3))
     );
     assert_eq!(
-        helpers.collect(&one, 16),
+        helpers.collect(&one, 16, None),
         Ok(Collected {
             stdout: b"out".to_vec(),
             stderr: b"err".to_vec(),
             truncated: false,
+            outputs: Vec::new(),
         })
     );
     helpers.stop(&one).unwrap();
@@ -138,7 +140,7 @@ fn the_drivers_errors_of_a_command_and_a_collect_come_back() {
         let failed = VmError::step(&one, step, "the fake was told to fail");
         let got = match step {
             Step::Exec => helpers.run_command(&one, &request()).map(|_| ()),
-            _ => helpers.collect(&one, 1).map(|_| ()),
+            _ => helpers.collect(&one, 1, None).map(|_| ()),
         };
         assert_eq!(got, Err(failed));
     }
@@ -227,10 +229,10 @@ fn a_reply_out_of_turn_is_an_error_of_the_call() {
     let one = vm("run-1");
     let said = |step: Step| VmError::step(&one, step, "the VM helper answered Names { names: [] }");
     assert_eq!(helpers.clone_base(&one), Err(said(Step::Clone)));
-    assert_eq!(helpers.boot(&one, SIZE, None), Err(said(Step::Boot)));
+    assert_eq!(helpers.boot(&one, SIZE, None, &[]), Err(said(Step::Boot)));
     assert_eq!(helpers.wait_ready(&one), Err(said(Step::Ready)));
     assert_eq!(helpers.run_command(&one, &request()), Err(said(Step::Exec)));
-    assert_eq!(helpers.collect(&one, 1), Err(said(Step::Collect)));
+    assert_eq!(helpers.collect(&one, 1, None), Err(said(Step::Collect)));
     assert_eq!(helpers.stop(&one), Err(said(Step::Stop)));
     assert_eq!(helpers.destroy(&one), Err(said(Step::Destroy)));
     let helpers = HelperDriver::new(Box::new(Answering(Reply::Done)));
@@ -310,9 +312,14 @@ fn a_boot_puts_its_cgroup_on_the_line() {
     let helpers = HelperDriver::new(Box::new(Recording(Arc::clone(&lines))));
     let (one, two) = (vm("run-1"), vm("run-2"));
     helpers
-        .boot(&one, SIZE, Some(Path::new("/sys/fs/cgroup/jobs/vm-1/vmm")))
+        .boot(
+            &one,
+            SIZE,
+            Some(Path::new("/sys/fs/cgroup/jobs/vm-1/vmm")),
+            &[],
+        )
         .unwrap();
-    helpers.boot(&two, SIZE, None).unwrap();
+    helpers.boot(&two, SIZE, None, &[]).unwrap();
     let lines = lines.lock().unwrap().clone();
     assert_eq!(
         lines,

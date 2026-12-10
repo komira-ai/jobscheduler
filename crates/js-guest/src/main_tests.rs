@@ -46,7 +46,7 @@ fn root_guest_with_a_unix_socket_exits_2() {
 }
 
 /// The command line of the Linux guest's unit, less its program name.
-const UNIT_LINE: [&str; 14] = [
+const UNIT_LINE: [&str; 16] = [
     "serve",
     "--root-guest",
     "--vsock-port",
@@ -61,6 +61,8 @@ const UNIT_LINE: [&str; 14] = [
     "/dev/disk/by-id/virtio-outputs",
     "--outputs",
     "/outputs",
+    "--workdir",
+    "/work",
 ];
 
 /// Proves that `--root-guest` lifts the root refusal for `serve` and for nothing else: a
@@ -95,6 +97,32 @@ fn root_guest_lifts_the_root_refusal_for_serve_alone() {
     assert_eq!(run(cli(&["session"]), refusal()), ExitCode::from(2));
 }
 
+/// Proves `--workdir` with a Unix socket is refused with exit 2 before anything runs, as
+/// root and not, and that the same flag with the dial is not refused (a missing token file
+/// then fails it with 1 on Linux). Catches a Mac guest that takes the flag and works
+/// somewhere other than the inputs share, where the token file would have failed it with 1.
+#[test]
+fn workdir_with_a_unix_socket_exits_2() {
+    let mut line = vec!["serve", "--workdir=/work"];
+    line.extend(&SERVE_WITHOUT_A_TOKEN[1..]);
+    for root in [Err("kbf-guest refuses to run as root".to_owned()), Ok(())] {
+        assert_eq!(run(cli(&line), root), ExitCode::from(2));
+    }
+    let mut dialed = vec![
+        "serve",
+        "--root-guest",
+        "--vsock-port=5002",
+        "--workdir=/work",
+    ];
+    dialed.extend(&SERVE_WITHOUT_A_TOKEN[2..]);
+    let proceeds = if cfg!(target_os = "linux") {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::from(2)
+    };
+    assert_eq!(run(cli(&dialed), Ok(())), proceeds);
+}
+
 /// Proves the unit's command line parses, with every flag landing in its own field.
 /// Catches a flag renamed in one place only (the unit would then fail at boot, in a guest
 /// no test sees) and the two transports being accepted together or neither being required.
@@ -108,6 +136,7 @@ fn the_units_command_line_parses_and_one_transport_is_required() {
         outputs,
         inputs_disk,
         outputs_disk,
+        workdir,
         root_guest,
     } = cli(&UNIT_LINE).command
     else {
@@ -126,6 +155,7 @@ fn the_units_command_line_parses_and_one_transport_is_required() {
         outputs_disk,
         Some(PathBuf::from("/dev/disk/by-id/virtio-outputs"))
     );
+    assert_eq!(workdir, Some(PathBuf::from("/work")));
     assert!(root_guest);
 
     let both = ["kbf-guest", "serve", "--unix-socket=/s", "--vsock-port=1"];

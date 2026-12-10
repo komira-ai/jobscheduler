@@ -56,7 +56,8 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
         call(Request::Boot {
             vm: one.clone(),
             size,
-            cgroup: None
+            cgroup: None,
+            mounts: Vec::new(),
         }),
         Reply::Failed {
             error: VmError::step(&one, Step::Boot, "the fake was told to fail")
@@ -66,7 +67,8 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
         call(Request::Boot {
             vm: one.clone(),
             size,
-            cgroup: None
+            cgroup: None,
+            mounts: Vec::new(),
         }),
         Reply::Done
     );
@@ -75,6 +77,7 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
         argv: vec!["make".to_owned()],
         env: Vec::new(),
         timeout_ms: 1000,
+        outputs: Vec::new(),
     };
     let running = {
         let (session, run) = (
@@ -97,13 +100,15 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
     assert_eq!(
         call(Request::Collect {
             vm: one.clone(),
-            tail_bytes: 2
+            tail_bytes: 2,
+            copy: None,
         }),
         Reply::Collected {
             output: Collected {
                 stdout: b"ut".to_vec(),
                 stderr: b"rr".to_vec(),
                 truncated: true,
+                outputs: Vec::new(),
             }
         }
     );
@@ -234,6 +239,7 @@ fn the_lines_are_spelled_as_documented() {
             memory_mib: 4096,
         },
         cgroup: None,
+        mounts: Vec::new(),
     };
     assert_eq!(
         serde_json::to_value(&boot).unwrap(),
@@ -275,6 +281,7 @@ fn a_boot_line_without_a_cgroup_is_todays_line() {
         vm: vm("run-1"),
         size: SIZE,
         cgroup: None,
+        mounts: Vec::new(),
     };
     assert_eq!(parsed, boot);
     assert_eq!(serde_json::to_string(&boot).unwrap(), line);
@@ -289,6 +296,7 @@ fn a_boot_cgroup_reaches_the_driver() {
         vm: vm("run-1"),
         size: SIZE,
         cgroup: Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm")),
+        mounts: Vec::new(),
     };
     let line = serde_json::to_string(&boot).unwrap();
     assert!(
@@ -304,6 +312,7 @@ fn a_boot_cgroup_reaches_the_driver() {
         vm: vm("run-2"),
         size: SIZE,
         cgroup: None,
+        mounts: Vec::new(),
     };
     assert_eq!(session.call(&plain).unwrap(), Reply::Done);
     assert_eq!(
@@ -312,9 +321,10 @@ fn a_boot_cgroup_reaches_the_driver() {
             Call::Boot(
                 vm("run-1"),
                 SIZE,
-                Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm"))
+                Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm")),
+                Vec::new()
             ),
-            Call::Boot(vm("run-2"), SIZE, None),
+            Call::Boot(vm("run-2"), SIZE, None, Vec::new()),
         ]
     );
     drop(session);

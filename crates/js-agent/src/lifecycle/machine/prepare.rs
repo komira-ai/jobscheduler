@@ -266,6 +266,11 @@ impl Lifecycle {
         events: &mut Vec<Event>,
     ) -> Result<Phase, Failure> {
         let now = self.clock.now_ms();
+        // A VM run's file system is the VM runtime's: it is told so before the first call that
+        // names the run.
+        if given.vm {
+            self.runtime.vm_run(&spec.run_id);
+        }
         // Without providers the file system is whole: it is its own part without them.
         let fs = given.fs.without_providers();
         let asked = self.runtime.resolve_fs(&spec.run_id, &spec.image, &fs, now);

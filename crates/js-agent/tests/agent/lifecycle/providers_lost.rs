@@ -346,6 +346,7 @@ fn with_layer_and_cas_mount(job_id: &str) -> JobStartSpec {
         ..provided_mount("k3", "/opt/data", MountMode::ReadOnly)
     };
     JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![on_cas],
         ..with_layer(job_id)
     }

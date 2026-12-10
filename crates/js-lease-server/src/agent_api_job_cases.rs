@@ -26,6 +26,7 @@ async fn a_start_is_resent_until_listed() {
     let mut agent = FakeAgent::new("host-a");
     let id = rig.place("job-a", "host-a");
     let expected = JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: Some(js_agent_wire::PrincipalClass::Untrusted),
         job_id: "job-a".to_owned(),

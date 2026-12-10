@@ -13,12 +13,19 @@
 //!     overlay.ext4              sparse writable layer of the root, made ext4 by clone_base
 //!     seed.img                  4096 bytes: the token as 64 hex digits, a newline, zeros
 //!     inputs.ext4               `mkfs.ext4 -d inputs/`, attached read-only
-//!     inputs/                   the run's inputs directory
+//!     inputs/                   the run's inputs directory; `mounts.json`, the job's mount
+//!                               table, is written in it before the image is made, when the
+//!                               job has mounts
+//!     inputs-<index>.ext4       one for each `READ_ONLY` mount of the job: `mkfs.ext4 -d` of
+//!                               the mount's directory, sized by
+//!                               [`crate::lease_linux_mounts`], attached read-only as the
+//!                               drive `inputs-<index>`
 //!     outputs.ext4              sparse file the guest formats and mounts at /outputs
 //!     jailer.log                the jailer's and Firecracker's standard error
 //! <store>/jail/firecracker/<name>/root/
 //!                               the jail the jailer builds: hard links to the kernel, the
-//!                               base root disk and the run's disks, `vm.json`, the vsock
+//!                               base root disk and the run's disks (the mounts' too),
+//!                               `vm.json`, the vsock
 //!                               socket `v.sock_5002` the helper listens on, and
 //!                               `firecracker.pid`, which the jailer writes
 //! ```
@@ -35,7 +42,11 @@
 //! The guest reboots after the command ended and its outputs are on the outputs disk, and
 //! `reboot=k` makes Firecracker exit. [`VmDriver::collect`] therefore waits for Firecracker
 //! to exit (the stop grace of [`DriverTiming`]) before it reads the outputs disk, which is
-//! consistent only then, and it never mounts it: [`ext4::tail_of`] reads it in this process.
+//! consistent only then, and it never mounts it: the ext4 reader ([`ext4`]) reads it in this
+//! process, from a file opened with the VM user's file-system ids. A disk that is not clean
+//! (the guest did not unmount it) gives no output file. The job's declared outputs are
+//! written beneath the put mount's directory ([`crate::lease_linux_put`]) with the file-system
+//! ids of the owner the request names, each file under a temporary name and renamed.
 //! [`VmDriver::stop`] sends SIGKILL to Firecracker at once, since the runtime's own grace has
 //! passed, and deletes the jail, whose device nodes belong to the VM user. It keeps no state
 //! the rescue would lack: it finds Firecracker by the pid file in the jail.
@@ -52,22 +63,36 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::os::fd::{AsFd, OwnedFd};
+
 use js_guest::client::Client;
+use js_guest::mounts::{MOUNTS_FILE, MountTable};
 use js_guest::run::{STDERR, STDOUT};
 use js_guest::wire::{End, RunRequest, TOKEN_LEN};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use js_vm_lease::mount::disk_path;
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopied, OutputCopy, Step, VmDriver, VmError, VmMount,
+    VmMountMode, VmName, VmSize,
+};
 
 use crate::ext4;
 use crate::lease_linux_disks::{
     INPUTS_BYTES, INPUTS_DIR, INPUTS_IMAGE, JAILER_LOG, KERNEL, Layout, OUTPUTS, OUTPUTS_BYTES,
-    OVERLAY, OVERLAY_BYTES, PID_FILE, ROOTFS, SEED, VM_JSON, VSOCK, check_name, jailer_argv,
-    make_sparse, parse_pid, vm_config, write_seed,
+    OVERLAY, OVERLAY_BYTES, PID_FILE, ROOTFS, SEED, VM_JSON, VSOCK, check_name, image_name,
+    jailer_argv, make_sparse, parse_pid, vm_config, write_seed,
 };
-use crate::lease_linux_host::VmHost;
+use crate::lease_linux_host::{VmHost, VmUser};
+use crate::lease_linux_mounts::{image_bytes, inode_count, measure, table_of};
+use crate::lease_linux_put;
 use crate::lease_system::{Control, DriverTiming, EXEC_PORT, lock};
 
 /// How much of the jailer's log an error carries.
 const LOG_TAIL_BYTES: u64 = 1024;
+
+/// The bytes an output is buffered by before it is written into the put mount.
+const COPY_BUFFER_BYTES: usize = 1 << 20;
 
 /// What a booted VM has until it is stopped.
 struct Launched {
@@ -191,6 +216,7 @@ impl<H: VmHost> LinuxDriver<H> {
         size: VmSize,
         vm: &VmName,
         cgroup: Option<&Path>,
+        mounts: &[VmMount],
     ) -> Result<Launched, String> {
         let host = &self.host;
         let user = host.vm_user()?;
@@ -202,23 +228,40 @@ impl<H: VmHost> LinuxDriver<H> {
 
         let seed = layout.run_file(SEED);
         write_seed(&seed, &token).map_err(ctx("write", &seed))?;
+        // Before the inputs image is made from the directory it is written in.
+        if !mounts.is_empty() {
+            let table = layout.run_file(INPUTS_DIR).join(MOUNTS_FILE);
+            write_table(&table, &table_of(mounts)).map_err(ctx("write", &table))?;
+        }
         let inputs = layout.run_file(INPUTS_IMAGE);
         make_sparse(&inputs, INPUTS_BYTES).map_err(ctx("make", &inputs))?;
-        host.mkfs_ext4(&inputs, Some(&layout.run_file(INPUTS_DIR)))
+        host.mkfs_ext4(&inputs, Some(&layout.run_file(INPUTS_DIR)), None)
             .map_err(|e| format!("make the inputs image: {e}"))?;
 
         // The shared files are linked as they are; the run's own files are linked and
         // given to the VM user (a link is the same file, so one owner change serves both).
-        let linked = [
-            (layout.base_file(KERNEL), KERNEL, false),
-            (layout.base_file(ROOTFS), ROOTFS, false),
-            (layout.run_file(OVERLAY), OVERLAY, true),
-            (seed, SEED, true),
-            (inputs, INPUTS_IMAGE, true),
-            (layout.run_file(OUTPUTS), OUTPUTS, true),
+        let mut linked = vec![
+            (layout.base_file(KERNEL), KERNEL.to_owned(), false),
+            (layout.base_file(ROOTFS), ROOTFS.to_owned(), false),
+            (layout.run_file(OVERLAY), OVERLAY.to_owned(), true),
+            (seed, SEED.to_owned(), true),
+            (inputs, INPUTS_IMAGE.to_owned(), true),
+            (layout.run_file(OUTPUTS), OUTPUTS.to_owned(), true),
         ];
+        for mount in mounts {
+            if let VmMountMode::ReadOnly { source } = &mount.mode {
+                let name = image_name(mount.index);
+                self.make_mount_image(layout, &name, source).map_err(|e| {
+                    format!(
+                        "vm-clone-failed: mount {} ({}): {e}",
+                        mount.index, mount.target
+                    )
+                })?;
+                linked.push((layout.run_file(&name), name, true));
+            }
+        }
         for (from, name, owned) in linked {
-            let to = layout.root_file(name);
+            let to = layout.root_file(&name);
             std::fs::hard_link(&from, &to)
                 .map_err(|e| format!("link {} to {}: {e}", from.display(), to.display()))?;
             if owned {
@@ -227,7 +270,7 @@ impl<H: VmHost> LinuxDriver<H> {
         }
         let config = layout.root_file(VM_JSON);
         // `{:#}` is the pretty form; a JSON value always prints.
-        let text = format!("{:#}", vm_config(size));
+        let text = format!("{:#}", vm_config(size, mounts));
         std::fs::write(&config, text).map_err(ctx("write", &config))?;
         host.chown(&config, user).map_err(ctx("chown", &config))?;
         host.chown(&layout.root(), user)
@@ -264,9 +307,22 @@ impl<H: VmHost> LinuxDriver<H> {
         Ok(Launched { token, listener })
     }
 
+    /// Makes the image `name` of the run, a copy of the directory `source`, sized from it.
+    fn make_mount_image(&self, layout: &Layout, name: &str, source: &Path) -> Result<(), String> {
+        let size = measure(source).map_err(|e| e.to_string())?;
+        let image = layout.run_file(name);
+        make_sparse(&image, image_bytes(&size))
+            .map_err(|e| format!("make {}: {e}", image.display()))?;
+        self.host
+            .mkfs_ext4(&image, Some(source), Some(inode_count(&size)))
+            .map_err(|e| format!("make the image: {e}"))
+    }
+
     /// Undoes a boot that failed after it began: Firecracker is ended, the jail and the
-    /// files made for the boot are removed. What could not be undone is added to `why`.
-    fn abort(&self, layout: &Layout, mut why: String) -> String {
+    /// files made for the boot are removed (the mount table and the images of `mounts`
+    /// too: a boot again must find none of them). What could not be undone is added to
+    /// `why`.
+    fn abort(&self, layout: &Layout, mounts: &[VmMount], mut why: String) -> String {
         match self.end_firecracker(layout) {
             Ok(()) => {
                 if let Err(e) = self.remove_jail(layout) {
@@ -275,11 +331,84 @@ impl<H: VmHost> LinuxDriver<H> {
             }
             Err(e) => why = format!("{why}; and Firecracker is left: {e}"),
         }
-        for name in [SEED, INPUTS_IMAGE] {
-            let _ = std::fs::remove_file(layout.run_file(name));
+        let table = layout.run_file(INPUTS_DIR).join(MOUNTS_FILE);
+        let images = mounts.iter().map(|m| layout.run_file(&image_name(m.index)));
+        let made = [layout.run_file(SEED), layout.run_file(INPUTS_IMAGE), table];
+        for path in made.into_iter().chain(images) {
+            let _ = std::fs::remove_file(path);
         }
         why
     }
+
+    /// Reads the outputs disk, as the VM user: the file is opened with the user's ids, and
+    /// every later read of it is of that open file.
+    fn open_disk(&self, image: &Path, user: VmUser) -> Result<File, String> {
+        let shown = image.display();
+        self.host
+            .with_fs_ids(user, || File::open(image))
+            .map_err(|e| format!("read {shown}: switch to the VM user: {e}"))?
+            .map_err(|e| format!("read {shown}: open: {e}"))
+    }
+
+    /// Copies each output of `copy` from the outputs disk into the put mount, and reports
+    /// how each went, in the order asked. A put directory that cannot be opened gives every
+    /// output an error.
+    fn copy_outputs(&self, disk: &File, copy: &OutputCopy) -> Vec<OutputCopied> {
+        let dir = match lease_linux_put::open_dir(&copy.put_dir) {
+            Ok(dir) => dir,
+            Err(e) => return refused(Some(copy), &e),
+        };
+        let owner = VmUser {
+            uid: copy.owner.uid,
+            gid: copy.owner.gid,
+        };
+        let one = |path: &String| OutputCopied {
+            path: path.clone(),
+            error: self.copy_one(disk, copy.index, &dir, owner, path).err(),
+        };
+        copy.outputs.iter().map(one).collect()
+    }
+
+    /// Copies the output `path` of the put mount `index`: found on the disk first (so that a
+    /// missing output makes no directory), then written with the owner's ids.
+    fn copy_one(
+        &self,
+        disk: &File,
+        index: u32,
+        dir: &OwnedFd,
+        owner: VmUser,
+        path: &str,
+    ) -> Result<(), String> {
+        let on_disk = disk_path(index, path);
+        ext4::file_len(disk, &on_disk).map_err(|e| e.to_string())?;
+        self.host
+            .with_fs_ids(owner, || {
+                lease_linux_put::write_in(dir.as_fd(), path, |out| stream(disk, &on_disk, out))
+            })
+            .map_err(|e| format!("switch to the owner ids: {e}"))?
+    }
+}
+
+/// Every output of `copy` (none when there is none) as not copied, for `why`.
+fn refused(copy: Option<&OutputCopy>, why: &str) -> Vec<OutputCopied> {
+    let outputs = copy.map_or(&[][..], |copy| copy.outputs.as_slice());
+    let failed = |path: &String| OutputCopied {
+        path: path.clone(),
+        error: Some(format!("not copied: {why}")),
+    };
+    outputs.iter().map(failed).collect()
+}
+
+/// Writes the table of the mounts as `mounts.json`.
+fn write_table(path: &Path, table: &MountTable) -> io::Result<()> {
+    std::fs::write(path, serde_json::to_vec(table).map_err(io::Error::other)?)
+}
+
+/// Streams the file `on_disk` of the outputs disk into `out`, buffered.
+fn stream(disk: &File, on_disk: &str, out: &mut File) -> Result<(), String> {
+    let mut buffered = BufWriter::with_capacity(COPY_BUFFER_BYTES, out);
+    ext4::read_file(disk, on_disk, &mut buffered).map_err(|e| e.to_string())?;
+    buffered.flush().map_err(|e| format!("write: {e}"))
 }
 
 /// The end of the jailer's log as a suffix for an error, or nothing.
@@ -330,7 +459,7 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
             .and_then(|()| {
                 let overlay = layout.run_file(OVERLAY);
                 self.host
-                    .mkfs_ext4(&overlay, None)
+                    .mkfs_ext4(&overlay, None, None)
                     .map_err(io::Error::other)
             });
         if let Err(why) = made {
@@ -342,13 +471,23 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
         Ok(())
     }
 
-    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        cgroup: Option<&Path>,
+        mounts: &[VmMount],
+    ) -> Result<(), VmError> {
         let state = self.state(vm, Step::Boot)?;
         let fail = |why: String| VmError::step(vm, Step::Boot, why);
         let mut launched = lock(&state.launched);
         if launched.is_some() {
             return Err(fail("it is already booted".to_owned()));
         }
+        // Before anything is made or started: a table the guest would refuse.
+        table_of(mounts)
+            .check()
+            .map_err(|e| fail(format!("vm-clone-failed: the mounts are refused: {e}")))?;
         // Before anything starts: what the helper starts from here on is in the cgroup.
         if let Some(dir) = cgroup {
             self.host
@@ -363,12 +502,12 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
         for dir in [layout.jail(), layout.root()] {
             std::fs::create_dir(&dir).map_err(|e| fail(format!("make {}: {e}", dir.display())))?;
         }
-        match self.prepare(&layout, size, vm, cgroup) {
+        match self.prepare(&layout, size, vm, cgroup, mounts) {
             Ok(ready) => {
                 *launched = Some(ready);
                 Ok(())
             }
-            Err(why) => Err(fail(self.abort(&layout, why))),
+            Err(why) => Err(fail(self.abort(&layout, mounts, why))),
         }
     }
 
@@ -433,13 +572,14 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
                     .to_owned(),
             )
         })?;
-        // An empty `cwd` is the guest's inputs directory.
+        // An empty `cwd` is the guest's working directory (`/work` on the Linux guest). The
+        // outputs are already paths below the outputs disk.
         let run = RunRequest {
             argv: request.argv.clone(),
             env: request.env.clone(),
             cwd: String::new(),
             timeout_ms: request.timeout_ms,
-            outputs: Vec::new(),
+            outputs: request.outputs.clone(),
         };
         let result = client
             .run(&run)
@@ -473,7 +613,12 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
         }
     }
 
-    fn collect(&self, vm: &VmName, tail_bytes: usize) -> Result<Collected, VmError> {
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail_bytes: usize,
+        copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError> {
         let fail = |why: String| VmError::step(vm, Step::Collect, why);
         let layout = self.layout(vm);
         // The outputs disk is consistent only once the guest has unmounted it and
@@ -485,16 +630,29 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
                 "Firecracker ({pid}) has not exited, so the outputs disk is not consistent"
             )));
         }
-        let image = layout.run_file(OUTPUTS);
+        let user = self.host.vm_user().map_err(&fail)?;
+        let disk = self
+            .open_disk(&layout.run_file(OUTPUTS), user)
+            .map_err(&fail)?;
+        // A disk the guest did not unmount holds nothing to trust: no stream, no output.
+        if let Err(unclean @ ext4::Ext4Error::NotClean { .. }) = ext4::check_clean(&disk) {
+            return Ok(Collected {
+                outputs: refused(copy, &unclean.to_string()),
+                ..Collected::default()
+            });
+        }
         let read = |name: &str| {
-            ext4::tail_of(&image, name, tail_bytes).map_err(|e| fail(format!("read {name}: {e}")))
+            ext4::tail_of_file(&disk, name, tail_bytes)
+                .map_err(|e| fail(format!("read {name}: {e}")))
         };
         let (stdout, stdout_cut) = read(STDOUT)?;
         let (stderr, stderr_cut) = read(STDERR)?;
+        let outputs = copy.map_or_else(Vec::new, |copy| self.copy_outputs(&disk, copy));
         Ok(Collected {
             stdout,
             stderr,
             truncated: stdout_cut || stderr_cut,
+            outputs,
         })
     }
 

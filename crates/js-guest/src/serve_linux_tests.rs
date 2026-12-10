@@ -17,43 +17,44 @@ use super::*;
 use crate::guest_system::{CommandSystem, Tools};
 use crate::test_dir::TestDir;
 
-const TOKEN: [u8; TOKEN_LEN] = [0x5a; TOKEN_LEN];
-const INPUTS_DISK: &str = "/dev/disk/by-id/virtio-inputs";
-const OUTPUTS_DISK: &str = "/dev/disk/by-id/virtio-outputs";
+pub(super) const TOKEN: [u8; TOKEN_LEN] = [0x5a; TOKEN_LEN];
+pub(super) const INPUTS_DISK: &str = "/dev/disk/by-id/virtio-inputs";
+pub(super) const OUTPUTS_DISK: &str = "/dev/disk/by-id/virtio-outputs";
 
-type Log = Rc<RefCell<Vec<String>>>;
+pub(super) type Log = Rc<RefCell<Vec<String>>>;
 
 /// A recording [`GuestSystem`]. The host's end of the connection it is given is read
 /// without waiting at each call, so the bytes the guest had sent by then are known: that
-/// is how a test tells what the host could already have read when the call was made.
-struct Fake {
-    log: Log,
+/// is how a test tells what the host could already have read when the call was made. Making
+/// directories is done for real, below the test's scratch directory.
+pub(super) struct Fake {
+    pub(super) log: Log,
     host: Option<UnixStream>,
-    received: RefCell<Vec<u8>>,
-    seen: RefCell<Vec<(String, usize)>>,
+    pub(super) received: RefCell<Vec<u8>>,
+    pub(super) seen: RefCell<Vec<(String, usize)>>,
     /// A call that starts with this fails (empty: none does).
-    fail: &'static str,
+    fail: String,
 }
 
 impl Fake {
-    fn new(log: &Log) -> Self {
+    pub(super) fn new(log: &Log) -> Self {
         Self {
             log: Rc::clone(log),
             host: None,
             received: RefCell::default(),
             seen: RefCell::default(),
-            fail: "",
+            fail: String::new(),
         }
     }
 
-    fn watching(mut self, host: UnixStream) -> Self {
+    pub(super) fn watching(mut self, host: UnixStream) -> Self {
         host.set_nonblocking(true).expect("nonblocking");
         self.host = Some(host);
         self
     }
 
-    fn failing(mut self, call: &'static str) -> Self {
-        self.fail = call;
+    pub(super) fn failing(mut self, call: impl Into<String>) -> Self {
+        self.fail = call.into();
         self
     }
 
@@ -73,7 +74,7 @@ impl Fake {
             .borrow_mut()
             .push((call.clone(), self.received.borrow().len()));
         self.log.borrow_mut().push(call.clone());
-        if !self.fail.is_empty() && call.starts_with(self.fail) {
+        if !self.fail.is_empty() && call.starts_with(self.fail.as_str()) {
             return Err("refused".to_owned());
         }
         Ok(())
@@ -88,6 +89,21 @@ impl GuestSystem for Fake {
             device.display(),
             target.display()
         ))
+    }
+    fn mount_read_only(&self, device: &Path, target: &Path, no_exec: bool) -> Result<(), String> {
+        let exec = if no_exec { " noexec" } else { "" };
+        self.note(format!(
+            "mount-tree {} {}{exec}",
+            device.display(),
+            target.display()
+        ))
+    }
+    fn bind(&self, source: &Path, target: &Path) -> Result<(), String> {
+        self.note(format!("bind {} {}", source.display(), target.display()))
+    }
+    fn make_dirs(&self, path: &Path) -> Result<(), String> {
+        self.note(format!("mkdir {}", path.display()))?;
+        std::fs::create_dir_all(path).map_err(|e| e.to_string())
     }
     fn mkfs_ext4(&self, device: &Path) -> Result<(), String> {
         self.note(format!("mkfs {}", device.display()))
@@ -105,7 +121,7 @@ impl GuestSystem for Fake {
 
 /// A [`Tools`] that records each command line and succeeds.
 #[derive(Default)]
-struct Recording(RefCell<Vec<String>>);
+pub(super) struct Recording(pub(super) RefCell<Vec<String>>);
 
 impl Tools for Recording {
     fn run(&self, program: &str, args: &[&OsStr]) -> Result<(), String> {
@@ -121,13 +137,13 @@ impl Tools for Recording {
 
 /// A scratch inputs and outputs directory and the arguments that serve them over `transport`
 /// with both disks.
-struct Boot {
-    _dir: TestDir,
-    args: ServeArgs,
+pub(super) struct Boot {
+    dir: TestDir,
+    pub(super) args: ServeArgs,
 }
 
 impl Boot {
-    fn new(transport: Transport) -> Self {
+    pub(super) fn new(transport: Transport) -> Self {
         let dir = TestDir::under(std::env::temp_dir(), "kbf-guest-serve-linux");
         let inputs = dir.join("inputs");
         let outputs = dir.join("outputs");
@@ -140,13 +156,19 @@ impl Boot {
             outputs,
             inputs_disk: Some(INPUTS_DISK.into()),
             outputs_disk: Some(OUTPUTS_DISK.into()),
+            workdir: None,
         };
-        Self { _dir: dir, args }
+        Self { dir, args }
+    }
+
+    /// The path `name` below the boot's scratch directory.
+    pub(super) fn under(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
     }
 }
 
 /// A command that ends at once.
-fn true_command() -> RunRequest {
+pub(super) fn true_command() -> RunRequest {
     RunRequest {
         argv: vec!["/bin/sh".into(), "-c".into(), "true".into()],
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],
@@ -156,7 +178,7 @@ fn true_command() -> RunRequest {
 
 /// A connection pair whose host end already holds the host's `Hello` (with the right
 /// token) and, when `run` is given, its `Run`: the guest end can be served on one thread.
-fn scripted(run: Option<RunRequest>) -> (UnixStream, UnixStream) {
+pub(super) fn scripted(run: Option<RunRequest>) -> (UnixStream, UnixStream) {
     let (mut host, guest) = UnixStream::pair().expect("socket pair");
     let hello = HostMsg::Hello {
         version: VERSION,
@@ -170,7 +192,7 @@ fn scripted(run: Option<RunRequest>) -> (UnixStream, UnixStream) {
 }
 
 /// What the guest wrote, as messages with the offset each one ends at.
-fn guest_messages(bytes: &[u8]) -> Vec<(GuestMsg, usize)> {
+pub(super) fn guest_messages(bytes: &[u8]) -> Vec<(GuestMsg, usize)> {
     let mut cursor = Cursor::new(bytes);
     let mut out = Vec::new();
     while (cursor.position() as usize) < bytes.len() {
@@ -182,7 +204,7 @@ fn guest_messages(bytes: &[u8]) -> Vec<(GuestMsg, usize)> {
 
 /// A dial that hands out `streams` in order and logs each try to `log`; once they are
 /// used up it fails.
-fn dialing(
+pub(super) fn dialing(
     streams: Vec<UnixStream>,
     log: &Log,
 ) -> impl FnMut(u32) -> io::Result<UnixStream> + use<> {
@@ -197,18 +219,18 @@ fn dialing(
 }
 
 /// A bind that fails with `message`.
-fn failing_bind(message: &'static str) -> Bind {
+pub(super) fn failing_bind(message: &'static str) -> Bind {
     Box::new(move |_| Err(message.to_owned()))
 }
 
 /// A pause that adds one to `pauses` each time it is called.
-fn counting(pauses: &Rc<Cell<u32>>) -> Box<dyn FnMut()> {
+pub(super) fn counting(pauses: &Rc<Cell<u32>>) -> Box<dyn FnMut()> {
     let pauses = Rc::clone(pauses);
     Box::new(move || pauses.set(pauses.get() + 1))
 }
 
 /// Serves `args` over a vsock dial that hands out `streams`; the pauses are counted.
-fn serve_dialed(
+pub(super) fn serve_dialed(
     system: &dyn GuestSystem,
     args: ServeArgs,
     streams: Vec<UnixStream>,

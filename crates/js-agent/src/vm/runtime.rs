@@ -14,6 +14,14 @@
 //! destroy that fails twice, or a lease that cannot be removed, is a failed removal, which
 //! the lifecycle takes as a host that may still hold the VM (it taints the host)
 //! (`docs/design/vm-leases-linux.md`, 2.3, 2.8 and 3.1).
+//!
+//! A host whose platform has mounts ([`VmPlatform::mounts`]; a Linux host's) gives a VM start
+//! its mounts: [`Runtime::resolve_fs`] opens each host path beneath the agent's mount roots
+//! ([`VmFs`]), and the run's VM is booted with them as the driver's [`VmMount`]s. The start's
+//! declared outputs ([`RunSpec::vm_outputs`]) are asked of the guest, copied into the put mount
+//! by the driver at the collect, and any that failed to reach it, however it failed, makes
+//! [`Runtime::remove`] answer [`RuntimeError::outputs`] once the VM is destroyed and its lease
+//! removed (`docs/design/vm-leases-linux.md`, 9.4 and 9.5).
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,15 +34,20 @@ use std::time::Duration;
 use js_agent_wire::limits::{MAX_LOG_STREAM_LEN, MAX_WALL_MS};
 use js_agent_wire::{JobUsage, LogTail, refusal};
 use js_types::VmImage;
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopied, OutputCopy, Step, VmDriver, VmError, VmMount,
+    VmName, VmSize,
+};
 
+use super::fs::{FsPlan, HostDirs, OutputPlan, VmFs, VmMounts};
 use super::image::store_image;
 use super::lease::Lease;
 use super::{NoVmSlot, VM_SLOTS, VmSlot, VmSlots};
 use crate::cli_runtime::tail_of;
 use crate::facts::Streams;
 use crate::lifecycle::{
-    Body, Exit, Found, NativeRefusal, RunHandle, RunSpec, Runtime, RuntimeError, Status,
+    Body, Exit, Found, FsPrepared, JobFs, NativeRefusal, RunHandle, RunSpec, Runtime, RuntimeError,
+    Status,
 };
 
 /// What the VMM needs of memory beyond the guest's own, in MiB: the lease books the guest's
@@ -76,11 +89,14 @@ pub struct VmPlatform {
     /// read at each admission ([`super::image::store_image`]) and a start whose image has
     /// another digest is refused. `None` (a Mac's) checks no image.
     pub store: Option<PathBuf>,
+    /// What a start's mounts are opened beneath and its outputs are written with: the agent's
+    /// mount roots and the ids of a container job's writes. `None` (a Mac's) takes no mounts.
+    pub mounts: Option<VmMounts>,
 }
 
 impl VmPlatform {
-    /// The Mac's: [`VM_SLOTS`] slots, no allowance, no minimum guest, no cgroups and no image
-    /// check.
+    /// The Mac's: [`VM_SLOTS`] slots, no allowance, no minimum guest, no cgroups, no image
+    /// check and no mounts.
     pub fn mac() -> Self {
         Self {
             slots: VM_SLOTS,
@@ -88,15 +104,27 @@ impl VmPlatform {
             min_guest_mib: 0,
             cgroups: None,
             store: None,
+            mounts: None,
         }
     }
+}
+
+/// How the collect of a run's output went.
+enum Collection {
+    /// The run was stopped before the guest ran: nothing was collected.
+    Skipped,
+    /// The output could not be read.
+    Failed(VmError),
+    /// The output, with how the copy of each declared output went.
+    Done(Collected),
 }
 
 /// What a VM's thread reports, in order: how the command ended, then how the VM's end
 /// went.
 enum Report {
-    /// The command's end and its output, or the step that failed before it ended.
-    Ended(Result<(ExecEnd, Option<Collected>), VmError>),
+    /// The command's end and how its output was collected, or the step that failed before it
+    /// ended.
+    Ended(Result<(ExecEnd, Collection), VmError>),
     /// The VM is stopped and destroyed (or a step of that failed), and its slot is free.
     Destroyed(Result<(), VmError>),
 }
@@ -112,6 +140,11 @@ struct Run {
     ended: Option<Status>,
     /// The tail of the command's output, once collected.
     tail: Option<LogTail>,
+    /// The run's declared outputs and what is asked of the driver for them.
+    outputs: OutputPlan,
+    /// How the copy of the outputs went, once the thread said: what the driver reported, or
+    /// why nothing was collected.
+    copied: Option<Result<Vec<OutputCopied>, String>>,
     /// How the destroy went, once its thread said.
     destroyed: Option<Result<(), VmError>>,
     /// The run's lease cgroup, on a host that has them.
@@ -130,22 +163,32 @@ impl Run {
 
     fn note(&mut self, report: Report) {
         match report {
-            Report::Ended(Ok((end, collected))) => {
+            Report::Ended(Ok((end, collection))) => {
                 self.ended = Some(Status::Exited(Exit {
                     code: code_of(end),
                     oom_killed: false,
                 }));
-                self.tail = collected.map(|out| {
-                    tail_of(&Streams {
-                        stdout: out.stdout,
-                        stderr: out.stderr,
-                        dropped: out.truncated,
-                    })
+                self.copied = Some(match collection {
+                    Collection::Skipped => {
+                        Err("the run was stopped before the guest ran".to_owned())
+                    }
+                    Collection::Failed(why) => Err(format!("the output was not collected: {why}")),
+                    Collection::Done(out) => {
+                        self.tail = Some(tail_of(&Streams {
+                            stdout: out.stdout,
+                            stderr: out.stderr,
+                            dropped: out.truncated,
+                        }));
+                        Ok(out.outputs)
+                    }
                 });
             }
             Report::Ended(Err(why)) => {
                 tracing::warn!(vm = %self.name, "the VM's run failed: {why}");
                 self.ended = Some(Status::Gone);
+                self.copied = Some(Err(format!(
+                    "the run failed before its output was collected: {why}"
+                )));
             }
             Report::Destroyed(destroyed) => self.destroyed = Some(destroyed),
         }
@@ -237,13 +280,25 @@ fn end_in_lease(
     }
 }
 
+/// What a VM's thread is given to make the VM: its name and size, the command, the mounts it
+/// boots with, and the outputs the collect copies.
+struct Launch {
+    name: VmName,
+    size: VmSize,
+    request: ExecRequest,
+    mounts: Vec<VmMount>,
+    copy: Option<OutputCopy>,
+}
+
 /// The life of one VM, on its own thread; see the [module](self).
-fn life(
-    driver: &dyn VmDriver,
-    (name, size, request): (VmName, VmSize, ExecRequest),
-    held: Held,
-    reports: &Sender<Report>,
-) {
+fn life(driver: &dyn VmDriver, launch: Launch, held: Held, reports: &Sender<Report>) {
+    let Launch {
+        name,
+        size,
+        request,
+        mounts,
+        copy,
+    } = launch;
     let Held {
         slot,
         cancel,
@@ -254,17 +309,21 @@ fn life(
         driver.clone_base(&name)?;
         // A stop that came before the clone existed is the run's own mark: nothing boots.
         if cancel.load(Ordering::SeqCst) {
-            return Ok((ExecEnd::Killed, None));
+            return Ok((ExecEnd::Killed, Collection::Skipped));
         }
-        driver.boot(&name, size, vmm.as_deref())?;
+        driver.boot(&name, size, vmm.as_deref(), &mounts)?;
         driver.wait_ready(&name)?;
         let end = driver.run_command(&name, &request)?;
-        // Output that cannot be read costs the result its tail, never its end.
-        let collected = driver.collect(&name, MAX_LOG_STREAM_LEN);
-        if let Err(why) = &collected {
-            tracing::warn!(vm = %name, "the VM's output was not collected: {why}");
-        }
-        Ok((end, collected.ok()))
+        // Output that cannot be read costs the result its tail and its outputs, never its end.
+        let collected = driver.collect(&name, MAX_LOG_STREAM_LEN, copy.as_ref());
+        let collection = match collected {
+            Ok(out) => Collection::Done(out),
+            Err(why) => {
+                tracing::warn!(vm = %name, "the VM's output was not collected: {why}");
+                Collection::Failed(why)
+            }
+        };
+        Ok((end, collection))
     };
     // A driver that panics fails the run, and the VM is still stopped and destroyed below.
     let ran = catch_unwind(AssertUnwindSafe(steps))
@@ -303,12 +362,27 @@ fn check_image(store: &Path, wanted: &str) -> Result<(), NativeRefusal> {
     }
 }
 
+/// What opens the host paths of a start's mounts: the system's.
+#[cfg(target_os = "linux")]
+fn system_dirs() -> Arc<dyn HostDirs> {
+    Arc::new(super::dirs::SystemDirs)
+}
+
+/// What opens the host paths of a start's mounts: nothing, off Linux, where no platform has
+/// mounts.
+#[cfg(not(target_os = "linux"))]
+fn system_dirs() -> Arc<dyn HostDirs> {
+    Arc::new(super::fs::NoDirs)
+}
+
 /// The runtime of VM runs; see the [module](self).
 pub struct VmRuntime {
     driver: Arc<dyn VmDriver>,
     platform: VmPlatform,
     slots: VmSlots,
     runs: BTreeMap<RunHandle, Run>,
+    /// The mounts of the runs being prepared, on a host that gives them.
+    fs: Option<VmFs>,
 }
 
 impl VmRuntime {
@@ -320,9 +394,23 @@ impl VmRuntime {
 
     /// A runtime whose VMs `driver` makes, on the host `platform` describes.
     pub fn with_platform(driver: Arc<dyn VmDriver>, platform: VmPlatform) -> Self {
+        Self::with_host_dirs(driver, platform, system_dirs())
+    }
+
+    /// As [`VmRuntime::with_platform`], whose start's host paths `dirs` opens instead of the
+    /// system: for a test.
+    pub fn with_host_dirs(
+        driver: Arc<dyn VmDriver>,
+        platform: VmPlatform,
+        dirs: Arc<dyn HostDirs>,
+    ) -> Self {
         Self {
             driver,
             slots: VmSlots::new(platform.slots),
+            fs: platform
+                .mounts
+                .as_ref()
+                .map(|mounts| VmFs::new(mounts, dirs)),
             platform,
             runs: BTreeMap::new(),
         }
@@ -361,6 +449,11 @@ impl Runtime for VmRuntime {
         if self.runs.contains_key(&id) {
             return Err(RuntimeError::new(format!("run {name} already has a VM")));
         }
+        // Before anything is made, so that a start whose mounts are not ready makes nothing.
+        let plan = match self.fs.as_mut().and_then(|fs| fs.take(&spec.run_id)) {
+            Some(plan) => plan?,
+            None => FsPlan::default(),
+        };
         let size = size_of(spec, &self.platform)?;
         let slot = self
             .slots
@@ -378,13 +471,22 @@ impl Runtime for VmRuntime {
         };
         // The lifecycle ends the run at its wall limit (a stop, then the kill); the guest's
         // own bound is the wire's longest, a backstop only.
+        let outputs = OutputPlan::new(&spec.vm_outputs, plan.put.as_ref());
         let request = ExecRequest {
             argv: args.clone(),
             env: spec.env.clone(),
             timeout_ms: MAX_WALL_MS,
+            outputs: outputs.disk_paths(),
         };
         let (sender, reports) = channel();
-        let (driver, vm) = (Arc::clone(&self.driver), (name.clone(), size, request));
+        let driver = Arc::clone(&self.driver);
+        let vm = Launch {
+            name: name.clone(),
+            size,
+            request,
+            mounts: plan.mounts,
+            copy: outputs.copy().cloned(),
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let held = Held {
             slot,
@@ -398,6 +500,8 @@ impl Runtime for VmRuntime {
             reports,
             ended: None,
             tail: None,
+            outputs,
+            copied: None,
             destroyed: None,
             lease,
         };
@@ -448,7 +552,11 @@ impl Runtime for VmRuntime {
 
     /// Waits until the run's VM is destroyed, and forgets the run, with its lease cgroup. A
     /// failed destroy is an error: something of the VM may be left on the host. So is a lease
-    /// cgroup that cannot be removed: a process may be left in it.
+    /// cgroup that cannot be removed: a process may be left in it. When the VM is destroyed
+    /// and the lease removed but a declared output was not copied (it lies outside the put
+    /// mount, the run ended before the collect, the collect failed, or the driver reported
+    /// it failed or did not report it), the error is [`RuntimeError::outputs`], naming each
+    /// output and why: the host holds nothing of the run.
     fn remove(&mut self, id: &RunHandle) -> Result<(), RuntimeError> {
         let Some(mut run) = self.runs.remove(id) else {
             return Ok(());
@@ -461,10 +569,15 @@ impl Runtime for VmRuntime {
         }
         // Removed whether or not the destroy went well: the lease was killed by then.
         let removed = run.lease.as_deref().map(Lease::remove);
+        let failed = run.outputs.failures(run.copied.as_ref());
         match (run.destroyed, removed) {
             (Some(Err(why)), _) => Err(RuntimeError::new(why.to_string())),
             (_, Some(Err(why))) => Err(RuntimeError::new(why)),
-            _ => Ok(()),
+            _ if failed.is_empty() => Ok(()),
+            _ => Err(RuntimeError::outputs(format!(
+                "outputs not copied: {}",
+                failed.join("; ")
+            ))),
         }
     }
 
@@ -531,5 +644,26 @@ impl Runtime for VmRuntime {
 
     fn supports_gpus(&self) -> bool {
         false
+    }
+
+    /// Whether the platform has mounts: a Linux host's does, a Mac's does not.
+    fn vm_mounts(&self) -> bool {
+        self.platform.mounts.is_some()
+    }
+
+    /// Looks up the host paths of the run's mounts, off the lifecycle's worker, as
+    /// [`VmFs::resolve`] does. A platform without mounts fails: admission refused the start
+    /// before it came here.
+    fn resolve_fs(&mut self, run_id: &str, _image: &str, fs: &JobFs, now_ms: u64) -> FsPrepared {
+        match self.fs.as_mut() {
+            Some(prepared) => prepared.resolve(run_id, fs, now_ms),
+            None => FsPrepared::Failed(RuntimeError::new("this host gives a VM no mounts")),
+        }
+    }
+
+    /// Forgets what [`Runtime::resolve_fs`] found for a run that is never made.
+    fn discard_fs(&mut self, run_id: &str) -> Result<(), RuntimeError> {
+        self.fs.iter_mut().for_each(|fs| fs.discard(run_id));
+        Ok(())
     }
 }

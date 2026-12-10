@@ -53,8 +53,9 @@ pub enum RequestError {
     /// A requested output is named `stdout` or `stderr`, or lies under one of them.
     #[error("output {0:?} is reserved for the command's stdout or stderr")]
     Reserved(String),
-    /// The working directory is not a directory inside the inputs share.
-    #[error("cwd {0:?} is not a directory inside the inputs share")]
+    /// The working directory is not a directory inside the command's base directory (the
+    /// inputs share, or the working directory the agent was given).
+    #[error("cwd {0:?} is not a directory inside the command's base directory")]
     Cwd(String),
 }
 
@@ -66,6 +67,17 @@ pub enum RequestError {
 /// # Errors
 /// The first rule `req` breaks.
 pub fn check(req: &RunRequest, inputs: &Path) -> Result<PathBuf, RequestError> {
+    check_shape(req)?;
+    resolve_cwd(req, inputs)
+}
+
+/// The rules [`check`] applies to the request alone, before any directory is looked at: a
+/// program, no NUL byte, plain environment names, plain relative outputs that are not the
+/// command's stdout or stderr, and a plain relative `cwd`.
+///
+/// # Errors
+/// The first rule `req` breaks.
+pub fn check_shape(req: &RunRequest) -> Result<(), RequestError> {
     if req.argv.is_empty() {
         return Err(RequestError::NoProgram);
     }
@@ -103,8 +115,17 @@ pub fn check(req: &RunRequest, inputs: &Path) -> Result<PathBuf, RequestError> {
             path: req.cwd.clone(),
         });
     }
+    Ok(())
+}
+
+/// The directory `req.cwd` names below `base` (`base` itself for the empty `cwd`), resolved
+/// through symlinks. It must still be inside `base` and be a directory.
+///
+/// # Errors
+/// `base` or the directory is absent, is not a directory, or lies outside `base`.
+pub fn resolve_cwd(req: &RunRequest, base: &Path) -> Result<PathBuf, RequestError> {
     let cwd_err = || RequestError::Cwd(req.cwd.clone());
-    let root = inputs.canonicalize().map_err(|_| cwd_err())?;
+    let root = base.canonicalize().map_err(|_| cwd_err())?;
     let cwd = root.join(&req.cwd).canonicalize().map_err(|_| cwd_err())?;
     if !cwd.starts_with(&root) || !cwd.is_dir() {
         return Err(cwd_err());
@@ -333,6 +354,81 @@ fn examine(root: &Path, rel: &str) -> (OutputKind, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
+
+    /// A request with a program and the working directory `cwd`.
+    fn request_in(cwd: &str) -> RunRequest {
+        RunRequest {
+            argv: vec!["/bin/true".to_owned()],
+            cwd: cwd.to_owned(),
+            ..RunRequest::default()
+        }
+    }
+
+    /// Proves the working directory is the base itself for an empty `cwd` and the directory
+    /// below it otherwise, resolved to its real path, for `check` and for `resolve_cwd` over
+    /// any base. Catches a working directory taken from the wrong base.
+    #[test]
+    fn the_working_directory_is_below_the_base_it_is_resolved_in() {
+        let dir = TestDir::under(std::env::temp_dir(), "kg-run-cwd");
+        let (inputs, work) = (dir.join("inputs"), dir.join("work"));
+        std::fs::create_dir_all(inputs.join("sub")).expect("inputs");
+        std::fs::create_dir_all(work.join("sub/deeper")).expect("work");
+        let real = |p: &Path| p.canonicalize().expect("canonical");
+        assert_eq!(check(&request_in(""), &inputs), Ok(real(&inputs)));
+        assert_eq!(
+            check(&request_in("sub"), &inputs),
+            Ok(real(&inputs.join("sub")))
+        );
+        assert_eq!(resolve_cwd(&request_in(""), &work), Ok(real(&work)));
+        let deeper = request_in("sub/deeper");
+        assert_eq!(
+            resolve_cwd(&deeper, &work),
+            Ok(real(&work.join("sub/deeper")))
+        );
+        assert_eq!(
+            resolve_cwd(&deeper, &inputs),
+            Err(RequestError::Cwd("sub/deeper".to_owned()))
+        );
+    }
+
+    /// Proves a working directory that is absent, is a file, is not plain, or reaches out of
+    /// its base through a link is refused, and a base that is absent is too. Catches a command
+    /// started outside the share it was meant to stay in.
+    #[test]
+    fn a_working_directory_outside_its_base_is_refused() {
+        let dir = TestDir::under(std::env::temp_dir(), "kg-run-cwd-out");
+        let base = dir.join("base");
+        std::fs::create_dir_all(&base).expect("base");
+        std::fs::write(base.join("file"), b"x").expect("file");
+        std::os::unix::fs::symlink(&*dir, base.join("out")).expect("link");
+        for cwd in ["absent", "file", "out"] {
+            assert_eq!(
+                check(&request_in(cwd), &base),
+                Err(RequestError::Cwd(cwd.to_owned())),
+                "{cwd}"
+            );
+        }
+        assert_eq!(
+            check(&request_in(""), &base.join("no-such-base")),
+            Err(RequestError::Cwd(String::new()))
+        );
+        assert_eq!(
+            check(&request_in("../x"), &base),
+            Err(RequestError::NotRelative {
+                what: "cwd",
+                path: "../x".to_owned()
+            })
+        );
+        assert_eq!(
+            check_shape(&request_in("../x")),
+            Err(RequestError::NotRelative {
+                what: "cwd",
+                path: "../x".to_owned()
+            })
+        );
+        assert_eq!(check_shape(&request_in("sub")), Ok(()));
+    }
 
     /// Catches a failed `wait4` read as "still running" (the agent would poll
     /// forever) rather than reported.

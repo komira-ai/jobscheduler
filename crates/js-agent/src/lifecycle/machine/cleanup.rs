@@ -306,10 +306,11 @@ impl Lifecycle {
                         job.stage = Stage::Scratch;
                     }
                     // Everything of the run is gone and only the copy of an output failed (a
-                    // link where an output was declared, an output over its cap), or its
-                    // commit to the put ingest: the host holds nothing of the job, so it is a
-                    // finding and not a taint, and the cleanup goes on. Only the native
-                    // runtime of a Mac copies outputs.
+                    // link where an output was declared, an output over its cap, a VM's
+                    // declared file that did not reach the put mount), or its commit to the
+                    // put ingest: the host holds nothing of the job, so it is a finding and
+                    // not a taint, and the cleanup goes on. Only the native runtime of a Mac
+                    // and the VM runtime copy outputs.
                     Removal::Done(Err(why)) if why.is_outputs() => {
                         job.note(code::OUTPUTS_FAILED, why.to_string(), events);
                         events.push(Event::ContainerRemoved {

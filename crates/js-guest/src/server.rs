@@ -4,8 +4,9 @@
 //! of another version or with the wrong token is refused and the connection closed;
 //! the agent then serves the next connection. Connections are served one at a time.
 //!
-//! After `Ready`, the host may send one `Run`. The agent checks it, creates the
-//! command's stdout and stderr in the outputs share, starts it, sends `Started`, and
+//! After `Ready`, the host may send one `Run`. The agent checks it, makes what the command
+//! needs (the [`Prepare`] step it is given, none on a Mac), resolves the working directory,
+//! creates the command's stdout and stderr in the outputs share, starts it, sends `Started`, and
 //! sends `Exited` once the command's whole process group is gone. `Kill` and the
 //! request's timeout end the group early. A connection that drops while the command
 //! runs kills the group, and nothing is reported. Every later `Run`, on this
@@ -31,6 +32,12 @@ use crate::wire::{
 /// How long a new connection may take to send `Hello`, unless [`Config`] says
 /// otherwise.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the agent does once a `Run` has passed the checks of the request alone and before it
+/// resolves the working directory and starts the command: the Linux guest makes the run's
+/// mounts there. An error refuses the run as [`Refusal::BadRequest`], with the text as its
+/// detail, and the connection stays open for the next request.
+pub type Prepare<'a> = &'a mut dyn FnMut() -> Result<(), String>;
 
 /// A byte stream the agent can serve: a Unix socket in tests and on the host side, a
 /// virtio socket in a Linux guest (a connected `AF_VSOCK` socket is held as a
@@ -70,8 +77,12 @@ impl Stream for UnixStream {
 pub struct Config {
     /// The token written for this boot; a host must present it.
     pub token: [u8; TOKEN_LEN],
-    /// The inputs share; the command's working directory is inside it.
+    /// The inputs share; the command's working directory is inside it, unless `workdir` is
+    /// set.
     pub inputs: PathBuf,
+    /// The directory the command's working directory is inside, apart from the inputs share:
+    /// an empty `cwd` is this directory. `None` keeps the working directory in `inputs`.
+    pub workdir: Option<PathBuf>,
     /// The outputs share; the command's stdout and stderr are written there.
     pub outputs: PathBuf,
     /// What `Ready` reports as the session ([`crate::session::manager_name`]).
@@ -134,11 +145,24 @@ impl Agent {
     /// `accept` failed.
     pub fn serve_accepted<S: Stream>(
         &mut self,
+        accept: impl FnMut() -> io::Result<S>,
+    ) -> io::Result<()> {
+        self.serve_accepted_preparing(accept, &mut || Ok(()))
+    }
+
+    /// [`Agent::serve_accepted`] with `prepare` run for a `Run` after its request has passed
+    /// the checks that look at the request alone and before its working directory is resolved.
+    ///
+    /// # Errors
+    /// `accept` failed.
+    pub fn serve_accepted_preparing<S: Stream>(
+        &mut self,
         mut accept: impl FnMut() -> io::Result<S>,
+        prepare: Prepare<'_>,
     ) -> io::Result<()> {
         while !self.ran {
             let stream = accept()?;
-            if let Err(e) = self.serve_connection(stream) {
+            if let Err(e) = self.serve_connection_preparing(stream, &mut *prepare) {
                 eprintln!("kbf-guest: connection ended: {e}");
             }
         }
@@ -150,7 +174,19 @@ impl Agent {
     ///
     /// # Errors
     /// The stream could not be set up, or the command could not be reaped.
-    pub fn serve_connection<S: Stream>(&mut self, mut stream: S) -> io::Result<()> {
+    pub fn serve_connection<S: Stream>(&mut self, stream: S) -> io::Result<()> {
+        self.serve_connection_preparing(stream, &mut || Ok(()))
+    }
+
+    /// [`Agent::serve_connection`] with `prepare`, as for [`Agent::serve_accepted_preparing`].
+    ///
+    /// # Errors
+    /// The stream could not be set up, or the command could not be reaped.
+    pub fn serve_connection_preparing<S: Stream>(
+        &mut self,
+        mut stream: S,
+        prepare: Prepare<'_>,
+    ) -> io::Result<()> {
         let hello = read_frame(&mut ReadBy {
             stream: &mut stream,
             by: Instant::now() + self.config.hello_timeout,
@@ -202,7 +238,7 @@ impl Agent {
                 }
             }
         });
-        let result = self.serve_messages(&mut stream, &rx);
+        let result = self.serve_messages(&mut stream, &rx, prepare);
         let _ = stream.shutdown();
         // The reader returns once the stream is shut down; a panic in it is a bug
         // that has already been printed.
@@ -217,11 +253,12 @@ impl Agent {
         &mut self,
         stream: &mut S,
         rx: &Receiver<Result<HostMsg, WireError>>,
+        prepare: Prepare<'_>,
     ) -> io::Result<()> {
         loop {
             match rx.recv() {
                 Ok(Ok(HostMsg::Run(req))) => {
-                    self.run(stream, rx, &req)?;
+                    self.run(stream, rx, &req, &mut *prepare)?;
                     if self.end_with_run && self.ran {
                         return Ok(());
                     }
@@ -247,6 +284,7 @@ impl Agent {
         stream: &mut S,
         rx: &Receiver<Result<HostMsg, WireError>>,
         req: &RunRequest,
+        prepare: Prepare<'_>,
     ) -> io::Result<()> {
         let refusal = if self.ran {
             refused(
@@ -254,7 +292,7 @@ impl Agent {
                 "this boot already ran a command".into(),
             )
         } else {
-            match run::check(req, &self.config.inputs) {
+            match self.prepared_cwd(req, prepare) {
                 Ok(cwd) => {
                     self.ran = true;
                     match Running::start(req, &cwd, &self.config.outputs) {
@@ -262,11 +300,20 @@ impl Agent {
                         Err(e) => refused(Refusal::StartFailed, e.to_string()),
                     }
                 }
-                Err(e) => refused(Refusal::BadRequest, e.to_string()),
+                Err(e) => refused(Refusal::BadRequest, e),
             }
         };
         send(stream, &refusal);
         Ok(())
+    }
+
+    /// The working directory `req` names, after its own checks and `prepare`, which must
+    /// come first: the working directory may be one that `prepare` makes.
+    fn prepared_cwd(&self, req: &RunRequest, prepare: Prepare<'_>) -> Result<PathBuf, String> {
+        run::check_shape(req).map_err(|e| e.to_string())?;
+        prepare()?;
+        let base = self.config.workdir.as_ref().unwrap_or(&self.config.inputs);
+        run::resolve_cwd(req, base).map_err(|e| e.to_string())
     }
 
     /// Waits for the leader, ending the group on `Kill`, the timeout or the end of
