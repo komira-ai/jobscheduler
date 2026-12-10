@@ -12,7 +12,9 @@
 //!   swept by the poll: what it left is the removal's. A poll that finds the job running
 //!   samples the usage of the account's processes ([`crate::mac_usage`]); the poll that reads
 //!   the end keeps what the exit record says the supervisor's wait of the job found, and ends
-//!   the run's series there.
+//!   the run's series there. The first sample whose processes held more open files together
+//!   than the run's share of the host's table is kept, and the lifecycle stops the run for it
+//!   ([`crate::mac_usage::open_files`]).
 //! - **Stop.** `SIGTERM` to the job's process group, so a job may flush (nothing for a run
 //!   that has ended: its job is reaped, and its pid may be another's), and the grace's end
 //!   noted; a second stop changes neither. The lifecycle owns the wall limit and calls the
@@ -45,6 +47,7 @@ use super::{NativeRuntime, end, logs};
 use crate::lifecycle::{RunHandle, Status};
 use crate::mac_sweep::ProcessTable;
 use crate::mac_usage::ProcessUsage;
+use crate::mac_usage::open_files::over_share;
 
 impl NativeRuntime {
     /// How the run `id` is now. A run still running has its processes sampled
@@ -69,7 +72,10 @@ impl NativeRuntime {
             };
             if let Some(job) = run.job.as_mut() {
                 match run.ended {
-                    None => sample(&id.0, job, mono, &*self.processes),
+                    None => {
+                        let share = self.config.job_open_files;
+                        sample(&id.0, job, mono, share, &*self.processes);
+                    }
                     Some(_) => job.usage.end_at(mono),
                 }
             }
@@ -125,10 +131,19 @@ fn told(lease: &str, job: &mut Job) -> Option<Status> {
 }
 
 /// Takes a sample of the usage of `job`'s processes, those of its account's uid, at `mono`
-/// microseconds. A listing that fails takes none, and the next poll tries again.
-fn sample(lease: &str, job: &mut Job, mono: u64, processes: &dyn ProcessUsage) {
+/// microseconds, and keeps the first in which they held more open files together than
+/// `share`, the job's share of the host's table (none with no share). A listing that fails
+/// takes none, and the next poll tries again.
+fn sample(lease: &str, job: &mut Job, mono: u64, share: Option<u64>, processes: &dyn ProcessUsage) {
     match processes.of_uid(job.account.uid) {
-        Ok(found) => job.usage.observe(mono, &found),
+        Ok(found) => {
+            job.usage.observe(mono, &found);
+            let over = share.and_then(|share| over_share(share, &found));
+            if let Some(over) = over.filter(|_| job.over.is_none()) {
+                tracing::warn!("native {lease}: {over}: it is stopped");
+                job.over = Some(over);
+            }
+        }
         Err(why) => tracing::debug!("native {lease}: no usage sample: {why}"),
     }
 }

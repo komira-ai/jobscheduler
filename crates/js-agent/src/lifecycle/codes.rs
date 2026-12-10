@@ -34,6 +34,10 @@ pub mod detail {
     /// The detail of a `killed` result when the agent stopped the job for its own end (a
     /// drain past its wait, a wind-down): [`js_agent_wire::refusal::HOST_STOP`].
     pub const HOST_STOP: &str = js_agent_wire::refusal::HOST_STOP;
+    /// The detail of a `killed` result when the agent stopped the job because its processes
+    /// held more open files together than its share of the host's open-file table:
+    /// [`js_agent_wire::refusal::OPEN_FILES_OVER`].
+    pub const OPEN_FILES_OVER: &str = js_agent_wire::refusal::OPEN_FILES_OVER;
 }
 
 /// The codes of a [`Finding`](super::Finding).
@@ -154,6 +158,11 @@ pub mod code {
     /// and the agent stopped it (its result's `input_failure` says
     /// [`refusal::HOST_PORT_LOST`](js_agent_wire::refusal::HOST_PORT_LOST)).
     pub const HOST_PORT_LOST: &str = "host-port-lost";
+    /// The job's processes held more open files together than its share of the host's
+    /// open-file table, and the agent stopped it (its result says
+    /// [`detail::OPEN_FILES_OVER`](super::detail::OPEN_FILES_OVER)); the text names the count,
+    /// the share and the processes.
+    pub const OPEN_FILES_OVER: &str = "open-files-over";
     /// A mount provider did not answer the release of a run's sources within a minute after
     /// the run ended, or the same run was admitted again before it did (the release of the
     /// earlier attempt is then no longer asked): the sources named are left to the provider's

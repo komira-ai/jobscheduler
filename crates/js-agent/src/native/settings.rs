@@ -219,6 +219,7 @@ impl NativeSettings {
                 max_file_bytes,
                 max_processes,
                 max_open_files: None,
+                job_open_files: None,
                 egress: egress.map(|policy| Arc::new(policy) as Arc<dyn Enforcer>),
                 full_disk_access: FullDiskAccess::Undetermined,
             },
@@ -360,12 +361,14 @@ impl NativeSettings {
 
     /// The same settings with the open files of each process of a run held to the share
     /// `budget` gives it of the host's open-file table: half of `kern.maxfiles` shared over the
-    /// pool's slots ([`js_mac_pool::open_files::budget`], which the agent works out at start).
-    /// The flags alone say nothing of the host's table, so settings are made with none, which
-    /// leaves each run the agent's own limit.
+    /// pool's slots ([`js_mac_pool::open_files::budget`], which the agent works out at start),
+    /// and the open files of all the run's processes together held to its slot's share
+    /// ([`OpenFiles::per_job`]). The flags alone say nothing of the host's table, so settings
+    /// are made with none, which leaves each run the agent's own limit and its sum unheld.
     #[must_use]
     pub fn with_open_files(mut self, budget: OpenFiles) -> Self {
         self.config.max_open_files = Some(budget.per_process());
+        self.config.job_open_files = Some(budget.per_job());
         self
     }
 

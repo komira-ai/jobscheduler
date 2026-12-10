@@ -58,6 +58,7 @@ impl ProcessUsage for Fixed {
 const SAMPLED: ProcUsage = ProcUsage {
     cpu_usec: 1_000_000,
     footprint_bytes: 64 << 20,
+    open_files: 0,
 };
 
 /// Starts a job that runs until the file `go` is made, polls it once while it runs (one

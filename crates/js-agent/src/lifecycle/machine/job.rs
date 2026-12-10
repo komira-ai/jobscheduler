@@ -220,6 +220,9 @@ pub(super) enum Cause {
     /// A run adopted after a restart could not be offered its host ports again
     /// (`Runtime::host_port_lost`): its result's `input_failure` says `host-port-lost`.
     HostPortLost,
+    /// The run's processes held more open files together than its share of the host's table
+    /// (`Runtime::open_files_over`): its result's detail says `open-files-over`.
+    OpenFilesOver,
 }
 
 /// The `input_failure` of the result `how` of a job the agent meant to end for `cause`:
@@ -246,11 +249,13 @@ pub(super) fn input_failure(
 }
 
 /// The detail of the result of a job that `cause` ended: [`detail::SILENCE_STOP`] for a
-/// silence, [`detail::HOST_STOP`] for the agent's own end, none otherwise.
+/// silence, [`detail::HOST_STOP`] for the agent's own end, [`detail::OPEN_FILES_OVER`] for a
+/// job past its share of the open-file table, none otherwise.
 pub(super) fn cause_detail(cause: Option<Cause>) -> Option<&'static str> {
     match cause? {
         Cause::Silenced => Some(detail::SILENCE_STOP),
         Cause::Withdrawn => Some(detail::HOST_STOP),
+        Cause::OpenFilesOver => Some(detail::OPEN_FILES_OVER),
         Cause::Stopped | Cause::TimedOut | Cause::HostPortLost => None,
     }
 }
@@ -551,9 +556,16 @@ pub(super) fn memory_now(series: &MemorySeries) -> Option<u64> {
 pub(super) fn outcome(cause: Option<Cause>, exit: Option<Exit>) -> (Outcome, Option<i32>) {
     match (cause, exit) {
         (Some(Cause::TimedOut), _) => (Outcome::TimedOut, None),
-        (Some(Cause::Stopped | Cause::Silenced | Cause::Withdrawn | Cause::HostPortLost), _) => {
-            (Outcome::Killed, None)
-        }
+        (
+            Some(
+                Cause::Stopped
+                | Cause::Silenced
+                | Cause::Withdrawn
+                | Cause::HostPortLost
+                | Cause::OpenFilesOver,
+            ),
+            _,
+        ) => (Outcome::Killed, None),
         (
             None,
             Some(Exit {

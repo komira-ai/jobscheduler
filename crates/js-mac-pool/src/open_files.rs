@@ -11,9 +11,11 @@
 //! of a job is held to its slot's share ([`budget`]). The sum of the shares over every slot
 //! then fits the jobs' half: one process of each slot can never fill the table.
 //!
-//! The share is per process: a job that opens files in many processes at once can hold up to
-//! its processes (`RLIMIT_NPROC`) times its share. What the budget rules out is the job
-//! that runs one process up to the agent's own limit, of which a few fill the table.
+//! The `RLIMIT_NOFILE` is per process: a job that opens files in many processes at once could
+//! hold up to its processes (`RLIMIT_NPROC`) times it, and macOS has no limit on a user's or
+//! a job's total. So the budget also names each job's share of the table
+//! ([`OpenFiles::per_job`]), its slot's share of half of `kern.maxfiles`, which the agent holds
+//! the sum over the job's processes to: past it, the agent stops the job.
 //!
 //! A share is never above `kern.maxfilesperproc`, which `setrlimit` refuses, nor above the
 //! agent's own hard limit, which the supervisor inherits and, once it has dropped root, cannot
@@ -86,6 +88,7 @@ impl fmt::Display for Bound {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenFiles {
     per_process: u64,
+    per_job: u64,
     bound: Bound,
     slots: NonZeroU32,
     max_files: u64,
@@ -96,6 +99,15 @@ impl OpenFiles {
     #[must_use]
     pub fn per_process(&self) -> u64 {
         self.per_process
+    }
+
+    /// The open files all the processes of one job may hold together: its slot's share of
+    /// half of `kern.maxfiles`, never below [`OpenFiles::per_process`] (which
+    /// `kern.maxfilesperproc` and the agent's own limit may hold lower). The shares of every
+    /// slot together fit half of `kern.maxfiles`.
+    #[must_use]
+    pub fn per_job(&self) -> u64 {
+        self.per_job
     }
 
     /// What holds it where it is.
@@ -171,7 +183,8 @@ fn held(bound: &Bound, max_files: &u64) -> String {
 }
 
 /// The open files each process of a job on `host` starts with, shared over `slots`: half of
-/// `kern.maxfiles` divided by the slots, held to `kern.maxfilesperproc` and to `agent_hard`,
+/// `kern.maxfiles` divided by the slots (each job's share, [`OpenFiles::per_job`]), held to
+/// `kern.maxfilesperproc` and to `agent_hard`,
 /// the agent's own hard limit (`None` when it has none). Where two bounds are equal the first
 /// of [`Bound::Share`], [`Bound::PerProcess`] and [`Bound::Agent`] is named.
 ///
@@ -201,6 +214,7 @@ pub fn budget(
     }
     Ok(OpenFiles {
         per_process,
+        per_job: share,
         bound,
         slots,
         max_files: host.max_files,
