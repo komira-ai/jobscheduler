@@ -15,3 +15,17 @@ The public API takes and returns owned values only (`String`, `List`, `Optional`
 pointers.
 """
 
+from .version import (
+    VERSION_CAP,
+    VERSION_COMMIT,
+    VERSION_FAILED,
+    VERSION_MAX_DEPTH,
+    VERSION_OVERSIZE,
+    VERSION_PROFILE,
+    VERSION_UNREADABLE,
+    Supported,
+    TooNew,
+    Version,
+    VersionFault,
+    understood,
+)
