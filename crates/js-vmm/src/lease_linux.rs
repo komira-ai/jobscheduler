@@ -17,9 +17,11 @@
 //!                               table, is written in it before the image is made, when the
 //!                               job has mounts
 //!     inputs-<index>.ext4       one for each `READ_ONLY` mount of the job: `mkfs.ext4 -d` of
-//!                               the mount's directory, sized by
+//!                               a private copy of the mount's directory, sized by
 //!                               [`crate::lease_linux_mounts`], attached read-only as the
 //!                               drive `inputs-<index>`
+//!     inputs-<index>.copy/      that copy (mode 0700, made by the snapshot module), there
+//!                               only while the image is made
 //!     outputs.ext4              sparse file the guest formats and mounts at /outputs
 //!     jailer.log                the jailer's and Firecracker's standard error
 //! <store>/jail/firecracker/<name>/root/
@@ -86,6 +88,7 @@ use crate::lease_linux_disks::{
 use crate::lease_linux_host::{VmHost, VmUser};
 use crate::lease_linux_mounts::{image_bytes, inode_count, measure, table_of};
 use crate::lease_linux_put;
+use crate::lease_linux_snapshot;
 use crate::lease_system::{Control, DriverTiming, EXEC_PORT, lock};
 
 /// How much of the jailer's log an error carries.
@@ -251,12 +254,13 @@ impl<H: VmHost> LinuxDriver<H> {
         for mount in mounts {
             if let VmMountMode::ReadOnly { source } = &mount.mode {
                 let name = image_name(mount.index);
-                self.make_mount_image(layout, &name, source).map_err(|e| {
-                    format!(
-                        "vm-clone-failed: mount {} ({}): {e}",
-                        mount.index, mount.target
-                    )
-                })?;
+                self.make_mount_image(layout, mount.index, source)
+                    .map_err(|e| {
+                        format!(
+                            "vm-clone-failed: mount {} ({}): {e}",
+                            mount.index, mount.target
+                        )
+                    })?;
                 linked.push((layout.run_file(&name), name, true));
             }
         }
@@ -307,14 +311,37 @@ impl<H: VmHost> LinuxDriver<H> {
         Ok(Launched { token, listener })
     }
 
-    /// Makes the image `name` of the run, a copy of the directory `source`, sized from it.
-    fn make_mount_image(&self, layout: &Layout, name: &str, source: &Path) -> Result<(), String> {
-        let size = measure(source).map_err(|e| e.to_string())?;
-        let image = layout.run_file(name);
-        make_sparse(&image, image_bytes(&size))
+    /// Makes the image of the `READ_ONLY` mount `index` of the run from the directory
+    /// `source`: from a private copy of it ([`lease_linux_snapshot`]), sized from the copy.
+    /// The copy is removed whether or not the image was made, and one a boot that crashed
+    /// left is removed first.
+    fn make_mount_image(&self, layout: &Layout, index: u32, source: &Path) -> Result<(), String> {
+        let holder = layout.run_file(&lease_linux_snapshot::holder_name(index));
+        let _ = std::fs::remove_dir_all(&holder);
+        let made = self.image_of_copy(layout, index, source, &holder);
+        // The copy is the job's tree, kept only for the tool; it cannot be in the way of a
+        // boot again, which removes it first.
+        let _ = std::fs::remove_dir_all(&holder);
+        made
+    }
+
+    /// [`Self::make_mount_image`], with the copy made in `holder`.
+    fn image_of_copy(
+        &self,
+        layout: &Layout,
+        index: u32,
+        source: &Path,
+        holder: &Path,
+    ) -> Result<(), String> {
+        let tree = lease_linux_snapshot::snapshot(source, holder)?;
+        let image = layout.run_file(&image_name(index));
+        // The copy was just made by this process, so `measure` failing is no different from
+        // the sparse file failing: both are the image that could not be made.
+        let size = measure(&tree)
+            .and_then(|size| make_sparse(&image, image_bytes(&size)).map(|()| size))
             .map_err(|e| format!("make {}: {e}", image.display()))?;
         self.host
-            .mkfs_ext4(&image, Some(source), Some(inode_count(&size)))
+            .mkfs_ext4(&image, Some(&tree), Some(inode_count(&size)))
             .map_err(|e| format!("make the image: {e}"))
     }
 

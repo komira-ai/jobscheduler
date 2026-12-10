@@ -670,8 +670,17 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
 **The Linux helper** (`crates/js-vmm/src/lease_linux.rs`, `lease_linux_disks.rs`):
 
 - **The inputs disks.** On `Boot`, the helper makes one image per `READ_ONLY` mount, `inputs-<index>.ext4`, with
-  `mkfs.ext4 -d <resolved directory>`: no root and no mount are needed (2.5). `mkfs.ext4 -d` copies a link as a link
-  and does not follow it. The helper sizes each image from its directory's bytes plus a margin. Today the one inputs
+  `mkfs.ext4 -d` of a private copy of the resolved directory: no root and no mount are needed (2.5). `mkfs.ext4 -d`
+  copies a link as a link, but it runs as root and enters each directory by its path, so a job that can write in its
+  mount's directory could put a link in the place of a directory after the agent's lookup and have the tool copy
+  what the link points at. The helper therefore first copies the directory into `inputs-<index>.copy/` (mode 0700,
+  in the run's directory, which only the helper enters) and gives the tool the copy. The copy opens the directory
+  from `/` one name at a time, each with `O_NOFOLLOW`, so a link in its path refuses the start; below it, it opens
+  each entry from its directory's descriptor with `O_NOFOLLOW` and copies a link as a link, a file from the opened
+  descriptor, and a directory through it. It keeps each entry's owner, mode and times, and keeps two names of one
+  file as two names of one copy. It refuses a pipe, a socket or a device, and does not copy extended attributes.
+  The copy is removed whether or not the image was made. The helper sizes each image from the copy's bytes plus a
+  margin. Today the one inputs
   image has a fixed size of 256 MiB (`INPUTS_BYTES`). The existing inputs disk stays, and holds `mounts.json`: the
   mount table (index, target, mode, `no_exec`). Each image is attached read-only, with the drive id
   `inputs-<index>`. An image that cannot be made fails the start as `vm-clone-failed`, naming the mount.
@@ -682,8 +691,8 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   outputs disk is the only bound on what a run gives back.
 - **The write into the put mount.** The helper runs as root (2.2). It writes with its file-system ids set to the
   owner ids of the `Collect` request: the ids of a container job's writes (`sub_uid + 1000`,
-  [docs/runbooks/fuse-layers-and-mounts.md](../runbooks/fuse-layers-and-mounts.md) section 1). It opens each
-  directory beneath the put mount's directory and follows no link. It writes each file under a temporary name in its
+  [docs/runbooks/fuse-layers-and-mounts.md](../runbooks/fuse-layers-and-mounts.md) section 1). It opens the put
+  mount's directory and each directory beneath it with `O_NOFOLLOW`, and follows no link. It writes each file under a temporary name in its
   directory, then renames it to its name. A reader of the put mount thus never sees a part of a file. The Mac's
   three-name commit (mac-one-program.md section 14) belongs to the Mac's put ingest and is not used here.
 
@@ -744,7 +753,7 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
 
 | Claim | Settled by |
 |---|---|
-| `mkfs.ext4 -d` makes an image of a provider's lazy tree, reading each file once and following no link out of it | Step 3b's test of the image |
+| The helper's copy and `mkfs.ext4 -d` make an image of a provider's lazy tree, reading each file once and following no link out of it | Step 3b's test of the image |
 | A guest with up to eight inputs disks beside the five block devices of 3.3 boots with `pci=off` | Step 3b, then the first suite (step 4) |
 | A put directory of `tierstore fs` takes a file that the helper writes and renames with the job's host ids, as it takes a container job's | Step 4, the first suite |
 | The time to copy a large action tree onto the inputs disks is small beside the run | Step 4 measures it |
