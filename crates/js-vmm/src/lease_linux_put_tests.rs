@@ -141,6 +141,9 @@ fn a_link_in_place_of_the_file_is_replaced_and_its_target_is_not_written() {
     );
 }
 
+/// What a test leaves at the temporary name of a rig's put directory.
+type Leave = fn(&Rig);
+
 /// Asserts what a job left at the temporary name (a link out of the mount, a socket, a
 /// second name of a file outside it) is removed and never opened: the write succeeds, the
 /// outside file is untouched and no temporary file stays; a directory there, which cannot be
@@ -149,7 +152,7 @@ fn a_link_in_place_of_the_file_is_replaced_and_its_target_is_not_written() {
 /// outside the mount truncated through its second name.
 #[test]
 fn what_is_left_at_the_temporary_name_is_removed_not_opened() {
-    let left: [(&str, fn(&Rig)); 3] = [
+    let left: [(&str, Leave); 3] = [
         ("a link", |r| {
             std::os::unix::fs::symlink("../outside/victim", r.put.join(TEMP_NAME)).expect("link");
         }),
