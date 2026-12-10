@@ -16,7 +16,7 @@ use js_agent::{Dialer, Handle};
 use serde_json::{Value, json};
 
 use super::fake::FakeMachine;
-use super::{freed, private, user};
+use super::{cleaned, private, user};
 use crate::server::{Agent, POOL_RUNS_QUICK_TOML, Server, T0};
 use crate::support::{Ran, Scratch, code, linux_host};
 
@@ -129,17 +129,18 @@ impl Held {
 }
 
 /// The stop of an agent started with `--drain-wait 0` that holds one running job: the signal,
-/// the heartbeat that stops the job, the one that sends its killed result, and the end once
-/// the worker has freed the job ([`freed`]). Returns what the agent printed.
+/// the heartbeat that sends its killed result, the worker's freeing of the job ([`cleaned`]),
+/// and each wait of the drain let pass until the agent ends ([`Agent::drain_out`]: it beats
+/// again while it owes the retired id of the server's stop of the requeued job, which the
+/// dispatch poll can hand the worker after it dropped the job). Returns what it printed.
 fn drain_now(agent: Agent, worker: &Handle) -> Ran {
     agent.signal();
     agent.next_wait();
     assert!(worker.settle());
     agent.elapse();
     agent.next_wait();
-    freed(worker);
-    agent.elapse();
-    agent.finish()
+    cleaned(worker);
+    agent.drain_out().0
 }
 
 /// Asserts that the cordon the server lists is the keeper's: it lapses an hour after the

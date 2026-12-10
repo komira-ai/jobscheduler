@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 use super::dispatch::GUARD;
 use super::fake::FakeMachine;
-use super::{freed, private, user};
+use super::{cleaned, freed, private, user};
 use crate::server::{Agent, Counting, POOL_RUNS_QUICK_TOML, Recorder, Redirect, Server};
 use crate::support::{Ran, Scratch, code, linux_host};
 
@@ -293,7 +293,9 @@ impl Rig {
 
     /// The signal to an agent started with `--drain-wait 0` that holds one running job: it
     /// stops the job, sends its killed result, and ends once the worker has freed the job
-    /// ([`freed`]: the agent beats again while the job's cleanup goes on). Returns what it
+    /// ([`cleaned`]); each wait of the drain is let pass ([`Agent::drain_out`]: the agent
+    /// beats again while it owes the retired id of the server's stop of the requeued job,
+    /// which the dispatch poll can hand the worker after it dropped the job). Returns what it
     /// printed.
     fn drain_now(self) -> Ran {
         self.agent.signal();
@@ -301,9 +303,8 @@ impl Rig {
         assert!(self.worker.settle());
         self.agent.elapse();
         self.agent.next_wait();
-        freed(&self.worker);
-        self.agent.elapse();
-        self.agent.finish()
+        cleaned(&self.worker);
+        self.agent.drain_out().0
     }
 }
 
@@ -382,8 +383,12 @@ fn a_cancel_is_delivered_and_the_job_is_stopped() {
     let order: Vec<&String> = log.iter().filter(|call| call.ends_with(&job)).collect();
     let expected = ["create", "stop", "remove"].map(|call| format!("{call} {job}"));
     assert_eq!(order, expected.iter().collect::<Vec<_>>());
-    freed(&rig.worker);
-    rig.agent.stop();
+    // The server may queue a second stop at the killed result, which the dispatch poll can
+    // hand the worker after it dropped the job: the drain beats until that id is
+    // acknowledged, so each of its waits is let pass.
+    cleaned(&rig.worker);
+    let (ran, _) = rig.agent.stop_draining();
+    assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
 
 /// Asserts the usage through the agent as the program assembles it, against a real server:
@@ -698,6 +703,15 @@ fn sigterm_lets_the_job_finish_and_reports_it_before_the_agent_leaves() {
 /// stop, which the server's farm requeue runs again on another host), not failed. It catches a
 /// drain that leaves a job running when the agent exits, one that exits before the result of
 /// the job it stopped is acknowledged, and a drain's stop ended as the job's own failure.
+///
+/// After the killed result the test waits until the worker has freed the job ([`cleaned`]),
+/// then lets each wait of the drain pass until the agent ends ([`Agent::drain_out`]) and
+/// asserts each is the interval. How many there are is the agent's to decide: the requeue
+/// queues a stop of the job for the host, which the dispatch poll hands the worker on a thread
+/// of its own; when it arrives after the worker dropped the job, the worker lists the job's
+/// retired id, and the drain beats once more for the server to acknowledge it. That a drain
+/// ends at the first wait after the worker freed everything is asserted where no such stop
+/// comes (`sigterm_lets_the_job_finish_and_reports_it_before_the_agent_leaves`).
 #[test]
 fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     let rig = rig("jobs_e2e_term_now", &["--drain-wait", "0"]);
@@ -710,26 +724,31 @@ fn sigterm_with_no_wait_stops_the_job_and_reports_it_killed() {
     rig.agent.elapse();
     assert_eq!(rig.agent.next_wait(), INTERVAL, "the killed result goes up");
     assert_eq!(rig.view(&run).0, "JOB_STATE_QUEUED");
-    freed(&rig.worker);
-    rig.agent.elapse();
+    cleaned(&rig.worker);
 
     let Rig { agent, machine, .. } = rig;
-    let ran = agent.finish();
+    let (ran, waits) = agent.drain_out();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
+    assert!(
+        waits.iter().all(|wait| *wait == INTERVAL),
+        "a draining agent beats at the interval: {waits:?}"
+    );
     assert!(machine.world.log().contains(&format!("stop {run}")));
     assert_eq!(machine.world.alive(), 0);
 }
 
 /// Asserts that a drain goes on beating while the job it stopped is still being cleaned up,
-/// and ends at the first wait after the worker has freed it: with the check after the job
-/// held, the killed result goes up and is acknowledged, yet the worker still lists the job
-/// (with no result) and the agent asks for one more interval; once the check is let go and
-/// the worker holds nothing, letting that wait pass ends the agent with status 0. The order is
-/// forced by the held check, not left to the threads that remove the run's directories and
-/// read the host. It catches a drain that leaves while a job's cleanup is under way, and one
-/// that goes on beating after the worker has freed everything; and it is the order a drain's
-/// test must follow, since the step that takes the acknowledgement does not wait for the
-/// cleanup ([`freed`]).
+/// and ends once the worker has freed it: with the check after the job held, the killed result
+/// goes up and is acknowledged, yet the worker still lists the job (with no result) and the
+/// agent asks for one more interval; once the check is let go and the worker holds no job
+/// ([`cleaned`]), the drain's waits, each the interval, are let pass and the agent ends with
+/// status 0. The order is forced by the held check, not left to the threads that remove the
+/// run's directories and read the host. How many waits the drain asks for after the release
+/// is the agent's to decide: the requeue's stop of the job, which the dispatch poll hands over
+/// on a thread of its own, may reach the worker after it dropped the job and leave a retired
+/// id for one more beat to hand over. It catches a drain that leaves while a job's cleanup is
+/// under way; and it is the order a drain's test must follow, since the step that takes the
+/// acknowledgement does not wait for the cleanup.
 #[test]
 fn a_drain_beats_on_while_the_stopped_jobs_cleanup_goes_on() {
     let rig = rig("jobs_e2e_term_cleanup", &["--drain-wait", "0"]);
@@ -757,11 +776,11 @@ fn a_drain_beats_on_while_the_stopped_jobs_cleanup_goes_on() {
     );
 
     rig.machine.world.release();
-    freed(&rig.worker);
-    rig.agent.elapse();
+    cleaned(&rig.worker);
     let Rig { agent, machine, .. } = rig;
-    let ran = agent.finish();
+    let (ran, waits) = agent.drain_out();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
+    assert!(waits.iter().all(|wait| *wait == INTERVAL), "{waits:?}");
     assert_eq!(machine.world.alive(), 0);
 }
 
@@ -882,8 +901,10 @@ fn an_update_hands_the_running_jobs_to_the_next_agent_and_each_result_reaches_th
         rig.machine.world.created(),
         [first.as_str(), second.as_str()]
     );
-    freed(&rig.worker);
-    let ran = rig.agent.stop();
+    // The last beat can list the acknowledged second job while its cleanup goes on, and the
+    // reply's stop of it can reach the worker after it dropped the job: each drain wait passes.
+    cleaned(&rig.worker);
+    let (ran, _) = rig.agent.stop_draining();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
 

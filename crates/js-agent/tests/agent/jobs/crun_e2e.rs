@@ -36,7 +36,7 @@ use js_testkit::dir::TestDir;
 use serde_json::json;
 
 use super::crun_machine::{CrunMachine, On, euid, records_actions};
-use super::freed;
+use super::{cleaned, freed};
 use crate::beat_note::{BeatNote, Noted, beat_through};
 use crate::crun_host::Fixture;
 use crate::server::{
@@ -669,10 +669,9 @@ fn the_stop_grace_reaches_the_crun_runtime() {
     assert!(rig.worker.settle());
     rig.agent.elapse();
     rig.agent.next_wait();
-    freed(&rig.worker);
-    rig.agent.elapse();
     let stops = rig.machine.stops.clone();
-    let ran = rig.agent.finish();
+    cleaned(&rig.worker); // A late stop of the poll leaves a retired id: drain out.
+    let (ran, _) = rig.agent.drain_out();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
     let stops = stops.lock().expect("stops");
     assert!(!stops.is_empty(), "the job was stopped through the runtime");
@@ -776,8 +775,8 @@ fn a_scratch_quota_bounds_a_crun_runs_lease_directory_with_the_run() {
         rig.beat();
     }
     assert!(!lease.exists(), "the lease directory outlived its run");
-    freed(&rig.worker);
-    let ran = rig.agent.stop();
+    cleaned(&rig.worker); // A reply's late stop leaves a retired id: drain out.
+    let (ran, _) = rig.agent.stop_draining();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
 
