@@ -181,6 +181,11 @@ pub const KILL_ROUNDS: usize = 10;
 /// two, before the account is held at the record: a count, as [`KILL_ROUNDS`] is, never a time.
 pub const DELETE_ROUNDS: usize = 5;
 
+/// How many times the home step of a deletion (unmounting what is mounted in the home, then
+/// removing it) is tried, with a pause between two, before the account is held at the home:
+/// a count, as [`DELETE_ROUNDS`] is, never a time.
+const HOME_ROUNDS: usize = 10;
+
 /// An account lent to a job. Never an administrator, and never has run a job before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {

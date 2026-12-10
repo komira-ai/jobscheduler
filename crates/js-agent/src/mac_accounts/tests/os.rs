@@ -37,6 +37,9 @@ struct State {
     busy: BTreeSet<PathBuf>,
     /// Whether the mount table cannot be read.
     table_fails: bool,
+    /// The errors the next reads of the mount table answer, one each, in order; a read
+    /// with none left reads the table.
+    table_refusals: Vec<i32>,
     /// The calls, `<call> <name>`, in order.
     calls: Vec<String>,
 }
@@ -110,6 +113,14 @@ impl FakeOs {
         self.state().table_fails = true;
     }
 
+    /// The next `times` reads of the mount table answer the system's error `errno`, as a
+    /// read in a moment the system cannot answer it does; the reads after them work.
+    pub(in super::super) fn refuse_table(&self, errno: i32, times: usize) {
+        self.state()
+            .table_refusals
+            .extend(std::iter::repeat_n(errno, times));
+    }
+
     /// The calls made, `<call> <name>`, in order.
     pub(in super::super) fn calls(&self) -> Vec<String> {
         self.state().calls.clone()
@@ -170,7 +181,15 @@ impl Os for FakeOs {
     fn mounts(&self) -> io::Result<Vec<PathBuf>> {
         self.log("mounts", OsStr::new(""));
         // Read first: the guard of a `match` on it would be held across `mounted`.
-        let fails = self.state().table_fails;
+        let (fails, refused) = {
+            let mut state = self.state();
+            let refused =
+                (!state.table_refusals.is_empty()).then(|| state.table_refusals.remove(0));
+            (state.table_fails, refused)
+        };
+        if let Some(errno) = refused {
+            return Err(io::Error::from_raw_os_error(errno));
+        }
         match fails {
             true => Err(io::Error::other("the mount table cannot be read")),
             false => Ok(self.mounted()),

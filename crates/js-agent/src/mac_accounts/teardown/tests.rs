@@ -7,7 +7,7 @@ use super::*;
 use crate::mac_accounts::tests::fake::Print;
 use crate::mac_accounts::tests::os::FakeOs;
 use crate::mac_accounts::tests::rig::{Rig, me};
-use crate::mac_accounts::{Account, AccountError, Held, Pool};
+use crate::mac_accounts::{Account, AccountError, HOME_ROUNDS, Held, Pool};
 
 /// A rig of four uids with no account kept ready, and the first account, lent.
 fn lent(name: &str) -> (Rig, Pool, Account) {
@@ -452,6 +452,119 @@ fn a_record_refused_every_round_holds_the_account_though_the_next_ask_would_work
         deletions(&rig.fake.take_calls(), "kbf-acct-1"),
         DELETE_ROUNDS
     );
+}
+
+/// The first account lent over a rig of one uid that removes through `os`.
+fn lent_through(name: &str, os: &FakeOs) -> (Rig, Pool, Account) {
+    let rig = Rig::new(name, 1, 0);
+    let pool = rig.open_with(os);
+    let account = pool.lend("job-1").unwrap().account;
+    rig.fake.take_calls();
+    (rig, pool, account)
+}
+
+/// How many times the mount table was read through `os`: once at each round of the home.
+fn table_reads(os: &FakeOs) -> usize {
+    os.calls()
+        .iter()
+        .filter(|call| call.starts_with("mounts"))
+        .count()
+}
+
+/// `errno`'s words, as the system spells them.
+fn os_error(errno: i32) -> String {
+    std::io::Error::from_raw_os_error(errno).to_string()
+}
+
+/// Asserts that a home step refused once with `ENFILE` (the system's file table full for a
+/// moment) and taken when tried again does not hold the account: the retirement tries the
+/// home twice with one pause between, the home is gone, the ledger records `gone`, nothing
+/// is held, the uid is lent again, and the refusal is logged with its round. Catches one
+/// moment of a full file table taken as final, which holds the account and taints the host
+/// for good although the next try removes everything of it.
+#[test]
+fn a_home_refused_once_for_a_full_file_table_and_removed_when_tried_again_is_not_held() {
+    let os = FakeOs::new();
+    let (rig, pool, account) = lent_through("home-once", &os);
+    os.refuse_table(libc::ENFILE, 1);
+    let retired = pool.retire(account);
+    assert!(retired.is_ok(), "{:?}", retired.err());
+    assert_eq!(table_reads(&os), 2);
+    assert_eq!(rig.fake.state().pauses, 1);
+    assert!(!rig.home(1).exists());
+    assert!(pool.held().is_empty());
+    assert_eq!(rig.lines().last().unwrap(), "gone kbf-acct-1");
+    let next = pool.lend("job-2").unwrap().account;
+    assert_eq!((next.name.as_str(), next.uid), ("kbf-acct-2", me()));
+    assert!(
+        rig.log.text().contains(&format!(
+            "removing the home of kbf-acct-1 failed (round 1 of {HOME_ROUNDS}): \
+             reading the mount table: {}; trying again",
+            os_error(libc::ENFILE)
+        )),
+        "{}",
+        rig.log.text()
+    );
+}
+
+/// Asserts one side of the bound of the home's rounds: a home step refused one time fewer
+/// than [`HOME_ROUNDS`] is taken at the last round, with a pause between two rounds and none
+/// after the last. Catches a count that stops a round early.
+#[test]
+fn a_home_refused_until_the_last_round_is_removed_at_it() {
+    let os = FakeOs::new();
+    let (rig, pool, account) = lent_through("home-last", &os);
+    os.refuse_table(libc::ENFILE, HOME_ROUNDS - 1);
+    let retired = pool.retire(account);
+    assert!(retired.is_ok(), "{:?}", retired.err());
+    assert_eq!(table_reads(&os), HOME_ROUNDS);
+    assert_eq!(rig.fake.state().pauses, (HOME_ROUNDS - 1) as u64);
+    assert!(!rig.home(1).exists());
+}
+
+/// Asserts the other side of the bound: a home step refused with `ENFILE` at every one of
+/// [`HOME_ROUNDS`] rounds holds the account at `home`, although the next read of the mount
+/// table would work, naming the last refusal exactly; the home is kept, the ledger records
+/// `held` at `home`, and the account is listed held. Catches a retry that never gives up, or
+/// a count that tries a round too many: a host whose home step keeps failing must still be
+/// held, and so tainted.
+#[test]
+fn a_home_refused_at_every_round_holds_the_account_at_home() {
+    let os = FakeOs::new();
+    let (rig, pool, account) = lent_through("home-every", &os);
+    os.refuse_table(libc::ENFILE, HOME_ROUNDS);
+    let held = held(pool.retire(account));
+    assert_eq!(held.step, Step::Home);
+    assert_eq!(
+        held.why,
+        format!("reading the mount table: {}", os_error(libc::ENFILE))
+    );
+    assert_eq!(table_reads(&os), HOME_ROUNDS);
+    assert_eq!(rig.fake.state().pauses, (HOME_ROUNDS - 1) as u64);
+    assert!(rig.home(1).is_dir(), "the home is kept");
+    assert_eq!(rig.lines().last().unwrap(), "held kbf-acct-1 home");
+    assert_eq!(pool.held().len(), 1);
+}
+
+/// Asserts that a refusal that lasts and is not a moment of a full table (`EPERM`, as a
+/// missing grant answers) is tried [`HOME_ROUNDS`] times as any other, then holds the
+/// account at `home`, naming it exactly: the rounds do not tell a passing refusal from a
+/// lasting one, and a lasting one still holds the account. Catches a lasting refusal let
+/// through as removed.
+#[test]
+fn a_home_refused_for_good_holds_the_account_at_home_after_every_round() {
+    let os = FakeOs::new();
+    let (rig, pool, account) = lent_through("home-eperm", &os);
+    os.refuse_table(libc::EPERM, 2 * HOME_ROUNDS);
+    let held = held(pool.retire(account));
+    assert_eq!(held.step, Step::Home);
+    assert_eq!(
+        held.why,
+        format!("reading the mount table: {}", os_error(libc::EPERM))
+    );
+    assert_eq!(table_reads(&os), HOME_ROUNDS);
+    assert!(rig.home(1).is_dir(), "the home is kept");
+    assert_eq!(rig.lines().last().unwrap(), "held kbf-acct-1 home");
 }
 
 /// Asserts that a home that cannot be removed holds the account at `home`.
