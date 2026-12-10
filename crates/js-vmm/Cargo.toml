@@ -42,7 +42,7 @@ objc2-virtualization.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # The file-system ids the Linux driver reads the outputs disk and writes the outputs with
 # (`setfsuid`, `setfsgid`; src/lease_linux_host.rs).
-nix = { workspace = true, features = ["user"] }
+nix = { workspace = true, features = ["fs", "user"] }
 # The pidfd of a Firecracker the Linux driver signals (src/lease_linux_host.rs), and the calls
 # beneath a descriptor the outputs are written with (src/lease_linux_put.rs).
 rustix = { workspace = true, features = ["fs", "process"] }
