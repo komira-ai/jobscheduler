@@ -22,6 +22,7 @@ const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
 /// mounts (a host path, a provider's, and a read-write provider's below it).
 fn start() -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: "job-1".into(),
@@ -463,6 +464,7 @@ fn a_previous_agent_reads_a_start_with_a_provider_as_unknown() {
 #[test]
 fn a_start_without_a_provider_is_the_previous_text() {
     let spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         layers: start().layers[..2].to_vec(),
         mounts: start().mounts[..1].to_vec(),
         ..start()

@@ -192,6 +192,7 @@ mod tests {
             bundle: None,
             log_sink: None,
             xcode: None,
+            vm_outputs: Vec::new(),
         }
     }
 

@@ -122,6 +122,7 @@ pub(super) fn with_start(
         return Ok(txn);
     }
     let start = body.map(|body| JobStartSpec {
+        vm_outputs: Vec::new(),
         job_id: allocation.job.to_string(),
         allocation_id: allocation.allocation_id.to_string(),
         placed_at_ms: Some(millis(now)),

@@ -69,7 +69,7 @@ impl Rig {
     fn booted(&self) {
         self.cloned();
         self.driver
-            .boot(&self.vm, Self::size(), Some(&Self::cgroup()))
+            .boot(&self.vm, Self::size(), Some(&Self::cgroup()), &[])
             .expect("boot");
     }
 
@@ -267,7 +267,7 @@ fn boot_enters_the_cgroup_before_anything_starts() {
 fn boot_without_a_cgroup_enters_and_checks_none() {
     let r = Rig::new();
     r.cloned();
-    r.driver.boot(&r.vm, Rig::size(), None).expect("boot");
+    r.driver.boot(&r.vm, Rig::size(), None, &[]).expect("boot");
     assert!(r.host().position(|e| matches!(e, Ev::Enter(_))).is_none());
     assert!(
         r.host()
@@ -319,7 +319,7 @@ fn a_firecracker_outside_the_vmm_cgroup_fails_the_boot_and_leaves_no_jail() {
     lock(&r.host().script).theirs = "0::/firecracker/run-1\n".to_owned();
     let err = r
         .driver
-        .boot(&r.vm, Rig::size(), Some(&Rig::cgroup()))
+        .boot(&r.vm, Rig::size(), Some(&Rig::cgroup()), &[])
         .unwrap_err();
     let VmError::Step { step, why, .. } = &err else {
         panic!("{err}");
@@ -443,7 +443,7 @@ fn the_inputs_image_is_made_from_the_inputs_directory_and_attached_read_only() {
     let r = Rig::new();
     r.cloned();
     std::fs::write(r.layout().run_file("inputs").join("a.txt"), "x").expect("input");
-    r.driver.boot(&r.vm, Rig::size(), None).expect("boot");
+    r.driver.boot(&r.vm, Rig::size(), None, &[]).expect("boot");
     let run = r.layout().run();
     let mkfs: Vec<_> = r
         .host()
@@ -510,7 +510,7 @@ fn a_boot_that_fails_after_it_began_leaves_no_jail() {
     r.cloned();
     lock(&r.host().script).jailer_error = Some("the jailer failed (exit status: 1)".to_owned());
     std::fs::write(r.layout().run_file(JAILER_LOG), "bad chroot base\n").expect("log");
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert_eq!(
         err,
         "VM run-1: boot failed: the jailer failed (exit status: 1); jailer log: bad chroot base"
@@ -523,13 +523,13 @@ fn a_boot_that_fails_after_it_began_leaves_no_jail() {
         script.jailer_error = None;
         script.pid_file = false;
     }
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert!(err.contains("the jailer left no pid file"), "{err}");
     assert!(!r.layout().jail().exists());
 
     lock(&r.host().script).pid_file = true;
     std::fs::remove_file(r.layout().base_file(ROOTFS)).expect("remove");
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert!(err.starts_with("VM run-1: boot failed: link "), "{err}");
     assert!(!r.layout().jail().exists());
 }
@@ -545,7 +545,7 @@ fn an_abort_that_cannot_clean_up_says_so() {
         script.theirs = "0::/elsewhere\n".to_owned();
         script.kill_works = false;
     }
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), Some(&Rig::cgroup())));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), Some(&Rig::cgroup()), &[]));
     assert!(err.contains("vm-clone-failed"), "{err}");
     assert!(
         err.contains(
@@ -562,7 +562,7 @@ fn an_abort_that_cannot_clean_up_says_so() {
         script.theirs = "0::/elsewhere\n".to_owned();
         script.remove_fails = Some(PathBuf::from("firecracker/run-1"));
     }
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), Some(&Rig::cgroup())));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), Some(&Rig::cgroup()), &[]));
     assert!(err.contains("; and the jail is left: remove "), "{err}");
 }
 
@@ -573,7 +573,7 @@ fn an_abort_that_cannot_clean_up_says_so() {
 fn a_boot_needs_a_clone_and_happens_once() {
     let r = Rig::new();
     for err in [
-        err_of(r.driver.boot(&r.vm, Rig::size(), None)),
+        err_of(r.driver.boot(&r.vm, Rig::size(), None, &[])),
         err_of(r.driver.wait_ready(&r.vm)),
         err_of(r.driver.run_command(&r.vm, &shell("exit 0"))),
     ] {
@@ -585,12 +585,12 @@ fn a_boot_needs_a_clone_and_happens_once() {
         "VM run-1: wait for the guest failed: it was not booted"
     );
     std::fs::create_dir_all(r.layout().jail()).expect("jail");
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert!(err.starts_with("VM run-1: boot failed: make "), "{err}");
     std::fs::remove_dir_all(r.layout().jail()).expect("remove");
-    r.driver.boot(&r.vm, Rig::size(), None).expect("boot");
+    r.driver.boot(&r.vm, Rig::size(), None, &[]).expect("boot");
     assert_eq!(
-        err_of(r.driver.boot(&r.vm, Rig::size(), None)),
+        err_of(r.driver.boot(&r.vm, Rig::size(), None, &[])),
         "VM run-1: boot failed: it is already booted"
     );
 }
@@ -603,7 +603,7 @@ fn a_boot_that_cannot_prepare_its_jail_starts_nothing() {
     r.cloned();
     std::fs::create_dir_all(r.dir.join("jail")).expect("jail base");
     std::fs::write(r.dir.join("jail").join("firecracker"), "a file").expect("file");
-    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = err_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert!(err.starts_with("VM run-1: boot failed: make "), "{err}");
     assert!(r.host().position(|e| matches!(e, Ev::Jailer(_))).is_none());
 }
@@ -817,7 +817,7 @@ fn collect_waits_for_the_exit_and_reads_the_tails_from_the_image() {
     r.booted();
     std::fs::write(r.layout().run_file(OUTPUTS), outputs_image()).expect("image");
     lock(&r.host().script).alive_polls = Some(3);
-    let got = r.driver.collect(&r.vm, 40).expect("collect");
+    let got = r.driver.collect(&r.vm, 40, None).expect("collect");
     assert_eq!(got.stdout, b"hello from stdout\nsecond line\n");
     let text = stderr_text();
     assert_eq!(got.stderr, text[text.len() - 40..]);
@@ -830,7 +830,7 @@ fn collect_waits_for_the_exit_and_reads_the_tails_from_the_image() {
         .count();
     // Three polls that found it running, and the one that found it gone.
     assert_eq!(alive, 4);
-    let whole = r.driver.collect(&r.vm, 1 << 20).expect("collect");
+    let whole = r.driver.collect(&r.vm, 1 << 20, None).expect("collect");
     assert_eq!((whole.stderr, whole.truncated), (text, false));
 }
 
@@ -842,7 +842,7 @@ fn collect_fails_when_firecracker_does_not_exit() {
     let r = Rig::new();
     r.booted();
     std::fs::write(r.layout().run_file(OUTPUTS), outputs_image()).expect("image");
-    let err = err_of(r.driver.collect(&r.vm, 100));
+    let err = err_of(r.driver.collect(&r.vm, 100, None));
     assert_eq!(
         err,
         "VM run-1: collect failed: Firecracker (4242) has not exited, so the outputs disk is not consistent"
@@ -857,15 +857,17 @@ fn collect_without_a_jail_reads_the_image_and_reports_a_damaged_one() {
     let r = Rig::new();
     r.cloned();
     // The clone's outputs disk is sparse and unformatted: not an ext4 image.
-    let err = err_of(r.driver.collect(&r.vm, 10));
+    let err = err_of(r.driver.collect(&r.vm, 10, None));
     assert!(
         err.starts_with("VM run-1: collect failed: read stdout: "),
         "{err}"
     );
     std::fs::remove_file(r.layout().run_file(OUTPUTS)).expect("remove");
-    assert!(err_of(r.driver.collect(&r.vm, 10)).starts_with("VM run-1: collect failed: read "));
+    assert!(
+        err_of(r.driver.collect(&r.vm, 10, None)).starts_with("VM run-1: collect failed: read ")
+    );
     std::fs::write(r.layout().run_file(OUTPUTS), outputs_image()).expect("image");
-    let got = r.driver.collect(&r.vm, 5).expect("collect");
+    let got = r.driver.collect(&r.vm, 5, None).expect("collect");
     assert_eq!(got.stdout, b"line\n");
 }
 
@@ -876,7 +878,7 @@ fn collect_with_a_bad_pid_file_fails() {
     let r = Rig::new();
     r.booted();
     std::fs::write(r.layout().root_file(PID_FILE), "0").expect("pid file");
-    assert!(err_of(r.driver.collect(&r.vm, 10)).contains("holds no pid"));
+    assert!(err_of(r.driver.collect(&r.vm, 10, None)).contains("holds no pid"));
 }
 
 fn shell(script: &str) -> ExecRequest {
@@ -884,11 +886,18 @@ fn shell(script: &str) -> ExecRequest {
         argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         env: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
         timeout_ms: 30_000,
+        outputs: Vec::new(),
     }
 }
 
 #[path = "lease_linux_guest_tests.rs"]
 mod guest;
+
+#[path = "lease_linux_mount_tests.rs"]
+mod mounts;
+
+#[path = "lease_linux_contract_tests.rs"]
+mod contract;
 
 #[path = "lease_linux_error_tests.rs"]
 mod errors;

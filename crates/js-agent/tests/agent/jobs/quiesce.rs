@@ -60,6 +60,7 @@ fn granting(lease: &str, acks: &[&str]) -> HeartbeatReply {
 /// A start for the job `job_id` whose allocation is the whole-node lease [`LEASE`].
 fn of_lease(job_id: &str) -> Command {
     let spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         allocation_id: LEASE.to_owned(),
         ..job_start(job_id)
     };

@@ -59,6 +59,17 @@ fn ended_and_removed(runtime: &mut CrunRuntime, id: &RunHandle) {
     runtime.remove(id).expect("removed");
 }
 
+/// Proves that the runtime says the ids a container job's writes have on the host: the job
+/// user's subordinate ids plus container id 1000, which a VM's outputs are written with.
+/// Catches a VM run's outputs written as another user than a container job's, which could not
+/// then be read or replaced by the next job.
+#[test]
+fn the_runtime_gives_the_host_ids_of_a_container_jobs_writes() {
+    let node = Node::new("shared-ids");
+    let runtime = node.open();
+    assert_eq!(runtime.container_ids(), Some(SHARED));
+}
+
 /// Proves that the job of slot 3 runs as container id 1000 (the bundle's `process.user`) and
 /// is given its overlay directories, its home, its `/tmp` and its scratch directory as host
 /// ids `sub_uid + 1000` and `sub_gid + 1000`, nothing as `sub_uid + 1003`; and that a start in

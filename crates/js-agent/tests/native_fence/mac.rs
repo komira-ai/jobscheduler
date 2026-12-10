@@ -329,6 +329,7 @@ fn spec(fixture: &Fixture, exe: &Path, text: &str) -> RunSpec {
     let scratch = fixture.root.join("scratch").join(RUN);
     fs::create_dir(&scratch).unwrap();
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: RUN.to_owned(),
         body: Body::Native(NativeSpec {
             program: exe.display().to_string(),

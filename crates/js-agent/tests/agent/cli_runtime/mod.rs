@@ -150,6 +150,7 @@ pub fn spec(run_id: &str) -> RunSpec {
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect();
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: run_id.to_owned(),
         body: Body::Container {
             image: "registry.example/job:1".to_owned(),

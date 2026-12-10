@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use js_mac_session::disclaim::Program;
 use js_vm_lease::protocol::{Reply, Request, Session};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, Step, VmDriver, VmError, VmMount, VmName, VmSize,
+};
 
 /// A session to a VM helper, and the helper's process when there is one to reap.
 pub struct Launched {
@@ -157,11 +159,18 @@ impl VmDriver for HelperDriver {
         done(vm, Step::Clone, reply)
     }
 
-    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        cgroup: Option<&Path>,
+        mounts: &[VmMount],
+    ) -> Result<(), VmError> {
         let request = Request::Boot {
             vm: vm.clone(),
             size,
             cgroup: cgroup.map(Path::to_path_buf),
+            mounts: mounts.to_vec(),
         };
         done(vm, Step::Boot, self.call(vm, Step::Boot, &request)?)
     }
@@ -190,10 +199,16 @@ impl VmDriver for HelperDriver {
         }
     }
 
-    fn collect(&self, vm: &VmName, tail_bytes: usize) -> Result<Collected, VmError> {
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail_bytes: usize,
+        copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError> {
         let request = Request::Collect {
             vm: vm.clone(),
             tail_bytes,
+            copy: copy.cloned(),
         };
         match self.call(vm, Step::Collect, &request)? {
             Reply::Collected { output } => Ok(output),

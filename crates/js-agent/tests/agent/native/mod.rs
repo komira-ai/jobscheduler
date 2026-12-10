@@ -326,6 +326,7 @@ pub fn spec_in(dir: &Scratch, run_id: &str, native: NativeSpec) -> RunSpec {
     fs::create_dir_all(&scratch).unwrap();
     fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).unwrap();
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: run_id.to_owned(),
         body: Body::Native(native),
         env: Vec::new(),

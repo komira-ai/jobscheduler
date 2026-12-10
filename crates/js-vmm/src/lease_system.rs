@@ -57,7 +57,9 @@ use js_guest::wire::{End, RunRequest, TOKEN_LEN};
 use crate::bundle::{self, Identity};
 use crate::spec::{Event, ExecBridge, TaggedShare, VmSpec};
 use crate::system::{Poll, System, VmProcess};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, Step, VmDriver, VmError, VmMount, VmName, VmSize,
+};
 
 /// The vsock port the guest's agent dials on the host; the helper bridges it to
 /// `exec.sock`. (5000 is the probes' results port, 5001 the guest's shutdown daemon.)
@@ -242,8 +244,15 @@ impl<S: System + Send + Sync> VmDriver for SystemDriver<S> {
         Ok(())
     }
 
-    /// The Mac has no cgroup: `_cgroup` is ignored.
-    fn boot(&self, vm: &VmName, size: VmSize, _cgroup: Option<&Path>) -> Result<(), VmError> {
+    /// The Mac has no cgroup and gives no mounts (no Mac reports `vm-mounts`): `_cgroup` and
+    /// `_mounts` are ignored.
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        _cgroup: Option<&Path>,
+        _mounts: &[VmMount],
+    ) -> Result<(), VmError> {
         let state = self.state(vm, Step::Boot)?;
         let fail = |why: String| VmError::step(vm, Step::Boot, why);
         let mut launched = lock(&state.launched);
@@ -371,6 +380,7 @@ impl<S: System + Send + Sync> VmDriver for SystemDriver<S> {
                     .to_owned(),
             )
         })?;
+        // The Mac declares no output: `request.outputs` is ignored.
         let run = RunRequest {
             argv: request.argv.clone(),
             env: request.env.clone(),
@@ -410,7 +420,14 @@ impl<S: System + Send + Sync> VmDriver for SystemDriver<S> {
         }
     }
 
-    fn collect(&self, vm: &VmName, tail_bytes: usize) -> Result<Collected, VmError> {
+    /// The Mac copies no output (its put mount is committed by the agent): `_copy` is
+    /// ignored and no output is reported.
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail_bytes: usize,
+        _copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError> {
         let outputs = self.run_dir(vm).join(OUTPUTS);
         let read = |name: &str| {
             tail_of(&outputs.join(name), tail_bytes)
@@ -422,6 +439,7 @@ impl<S: System + Send + Sync> VmDriver for SystemDriver<S> {
             stdout,
             stderr,
             truncated: stdout_cut || stderr_cut,
+            outputs: Vec::new(),
         })
     }
 

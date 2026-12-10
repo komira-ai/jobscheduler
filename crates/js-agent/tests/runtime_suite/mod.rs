@@ -215,6 +215,7 @@ pub fn spec_of(s: &mut dyn Subject, run_id: &str, program: Program) -> RunSpec {
     let sync = s.sync(run_id);
     let ready = format!("/mnt/sync/{run_id}/ready");
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: run_id.to_owned(),
         body: js_agent::lifecycle::Body::Container {
             image: s.image(),

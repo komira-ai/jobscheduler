@@ -44,6 +44,10 @@ pub mod lease_linux;
 pub mod lease_linux_disks;
 #[cfg(target_os = "linux")]
 pub mod lease_linux_host;
+#[cfg(target_os = "linux")]
+pub mod lease_linux_mounts;
+#[cfg(target_os = "linux")]
+pub mod lease_linux_put;
 #[cfg(target_os = "macos")]
 mod offline;
 #[cfg(target_os = "macos")]

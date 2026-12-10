@@ -697,6 +697,7 @@ fn a_restart_while_ready_reports_ready_and_never_refuses() {
         spec
     };
     let for_lease = |job_id: &str| JobStartSpec {
+        vm_outputs: Vec::new(),
         allocation_id: LEASE.to_owned(),
         ..job_start(job_id)
     };

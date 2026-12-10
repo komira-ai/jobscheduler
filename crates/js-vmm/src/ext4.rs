@@ -1,12 +1,18 @@
 //! A read-only ext4 reader in safe Rust: the tail of one regular file in the root directory
-//! of an ext4 image file.
+//! of an ext4 image file ([`tail_of`], [`tail_of_file`]), a whole regular file at a path
+//! streamed into a writer ([`read_file`], [`file_len`]), and whether the disk was left
+//! clean ([`check_clean`]).
 //!
 //! On Linux the outputs disk of a VM lease is a block device the guest formatted and wrote
-//! (design 2.5). The guest is untrusted, so the host never mounts the disk; [`tail_of`]
-//! reads the image file itself and takes from it only what the helper needs: the last
-//! bytes of `stdout` or `stderr`. Every field it follows is the guest's, so every field is
-//! checked: block numbers and lengths against the image's block count, the extent depth,
-//! the number of block reads, the size of a directory, and the size of the answer. A
+//! (design 2.5). The guest is untrusted, so the host never mounts the disk; the readers
+//! read the image file itself and take from it only what the helper needs: the last
+//! bytes of `stdout` or `stderr`, and the files the job declared as outputs. Every field
+//! they follow is the guest's, so every field is checked: block numbers and lengths against
+//! the image's block count, the extent depth, the number of block reads (a whole file adds
+//! a share per block it holds), the size of a directory, the depth of a path, the size of a
+//! file against the image's own size, and the size of a tail. A path is read from the root
+//! one directory at a time; a symbolic link anywhere on it is an error and is never
+//! followed. A whole file is written one block at a time, so no file is held in memory. A
 //! damaged or hostile image gives an [`Ext4Error`] and never a panic, a loop or a large
 //! allocation.
 //!
@@ -32,7 +38,16 @@
 //! (a directory). `blockmap.img.gz` is `mkfs.ext4 -F -q -T default -b 4096 -O
 //! ^extent,^64bit,^metadata_csum -d <dir> blockmap.img 16M` (block-mapped files; `big`
 //! reaches the double-indirect level) of a directory holding the same `stdout`, `stderr`
-//! and `big`.
+//! and `big`. `tree.img.gz` is `mkfs.ext4 -F -q -T default -b 4096 -d <dir> tree.img 16M` of
+//! a directory holding `m/0/pack` (14 bytes of text), `m/0/empty` (no bytes), `m/0/sparse`
+//! (a sparse 6 MiB file: `HEAD` at its start, `TAIL` and a newline at its end, a hole
+//! between), `m/0/nested/deeper/leaf` (5 bytes of text), and four symbolic links:
+//! `m/0/link` to `pack`, `m/0/dirlink` to `nested`, `m/0/nested/uplink` to `../pack` and
+//! `m/0/dangling` to `/nonexistent/target`. `dense.img.gz` is `mkfs.ext4 -F -q -T default -b
+//! 4096 -O ^extent,^64bit,^metadata_csum -d <dir> dense.img 32M` (block-mapped, as
+//! `blockmap.img.gz`) of a directory holding `m/0/dense`, 20 MiB and 123 bytes in which
+//! byte `i` is `((i / 4096) * 31 + i % 4096) % 251`: a file with data in every block, which
+//! reaches the double-indirect level.
 
 use std::cell::Cell;
 use std::fs::File;
@@ -84,6 +99,13 @@ const INCOMPAT_NAMES: &[(u32, &str)] = &[
 ];
 /// The `64bit` incompatible feature.
 const INCOMPAT_64BIT: u32 = 0x80;
+/// The incompatible feature a file system has from its mount to its clean unmount: its
+/// journal holds work that was not yet written.
+const INCOMPAT_RECOVER: u32 = 0x4;
+/// `s_state`: the file system was unmounted cleanly.
+const STATE_VALID: u16 = 0x1;
+/// `s_state`: the kernel recorded errors.
+const STATE_ERROR: u16 = 0x2;
 
 /// Inode flag: the block field is an extent tree.
 const INODE_EXTENTS_FL: u32 = 0x80000;
@@ -98,6 +120,8 @@ const S_IFMT: u16 = 0xF000;
 const S_IFDIR: u16 = 0x4000;
 /// A regular file.
 const S_IFREG: u16 = 0x8000;
+/// A symbolic link.
+const S_IFLNK: u16 = 0xA000;
 
 /// Why a file of an ext4 image could not be read.
 #[derive(Debug, thiserror::Error)]
@@ -233,6 +257,56 @@ pub enum Ext4Error {
         /// The most the reader returns.
         limit: usize,
     },
+    /// A path is not made of at most `limit` plain names separated by `/`.
+    #[error("{path:?} is not a plain relative path of at most {limit} names")]
+    BadPath {
+        /// The path asked for.
+        path: String,
+        /// The most names a path has.
+        limit: usize,
+    },
+    /// A name on the path does not exist.
+    #[error("ext4 path {path:?} does not exist")]
+    NotFound {
+        /// The path asked for.
+        path: String,
+    },
+    /// A name on the path is a symbolic link, which is not followed.
+    #[error("ext4 path {path:?}: {name:?} is a symbolic link")]
+    Symlink {
+        /// The path asked for.
+        path: String,
+        /// The name that is a link.
+        name: String,
+    },
+    /// A name on the path, before its last, is not a directory.
+    #[error("ext4 path {path:?}: {name:?} is not a directory")]
+    NotDirectory {
+        /// The path asked for.
+        path: String,
+        /// The name that is not a directory.
+        name: String,
+    },
+    /// The file is larger than the image it is in.
+    #[error("ext4 file of {size} bytes is larger than the image's {limit}")]
+    FileTooLarge {
+        /// The size the inode claims.
+        size: u64,
+        /// The size of the file system.
+        limit: u64,
+    },
+    /// The writer a file is streamed into failed.
+    #[error("writing the file: {source}")]
+    Write {
+        /// The error of the writer.
+        source: io::Error,
+    },
+    /// The disk was not unmounted cleanly, so what is on it is not what the guest wrote.
+    #[error("ext4 disk is not clean: {reason}")]
+    NotClean {
+        /// What the superblock says.
+        reason: &'static str,
+    },
 }
 
 /// The last `tail` bytes of the regular file `/<name>` in the root directory of the ext4
@@ -243,10 +317,26 @@ pub enum Ext4Error {
 /// An [`Ext4Error`] when the image cannot be read, is damaged, needs a feature the reader
 /// does not implement, or the name is not a regular file.
 pub fn tail_of(image: &Path, name: &str, tail: usize) -> Result<(Vec<u8>, bool), Ext4Error> {
-    let ctx = |op| move |source| Ext4Error::Io { op, source };
-    let file = File::open(image).map_err(ctx("open"))?;
-    let len = file.metadata().map_err(ctx("stat"))?.len();
-    tail_in(&file, len, name, tail)
+    let file = File::open(image).map_err(io_error("open"))?;
+    tail_of_file(&file, name, tail)
+}
+
+/// [`tail_of`] over an image file the caller opened (as another user, say).
+///
+/// # Errors
+/// As [`tail_of`], but for the open.
+pub fn tail_of_file(file: &File, name: &str, tail: usize) -> Result<(Vec<u8>, bool), Ext4Error> {
+    tail_in(file, len_of(file)?, name, tail)
+}
+
+/// The error of the call `op` on the image file.
+fn io_error(op: &'static str) -> impl Fn(std::io::Error) -> Ext4Error {
+    move |source| Ext4Error::Io { op, source }
+}
+
+/// The size of the image file.
+fn len_of(file: &File) -> Result<u64, Ext4Error> {
+    Ok(file.metadata().map_err(io_error("stat"))?.len())
 }
 
 /// A place the image is read from at an offset.
@@ -268,7 +358,7 @@ fn tail_in<S: Source + ?Sized>(
     name: &str,
     tail: usize,
 ) -> Result<(Vec<u8>, bool), Ext4Error> {
-    if name.is_empty() || name.len() > 255 || name.bytes().any(|b| b == b'/' || b == 0) {
+    if !valid_name(name) {
         return Err(Ext4Error::BadName {
             name: name.to_owned(),
         });
@@ -280,10 +370,7 @@ fn tail_in<S: Source + ?Sized>(
         });
     }
     let fs = Fs::open(src, len)?;
-    let root = fs.inode(ROOT_INO)?;
-    if root.mode & S_IFMT != S_IFDIR {
-        return Err(Ext4Error::RootNotDirectory { mode: root.mode });
-    }
+    let root = fs.root()?;
     let Some(ino) = fs.lookup(&root, name.as_bytes())? else {
         return Ok((Vec::new(), false));
     };
@@ -295,6 +382,11 @@ fn tail_in<S: Source + ?Sized>(
         });
     }
     fs.read_tail(&file, tail)
+}
+
+/// Whether `name` is a file name: 1 to 255 bytes, no `/` and no NUL.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 255 && !name.bytes().any(|b| b == b'/' || b == 0)
 }
 
 fn le16(b: &[u8], at: usize) -> u16 {
@@ -340,6 +432,25 @@ struct Inode {
     block: [u8; 60],
 }
 
+/// The superblock of the `len` bytes of `src`, whose magic number is checked.
+fn superblock<S: Source + ?Sized>(src: &S, len: u64) -> Result<[u8; SUPERBLOCK_LEN], Ext4Error> {
+    let needed = SUPERBLOCK_OFFSET + SUPERBLOCK_LEN as u64;
+    if len < needed {
+        return Err(Ext4Error::ImageTooShort { needed, len });
+    }
+    let mut sb = [0u8; SUPERBLOCK_LEN];
+    src.read_into(SUPERBLOCK_OFFSET, &mut sb)
+        .map_err(|source| Ext4Error::Io {
+            op: "read superblock",
+            source,
+        })?;
+    let magic = le16(&sb, 0x38);
+    if magic != MAGIC {
+        return Err(Ext4Error::BadMagic { found: magic });
+    }
+    Ok(sb)
+}
+
 /// A checked view of the file system of an image.
 struct Fs<'a, S: Source + ?Sized> {
     src: &'a S,
@@ -358,20 +469,7 @@ struct Fs<'a, S: Source + ?Sized> {
 impl<'a, S: Source + ?Sized> Fs<'a, S> {
     /// Read and check the superblock of the `len` bytes of `src`.
     fn open(src: &'a S, len: u64) -> Result<Self, Ext4Error> {
-        let needed = SUPERBLOCK_OFFSET + SUPERBLOCK_LEN as u64;
-        if len < needed {
-            return Err(Ext4Error::ImageTooShort { needed, len });
-        }
-        let mut sb = [0u8; SUPERBLOCK_LEN];
-        src.read_into(SUPERBLOCK_OFFSET, &mut sb)
-            .map_err(|source| Ext4Error::Io {
-                op: "read superblock",
-                source,
-            })?;
-        let magic = le16(&sb, 0x38);
-        if magic != MAGIC {
-            return Err(Ext4Error::BadMagic { found: magic });
-        }
+        let sb = superblock(src, len)?;
         let log = le32(&sb, 0x18);
         if log > MAX_LOG_BLOCK_SIZE {
             return Err(Ext4Error::BadBlockSize { log });
@@ -443,6 +541,15 @@ impl<'a, S: Source + ?Sized> Fs<'a, S> {
             is_64bit,
             reads: Cell::new(BASE_READS),
         })
+    }
+
+    /// The root directory's inode.
+    fn root(&self) -> Result<Inode, Ext4Error> {
+        let root = self.inode(ROOT_INO)?;
+        if root.mode & S_IFMT != S_IFDIR {
+            return Err(Ext4Error::RootNotDirectory { mode: root.mode });
+        }
+        Ok(root)
     }
 
     /// Spend one block read.
@@ -744,6 +851,14 @@ fn scan_block(block: &[u8], name: &[u8]) -> Result<Option<u32>, Ext4Error> {
     Ok(None)
 }
 
+#[path = "ext4_file.rs"]
+mod file;
+pub use file::{MAX_PATH_DEPTH, check_clean, file_len, read_file, split_path};
+
 #[cfg(test)]
 #[path = "ext4_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ext4_file_tests.rs"]
+pub(crate) mod file_tests;

@@ -23,6 +23,7 @@ fn pinned(name: &str) -> String {
 /// mode, the copy-on-write one at `/work` and a read-only one below it) and two host ports.
 fn start() -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: "job-1".into(),

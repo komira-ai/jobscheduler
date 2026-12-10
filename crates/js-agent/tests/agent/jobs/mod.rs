@@ -292,6 +292,7 @@ pub fn start(dir: &Scratch, machine: &FakeMachine) -> Worker {
 /// limit, the image of a job pinned by digest and nothing else asked of it.
 pub fn job_start(id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: id.to_owned(),

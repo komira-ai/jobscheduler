@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use js_agent::vm::{HelperDriver, HelperLaunch, Launch, Launched};
 use js_vm_lease::fake::FakeDriver;
 use js_vm_lease::protocol::{Reply, Session, serve};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, OwnerIds, Step, VmDriver, VmError, VmMount,
+    VmMountMode, VmSize,
+};
 
 use super::vm;
 use crate::support::Scratch;
@@ -27,6 +30,7 @@ fn request() -> ExecRequest {
         argv: vec!["make".to_owned()],
         env: Vec::new(),
         timeout_ms: 1000,
+        outputs: Vec::new(),
     }
 }
 
@@ -85,7 +89,7 @@ fn a_vms_life_goes_through_one_helper_of_its_own() {
     let (helpers, launches) = served(&driver);
     let one = vm("run-1");
     helpers.clone_base(&one).unwrap();
-    helpers.boot(&one, SIZE, None).unwrap();
+    helpers.boot(&one, SIZE, None, &[]).unwrap();
     assert_eq!(
         helpers.wait_ready(&one),
         Err(VmError::step(
@@ -100,11 +104,12 @@ fn a_vms_life_goes_through_one_helper_of_its_own() {
         Ok(ExecEnd::Exited(3))
     );
     assert_eq!(
-        helpers.collect(&one, 16),
+        helpers.collect(&one, 16, None),
         Ok(Collected {
             stdout: b"out".to_vec(),
             stderr: b"err".to_vec(),
             truncated: false,
+            outputs: Vec::new(),
         })
     );
     helpers.stop(&one).unwrap();
@@ -138,7 +143,7 @@ fn the_drivers_errors_of_a_command_and_a_collect_come_back() {
         let failed = VmError::step(&one, step, "the fake was told to fail");
         let got = match step {
             Step::Exec => helpers.run_command(&one, &request()).map(|_| ()),
-            _ => helpers.collect(&one, 1).map(|_| ()),
+            _ => helpers.collect(&one, 1, None).map(|_| ()),
         };
         assert_eq!(got, Err(failed));
     }
@@ -227,10 +232,10 @@ fn a_reply_out_of_turn_is_an_error_of_the_call() {
     let one = vm("run-1");
     let said = |step: Step| VmError::step(&one, step, "the VM helper answered Names { names: [] }");
     assert_eq!(helpers.clone_base(&one), Err(said(Step::Clone)));
-    assert_eq!(helpers.boot(&one, SIZE, None), Err(said(Step::Boot)));
+    assert_eq!(helpers.boot(&one, SIZE, None, &[]), Err(said(Step::Boot)));
     assert_eq!(helpers.wait_ready(&one), Err(said(Step::Ready)));
     assert_eq!(helpers.run_command(&one, &request()), Err(said(Step::Exec)));
-    assert_eq!(helpers.collect(&one, 1), Err(said(Step::Collect)));
+    assert_eq!(helpers.collect(&one, 1, None), Err(said(Step::Collect)));
     assert_eq!(helpers.stop(&one), Err(said(Step::Stop)));
     assert_eq!(helpers.destroy(&one), Err(said(Step::Destroy)));
     let helpers = HelperDriver::new(Box::new(Answering(Reply::Done)));
@@ -310,15 +315,88 @@ fn a_boot_puts_its_cgroup_on_the_line() {
     let helpers = HelperDriver::new(Box::new(Recording(Arc::clone(&lines))));
     let (one, two) = (vm("run-1"), vm("run-2"));
     helpers
-        .boot(&one, SIZE, Some(Path::new("/sys/fs/cgroup/jobs/vm-1/vmm")))
+        .boot(
+            &one,
+            SIZE,
+            Some(Path::new("/sys/fs/cgroup/jobs/vm-1/vmm")),
+            &[],
+        )
         .unwrap();
-    helpers.boot(&two, SIZE, None).unwrap();
+    helpers.boot(&two, SIZE, None, &[]).unwrap();
     let lines = lines.lock().unwrap().clone();
     assert_eq!(
         lines,
         [
             r#"{"op":"boot","vm":"run-1","size":{"cpus":2,"memory_mib":4096},"cgroup":"/sys/fs/cgroup/jobs/vm-1/vmm"}"#,
             r#"{"op":"boot","vm":"run-2","size":{"cpus":2,"memory_mib":4096}}"#,
+        ]
+    );
+}
+
+/// Asserts the lines of a boot with mounts, of a command with outputs and of a collect with a
+/// copy: the mounts and the copy are on the line as the protocol spells them, and a collect
+/// without a copy has no `copy` key. Catches mounts or a copy the driver is given and the
+/// helper never sees, and a line an older helper would not parse.
+#[test]
+fn mounts_outputs_and_a_copy_are_put_on_their_lines() {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let helpers = HelperDriver::new(Box::new(Recording(Arc::clone(&lines))));
+    let one = vm("run-1");
+    let mounts = [
+        VmMount {
+            index: 0,
+            target: "/work/src".to_owned(),
+            no_exec: true,
+            mode: VmMountMode::ReadOnly {
+                source: Path::new("/srv/trees/a").to_path_buf(),
+            },
+        },
+        VmMount {
+            index: 1,
+            target: "/work/.kbf-out".to_owned(),
+            no_exec: false,
+            mode: VmMountMode::ReadWrite,
+        },
+    ];
+    helpers.boot(&one, SIZE, None, &mounts).unwrap();
+    let mut command = request();
+    command.outputs = vec!["m/1/pack".to_owned()];
+    // Recording answers every request `done`, which a command's call reads as out of turn.
+    assert!(helpers.run_command(&one, &command).is_err());
+    let copy = OutputCopy {
+        index: 1,
+        outputs: vec!["pack".to_owned()],
+        put_dir: Path::new("/srv/put/a").to_path_buf(),
+        owner: OwnerIds {
+            uid: 101_000,
+            gid: 101_001,
+        },
+    };
+    assert!(helpers.collect(&one, 16, Some(&copy)).is_err());
+    assert!(helpers.collect(&one, 16, None).is_err());
+    let sent: Vec<serde_json::Value> = lines
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            serde_json::json!({"op": "boot", "vm": "run-1",
+                "size": {"cpus": 2, "memory_mib": 4096},
+                "mounts": [
+                    {"index": 0, "target": "/work/src", "no_exec": true, "mode": "read_only",
+                     "source": "/srv/trees/a"},
+                    {"index": 1, "target": "/work/.kbf-out", "no_exec": false,
+                     "mode": "read_write"}]}),
+            serde_json::json!({"op": "run_command", "vm": "run-1",
+                "request": {"argv": ["make"], "env": [], "timeout_ms": 1000,
+                            "outputs": ["m/1/pack"]}}),
+            serde_json::json!({"op": "collect", "vm": "run-1", "tail_bytes": 16,
+                "copy": {"index": 1, "outputs": ["pack"], "put_dir": "/srv/put/a",
+                         "owner": {"uid": 101_000, "gid": 101_001}}}),
+            serde_json::json!({"op": "collect", "vm": "run-1", "tail_bytes": 16}),
         ]
     );
 }

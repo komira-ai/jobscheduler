@@ -69,6 +69,7 @@ fn fresh_io() -> Io {
 /// A start of `job` under `allocation`, its command `command`.
 fn start_of(job: &str, allocation: &str, command: &[&str]) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job.to_owned(),

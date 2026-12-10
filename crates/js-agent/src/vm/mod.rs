@@ -32,6 +32,9 @@
 pub mod check;
 #[cfg(target_os = "linux")]
 mod check_system;
+#[cfg(target_os = "linux")]
+mod dirs;
+mod fs;
 mod helper;
 mod image;
 mod lease;
@@ -46,11 +49,14 @@ use js_vm_lease::VmDriver;
 
 #[cfg(target_os = "linux")]
 pub use self::check_system::{KVM_DEVICE, SystemFacts};
+#[cfg(target_os = "linux")]
+pub use self::dirs::SystemDirs;
+pub use self::fs::{DirFault, HostDirs, LOOKUP_MS, VmMounts};
 pub use self::helper::{HelperDriver, HelperLaunch, Launch, Launched};
 pub use self::image::store_image;
 pub use self::runtime::{MIN_GUEST_MIB, VMM_ALLOWANCE_MIB, VmCgroups, VmPlatform, VmRuntime};
 pub use self::split::WithVms;
-use crate::lifecycle::Runtime;
+use crate::lifecycle::{MountRoots, Runtime};
 use crate::system::Machine;
 
 /// How many VMs a host runs at once: the most macOS's virtualization lets one host run.
@@ -239,7 +245,10 @@ pub fn report(hello: &mut Hello, slots: usize) {
 }
 
 /// `runtime`, with the VM runtime of `vm` beside it when the backend is on; its VMs are
-/// the machine's ([`Machine::vm_driver`]).
+/// the machine's ([`Machine::vm_driver`]). On a host with a provision (Linux), the VMs take a
+/// start's mounts: host paths beneath `roots`, the outputs written with the ids `runtime`
+/// gives a container job's writes ([`Runtime::container_ids`]); a runtime that gives none
+/// leaves them without mounts.
 ///
 /// # Errors
 ///
@@ -247,6 +256,7 @@ pub fn report(hello: &mut Hello, slots: usize) {
 pub fn with_vms(
     machine: &dyn Machine,
     vm: Option<&VmSettings>,
+    roots: &MountRoots,
     runtime: Box<dyn Runtime>,
 ) -> Result<Box<dyn Runtime>, String> {
     match vm {
@@ -256,7 +266,12 @@ pub fn with_vms(
             let vms = match settings.provision() {
                 None => VmRuntime::new(driver),
                 Some(provision) => {
-                    VmRuntime::with_platform(driver, platform_of(provision, settings.store()))
+                    let mounts = runtime.container_ids().map(|owner| VmMounts {
+                        roots: roots.clone(),
+                        owner,
+                    });
+                    let platform = platform_of(provision, settings.store(), mounts);
+                    VmRuntime::with_platform(driver, platform)
                 }
             };
             Ok(Box::new(WithVms::new(vms, runtime)))
@@ -266,8 +281,8 @@ pub fn with_vms(
 
 /// What a Linux host's VM runtime is made with: a slot for each schedulable whole CPU, the
 /// VMM's allowance and the smallest guest, the agent's lease cgroups and the store whose image
-/// a start must name.
-fn platform_of(provision: &Provision, store: &Path) -> VmPlatform {
+/// a start must name, and `mounts`.
+fn platform_of(provision: &Provision, store: &Path, mounts: Option<VmMounts>) -> VmPlatform {
     VmPlatform {
         slots: schedulable_slots(provision.cpu_millis),
         allowance_mib: VMM_ALLOWANCE_MIB,
@@ -277,6 +292,7 @@ fn platform_of(provision: &Provision, store: &Path) -> VmPlatform {
             parent: provision.cgroup_parent.clone(),
         }),
         store: Some(store.to_owned()),
+        mounts,
     }
 }
 

@@ -193,6 +193,11 @@ pub struct RunSpec {
     /// `Contents/Developer`. `None` for a run start and a start that names none; a runtime
     /// that runs no Xcode ignores it.
     pub xcode: Option<String>,
+    /// The files a VM run declares as its outputs, as absolute guest paths: the VM runtime
+    /// copies those below the target of the run's one read-write mount into that mount's host
+    /// directory once the guest has ended, and reports the others and any that failed as
+    /// [`RuntimeError::outputs`] at the removal. Empty for every other run.
+    pub vm_outputs: Vec<String>,
 }
 
 /// How a container ended.
@@ -293,7 +298,7 @@ impl RuntimeError {
     /// gone) but could not copy one or more of the run's declared outputs, or could not
     /// commit them to the put ingest. Nothing of the run is left on the host, so the
     /// lifecycle reports it and does not taint the host. Only the native runtime of a Mac
-    /// copies outputs.
+    /// and the VM runtime copy outputs.
     pub fn outputs(text: impl Into<String>) -> Self {
         Self(text.into(), Kind::Outputs)
     }
@@ -321,93 +326,9 @@ pub fn check_run_env(env: &[(String, String)]) -> Result<(), RuntimeError> {
     js_agent_wire::check_env("env", &names).map_err(|why| RuntimeError::new(why.to_string()))
 }
 
-/// Why a runtime will not run a native body: the wire code the start is answered with and
-/// the text that stays on the host.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeRefusal {
-    /// A refusal code of the wire ([`refusal`]).
-    pub code: &'static str,
-    /// What is wrong, for the log.
-    pub why: String,
-}
-
-/// Names one fetch of an image, so that every run that waited on it hears how it ended
-/// (see [`Runtime::prepare`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ticket(pub u64);
-
-/// Whether the image of a run is on the host, as [`Runtime::prepare`] finds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Prepared {
-    /// The image is here: the container can be created without a pull.
-    Ready,
-    /// The image is being fetched by the fetch the ticket names; ask again at the next
-    /// step, naming it.
-    Pending(Ticket),
-    /// The image could not be had. The reason stays on the host.
-    Failed(RuntimeError),
-}
-
-/// How a runtime's preparation of a start's file system stands ([`Runtime::resolve_fs`],
-/// [`Runtime::assemble_fs`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FsPrepared {
-    /// Done.
-    Ready,
-    /// Under way off the lifecycle's worker: ask again at the next step.
-    Pending,
-    /// Refused for what the start named on this host's data, with the wire code
-    /// ([`refusal::INPUT_UNAVAILABLE`], [`refusal::INPUT_NOT_ALLOWED`],
-    /// [`refusal::INVALID_MOUNT`]) and why.
-    Refused(NativeRefusal),
-    /// A call of the runtime failed: the host's, not the start's.
-    Failed(RuntimeError),
-}
-
-/// How the create of a container the lifecycle asked for stands ([`Runtime::begin_create`],
-/// [`Runtime::poll_create`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Created {
-    /// Done: the container runs, or the create failed and left nothing behind.
-    Done(Result<RunHandle, RuntimeError>),
-    /// Under way off the lifecycle's worker: ask again at the next step.
-    Pending,
-}
-
-/// How the removal of a container the lifecycle asked for stands ([`Runtime::removing`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Removal {
-    /// Done: the container and everything its run made are gone, or the removal failed and
-    /// the runtime still holds the container, for a later removal.
-    Done(Result<(), RuntimeError>),
-    /// Under way off the lifecycle's worker: ask again at the next step.
-    Pending,
-}
-
-/// What the removal of a native Mac run committed of its collected outputs to tierstore's
-/// put ingest ([`Runtime::outputs_report`]): the object's key, the SHA-256 its bytes have,
-/// and how many there are. The lifecycle keeps it as the finding `outputs-committed`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputsReport {
-    /// The object's key, `cas/b/<build>/<nonce>/pack`.
-    pub key: String,
-    /// The SHA-256 of its bytes, in lowercase hex, as the commit declared it.
-    pub sha256: String,
-    /// How many bytes it holds.
-    pub bytes: u64,
-}
-
-impl OutputsReport {
-    /// The text of the finding: a JSON object with the fields `key`, `sha256` and `bytes`.
-    pub(crate) fn note(&self) -> String {
-        serde_json::json!({
-            "key": self.key,
-            "sha256": self.sha256,
-            "bytes": self.bytes,
-        })
-        .to_string()
-    }
-}
+pub use super::runtime_results::{
+    Created, FsPrepared, NativeRefusal, OutputsReport, Prepared, Removal, Ticket,
+};
 
 /// What the lifecycle needs of a container runtime.
 pub trait Runtime {
@@ -774,6 +695,30 @@ pub trait Runtime {
     /// [`refusal::ROOTFS_UNSUPPORTED_HERE`] before anything is made, never run without them.
     fn layered_rootfs(&self) -> bool {
         false
+    }
+
+    /// Whether the VMs of this runtime take a VM start's mounts: its read-only mounts as
+    /// disks of the guest and its one read-write mount as the place its declared outputs are
+    /// copied to ([`RunSpec::vm_outputs`]). A VM start that has a file system is refused
+    /// [`refusal::ROOTFS_UNSUPPORTED_HERE`] on a runtime whose VMs do not (a Mac's), whatever
+    /// else it names. Only a runtime that runs VMs answers it; the default does not.
+    fn vm_mounts(&self) -> bool {
+        false
+    }
+
+    /// Tells the runtime that the run `run_id` is a VM run, before the lifecycle first asks it
+    /// to resolve the run's file system ([`Runtime::resolve_fs`]), which names the run and
+    /// nothing else of it: a runtime that runs VMs beside another keeps the id so that the
+    /// calls of the run's file system reach the VM runtime, until [`Runtime::discard_fs`].
+    /// Asked more than once for the same run. The default does nothing.
+    fn vm_run(&mut self, _run_id: &str) {}
+
+    /// The host user and group id a contained job's writes have: what the VM runtime writes
+    /// the outputs of a VM run with, so that they are the same files a container job's
+    /// would be. `None` from a runtime that runs no container with ids of its own (the
+    /// default).
+    fn container_ids(&self) -> Option<(u32, u32)> {
+        None
     }
 
     /// Whether this runtime takes the host path `path` of a job start's mount itself, as the

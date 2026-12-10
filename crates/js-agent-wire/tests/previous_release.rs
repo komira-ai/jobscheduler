@@ -344,6 +344,7 @@ mod previous {
 
 fn job_start(id: &str) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        vm_outputs: Vec::new(),
         job_id: id.into(),
         allocation_id: "0123456789abcdef0123456789abcdef".into(),
         image:

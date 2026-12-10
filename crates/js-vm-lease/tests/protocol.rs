@@ -9,7 +9,10 @@ use std::thread::JoinHandle;
 
 use js_vm_lease::fake::{Call, FakeDriver};
 use js_vm_lease::protocol::{Reply, Request, Session, serve};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopied, OutputCopy, OwnerIds, Step, VmError, VmMount,
+    VmMountMode, VmName, VmSize,
+};
 use serde_json::json;
 
 fn vm(name: &str) -> VmName {
@@ -56,7 +59,8 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
         call(Request::Boot {
             vm: one.clone(),
             size,
-            cgroup: None
+            cgroup: None,
+            mounts: Vec::new(),
         }),
         Reply::Failed {
             error: VmError::step(&one, Step::Boot, "the fake was told to fail")
@@ -66,7 +70,8 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
         call(Request::Boot {
             vm: one.clone(),
             size,
-            cgroup: None
+            cgroup: None,
+            mounts: Vec::new(),
         }),
         Reply::Done
     );
@@ -75,6 +80,7 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
         argv: vec!["make".to_owned()],
         env: Vec::new(),
         timeout_ms: 1000,
+        outputs: Vec::new(),
     };
     let running = {
         let (session, run) = (
@@ -97,13 +103,15 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
     assert_eq!(
         call(Request::Collect {
             vm: one.clone(),
-            tail_bytes: 2
+            tail_bytes: 2,
+            copy: None,
         }),
         Reply::Collected {
             output: Collected {
                 stdout: b"ut".to_vec(),
                 stderr: b"rr".to_vec(),
                 truncated: true,
+                outputs: Vec::new(),
             }
         }
     );
@@ -234,6 +242,7 @@ fn the_lines_are_spelled_as_documented() {
             memory_mib: 4096,
         },
         cgroup: None,
+        mounts: Vec::new(),
     };
     assert_eq!(
         serde_json::to_value(&boot).unwrap(),
@@ -275,6 +284,7 @@ fn a_boot_line_without_a_cgroup_is_todays_line() {
         vm: vm("run-1"),
         size: SIZE,
         cgroup: None,
+        mounts: Vec::new(),
     };
     assert_eq!(parsed, boot);
     assert_eq!(serde_json::to_string(&boot).unwrap(), line);
@@ -289,6 +299,7 @@ fn a_boot_cgroup_reaches_the_driver() {
         vm: vm("run-1"),
         size: SIZE,
         cgroup: Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm")),
+        mounts: Vec::new(),
     };
     let line = serde_json::to_string(&boot).unwrap();
     assert!(
@@ -304,6 +315,7 @@ fn a_boot_cgroup_reaches_the_driver() {
         vm: vm("run-2"),
         size: SIZE,
         cgroup: None,
+        mounts: Vec::new(),
     };
     assert_eq!(session.call(&plain).unwrap(), Reply::Done);
     assert_eq!(
@@ -312,11 +324,112 @@ fn a_boot_cgroup_reaches_the_driver() {
             Call::Boot(
                 vm("run-1"),
                 SIZE,
-                Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm"))
+                Some(PathBuf::from("/sys/fs/cgroup/jobs/vm-1/vmm")),
+                Vec::new()
             ),
-            Call::Boot(vm("run-2"), SIZE, None),
+            Call::Boot(vm("run-2"), SIZE, None, Vec::new()),
         ]
     );
     drop(session);
     service.join().unwrap().unwrap();
+}
+
+/// Asserts that a boot with mounts, a command with outputs and a collect with a copy, each
+/// sent through a session, reach the driver through `serve` exactly as sent (both kinds of
+/// mount, `no_exec`, the copy's index, put directory and owner ids), and that the collect's
+/// answer carries how each output went, the one the driver failed with its words. Catches
+/// a field of the new calls dropped between the line and the driver, and a copy's per-output
+/// result lost on the way back.
+#[test]
+fn mounts_outputs_and_a_copy_reach_the_driver_and_come_back() {
+    let driver = Arc::new(
+        FakeDriver::new()
+            .answering(ExecEnd::Exited(0), "out", "err")
+            .failing_copy("b", "not copied: it is a link"),
+    );
+    let (session, service) = served(&driver);
+    let one = vm("run-1");
+    let mounts = vec![
+        VmMount {
+            index: 0,
+            target: "/work/src".to_owned(),
+            no_exec: true,
+            mode: VmMountMode::ReadOnly {
+                source: PathBuf::from("/srv/trees/src"),
+            },
+        },
+        VmMount {
+            index: 1,
+            target: "/work/out".to_owned(),
+            no_exec: false,
+            mode: VmMountMode::ReadWrite,
+        },
+    ];
+    let boot = Request::Boot {
+        vm: one.clone(),
+        size: SIZE,
+        cgroup: None,
+        mounts: mounts.clone(),
+    };
+    assert_eq!(session.call(&boot).unwrap(), Reply::Done);
+    let request = ExecRequest {
+        argv: vec!["make".to_owned()],
+        env: Vec::new(),
+        timeout_ms: 1000,
+        outputs: vec!["m/1/a".to_owned(), "m/1/b".to_owned()],
+    };
+    let run = Request::RunCommand {
+        vm: one.clone(),
+        request: request.clone(),
+    };
+    assert_eq!(
+        session.call(&run).unwrap(),
+        Reply::Ended {
+            end: ExecEnd::Exited(0)
+        }
+    );
+    let copy = OutputCopy {
+        index: 1,
+        outputs: vec!["a".to_owned(), "b".to_owned()],
+        put_dir: PathBuf::from("/srv/trees/out"),
+        owner: OwnerIds {
+            uid: 101_000,
+            gid: 101_000,
+        },
+    };
+    let collect = Request::Collect {
+        vm: one.clone(),
+        tail_bytes: 100,
+        copy: Some(copy.clone()),
+    };
+    assert_eq!(
+        session.call(&collect).unwrap(),
+        Reply::Collected {
+            output: Collected {
+                stdout: b"out".to_vec(),
+                stderr: b"err".to_vec(),
+                truncated: false,
+                outputs: vec![
+                    OutputCopied {
+                        path: "a".to_owned(),
+                        error: None,
+                    },
+                    OutputCopied {
+                        path: "b".to_owned(),
+                        error: Some("not copied: it is a link".to_owned()),
+                    },
+                ],
+            }
+        }
+    );
+    drop(session);
+    service.join().unwrap().unwrap();
+    assert_eq!(
+        driver.calls(),
+        [
+            Call::Boot(one.clone(), SIZE, None, mounts),
+            Call::Exec(one.clone(), request),
+            Call::Collect(one, 100, Some(copy)),
+        ]
+    );
 }

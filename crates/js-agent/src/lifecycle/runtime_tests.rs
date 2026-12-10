@@ -62,6 +62,9 @@ fn a_runtime_that_gives_no_layers_prepares_nothing() {
     assert_eq!(bare.remove(&id), Ok(()));
     assert_eq!(bare.list_labelled(), Ok(Vec::new()));
     assert!(!bare.layered_rootfs());
+    assert!(!bare.vm_mounts());
+    bare.vm_run("r1");
+    assert_eq!(bare.container_ids(), None);
     assert!(!bare.owns_host_path("/srv/put/cas/b/b1/n1"));
     assert_eq!(
         bare.check_layer_image("registry.example/a@sha256:0"),
@@ -171,6 +174,7 @@ fn a_starts_host_paths_are_its_layers_then_its_mounts() {
 /// A run of no consequence.
 fn spec() -> RunSpec {
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: "r1".to_owned(),
         body: Body::Container {
             image: String::new(),

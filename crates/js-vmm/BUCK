@@ -2,11 +2,14 @@ load("//:buildrules.bzl", "cargo_package")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared: the ext4
-# reader's unit tests (src/ext4_tests.rs) include the images of tests/fixtures/ext4.
+# reader's unit tests (src/ext4_tests.rs, src/ext4_file_tests.rs) include the images of
+# tests/fixtures/ext4.
 cargo_package(
     path = ".",
     extra_srcs = [
         "tests/fixtures/ext4/blockmap.img.gz",
+        "tests/fixtures/ext4/dense.img.gz",
         "tests/fixtures/ext4/ext4.img.gz",
+        "tests/fixtures/ext4/tree.img.gz",
     ],
 )

@@ -13,6 +13,7 @@ const IMAGE: &str =
 /// A job start with its required fields only.
 fn bare_start() -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: "job-1".into(),

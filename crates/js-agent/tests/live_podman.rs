@@ -100,6 +100,7 @@ fn job(image: &str, scratch: &Path) -> RunSpec {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: "live1".to_owned(),
         body: Body::Container {
             image: image.to_owned(),

@@ -87,6 +87,31 @@ fn a_vm_job_starts_as_kind_vm_with_its_guest_image_and_its_booking() {
     assert_eq!(wire["image"], guest().as_str());
 }
 
+/// A VM job's declared outputs are its start's `vm_outputs`, in its order, and the start
+/// validates as the agent checks it; a VM job that declares none sends no key. Catches outputs
+/// the server records but never sends, which the agent would then never copy.
+#[test]
+fn a_vm_jobs_outputs_are_sent_in_its_start() {
+    let (mut job, allocation) = vm_records();
+    let held = [guest()];
+    let none = build_vm(&job, &allocation, &held).unwrap();
+    assert!(none.vm_outputs.is_empty());
+    assert!(
+        serde_json::to_value(&none)
+            .unwrap()
+            .get("vm_outputs")
+            .is_none()
+    );
+    let outputs = vec!["/work/out/b".to_owned(), "/work/out/a".to_owned()];
+    job.spec.vm = Some(VmJob {
+        image: guest(),
+        outputs: outputs.clone(),
+    });
+    let start = build_vm(&job, &allocation, &held).unwrap();
+    assert_eq!(start.vm_outputs, outputs);
+    assert_eq!(start.validate(), Ok(()));
+}
+
 /// A VM job is not sent to a host that reports no guest image, or only one of another digest,
 /// with the text the log and the start timeout show. Catches a VM start sent to an agent that
 /// would run it as an action (an agent without the VM backend) or refuse it for the image.

@@ -25,6 +25,7 @@ const UNKNOWN_VERDICTS: [&str; 2] = ["A_VERDICT_FROM_THE_FUTURE", "UNKNOWN_LEASE
 /// A valid job start for `job_id`: one CPU, 1 GiB, a minute, no GPU.
 fn start(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.to_owned(),

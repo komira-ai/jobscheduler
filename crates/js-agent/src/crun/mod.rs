@@ -820,6 +820,10 @@ impl Runtime for CrunRuntime {
         self.check_layer(image)
     }
 
+    fn container_ids(&self) -> Option<(u32, u32)> {
+        Some(self.oci.container_ids())
+    }
+
     /// None: a job start's host paths are opened beneath their roots, never bound by path.
     fn binds_named_mounts(&self) -> bool {
         false
