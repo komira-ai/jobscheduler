@@ -39,7 +39,7 @@
 //!    ours), for at most the declared bound less the start wait and a margin. On a handover the
 //!    handover file is written in the agent's state root just before every stop issued (the
 //!    agent reads it when the stop reaches it, finishes the starts, stops and post-job checks
-//!    under way, and exits leaving its runs), and removed once the unit is down (the new agent
+//!    under way and waits for its VM runs to end, and exits leaving its runs), and removed once the unit is down (the new agent
 //!    removes one it finds at its start, so a removal that fails is let be). On an update that
 //!    drains under its own bound the drain bound file, with what is left of the bound, is
 //!    written and removed the same way: the agent stops the runs still running once it has

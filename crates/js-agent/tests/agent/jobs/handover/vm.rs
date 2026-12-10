@@ -144,7 +144,7 @@ fn a_handover_in_place_waits_for_a_vm_job_to_end_and_sends_its_result() {
             assert_eq!(driver.live(), 1, "the VM runs at wait {n}");
             Wake::Elapsed
         }
-        n if n == HELD_WAITS => {
+        HELD_WAITS => {
             driver.finish(&vm("v1"));
             driver.wait_for(&vm("v1"), Step::Stop);
             Wake::Elapsed

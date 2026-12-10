@@ -85,8 +85,10 @@
 #                         writes the file handover in the state root and sends the agent SIGHUP
 #                         (systemctl kill --kill-whom=main); the agent takes no new job, waits
 #                         until no start, stop or post-job check is under way (seconds;
-#                         --drain-wait at most), and runs its program again in the same process,
-#                         which adopts every run, as after a crash. The unit is not stopped and
+#                         --drain-wait at most) and no VM job runs (a VM run is never adopted:
+#                         the agent waits for each to end, however long that takes), and runs its
+#                         program again in the same process, which adopts every run, as after a
+#                         crash. The unit is not stopped and
 #                         systemd starts nothing, so it places no process in the unit's cgroup
 #                         while the leases hold their controllers. The update hook does this
 #                         only when the running and the staged agent both list `in-place` on the

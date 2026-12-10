@@ -324,10 +324,10 @@ fn an_agent_that_cannot_be_read_off_its_main_process_has_its_unit_restarted() {
 
 /// Asserts that the flags the agent's command line names, its flags file read as it is now,
 /// decide what is asked: no jobs, or the container engine, is no crun; an egress ceiling asks
-/// `egress-handover` of both programs.
+/// `egress-handover` of both programs; the VM backend asks `vm-handover` of the running one.
 ///
-/// Catches a hand-over in place of runs the program run again cannot adopt, and one that cuts
-/// the runs' network wiring.
+/// Catches a hand-over in place of runs the program run again cannot adopt, one that cuts the
+/// runs' network wiring, and one that leaves VM runs to a program that destroys them.
 #[test]
 fn the_flags_the_command_line_names_decide_what_is_asked_of_the_agent() {
     let crun = "the agent does not run its jobs on crun";
@@ -343,6 +343,10 @@ fn the_flags_the_command_line_names_decide_what_is_asked_of_the_agent() {
         (
             &["--egress=allow-list"][..],
             "the running agent does not list `egress-handover` on its `stops:` line",
+        ),
+        (
+            &["--vm-driver=/usr/libexec/js-agent/js-vmm"][..],
+            "the running agent does not list `vm-handover` on its `stops:` line",
         ),
     ] {
         let host = Host::new("config-machine-agent-flags", &flags(extra));
