@@ -290,25 +290,24 @@ fn a_job_partway_into_a_slot_or_started_after_the_reading_is_charged_ahead_of_bo
     assert_eq!(charged(&engine)[0], eight() + 3 * GIB);
 }
 
-/// Asserts that jobs of a class whose runs are mostly short and one in ten long and large are
-/// each charged the long run's memory at the slots only it reached, so a walk does not place
-/// more of them on a host than their peaks fit. The class `build` keeps nine runs that hold
-/// 2 GiB for 20 s and one that then holds 46 GiB until its 120th second; host `a` is held to
+/// Asserts that jobs of a class whose runs are mostly short and two in ten long and large are
+/// each charged the long runs' memory at the slots only they reached, so a walk does not place
+/// more of them on a host than their peaks fit. The class `build` keeps eight runs that hold
+/// 2 GiB for 20 s and two that then hold 46 GiB until their 120th second; host `a` is held to
 /// 251 GiB, and fifteen jobs of the class are queued at once. At most five are placed (their
 /// 46 GiB with the margin, about 55 GiB each, fit four times beside the 1 GiB the host reads), the
 /// next is refused as `memory-curve` (those of its size behind it wait without a round), and no
-/// slot of the host's charge is above its memory.
-/// Catches the percentile of each slot taken over every run that reached the job's age, the
-/// nine short runs counted as holding nothing once they ended: each job was charged 0 from
-/// 20 s on, all fifteen fitted, and their long runs took a host of 251 GiB down together.
+/// slot of the host's charge is above its memory. Catches a slot's percentile that counts the
+/// long runs only when they are more than one in ten: each job was charged 0 from 20 s on, all
+/// fifteen fitted, and their long runs took a host of 251 GiB down together.
 #[test]
-fn jobs_of_a_class_with_one_long_run_in_ten_are_each_charged_the_long_run() {
+fn jobs_of_a_class_with_two_long_runs_in_ten_are_each_charged_the_long_runs() {
     let room = 251 * GIB;
     let (mut engine, tables, open) = host_a(room, USED);
     let short = series(&[(20, 2048)]);
     let long = series(&[(20, 2048), (100, 46 * 1024)]);
     for at in 0..10 {
-        let points = if at == 9 { &long } else { &short };
+        let points = if at >= 8 { &long } else { &short };
         let run = memory_run(&tables, (&format!("build-run-{at}"), "build"), points);
         assert!(engine.sizes().observe(&run, run_booking()), "{}", run.id);
     }
@@ -324,4 +323,26 @@ fn jobs_of_a_class_with_one_long_run_in_ten_are_each_charged_the_long_run() {
     let charge = engine.remaining.charges[&host("a")].clone();
     let fullest = (0..js_sizing::MEMORY_SLOTS).map(|slot| charge.held_at(slot));
     assert!(fullest.max().unwrap() <= room);
+}
+
+/// Asserts the other side of the line: with nine short runs and one long one (one in ten, not
+/// more), a new job of the class is charged the short runs' 2 GiB with the margin and nothing
+/// after 20 s, so all fifteen queued jobs fit on host `a` of 251 GiB in one walk and none is
+/// refused. Catches a slot's percentile taken over only the runs still running there, which
+/// charged each young job the long run's 46 GiB and placed at most five.
+#[test]
+fn jobs_of_a_class_with_one_long_run_in_ten_are_charged_what_nine_in_ten_held() {
+    let (mut engine, tables, open) = host_a(251 * GIB, USED);
+    let short = series(&[(20, 2048)]);
+    let long = series(&[(20, 2048), (100, 46 * 1024)]);
+    for at in 0..10 {
+        let points = if at == 9 { &long } else { &short };
+        let run = memory_run(&tables, (&format!("build-run-{at}"), "build"), points);
+        assert!(engine.sizes().observe(&run, run_booking()), "{}", run.id);
+    }
+    let names: Vec<String> = (0..15).map(|at| format!("b{at:02}")).collect();
+    let names: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "build")).collect();
+    let walked = walk(&mut engine, &open, &queued(&tables, &names));
+    assert_eq!(walked.placed.len(), 15);
+    assert!(walked.refused.is_none());
 }

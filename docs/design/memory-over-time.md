@@ -100,10 +100,10 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   per class from the runs' memory series. The memory shadow turns it into a class's memory curve
   (`MemoryCurve::of`, `crates/js-sizing/src/memory_curve.rs:32`).
   - **Before 128 s:** per 2 s slot, the 90th percentile by run (each run its decay weight) of the slot's largest
-    second over the runs that reached it: the row a job at age 0 is charged (section 2, "The per-slot charge").
-  - **From 128 s on:** one tail booking, the 90th percentile by run of the peaks after 128 s of the runs that lasted
-    past it.
-  - Each slot carries the flat margin and is held to at most flat, and is 0 where no run reached it. A class has no
+    second over every kept run, a run that had ended counting as 0: the row a job at age 0 is charged (section 2,
+    "The per-slot charge").
+  - **From 128 s on:** per 32 s span, the same of each run's most in the span.
+  - Each slot carries the flat margin and is held to at most flat, and is 0 where the percentile is 0. A class has no
     curve here until it has scored 16 runs.
   - The shadow projects each host per slot (`crates/js-sched-placer/src/memory_shadow.rs`). It counts each placement
     `same`, `sooner` or `later`, and compares each heartbeat reading with the projection.
@@ -353,20 +353,31 @@ work queued on idle hosts. The charge is now a row, `MemoryCurve::ahead(age)`
 to 128 s ahead, then 56 of 32 s, the last open-ended):
 - **At slot `k`** (the ages `a` reaches over slot `k`; from 128 s of age on, the spans of 32 s, the last from
   1888 s): the most, over those ages, of the 90th percentile by
-  run (decay weight, nearest rank, as above) of what the kept runs that reached the job's own slot and were still
-  running at slot `k` held there. A run that had ended is left out, not counted as holding 0: a job charged at `k`
-  is still running, so the runs that ended say nothing of what it holds. In a span, each run's most in that span
-  (`TailSpans`; a run its class kept before spans were stored is read at its peak after 128 s in every span it
-  reached). 0 where none of them reached `k`: every run had ended, and so will the job. This is
-  #1364's choice of runs and the tail rule, kept. (Counting ended runs as 0 charged a young job of a class of nine
-  short runs and one long 46 GiB run nothing after the short runs ended; one walk placed 15 such jobs on a 251 GiB
-  host, their long runs came together, and the host stopped answering.)
+  run (decay weight, nearest rank, as above) of what the kept runs that reached the job's own slot held there, a run
+  that had ended by then counting as holding 0. In a span, each run's most in that span (`TailSpans`; a run its class
+  kept before spans were stored is read at its peak after 128 s in every span it reached). 0 where nine in ten of
+  them by weight had ended: the job is charged its class's curve from its age on, over the runs it is one of.
+  This is #1364's choice of runs and the tail rule, kept.
+- **Why ended runs count as 0 (MEASURED, with komira-ai/jobscheduler#1438's refusal line).** From
+  komira-ai/jobscheduler#1377 to this change, a run that had ended was left out instead: a job charged at `k` was
+  charged as one still running there. For a class of many short runs and a few long, large ones, that is the long
+  runs from the age the short ones end on, for every young job of the class at once. On one Linux host, 19 running
+  compiles that held 82,962 MiB were charged 208,101 MiB at 320 s ahead and the host refused about 1,200 placements
+  a pass, 156 GiB available: two young compiles of a class whose runs that day peaked at 5 to 10 GiB but for 3 of 71
+  (34 to 36 GiB, 30 to 48 minutes long) were charged 24,704 MiB each there and 39,860 MiB at 23 minutes ahead. The
+  rule had been chosen after one walk placed 15 jobs of a class of nine short runs and one long 46 GiB run on a 251
+  GiB host, their long runs came together, and the host stopped answering. A host whose memory is judged by curve
+  now holds its jobs in a slice capped below its memory (section 3, step 5), so such a burst ends a job inside the
+  slice and the host stays up; the job's host-memory kill raises its class's booking (komira-ai/jobscheduler#1317),
+  and the class's live floor charges its next jobs what its large ones hold. A run that is one in ten or fewer of
+  the class's weight at an age is the one the 90th percentile leaves out, as it is at every other step of the
+  charge.
 - **Margined and capped:** the flat margin (x1.2 + 128 MiB) on that figure, held to at most the flat booking, and
   0 where the percentile is 0.
 - **A job whose own age no kept run reached** is charged the flat booking at every slot.
-- **Above the remaining maximum** only at a slot that only the long runs reached, where they are what a job still
-  running there holds; under `on`, a job that reports holding more is charged that instead, whatever its flat
-  booking (section 3).
+- **Never above the remaining maximum** for a job younger than 128 s: no run holds more at an age than its peak from
+  the job's age on. Under `on`, a job that reports holding more is charged that instead, whatever its flat booking
+  (section 3).
 
 **The host's charge.** At each slot `k`, `H(k) = S(k) + L + R`: `S(k)` the sum of the running jobs' figures at
 slot `k`, `L` and `R` held at every slot (section 3). A job with no curve, or that names its memory, adds its flat

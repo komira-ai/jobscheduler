@@ -100,19 +100,23 @@ fn held_at(run: &[u32], slot: usize) -> Option<u64> {
 
 /// What a job of the class of `runs` booked `flat`, `age_ms` old, is charged at each memory slot
 /// ahead: at each, the most over the slots of its age that slot ahead covers of the 90th
-/// percentile by run of what the runs still running there held, with the margin and at most
-/// `flat` (0 where none was); `flat` at every slot when no run lasted to its own age.
+/// percentile by run of what the runs that reached its own age held there, a run that had ended
+/// holding nothing, with the margin and at most `flat` (0 where the percentile is 0); `flat` at
+/// every slot when no run lasted to its own age.
 fn row_of(runs: &[Vec<u32>], age_ms: u64, flat: u64) -> Vec<u64> {
-    let at = |slot: usize| {
-        let held: Vec<u64> = runs.iter().filter_map(|run| held_at(run, slot)).collect();
-        if held.is_empty() {
-            return None;
-        }
-        Some(margined(p90_by_run(held)).min(flat))
-    };
-    if at(slot_of(age_ms)).is_none() {
+    let own = slot_of(age_ms);
+    let reached: Vec<&Vec<u32>> = runs
+        .iter()
+        .filter(|run| held_at(run, own).is_some())
+        .collect();
+    if reached.is_empty() {
         return vec![flat; MEMORY_SLOTS];
     }
+    let at = |slot: usize| {
+        let held = reached.iter().map(|run| held_at(run, slot).unwrap_or(0));
+        let p90 = p90_by_run(held.collect());
+        Some(if p90 == 0 { 0 } else { margined(p90).min(flat) })
+    };
     let ahead = |k: usize| {
         let (start, end) = seconds_of(k);
         let from = slot_of(age_ms + 1_000 * start as u64);
@@ -159,8 +163,9 @@ fn the_age0_row_is_the_booking_wherever_a_kept_run_reached_the_slot() {
 
 /// Asserts the sparse and empty ends: of 26 runs, 24 end at 20 s and two last to 30 s holding
 /// 1500 MiB, so the slots from 20 s to 30 s are reached by two runs and the slots after by none;
-/// the booking there is what a job at age 0 is charged, the two runs' 1500 MiB with the margin
-/// and then nothing. Catches a slot fewer than four runs reached booked flat, and a slot no run
+/// the booking there is what a job at age 0 is charged: nothing, as 24 of the 26 runs (more than
+/// nine in ten) had ended by then, and nothing after. Catches a slot fewer than four runs reached
+/// booked flat, a booking that charges a new job the two long runs alone, and a slot no run
 /// reached booked though a placed job is charged nothing there.
 #[test]
 fn a_slot_few_or_no_runs_reached_is_booked_as_a_job_at_age_0_is_charged() {
@@ -170,7 +175,7 @@ fn a_slot_few_or_no_runs_reached_is_booked_as_a_job_at_age_0_is_charged() {
     let curve =
         MemoryCurve::from_first_run((&class(&runs), &TailSpans::default()), 4 * GIB, E).unwrap();
     assert_eq!((curve.reach(12), curve.reach(15)), (2, 0));
-    assert_eq!(curve.booking(12), margined(1500));
+    assert_eq!(curve.booking(12), 0);
     assert_eq!(curve.booking(15), 0);
     assert_eq!(curve.booking(TAIL_SLOT), 0);
     let booking: Vec<u64> = (0..MEMORY_SLOTS).map(|slot| curve.booking(slot)).collect();
@@ -178,16 +183,16 @@ fn a_slot_few_or_no_runs_reached_is_booked_as_a_job_at_age_0_is_charged() {
     assert_eq!(curve.ahead(0), booking);
 }
 
-/// Asserts that a running job of the class is projected at each slot ahead as it is charged
-/// there, the 90th percentile by run of what the runs that reached its age and were still
-/// running held, the most over the ages each slot ahead covers: at every age from its start to
-/// 20 s (on a slot's edge and partway into one, where a slot ahead covers two slots of its age),
-/// at 100 s (past the short runs), and in its tail at 130 s (the twenty runs past 128 s for the
-/// span they share, then the two that last to 900 s) and at 950 s (past every run: the flat
-/// booking at every slot); its remaining maximum stays the 3 GiB of the runs past 128 s with the
-/// margin. Catches a projection by the load-weighted booking of the slot the job will be in, a
-/// job's own slot read as the slot it will be in, a job partway into a slot charged its figure
-/// there alone, and a job in its tail charged one figure at every slot ahead.
+/// Asserts that a running job of the class is projected at each slot ahead as it is charged there,
+/// the 90th percentile by run of what the runs that reached its age held at each age, a run that
+/// had ended holding nothing, the most over the ages each slot ahead covers: at every age from its
+/// start to 20 s (on a slot's edge and partway into one, where a slot ahead covers two slots of its
+/// age), at 100 s (past the short runs), and in its tail at 130 s (the twenty runs past 128 s for
+/// the span they share, then nothing, as eighteen of them had ended) and at 950 s (past every run:
+/// the flat booking at every slot); its remaining maximum stays the 3 GiB of the runs past 128 s
+/// with the margin. Catches a projection by the load-weighted booking of the slot the job will be
+/// in, a job's own slot read as the slot it will be in, a job partway into a slot charged its
+/// figure there alone, and a job in its tail charged one figure at every slot ahead.
 #[test]
 fn a_running_job_is_projected_as_its_row_ahead_at_every_slot() {
     let runs = seen();

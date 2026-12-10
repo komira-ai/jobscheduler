@@ -15,17 +15,17 @@
 //! - `S(k)`, what its live jobs are charged as still to hold `k` slots ahead
 //!   ([`js_sizing::MemoryCurve::ahead`] at each job's age, age 0 for a job placed and not started:
 //!   at each slot, the most over the ages of the job that slot covers of the 90th percentile by
-//!   run of what the kept runs that reached that age held there, after 128 s in each span of
-//!   32 s, and nothing once every such run had ended), each the job's flat memory booking at every
-//!   slot when its class has kept no memory run ([`crate::sizes::JobSizes::memory_charge_of`]),
-//!   no kept run reached its age, or the job named its memory; at every slot at which the job
-//!   will be at least 128 s old, at least its class's live floor for its age (below); and at every
-//!   slot at least what the job holds now, as its agent last
-//!   reported it from the host at most [`FRESH_MS`] ago ([`Engine::jobs_memory_heard`]): a job
-//!   that has grown past its class's curve is charged what it holds at every slot ahead, not its
-//!   curve there with the excess counted once in `R`; a job with no fresh report (an agent from
-//!   before the report, a runtime that records no memory) is charged its curve and its class's
-//!   floor;
+//!   run of what the kept runs that reached the job's own age held at that age, after 128 s in
+//!   each span of 32 s, a run that had ended by then holding nothing), each the job's flat memory
+//!   booking at every slot when its class has kept no memory run
+//!   ([`crate::sizes::JobSizes::memory_charge_of`]), no kept run reached its age, or the job
+//!   named its memory; at every slot at which the job will be at least 128 s old, at least its
+//!   class's live floor for its age (below); and at every slot at least what the job holds now,
+//!   as its agent last reported it from the host at most [`FRESH_MS`] ago
+//!   ([`Engine::jobs_memory_heard`]): a job that has grown past its class's curve is charged what
+//!   it holds at every slot ahead, not its curve there with the excess counted once in `R`; a job
+//!   with no fresh report (an agent from before the report, a runtime that records no memory) is
+//!   charged its curve and its class's floor;
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;
@@ -657,6 +657,10 @@ impl Engine {
 #[cfg(test)]
 #[path = "memory_cap_tests.rs"]
 mod cap_tests;
+
+#[cfg(test)]
+#[path = "memory_mixed_tests.rs"]
+mod mixed_tests;
 
 #[cfg(test)]
 #[path = "memory_outgrown_tests.rs"]

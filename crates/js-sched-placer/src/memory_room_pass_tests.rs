@@ -671,18 +671,18 @@ fn fill(
 /// Asserts what a judged host of 100 000 MiB takes, pass after pass, from 80 queued jobs of a
 /// target whose 59 small compiles held 3000 MiB for 30 s and whose 5 large ones held 40 GiB from
 /// 30 s to 120 s. A new job is charged the small compiles' 3000 MiB with the margin (3728 MiB)
-/// for its first 15 slots, which every run reached, and the large compiles' 40 GiB with the
-/// margin (49 280 MiB) for the 45 slots after, which only they reached: a job still running there
-/// is one of the long ones, however few of the class's runs they are. The charges meet from slot
-/// 15, so the host takes 2 jobs (98 560 MiB; a third would need 147 840 MiB), and the last pass
-/// refuses the host as `memory-curve`. With a job of the class running 60 s (charged the same
-/// 49 280 MiB for the 30 slots it still runs, and the reading of 40 960 MiB, below it, adds
-/// nothing) the host takes 1. Catches the small compiles that ended counted as holding nothing
-/// from slot 15 on: every job was charged 0 there, the host took 26 jobs of the class, and their
-/// large compiles, when they came together, held more than the host has.
+/// for its first 15 slots, which every run reached, and nothing after: 59 of the 64 runs, more
+/// than nine in ten, had ended by then. So the host takes 26 jobs (96 928 MiB; a 27th would need
+/// 100 656 MiB), and the last pass refuses the host as `memory-curve`. A job of the class running
+/// 60 s is past the small compiles, so it is charged what the runs that reached its age held, the
+/// large compiles' 40 GiB with the margin (49 280 MiB) for the 30 slots it still runs, and the
+/// reading of 40 960 MiB, below it, adds nothing: beside it the host takes 13. Catches every new
+/// job charged the large compiles' 49 280 MiB from slot 15, as if each were one of the five in
+/// sixty-four that run long (the host took 2), and a running job past the small compiles charged
+/// only what it reads.
 #[test]
-fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
-    for (with_running, used_mib, taken) in [(false, 0, 2), (true, 40_960, 1)] {
+fn a_judged_host_takes_a_mixed_class_by_what_nine_in_ten_of_its_runs_held() {
+    for (with_running, used_mib, taken) in [(false, 0, 26), (true, 40_960, 13)] {
         let tables = Tables::new();
         let (placer, _) = placer_in(named(&["a"]));
         teach_mix(&placer, &tables);
@@ -700,8 +700,7 @@ fn a_judged_host_takes_a_mixed_class_by_what_most_of_its_runs_held() {
             .unwrap();
         assert_eq!(curve.age0(), 3_728 * MIB);
         assert_eq!(curve.remaining_max(60_000), 49_280 * MIB);
-        let young = row(&[(15, 3_728 * MIB), (45, 49_280 * MIB)]);
-        assert_eq!(curve.ahead(0), young);
+        assert_eq!(curve.ahead(0), row(&[(15, 3_728 * MIB)]));
         assert_eq!(curve.ahead(60_000), row(&[(30, 49_280 * MIB)]));
         let (placed, refusals) = fill(&placer, &tables, used_mib);
         assert_eq!(placed, taken, "running: {with_running}");
