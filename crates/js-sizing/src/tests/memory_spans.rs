@@ -149,16 +149,18 @@ fn a_job_past_its_runs_peak_is_charged_what_they_held_after_it() {
     assert_eq!(unspanned.charge(400_000, 70), 0);
 }
 
-/// Asserts what a young job of a class whose few long runs alone reach late ages is charged in
-/// its tail: of twenty runs holding 1 GiB to their 128th second, eighteen then hold 3 GiB to
-/// their 140th and two 10 GiB to their 900th. At age 0 a job is charged 1 GiB with the margin over
-/// the start slots, the 90th percentile of the twenty, 3 GiB with the margin, in the span from
-/// 128 s that all of them reach, the two long runs' 10 GiB with the margin in each span after it
-/// that they reach (to the one from 896 s), and nothing after them. Catches a span charged by the
-/// runs that ended before it, which would charge a job still running at 500 s what the short runs
-/// held, and a span charged past the last one a run reached.
+/// Asserts what a job of a class whose few long runs alone reach late ages is charged in its
+/// tail: of twenty runs holding 1 GiB to their 128th second, eighteen then hold 3 GiB to their
+/// 140th and two 10 GiB to their 900th. At age 0 a job is charged 1 GiB with the margin over the
+/// start slots, the 90th percentile of the twenty, 3 GiB with the margin, in the span from 128 s
+/// that all of them reach, and nothing after it, as nine in ten of the twenty had ended by then. A
+/// job 200 s old, which only the two long runs reached, is charged their 10 GiB with the margin
+/// at each slot ahead until the span they last reached (from 896 s of its age) and nothing after.
+/// Catches a span charged by the runs still running there alone (the young job charged the two
+/// long runs' 10 GiB from its 160th second), a span charged by the runs that ended before it for
+/// a job that outlived them, and a span charged past the last one a run reached.
 #[test]
-fn a_job_is_charged_at_each_span_what_the_runs_that_reach_it_held() {
+fn a_job_is_charged_at_each_span_what_the_runs_that_reached_its_age_held() {
     let short = series(&[(128, 1_024), (12, 3_072)]);
     let long = series(&[(128, 1_024), (772, 10_240)]);
     let (p, spans) = class(&[(&long, 2), (&short, 18)], true);
@@ -166,11 +168,19 @@ fn a_job_is_charged_at_each_span_what_the_runs_that_reach_it_held() {
     let expected = [
         vec![margined(1_024); START_SLOTS],
         vec![margined(3_072)],
-        vec![margined(10_240); 24],
-        vec![0; MEMORY_SLOTS - START_SLOTS - 25],
+        vec![0; MEMORY_SLOTS - START_SLOTS - 1],
     ]
     .concat();
     assert_eq!(curve.ahead(0), expected);
+    let age = 200_000;
+    let last = memory_slot(896_000);
+    let older: Vec<u64> = (0..MEMORY_SLOTS)
+        .map(|k| {
+            let from = memory_slot(age + memory_slot_ms(k).0);
+            if from <= last { margined(10_240) } else { 0 }
+        })
+        .collect();
+    assert_eq!(curve.ahead(age), older);
 }
 
 /// Asserts that the spans hold a run only in step with the profile: of 64 runs kept, the spans
