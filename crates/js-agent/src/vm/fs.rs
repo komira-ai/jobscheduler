@@ -164,14 +164,10 @@ impl Prep {
             mount.sub_path.as_deref(),
             mount.mode == MountMode::ReadWrite,
         );
-        let lookup = self
-            .lookups
-            .iter()
-            .find(|lookup| lookup.is_of(path, sub_path, writes))?;
-        match &lookup.state {
-            Looked::Found(dir) => Some(dir.as_path()),
-            Looked::Asked(_) | Looked::Refused(_) => None,
-        }
+        self.lookups.iter().find_map(|lookup| match &lookup.state {
+            Looked::Found(dir) if lookup.is_of(path, sub_path, writes) => Some(dir.as_path()),
+            Looked::Found(_) | Looked::Asked(_) | Looked::Refused(_) => None,
+        })
     }
 }
 
