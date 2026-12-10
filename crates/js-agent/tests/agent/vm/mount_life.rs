@@ -84,12 +84,15 @@ impl Rig {
     fn finished(&mut self, job_id: &str) -> (JobResult, Vec<Event>) {
         self.driver.wait_for(&vm(job_id), Step::Stop);
         let mut events = Vec::new();
-        for _ in 0..16 {
+        // The runtime's wait for the VM runs on its own thread: step until the lifecycle has
+        // seen it end and freed the job, as `started` steps until the boot.
+        for _ in 0..50_000_000 {
             events.extend(self.life.step());
             let done = names(&events).contains(&format!("freed {job_id}"));
             if let (true, Some(result)) = (done, listing(&self.life, job_id).result) {
                 return (result, events);
             }
+            std::thread::yield_now();
         }
         panic!("{job_id} did not finish: {:?}", names(&events));
     }
