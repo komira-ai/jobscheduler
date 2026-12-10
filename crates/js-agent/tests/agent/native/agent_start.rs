@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::agent::{hello_on, hello_with, native_flags};
 use super::{Failing, Rig};
-use crate::jobs::fake::{Build, FakeMachine};
+use crate::jobs::fake::{Build, FakeMachine, NativeLimits};
 use crate::support::{
     CountingSleeper, FARM_OPEN_FILES, Jobs, Lowest, OPEN_FILES_CMD, Scratch, Script,
     ScriptConnector, code, flags, mac_host, run_on, run_on_defaulted, welcome,
@@ -56,7 +56,7 @@ fn the_limit_flags_go_through_the_mac_agents_start() {
         (ran, said_hello, machine.limits_seen())
     };
     let open_files = Some(share_of(FARM_OPEN_FILES, 10));
-    let started: [(&[&str], (u64, u32, Option<u64>)); 2] = [
+    let started: [(&[&str], NativeLimits); 2] = [
         (&[], (4096 << 20, 512, open_files)),
         (
             &[
