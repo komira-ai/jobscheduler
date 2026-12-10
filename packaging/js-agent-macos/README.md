@@ -80,10 +80,12 @@ It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
 supervisors it starts inherit the limit. Each process of a native job gets less: its slot's
 share of half of the Mac's open-file table (`kern.maxfiles`, read at start, shared over the
 slots of `--native-account-range`), so the per-process limits of all slots together come to at
-most half the table. The limit holds each process, not a job: a job that opens files in many
-processes at once can hold up to its processes (`--native-max-processes`) times its share, so
-this stops a process that runs away, not every way a job could fill the table. The agent logs
-the share at start (`native: <n> open files for each process of a job`).
+most half the table. The limit holds each process, not a job, so the agent also holds the open
+files of all of a job's processes together to its slot's share of half the table: at each poll
+(about a second) it counts the descriptors of the processes of the job's account, and stops a job
+past its share, whose result is `killed` with the detail `open-files-over`. The agent logs the
+per-process share at start (`native: <n> open files for each process of a job`), and a job it
+stops for its share in its error log, with the count, the share and the processes.
 It runs at nice -10 (`Nice`), so a Mac its jobs keep busy still takes a start at once. A child
 inherits its parent's nice, so a native job's supervisor, and `js-vmm lease` for a VM job, put
 themselves back at 0 before the job runs: the jobs run at 0, as they did before, and nothing caps

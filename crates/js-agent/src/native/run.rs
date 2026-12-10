@@ -12,6 +12,7 @@ use crate::logs::RunLogs;
 use crate::mac_accounts::Account;
 use crate::mac_supervisor::{Ended, JobRusage, Ready, Supervised};
 use crate::mac_usage::RunUsage;
+use crate::mac_usage::open_files::OverShare;
 
 /// A run: its scratch directory (where its log files and its supervisor's records are), its
 /// declared outputs, and, for a run this process started or took back, its account and
@@ -65,6 +66,10 @@ pub(super) struct Job {
     pub(super) usage: RunUsage,
     /// What the supervisor's wait of the job said it used, once its exit record says.
     pub(super) reaped: Option<JobRusage>,
+    /// The first sample in which the run's processes held more open files together than its
+    /// share ([`NativeConfig::job_open_files`](super::NativeConfig::job_open_files)), which the
+    /// lifecycle stops it for ([`crate::mac_usage::open_files`]).
+    pub(super) over: Option<OverShare>,
 }
 
 impl Run {

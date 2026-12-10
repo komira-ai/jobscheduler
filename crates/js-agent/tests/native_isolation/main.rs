@@ -136,8 +136,7 @@ const NEEDS_ROOT: &str =
     "needs root: run the test binary as root (see the header of tests/native_isolation/main.rs)";
 /// The most polls the test makes for a run to end.
 const POLLS: u32 = 50_000_000;
-/// The environment names of the child's role and its input; neither starts with a name the
-/// agent reserves.
+/// The environment names of the child's role and its input; none is a name the agent reserves.
 const ROLE: &str = "ISO_ROLE";
 const HANDOFF: &str = "ISO_HANDOFF";
 /// The libtest test the runs execute.
@@ -265,6 +264,7 @@ fn runtime(fixture: &Fixture, exe: &Path) -> NativeRuntime {
         max_file_bytes: 1 << 30,
         max_processes: 512,
         max_open_files: None,
+        job_open_files: None,
         egress: None,
         full_disk_access: FullDiskAccess::Granted,
     };

@@ -761,6 +761,13 @@ pub trait Runtime {
         None
     }
 
+    /// Why the running `id` is past its share of the host's open-file table (its processes'
+    /// descriptors together, `mac_usage::open_files`): the lifecycle stops it, and its result
+    /// says `open-files-over`. `None` within it, and from a runtime that holds no such share.
+    fn open_files_over(&self, _id: &RunHandle) -> Option<String> {
+        None
+    }
+
     /// Whether this runtime gives a job layers and mounts of host paths ([`JobFs`]): the
     /// `crun` runtime on a kernel with the system calls it needs. A start that asks for
     /// either through a runtime that does not is refused

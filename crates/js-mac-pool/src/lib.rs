@@ -5,8 +5,8 @@
 //! sockets) are exempt. It builds text and argument vectors and starts nothing, so every
 //! rule in it is tested on Linux.
 //!
-//! - [`open_files`]: the open-file limit each process of a job starts with, each slot's share
-//!   of half of the host's `kern.maxfiles`.
+//! - [`open_files`]: the open-file limit each process of a job starts with, and the most the
+//!   processes of a job hold together, from each slot's share of half of `kern.maxfiles`.
 //! - [`seatbelt`]: the `sandbox-exec` profile of one run, from a typed
 //!   [`Policy`](seatbelt::Policy), in two read models, with the start-up self-test of the
 //!   allow-list one.

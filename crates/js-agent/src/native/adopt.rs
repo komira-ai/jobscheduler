@@ -163,6 +163,7 @@ impl NativeRuntime {
                 sweeping: false,
                 usage: RunUsage::starting((self.mono_us)(), self.series),
                 reaped: None,
+                over: None,
             }),
         }
     }

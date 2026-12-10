@@ -18,6 +18,11 @@
 //!   anonymous, wired and compressed memory, and no file page it could drop), summed over the
 //!   processes. The run's peak is the most any one sample held.
 //!
+//! - **its open files**: the descriptors it holds (`proc_pidinfo`'s list of them on a Mac),
+//!   summed over the processes. The open-file table is the host's, one for every user, so
+//!   the sum is held to the job's share of it ([`open_files`]): past it, the lifecycle stops
+//!   the job.
+//!
 //! At the end, the job's usage is the more of each from the samples and from the supervisor's
 //! `wait4` of the job (the CPU of the job and of every descendant it waited for, and the
 //! largest resident set one of them reached), so a run too short for any sample still has
@@ -37,6 +42,7 @@ use crate::series::memory::MemoryRecorder;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod open_files;
 
 /// What one live process of a run has used, as one sample reads it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,6 +52,9 @@ pub struct ProcUsage {
     pub cpu_usec: u64,
     /// Its physical footprint now, in bytes.
     pub footprint_bytes: u64,
+    /// The descriptors it holds open now: files, sockets, pipes and the rest, each an entry
+    /// of the host's open-file table.
+    pub open_files: u64,
 }
 
 /// Reads the usage of the live processes of a uid: the system's on a Mac ([`macos`]), a fake

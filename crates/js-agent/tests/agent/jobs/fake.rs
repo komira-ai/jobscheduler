@@ -547,6 +547,9 @@ pub struct FakeMachine {
     /// settings.
     #[cfg(target_os = "macos")]
     pub limits_seen: Arc<Mutex<Vec<NativeLimits>>>,
+    /// For each native runtime made: the open files of all of a run's processes together.
+    #[cfg(target_os = "macos")]
+    pub job_files_seen: Arc<Mutex<Vec<Option<u64>>>>,
     /// The VM driver of the VM backend; none for a machine that runs no VMs (the default
     /// driver, which runs none off macOS).
     pub vms: Option<Arc<FakeDriver>>,
@@ -658,6 +661,8 @@ impl FakeMachine {
             bundles_seen: Arc::default(),
             #[cfg(target_os = "macos")]
             limits_seen: Arc::default(),
+            #[cfg(target_os = "macos")]
+            job_files_seen: Arc::default(),
             vms: None,
             providers: Ok(Arc::default()),
             provider_wake: Arc::default(),
@@ -714,6 +719,13 @@ impl FakeMachine {
         self.limits_seen.lock().unwrap().clone()
     }
 
+    /// For each native runtime made: its settings' most open files of a run's processes
+    /// together.
+    #[cfg(target_os = "macos")]
+    pub fn job_files_seen(&self) -> Vec<Option<u64>> {
+        self.job_files_seen.lock().unwrap().clone()
+    }
+
     /// The same machine with `quota` as its scratch quota.
     #[cfg(target_os = "linux")]
     pub fn with_quota(self, quota: FakeQuota) -> Self {
@@ -762,6 +774,8 @@ impl Machine for FakeMachine {
                         config.max_processes,
                         config.max_open_files,
                     ));
+                    let job_files = config.job_open_files;
+                    self.job_files_seen.lock().unwrap().push(job_files);
                     let runtime = match native.bundles() {
                         Some(store) => runtime.with_bundles(Arc::clone(store)),
                         None => runtime,
