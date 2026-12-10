@@ -46,9 +46,7 @@ impl WithVms {
             false => self.other.as_mut(),
         }
     }
-}
 
-impl WithVms {
     /// The runtime that prepares the file system of the run `run_id`: the VM runtime for a
     /// run the lifecycle said is a VM run.
     fn fs_owner(&mut self, run_id: &str) -> &mut dyn Runtime {

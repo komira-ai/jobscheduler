@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use js_agent::vm::{HelperDriver, HelperLaunch, Launch, Launched};
 use js_vm_lease::fake::FakeDriver;
 use js_vm_lease::protocol::{Reply, Session, serve};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, OwnerIds, Step, VmDriver, VmError, VmMount,
+    VmMountMode, VmSize,
+};
 
 use super::vm;
 use crate::support::Scratch;
@@ -326,6 +329,74 @@ fn a_boot_puts_its_cgroup_on_the_line() {
         [
             r#"{"op":"boot","vm":"run-1","size":{"cpus":2,"memory_mib":4096},"cgroup":"/sys/fs/cgroup/jobs/vm-1/vmm"}"#,
             r#"{"op":"boot","vm":"run-2","size":{"cpus":2,"memory_mib":4096}}"#,
+        ]
+    );
+}
+
+/// Asserts the lines of a boot with mounts, of a command with outputs and of a collect with a
+/// copy: the mounts and the copy are on the line as the protocol spells them, and a collect
+/// without a copy has no `copy` key. Catches mounts or a copy the driver is given and the
+/// helper never sees, and a line an older helper would not parse.
+#[test]
+fn mounts_outputs_and_a_copy_are_put_on_their_lines() {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let helpers = HelperDriver::new(Box::new(Recording(Arc::clone(&lines))));
+    let one = vm("run-1");
+    let mounts = [
+        VmMount {
+            index: 0,
+            target: "/work/src".to_owned(),
+            no_exec: true,
+            mode: VmMountMode::ReadOnly {
+                source: Path::new("/srv/trees/a").to_path_buf(),
+            },
+        },
+        VmMount {
+            index: 1,
+            target: "/work/.kbf-out".to_owned(),
+            no_exec: false,
+            mode: VmMountMode::ReadWrite,
+        },
+    ];
+    helpers.boot(&one, SIZE, None, &mounts).unwrap();
+    let mut command = request();
+    command.outputs = vec!["m/1/pack".to_owned()];
+    // Recording answers every request `done`, which a command's call reads as out of turn.
+    assert!(helpers.run_command(&one, &command).is_err());
+    let copy = OutputCopy {
+        index: 1,
+        outputs: vec!["pack".to_owned()],
+        put_dir: Path::new("/srv/put/a").to_path_buf(),
+        owner: OwnerIds {
+            uid: 101_000,
+            gid: 101_001,
+        },
+    };
+    assert!(helpers.collect(&one, 16, Some(&copy)).is_err());
+    assert!(helpers.collect(&one, 16, None).is_err());
+    let sent: Vec<serde_json::Value> = lines
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            serde_json::json!({"op": "boot", "vm": "run-1",
+                "size": {"cpus": 2, "memory_mib": 4096},
+                "mounts": [
+                    {"index": 0, "target": "/work/src", "no_exec": true, "mode": "read_only",
+                     "source": "/srv/trees/a"},
+                    {"index": 1, "target": "/work/.kbf-out", "no_exec": false,
+                     "mode": "read_write"}]}),
+            serde_json::json!({"op": "run_command", "vm": "run-1",
+                "request": {"argv": ["make"], "env": [], "timeout_ms": 1000,
+                            "outputs": ["m/1/pack"]}}),
+            serde_json::json!({"op": "collect", "vm": "run-1", "tail_bytes": 16,
+                "copy": {"index": 1, "outputs": ["pack"], "put_dir": "/srv/put/a",
+                         "owner": {"uid": 101_000, "gid": 101_001}}}),
+            serde_json::json!({"op": "collect", "vm": "run-1", "tail_bytes": 16}),
         ]
     );
 }

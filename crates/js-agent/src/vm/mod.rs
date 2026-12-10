@@ -49,6 +49,8 @@ use js_vm_lease::VmDriver;
 
 #[cfg(target_os = "linux")]
 pub use self::check_system::{KVM_DEVICE, SystemFacts};
+#[cfg(target_os = "linux")]
+pub use self::dirs::SystemDirs;
 pub use self::fs::{DirFault, HostDirs, LOOKUP_MS, VmMounts};
 pub use self::helper::{HelperDriver, HelperLaunch, Launch, Launched};
 pub use self::image::store_image;

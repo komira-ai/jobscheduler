@@ -24,6 +24,8 @@ mod clock;
 mod fs;
 #[path = "fake_outputs.rs"]
 mod outputs;
+#[path = "fake_pulls.rs"]
+mod pulls;
 #[path = "fake_timeline.rs"]
 mod timeline;
 pub use checks::ScriptedChecks;
@@ -426,41 +428,6 @@ impl FakeRuntime {
             Some(path) if path.exists() => " [marker present]".to_owned(),
             Some(_) => " [no marker]".to_owned(),
         }
-    }
-
-    /// The image is being pulled: `prepare` answers `Pending` (with a new ticket, which is
-    /// returned) until [`FakeRuntime::pull_done`]. Calling it again for the image starts a
-    /// new pull, with a new ticket.
-    pub fn pull_pending(&self, image: &str) -> Ticket {
-        let mut state = self.state.borrow_mut();
-        state.generation += 1;
-        let ticket = Ticket(state.generation);
-        state.pulls.insert(image.to_owned(), Pull::Pending(ticket));
-        ticket
-    }
-
-    /// The pull of the image ended: it is here.
-    pub fn pull_done(&self, image: &str) {
-        self.state.borrow_mut().pulls.remove(image);
-    }
-
-    /// The pull of the image failed: `prepare` answers `Failed(why)` (every time).
-    pub fn pull_fails(&self, image: &str, why: &str) {
-        self.state
-            .borrow_mut()
-            .pulls
-            .insert(image.to_owned(), Pull::Failed(why.to_owned()));
-    }
-
-    /// The tickets the runtime was asked about a scripted image with, in order (none for the
-    /// ask of a start).
-    pub fn asks(&self, image: &str) -> Vec<Option<Ticket>> {
-        self.state
-            .borrow()
-            .asks
-            .get(image)
-            .cloned()
-            .unwrap_or_default()
     }
 
     /// Every `create_and_start` takes `ms` on the test's clock.

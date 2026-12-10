@@ -1,6 +1,6 @@
 # VM leases on the Linux hosts
 
-Status: design. Steps 1, 2 and 3a of section 5 are on `main`; every other part is **Designed**, and section 5 says
+Status: design. Steps 1, 2, 3a and 3b of section 5 (3b in section 9.7) are on `main`; every other part is **Designed**, and section 5 says
 which pull request builds each part. What this design reuses is **Built**: the `vm` lease kind, the agent's VM runtime, the
 driver seam `js-vm-lease`, the helper driver and the guest protocol `js-guest-wire`, all of them for macOS today
 ([vm-backend.md](vm-backend.md) section 5.14). Section 9 is an addendum: how a VM job takes its action tree as a
@@ -544,9 +544,11 @@ snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 
 ## 9. Addendum: the action tree as a read-only provider mount, the outputs to the put mount
 
-Status: **Designed**. Nothing on `main` builds it. It changes sections 1.1, 1.2, 2.4, 2.5, 3.3 and 5 (each points
-here) and adds steps 3b and 3c to section 5. Steps 2 (komira-ai/jobscheduler#1429) and 3a
-(komira-ai/jobscheduler#1433) are on `main`. This section names what it adds to them.
+Status: step 3b (9.7) is **Built**: the agent, the driver seam, the Linux helper and the guest carry a VM job's
+mounts and outputs. Step 3c, the job service, is **Designed**, so no server sends mounts to a VM host yet. It changes
+sections 1.1, 1.2, 2.4, 2.5, 3.3 and 5 (each points here) and adds steps 3b and 3c to section 5. Steps 2
+(komira-ai/jobscheduler#1429) and 3a (komira-ai/jobscheduler#1433) are on `main`. This section names what it adds to
+them.
 
 ### 9.1 End state
 
@@ -648,7 +650,9 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
 - **The hello.** The Linux agent reports `vm-mounts=true` when the VM backend is on. `report_mount_providers`
   (`contract.rs`) reports the providers where it reports `layered-rootfs` or `vm-mounts`. The Mac agent reports no
   `vm-mounts`.
-- **Outputs.** The VM runtime gives the driver the outputs at `collect`. It keeps the outcome of the copy and returns
+- **Outputs.** A VM start names its job's `vm.outputs` in the start's optional field `vm_outputs`
+  (`crates/js-agent-wire/src/per_job.rs`; absent when empty, at most 64 absolute paths, only on a start of kind `vm`),
+  which step 3c's server fills. The VM runtime gives the driver the outputs at `collect`. It keeps the outcome of the copy and returns
   a failure as `RuntimeError::outputs` from `Runtime::remove`, so that the lifecycle records `outputs-failed`, as
   for a Mac run (`lifecycle/machine/cleanup.rs`). Today the runtime only logs a failed `collect` (`vm/runtime.rs`).
 
@@ -714,7 +718,8 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
 
 - The `vm` lease kind, the scheduler's booking of a VM, `JobSpec.runtime` and `JobSpec.vm`: no proto field is added.
   A VM job uses the existing `mounts` and `vm.outputs`, and the job service accepts every VM job that step 3a accepts.
-- The agent wire: the start already carries the file system. The guest wire (`js-guest-wire` version 1).
+- The agent wire, but for the start's optional `vm_outputs` (9.4): the start already carries the file system. The
+  guest wire (`js-guest-wire` version 1).
 - The Mac: its driver, its shares, its hello and its native jobs.
 - The memory rule (B14): the disks are files in the store, and no memory limit is added.
 - What a VM gives a job: no network device, no GPU, no run files, no layers.

@@ -866,7 +866,6 @@ pub(super) fn run_spec(
         );
     }
     RunSpec {
-        vm_outputs: Vec::new(),
         run_id: spec.run_id.clone(),
         // A `run` only reaches here on a runtime that runs image runs: admission refused it
         // elsewhere. Its image is the bundle the run is from.

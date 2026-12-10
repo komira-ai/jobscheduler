@@ -711,6 +711,42 @@ fn the_vm_runtime_of_a_linux_host_is_made_from_its_provision() {
     let _ = rt.remove(&id);
 }
 
+/// Asserts that the VM runtime `with_vms` makes for a Linux host's provision takes a start's
+/// mounts only when the agent's own runtime gives the ids of a container job's writes
+/// ([`Runtime::container_ids`]): with them the runtime's VMs take mounts and the router says so
+/// (and answers the ids as its other runtime's); without them its VMs take none. Catches a
+/// host whose VMs write outputs as the wrong user, and one that offers mounts it cannot give.
+#[test]
+fn a_linux_hosts_vms_take_mounts_only_where_the_container_runtime_gives_ids() {
+    let dir = Scratch::new("vm-linux-mounts");
+    let mount = dir.path("cgroup");
+    std::fs::create_dir_all(mount.join("actions")).unwrap();
+    let binary = dir.write("js-vmm", "#!/bin/sh\n", 0o755);
+    let store = dir.path("vm-store");
+    std::fs::create_dir_all(store.join("base")).unwrap();
+    let provision = Provision {
+        cgroup_mount: mount,
+        cgroup_parent: "/actions".to_owned(),
+        cpu_millis: 0,
+    };
+    let settings = VmSettings::new(Some(&binary), Some(&store))
+        .unwrap()
+        .unwrap()
+        .with_provision(provision)
+        .sized_for(2000);
+    let machine = FakeMachine::new().with_vms(&Arc::new(FakeDriver::new()));
+    let roots = MountRoots::default();
+    for ids in [None, Some((101_000, 101_001))] {
+        let other = FakeRuntime::new(&Log::default(), &ManualClock::default());
+        if let Some(ids) = ids {
+            other.give_container_ids(ids);
+        }
+        let rt = with_vms(&machine, Some(&settings), &roots, Box::new(other)).unwrap();
+        assert_eq!(rt.vm_mounts(), ids.is_some());
+        assert_eq!(rt.container_ids(), ids);
+    }
+}
+
 /// Asserts that the real system machine's VM host reads the cgroups the machine's crun runtime
 /// is given: fixed cgroup settings come back as the place the start check reads. Catches a start
 /// check that reads one cgroup while the runtime sets up another.

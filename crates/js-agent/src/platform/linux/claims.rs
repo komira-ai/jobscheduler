@@ -122,8 +122,7 @@ pub(crate) fn report(
     ));
     let layered = crun.is_some_and(|plan| plan.layered);
     contract::report_layered(hello, layered);
-    // A VM start's provider mounts are given where the VM backend is on, as `crun`'s are.
-    let mounts = layered || local.vm.is_some();
+    let mounts = super::vm::gives_mounts(layered, local.vm.as_ref());
     contract::report_mount_providers(hello, &local.providers, mounts);
     found.extend(super::vm::report_vm(hello, local.vm.as_ref()));
     Ok(Some(found))

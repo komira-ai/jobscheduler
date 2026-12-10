@@ -81,6 +81,13 @@ pub(super) fn offer(
     }
 }
 
+/// Whether the agent gives a job a provider's tree as a mount: `layered`, the crun runtime's
+/// answer, or the VM backend being on (`vm`), whose VM starts take a provider's tree as a
+/// read-only mount.
+pub(super) fn gives_mounts(layered: bool, vm: Option<&VmSettings>) -> bool {
+    layered || vm.is_some()
+}
+
 /// Puts the VM capabilities into `hello` when the backend is on (`vm`): one slot for each
 /// schedulable whole CPU of the shape the hello offers, `vm-mounts` (the VMs take a job's
 /// mounts, whatever the store holds), and `vm.image`, the reference of the

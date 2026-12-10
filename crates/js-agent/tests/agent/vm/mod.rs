@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "macos")]
 mod agent;
+#[cfg(target_os = "linux")]
+mod dirs;
 mod helper;
 #[cfg(target_os = "linux")]
 mod image;
