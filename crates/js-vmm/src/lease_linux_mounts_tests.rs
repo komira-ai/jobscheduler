@@ -26,9 +26,9 @@ fn sized(path: &Path, len: u64) {
 }
 
 /// Asserts the walk counts each entry once and each block of a file rounded up, a long link
-/// as a block and a short one as none, and the directories of the tree, and that it does
-/// not follow a link to a directory (100 files lie beyond it) or read a file. Catches an
-/// image too small for what it was made from, and a walk that leaves the tree.
+/// as a block, a short one and a socket as none, and the directories of the tree, and that
+/// it does not follow a link to a directory (100 files lie beyond it) or read a file.
+/// Catches an image too small for what it was made from, and a walk that leaves the tree.
 #[test]
 fn a_tree_is_measured_without_following_links() {
     let dir = scratch("mounts-measure");
@@ -46,11 +46,12 @@ fn a_tree_is_measured_without_following_links() {
     sized(&root.join("sub").join("f"), 5000);
     std::os::unix::fs::symlink("../outside", root.join("out")).expect("short link");
     std::os::unix::fs::symlink("x".repeat(100), root.join("long")).expect("long link");
-    // Files 1 + 1 + 2 + 0 + 2, the long link 1, and one block for each of the two
-    // directories (the root's names take 108 bytes, `sub`'s 36).
+    drop(std::os::unix::net::UnixListener::bind(root.join("s")).expect("socket"));
+    // Files 1 + 1 + 2 + 0 + 2, the long link 1, the socket none, and one block for each of
+    // the two directories (the root's names take 120 bytes, `sub`'s 36).
     let want = TreeSize {
         blocks: 9,
-        entries: 8,
+        entries: 9,
     };
     assert_eq!(measure(&root).expect("measure"), want);
 }

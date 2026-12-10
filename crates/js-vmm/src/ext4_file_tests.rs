@@ -73,7 +73,7 @@ fn ino_of(img: &[u8], path: &str) -> u32 {
 }
 
 /// The byte offset of the inode of the entry at `path`.
-fn inode_at(img: &[u8], path: &str) -> usize {
+pub(crate) fn inode_at(img: &[u8], path: &str) -> usize {
     let fs = Fs::open(img, img.len() as u64).unwrap();
     fs.inode_pos(ino_of(img, path)).unwrap() as usize
 }
@@ -85,13 +85,16 @@ fn data_at(img: &[u8], path: &str) -> u64 {
     fs.map(&inode, 0).unwrap().unwrap() * fs.block_size
 }
 
-/// A writer that keeps the size of each write and fails on the one numbered `fail_at`.
+/// A writer that keeps the size of each write and fails on the one numbered `fail_at`, or
+/// at its flush.
 #[derive(Default)]
 struct Probe {
     writes: usize,
     largest: usize,
     total: usize,
     fail_at: Option<usize>,
+    /// Whether the flush fails.
+    fail_flush: bool,
 }
 
 impl Write for Probe {
@@ -106,6 +109,9 @@ impl Write for Probe {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        if self.fail_flush {
+            return Err(io::Error::other("flush refused"));
+        }
         Ok(())
     }
 }
@@ -386,8 +392,10 @@ fn a_file_larger_than_its_image_is_refused() {
 }
 
 /// Asserts a writer that fails is an error of the write, at its first write and at a later
-/// one (a hole), and that the writes before it were made. Catches a failed write that is
-/// ignored and leaves a short file reported whole.
+/// one (a hole), and that the writes before it were made, and that a flush that fails after
+/// the whole file was written is a write error too. Catches a failed write that is ignored
+/// and leaves a short file reported whole, and a buffer whose last part never reached the
+/// file reported as copied.
 #[test]
 fn a_failing_writer_is_a_write_error() {
     let img = tree();
@@ -402,6 +410,15 @@ fn a_failing_writer_is_a_write_error() {
         }
         assert_eq!(probe.writes, before);
     }
+    let mut probe = Probe {
+        fail_flush: true,
+        ..Probe::default()
+    };
+    match stream_in(&img[..], img.len() as u64, "m/0/pack", &mut probe) {
+        Err(Ext4Error::Write { source }) => assert_eq!(source.to_string(), "flush refused"),
+        other => panic!("a flush that fails: {other:?}"),
+    }
+    assert_eq!(probe.total, 14);
 }
 
 /// Asserts a damaged extent tree of the file is an error and a medium that fails while a

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use js_agent::lifecycle::{FsPrepared, Runtime};
 use js_agent::vm::{DirFault, LOOKUP_MS, VmRuntime};
-use js_agent_wire::{MountMode, refusal};
+use js_agent_wire::{JobMount, MountMode, refusal};
 use js_vm_lease::fake::{Call, FakeDriver};
 use js_vm_lease::{Step, VmMount, VmMountMode};
 
@@ -192,9 +192,12 @@ fn a_host_path_that_cannot_be_opened_beneath_its_root_is_refused_with_its_code()
 }
 
 /// Asserts that a read-write mount of a path beneath a read-only root is refused even when an
-/// earlier ask held a read-only lookup of the same path, which is not reused for it, and that
-/// a read-only mount of a path asked read-write is looked up again. Catches the read-only
-/// root's check skipped for a mount whose path was already looked up in the other mode.
+/// earlier ask held a read-only lookup of the same path, which is not reused for it (and a
+/// create that comes anyway finds that mount without a host directory), that a read-only
+/// mount of a path asked read-write is looked up again, and that another sub-path of one
+/// path is a lookup of its own. Catches the read-only root's check skipped for a mount whose
+/// path was already looked up in the other mode, and one sub-path's directory given for
+/// another.
 #[test]
 fn a_lookup_is_reused_only_for_a_mount_of_the_same_mode() {
     let dir = Scratch::new("vm-mounts-mode");
@@ -219,6 +222,12 @@ fn a_lookup_is_reused_only_for_a_mount_of_the_same_mode() {
         )
     );
     assert_eq!(dirs.opened().len(), 1);
+    // A create that comes anyway finds the refused mount with no host directory.
+    let created = rt.create_and_start(&spec("run-1", &["make"])).unwrap_err();
+    assert_eq!(
+        created.to_string(),
+        "mount 1 (/work/w) has no host directory"
+    );
 
     let own = at(&dir, "data", "own");
     let written = mount(&own, "/work/o", MountMode::ReadWrite);
@@ -232,6 +241,16 @@ fn a_lookup_is_reused_only_for_a_mount_of_the_same_mode() {
         FsPrepared::Ready
     );
     assert_eq!(dirs.opened().len(), 3);
+
+    let below = |sub: &str, target: &str| JobMount {
+        sub_path: Some(sub.to_owned()),
+        ..mount(&own, target, MountMode::ReadOnly)
+    };
+    let first = fs_of(vec![below("a", "/work/a")]);
+    assert_eq!(settled(&mut rt, "run-3", &first, 4), FsPrepared::Ready);
+    let both = fs_of(vec![below("b", "/work/b"), below("a", "/work/a")]);
+    assert_eq!(settled(&mut rt, "run-3", &both, 5), FsPrepared::Ready);
+    assert_eq!(dirs.opened().len(), 5);
     assert!(driver.calls().is_empty());
 }
 

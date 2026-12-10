@@ -142,9 +142,9 @@ struct Run {
     tail: Option<LogTail>,
     /// The run's declared outputs and what is asked of the driver for them.
     outputs: OutputPlan,
-    /// How the copy of the outputs went, once the thread said: what the driver reported, or
-    /// why nothing was collected.
-    copied: Option<Result<Vec<OutputCopied>, String>>,
+    /// How the copy of the outputs went: what the driver reported, or why nothing was
+    /// collected (that the run has not ended, until the thread says).
+    copied: Result<Vec<OutputCopied>, String>,
     /// How the destroy went, once its thread said.
     destroyed: Option<Result<(), VmError>>,
     /// The run's lease cgroup, on a host that has them.
@@ -168,7 +168,7 @@ impl Run {
                     code: code_of(end),
                     oom_killed: false,
                 }));
-                self.copied = Some(match collection {
+                self.copied = match collection {
                     Collection::Skipped => {
                         Err("the run was stopped before the guest ran".to_owned())
                     }
@@ -181,14 +181,14 @@ impl Run {
                         }));
                         Ok(out.outputs)
                     }
-                });
+                };
             }
             Report::Ended(Err(why)) => {
                 tracing::warn!(vm = %self.name, "the VM's run failed: {why}");
                 self.ended = Some(Status::Gone);
-                self.copied = Some(Err(format!(
+                self.copied = Err(format!(
                     "the run failed before its output was collected: {why}"
-                )));
+                ));
             }
             Report::Destroyed(destroyed) => self.destroyed = Some(destroyed),
         }
@@ -501,7 +501,7 @@ impl Runtime for VmRuntime {
             ended: None,
             tail: None,
             outputs,
-            copied: None,
+            copied: Err("the run ended before its outputs were collected".to_owned()),
             destroyed: None,
             lease,
         };
@@ -569,7 +569,7 @@ impl Runtime for VmRuntime {
         }
         // Removed whether or not the destroy went well: the lease was killed by then.
         let removed = run.lease.as_deref().map(Lease::remove);
-        let failed = run.outputs.failures(run.copied.as_ref());
+        let failed = run.outputs.failures(&run.copied);
         match (run.destroyed, removed) {
             (Some(Err(why)), _) => Err(RuntimeError::new(why.to_string())),
             (_, Some(Err(why))) => Err(RuntimeError::new(why)),

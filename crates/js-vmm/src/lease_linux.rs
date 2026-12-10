@@ -64,7 +64,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 use std::os::fd::{AsFd, OwnedFd};
 
 use js_guest::client::Client;
@@ -404,11 +404,13 @@ fn write_table(path: &Path, table: &MountTable) -> io::Result<()> {
     std::fs::write(path, serde_json::to_vec(table).map_err(io::Error::other)?)
 }
 
-/// Streams the file `on_disk` of the outputs disk into `out`, buffered.
+/// Streams the file `on_disk` of the outputs disk into `out`, buffered; the reader flushes
+/// the buffer.
 fn stream(disk: &File, on_disk: &str, out: &mut File) -> Result<(), String> {
     let mut buffered = BufWriter::with_capacity(COPY_BUFFER_BYTES, out);
-    ext4::read_file(disk, on_disk, &mut buffered).map_err(|e| e.to_string())?;
-    buffered.flush().map_err(|e| format!("write: {e}"))
+    ext4::read_file(disk, on_disk, &mut buffered)
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// The end of the jailer's log as a suffix for an error, or nothing.

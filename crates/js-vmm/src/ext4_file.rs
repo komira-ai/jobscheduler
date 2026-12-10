@@ -112,11 +112,11 @@ pub fn file_len(image: &File, path: &str) -> Result<u64, Ext4Error> {
 }
 
 /// Writes the regular file at `path` of the ext4 image `image` to `out`, one block at a
-/// time, and returns its size. Holes read as zeros. The reader holds one block, not the
-/// file. `out` may hold part of the file when this fails.
+/// time, flushes `out`, and returns its size. Holes read as zeros. The reader holds one
+/// block, not the file. `out` may hold part of the file when this fails.
 ///
 /// # Errors
-/// As [`file_len`], or [`Ext4Error::Write`] when `out` fails.
+/// As [`file_len`], or [`Ext4Error::Write`] when a write or the flush of `out` fails.
 pub fn read_file(image: &File, path: &str, out: &mut dyn Write) -> Result<u64, Ext4Error> {
     stream_in(image, len_of(image)?, path, out)
 }
@@ -138,9 +138,15 @@ pub(super) fn stream_in<S: Source + ?Sized>(
             Some(block) => out.write_all(&fs.read_block(block)?[..want]),
             None => out.write_all(&zeros[..want]),
         };
-        written.map_err(|source| Ext4Error::Write { source })?;
+        written.map_err(write_failed)?;
     }
+    out.flush().map_err(write_failed)?;
     Ok(file.size)
+}
+
+/// The error of a write to the writer a file is streamed into.
+fn write_failed(source: std::io::Error) -> Ext4Error {
+    Ext4Error::Write { source }
 }
 
 /// Whether the ext4 image `image` was left as a file system is left by an unmount: its

@@ -118,11 +118,18 @@ pub fn write_in(
     fill: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<(), String> {
     let (dirs, name) = split_path(path).map_err(|e| e.to_string())?;
-    let mut dir = root.try_clone_to_owned().map_err(|e| format!("dup: {e}"))?;
+    // The directory entered last, none while the file is in the root.
+    let mut entered: Option<OwnedFd> = None;
     for dir_name in dirs {
-        dir = enter(dir.as_raw_fd(), dir_name).map_err(|e| format!("{dir_name}: {e}"))?;
+        let from = entered
+            .as_ref()
+            .map_or(root.as_raw_fd(), AsRawFd::as_raw_fd);
+        entered = Some(enter(from, dir_name).map_err(|e| format!("{dir_name}: {e}"))?);
     }
-    let (at, temp) = (dir.as_raw_fd(), cstr(TEMP_NAME));
+    let at = entered
+        .as_ref()
+        .map_or(root.as_raw_fd(), AsRawFd::as_raw_fd);
+    let temp = cstr(TEMP_NAME);
     match unlinkat(at, &temp) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
             return Err(format!("clear {TEMP_NAME}: {e}"));

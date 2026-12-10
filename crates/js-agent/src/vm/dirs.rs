@@ -32,6 +32,7 @@ impl HostDirs for SystemDirs {
         // The directory the descriptor holds, as the kernel names it now: every link on the
         // way is read.
         let link = format!("/proc/self/fd/{}", opened.as_raw_fd());
-        std::fs::read_link(link).map_err(|why| DirFault::Unavailable(why.to_string()))
+        let unreadable = DirFault::Unavailable(format!("{link} cannot be read"));
+        std::fs::read_link(&link).ok().ok_or(unreadable)
     }
 }

@@ -589,6 +589,34 @@ fn a_disk_that_was_not_unmounted_copies_nothing_and_says_so_for_each_output() {
     assert!(files_below(&copy.put_dir).is_empty());
 }
 
+/// Asserts an output whose blocks cannot be read (its extent tree is damaged, though its
+/// size reads) is that output's error, leaves no file and no temporary file in the put
+/// directory, and the outputs after it are copied. Catches a copy that fails part way and
+/// leaves part of a file, or reports it as copied.
+#[test]
+fn an_output_that_cannot_be_read_is_its_error_and_leaves_nothing() {
+    let mut image = tree_image();
+    let at = crate::ext4::file_tests::inode_at(&image, "m/0/pack");
+    image[at + 0x28..at + 0x2A].copy_from_slice(&0u16.to_le_bytes());
+    let r = Rig::new();
+    ended(&r, &image);
+    let copy = copy_of(&r, 0, &["pack", "empty"]);
+    let got = r.driver.collect(&r.vm, 100, Some(&copy)).expect("collect");
+    let damaged = crate::ext4::Ext4Error::BadExtentMagic { found: 0 }.to_string();
+    assert_eq!(
+        got.outputs,
+        [
+            OutputCopied {
+                path: "pack".to_owned(),
+                error: Some(damaged),
+            },
+            ok("empty"),
+        ]
+    );
+    let want: BTreeMap<String, u64> = [("empty".to_owned(), 0)].into();
+    assert_eq!(files_below(&copy.put_dir), want);
+}
+
 /// Asserts a put directory that is gone fails every output with the reason, and writes
 /// nothing. Catches an output reported as copied into a directory that is not there.
 #[test]

@@ -213,14 +213,6 @@ pub(super) struct VmFs {
     preps: BTreeMap<String, Prep>,
 }
 
-impl fmt::Debug for VmFs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VmFs")
-            .field("runs", &self.preps.len())
-            .finish_non_exhaustive()
-    }
-}
-
 impl VmFs {
     /// The file systems of a host that gives `mounts`, whose host paths `dirs` opens.
     pub(super) fn new(mounts: &VmMounts, dirs: Arc<dyn HostDirs>) -> Self {
@@ -428,16 +420,11 @@ impl OutputPlan {
 
     /// Each output that failed, as the declared path and why: those not sent, and, of those
     /// sent, those the driver reported failed or did not report. `copied` is how the run's
-    /// collect went: what the driver reported, or why nothing was collected; `None` for a run
-    /// that ended before it.
-    pub(super) fn failures(
-        &self,
-        copied: Option<&Result<Vec<OutputCopied>, String>>,
-    ) -> Vec<String> {
+    /// collect went: what the driver reported, or why nothing was collected.
+    pub(super) fn failures(&self, copied: &Result<Vec<OutputCopied>, String>) -> Vec<String> {
         let reported = match copied {
-            Some(Ok(reported)) => Ok(reported.as_slice()),
-            Some(Err(why)) => Err(why.as_str()),
-            None => Err("the run ended before its outputs were collected"),
+            Ok(reported) => Ok(reported.as_slice()),
+            Err(why) => Err(why.as_str()),
         };
         let failed = |output: &Declared| -> Option<String> {
             let rest = match &output.sent {

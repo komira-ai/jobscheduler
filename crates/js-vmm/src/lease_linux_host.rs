@@ -805,8 +805,9 @@ mod tests {
     }
 
     /// Asserts ids that cannot be set (`-1`, which no id is, for the group and for the user)
-    /// are an error and the work does not run. Catches work that runs with the caller's ids
-    /// when the switch was refused, which would write as root.
+    /// are an error and the work does not run, while the same work runs once the ids can be
+    /// set. Catches work that runs with the caller's ids when the switch was refused, which
+    /// would write as root.
     #[test]
     fn ids_that_cannot_be_set_are_an_error_and_the_work_does_not_run() {
         let dir = scratch("host-fsids-refused");
@@ -834,6 +835,8 @@ mod tests {
             format!("setfsuid({}) was refused", u32::MAX)
         );
         assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+        host.with_fs_ids(own, work).expect("own ids");
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// Asserts a panic of the work reaches the caller as the same panic. Catches a panic

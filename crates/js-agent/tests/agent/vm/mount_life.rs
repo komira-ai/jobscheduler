@@ -84,15 +84,12 @@ impl Rig {
     fn finished(&mut self, job_id: &str) -> (JobResult, Vec<Event>) {
         self.driver.wait_for(&vm(job_id), Step::Stop);
         let mut events = Vec::new();
-        // The runtime's wait for the VM runs on its own thread: step until the lifecycle has
-        // seen it end and freed the job, as `started` steps until the boot.
-        for _ in 0..50_000_000 {
+        for _ in 0..16 {
             events.extend(self.life.step());
             let done = names(&events).contains(&format!("freed {job_id}"));
             if let (true, Some(result)) = (done, listing(&self.life, job_id).result) {
                 return (result, events);
             }
-            std::thread::yield_now();
         }
         panic!("{job_id} did not finish: {:?}", names(&events));
     }
@@ -326,7 +323,9 @@ fn a_vm_start_with_eight_read_only_mounts_and_a_put_mount_is_admitted() {
 /// would refuse it.
 #[test]
 fn a_container_start_and_a_vm_start_are_prepared_by_their_own_runtimes() {
-    let mut rig = rig("vm-mounts-routing", FakeDriver::new());
+    // The VM's command is held while the container run is prepared, so both runs are live
+    // at once and the VM ends only when the test lets it.
+    let mut rig = rig("vm-mounts-routing", FakeDriver::new().holding());
     let vm_mounts = json!({ "mounts": [rig.mount(("data", "vm-tree"), "/work/t", "read_only")] });
     let host_mounts = json!({
         "kind": "action",
@@ -346,6 +345,8 @@ fn a_container_start_and_a_vm_start_are_prepared_by_their_own_runtimes() {
     assert_eq!(opened.len(), 1);
     assert!(opened[0].1.ends_with("vm-tree"), "{opened:?}");
 
+    rig.driver.wait_for(&vm("job-vm"), Step::Exec);
+    rig.driver.finish(&vm("job-vm"));
     let (result, _) = rig.finished("job-vm");
     assert_eq!(result.outcome, Outcome::Succeeded);
     rig.fake.exit("job-host", 0);

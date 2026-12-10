@@ -317,7 +317,7 @@ pub enum Ext4Error {
 /// An [`Ext4Error`] when the image cannot be read, is damaged, needs a feature the reader
 /// does not implement, or the name is not a regular file.
 pub fn tail_of(image: &Path, name: &str, tail: usize) -> Result<(Vec<u8>, bool), Ext4Error> {
-    let file = File::open(image).map_err(|source| Ext4Error::Io { op: "open", source })?;
+    let file = File::open(image).map_err(io_error("open"))?;
     tail_of_file(&file, name, tail)
 }
 
@@ -329,12 +329,14 @@ pub fn tail_of_file(file: &File, name: &str, tail: usize) -> Result<(Vec<u8>, bo
     tail_in(file, len_of(file)?, name, tail)
 }
 
+/// The error of the call `op` on the image file.
+fn io_error(op: &'static str) -> impl Fn(std::io::Error) -> Ext4Error {
+    move |source| Ext4Error::Io { op, source }
+}
+
 /// The size of the image file.
 fn len_of(file: &File) -> Result<u64, Ext4Error> {
-    let stat = file.metadata();
-    Ok(stat
-        .map_err(|source| Ext4Error::Io { op: "stat", source })?
-        .len())
+    Ok(file.metadata().map_err(io_error("stat"))?.len())
 }
 
 /// A place the image is read from at an offset.
@@ -859,4 +861,4 @@ mod tests;
 
 #[cfg(test)]
 #[path = "ext4_file_tests.rs"]
-mod file_tests;
+pub(crate) mod file_tests;
