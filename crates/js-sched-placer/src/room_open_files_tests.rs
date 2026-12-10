@@ -11,8 +11,8 @@ use js_caps::HostOpenFiles;
 use js_jobs::{Booked, Capacity, JobId, Needs};
 use js_types::{HostId, Resources};
 
-use super::OpenHost;
 use super::tests::Rig;
+use super::{OpenHost, Room};
 use crate::engine::jobs::{JobStarts, NoStarts, PassMetrics};
 use crate::engine::rig::{at, host};
 
@@ -130,7 +130,7 @@ fn a_job_that_asks_for_more_than_a_share_is_placed_and_charged_its_ask() {
     assert_eq!(rig.pass_told(&told).len(), 2);
     assert_eq!(rig.charge_of("big"), 16_384);
     assert_eq!(rig.charge_of("plain"), DEFAULT);
-    assert_eq!(rig.charged_on_a(), 12 * DEFAULT + 16_384);
+    assert_eq!(rig.charged_on_a(), 11 * DEFAULT + 16_384);
 }
 
 /// Asserts that a job that needs 20640 open files at once (10240 files and 10400 held
@@ -152,9 +152,11 @@ fn a_job_that_asks_for_twenty_thousand_open_files_is_charged_them() {
 
 /// Asserts that when the charges running on the host leave 16383 open files of its budget, a
 /// job that asks for 16384 is not placed: it stays queued and the pass tells the host's
-/// refusal as `booked-open-files`; and that a job that asks for exactly what is left is placed,
-/// bringing the charges to the budget and no further. Catches a host overbooked by one file,
-/// and a job that waits for open files with no reason given.
+/// refusal as `booked-open-files`, and, as a job that waits for memory does, it holds the host,
+/// so a job queued behind it that would fit waits too; and that on a host with the same 16383
+/// left a job that asks for exactly that is placed, bringing the charges to the budget and no
+/// further. Catches a host overbooked by one file, a job that waits for open files with no
+/// reason given, and a big ask passed over for ever by smaller jobs queued after it.
 #[test]
 fn asks_past_the_budget_wait_with_the_open_files_named() {
     let rig = Rig::with_cores(16_000);
@@ -166,11 +168,57 @@ fn asks_past_the_budget_wait_with_the_open_files_named() {
     assert!(rig.queued("late"));
     let said = told.0.lock().unwrap().clone();
     assert!(said.contains(&(host("a"), "booked-open-files")), "{said:?}");
+    rig.tables.submit_with("behind", asking(16_383), 600);
+    assert!(rig.pass_told(&Told::default()).is_empty());
+    assert!(rig.queued("late"));
+    assert!(rig.queued("behind"));
+    assert_eq!(rig.charged_on_a(), BUDGET - 16_383);
+
+    let rig = Rig::with_cores(16_000);
+    rig.hold("held", "a", charged(BUDGET - 16_383));
+    rig.measure("a", 0);
     rig.tables.submit_with("exact", asking(16_383), 600);
     let placed = rig.pass_told(&Told::default());
     assert_eq!(placed, vec![JobId::parse("exact").unwrap()]);
-    assert!(rig.queued("late"));
+    assert_eq!(rig.charge_of("exact"), 16_383);
     assert_eq!(rig.charged_on_a(), BUDGET);
+}
+
+/// Asserts that the ledger names a host full by open files with what its allocations are
+/// charged, the job's charge there (its ask, else the host's default) and the host's budget:
+/// a share of one file more than is left is refused as `booked-open-files`, a share of exactly
+/// what is left is not, and a whole host, a host with no open-file budget and one the ledger
+/// does not know have no open-file refusal. Catches a host full by open files refused with
+/// nothing said, a refusal that counts the ask where the host charges its default, and a whole
+/// host refused for the open files it books none of.
+#[test]
+fn a_host_full_by_open_files_has_a_booked_open_files_refusal_and_no_other_does() {
+    let rig = Rig::with_cores(16_000);
+    let held = rig.hold("held", "a", charged(BUDGET - 2_000));
+    let open = BTreeMap::from([(host("a"), mac()), (host("b"), OpenHost::default())]);
+    let room = Room::of(&open, std::slice::from_ref(&held));
+    let refused = |new| js_sched::Refusal {
+        kind: js_sched::RefusalKind::BookedOpenFiles,
+        counted: BUDGET - 2_000,
+        new,
+        limit: BUDGET,
+        measured_cpu_millis: None,
+        terms: None,
+    };
+    let a = host("a");
+    assert_eq!(
+        room.open_files_refusal(&a, charged(2_001)),
+        Some(refused(2_001))
+    );
+    assert_eq!(room.open_files_refusal(&a, charged(2_000)), None);
+    assert_eq!(
+        room.open_files_refusal(&a, charged(0)),
+        Some(refused(DEFAULT))
+    );
+    assert_eq!(room.full_refusal(&a, charged(2_001)), Some(refused(2_001)));
+    assert_eq!(room.open_files_refusal(&a, Booked::WholeHost), None);
+    assert_eq!(room.open_files_refusal(&host("b"), charged(u64::MAX)), None);
+    assert_eq!(room.open_files_refusal(&host("c"), charged(u64::MAX)), None);
 }
 
 /// Asserts that a job that asks for more open files than one job may hold on the only host
@@ -192,10 +240,11 @@ fn a_job_that_asks_for_more_than_one_job_may_hold_has_no_capable_host() {
 
 /// Asserts that over passes of jobs of many asks (none, small, large, the most one job may
 /// hold), the open files the host's live allocations are charged never pass its budget, and
-/// that the passes fill it: jobs are left queued, and what the budget has left is less than
-/// the default a job that asks for none is charged, some of which are queued. Catches
-/// a walk that books a pass's placements against the charges it read and not against what it
-/// placed since, which overbooks within one pass.
+/// that the passes place the jobs in queue order until the first whose charge does not fit what
+/// the budget has left: the twelve ahead of it are placed, their charges summed exactly, and it
+/// waits holding the host, so none behind it is placed. Catches a walk that books a pass's
+/// placements against the charges it read and not against what it placed since, which
+/// overbooks within one pass, and a walk that stops placing while the next job still fits.
 #[test]
 fn the_charges_on_a_host_never_pass_its_budget() {
     let rig = Rig::with_cores(16_000);
@@ -203,7 +252,8 @@ fn the_charges_on_a_host_never_pass_its_budget() {
     let asks = [
         0, 16_384, PER_JOB, 300, 0, 40_000, PER_JOB, 1_000, 0, 20_000,
     ];
-    for (n, ask) in asks.iter().cycle().take(40).enumerate() {
+    let jobs: Vec<u64> = asks.iter().copied().cycle().take(40).collect();
+    for (n, ask) in jobs.iter().enumerate() {
         rig.tables
             .submit_with(&format!("j{n:02}"), asking(*ask), 600);
     }
@@ -212,10 +262,12 @@ fn the_charges_on_a_host_never_pass_its_budget() {
         placed += rig.pass_told(&Told::default()).len();
         assert!(rig.charged_on_a() <= BUDGET, "{}", rig.charged_on_a());
     }
-    assert!((10..40).contains(&placed), "{placed}");
-    assert!(
-        BUDGET - rig.charged_on_a() < DEFAULT,
-        "{}",
-        rig.charged_on_a()
-    );
+    let charge = |ask: u64| if ask == 0 { DEFAULT } else { ask };
+    let ahead: u64 = jobs[..12].iter().map(|ask| charge(*ask)).sum();
+    assert_eq!(placed, 12);
+    assert_eq!(rig.charged_on_a(), ahead);
+    assert!(charge(jobs[12]) > BUDGET - ahead);
+    for n in 0..40 {
+        assert_eq!(rig.queued(&format!("j{n:02}")), n >= 12, "j{n:02}");
+    }
 }

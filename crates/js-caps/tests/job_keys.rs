@@ -148,6 +148,9 @@ fn a_request_names_only_some_detected_keys() {
         "os_version",
         "xcode",
         "full-disk-access",
+        "open-files-budget",
+        "open-files-default",
+        "open-files-per-job",
     ];
     assert_eq!(DETECTED_KEYS, detected.as_slice());
     let nameable = [
