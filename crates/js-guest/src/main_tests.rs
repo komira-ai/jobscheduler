@@ -45,25 +45,21 @@ fn root_guest_with_a_unix_socket_exits_2() {
     }
 }
 
-/// The command line of the Linux guest's unit, less its program name.
-const UNIT_LINE: [&str; 16] = [
-    "serve",
-    "--root-guest",
-    "--vsock-port",
-    "5002",
-    "--token-file",
-    "/dev/disk/by-id/virtio-seed",
-    "--inputs-disk",
-    "/dev/disk/by-id/virtio-inputs",
-    "--inputs",
-    "/inputs",
-    "--outputs-disk",
-    "/dev/disk/by-id/virtio-outputs",
-    "--outputs",
-    "/outputs",
-    "--workdir",
-    "/work",
-];
+/// The words of the `ExecStart=` line of the Linux guest's unit as the image installs it
+/// (`images/vm-guest/files/kbf-guest.service`), its program first: the committed file, read
+/// as the test runs, so the line the test parses is the one the guest boots with.
+fn unit_line() -> Vec<String> {
+    let unit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../images/vm-guest/files/kbf-guest.service");
+    let text = std::fs::read_to_string(&unit).unwrap();
+    let exec = text
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart="));
+    exec.unwrap()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
 
 /// Proves that `--root-guest` lifts the root refusal for `serve` and for nothing else: a
 /// root `serve` with the flag and `--vsock-port` runs on Linux (a missing token file then
@@ -123,11 +119,15 @@ fn workdir_with_a_unix_socket_exits_2() {
     assert_eq!(run(cli(&dialed), Ok(())), proceeds);
 }
 
-/// Proves the unit's command line parses, with every flag landing in its own field.
-/// Catches a flag renamed in one place only (the unit would then fail at boot, in a guest
-/// no test sees) and the two transports being accepted together or neither being required.
+/// Proves the committed unit's own command line runs the program the image installs and
+/// parses, with every flag landing in its own field (`--workdir` giving `/work`). Catches a
+/// flag renamed or dropped in the unit or in the program alone (the unit would then fail at
+/// boot, in a guest no test sees) and the two transports being accepted together or neither
+/// being required.
 #[test]
 fn the_units_command_line_parses_and_one_transport_is_required() {
+    let line = unit_line();
+    assert_eq!(line[0], "/usr/local/bin/kbf-guest");
     let Cmd::Serve {
         unix_socket,
         vsock_port,
@@ -138,7 +138,7 @@ fn the_units_command_line_parses_and_one_transport_is_required() {
         outputs_disk,
         workdir,
         root_guest,
-    } = cli(&UNIT_LINE).command
+    } = Cli::parse_from(&line).command
     else {
         panic!("not serve");
     };

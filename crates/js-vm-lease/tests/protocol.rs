@@ -9,7 +9,10 @@ use std::thread::JoinHandle;
 
 use js_vm_lease::fake::{Call, FakeDriver};
 use js_vm_lease::protocol::{Reply, Request, Session, serve};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopied, OutputCopy, OwnerIds, Step, VmError, VmMount,
+    VmMountMode, VmName, VmSize,
+};
 use serde_json::json;
 
 fn vm(name: &str) -> VmName {
@@ -329,4 +332,104 @@ fn a_boot_cgroup_reaches_the_driver() {
     );
     drop(session);
     service.join().unwrap().unwrap();
+}
+
+/// Asserts that a boot with mounts, a command with outputs and a collect with a copy, each
+/// sent through a session, reach the driver through `serve` exactly as sent (both kinds of
+/// mount, `no_exec`, the copy's index, put directory and owner ids), and that the collect's
+/// answer carries how each output went, the one the driver failed with its words. Catches
+/// a field of the new calls dropped between the line and the driver, and a copy's per-output
+/// result lost on the way back.
+#[test]
+fn mounts_outputs_and_a_copy_reach_the_driver_and_come_back() {
+    let driver = Arc::new(
+        FakeDriver::new()
+            .answering(ExecEnd::Exited(0), "out", "err")
+            .failing_copy("b", "not copied: it is a link"),
+    );
+    let (session, service) = served(&driver);
+    let one = vm("run-1");
+    let mounts = vec![
+        VmMount {
+            index: 0,
+            target: "/work/src".to_owned(),
+            no_exec: true,
+            mode: VmMountMode::ReadOnly {
+                source: PathBuf::from("/srv/trees/src"),
+            },
+        },
+        VmMount {
+            index: 1,
+            target: "/work/out".to_owned(),
+            no_exec: false,
+            mode: VmMountMode::ReadWrite,
+        },
+    ];
+    let boot = Request::Boot {
+        vm: one.clone(),
+        size: SIZE,
+        cgroup: None,
+        mounts: mounts.clone(),
+    };
+    assert_eq!(session.call(&boot).unwrap(), Reply::Done);
+    let request = ExecRequest {
+        argv: vec!["make".to_owned()],
+        env: Vec::new(),
+        timeout_ms: 1000,
+        outputs: vec!["m/1/a".to_owned(), "m/1/b".to_owned()],
+    };
+    let run = Request::RunCommand {
+        vm: one.clone(),
+        request: request.clone(),
+    };
+    assert_eq!(
+        session.call(&run).unwrap(),
+        Reply::Ended {
+            end: ExecEnd::Exited(0)
+        }
+    );
+    let copy = OutputCopy {
+        index: 1,
+        outputs: vec!["a".to_owned(), "b".to_owned()],
+        put_dir: PathBuf::from("/srv/trees/out"),
+        owner: OwnerIds {
+            uid: 101_000,
+            gid: 101_000,
+        },
+    };
+    let collect = Request::Collect {
+        vm: one.clone(),
+        tail_bytes: 100,
+        copy: Some(copy.clone()),
+    };
+    assert_eq!(
+        session.call(&collect).unwrap(),
+        Reply::Collected {
+            output: Collected {
+                stdout: b"out".to_vec(),
+                stderr: b"err".to_vec(),
+                truncated: false,
+                outputs: vec![
+                    OutputCopied {
+                        path: "a".to_owned(),
+                        error: None,
+                    },
+                    OutputCopied {
+                        path: "b".to_owned(),
+                        error: Some("not copied: it is a link".to_owned()),
+                    },
+                ],
+            }
+        }
+    );
+    drop(session);
+    service.join().unwrap().unwrap();
+    assert_eq!(
+        driver.calls(),
+        [
+            Call::Boot(one.clone(), SIZE, None, mounts),
+            Call::Exec(one.clone(), request),
+            Call::Collect(one, 100, Some(copy)),
+        ]
+    );
 }

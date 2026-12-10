@@ -242,19 +242,12 @@ impl RealVmHost {
 /// `setfsuid` cannot say that it failed, so each id is read back (an id of `-1` changes
 /// nothing and returns the current one).
 fn set_fs_ids(ids: VmUser) -> io::Result<()> {
-    // SAFETY: `setfsgid` takes and returns an integer and touches no memory; it changes
-    // only the calling thread's id.
-    let gid = unsafe {
-        libc::setfsgid(ids.gid);
-        libc::setfsgid(u32::MAX)
-    };
-    // SAFETY: as above, for `setfsuid`.
-    let uid = unsafe {
-        libc::setfsuid(ids.uid);
-        libc::setfsuid(u32::MAX)
-    };
-    // The calls return the previous id as an `int`; the ids are 32-bit.
-    match (gid as u32 == ids.gid, uid as u32 == ids.uid) {
+    use nix::unistd::{Gid, Uid, setfsgid, setfsuid};
+    setfsgid(Gid::from_raw(ids.gid));
+    let gid = setfsgid(Gid::from_raw(u32::MAX)).as_raw();
+    setfsuid(Uid::from_raw(ids.uid));
+    let uid = setfsuid(Uid::from_raw(u32::MAX)).as_raw();
+    match (gid == ids.gid, uid == ids.uid) {
         (true, true) => Ok(()),
         (false, _) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

@@ -12,16 +12,16 @@
 //! of another file) is removed first and the file is made new (`O_EXCL`), so it is never
 //! opened. A write that fails removes the temporary file; the files already renamed stay.
 //!
-//! The calls beneath a descriptor (`openat`, `mkdirat`, `renameat`, `unlinkat`) are made
-//! through `libc` here, each in a function of its own: the build's `rustix` is not built with
-//! its `fs` feature for this crate.
+//! The calls beneath a descriptor (`openat`, `mkdirat`, `renameat`, `unlinkat`) are
+//! `rustix`'s, which take the descriptors by borrow and the names as paths.
 
-use std::ffi::{CStr, CString};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
 
 use crate::ext4::split_path;
 
@@ -29,52 +29,23 @@ use crate::ext4::split_path;
 pub const TEMP_NAME: &str = ".js-vm-copy.tmp";
 
 /// The mode directories are made with, before the umask.
-const DIR_MODE: libc::mode_t = 0o755;
+const DIR_MODE: Mode = Mode::from_raw_mode(0o755);
 
 /// The mode files are made with, before the umask.
-const FILE_MODE: libc::mode_t = 0o644;
+const FILE_MODE: Mode = Mode::from_raw_mode(0o644);
 
-/// A libc return value as a result: `-1` is the failure `errno` names.
-fn cvt(rc: libc::c_int) -> io::Result<libc::c_int> {
-    if rc < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(rc)
-    }
-}
+/// How a directory of an output's path is opened: never through a link.
+const DIR_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
 
-/// `name` as a C string. A name with a NUL cannot reach here (a path is checked first);
-/// it would be the empty name, which no call accepts.
-fn cstr(name: &str) -> CString {
-    CString::new(name).unwrap_or_default()
-}
-
-/// `openat(2)` of `name` below `dir`, close-on-exec.
-fn openat(dir: RawFd, name: &CStr, flags: libc::c_int, mode: libc::c_uint) -> io::Result<OwnedFd> {
-    // SAFETY: `name` is a NUL-terminated string that lives through the call and `dir` is an
-    // open descriptor of the caller's; `openat` reads no other memory.
-    let fd = cvt(unsafe { libc::openat(dir, name.as_ptr(), flags | libc::O_CLOEXEC, mode) })?;
-    // SAFETY: `fd` is a descriptor that `openat` has just made and nothing else owns.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-}
-
-/// `mkdirat(2)` of `name` below `dir`.
-fn mkdirat(dir: RawFd, name: &CStr, mode: libc::mode_t) -> io::Result<()> {
-    // SAFETY: as for `openat`: a NUL-terminated name and an open descriptor.
-    cvt(unsafe { libc::mkdirat(dir, name.as_ptr(), mode) }).map(drop)
-}
-
-/// `renameat(2)` of `from` to `to`, both below `dir`.
-fn renameat(dir: RawFd, from: &CStr, to: &CStr) -> io::Result<()> {
-    // SAFETY: as for `openat`: two NUL-terminated names and an open descriptor.
-    cvt(unsafe { libc::renameat(dir, from.as_ptr(), dir, to.as_ptr()) }).map(drop)
-}
-
-/// `unlinkat(2)` of the file `name` below `dir`.
-fn unlinkat(dir: RawFd, name: &CStr) -> io::Result<()> {
-    // SAFETY: as for `openat`: a NUL-terminated name and an open descriptor.
-    cvt(unsafe { libc::unlinkat(dir, name.as_ptr(), 0) }).map(drop)
-}
+/// How the temporary file is made: new, never through a link.
+const TEMP_FLAGS: OFlags = OFlags::WRONLY
+    .union(OFlags::CREATE)
+    .union(OFlags::EXCL)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
 
 /// The directory `dir` of the put mount, to write beneath.
 ///
@@ -91,15 +62,13 @@ pub fn open_dir(dir: &Path) -> Result<OwnedFd, String> {
 }
 
 /// The directory `name` of `parent`, made when it is not there; a link is not followed.
-fn enter(parent: RawFd, name: &str) -> io::Result<OwnedFd> {
-    let name = cstr(name);
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
-    match openat(parent, &name, flags, 0) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            mkdirat(parent, &name, DIR_MODE)?;
-            openat(parent, &name, flags, 0)
+fn enter(parent: BorrowedFd<'_>, name: &str) -> io::Result<OwnedFd> {
+    match openat(parent, name, DIR_FLAGS, Mode::empty()) {
+        Err(rustix::io::Errno::NOENT) => {
+            mkdirat(parent, name, DIR_MODE)?;
+            openat(parent, name, DIR_FLAGS, Mode::empty()).map_err(io::Error::from)
         }
-        opened => opened,
+        opened => opened.map_err(io::Error::from),
     }
 }
 
@@ -121,32 +90,25 @@ pub fn write_in(
     // The directory entered last, none while the file is in the root.
     let mut entered: Option<OwnedFd> = None;
     for dir_name in dirs {
-        let from = entered
-            .as_ref()
-            .map_or(root.as_raw_fd(), AsRawFd::as_raw_fd);
+        let from = entered.as_ref().map_or(root, AsFd::as_fd);
         entered = Some(enter(from, dir_name).map_err(|e| format!("{dir_name}: {e}"))?);
     }
-    let at = entered
-        .as_ref()
-        .map_or(root.as_raw_fd(), AsRawFd::as_raw_fd);
-    let temp = cstr(TEMP_NAME);
-    match unlinkat(at, &temp) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Err(format!("clear {TEMP_NAME}: {e}"));
-        }
-        _ => {}
+    let at = entered.as_ref().map_or(root, AsFd::as_fd);
+    match unlinkat(at, TEMP_NAME, AtFlags::empty()) {
+        Err(rustix::io::Errno::NOENT) | Ok(()) => {}
+        Err(e) => return Err(format!("clear {TEMP_NAME}: {}", io::Error::from(e))),
     }
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
-    let created =
-        openat(at, &temp, flags, FILE_MODE).map_err(|e| format!("create {TEMP_NAME}: {e}"))?;
+    let created = openat(at, TEMP_NAME, TEMP_FLAGS, FILE_MODE)
+        .map_err(|e| format!("create {TEMP_NAME}: {}", io::Error::from(e)))?;
     let mut file = File::from(created);
     let done = fill(&mut file).and_then(|()| {
-        renameat(at, &temp, &cstr(name)).map_err(|e| format!("rename {TEMP_NAME} to {name}: {e}"))
+        renameat(at, TEMP_NAME, at, name)
+            .map_err(|e| format!("rename {TEMP_NAME} to {name}: {}", io::Error::from(e)))
     });
     if done.is_err() {
         // The file is the caller's own and nobody else names it; a failure to remove it is
         // the same failure that is reported.
-        let _ = unlinkat(at, &temp);
+        let _ = unlinkat(at, TEMP_NAME, AtFlags::empty());
     }
     done
 }

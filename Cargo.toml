@@ -57,7 +57,8 @@ log = "0.4.34"
 # archives are xz tars).
 lzma-rs = "0.3.0"
 # js-contain: `unshare(CLONE_FILES)` as a safe call, for the thread that writes an installed
-# program (its `sched` feature). rustix has the call only as `unshare_unsafe`.
+# program (its `sched` feature). rustix has the call only as `unshare_unsafe`. js-vmm:
+# `setfsuid` and `setfsgid` as safe calls (its `user` feature), which rustix does not have.
 nix = { version = "0.31.3", default-features = false }
 # macOS only (js-vmm, js-agent): the Objective-C runtime and the Foundation binding.
 objc2 = "0.6.5"
