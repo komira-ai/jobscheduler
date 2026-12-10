@@ -47,7 +47,7 @@ use limits::{egress_of, supervisor_memory_min};
 /// VM backend on over in place.
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound"
+    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound vm-handover"
 );
 
 /// The one warning of an agent that runs its jobs through the container engine.

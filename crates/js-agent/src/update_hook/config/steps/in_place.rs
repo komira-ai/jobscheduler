@@ -81,10 +81,10 @@ pub(super) fn way(env: &Env<'_>, params: &Params) -> Result<StateRoot, String> {
         return Err("the agent does not run its jobs on crun".to_owned());
     }
     let egress = agent.egress.then_some(EGRESS_WORD);
-    let _vms = agent.vms.then_some(VM_WORD);
+    let vms = agent.vms.then_some(VM_WORD);
     if let Some(word) = missing(
         &agent.running,
-        &[Some(HANDOVER_WORD), Some(IN_PLACE_WORD), egress],
+        &[Some(HANDOVER_WORD), Some(IN_PLACE_WORD), egress, vms],
     ) {
         return Err(format!(
             "the running agent does not list `{word}` on its `stops:` line"
@@ -246,10 +246,7 @@ fn wait_taken(
 fn overdue_ending(env: &Env<'_>, unit: &str, bound_secs: u64, overdue: Overdue<'_>) -> Done {
     let vms = match overdue {
         Overdue::Fails => false,
-        Overdue::Defers(params) => {
-            let _ = (env.agent, params);
-            false
-        }
+        Overdue::Defers(params) => (env.agent)(params).is_ok_and(|agent| agent.vms),
     };
     if !vms {
         return environment(

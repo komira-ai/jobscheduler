@@ -18,7 +18,7 @@ impl Lifecycle {
     /// check finds something; see `owed`).
     pub fn quiet_for_handover(&self) -> bool {
         self.jobs.iter().all(|job| match &job.stage {
-            Stage::Running(_) => job.cause.is_none(),
+            Stage::Running(id) => job.cause.is_none() && self.runtime.adopted_by_next(id),
             // The checks of both have run: the record went with them, or, for a blocked
             // job whose taint could not be written, stays beside a taint the next start reads.
             Stage::Blocked | Stage::Freed => true,
