@@ -264,6 +264,7 @@ impl NativeRuntime {
                 args: command.args,
                 max_file_bytes: self.config.max_file_bytes,
                 max_processes: self.config.max_processes.saturating_add(1),
+                max_open_files: self.config.max_open_files,
                 record_dir: records.display().to_string(),
                 parent: Some(std::process::id()),
             },

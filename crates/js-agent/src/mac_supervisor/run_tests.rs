@@ -39,6 +39,8 @@ pub(crate) struct Fake {
     pub(crate) gone_at_spawn: RefCell<Option<(PathBuf, bool)>>,
     /// The pid the host says is its parent.
     pub(crate) parent: u32,
+    /// The limits it was asked to set: the largest file, the processes and the open files.
+    pub(crate) limited: RefCell<Option<(u64, u32, Option<u64>)>>,
 }
 
 impl Fake {
@@ -52,6 +54,7 @@ impl Fake {
             applied: RefCell::new(None),
             gone_at_spawn: RefCell::new(None),
             parent: AGENT,
+            limited: RefCell::new(None),
         }
     }
 
@@ -89,7 +92,13 @@ impl SuperviseHost for Fake {
         self.call("drop")
     }
 
-    fn limits(&self, _max_file_bytes: u64, _max_processes: u32) -> io::Result<()> {
+    fn limits(
+        &self,
+        max_file_bytes: u64,
+        max_processes: u32,
+        max_open_files: Option<u64>,
+    ) -> io::Result<()> {
+        *self.limited.borrow_mut() = Some((max_file_bytes, max_processes, max_open_files));
         self.call("limits")
     }
 
@@ -191,6 +200,29 @@ fn supervised(
         text(READY).ok().and_then(|text| parse_ready(&text)),
         text(EXIT).ok().and_then(|text| parse_exit(&text)),
     )
+}
+
+/// The limits step is given the spec's limits as they are: its largest file, its processes
+/// and its open files, which the agent computed from the host's table; a spec that names no
+/// open-file limit gives none. Catches a supervisor that drops the open-file limit on its way
+/// to `setrlimit`, so the job would run with the agent's own.
+#[test]
+fn the_limits_step_is_given_the_specs_limits() {
+    let (_dir, records) = scratch("limits");
+    let host = Fake::new();
+    let (code, ..) = supervised(&host, &spec(&records));
+    assert_eq!(code, 0);
+    assert_eq!(*host.limited.borrow(), Some((1 << 30, 256, Some(2457))));
+
+    let (_dir, records) = scratch("limits-none");
+    let host = Fake::new();
+    let earlier = SuperviseSpec {
+        max_open_files: None,
+        ..spec(&records)
+    };
+    let (code, ..) = supervised(&host, &earlier);
+    assert_eq!(code, 0);
+    assert_eq!(*host.limited.borrow(), Some((1 << 30, 256, None)));
 }
 
 /// The log of a start that went through, as root and with a new session: the records are
@@ -595,7 +627,7 @@ fn off_macos_the_fence_steps_are_refused() {
     for refused in [
         SystemHost.audit_session(701).map(|_| ()),
         SystemHost.drop_to(701, 701),
-        SystemHost.limits(1, 1),
+        SystemHost.limits(1, 1, Some(256)),
         SystemHost.apply_profile(&init),
     ] {
         let why = refused.unwrap_err();

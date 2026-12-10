@@ -37,8 +37,10 @@
 //!    streams as files in the run's scratch directory, which only the agent can enter: an
 //!    empty one for standard input and one each for standard output and error. The supervisor
 //!    keeps the agent's privacy responsibility (it is started without the disclaim), drops to
-//!    the account, sets the run's largest file and the most processes the account may have
-//!    (the configured number and one, for the supervisor itself), applies the profile, and
+//!    the account, sets the run's largest file, the most processes the account may have
+//!    (the configured number and one, for the supervisor itself) and the most files each of
+//!    them may hold open (its slot's share of half of `kern.maxfiles`, which the agent reads
+//!    at start: `js_mac_pool::open_files`), applies the profile, and
 //!    starts the program, which keeps the responsibility too, so the profile is the fence.
 //!    It says when the job started (its pid and audit session) and how it ended.
 //! 6. The removal ends the run's processes (`native/end.rs`), unmounts every file system
@@ -158,6 +160,7 @@ mod journal;
 mod logs;
 mod mounts;
 mod network;
+pub(crate) mod open_files;
 mod outputs;
 mod pf;
 mod profile;
@@ -251,6 +254,11 @@ pub struct NativeConfig {
     /// The most processes a run may start. The run's `RLIMIT_NPROC` is this and one, for the
     /// supervisor that waits on the job as the run's account; a fork bomb stops at it.
     pub max_processes: u32,
+    /// The most files each process of a run may hold open: the run's `RLIMIT_NOFILE`, its
+    /// slot's share of the host's open-file table (`js_mac_pool::open_files`), which the agent
+    /// sets at start ([`NativeSettings::with_open_files`]). `None` sets none: the run keeps the
+    /// agent's own limit.
+    pub max_open_files: Option<u64>,
     /// The check that the pf anchor of the pool is in force. Required when `network` is
     /// [`Ceiling::On`]: the runtime does not open without it. A ceiling of [`Ceiling::Open`]
     /// has none: nothing filters its jobs.

@@ -47,20 +47,28 @@ pub(crate) fn drop_to(uid: u32, gid: u32) -> io::Result<()> {
 }
 
 /// Sets the largest file this process and its children may write to `max_file_bytes`
-/// (`RLIMIT_FSIZE`) and the most processes its user may have to `max_processes`
-/// (`RLIMIT_NPROC`), each soft and hard, so the job cannot raise them.
+/// (`RLIMIT_FSIZE`), the most processes its user may have to `max_processes`
+/// (`RLIMIT_NPROC`) and, when given, the most files each of them may hold open to
+/// `max_open_files` (`RLIMIT_NOFILE`), each soft and hard, so the job cannot raise them.
 ///
 /// Then puts this process's nice back at 0 when it is below 0: the agent runs at nice -10 (its
 /// plist's `Nice`) to stay ahead of its jobs, and a child inherits its parent's nice, so without
 /// this the job would run as far ahead as the agent. A nice of 0 or above is left as it is: it
 /// is what the jobs ran at before, and only root may lower it (the drop came before).
-pub(crate) fn limits(max_file_bytes: u64, max_processes: u32) -> io::Result<()> {
+pub(crate) fn limits(
+    max_file_bytes: u64,
+    max_processes: u32,
+    max_open_files: Option<u64>,
+) -> io::Result<()> {
     let both = |value: u64| Rlimit {
         current: Some(value),
         maximum: Some(value),
     };
     setrlimit(Resource::Fsize, both(max_file_bytes))?;
     setrlimit(Resource::Nproc, both(u64::from(max_processes)))?;
+    if let Some(open_files) = max_open_files {
+        setrlimit(Resource::Nofile, both(open_files))?;
+    }
     if getpriority_process(None)? < 0 {
         setpriority_process(None, 0)?;
     }

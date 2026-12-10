@@ -38,12 +38,18 @@ pub trait SuperviseHost {
     /// A call failed, or root could be regained after it.
     fn drop_to(&self, uid: u32, gid: u32) -> io::Result<()>;
 
-    /// Sets the file-size limit to `max_file_bytes` and the process limit to `max_processes`,
-    /// each soft and hard, and a nice below 0 back to 0.
+    /// Sets the file-size limit to `max_file_bytes`, the process limit to `max_processes` and,
+    /// when given, the open-file limit to `max_open_files`, each soft and hard, and a nice below
+    /// 0 back to 0.
     ///
     /// # Errors
     /// A limit could not be set.
-    fn limits(&self, max_file_bytes: u64, max_processes: u32) -> io::Result<()>;
+    fn limits(
+        &self,
+        max_file_bytes: u64,
+        max_processes: u32,
+        max_open_files: Option<u64>,
+    ) -> io::Result<()>;
 
     /// Applies the Seatbelt profile `init` to this process and every process it starts.
     ///
@@ -161,7 +167,7 @@ fn start(host: &dyn SuperviseHost, spec: &SuperviseSpec) -> Result<Started, Fail
     if host.is_root() {
         host.drop_to(spec.uid, spec.gid).map_err(at(Step::Drop))?;
     }
-    host.limits(spec.max_file_bytes, spec.max_processes)
+    host.limits(spec.max_file_bytes, spec.max_processes, spec.max_open_files)
         .map_err(at(Step::Limits))?;
     SandboxInit::new(&spec.profile, &spec.params)
         .map_err(io::Error::other)
@@ -260,8 +266,13 @@ impl SuperviseHost for SystemHost {
         platform::drop_to(uid, gid)
     }
 
-    fn limits(&self, max_file_bytes: u64, max_processes: u32) -> io::Result<()> {
-        platform::limits(max_file_bytes, max_processes)
+    fn limits(
+        &self,
+        max_file_bytes: u64,
+        max_processes: u32,
+        max_open_files: Option<u64>,
+    ) -> io::Result<()> {
+        platform::limits(max_file_bytes, max_processes, max_open_files)
     }
 
     fn apply_profile(&self, init: &SandboxInit) -> io::Result<()> {
@@ -375,7 +386,11 @@ mod platform {
     }
 
     /// Fails: macOS only.
-    pub(super) fn limits(_max_file_bytes: u64, _max_processes: u32) -> io::Result<()> {
+    pub(super) fn limits(
+        _max_file_bytes: u64,
+        _max_processes: u32,
+        _max_open_files: Option<u64>,
+    ) -> io::Result<()> {
         Err(macos_only())
     }
 

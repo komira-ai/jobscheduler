@@ -591,7 +591,8 @@ fn a_start_refuses_reserved_env_names_before_an_account_is_lent() {
 
 /// Asserts that the configured limits reach the supervisor as fields of its spec, in bytes
 /// and as a count, exactly as configured (a file limit of 10 bytes is 10 bytes; the
-/// processes are the configured count and one more, for the supervisor itself).
+/// processes are the configured count and one more, for the supervisor itself; the open
+/// files are the budget's, and none when the runtime was given none).
 ///
 /// Catches: a run that starts without the limits an operator set, and limits sent in blocks.
 #[test]
@@ -599,14 +600,17 @@ fn the_configured_limits_travel_to_the_supervisor_as_fields() {
     let mut rig = Rig::with("limits", |config| {
         config.max_file_bytes = 10;
         config.max_processes = 7;
+        config.max_open_files = Some(2457);
     });
     rig.start("r1", "/usr/bin/true", &[]);
     let launched = rig.launcher.last();
     assert_eq!(launched.max_file_bytes, 10);
     assert_eq!(launched.max_processes, 8);
+    assert_eq!(launched.max_open_files, Some(2457));
     let mut big = Rig::with("limits-big", |config| config.max_file_bytes = 3 << 20);
     big.start("r1", "/usr/bin/true", &[]);
     assert_eq!(big.launcher.last().max_file_bytes, 3 << 20);
+    assert_eq!(big.launcher.last().max_open_files, None);
 }
 
 /// Asserts that a job environment that names `TMPDIR`, which the agent sets, is refused before

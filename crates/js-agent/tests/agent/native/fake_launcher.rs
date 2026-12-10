@@ -38,6 +38,7 @@ pub struct Launched {
     /// The limits.
     pub max_file_bytes: u64,
     pub max_processes: u32,
+    pub max_open_files: Option<u64>,
     /// The directory of the supervisor's records.
     pub record_dir: PathBuf,
     /// The environment, in order: the supervisor's whole environment.
@@ -180,6 +181,7 @@ impl Launcher for FakeLauncher {
             args: spec.args,
             max_file_bytes: spec.max_file_bytes,
             max_processes: spec.max_processes,
+            max_open_files: spec.max_open_files,
             record_dir: PathBuf::from(spec.record_dir),
             env: request.env.to_vec(),
             cwd: request.cwd.to_path_buf(),

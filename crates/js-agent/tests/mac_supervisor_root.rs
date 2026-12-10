@@ -56,19 +56,23 @@ const FILE_BYTES: u64 = 64 * 1024;
 /// The most processes the slot user may have.
 const PROCESSES: u32 = 300;
 
+/// The most files each process of the job may hold open.
+const OPEN_FILES: u64 = 400;
+
 /// The unit of `ulimit -f` in macOS's `/bin/sh`, which is bash 3.2: 1024 bytes, in POSIX mode
 /// too (512-byte units in POSIX mode came with a later bash).
 const SH_BLOCK: u64 = 1024;
 
 /// What the job does: prints its ids (its group list from the kernel, through `act`), its
-/// process limits and its file-size limits in [`SH_BLOCK`]s, waits for a line on its input (the
-/// test looks at its audit session meanwhile), then writes twice the file limit and prints how
-/// `dd` ended.
+/// process limits, its file-size limits in [`SH_BLOCK`]s and its open-file limits, waits for a
+/// line on its input (the test looks at its audit session meanwhile), then writes twice the
+/// file limit and prints how `dd` ended.
 fn job(act: &str) -> String {
     format!(
         r#"echo "ids $(/usr/bin/id -u) $(/usr/bin/id -g) $('{act}' groups)"
 echo "processes $(ulimit -S -u) $(ulimit -H -u)"
 echo "file blocks $(ulimit -S -f) $(ulimit -H -f)"
+echo "open files $(ulimit -S -n) $(ulimit -H -n)"
 read line
 /bin/dd if=/dev/zero of=./big bs=1024 count=128 2>/dev/null
 echo "dd $?"
@@ -299,10 +303,10 @@ fn ready(folders: &Folders, supervisor: &mut Child) -> Ready {
 /// ids (it dropped for good: root cannot be regained); the job and the supervisor are in one new
 /// audit session, which is not this test's, and `asid_of` (the kernel's answer by pid, `auditon`)
 /// gives the id the supervisor read back from its own session when it opened it (`getaudit_addr`,
-/// in the ready record); the process and file-size limits are set soft and hard; and a write past
-/// the file-size limit stops at exactly the limit. Catches a drop that keeps root's groups or its
-/// real uid, a session that is not opened (the job would stay in the agent's), and limits that are
-/// not set.
+/// in the ready record); the process, file-size and open-file limits are set soft and hard; and a
+/// write past the file-size limit stops at exactly the limit. Catches a drop that keeps root's
+/// groups or its real uid, a session that is not opened (the job would stay in the agent's), and
+/// limits that are not set.
 #[test]
 #[ignore = "needs root on macOS: run by beta.yml's root step"]
 fn as_root_the_supervisor_drops_opens_a_session_and_sets_the_limits() {
@@ -320,6 +324,7 @@ fn as_root_the_supervisor_drops_opens_a_session_and_sets_the_limits() {
         args: vec!["-c".to_owned(), job(&open.act)],
         max_file_bytes: FILE_BYTES,
         max_processes: PROCESSES,
+        max_open_files: Some(OPEN_FILES),
         record_dir: folders.records.display().to_string(),
         parent: None,
     };
@@ -334,6 +339,7 @@ fn as_root_the_supervisor_drops_opens_a_session_and_sets_the_limits() {
     assert_eq!(line(), format!("processes {PROCESSES} {PROCESSES}"));
     let blocks = FILE_BYTES / SH_BLOCK;
     assert_eq!(line(), format!("file blocks {blocks} {blocks}"));
+    assert_eq!(line(), format!("open files {OPEN_FILES} {OPEN_FILES}"));
 
     let ready = ready(&folders, &mut supervisor);
     let job = u32::try_from(ready.job_pid).unwrap();
@@ -391,6 +397,7 @@ fn as_root_the_job_holds_exactly_the_spec_s_group() {
         args: open.steps(),
         max_file_bytes: FILE_BYTES,
         max_processes: PROCESSES,
+        max_open_files: Some(OPEN_FILES),
         record_dir: folders.records.display().to_string(),
         parent: None,
     };

@@ -154,28 +154,15 @@ fn slots() -> Slots {
 /// leave open to everyone, so only the profile closes it.
 fn runtime_with(fixture: &Fixture, adjust: impl FnOnce(&mut NativeConfig)) -> NativeRuntime {
     let denied = |path: &Path| AbsPath::new(path).unwrap();
+    let read_denies = vec![
+        denied(&fixture.state),
+        denied(&fixture.root.join("scratch")),
+        denied(&fixture.root.join("secret")),
+    ];
+    let journal = fixture.root.join("native-leases");
     let mut config = NativeConfig {
-        accounts: Accounts {
-            state: fixture.state.clone(),
-            slots: slots(),
-            ready: 0,
-        },
         homes: fs::canonicalize(&fixture.homes).unwrap(),
-        network: Ceiling::Off,
-        tool_roots: vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")],
-        read_denies: vec![
-            denied(&fixture.state),
-            denied(&fixture.root.join("scratch")),
-            denied(&fixture.root.join("secret")),
-        ],
-        mount_roots: Vec::new(),
-        host_ports: Vec::new(),
-        read_model: ReadModel::Open,
-        journal: fixture.root.join("native-leases"),
-        max_file_bytes: 1 << 30,
-        max_processes: 512,
-        egress: None,
-        full_disk_access: FullDiskAccess::Granted,
+        ..opened(&fixture.state, journal, read_denies)
     };
     adjust(&mut config);
     let term = TERMS.fetch_add(1, Ordering::SeqCst);
@@ -203,6 +190,7 @@ fn opened(state: &Path, journal: PathBuf, read_denies: Vec<AbsPath>) -> NativeCo
         journal,
         max_file_bytes: 1 << 30,
         max_processes: 512,
+        max_open_files: None,
         egress: None,
         full_disk_access: FullDiskAccess::Granted,
     }

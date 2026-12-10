@@ -403,6 +403,43 @@ fn a_run_cannot_raise_the_limits_it_was_given() {
     rig.rt.remove(&id).unwrap();
 }
 
+/// Asserts the open-file limit for real, from the budget the agent computes at start: a
+/// stand-in for the host's table (`kern.maxfiles` 8000, `kern.maxfilesperproc` 245,760)
+/// shared by 10 slots gives each process of a job 400 open files, the 10 slots together 4000,
+/// half the table. The job reads 400 as its soft and hard limit, and its raise to 401 is
+/// refused, so it never prints. Catches a job that starts with the agent's own limit (a run
+/// that could fill the host's table), a limit set soft only, and one lost on its way from the
+/// budget to the program.
+#[test]
+fn a_run_starts_with_its_share_of_the_open_file_table_and_cannot_raise_it() {
+    use js_mac_pool::open_files::{HostFiles, budget};
+
+    let host = HostFiles {
+        max_files: 8000,
+        max_files_per_proc: 245_760,
+    };
+    let own = rustix::process::getrlimit(rustix::process::Resource::Nofile).maximum;
+    let slots = std::num::NonZeroU32::new(10).unwrap();
+    let share = budget(host, own, slots).unwrap();
+    assert_eq!((share.per_process(), share.jobs_total()), (400, 4000));
+    let mut rig = MacRig::with("nofile", |config, _| {
+        config.max_open_files = Some(share.per_process());
+    });
+    let id = rig.start(
+        "r1",
+        "/bin/sh",
+        &[
+            "-c",
+            "echo \"$(ulimit -S -n) $(ulimit -H -n)\"; ulimit -n 401 && echo raised",
+        ],
+    );
+    let status = rig.settle(&id);
+    let tail = rig.rt.log_tail(&id).unwrap().unwrap();
+    assert_ne!(status, exited(0), "{tail:?}");
+    assert_eq!(tail.stdout, "400 400\n", "{tail:?}");
+    rig.rt.remove(&id).unwrap();
+}
+
 /// Asserts that no shell stands in front of the program: an argument that a shell would
 /// expand (`$(touch escaped)`) reaches `echo` as it was, and no file is made; and that the
 /// names a job could steer a shell with (`SHELLOPTS`, `PS4`, an imported function) are refused
