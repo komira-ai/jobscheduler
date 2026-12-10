@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use js_agent_wire::Hello;
+use js_caps::{FLAG_SET, VM_MOUNTS};
 
 use crate::vm::check::{VmHostFacts, start_check};
 use crate::vm::{VM_IMAGE_CAPABILITY, VmSettings, report, schedulable_slots, store_image};
@@ -19,7 +20,7 @@ pub struct VmFlags {
     /// to make and drive the VMs: Firecracker microVMs started through the jailer. A VM start
     /// then runs in a fresh VM and is destroyed when it ends, as many at once as the host has
     /// schedulable whole CPUs, and the hello reports `vm.slots`, `vm.max_cpus`,
-    /// `vm.max_mem_gib` and `vm.image` (the image in `--vm-store`'s `base`, as
+    /// `vm.max_mem_gib`, `vm-mounts` (the VMs take a start's mounts) and `vm.image` (the image in `--vm-store`'s `base`, as
     /// `<name>@sha256:<hex>`: its manifest's name and the SHA-256 of the manifest file). A VM
     /// start for another image is refused `image-unavailable`. The backend is offered only when the host passes the start check
     /// (`/dev/kvm` answering API version 12, the cgroup version 2 controllers `memory`, `cpu`
@@ -80,8 +81,16 @@ pub(super) fn offer(
     }
 }
 
+/// Whether the agent gives a job a provider's tree as a mount: `layered`, the crun runtime's
+/// answer, or the VM backend being on (`vm`), whose VM starts take a provider's tree as a
+/// read-only mount.
+pub(super) fn gives_mounts(layered: bool, vm: Option<&VmSettings>) -> bool {
+    layered || vm.is_some()
+}
+
 /// Puts the VM capabilities into `hello` when the backend is on (`vm`): one slot for each
-/// schedulable whole CPU of the shape the hello offers, and `vm.image`, the reference of the
+/// schedulable whole CPU of the shape the hello offers, `vm-mounts` (the VMs take a job's
+/// mounts, whatever the store holds), and `vm.image`, the reference of the
 /// image in the store (`<name>@sha256:<hex>`, [`store_image`]). A store whose manifest cannot
 /// be read or does not make a reference is reported without `vm.image`, and the warning line
 /// that says why comes back. With the backend off the hello has no `vm.*` key.
@@ -89,6 +98,9 @@ pub(super) fn report_vm(hello: &mut Hello, vm: Option<&VmSettings>) -> Option<St
     let vm = vm?;
     let slots = schedulable_slots(hello.shape.cpu_millis);
     report(hello, slots);
+    hello
+        .capabilities
+        .insert(VM_MOUNTS.to_owned(), FLAG_SET.to_owned());
     match store_image(vm.store()) {
         Ok(image) => {
             hello

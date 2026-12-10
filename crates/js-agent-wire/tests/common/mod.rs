@@ -94,6 +94,7 @@ pub fn job() -> JobSpec {
 /// A job start with a pinned image and booked resources, every optional field unset.
 pub fn job_start() -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: "job-1".into(),

@@ -157,7 +157,8 @@ fn a_vm_job_runs_in_a_vm_beside_an_action_job() {
 /// is made, each with its own code: a `run` body, run files, a GPU, network above `none`, a
 /// declared port, a host port (`input-not-allowed`, though the agent's other runtime allows
 /// every host port), a layer or a mount, a provider's tree among them (`rootfs-unsupported-here`,
-/// though the agent's other runtime gives them). Catches a VM start run with less than it asked
+/// though the agent's other runtime gives them, and because this runtime's VMs take no mounts:
+/// `VmPlatform::mac()` has none). Catches a VM start run with less than it asked
 /// for.
 #[test]
 fn a_vm_start_that_asks_for_what_a_vm_lacks_is_refused() {

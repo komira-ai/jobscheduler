@@ -349,6 +349,7 @@ pub fn every_placement_that_books_a_host_queues_its_start_and_a_refused_one_none
         let millis = u64::try_from(at.as_duration().as_millis()).expect("small");
         let body = start_body(job.id.as_str(), &allocation.allocation_id.to_string());
         let body = js_agent_wire::JobStartSpec {
+            vm_outputs: Vec::new(),
             placed_at_ms: Some(millis),
             ..body
         };

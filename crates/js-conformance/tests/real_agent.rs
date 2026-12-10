@@ -188,6 +188,7 @@ fn allocation() -> String {
 /// The start the server's job engine adds to a reply for `job`, booking `cpu_millis`.
 fn job_start(job: &str, cpu_millis: u64) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job.into(),

@@ -430,6 +430,7 @@ impl Node {
         let scratch = self.dir.join("runs").join(run_id);
         std::fs::create_dir_all(&scratch).expect("scratch");
         RunSpec {
+            vm_outputs: Vec::new(),
             run_id: run_id.to_owned(),
             body: Body::Container {
                 image: self.image(),

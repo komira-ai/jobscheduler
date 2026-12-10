@@ -25,6 +25,7 @@ const REPLY: &str = include_str!("fixtures/v0.1.135/reply.json");
 /// A valid job start of the job `job_id`, with no sink.
 fn start_of(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.into(),
@@ -74,6 +75,7 @@ fn sink() -> LogSink {
 /// The start of `build-42` with [`sink`].
 fn start() -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         log_sink: Some(sink()),
         ..start_of("build-42")
     }
@@ -281,6 +283,7 @@ fn an_attempt_prefix_passes_the_start_check() {
     let longest = format!("{configured}/{host}/{attempt}/{job}/");
     assert_eq!(longest.len(), MAX_LOG_PREFIX_LEN);
     let mut spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         log_sink: Some(sink()),
         ..start_of(&job)
     };
@@ -321,6 +324,7 @@ fn a_bad_log_sink_does_not_fail_the_start() {
     ];
     for sink in bad {
         let spec = JobStartSpec {
+            vm_outputs: Vec::new(),
             log_sink: Some(sink),
             ..start_of("build-42")
         };
@@ -428,6 +432,7 @@ fn log_sink_bounds_are_enforced() {
     let longest = format!("{}/{job}/", "p".repeat(512));
     assert_eq!(longest.len(), MAX_LOG_PREFIX_LEN);
     let mut spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         log_sink: Some(sink()),
         ..start_of(&job)
     };
@@ -440,6 +445,7 @@ fn log_sink_bounds_are_enforced() {
 
     let job = "j".repeat(MAX_LOG_JOB_ID_LEN + 1);
     let mut spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         log_sink: Some(sink()),
         ..start_of(&job)
     };
@@ -622,6 +628,7 @@ fn busy_reply() -> HeartbeatReply {
         let job = format!("{i:0>63}");
         let sink = maximal_sink(&job);
         Command::JobStart(Box::new(JobStartSpec {
+            vm_outputs: Vec::new(),
             log_sink: Some(sink),
             ..start_of(&job)
         }))
@@ -699,6 +706,7 @@ fn a_reply_with_a_maximum_credential_fits_the_reply_bound() {
     let job = "j".repeat(63);
     let bare = start_of(&job);
     let with = JobStartSpec {
+        vm_outputs: Vec::new(),
         log_sink: Some(maximal_sink(&job)),
         ..bare.clone()
     };

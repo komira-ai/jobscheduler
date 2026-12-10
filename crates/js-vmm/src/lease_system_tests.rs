@@ -2,10 +2,7 @@
 //! guest is a thread on the other end of `exec.sock` (the real guest agent, or a scripted
 //! one for the paths a real agent does not take).
 
-use std::collections::VecDeque;
-use std::fmt::Debug;
-use std::sync::mpsc;
-use std::thread::JoinHandle;
+use std::{collections::VecDeque, fmt::Debug, sync::mpsc, thread::JoinHandle};
 
 use js_guest::server::{Agent, Config};
 use js_guest::wire::{Exit, GuestMsg, HostMsg, Refusal, Usage, VERSION, read_frame, write_frame};
@@ -250,7 +247,7 @@ impl Rig {
     /// Clones and boots the VM.
     fn booted(&self) {
         self.driver.clone_base(&self.vm).expect("clone");
-        (self.driver.boot(&self.vm, Self::size(), None)).expect("boot");
+        (self.driver.boot(&self.vm, Self::size(), None, &[])).expect("boot");
     }
 
     fn error_of<T: Debug>(&self, result: Result<T, VmError>) -> String {
@@ -272,6 +269,7 @@ fn spawn_agent(run: PathBuf) -> JoinHandle<()> {
         let mut agent = Agent::new(Config {
             token,
             inputs: run.join(INPUTS),
+            workdir: None,
             outputs: run.join(OUTPUTS),
             session: "Test".to_owned(),
             hello_timeout: Duration::from_secs(10),
@@ -323,6 +321,17 @@ fn shell(script: &str) -> ExecRequest {
         argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         env: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
         timeout_ms: 30_000,
+        outputs: Vec::new(),
+    }
+}
+
+/// What a collect gives of two streams: no output, as the Mac copies none.
+fn collected(stdout: &str, stderr: &str, truncated: bool) -> Collected {
+    Collected {
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+        truncated,
+        outputs: Vec::new(),
     }
 }
 
@@ -344,7 +353,7 @@ fn a_vm_is_cloned_booted_run_collected_stopped_and_destroyed() {
         std::fs::read_to_string(r.run().join("bundle").join(bundle::DISK)).expect("disk"),
         "contents of disk.img"
     );
-    d.boot(vm, Rig::size(), None).expect("boot");
+    d.boot(vm, Rig::size(), None, &[]).expect("boot");
 
     let specs = lock(&d.system.specs).clone();
     assert_eq!(specs.len(), 1);
@@ -403,12 +412,8 @@ fn a_vm_is_cloned_booted_run_collected_stopped_and_destroyed() {
     guest.join().expect("guest");
 
     assert_eq!(
-        d.collect(vm, 1000),
-        Ok(Collected {
-            stdout: b"out".to_vec(),
-            stderr: b"err".to_vec(),
-            truncated: false,
-        })
+        d.collect(vm, 1000, None),
+        Ok(collected("out", "err", false))
     );
     assert_eq!(d.stop(vm), Ok(()));
     assert_eq!(*lock(&d.system.log), ["shutdown"]);
@@ -460,6 +465,7 @@ fn each_end_the_guest_reports_is_the_end_exec_returns() {
             argv: vec!["prog".to_owned(), "arg".to_owned()],
             env: vec![("A".to_owned(), "b".to_owned())],
             timeout_ms: 1234,
+            outputs: Vec::new(),
         };
         assert_eq!(r.driver.run_command(&r.vm, &request), Ok(want));
         guest.join().expect("guest");
@@ -583,7 +589,7 @@ fn a_vm_that_was_never_cloned_is_unknown_to_every_step() {
     let (d, vm) = (&r.driver, &r.vm);
     d.kill(vm);
     for (text, step) in [
-        (r.error_of(d.boot(vm, Rig::size(), None)), "boot"),
+        (r.error_of(d.boot(vm, Rig::size(), None, &[])), "boot"),
         (r.error_of(d.wait_ready(vm)), "wait for the guest"),
         (r.error_of(d.run_command(vm, &shell("true"))), "exec"),
     ] {
@@ -637,7 +643,7 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::new();
     r.booted();
     assert_eq!(
-        r.error_of(r.driver.boot(&r.vm, Rig::size(), None)),
+        r.error_of(r.driver.boot(&r.vm, Rig::size(), None, &[])),
         "VM run-1: boot failed: it is already booted"
     );
     assert_eq!(lock(&r.driver.system.specs).len(), 1);
@@ -645,7 +651,7 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::new();
     r.driver.clone_base(&r.vm).expect("clone");
     std::fs::write(r.run().join("inputs"), "").expect("file");
-    let err = r.error_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = r.error_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert!(
         err.starts_with("VM run-1: boot failed: make the inputs share: "),
         "{err}"
@@ -654,14 +660,14 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::with_token(no_token);
     r.driver.clone_base(&r.vm).expect("clone");
     assert_eq!(
-        r.error_of(r.driver.boot(&r.vm, Rig::size(), None)),
+        r.error_of(r.driver.boot(&r.vm, Rig::size(), None, &[])),
         "VM run-1: boot failed: a token: no entropy"
     );
 
     let r = Rig::new();
     r.driver.clone_base(&r.vm).expect("clone");
     std::fs::create_dir_all(r.run().join("inputs").join(TOKEN_FILE)).expect("dir");
-    let err = r.error_of(r.driver.boot(&r.vm, Rig::size(), None));
+    let err = r.error_of(r.driver.boot(&r.vm, Rig::size(), None, &[]));
     assert!(
         err.starts_with("VM run-1: boot failed: write the token: "),
         "{err}"
@@ -671,14 +677,14 @@ fn boot_failures_are_errors_of_the_boot_step() {
     let r = Rig::new();
     let long = VmName::new(&"a".repeat(MAX_NAME)).expect("name");
     r.driver.clone_base(&long).expect("clone");
-    let err = r.error_of(r.driver.boot(&long, Rig::size(), None));
+    let err = r.error_of(r.driver.boot(&long, Rig::size(), None, &[]));
     assert!(err.contains("boot failed: listen on "), "{err}");
 
     let r = Rig::new();
     r.script(Err("no helper".to_owned()));
     r.driver.clone_base(&r.vm).expect("clone");
     assert_eq!(
-        r.error_of(r.driver.boot(&r.vm, Rig::size(), None)),
+        r.error_of(r.driver.boot(&r.vm, Rig::size(), None, &[])),
         "VM run-1: boot failed: no helper"
     );
     assert_eq!(r.driver.stop(&r.vm), Ok(()));
@@ -779,44 +785,23 @@ fn collect_keeps_the_tail_of_each_stream() {
     let outputs = r.run().join("outputs");
     std::fs::create_dir_all(&outputs).expect("outputs");
     let put = |name: &str, body: &str| std::fs::write(outputs.join(name), body).expect("write");
-    let get = |tail| r.driver.collect(&r.vm, tail).expect("collect");
+    let get = |tail| r.driver.collect(&r.vm, tail, None).expect("collect");
 
     assert_eq!(get(10), Collected::default());
 
     put("stdout", "0123456789");
     put("stderr", "ab");
-    assert_eq!(
-        get(4),
-        Collected {
-            stdout: b"6789".to_vec(),
-            stderr: b"ab".to_vec(),
-            truncated: true,
-        }
-    );
+    assert_eq!(get(4), collected("6789", "ab", true));
     put("stdout", "abc");
     put("stderr", "0123456789");
-    assert_eq!(
-        get(4),
-        Collected {
-            stdout: b"abc".to_vec(),
-            stderr: b"6789".to_vec(),
-            truncated: true,
-        }
-    );
+    assert_eq!(get(4), collected("abc", "6789", true));
     put("stdout", "ab");
     put("stderr", "cd");
-    assert_eq!(
-        get(2),
-        Collected {
-            stdout: b"ab".to_vec(),
-            stderr: b"cd".to_vec(),
-            truncated: false,
-        }
-    );
+    assert_eq!(get(2), collected("ab", "cd", false));
 
     std::fs::remove_file(outputs.join("stdout")).expect("rm");
     std::fs::create_dir(outputs.join("stdout")).expect("dir");
-    let err = r.error_of(r.driver.collect(&r.vm, 4));
+    let err = r.error_of(r.driver.collect(&r.vm, 4, None));
     assert!(
         err.starts_with("VM run-1: collect failed: read stdout: "),
         "{err}"
@@ -826,7 +811,7 @@ fn collect_keeps_the_tail_of_each_stream() {
     put("stdout", "ok");
     std::fs::remove_file(outputs.join("stderr")).expect("rm");
     std::fs::create_dir(outputs.join("stderr")).expect("dir");
-    let err = r.error_of(r.driver.collect(&r.vm, 4));
+    let err = r.error_of(r.driver.collect(&r.vm, 4, None));
     assert!(
         err.starts_with("VM run-1: collect failed: read stderr: "),
         "{err}"
@@ -834,7 +819,7 @@ fn collect_keeps_the_tail_of_each_stream() {
 
     std::fs::remove_dir_all(&outputs).expect("rm outputs");
     std::fs::write(&outputs, "").expect("file");
-    let err = r.error_of(r.driver.collect(&r.vm, 4));
+    let err = r.error_of(r.driver.collect(&r.vm, 4, None));
     assert!(
         err.starts_with("VM run-1: collect failed: read stdout: "),
         "{err}"
@@ -1009,3 +994,6 @@ fn the_default_timing_and_the_unused_host_calls() {
     assert_eq!((proc.pid(), proc.diagnostics()), (7, None));
     assert_eq!(*lock(&host.log), ["stop"]);
 }
+
+#[path = "lease_system_mounts_tests.rs"]
+mod mounts;

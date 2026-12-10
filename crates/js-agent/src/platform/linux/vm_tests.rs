@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser as _;
 use js_agent_wire::{Hello, Phase, ProtocolRange, WireShape};
+use js_caps::{FLAG_SET, VM_MOUNTS};
 use js_testkit::dir::TestDir;
 use sha2::{Digest as _, Sha256};
 
-use super::{offer, report_vm};
+use super::{gives_mounts, offer, report_vm};
 use crate::cli::Cli;
 use crate::vm::check::tests::{Host, STORE, good};
 use crate::vm::check::{CgroupPlace, MANIFEST};
@@ -98,7 +99,8 @@ fn vm_keys(hello: &Hello) -> Vec<&str> {
 /// the hello of a host with 7500 thousandths of CPU and 32 GiB reports `vm.slots` 7,
 /// `vm.max_cpus` 7 and `vm.max_mem_gib` 32, the count the worker sizes the runtime with
 /// ([`VmSettings::sized_for`]), and exactly one `vm.image` entry,
-/// `guest@sha256:<SHA-256 of the manifest's bytes>`, that the hello accepts. Catches a passing
+/// `guest@sha256:<SHA-256 of the manifest's bytes>`, that the hello accepts, and `vm-mounts`
+/// as a set flag. Catches a passing
 /// host that gets no backend, slots that are not the schedulable whole CPUs, a runtime in
 /// another cgroup than the hello's host, and an image reference made of anything but the
 /// manifest file's bytes.
@@ -144,11 +146,12 @@ fn a_host_that_passes_the_check_is_offered_vms_with_a_slot_for_each_whole_cpu() 
     assert_eq!(got(SLOTS_CAPABILITY).as_deref(), Some("7"));
     assert_eq!(got(MAX_CPUS_CAPABILITY).as_deref(), Some("7"));
     assert_eq!(got(MAX_MEM_GIB_CAPABILITY).as_deref(), Some("32"));
+    assert_eq!(got(VM_MOUNTS).as_deref(), Some(FLAG_SET));
     assert_eq!(hello.validate(), Ok(()));
 }
 
 /// Asserts that a host with the backend off is asked nothing and told nothing: no settings in,
-/// none out, no line, and a hello with no `vm.*` key. Catches a start check that runs, or
+/// none out, no line, and a hello with no `vm.*` key and no `vm-mounts`. Catches a start check that runs, or
 /// warns, on a host the operator never asked for VMs.
 #[test]
 fn a_host_that_asked_for_no_vms_is_not_checked_and_reports_none() {
@@ -173,6 +176,7 @@ fn a_host_that_asked_for_no_vms_is_not_checked_and_reports_none() {
     let mut hello = hello(8000);
     assert_eq!(report_vm(&mut hello, None), None);
     assert_eq!(vm_keys(&hello), Vec::<&str>::new());
+    assert!(!hello.capabilities.contains_key(VM_MOUNTS));
 }
 
 /// Asserts that each point of the start check, failed alone on an otherwise good host (no KVM
@@ -390,4 +394,17 @@ fn the_vm_flags_are_the_crun_runtimes_and_need_each_other() {
         missing.os.vm.settings(),
         Err("--vm-driver: must be an absolute path to the js-vmm binary".to_owned())
     );
+}
+
+/// Asserts when a Linux agent gives a provider's tree as a mount: where crun has the calls, and
+/// where the VM backend is on even when it does not, and nowhere with neither. Catches a VM
+/// agent whose providers are left out of its hello, so that no job with a provider mount is
+/// placed on it.
+#[test]
+fn a_provider_mount_is_given_where_crun_layers_or_the_vm_backend_is_on() {
+    let (_dir, vms) = settings("vm-gives-mounts");
+    assert!(gives_mounts(true, None));
+    assert!(gives_mounts(false, Some(&vms)));
+    assert!(gives_mounts(true, Some(&vms)));
+    assert!(!gives_mounts(false, None));
 }

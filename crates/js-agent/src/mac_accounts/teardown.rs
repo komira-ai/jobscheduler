@@ -4,7 +4,9 @@ use super::error::Failure;
 use super::host::LiveProcess;
 use super::ledger::Record;
 use super::pool::Pool;
-use super::{DELETE_ROUNDS, KILL_ROUNDS, Proof, Step, folder, ipc, launchd, mounts, tree};
+use super::{
+    DELETE_ROUNDS, HOME_ROUNDS, KILL_ROUNDS, Proof, Step, folder, ipc, launchd, mounts, tree,
+};
 
 /// Whether the kill rounds of a uid may ask launchd about it. Asking is not reading:
 /// `launchctl print user/<uid>` makes the user domain of any uid it names, and launchd then
@@ -166,17 +168,46 @@ impl Pool {
         self.prove_gone(name, uid)
     }
 
-    /// Step 4: the record ([`Pool::delete_record`]), then the home (every filesystem mounted
-    /// in it unmounted first, [`mounts::unmount_in`]), then the per-user folders of the uid,
-    /// emptied and kept (the system protects them from removal, and the next account of the
-    /// slot has the same ones). A record that is not there is no error.
+    /// Step 4: the record ([`Pool::delete_record`]), then the home ([`Pool::remove_home`]),
+    /// then the per-user folders of the uid, emptied and kept (the system protects them from
+    /// removal, and the next account of the slot has the same ones). A record that is not
+    /// there is no error.
     fn remove_account(&self, name: &str, uid: u32) -> Result<(), Failure> {
         self.delete_record(name)?;
-        let home = self.settings.homes.join(name);
-        mounts::unmount_in(&*self.os, &home).map_err(|why| Failure::new(Step::Home, why))?;
-        tree::remove_named(&home, uid).map_err(|why| Failure::new(Step::Home, why))?;
+        self.remove_home(name, uid)?;
         folder::empty(&self.settings.user_folders, uid, &*self.os)
             .map_err(|why| Failure::new(Step::Folder, why))
+    }
+
+    /// Removes the home of the account `name`, every filesystem mounted in it unmounted first
+    /// ([`mounts::unmount_in`]), trying both at most [`HOME_ROUNDS`] times with a pause between
+    /// two: a removal has failed once for a moment the system's file table was full ("Too
+    /// many open files in system") and removed everything at the next try, and a removal that
+    /// fails holds the account and taints the host for good. Every failure is tried again,
+    /// whatever its error: the removal names its failures in words, not by error number, and
+    /// trying again is the same walk over what is left (a home already gone is no error), so
+    /// it changes nothing else. A failure that lasts, such as a filesystem that stays busy,
+    /// fails every round, and the last failure holds the account at [`Step::Home`] as one
+    /// failure did before. Each failure followed by another round is logged.
+    fn remove_home(&self, name: &str, uid: u32) -> Result<(), Failure> {
+        let home = self.settings.homes.join(name);
+        let mut round = 1;
+        loop {
+            let removed = mounts::unmount_in(&*self.os, &home)
+                .and_then(|()| tree::remove_named(&home, uid).map_err(|why| why.to_string()));
+            match removed {
+                Ok(_) => return Ok(()),
+                Err(why) if round < HOME_ROUNDS => {
+                    tracing::warn!(
+                        "removing the home of {name} failed (round {round} of {HOME_ROUNDS}): \
+                         {why}; trying again"
+                    );
+                    self.host.pause();
+                    round += 1;
+                }
+                Err(why) => return Err(Failure::new(Step::Home, why)),
+            }
+        }
     }
 
     /// Deletes the record `name`, asking the directory at most [`DELETE_ROUNDS`] times with a

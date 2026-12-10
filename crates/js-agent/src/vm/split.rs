@@ -1,8 +1,11 @@
 //! [`WithVms`]: the agent's runtime with VM runs beside it. A run whose spec carries the
 //! VM kind ([`label::KIND`]) goes to the [`VmRuntime`]; every other run, and every
-//! question about the host, goes to the runtime the agent had without VMs.
+//! question about the host, goes to the runtime the agent had without VMs. The questions of a
+//! run's file system (`resolve_fs`, `assemble_fs`, `discard_fs`) name a run before the run
+//! exists, so the lifecycle first says which runs are VM runs ([`Runtime::vm_run`]): theirs go
+//! to the VM runtime, every other run's to the other runtime.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -21,17 +24,33 @@ use crate::lifecycle::{
 pub struct WithVms {
     vms: VmRuntime,
     other: Box<dyn Runtime>,
+    /// The runs the lifecycle said are VM runs ([`Runtime::vm_run`]), until their file
+    /// systems are discarded.
+    vm_runs: BTreeSet<String>,
 }
 
 impl WithVms {
     /// `other`, with VM runs going to `vms`.
     pub fn new(vms: VmRuntime, other: Box<dyn Runtime>) -> Self {
-        Self { vms, other }
+        Self {
+            vms,
+            other,
+            vm_runs: BTreeSet::new(),
+        }
     }
 
     /// The runtime that owns the run `id`.
     fn owner(&mut self, id: &RunHandle) -> &mut dyn Runtime {
         match self.vms.holds(id) {
+            true => &mut self.vms,
+            false => self.other.as_mut(),
+        }
+    }
+
+    /// The runtime that prepares the file system of the run `run_id`: the VM runtime for a
+    /// run the lifecycle said is a VM run.
+    fn fs_owner(&mut self, run_id: &str) -> &mut dyn Runtime {
+        match self.vm_runs.contains(run_id) {
             true => &mut self.vms,
             false => self.other.as_mut(),
         }
@@ -133,7 +152,7 @@ impl Runtime for WithVms {
         self.owner(id).outputs_report(id)
     }
 
-    /// The other runtime's: a VM start has no mount of a host path.
+    /// The other runtime's: the VM runtime takes no host path as a target of its own.
     fn owns_host_path(&self, path: &str) -> bool {
         self.other.owns_host_path(path)
     }
@@ -206,9 +225,25 @@ impl Runtime for WithVms {
         self.other.check_native_egress(native)
     }
 
-    /// The other runtime's: a VM start with layers or mounts is refused at admission.
+    /// The other runtime's: the VM runtime gives no layers, and answers for its mounts in
+    /// [`Runtime::vm_mounts`].
     fn layered_rootfs(&self) -> bool {
         self.other.layered_rootfs()
+    }
+
+    /// The VM runtime's: whether its platform has mounts.
+    fn vm_mounts(&self) -> bool {
+        self.vms.vm_mounts()
+    }
+
+    fn vm_run(&mut self, run_id: &str) {
+        self.vm_runs.insert(run_id.to_owned());
+    }
+
+    /// The other runtime's: the ids are its containers' (the VM runtime was given them when
+    /// it was made).
+    fn container_ids(&self) -> Option<(u32, u32)> {
+        self.other.container_ids()
     }
 
     fn check_layer_image(&self, image: &str) -> Result<(), String> {
@@ -220,35 +255,36 @@ impl Runtime for WithVms {
     }
 
     fn resolve_fs(&mut self, run_id: &str, image: &str, fs: &JobFs, now_ms: u64) -> FsPrepared {
-        self.other.resolve_fs(run_id, image, fs, now_ms)
+        self.fs_owner(run_id).resolve_fs(run_id, image, fs, now_ms)
     }
 
     fn assemble_fs(&mut self, run_id: &str, now_ms: u64) -> FsPrepared {
-        self.other.assemble_fs(run_id, now_ms)
+        self.fs_owner(run_id).assemble_fs(run_id, now_ms)
     }
 
-    /// The other runtime's, for every run: a VM run's file system is never prepared, and
-    /// the other runtime holds nothing of it.
+    /// The run's owner's, and the run is no VM run any more: the lifecycle discards a run's
+    /// file system at every cleanup of its directories, before they are removed.
     fn discard_fs(&mut self, run_id: &str) -> Result<(), RuntimeError> {
-        self.other.discard_fs(run_id)
+        let discarded = self.fs_owner(run_id).discard_fs(run_id);
+        self.vm_runs.remove(run_id);
+        discarded
     }
 
     fn mounts_of(&self, run_id: &str) -> Option<PathBuf> {
         self.other.mounts_of(run_id)
     }
 
-    /// The other runtime's: the mount roots are its, and a VM run mounts none.
+    /// The other runtime's: the VM runtime keeps no record of roots that are not ready.
     fn gone_roots(&mut self, now_ms: u64) -> BTreeMap<String, String> {
         self.other.gone_roots(now_ms)
     }
 
-    /// The other runtime's: the mount roots are its, and a VM run mounts none.
+    /// The other runtime's, for the same reason.
     fn served_roots(&self) -> Vec<String> {
         self.other.served_roots()
     }
 
-    /// The other runtime's: a VM run has no input of the host, and the other runtime
-    /// holds none of it.
+    /// The other runtime's: the VM runtime keeps no failure of a run's inputs.
     fn input_failure(&self, id: &RunHandle) -> Option<String> {
         self.other.input_failure(id)
     }

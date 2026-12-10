@@ -11,7 +11,9 @@ use js_agent::vm::{NoVmSlot, VM_SLOTS, VmPlatform, VmRuntime};
 use js_agent_wire::limits::{MAX_LOG_STREAM_LEN, MAX_WALL_MS};
 use js_agent_wire::{LogTail, NativeSpec, NetworkLevel, refusal};
 use js_vm_lease::fake::{Call, FakeDriver};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, Step, VmDriver, VmError, VmMount, VmName, VmSize,
+};
 
 use super::{ended, runtime, spec, vm};
 
@@ -72,7 +74,8 @@ fn a_run_clones_boots_execs_collects_and_destroys_in_that_order() {
                     cpus: 2,
                     memory_mib: 1025
                 },
-                None
+                None,
+                Vec::new()
             ),
             Call::WaitReady(one.clone()),
             Call::Exec(
@@ -81,9 +84,10 @@ fn a_run_clones_boots_execs_collects_and_destroys_in_that_order() {
                     argv: vec!["make".to_owned(), "all".to_owned()],
                     env: vec![("LANG".to_owned(), "C".to_owned())],
                     timeout_ms: MAX_WALL_MS,
+                    outputs: Vec::new(),
                 }
             ),
-            Call::Collect(one.clone(), MAX_LOG_STREAM_LEN),
+            Call::Collect(one.clone(), MAX_LOG_STREAM_LEN, None),
             Call::Stop(one.clone()),
             Call::Destroy(one),
         ]
@@ -309,8 +313,14 @@ impl VmDriver for Wrapped {
         }
         self.inner.clone_base(vm)
     }
-    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
-        self.inner.boot(vm, size, cgroup)
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        cgroup: Option<&Path>,
+        mounts: &[VmMount],
+    ) -> Result<(), VmError> {
+        self.inner.boot(vm, size, cgroup, mounts)
     }
     fn wait_ready(&self, vm: &VmName) -> Result<(), VmError> {
         self.inner.wait_ready(vm)
@@ -322,8 +332,13 @@ impl VmDriver for Wrapped {
     fn kill(&self, vm: &VmName) {
         self.inner.kill(vm);
     }
-    fn collect(&self, vm: &VmName, tail: usize) -> Result<Collected, VmError> {
-        self.inner.collect(vm, tail)
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail: usize,
+        copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError> {
+        self.inner.collect(vm, tail, copy)
     }
     fn stop(&self, vm: &VmName) -> Result<(), VmError> {
         self.inner.stop(vm)
@@ -543,6 +558,7 @@ fn sized() -> VmPlatform {
         min_guest_mib: 256,
         cgroups: None,
         store: None,
+        mounts: None,
     }
 }
 
@@ -562,7 +578,7 @@ fn booted_with(platform: VmPlatform, memory_bytes: u64) -> Result<u64, String> {
         Ok(id) => {
             driver.wait_for(&vm("run-1"), Step::Boot);
             let size = driver.calls().into_iter().find_map(|call| match call {
-                Call::Boot(_, size, _) => Some(size.memory_mib),
+                Call::Boot(_, size, ..) => Some(size.memory_mib),
                 _ => None,
             });
             let _ = ended(&mut rt, &driver, &id);

@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use crate::{
+    Collected, ExecEnd, ExecRequest, OutputCopied, OutputCopy, Step, VmDriver, VmError, VmMount,
+    VmName, VmSize,
+};
 
 /// How long a wait of the fake lasts before it gives up: far above any test, so it ends a
 /// test that would otherwise hang, and never decides one that passes.
@@ -23,16 +26,16 @@ pub const HANG_GUARD: Duration = Duration::from_secs(120);
 pub enum Call {
     /// [`VmDriver::clone_base`].
     Clone(VmName),
-    /// [`VmDriver::boot`], with the size and the cgroup directory.
-    Boot(VmName, VmSize, Option<PathBuf>),
+    /// [`VmDriver::boot`], with the size, the cgroup directory and the mounts.
+    Boot(VmName, VmSize, Option<PathBuf>, Vec<VmMount>),
     /// [`VmDriver::wait_ready`].
     WaitReady(VmName),
     /// [`VmDriver::run_command`], with the request.
     Exec(VmName, ExecRequest),
     /// [`VmDriver::kill`].
     Kill(VmName),
-    /// [`VmDriver::collect`], with the bytes asked for.
-    Collect(VmName, usize),
+    /// [`VmDriver::collect`], with the bytes asked for and the outputs to copy.
+    Collect(VmName, usize, Option<OutputCopy>),
     /// [`VmDriver::stop`].
     Stop(VmName),
     /// [`VmDriver::destroy`].
@@ -66,7 +69,7 @@ impl Call {
             | Self::WaitReady(vm)
             | Self::Exec(vm, _)
             | Self::Kill(vm)
-            | Self::Collect(vm, _)
+            | Self::Collect(vm, ..)
             | Self::Stop(vm)
             | Self::Destroy(vm) => Some(vm),
             Self::Leftovers => None,
@@ -92,6 +95,8 @@ struct State {
     killed: BTreeSet<VmName>,
     end: Option<ExecEnd>,
     output: Collected,
+    /// The outputs whose copy fails, with why.
+    copy_fails: Vec<(String, String)>,
     /// The VMs booted and not yet destroyed, and the most there were at once.
     live: BTreeSet<VmName>,
     peak: usize,
@@ -131,8 +136,19 @@ impl FakeDriver {
                 stdout: stdout.as_bytes().to_vec(),
                 stderr: stderr.as_bytes().to_vec(),
                 truncated: false,
+                outputs: Vec::new(),
             };
         }
+        self
+    }
+
+    /// The same, whose collect reports the copy of the output `path` failed, for `why`;
+    /// every other output it is asked to copy it reports copied.
+    #[must_use]
+    pub fn failing_copy(self, path: &str, why: &str) -> Self {
+        self.lock()
+            .copy_fails
+            .push((path.to_owned(), why.to_owned()));
         self
     }
 
@@ -271,8 +287,15 @@ impl VmDriver for FakeDriver {
         }
     }
 
-    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError> {
-        self.record(Call::Boot(vm.clone(), size, cgroup.map(Path::to_path_buf)))?;
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        cgroup: Option<&Path>,
+        mounts: &[VmMount],
+    ) -> Result<(), VmError> {
+        let cgroup = cgroup.map(Path::to_path_buf);
+        self.record(Call::Boot(vm.clone(), size, cgroup, mounts.to_vec()))?;
         let mut state = self.lock();
         state.live.insert(vm.clone());
         state.peak = state.peak.max(state.live.len());
@@ -316,15 +339,35 @@ impl VmDriver for FakeDriver {
         self.changed.notify_all();
     }
 
-    fn collect(&self, vm: &VmName, tail_bytes: usize) -> Result<Collected, VmError> {
-        self.record(Call::Collect(vm.clone(), tail_bytes))?;
+    /// Copies nothing: each output of `copy` is reported copied, but those
+    /// [`FakeDriver::failing_copy`] names, which are reported failed with its words.
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail_bytes: usize,
+        copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError> {
+        self.record(Call::Collect(vm.clone(), tail_bytes, copy.cloned()))?;
         let state = self.lock();
         let end = |bytes: &[u8]| bytes[bytes.len().saturating_sub(tail_bytes)..].to_vec();
         let (stdout, stderr) = (&state.output.stdout, &state.output.stderr);
+        let asked = copy.map_or(&[][..], |copy| copy.outputs.as_slice());
+        let outputs = asked
+            .iter()
+            .map(|path| OutputCopied {
+                path: path.clone(),
+                error: state
+                    .copy_fails
+                    .iter()
+                    .find(|(failing, _)| failing == path)
+                    .map(|(_, why)| why.clone()),
+            })
+            .collect();
         Ok(Collected {
             stdout: end(stdout),
             stderr: end(stderr),
             truncated: stdout.len().max(stderr.len()) > tail_bytes,
+            outputs,
         })
     }
 

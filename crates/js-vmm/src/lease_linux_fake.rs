@@ -1,6 +1,7 @@
 //! A scripted [`VmHost`] for the tests of the Linux driver: it records every call in order,
 //! starts no process, and lets a test decide what the jailer leaves, whether Firecracker
-//! runs and which removal fails.
+//! runs and which removal fails. It runs the work given to [`VmHost::with_fs_ids`] on the
+//! caller's thread with the caller's ids, and records which ids were asked for.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,11 @@ pub enum Ev {
     Token,
     /// `mkfs_ext4`: the image and the directory it is filled from.
     Mkfs(PathBuf, Option<PathBuf>),
+    /// `mkfs_ext4` with an inode count, right after its [`Ev::Mkfs`]: the image and the
+    /// count.
+    MkfsInodes(PathBuf, u64),
+    /// `with_fs_ids`: the ids the work was to run with.
+    FsIds(VmUser),
     /// `chown`.
     Chown(PathBuf),
     /// `start_jailer`.
@@ -76,6 +82,8 @@ pub struct Script {
     pub ours_unreadable: bool,
     /// A `chown` of a path ending with this fails.
     pub chown_fails: Option<&'static str>,
+    /// Whether `with_fs_ids` of these ids fails without running the work; `None` for none.
+    pub fs_ids_fail: Option<VmUser>,
 }
 
 /// The fake host.
@@ -86,6 +94,9 @@ pub struct FakeHost {
     pub script: Mutex<Script>,
     /// The clock: it moves only when something pauses.
     pub clock: Arc<FakeClock>,
+    /// For each `mkfs_ext4` of a directory, the image and the names the directory held at
+    /// that moment, sorted.
+    pub filled: Mutex<Vec<(PathBuf, Vec<String>)>>,
     killed: Mutex<bool>,
 }
 
@@ -109,8 +120,10 @@ impl FakeHost {
                 theirs_unreadable: false,
                 ours_unreadable: false,
                 chown_fails: None,
+                fs_ids_fail: None,
             }),
             clock: Arc::new(FakeClock::default()),
+            filled: Mutex::new(Vec::new()),
             killed: Mutex::new(false),
         }
     }
@@ -201,10 +214,26 @@ impl VmHost for FakeHost {
         Ok(())
     }
 
-    fn mkfs_ext4(&self, image: &Path, from: Option<&Path>) -> Result<(), String> {
+    fn mkfs_ext4(
+        &self,
+        image: &Path,
+        from: Option<&Path>,
+        inodes: Option<u64>,
+    ) -> Result<(), String> {
         self.note(Ev::Mkfs(image.to_owned(), from.map(Path::to_owned)));
+        if let Some(inodes) = inodes {
+            self.note(Ev::MkfsInodes(image.to_owned(), inodes));
+        }
         // The real tool needs the image to exist.
         std::fs::metadata(image).expect("the image of a mkfs exists");
+        if let Some(from) = from {
+            let mut names: Vec<String> = std::fs::read_dir(from)
+                .expect("the directory of a mkfs exists")
+                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            lock(&self.filled).push((image.to_owned(), names));
+        }
         match lock(&self.script).mkfs_fails {
             Some(end) if image.ends_with(end) => Err("mkfs refused".to_owned()),
             _ => Ok(()),
@@ -230,6 +259,14 @@ impl VmHost for FakeHost {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
         }
         std::fs::remove_dir_all(path)
+    }
+
+    fn with_fs_ids<R: Send>(&self, ids: VmUser, f: impl FnOnce() -> R + Send) -> io::Result<R> {
+        self.note(Ev::FsIds(ids));
+        if lock(&self.script).fs_ids_fail == Some(ids) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        }
+        Ok(f())
     }
 
     fn token(&self) -> io::Result<[u8; TOKEN_LEN]> {

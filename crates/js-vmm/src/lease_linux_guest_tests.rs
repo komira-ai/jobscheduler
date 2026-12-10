@@ -10,27 +10,30 @@ use super::*;
 
 /// The guest end of the vsock socket: connects (the driver's listener holds the
 /// connection until `wait_ready` accepts it) and hands the stream to `script`.
-fn spawn_guest(r: &Rig, script: impl FnOnce(UnixStream) + Send + 'static) -> JoinHandle<()> {
+pub(super) fn spawn_guest(
+    r: &Rig,
+    script: impl FnOnce(UnixStream) + Send + 'static,
+) -> JoinHandle<()> {
     let stream = UnixStream::connect(r.layout().root_file("v.sock_5002")).expect("connect");
     std::thread::spawn(move || script(stream))
 }
 
-fn recv(stream: &mut UnixStream) -> HostMsg {
+pub(super) fn recv(stream: &mut UnixStream) -> HostMsg {
     HostMsg::decode(&read_frame(stream).expect("frame")).expect("host message")
 }
 
-fn send(stream: &mut UnixStream, msg: &GuestMsg) {
+pub(super) fn send(stream: &mut UnixStream, msg: &GuestMsg) {
     write_frame(stream, &msg.encode()).expect("send");
 }
 
-fn ready() -> GuestMsg {
+pub(super) fn ready() -> GuestMsg {
     GuestMsg::Ready {
         version: VERSION,
         session: "Test".to_owned(),
     }
 }
 
-fn exited(end: End) -> GuestMsg {
+pub(super) fn exited(end: End) -> GuestMsg {
     GuestMsg::Exited(Exit {
         end,
         usage: Usage::default(),

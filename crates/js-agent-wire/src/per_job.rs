@@ -15,7 +15,7 @@
 //! because every previous release sends and reads them; an agent of this release sends them
 //! empty.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use js_types::{Arch, JobNetwork, Os, PortMap};
 use serde::{Deserialize, Serialize};
@@ -349,6 +349,16 @@ pub struct JobStartSpec {
     /// that predates the field ignores it, and its providers then see no class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub principal: Option<PrincipalClass>,
+    /// The files a VM start (kind `vm`) declares as its outputs, as absolute guest paths
+    /// (`/work/.kbf-out/pack`): the agent copies each that lies below the target of the
+    /// start's one read-write mount into that mount's host directory once the guest has
+    /// ended, and records the finding `outputs-failed` for each it could not copy. At most
+    /// [`limits::MAX_VM_OUTPUTS`], each a path in normal form, none twice; left out when
+    /// there are none. Valid only on a start of kind `vm` (any other is refused
+    /// `invalid-job` naming `vm_outputs`). An agent that predates the field ignores it and
+    /// copies nothing, so a server sends it only to a host that reports `vm-mounts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vm_outputs: Vec<String>,
 }
 
 impl JobStartSpec {
@@ -356,7 +366,8 @@ impl JobStartSpec {
     /// formed, the command, the environment, the files, the booked resources, the wall
     /// limit, the declared ports, the layers, mounts and host ports
     /// ([`crate::rootfs`]), that a host start asks for no FUSE device, that a start asks for
-    /// one FUSE mode at most, and the Xcode build. The server calls
+    /// one FUSE mode at most, the Xcode build, and the declared outputs of a VM start. The
+    /// server calls
     /// it before it sends a start and the agent before
     /// it acts on one, together with [`JobStartSpec::require_pinned`]. It does not look at
     /// `log_sink`: a sink never refuses a start ([`JobStartSpec::log_sink_checked`]).
@@ -405,6 +416,7 @@ impl JobStartSpec {
         if self.fuse_device & (self.fuse | (self.isolation == Isolation::Host)) {
             return Err(at.field("fuse_device").fail(Rule::Inconsistent));
         }
+        self.check_vm_outputs(at)?;
         if let Some(build) = &self.xcode {
             check::token(
                 at.field("xcode"),
@@ -412,6 +424,28 @@ impl JobStartSpec {
                 limits::MAX_XCODE_BUILD_LEN,
                 check::ident_byte,
             )?;
+        }
+        Ok(())
+    }
+
+    /// The declared outputs of a VM start: at most [`limits::MAX_VM_OUTPUTS`] (`vm_outputs`,
+    /// `invalid-job`), only on a start of kind `vm`, each as [`js_types::path::absolute`] has
+    /// it and none twice.
+    fn check_vm_outputs(&self, at: At) -> Result<(), ValidationError> {
+        if self.vm_outputs.is_empty() {
+            return Ok(());
+        }
+        let field = at.field("vm_outputs");
+        if self.kind != StartKind::Vm {
+            return Err(field.fail(Rule::Inconsistent));
+        }
+        check::count(field, self.vm_outputs.len(), limits::MAX_VM_OUTPUTS)?;
+        let mut seen = BTreeSet::new();
+        for output in &self.vm_outputs {
+            check::path(field, js_types::path::absolute(output))?;
+            if !seen.insert(output) {
+                return Err(field.fail(Rule::Duplicate));
+            }
         }
         Ok(())
     }

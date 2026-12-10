@@ -197,7 +197,8 @@ impl JobFiles {
 
 /// What a VM job (`runtime = vm`, `docs/design/vm-leases-linux.md`, section 1.1) asks of its VM
 /// beyond the job's own fields: the guest image it boots, and the guest paths to copy out of the
-/// VM after it stops (recorded; no output is copied yet). Its CPUs are its `cpu_millis` rounded up to whole CPUs, and its memory is
+/// VM after it stops (sent in the start's `vm_outputs`; the agent copies each into the job's
+/// read-write mount). Its CPUs are its `cpu_millis` rounded up to whole CPUs, and its memory is
 /// its `memory_bytes`, the whole booking; its command and arguments are the job's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmJob {

@@ -2,7 +2,8 @@
 //! `vm.slots`, `vm.max_cpus` and `vm.max_mem_gib`.
 
 use js_caps::{
-    FromPlatformError, NodeCaps, REPORT_ONLY_KEYS, ReportError, Request, RequestError, Unmet,
+    FLAG_SET, FromPlatformError, NodeCaps, REPORT_ONLY_KEYS, ReportError, Request, RequestError,
+    Unmet, VM_MOUNTS,
 };
 
 /// Two recipe digests, as `sha256:<hex>`.
@@ -215,4 +216,13 @@ fn report_only_keys_are_whole_numbers_once_in_a_report() {
             "{key}"
         );
     }
+}
+
+/// Asserts that the key a Linux agent reports when its VMs take a start's mounts is spelled
+/// `vm-mounts`, and that its value is the flag's `true`. Catches a key renamed on one side of
+/// the wire, which would leave every host without the capability the server looks for.
+#[test]
+fn the_vm_mounts_key_is_spelled_as_the_agent_reports_it() {
+    assert_eq!(VM_MOUNTS, "vm-mounts");
+    assert_eq!(FLAG_SET, "true");
 }

@@ -73,6 +73,7 @@ fn lease() -> LeaseDirs {
 
 fn run(pids: Option<u64>, files: Option<PathBuf>) -> RunSpec {
     RunSpec {
+        vm_outputs: Vec::new(),
         run_id: "r1".to_owned(),
         body: Body::Container {
             image: "registry.example/job:1".to_owned(),

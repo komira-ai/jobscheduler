@@ -77,6 +77,7 @@ pub fn waiting_job_start(job_id: &str, allocation: &str) -> Command {
 
 fn job_start_of(job_id: &str, allocation: &str, image: &str) -> Command {
     Command::JobStart(Box::new(JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.to_owned(),

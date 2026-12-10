@@ -476,6 +476,7 @@ pub(super) fn job_start(job_id: &str, env: &[(&str, &str)]) -> Command {
 /// The body of [`job_start`].
 fn job_start_spec(job_id: &str, env: &[(&str, &str)]) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.to_owned(),

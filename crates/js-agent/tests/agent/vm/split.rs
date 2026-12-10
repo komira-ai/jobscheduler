@@ -10,7 +10,8 @@ use js_agent::lifecycle::{
 };
 use js_agent::vm::{VmRuntime, WithVms};
 use js_agent_wire::{
-    JobUsage, LogReport, LogTail, MemorySeries, NativeSpec, NetworkLevel, PortRange, refusal,
+    JobUsage, LogReport, LogTail, MemorySeries, MountMode, NativeSpec, NetworkLevel, PortRange,
+    refusal,
 };
 use js_vm_lease::fake::FakeDriver;
 use js_vm_lease::{ExecEnd, Step};
@@ -18,7 +19,9 @@ use js_vm_lease::{ExecEnd, Step};
 use super::super::lifecycle::deferring::{Deferring, lease};
 use super::super::lifecycle::fake::{FakeRuntime, Log, ManualClock};
 use super::super::lifecycle::providers_unread::{Unread, unread};
+use super::mount_rig::{FakeDirs, fs_of, mount, platform, roots_in, settled};
 use super::{ended, spec, vm};
+use crate::support::Scratch;
 
 /// A grace far above what a fake guest takes to end its command once killed.
 const GRACE: Duration = Duration::from_secs(120);
@@ -410,4 +413,44 @@ fn a_memory_series_is_the_answer_of_the_runtime_that_holds_the_run() {
     fake.report_memory_series("run-plain", series.clone());
     assert_eq!(with.memory_series(&on_host), Some(series));
     assert_eq!(with.memory_series(&in_vm), None);
+}
+
+/// Asserts the router's answers for a VM start's mounts: whether VMs take mounts is the VM
+/// runtime's answer (a Mac's does not, a host with mounts does), the container ids of the
+/// outputs are the other runtime's, and the file system of a run the lifecycle named a VM run
+/// is looked up by the VM runtime (the other runtime never hears of it) while another run's is
+/// the other runtime's, until the VM run's file system is discarded, when the run is no VM run
+/// any more. Catches a router that answers `vm_mounts` for the container runtime, a VM run's
+/// host paths looked up by the container runtime, and a discarded run still sent to the VM
+/// runtime.
+#[test]
+fn a_vm_runs_file_system_is_the_vm_runtimes_until_it_is_discarded() {
+    let dir = Scratch::new("vm-split-mounts");
+    let roots = roots_in(&dir);
+    let dirs = FakeDirs::new();
+    let fake = FakeRuntime::new(&Log::default(), &ManualClock::default());
+    fake.give_layers();
+    let driver = Arc::new(FakeDriver::new());
+    let vms = VmRuntime::with_host_dirs(driver.clone(), platform(&roots), dirs.clone());
+    let mut with = WithVms::new(vms, Box::new(fake.clone()));
+    assert!(with.vm_mounts());
+    assert!(!split(&driver).0.vm_mounts());
+    assert_eq!(with.container_ids(), None);
+    fake.give_container_ids((7, 8));
+    assert_eq!(with.container_ids(), Some((7, 8)));
+
+    let tree = format!("{}/tree", dir.path("data").display());
+    let fs = fs_of(vec![mount(&tree, "/work/t", MountMode::ReadOnly)]);
+    with.vm_run("vm-1");
+    with.vm_run("vm-1");
+    assert_eq!(settled(&mut with, "vm-1", &fs, 0), FsPrepared::Ready);
+    assert_eq!(with.assemble_fs("vm-1", 0), FsPrepared::Ready);
+    assert_eq!((dirs.opened().len(), fake.looked_up("vm-1")), (1, None));
+    assert_eq!(with.resolve_fs("ct-1", "", &fs, 0), FsPrepared::Ready);
+    assert_eq!(dirs.opened().len(), 1);
+    assert_eq!(fake.looked_up("ct-1"), Some(fs.clone()));
+    assert_eq!(with.discard_fs("vm-1"), Ok(()));
+    assert_eq!(with.resolve_fs("vm-1", "", &fs, 0), FsPrepared::Ready);
+    assert_eq!(dirs.opened().len(), 1);
+    assert_eq!(fake.looked_up("vm-1"), Some(fs));
 }

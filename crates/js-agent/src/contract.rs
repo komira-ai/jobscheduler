@@ -97,9 +97,13 @@
 //!   collected. An agent from before the field ignores it and runs the job with every mount
 //!   denied, so a server sends the field only to a host that reports it. An operator cannot
 //!   set it.
+//! - `vm-mounts` is `true` for a Linux agent whose VM backend is on: its VM starts take
+//!   read-only mounts as disks of the guest and one read-write mount that receives the declared
+//!   outputs. A Mac agent reports none. An operator cannot set it.
 //! - `mount-provider.<name>` is `true` for each node-local mount provider the agent was
-//!   given (`--mount-provider`), where it reports `layered-rootfs` (a provider's tree is a
-//!   layer or a mount of the job): a crun agent whose kernel has the calls, and a native
+//!   given (`--mount-provider`), where it reports `layered-rootfs` or `vm-mounts` (a provider's
+//!   tree is a layer or a mount of the job): a crun agent whose kernel has the calls, a Linux agent
+//!   whose VM backend is on, and a native
 //!   agent, which takes a provider's tree as a read-only mount only. A server sends a job that names a provider only to a
 //!   host that reports it. An operator cannot set it (`js_caps::is_mount_provider_key`).
 
@@ -159,12 +163,12 @@ pub(crate) fn report_layered(hello: &mut Hello, layered: bool) {
 }
 
 /// Puts `mount-provider.<name>` into `hello` for each provider the agent was given
-/// (`--mount-provider`), where it reports `layered-rootfs` (`layered`: the crun runtime when
-/// the kernel has the calls, the native runtime always): a provider's tree is a layer or a
-/// mount of the job, which a host that gives neither cannot give, so a server never places a
-/// job that names the provider there.
-pub(crate) fn report_mount_providers(hello: &mut Hello, providers: &MountProviders, layered: bool) {
-    if layered {
+/// (`--mount-provider`), where it reports `layered-rootfs` or `vm-mounts` (`mounts`: the crun
+/// runtime when the kernel has the calls, a Linux agent whose VM backend is on, the native
+/// runtime always): a provider's tree is a layer or a mount of the job, which a host that
+/// gives neither cannot give, so a server never places a job that names the provider there.
+pub(crate) fn report_mount_providers(hello: &mut Hello, providers: &MountProviders, mounts: bool) {
+    if mounts {
         for (name, _, _) in providers.sockets() {
             hello
                 .capabilities

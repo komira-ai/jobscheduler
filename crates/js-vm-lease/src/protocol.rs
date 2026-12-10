@@ -14,7 +14,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Collected, ExecEnd, ExecRequest, VmDriver, VmError, VmName, VmSize};
+use crate::{
+    Collected, ExecEnd, ExecRequest, OutputCopy, VmDriver, VmError, VmMount, VmName, VmSize,
+};
 
 /// A call of [`VmDriver`], as one line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,10 @@ pub enum Request {
         /// line without it is a boot without a cgroup.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cgroup: Option<PathBuf>,
+        /// The job's mounts, absent when it has none. A line without them is a boot with
+        /// no mounts.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mounts: Vec<VmMount>,
     },
     /// [`VmDriver::wait_ready`].
     WaitReady {
@@ -59,6 +65,10 @@ pub enum Request {
         vm: VmName,
         /// The most bytes of each stream.
         tail_bytes: usize,
+        /// The outputs to copy into the put mount, absent when there are none. A line
+        /// without it copies nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copy: Option<OutputCopy>,
     },
     /// [`VmDriver::stop`].
     Stop {
@@ -118,18 +128,23 @@ fn answer(driver: &dyn VmDriver, request: Request) -> Reply {
     let done = |()| Reply::Done;
     match request {
         Request::Clone { vm } => reply_of(driver.clone_base(&vm), done),
-        Request::Boot { vm, size, cgroup } => {
-            reply_of(driver.boot(&vm, size, cgroup.as_deref()), done)
-        }
+        Request::Boot {
+            vm,
+            size,
+            cgroup,
+            mounts,
+        } => reply_of(driver.boot(&vm, size, cgroup.as_deref(), &mounts), done),
         Request::WaitReady { vm } => reply_of(driver.wait_ready(&vm), done),
         Request::RunCommand { vm, request } => reply_of(driver.run_command(&vm, &request), |end| {
             Reply::Ended { end }
         }),
-        Request::Collect { vm, tail_bytes } => {
-            reply_of(driver.collect(&vm, tail_bytes), |output| Reply::Collected {
-                output,
-            })
-        }
+        Request::Collect {
+            vm,
+            tail_bytes,
+            copy,
+        } => reply_of(driver.collect(&vm, tail_bytes, copy.as_ref()), |output| {
+            Reply::Collected { output }
+        }),
         Request::Stop { vm } => reply_of(driver.stop(&vm), done),
         Request::Destroy { vm } => reply_of(driver.destroy(&vm), done),
         Request::Leftovers => reply_of(driver.leftovers(), |names| Reply::Names { names }),

@@ -388,6 +388,7 @@ fn three_sources_that_fail_together_give_one_line_that_counts_the_others() {
         providers.always("tier", &mount("j1", index), full());
     }
     let spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![
             provided_mount("k2", "/opt/sdk", MountMode::ReadOnly),
             provided_mount("k3", "/opt/data", MountMode::ReadOnly),

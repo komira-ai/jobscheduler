@@ -16,6 +16,7 @@ const IMAGE: &str =
 /// A job start with its required fields and the Xcode `xcode`.
 fn start(xcode: Option<&str>) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: "job-1".into(),

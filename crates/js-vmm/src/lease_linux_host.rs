@@ -2,7 +2,9 @@
 //! and the real implementation of it.
 //!
 //! [`VmHost`] holds the calls that start or end a process, change a file's owner, move the
-//! helper between cgroups or make a file system. Plain file work under the store (making
+//! helper between cgroups, make a file system, or run work with other file-system ids (the
+//! reads of the outputs disk as the VM user and the writes into the put mount as its owner
+//! ids). Plain file work under the store (making
 //! directories and sparse files, hard links, writing `vm.json`) is done by the driver
 //! itself. A test drives the driver over a fake host and never starts a process.
 //!
@@ -93,12 +95,20 @@ pub trait VmHost: Send + Sync {
     fn enter_cgroup(&self, dir: &Path) -> io::Result<()>;
 
     /// Makes `image`, an existing file, an ext4 file system: empty, or holding a copy of
-    /// the directory `from` when given (`mkfs.ext4 -d`, which needs no mount).
+    /// the directory `from` when given (`mkfs.ext4 -d`, which needs no mount). With
+    /// `inodes` the file system has at least that many inodes, 4 KiB blocks and no
+    /// journal: the image of a tree the guest only reads, which `mkfs.ext4`'s own count of
+    /// inodes (from its size) may be too small for.
     ///
     /// # Errors
     ///
     /// The tool failed; its own text is the error.
-    fn mkfs_ext4(&self, image: &Path, from: Option<&Path>) -> Result<(), String>;
+    fn mkfs_ext4(
+        &self,
+        image: &Path,
+        from: Option<&Path>,
+        inodes: Option<u64>,
+    ) -> Result<(), String>;
 
     /// Makes `path` owned by `user` and its group.
     ///
@@ -114,6 +124,16 @@ pub trait VmHost: Send + Sync {
     ///
     /// Something could not be removed.
     fn remove_tree(&self, path: &Path) -> io::Result<()>;
+
+    /// Runs `f` with the file-system user and group ids of the thread that runs it set to
+    /// `ids`, which are what the kernel checks and gives to the files it opens and makes
+    /// (`setfsuid`), and returns what `f` returns. A driver whose process is root runs the
+    /// reads and writes of an untrusted disk's files this way.
+    ///
+    /// # Errors
+    ///
+    /// The ids could not be set; `f` did not run.
+    fn with_fs_ids<R: Send>(&self, ids: VmUser, f: impl FnOnce() -> R + Send) -> io::Result<R>;
 
     /// A fresh token from a random source.
     ///
@@ -153,11 +173,17 @@ pub fn is_firecracker(comm: &str) -> bool {
     comm.trim_end() == FIRECRACKER_COMM
 }
 
-/// The command line of `mkfs.ext4` for `image`: forced and quiet, with a copy of the
-/// directory `from` when given.
+/// The command line of `mkfs.ext4` for `image`: forced and quiet, with `inodes` inodes of
+/// 4 KiB blocks and no journal when given, and with a copy of the directory `from` when
+/// given.
 #[must_use]
-pub fn mkfs_args(image: &Path, from: Option<&Path>) -> Vec<OsString> {
+pub fn mkfs_args(image: &Path, from: Option<&Path>, inodes: Option<u64>) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["-F".into(), "-q".into()];
+    if let Some(inodes) = inodes {
+        args.extend(["-b", "4096", "-O", "^has_journal"].map(OsString::from));
+        args.push("-N".into());
+        args.push(inodes.to_string().into());
+    }
     if let Some(from) = from {
         args.push("-d".into());
         args.push(from.into());
@@ -209,6 +235,28 @@ impl RealVmHost {
         let comm = std::fs::read_to_string(dir.join("comm")).ok()?;
         let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
         (is_firecracker(&comm) && !is_zombie(&stat)).then_some(fd)
+    }
+}
+
+/// Sets the file-system group id and then the user id of the calling thread to `ids`.
+/// `setfsuid` cannot say that it failed, so each id is read back (an id of `-1` changes
+/// nothing and returns the current one).
+fn set_fs_ids(ids: VmUser) -> io::Result<()> {
+    use nix::unistd::{Gid, Uid, setfsgid, setfsuid};
+    setfsgid(Gid::from_raw(ids.gid));
+    let gid = setfsgid(Gid::from_raw(u32::MAX)).as_raw();
+    setfsuid(Uid::from_raw(ids.uid));
+    let uid = setfsuid(Uid::from_raw(u32::MAX)).as_raw();
+    match (gid == ids.gid, uid == ids.uid) {
+        (true, true) => Ok(()),
+        (false, _) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("setfsgid({}) was refused", ids.gid),
+        )),
+        (true, false) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("setfsuid({}) was refused", ids.uid),
+        )),
     }
 }
 
@@ -274,9 +322,14 @@ impl VmHost for RealVmHost {
             .write_all(b"0")
     }
 
-    fn mkfs_ext4(&self, image: &Path, from: Option<&Path>) -> Result<(), String> {
+    fn mkfs_ext4(
+        &self,
+        image: &Path,
+        from: Option<&Path>,
+        inodes: Option<u64>,
+    ) -> Result<(), String> {
         let out = Command::new(&self.mkfs)
-            .args(mkfs_args(image, from))
+            .args(mkfs_args(image, from, inodes))
             .env_clear()
             .stdin(Stdio::null())
             .output()
@@ -293,6 +346,16 @@ impl VmHost for RealVmHost {
 
     fn remove_tree(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_dir_all(path)
+    }
+
+    fn with_fs_ids<R: Send>(&self, ids: VmUser, f: impl FnOnce() -> R + Send) -> io::Result<R> {
+        // The ids belong to the thread, and a thread of its own ends with them: nothing has
+        // to be restored, not even when `f` panics.
+        std::thread::scope(|scope| {
+            let run = scope.spawn(move || set_fs_ids(ids).map(|()| f()));
+            run.join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
     }
 
     fn token(&self) -> io::Result<[u8; TOKEN_LEN]> {
@@ -389,18 +452,37 @@ mod tests {
     }
 
     /// Asserts the `mkfs.ext4` command line has the `-d` directory before the image only
-    /// when a directory is given. Catches an image argument before its options, or a `-d`
-    /// with nothing to copy.
+    /// when a directory is given, and the inode count, the block size and the missing
+    /// journal only when a count is given. Catches an image argument before its options, a
+    /// `-d` with nothing to copy, and an image of a tree made with the tool's own count of
+    /// inodes.
     #[test]
     fn mkfs_gets_the_directory_option_only_with_a_directory() {
         let image = Path::new("/s/o.ext4");
         assert_eq!(
-            mkfs_args(image, None),
+            mkfs_args(image, None, None),
             vec![OsString::from("-F"), "-q".into(), "/s/o.ext4".into()]
         );
         assert_eq!(
-            mkfs_args(image, Some(Path::new("/s/in"))),
+            mkfs_args(image, Some(Path::new("/s/in")), None),
             ["-F", "-q", "-d", "/s/in", "/s/o.ext4"].map(OsString::from)
+        );
+        assert_eq!(
+            mkfs_args(image, Some(Path::new("/s/in")), Some(20_032)),
+            [
+                "-F",
+                "-q",
+                "-b",
+                "4096",
+                "-O",
+                "^has_journal",
+                "-N",
+                "20032",
+                "-d",
+                "/s/in",
+                "/s/o.ext4"
+            ]
+            .map(OsString::from)
         );
     }
 
@@ -486,12 +568,15 @@ mod tests {
     fn mkfs_is_run_with_and_without_a_directory_and_its_failure_is_reported() {
         let dir = scratch("host-mkfs");
         let host = host_in(&dir);
-        assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), None), Ok(()));
-        assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), Some(&dir)), Ok(()));
+        assert_eq!(host.mkfs_ext4(&dir.join("a.ext4"), None, None), Ok(()));
+        assert_eq!(
+            host.mkfs_ext4(&dir.join("a.ext4"), Some(&dir), Some(64)),
+            Ok(())
+        );
         let failing =
             RealVmHost::with_paths(dir.join("accounts"), "/bin/false".into(), dir.join("proc"));
         assert_eq!(
-            failing.mkfs_ext4(&dir.join("a.ext4"), None),
+            failing.mkfs_ext4(&dir.join("a.ext4"), None, None),
             Err("mkfs.ext4 failed (exit status: 1): ".to_owned())
         );
         let missing = RealVmHost::with_paths(
@@ -499,7 +584,9 @@ mod tests {
             "/nonexistent/mkfs".into(),
             dir.join("proc"),
         );
-        let err = missing.mkfs_ext4(&dir.join("a.ext4"), None).unwrap_err();
+        let err = missing
+            .mkfs_ext4(&dir.join("a.ext4"), None, None)
+            .unwrap_err();
         assert!(err.starts_with("run /nonexistent/mkfs: "), "{err}");
     }
 
@@ -671,5 +758,91 @@ mod tests {
         );
         host.kill9(pid).expect("kill9");
         assert_eq!(child.wait().expect("wait").signal(), Some(9));
+    }
+
+    /// The user and group ids of a scratch file: this process's own.
+    fn own_ids(dir: &TestDir) -> VmUser {
+        let file = dir.join("own");
+        std::fs::write(&file, "x").expect("file");
+        let own = std::fs::metadata(&file).expect("metadata");
+        VmUser {
+            uid: own.uid(),
+            gid: own.gid(),
+        }
+    }
+
+    /// Asserts the work runs on a thread of its own with the ids set (this process's own,
+    /// which any user may set), that what it makes belongs to those ids, and that its result
+    /// comes back. Catches a switch that runs the work on the caller's thread, where the new
+    /// ids would stay, and a result lost.
+    #[test]
+    fn work_runs_on_another_thread_with_the_file_system_ids_set() {
+        let dir = scratch("host-fsids");
+        let host = host_in(&dir);
+        let ids = own_ids(&dir);
+        let caller = std::thread::current().id();
+        let made = dir.join("made");
+        let (thread, size) = host
+            .with_fs_ids(ids, || {
+                std::fs::write(&made, "abc").expect("write as the ids");
+                (
+                    std::thread::current().id(),
+                    made.metadata().expect("meta").len(),
+                )
+            })
+            .expect("switch");
+        assert_ne!(thread, caller);
+        assert_eq!(size, 3);
+        let meta = std::fs::metadata(&made).expect("metadata");
+        assert_eq!((meta.uid(), meta.gid()), (ids.uid, ids.gid));
+    }
+
+    /// Asserts ids that cannot be set (`-1`, which no id is, for the group and for the user)
+    /// are an error and the work does not run, while the same work runs once the ids can be
+    /// set. Catches work that runs with the caller's ids when the switch was refused, which
+    /// would write as root.
+    #[test]
+    fn ids_that_cannot_be_set_are_an_error_and_the_work_does_not_run() {
+        let dir = scratch("host-fsids-refused");
+        let host = host_in(&dir);
+        let own = own_ids(&dir);
+        let ran = std::sync::atomic::AtomicBool::new(false);
+        let work = || ran.store(true, std::sync::atomic::Ordering::SeqCst);
+        let bad_gid = VmUser {
+            gid: u32::MAX,
+            ..own
+        };
+        let err = host.with_fs_ids(bad_gid, work).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            err.to_string(),
+            format!("setfsgid({}) was refused", u32::MAX)
+        );
+        let bad_uid = VmUser {
+            uid: u32::MAX,
+            ..own
+        };
+        let err = host.with_fs_ids(bad_uid, work).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("setfsuid({}) was refused", u32::MAX)
+        );
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+        host.with_fs_ids(own, work).expect("own ids");
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// Asserts a panic of the work reaches the caller as the same panic. Catches a panic
+    /// that is swallowed into a result the caller takes for success.
+    #[test]
+    fn a_panic_of_the_work_reaches_the_caller() {
+        let dir = scratch("host-fsids-panic");
+        let host = host_in(&dir);
+        let ids = own_ids(&dir);
+        let caught = std::panic::catch_unwind(|| {
+            host.with_fs_ids(ids, || -> u8 { panic!("the work failed") })
+        });
+        let payload = caught.expect_err("the panic comes back");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"the work failed"));
     }
 }

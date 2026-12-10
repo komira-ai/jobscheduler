@@ -14,6 +14,7 @@ const IMAGE: &str = "registry.example/job:1@sha256:0123456789abcdef0123456789abc
 /// A job start of `job_id` whose sink names the prefix `prefix` in the bucket `bucket`.
 fn start(job_id: &str, bucket: &str, prefix: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.to_owned(),

@@ -81,6 +81,7 @@ pub(super) fn layered(h: &Harness, job_id: &str) -> JobStartSpec {
     let mut small = start(job_id);
     small.booked.cpu_millis = 100;
     JobStartSpec {
+        vm_outputs: Vec::new(),
         layers: vec![Layer::HostPath {
             path: format!("{data}/layer"),
         }],
@@ -119,10 +120,12 @@ fn layers_and_mounts_are_refused_by_a_runtime_that_gives_none() {
     let mut h = Harness::new("rootfs-none");
     let data = h.dir.path("data").display().to_string();
     let with_layer = JobStartSpec {
+        vm_outputs: Vec::new(),
         layers: vec![Layer::HostPath { path: data.clone() }],
         ..start("j1")
     };
     let with_mount = JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![mount(&data, "/work/data", MountMode::ReadOnly)],
         ..start("j2")
     };
@@ -161,6 +164,7 @@ fn a_host_path_must_lie_beneath_a_root_that_allows_its_mode() {
         (
             "nowhere",
             JobStartSpec {
+                vm_outputs: Vec::new(),
                 layers: vec![Layer::HostPath {
                     path: "/elsewhere".to_owned(),
                 }],
@@ -171,6 +175,7 @@ fn a_host_path_must_lie_beneath_a_root_that_allows_its_mode() {
         (
             "rw-ro",
             JobStartSpec {
+                vm_outputs: Vec::new(),
                 mounts: vec![mount(&at(&ro, "x"), "/x", MountMode::ReadWrite)],
                 ..start("rw-ro")
             },
@@ -179,6 +184,7 @@ fn a_host_path_must_lie_beneath_a_root_that_allows_its_mode() {
         (
             "image",
             JobStartSpec {
+                vm_outputs: Vec::new(),
                 layers: vec![Layer::Image {
                     image: LAYER.to_owned(),
                 }],
@@ -189,6 +195,7 @@ fn a_host_path_must_lie_beneath_a_root_that_allows_its_mode() {
         (
             "cow-ro",
             JobStartSpec {
+                vm_outputs: Vec::new(),
                 mounts: vec![
                     mount(&at(&ro, "x"), "/work", MountMode::CopyOnWrite),
                     mount(&at(&ro, "y"), "/y", MountMode::ReadOnly),
@@ -224,6 +231,7 @@ fn a_host_path_the_runtime_takes_itself_is_not_held_to_the_roots() {
     let put = h.dir.path("put");
     let target = format!("{}/cas/b/b1/n1", put.display());
     let with = |job_id: &str, path: &str| JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![mount(path, "/work/.kbf-out", MountMode::ReadWrite)],
         ..start(job_id)
     };
@@ -294,6 +302,7 @@ fn a_start_waits_for_its_lookups_its_images_and_its_assembly() {
     assert_eq!(h.fake.asks(LAYER), [None, Some(layer)]);
     // Another job, of another image, runs and ends while this one waits.
     let other = JobStartSpec {
+        vm_outputs: Vec::new(),
         image: LAYER2.to_owned(),
         ..start("j2")
     };
@@ -628,6 +637,7 @@ fn a_runtimes_refusal_of_a_start_comes_before_the_host_port_admission() {
     let mut h = harness("rootfs-check-fs");
     let data = h.dir.path("data").display().to_string();
     let remapped = |job_id: &str| JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![mount(&data, "/work/data", MountMode::ReadOnly)],
         host_ports: vec![HostPort {
             host_port: 8080,
