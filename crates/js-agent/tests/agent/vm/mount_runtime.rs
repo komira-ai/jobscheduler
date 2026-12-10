@@ -191,6 +191,50 @@ fn a_host_path_that_cannot_be_opened_beneath_its_root_is_refused_with_its_code()
     }
 }
 
+/// Asserts that a read-write mount of a path beneath a read-only root is refused even when an
+/// earlier ask held a read-only lookup of the same path, which is not reused for it, and that
+/// a read-only mount of a path asked read-write is looked up again. Catches the read-only
+/// root's check skipped for a mount whose path was already looked up in the other mode.
+#[test]
+fn a_lookup_is_reused_only_for_a_mount_of_the_same_mode() {
+    let dir = Scratch::new("vm-mounts-mode");
+    let (driver, dirs) = (Arc::new(FakeDriver::new()), FakeDirs::new());
+    let mut rt = runtime(&dir, &driver, &dirs);
+    let tree = at(&dir, "ro", "tree");
+    let read = mount(&tree, "/work/t", MountMode::ReadOnly);
+    assert_eq!(
+        settled(&mut rt, "run-1", &fs_of(vec![read.clone()]), 0),
+        FsPrepared::Ready
+    );
+    let write = mount(&tree, "/work/w", MountMode::ReadWrite);
+    let FsPrepared::Refused(refused) = settled(&mut rt, "run-1", &fs_of(vec![read, write]), 1)
+    else {
+        panic!("a read-write mount beneath a read-only root was not refused");
+    };
+    assert_eq!(
+        (refused.code, refused.why),
+        (
+            refusal::INPUT_NOT_ALLOWED,
+            format!("{tree} lies beneath the root ro, which is read-only")
+        )
+    );
+    assert_eq!(dirs.opened().len(), 1);
+
+    let own = at(&dir, "data", "own");
+    let written = mount(&own, "/work/o", MountMode::ReadWrite);
+    assert_eq!(
+        settled(&mut rt, "run-2", &fs_of(vec![written]), 2),
+        FsPrepared::Ready
+    );
+    let read = mount(&own, "/work/r", MountMode::ReadOnly);
+    assert_eq!(
+        settled(&mut rt, "run-2", &fs_of(vec![read]), 3),
+        FsPrepared::Ready
+    );
+    assert_eq!(dirs.opened().len(), 3);
+    assert!(driver.calls().is_empty());
+}
+
 /// Asserts that a lookup that does not answer within [`LOOKUP_MS`] of the lifecycle's clock is
 /// refused `input-unavailable` naming the path and the bound, one millisecond sooner it is
 /// still pending, and a refusal stays the answer when asked again. Catches a start that waits

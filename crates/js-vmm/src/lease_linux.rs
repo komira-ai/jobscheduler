@@ -634,20 +634,19 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
         let disk = self
             .open_disk(&layout.run_file(OUTPUTS), user)
             .map_err(&fail)?;
-        // A disk the guest did not unmount holds nothing to trust: no stream, no output.
-        if let Err(unclean @ ext4::Ext4Error::NotClean { .. }) = ext4::check_clean(&disk) {
-            return Ok(Collected {
-                outputs: refused(copy, &unclean.to_string()),
-                ..Collected::default()
-            });
-        }
+        // A disk the guest did not unmount gives no output file (design 9.5); its streams are
+        // read as they always were, and a disk the reader cannot read fails the collect.
+        let clean = ext4::check_clean(&disk);
         let read = |name: &str| {
             ext4::tail_of_file(&disk, name, tail_bytes)
                 .map_err(|e| fail(format!("read {name}: {e}")))
         };
         let (stdout, stdout_cut) = read(STDOUT)?;
         let (stderr, stderr_cut) = read(STDERR)?;
-        let outputs = copy.map_or_else(Vec::new, |copy| self.copy_outputs(&disk, copy));
+        let outputs = match clean {
+            Err(unclean @ ext4::Ext4Error::NotClean { .. }) => refused(copy, &unclean.to_string()),
+            _ => copy.map_or_else(Vec::new, |copy| self.copy_outputs(&disk, copy)),
+        };
         Ok(Collected {
             stdout,
             stderr,

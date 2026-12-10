@@ -141,18 +141,42 @@ fn a_link_in_place_of_the_file_is_replaced_and_its_target_is_not_written() {
     );
 }
 
-/// Asserts a link left at the temporary name is not followed: the write fails and the
-/// link's target is untouched. Catches a temporary file opened through a link.
+/// Asserts what a job left at the temporary name (a link out of the mount, a socket, a
+/// second name of a file outside it) is removed and never opened: the write succeeds, the
+/// outside file is untouched and no temporary file stays; a directory there, which cannot be
+/// removed as a file, fails the write naming it and writes nothing. Catches a temporary file
+/// opened through a link or as a special file (a pipe would hang the copy), and a file
+/// outside the mount truncated through its second name.
 #[test]
-fn a_link_at_the_temporary_name_is_not_followed() {
+fn what_is_left_at_the_temporary_name_is_removed_not_opened() {
+    let left: [(&str, fn(&Rig)); 3] = [
+        ("a link", |r| {
+            std::os::unix::fs::symlink("../outside/victim", r.put.join(TEMP_NAME)).expect("link");
+        }),
+        ("a socket", |r| {
+            let bound = std::os::unix::net::UnixListener::bind(r.put.join(TEMP_NAME));
+            drop(bound.expect("socket"));
+        }),
+        ("a second name", |r| {
+            std::fs::hard_link(r.outside.join("victim"), r.put.join(TEMP_NAME)).expect("link");
+        }),
+    ];
+    for (what, leave) in left {
+        let r = Rig::new();
+        leave(&r);
+        r.write("pack", "payload").expect(what);
+        assert_eq!(r.read("pack"), "payload", "{what}");
+        assert_eq!(r.tree(), ["pack"], "{what}");
+        assert_eq!(
+            std::fs::read_to_string(r.outside.join("victim")).expect("victim"),
+            "keep",
+            "{what}"
+        );
+    }
     let r = Rig::new();
-    std::os::unix::fs::symlink("../outside/victim", r.put.join(TEMP_NAME)).expect("link");
+    std::fs::create_dir(r.put.join(TEMP_NAME)).expect("dir");
     let err = r.write("pack", "payload").unwrap_err();
-    assert!(err.starts_with(&format!("create {TEMP_NAME}: ")), "{err}");
-    assert_eq!(
-        std::fs::read_to_string(r.outside.join("victim")).expect("victim"),
-        "keep"
-    );
+    assert!(err.starts_with(&format!("clear {TEMP_NAME}: ")), "{err}");
     assert!(!r.put.join("pack").exists());
 }
 

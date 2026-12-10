@@ -8,8 +8,9 @@
 //! the caller's file-system ids as its owner, when it is not there), so a link that a job
 //! left in the mount is never followed out of it; the file is written under a temporary name
 //! in its directory and renamed to its name, which replaces what was there without
-//! following it. A write that fails removes the temporary file; the files already renamed
-//! stay.
+//! following it. Whatever a job left at the temporary name (a link, a pipe, a second name
+//! of another file) is removed first and the file is made new (`O_EXCL`), so it is never
+//! opened. A write that fails removes the temporary file; the files already renamed stay.
 //!
 //! The calls beneath a descriptor (`openat`, `mkdirat`, `renameat`, `unlinkat`) are made
 //! through `libc` here, each in a function of its own: the build's `rustix` is not built with
@@ -109,8 +110,8 @@ fn enter(parent: RawFd, name: &str) -> io::Result<OwnedFd> {
 /// # Errors
 ///
 /// The text says what failed: a name that is not plain, a directory of the path that is a
-/// link or a file, a make or a rename that was refused, or `fill`'s own error. The
-/// temporary file is removed.
+/// link or a file, something at the temporary name that cannot be removed (a directory), a
+/// make or a rename that was refused, or `fill`'s own error. The temporary file is removed.
 pub fn write_in(
     root: BorrowedFd<'_>,
     path: &str,
@@ -122,7 +123,13 @@ pub fn write_in(
         dir = enter(dir.as_raw_fd(), dir_name).map_err(|e| format!("{dir_name}: {e}"))?;
     }
     let (at, temp) = (dir.as_raw_fd(), cstr(TEMP_NAME));
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW;
+    match unlinkat(at, &temp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            return Err(format!("clear {TEMP_NAME}: {e}"));
+        }
+        _ => {}
+    }
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
     let created =
         openat(at, &temp, flags, FILE_MODE).map_err(|e| format!("create {TEMP_NAME}: {e}"))?;
     let mut file = File::from(created);

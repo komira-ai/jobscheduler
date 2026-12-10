@@ -17,7 +17,7 @@ use js_vm_lease::{
 };
 
 use super::mount_rig::{FakeDirs, OWNER, fs_of, mount, platform, roots_in, settled};
-use super::{ended, spec, vm};
+use super::{ended, spec};
 use crate::support::Scratch;
 
 /// The target of the put mount in these tests.

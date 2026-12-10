@@ -101,6 +101,8 @@ enum Looked {
 struct Lookup {
     path: String,
     sub_path: Option<String>,
+    /// Whether the mount writes the path, which a root jobs may only read refuses.
+    writes: bool,
     asked_ms: u64,
     state: Looked,
 }
@@ -171,9 +173,9 @@ impl Prep {
 }
 
 impl Lookup {
-    /// Whether this is the lookup of `path` and `sub_path`.
-    fn is_of(&self, path: &str, sub_path: Option<&str>) -> bool {
-        self.path == path && self.sub_path.as_deref() == sub_path
+    /// Whether this is the lookup of `path` and `sub_path` for a mount that writes it or not.
+    fn is_of(&self, path: &str, sub_path: Option<&str>, writes: bool) -> bool {
+        self.path == path && self.sub_path.as_deref() == sub_path && self.writes == writes
     }
 }
 
@@ -229,7 +231,7 @@ impl VmFs {
 
     /// Begins, or follows, the lookups of the host paths of the run `run_id`'s `fs`, as
     /// [`Runtime::resolve_fs`](crate::lifecycle::Runtime::resolve_fs) asks. Each host path
-    /// of a mount is looked up once; a later call with other mounts (the providers'
+    /// of a mount is looked up once per mode; a later call with other mounts (the providers'
     /// answers added) keeps the lookups begun and asks the new ones.
     pub(super) fn resolve(&mut self, run_id: &str, fs: &JobFs, now_ms: u64) -> FsPrepared {
         let mut prep = self.preps.remove(run_id).unwrap_or_default();
@@ -252,11 +254,14 @@ impl VmFs {
                 continue;
             };
             let sub_path = mount.sub_path.as_deref();
+            let writes = mount.mode == MountMode::ReadWrite;
             let kept = held
                 .iter_mut()
-                .find(|slot| slot.as_ref().is_some_and(|l| l.is_of(path, sub_path)))
+                .find(|slot| {
+                    slot.as_ref()
+                        .is_some_and(|l| l.is_of(path, sub_path, writes))
+                })
                 .and_then(Option::take);
-            let writes = mount.mode == MountMode::ReadWrite;
             lookups.push(kept.unwrap_or_else(|| self.look_up(path, sub_path, writes, now_ms)));
         }
         lookups
@@ -269,6 +274,7 @@ impl VmFs {
         let lookup = |state| Lookup {
             path: path.to_owned(),
             sub_path: sub_path.map(str::to_owned),
+            writes,
             asked_ms: now_ms,
             state,
         };

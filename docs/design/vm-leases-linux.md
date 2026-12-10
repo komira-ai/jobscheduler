@@ -710,7 +710,7 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
 | An inputs image cannot be made (no space in the store, a read error of the source) | `failed_to_start`, `vm-clone-failed`, naming the mount. The helper removes the run's files, as for every failed clone. |
 | A mount in the guest fails | `failed_to_start`, `vm-guest-protocol`. |
 | A declared output is missing, is not a regular file, or is not below the put mount's target (or the job has no put mount) | The helper does not copy it. The agent records the finding `outputs-failed` with the paths. The exit status does not change. |
-| The outputs disk is not clean (the run was stopped with `SIGKILL`, 2.8) | The helper copies no output, and the agent records `outputs-failed`. The exit status does not change. |
+| The outputs disk is not clean (the run was stopped with `SIGKILL`, 2.8) | The helper copies no output, and the agent records `outputs-failed`. The log tails are read as before, and the exit status does not change. |
 | A write into the put mount fails | The files already renamed stay. The helper removes the temporary file, and the agent records `outputs-failed`. The exit status does not change, as on the Mac. |
 | An agent without `vm-mounts` | It gets no VM job with mounts: the placer and the start gate do not send one (9.3). |
 

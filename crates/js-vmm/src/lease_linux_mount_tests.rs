@@ -536,26 +536,25 @@ fn only_the_asked_outputs_are_written() {
     assert_eq!(names, ["pack"]);
 }
 
-/// Asserts a disk the guest did not unmount (not marked valid; recording errors; a journal
-/// to recover) gives no stream and no output, reports each asked output with the reason,
-/// writes nothing, and is not a failed collect, while a collect of it with nothing to copy
-/// gives nothing. Catches an output copied from a disk of a killed run, and a killed run
-/// whose exit status is lost with its outputs.
+/// Asserts a disk the guest did not unmount (not marked valid; recording errors) copies no
+/// output, reports each asked output with the reason, writes nothing and still gives the
+/// streams' tails, with or without a copy asked, while a disk whose journal needs recovery,
+/// which the reader cannot read, fails the collect either way and writes nothing. Catches
+/// an output copied from a disk of a killed run, and a killed run's log tail dropped
+/// because its disk was not clean.
 #[test]
 fn a_disk_that_was_not_unmounted_copies_nothing_and_says_so_for_each_output() {
     let image = tree_image();
+    let streams = {
+        let r = Rig::new();
+        ended(&r, &image);
+        r.driver.collect(&r.vm, 100, None).expect("collect")
+    };
     let state = 1024 + 0x3A;
     let incompat = 1024 + 0x60;
-    for (what, reason) in [
-        (0u16, "it was not unmounted"),
-        (3, "it records errors"),
-        (1, "its journal needs recovery"),
-    ] {
+    for (what, reason) in [(0u16, "it was not unmounted"), (3, "it records errors")] {
         let mut damaged = image.clone();
         damaged[state..state + 2].copy_from_slice(&what.to_le_bytes());
-        if reason.starts_with("its journal") {
-            damaged[incompat] |= 0x4;
-        }
         let r = Rig::new();
         ended(&r, &damaged);
         let copy = copy_of(&r, 0, &["pack", "empty"]);
@@ -567,13 +566,27 @@ fn a_disk_that_was_not_unmounted_copies_nothing_and_says_so_for_each_output() {
         };
         assert_eq!(got.outputs, [failed("pack"), failed("empty")], "{reason}");
         assert_eq!(
-            (got.stdout, got.stderr, got.truncated),
-            (vec![], vec![], false)
+            (&got.stdout, &got.stderr, got.truncated),
+            (&streams.stdout, &streams.stderr, streams.truncated),
+            "{reason}"
         );
         assert!(files_below(&copy.put_dir).is_empty(), "{reason}");
         let without = r.driver.collect(&r.vm, 100, None).expect("collect");
-        assert_eq!(without, Collected::default());
+        assert_eq!(without, streams, "{reason}");
     }
+    let mut recovering = image;
+    recovering[incompat] |= 0x4;
+    let r = Rig::new();
+    ended(&r, &recovering);
+    let copy = copy_of(&r, 0, &["pack"]);
+    for asked in [Some(&copy), None] {
+        let error = r
+            .driver
+            .collect(&r.vm, 100, asked)
+            .expect_err("a journal to recover");
+        assert!(error.to_string().contains("needs_recovery"), "{error}");
+    }
+    assert!(files_below(&copy.put_dir).is_empty());
 }
 
 /// Asserts a put directory that is gone fails every output with the reason, and writes
