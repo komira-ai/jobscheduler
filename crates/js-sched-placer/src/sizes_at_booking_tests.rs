@@ -148,6 +148,7 @@ fn a_booking_of_0_is_never_reached() {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     assert!(!reached(usage(0), 0));
     assert!(!reached(usage(GIB), 0));

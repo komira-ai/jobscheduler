@@ -119,6 +119,7 @@ mod linux {
                 cpu_pressure_some_usec: counted.cpu_pressure_some_micros,
                 cpu_peak: None,
                 peak_swap_bytes: counted.memory_swap_peak_bytes,
+                peak_open_files: None,
             })
         }
     }

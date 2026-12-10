@@ -72,6 +72,7 @@ fn compiled(cpu_time: Duration, peak: Option<u64>) -> JobEnd {
             window_usec: 5_000_000,
         }),
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     JobEnd::Exited {
         exit_code: 0,

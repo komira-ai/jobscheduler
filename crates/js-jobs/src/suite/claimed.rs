@@ -19,6 +19,7 @@ fn two_shares() -> Capacity {
         memory_bytes: 2 << 30,
         disk_bytes: 2 << 32,
         accelerators: 2,
+        open_files: None,
     }
 }
 
@@ -123,6 +124,7 @@ pub fn a_claimed_placement_refuses_a_host_placed_on_since_its_picture<B: Backend
         memory_bytes: 3 << 30,
         disk_bytes: 3 << 32,
         accelerators: 3,
+        open_files: None,
     };
     let a = host("host-a");
     let first = rig.queue_portless("s-first");

@@ -94,6 +94,7 @@ fn a_booking_sums_each_dimension_and_refuses_to_overflow() {
         memory_bytes: 2,
         disk_bytes: 3,
         accelerators: 4,
+        open_files: 0,
     };
     let sum = HostBooking::default()
         .plus(&shape)
@@ -108,6 +109,7 @@ fn a_booking_sums_each_dimension_and_refuses_to_overflow() {
             accelerators: 8,
             whole_host: true,
             allocations: 3,
+            open_files: 0,
         })
     );
     // Each dimension on its own: the largest sum is answered, one more is refused, with
@@ -121,6 +123,7 @@ fn a_booking_sums_each_dimension_and_refuses_to_overflow() {
             memory_bytes,
             disk_bytes,
             accelerators,
+            open_files: 0,
         }
     };
     for dimension in 0..4 {
@@ -163,12 +166,14 @@ fn a_capacity_has_room_for_a_booking_only_when_every_axis_fits() {
         memory_bytes: 8,
         disk_bytes: 8,
         accelerators: 2,
+        open_files: None,
     };
     let share = |cpu_millis, memory_bytes, disk_bytes, accelerators| Booked::Shape {
         cpu_millis,
         memory_bytes,
         disk_bytes,
         accelerators,
+        open_files: 0,
     };
     let held = |cpu_millis, memory_bytes, disk_bytes, accelerators, whole_host| HostBooking {
         cpu_millis,
@@ -177,6 +182,7 @@ fn a_capacity_has_room_for_a_booking_only_when_every_axis_fits() {
         accelerators,
         whole_host,
         allocations: 1,
+        open_files: 0,
     };
     let empty = HostBooking::default();
     assert!(
@@ -243,4 +249,40 @@ fn a_vm_job_s_mounts_need_vm_mounts_and_every_other_root_field_a_layered_root() 
             assert_eq!(spec.uses_vm_mounts(), mounts & vm, "{case}");
         }
     }
+}
+
+/// Asserts the open-file axis of a host's room: on a host with an open-file budget a share
+/// whose charge fits what its live allocations are charged has room, and one a file over it
+/// has none; a host with no budget has room whatever the charge; and a sum adds the charges and
+/// refuses one that overflows. It catches a budget left out of the check, a host without a table
+/// read as a table of zero, and a wrapped sum of charges read as small.
+#[test]
+fn open_files_are_held_to_a_budget_only_on_a_host_that_has_one() {
+    let files = |open_files| Booked::Shape {
+        cpu_millis: 1,
+        memory_bytes: 1,
+        disk_bytes: 0,
+        accelerators: 0,
+        open_files,
+    };
+    let budgeted = Capacity {
+        cpu_millis: u64::MAX,
+        memory_bytes: u64::MAX,
+        disk_bytes: u64::MAX,
+        accelerators: u64::MAX,
+        open_files: Some(245_760),
+    };
+    let held = HostBooking::default()
+        .plus(&files(245_760 - 16_384))
+        .expect("no overflow");
+    assert_eq!(held.open_files, 245_760 - 16_384);
+    assert!(budgeted.has_room(&held, &files(16_384)));
+    assert!(!budgeted.has_room(&held, &files(16_385)));
+    assert!(!budgeted.has_room(&held, &files(u64::MAX)));
+    let untabled = Capacity {
+        open_files: None,
+        ..budgeted
+    };
+    assert!(untabled.has_room(&held, &files(u64::MAX)));
+    assert_eq!(held.plus(&files(u64::MAX)), None);
 }

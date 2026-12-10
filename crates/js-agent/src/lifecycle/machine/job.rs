@@ -22,6 +22,7 @@ use crate::lifecycle::{
     Capacity, CheckFinding, CleanupTimeline, Event, Finding, JobBooking, code, detail, label,
 };
 use crate::logs::Sink;
+use crate::mac_usage::open_files::OPEN_FILES_LABEL;
 
 /// Where a job is. The container's id travels with the stages that need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +80,11 @@ pub(super) struct Given {
     /// holds to the runtime's [`Runtime::check_xcode`](crate::lifecycle::Runtime::check_xcode)
     /// ([`RunSpec::xcode`]).
     pub(super) xcode: Option<String>,
+    /// The open files the start's booking charges the job of its host's open-file table
+    /// ([`BookedResources::open_files`](js_agent_wire::BookedResources::open_files)), which the
+    /// run carries as its label [`OPEN_FILES_LABEL`] for a runtime that holds a job to it;
+    /// `None` for a start that carries none.
+    pub(super) open_files: Option<u64>,
     /// What the start's booking came from
     /// ([`JobStartSpec::sizing`](js_agent_wire::JobStartSpec::sizing)), checked
     /// ([`StartSizing::checked`]), for the journal alone; `None` for a start that is not on the wire.
@@ -865,6 +871,9 @@ pub(super) fn run_spec(
     labels.extend(own.map(|(key, value)| (key.to_owned(), value)));
     if given.vm {
         labels.insert(label::KIND.to_owned(), label::VM_KIND.to_owned());
+    }
+    if let Some(open_files) = given.open_files {
+        labels.insert(OPEN_FILES_LABEL.to_owned(), open_files.to_string());
     }
     if let Some(EgressClass::Target) = given.egress_class {
         labels.insert(

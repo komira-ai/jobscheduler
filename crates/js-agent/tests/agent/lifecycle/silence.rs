@@ -93,6 +93,7 @@ fn job_start_of(job_id: &str, allocation: &str, image: &str) -> Command {
             memory_bytes: 1 << 30,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         },
         wall_ms: DAY_MS,
         network: Default::default(),

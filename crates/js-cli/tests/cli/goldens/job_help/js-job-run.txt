@@ -127,6 +127,9 @@ Options:
       --spec.needs.memory-bytes <N>
           Memory, in bytes. 0: sized from the job's class.
 
+      --spec.needs.open-files <N>
+          The open files the job's processes hold together at most, on a host that books open files (a Mac running native jobs). Absent: the most its class held in recent runs, with a margin, else the host's default share. On such a host the job is placed only when this fits what the host's open-file budget has left, it waits (refusal booked-open-files) while it does not, and its processes are limited to it (RLIMIT_NOFILE) and stopped when together they hold more. A job asking more than the host lets one job hold is not capable there. At least 256 and at most 1073741824; outside that the submit is refused (field spec.needs.openFiles). A host that books no open files ignores it.
+
       --spec.needs.whole-host <BOOL>
           The job needs the whole host: it is placed only on a host that holds no other job, and a host is drained for it (design section 5.4). The other needs still bound which hosts are capable.
 

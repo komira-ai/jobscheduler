@@ -141,6 +141,19 @@
         "required": false
       },
       {
+        "doc": "The open files the job's processes hold together at most, on a host that books open files (a Mac running native jobs). Absent: the most its class held in recent runs, with a margin, else the host's default share. On such a host the job is placed only when this fits what the host's open-file budget has left, it waits (refusal booked-open-files) while it does not, and its processes are limited to it (RLIMIT_NOFILE) and stopped when together they hold more. A job asking more than the host lets one job hold is not capable there. At least 256 and at most 1073741824; outside that the submit is refused (field spec.needs.openFiles). A host that books no open files ignores it.",
+        "field": [
+          "spec",
+          "needs",
+          "open_files"
+        ],
+        "kind": "U64",
+        "name": "spec.needs.open-files",
+        "oneof": null,
+        "repeated": false,
+        "required": false
+      },
+      {
         "doc": "The operating system: linux or macos. Empty: any.",
         "field": [
           "spec",

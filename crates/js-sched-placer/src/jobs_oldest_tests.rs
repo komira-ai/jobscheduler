@@ -95,6 +95,7 @@ fn share(cpu: u64) -> Booked {
         memory_bytes: GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
@@ -105,6 +106,7 @@ fn offer(cpu: u64) -> OpenHost {
         memory_bytes: 16 * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     OpenHost {
         capacity: Some(capacity),

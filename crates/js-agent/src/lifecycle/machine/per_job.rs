@@ -116,6 +116,7 @@ impl Lifecycle {
                 fuse: spec.fuse,
                 fuse_device: spec.fuse_device,
                 xcode: spec.xcode.clone(),
+                open_files: spec.booked.open_files,
                 sizing: spec.sizing.clone().map(StartSizing::checked),
                 egress_class: spec.egress_class,
                 principal: spec.principal,

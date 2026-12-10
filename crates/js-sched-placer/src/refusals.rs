@@ -12,6 +12,10 @@
 //! A host the walk's own ledger ([`crate::room::Room`]) finds full by the memory its
 //! allocations book is refused before the scheduler sees it, and is booked the same way as a
 //! `booked-memory` refusal with the ledger's figures ([`crate::room::Room::memory_refusal`]).
+//! A host that books its jobs' open files (a Mac) and whose allocations' charges leave no room
+//! for a job's is refused the same way, as `booked-open-files`, with the open files counted,
+//! the job's charge and the host's open-file budget
+//! ([`crate::room::Room::open_files_refusal`]).
 //!
 //! A host whose agent reports down a mount provider that a job names
 //! ([`crate::engine::jobs::OpenHost::providers_down`]), and that could run the job but for it,
@@ -265,6 +269,7 @@ fn figures(refusal: &Refusal) -> String {
             ("MiB", 1 << 20)
         }
         RefusalKind::ColdCap => ("cold", 1),
+        RefusalKind::BookedOpenFiles => (" files", 1),
     };
     let (counted, new, limit) = (
         refusal.counted / scale,

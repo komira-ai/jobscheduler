@@ -83,6 +83,15 @@ message Needs {
   // a host is drained for it (design section 5.4). The other needs still bound which hosts
   // are capable.
   bool whole_host = 6;
+  // The open files the job's processes hold together at most, on a host that books open
+  // files (a Mac running native jobs). Absent: the most its class held in recent runs, with a
+  // margin, else the host's default share. On such a host the job is placed only when this
+  // fits what the host's open-file budget has left, it waits (refusal booked-open-files) while
+  // it does not, and its processes are limited to it (RLIMIT_NOFILE) and stopped when together
+  // they hold more. A job asking more than the host lets one job hold is not capable there.
+  // At least 256 and at most 1073741824; outside that the submit is refused (field
+  // spec.needs.openFiles). A host that books no open files ignores it.
+  optional uint64 open_files = 7;
 }
 
 // What a job requires of its host beside resources, in the vocabulary of design section

@@ -30,6 +30,7 @@ fn usage(peak: u64) -> JobUsage {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     }
 }
 

@@ -134,6 +134,7 @@ fn walk_within(
             memory_bytes: memory,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: None,
         }),
         ..OpenHost::default()
     };

@@ -29,6 +29,7 @@ const DOUBLED: Booked = Booked::Shape {
     memory_bytes: 2 << 30,
     disk_bytes: 2 << 30,
     accelerators: 0,
+    open_files: 0,
 };
 
 /// A recorder the server of `rig` counts its events on, ends included.

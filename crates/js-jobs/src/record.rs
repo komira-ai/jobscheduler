@@ -510,6 +510,9 @@ pub enum Booked {
         disk_bytes: u64,
         /// Whole accelerator devices.
         accelerators: u64,
+        /// Open files of the host's open-file table: the job's charge, which its processes may
+        /// hold together. Zero on a host that reports no table (it books none).
+        open_files: u64,
     },
     /// The whole host.
     WholeHost,
@@ -624,6 +627,8 @@ pub struct HostBooking {
     pub disk_bytes: u64,
     /// Whole accelerator devices.
     pub accelerators: u64,
+    /// Open files of the host's open-file table.
+    pub open_files: u64,
     /// Whether a live allocation books the whole host.
     pub whole_host: bool,
     /// How many live allocations there are.
@@ -643,12 +648,16 @@ pub struct Capacity {
     pub disk_bytes: u64,
     /// Whole accelerator devices.
     pub accelerators: u64,
+    /// The open files the host's jobs may hold together (its open-file budget), when it
+    /// reports an open-file table; `None` for a host that does not, which books no open files
+    /// and is never full of them.
+    pub open_files: Option<u64>,
 }
 
 impl Capacity {
     /// Whether a host of this capacity, with `booking` live on it, has room for `add`: a whole
     /// host books only a host with nothing live on it, and a share only a host no allocation
-    /// books whole, on every axis.
+    /// books whole, on every axis (open files only on a host with an open-file budget).
     #[must_use]
     pub fn has_room(&self, booking: &HostBooking, add: &Booked) -> bool {
         let within = |held: u64, asked: u64, most: u64| {
@@ -661,12 +670,15 @@ impl Capacity {
                 memory_bytes,
                 disk_bytes,
                 accelerators,
+                open_files,
             } => {
+                let files = |most: u64| within(booking.open_files, open_files, most);
                 !booking.whole_host
                     && within(booking.cpu_millis, cpu_millis, self.cpu_millis)
                     && within(booking.memory_bytes, memory_bytes, self.memory_bytes)
                     && within(booking.disk_bytes, disk_bytes, self.disk_bytes)
                     && within(booking.accelerators, accelerators, self.accelerators)
+                    && self.open_files.is_none_or(files)
             }
         }
     }
@@ -687,11 +699,13 @@ impl HostBooking {
                 memory_bytes,
                 disk_bytes,
                 accelerators,
+                open_files,
             } => Some(HostBooking {
                 cpu_millis: self.cpu_millis.checked_add(cpu_millis)?,
                 memory_bytes: self.memory_bytes.checked_add(memory_bytes)?,
                 disk_bytes: self.disk_bytes.checked_add(disk_bytes)?,
                 accelerators: self.accelerators.checked_add(accelerators)?,
+                open_files: self.open_files.checked_add(open_files)?,
                 allocations,
                 ..self
             }),

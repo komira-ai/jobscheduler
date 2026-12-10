@@ -37,6 +37,7 @@ fn start() -> JobStartSpec {
             memory_bytes: 1 << 30,
             disk_bytes: Some(4 << 30),
             gpu_indices: vec![0],
+            open_files: None,
         },
         wall_ms: 60_000,
         network: Default::default(),

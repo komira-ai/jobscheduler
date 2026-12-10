@@ -58,6 +58,7 @@ pub(super) fn booked(cpu_millis: u64, memory_bytes: u64) -> Booked {
         memory_bytes,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
@@ -88,6 +89,7 @@ pub(super) fn output(peak: u64, cpu: Duration) -> Output {
                 window_usec: 5_000_000,
             }),
             peak_swap_bytes: None,
+            peak_open_files: None,
         }),
         ..Output::default()
     }

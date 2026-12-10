@@ -71,12 +71,24 @@ impl fmt::Display for Dim {
 /// A set of dimensions, as the gate set of a `Book` admission.
 pub type Dims = BTreeSet<Dim>;
 
+/// The fewest open files a job may ask for ([`Resources::open_files`]): launchd's default
+/// soft limit, the most a macOS program can count on without raising its own.
+pub const MIN_OPEN_FILES: u64 = 256;
+
+/// The most open files a job may ask for ([`Resources::open_files`]): a bound on the number
+/// alone; a host books a job no more than the open-file budget it reports.
+pub const MAX_OPEN_FILES: u64 = 1 << 30;
+
 /// A resource vector: named non-negative integers plus, when `gpus` is above zero,
 /// the class of those GPUs (for example `nvidia-a100`).
 ///
 /// The GPU class is set exactly when `gpus > 0`, so a vector never counts GPUs of no
 /// kind. Dimensions are closed: [`Resources::from_named`] refuses any name it does not
 /// know, and new dimensions arrive as new variants of [`Dim`].
+///
+/// A job's vector may also ask for open files ([`Resources::open_files`]). That is not a
+/// [`Dim`]: no pool or host shape names it (a host that books open files reports its budget
+/// as capabilities), so [`Resources::fits_in`] does not compare it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Resources {
     cpu_millis: u64,
@@ -84,6 +96,7 @@ pub struct Resources {
     gpus: u64,
     gpu_class: Option<String>,
     disk_bytes: u64,
+    open_files: u64,
 }
 
 impl Resources {
@@ -103,6 +116,7 @@ impl Resources {
             gpus,
             gpu_class,
             disk_bytes: 0,
+            open_files: 0,
         })
     }
 
@@ -110,6 +124,14 @@ impl Resources {
     /// signature (other repositories pin this crate by revision), so disk is a builder.
     pub fn with_disk_bytes(mut self, disk_bytes: u64) -> Self {
         self.disk_bytes = disk_bytes;
+        self
+    }
+
+    /// This vector asking for `open_files` open files, which the processes of the job may
+    /// hold together; zero asks for none, and the host books the job its default.
+    #[must_use]
+    pub fn with_open_files(mut self, open_files: u64) -> Self {
+        self.open_files = open_files;
         self
     }
 
@@ -170,6 +192,11 @@ impl Resources {
         self.disk_bytes
     }
 
+    /// The open files the job asks for; zero when it asks for none.
+    pub fn open_files(&self) -> u64 {
+        self.open_files
+    }
+
     /// The class of the GPUs, set exactly when [`Resources::gpus`] is above zero.
     pub fn gpu_class(&self) -> Option<&str> {
         self.gpu_class.as_deref()
@@ -184,8 +211,8 @@ impl Resources {
         }
     }
 
-    /// This vector with each count cut to at most `other`'s: on CPU, memory, GPUs and
-    /// disk, the smaller of the two. The GPU class is this vector's while GPUs remain, and
+    /// This vector with each count cut to at most `other`'s: on CPU, memory, GPUs, disk and
+    /// open files, the smaller of the two. The GPU class is this vector's while GPUs remain, and
     /// none once they are cut to zero (a class is named exactly when GPUs are counted).
     /// Admission compares a host with its pool's shape capped by what the host reports, so
     /// only the kinds (the GPU class) can differ.
@@ -198,6 +225,7 @@ impl Resources {
             gpus,
             gpu_class: self.gpu_class.clone().filter(|_| gpus > 0),
             disk_bytes: self.disk_bytes.min(other.disk_bytes),
+            open_files: self.open_files.min(other.open_files),
         }
     }
 
@@ -212,7 +240,8 @@ impl Resources {
     }
 
     /// Whether `offered` has at least this much of every dimension, and the same GPU
-    /// class when this vector counts GPUs.
+    /// class when this vector counts GPUs. Open files are not compared: a host's open-file
+    /// budget is not part of its shape.
     pub fn fits_in(&self, offered: &Resources) -> bool {
         let class_matches = match &self.gpu_class {
             None => true,
@@ -243,6 +272,7 @@ impl Resources {
             gpus: self.gpus.checked_add(other.gpus)?,
             gpu_class,
             disk_bytes: self.disk_bytes.checked_add(other.disk_bytes)?,
+            open_files: self.open_files.checked_add(other.open_files)?,
         })
     }
 }
@@ -415,6 +445,32 @@ mod tests {
             max.checked_add(&res(0, 0, 0, None).with_disk_bytes(1)),
             None
         );
+    }
+
+    /// Asserts that an open-file ask is set by its builder alone, kept by every other builder,
+    /// cut by a cap, summed with an overflow refused, and never compared with a shape: a host
+    /// shape names no open files, so a job that asks for them still fits it.
+    #[test]
+    fn open_files_are_an_ask_that_no_shape_is_compared_on() {
+        let asked = res(1_000, 1 << 30, 0, None).with_open_files(16_384);
+        assert_eq!(asked.open_files(), 16_384);
+        assert_eq!(res(1_000, 1 << 30, 0, None).open_files(), 0);
+        let kept = asked
+            .clone()
+            .with_cpu_millis(2_000)
+            .with_memory_bytes(1)
+            .with_disk_bytes(3);
+        assert_eq!(kept.open_files(), 16_384);
+        assert_eq!(asked.without_gpus().open_files(), 16_384);
+        let host = res(8_000, 8 << 30, 0, None);
+        assert!(asked.fits_in(&host));
+        assert_eq!(asked.capped_by(&host).open_files(), 0);
+        let wider = res(0, 0, 0, None).with_open_files(u64::MAX);
+        assert_eq!(asked.capped_by(&wider).open_files(), 16_384);
+        let more = res(0, 0, 0, None).with_open_files(4);
+        assert_eq!(asked.checked_add(&more).unwrap().open_files(), 16_388);
+        assert_eq!(wider.checked_add(&more), None);
+        assert!(MIN_OPEN_FILES < MAX_OPEN_FILES);
     }
 
     /// Asserts that addition sums counts, merges the GPU class from either side, and

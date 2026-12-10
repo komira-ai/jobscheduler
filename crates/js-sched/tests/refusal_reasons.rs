@@ -282,6 +282,7 @@ fn each_kind_has_its_name() {
             "cold-cap",
             "cpu-curve",
             "unread-cpu",
+            "booked-open-files",
             "memory-curve"
         ]
     );

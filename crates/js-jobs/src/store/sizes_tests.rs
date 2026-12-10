@@ -35,6 +35,7 @@ fn head(secs: u64) -> SizesHead {
         memory_bytes: 3 << 30,
         disk_bytes: u64::MAX,
         accelerators: 1,
+        open_files: 0,
     };
     SizesHead {
         writer: StoreTime::from_duration(Duration::from_secs(secs)),

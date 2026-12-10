@@ -207,6 +207,7 @@ impl Stopped {
             memory_bytes: GIB,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: 0,
         };
         for h in 0..hosts {
             let host = format!("host-{h:03}");

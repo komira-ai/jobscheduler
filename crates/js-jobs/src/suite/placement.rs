@@ -506,6 +506,7 @@ pub fn booked_on_sums_the_live_allocations_of_a_host<B: Backend>(backend: &B) {
             accelerators: 3,
             whole_host: true,
             allocations: 4,
+            open_files: 0,
         }),
         "booked_on_sums_the_live_allocations_of_a_host: the sum of host-a is wrong"
     );
@@ -520,6 +521,7 @@ pub fn booked_on_sums_the_live_allocations_of_a_host<B: Backend>(backend: &B) {
         memory_bytes: 0,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     for text in ["h-huge-1", "h-huge-2"] {
         let id = rig.queue(text);

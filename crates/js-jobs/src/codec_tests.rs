@@ -39,6 +39,7 @@ pub(super) fn full_result() -> JobResult {
             cpu_pressure_some: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         }),
         logs: Some(LogLengths {
             stdout_bytes: 2_621_440,
@@ -171,6 +172,7 @@ pub(super) fn shape() -> Booked {
         memory_bytes: 2,
         disk_bytes: 3,
         accelerators: 4,
+        open_files: 0,
     }
 }
 
@@ -595,6 +597,7 @@ fn a_field_the_row_lacks_reads_as_its_default() {
             memory_bytes: 0,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: 0,
         })
     );
 }

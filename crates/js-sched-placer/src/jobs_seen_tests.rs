@@ -474,6 +474,7 @@ fn a_placement_from_a_picture_another_server_changed_does_not_book_the_host() {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     let placed = other.place_claimed(&early.id, &host("a"), booked, &Placement::default(), None);
     placed.unwrap();

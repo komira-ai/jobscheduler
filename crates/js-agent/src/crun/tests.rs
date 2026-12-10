@@ -840,6 +840,7 @@ fn a_leases_usage_is_both_counters_or_none() {
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         })
     );
     fs::write(dir.join("memory.peak"), "max\n").expect("peak");

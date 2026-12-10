@@ -104,6 +104,7 @@ fn start_of(job: &str, allocation: &str) -> Command {
             memory_bytes: 1 << 20,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         },
         wall_ms: 60_000,
         network: Default::default(),

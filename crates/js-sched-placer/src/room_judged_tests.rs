@@ -26,6 +26,7 @@ fn shape_of(cpu_millis: u64, memory: u64) -> Booked {
         memory_bytes: memory,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
@@ -36,6 +37,7 @@ fn capacity() -> Capacity {
         memory_bytes: 16 * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     }
 }
 

@@ -61,12 +61,13 @@ fn needs() -> impl Strategy<Value = Needs> {
             any::<u64>(),
             0..4u64,
             any::<u64>(),
-            any_text()
+            any_text(),
+            any::<u64>()
         )
-            .prop_map(|(cpu, memory, gpus, disk, class)| {
+            .prop_map(|(cpu, memory, gpus, disk, class, open_files)| {
                 let class = (gpus > 0).then_some(class);
                 let resources = Resources::new(cpu, memory, gpus, class).expect("a matching class");
-                Needs::Shape(resources.with_disk_bytes(disk))
+                Needs::Shape(resources.with_disk_bytes(disk).with_open_files(open_files))
             }),
     ]
 }
@@ -383,6 +384,7 @@ fn job_result() -> impl Strategy<Value = JobResult> {
                                     window_usec,
                                 }),
                                 peak_swap_bytes,
+                                peak_open_files: None,
                             }
                         },
                     ),
@@ -491,14 +493,22 @@ fn job() -> impl Strategy<Value = JobRecord> {
 fn booked() -> impl Strategy<Value = Booked> {
     prop_oneof![
         Just(Booked::WholeHost),
-        (any::<u64>(), any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
-            |(cpu_millis, memory_bytes, disk_bytes, accelerators)| Booked::Shape {
-                cpu_millis,
-                memory_bytes,
-                disk_bytes,
-                accelerators,
-            }
-        ),
+        (
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>()
+        )
+            .prop_map(
+                |(cpu_millis, memory_bytes, disk_bytes, accelerators, open_files)| Booked::Shape {
+                    cpu_millis,
+                    memory_bytes,
+                    disk_bytes,
+                    accelerators,
+                    open_files,
+                }
+            ),
     ]
 }
 

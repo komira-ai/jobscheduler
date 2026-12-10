@@ -92,6 +92,7 @@ pub(super) fn live(
         memory_bytes: 64 * MIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     engine.take_job(&job, &on, booked, Vec::new(), false);
     let mut bits = [0u8; 16];

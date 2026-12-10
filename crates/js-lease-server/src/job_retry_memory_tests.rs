@@ -26,6 +26,7 @@ fn share(memory: u64) -> Booked {
         memory_bytes: memory,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
@@ -39,6 +40,7 @@ fn killed(held: u64) -> JobEnd {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     JobEnd::Memory {
         exit_code: Some(137),

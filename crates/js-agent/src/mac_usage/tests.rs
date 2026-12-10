@@ -26,6 +26,15 @@ fn used(cpu: u64, peak: u64) -> JobUsage {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
+    }
+}
+
+/// [`used`] by a run a sample saw, whose processes held `files` open files together at most.
+fn seen(cpu: u64, peak: u64, files: u64) -> JobUsage {
+    JobUsage {
+        peak_open_files: Some(files),
+        ..used(cpu, peak)
     }
 }
 
@@ -56,21 +65,47 @@ fn sampled() -> RunUsage {
 #[test]
 fn the_usage_is_the_more_of_the_samples_and_of_the_wait() {
     let run = sampled();
-    assert_eq!(run.usage(None), Some(used(3 * S, 300 * MIB)));
+    assert_eq!(run.usage(None), Some(seen(3 * S, 300 * MIB, 0)));
     let more_cpu = JobRusage {
         cpu_usec: 4 * S,
         max_rss_bytes: 200 * MIB,
     };
-    assert_eq!(run.usage(Some(more_cpu)), Some(used(4 * S, 300 * MIB)));
+    assert_eq!(run.usage(Some(more_cpu)), Some(seen(4 * S, 300 * MIB, 0)));
     let more_memory = JobRusage {
         cpu_usec: S,
         max_rss_bytes: 400 * MIB,
     };
-    assert_eq!(run.usage(Some(more_memory)), Some(used(3 * S, 400 * MIB)));
+    assert_eq!(
+        run.usage(Some(more_memory)),
+        Some(seen(3 * S, 400 * MIB, 0))
+    );
 }
 
-/// Asserts that a run no sample saw reports what its wait said, and with no wait's usage
-/// either reports none (never a zero); and that a sample of no process is a measured zero.
+/// Asserts that a run's open-file peak is the most its processes held together at one sample
+/// (two processes of 3000 and 5000, then one of 6000: 8000), which a later lower sum does not
+/// take back, whatever the wait said. Catches a peak taken from one process, from the last
+/// sample, or summed over time, each of which would teach its class a charge that stops its
+/// next run or overbooks the host.
+#[test]
+fn the_open_file_peak_is_the_most_held_together_at_one_sample() {
+    let holding = |files| ProcUsage {
+        open_files: files,
+        ..process(S, 10)
+    };
+    let mut run = RunUsage::starting(0, Series::default());
+    run.observe(S, &[holding(3_000), holding(5_000)]);
+    run.observe(2 * S, &[holding(6_000)]);
+    let reaped = JobRusage {
+        cpu_usec: S,
+        max_rss_bytes: MIB,
+    };
+    let usage = run.usage(Some(reaped)).unwrap();
+    assert_eq!(usage.peak_open_files, Some(8_000));
+}
+
+/// Asserts that a run no sample saw reports what its wait said, with no open-file peak, and
+/// with no wait's usage either reports none (never a zero); and that a sample of no process is
+/// a measured zero, its open files included.
 /// Catches an unknown usage reported as zero, which would teach its class a size of nothing.
 #[test]
 fn a_run_with_no_sample_reports_its_wait_or_nothing() {
@@ -83,7 +118,7 @@ fn a_run_with_no_sample_reports_its_wait_or_nothing() {
     assert_eq!(run.usage(Some(reaped)), Some(used(250_000, 9 * MIB)));
     let mut empty = RunUsage::starting(0, Series::default());
     empty.observe(S, &[]);
-    assert_eq!(empty.usage(None), Some(used(0, 0)));
+    assert_eq!(empty.usage(None), Some(seen(0, 0, 0)));
 }
 
 /// Asserts the two series of the sampled run: the CPU per second in sixteenths of a core (the
