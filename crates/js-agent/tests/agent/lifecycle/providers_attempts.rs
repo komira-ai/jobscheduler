@@ -221,6 +221,7 @@ fn a_late_release_of_an_earlier_attempt_leaves_the_retrys_tree() {
     let_go(&mut h, "j1");
 
     let again = JobStartSpec {
+        vm_outputs: Vec::new(),
         allocation_id: "alloc-j1-again".to_owned(),
         ..with_layer("j1")
     };

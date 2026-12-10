@@ -21,6 +21,7 @@ fn steps(h: &mut Harness) -> Vec<String> {
 /// class `principal`.
 fn of_class(job_id: &str, principal: Option<PrincipalClass>) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         principal,
         ..with_layer(job_id)
     }

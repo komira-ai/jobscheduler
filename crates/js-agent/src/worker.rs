@@ -124,7 +124,7 @@ use js_agent_wire::{HeartbeatReply, HeldJob, HeldState, Taint};
 use crate::cli_runtime::CALL_LIMIT;
 use crate::facts::Platform;
 
-use crate::lifecycle::{Config, Contact, Lifecycle, MountProviders, Status, Wake};
+use crate::lifecycle::{Config, Contact, Lifecycle, MountProviders, MountRoots, Status, Wake};
 use crate::readiness::{HookWindow, WorkerHook};
 
 mod bell;
@@ -311,7 +311,9 @@ impl Rescue {
             stop_grace: self.stop_grace,
         };
         let built = self.machine.runtime(&wanted).and_then(|(runtime, _)| {
-            crate::vm::with_vms(&*self.machine, self.vm.as_ref(), runtime)
+            // The rescue ends the runs it finds and starts none, so it opens no host path.
+            let roots = MountRoots::default();
+            crate::vm::with_vms(&*self.machine, self.vm.as_ref(), &roots, runtime)
         });
         let mut runtime = match built {
             Ok(runtime) => runtime,
@@ -818,7 +820,7 @@ fn build(plan: Plan, clock: SharedClock, wake: Wake) -> Result<Built, String> {
         stop_grace,
     };
     let (runtime, mut lines) = machine.runtime(&wanted)?;
-    let mut runtime = crate::vm::with_vms(&*machine, vm.as_ref(), runtime)?;
+    let mut runtime = crate::vm::with_vms(&*machine, vm.as_ref(), &config.mounts, runtime)?;
     // What an earlier process left that no list of the runtime's can say (a native run).
     lines.extend(runtime.reclaim());
     // At start only: the rescue at the agent's end builds its runtime by `machine.runtime`

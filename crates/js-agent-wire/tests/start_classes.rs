@@ -15,6 +15,7 @@ use serde_json::json;
 /// [`job_start`] with the classes `egress_class` and `principal`.
 fn classed(egress_class: Option<EgressClass>, principal: Option<PrincipalClass>) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class,
         principal,
         ..job_start()

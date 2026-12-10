@@ -52,15 +52,18 @@ What the image adds over the base:
   `kbf-guest serve --root-guest --vsock-port 5002` with the seed, inputs and outputs disks
   (`/dev/disk/by-id/virtio-seed`, `virtio-inputs`, `virtio-outputs`): the agent reads its token from
   the seed disk, mounts the inputs disk read-only at `/inputs`, formats the outputs disk and mounts
-  it at `/outputs`, dials the host over vsock, runs the one command of the boot and, once it has
-  reported the run, unmounts `/outputs` and reboots (design section 2.4). `--root-guest` is what
-  lets the agent run as root; `kbf-guest` refuses root without it. The test checks that the unit
-  passes the flag.
+  it at `/outputs`, dials the host over vsock and, when it gets the one command of the boot, makes
+  the job's mounts from `/inputs/mounts.json` and the directory `/work` that `--workdir /work`
+  names, runs the command there and, once it has reported the run, unmounts the mounts and
+  `/outputs` and reboots (design sections 2.4 and 9.4). `--root-guest` is what lets the agent run
+  as root; `kbf-guest` refuses root without it. The test checks that the unit passes that flag;
+  `--workdir` is not checked by it.
 - `/usr/sbin/js-vm-overlay-init`, the program the kernel runs first when the VMM passes
   `init=/usr/sbin/js-vm-overlay-init -- --overlay <device>`: it mounts the writable layer, puts an
   overlay of it over the read-only root, moves the root there and runs `/sbin/init`
   (`crates/js-vm-image/src/overlay.rs`). `/overlay` and `/rom` are its mount points.
-- `/inputs` and `/outputs`, the mount points of the run's disks.
+- `/inputs` and `/outputs`, the mount points of the run's disks. `/work`, the command's working
+  directory, is made by the agent when no mount of the job gives it, on the overlay root.
 - A quiet console: the kernel's `quiet`, systemd's `ShowStatus=no`, and no getty on the console.
 - No cloud-init, snapd or wait for a network: the guest has no network device. snapd's units are
   masked and its programs (`/usr/lib/snapd`) left out.

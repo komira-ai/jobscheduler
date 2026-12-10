@@ -6,8 +6,9 @@
 //! is judged as for any start.
 //!
 //! A VM start is a job start, which carries no bundle and no `isolation = host` (the job
-//! keying has none of them), and no mounts (the server refuses mounts on a VM job), so there is
-//! nothing of those to refuse. Its live-log
+//! keying has none of them), so there is nothing of those to refuse. Its mounts are judged by
+//! `admit_fs` (`rootfs.rs`): on a runtime whose VMs take them, read-only mounts and one
+//! read-write mount, never layers or copy-on-write mounts. Its live-log
 //! sink, if any, is not used: a VM job's output reaches the result as its tail only.
 
 use js_agent_wire::{JobSpec, NetworkCeiling, refusal};

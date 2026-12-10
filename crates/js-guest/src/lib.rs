@@ -6,13 +6,14 @@
 //!   `js-guest-wire` crate, re-exported here under its old paths).
 //! - [`server`]: the handshake (version and per-boot token), the one-command rule,
 //!   `Kill`, the timeout, and the exit report.
-//! - [`run`]: the working directory checked against the inputs share, stdout and stderr
-//!   written to the outputs share, the command's process group, `wait4` usage, and the
-//!   report on requested outputs.
+//! - [`run`]: the working directory checked against the inputs share (or the working directory
+//!   the agent was given), stdout and stderr written to the outputs share, the command's
+//!   process group, `wait4` usage, and the report on requested outputs.
 //! - [`client`]: the host side.
 //! - [`session`]: the launchd session type `Ready` reports, and the root refusal.
 //!
 //! - [`mount`]: `mount-share`, the guest's own bounded virtiofs mount.
+//! - [`mounts`]: the mount table of a Linux VM run (`mounts.json` on the inputs disk).
 //! - [`frame`]: the frames probe results and ready markers travel in over virtio-socket.
 //! - [`shutdown`]: the root daemon that listens on a virtio-socket port for the host's
 //!   `shutdown` command and shuts the guest down cleanly.
@@ -40,6 +41,7 @@ pub mod mkuser_prime;
 #[cfg(test)]
 mod mkuser_tests;
 pub mod mount;
+pub mod mounts;
 pub mod probe;
 #[cfg(target_os = "macos")]
 pub mod probe_host;

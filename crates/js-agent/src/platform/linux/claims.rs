@@ -122,7 +122,8 @@ pub(crate) fn report(
     ));
     let layered = crun.is_some_and(|plan| plan.layered);
     contract::report_layered(hello, layered);
-    contract::report_mount_providers(hello, &local.providers, layered);
+    let mounts = super::vm::gives_mounts(layered, local.vm.as_ref());
+    contract::report_mount_providers(hello, &local.providers, mounts);
     found.extend(super::vm::report_vm(hello, local.vm.as_ref()));
     Ok(Some(found))
 }

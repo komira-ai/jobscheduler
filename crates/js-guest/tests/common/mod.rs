@@ -43,6 +43,7 @@ impl Shares {
         Config {
             token: TOKEN,
             inputs: self.inputs.clone(),
+            workdir: None,
             outputs: self.outputs.clone(),
             session: "TestSession".into(),
             hello_timeout: Duration::from_secs(10),

@@ -92,6 +92,11 @@ pub(super) struct Given {
     /// call to the providers of the start's sources; `None` for a start that is not on the
     /// wire or that named none.
     pub(super) principal: Option<PrincipalClass>,
+    /// The files a VM start declares as its outputs
+    /// ([`JobStartSpec::vm_outputs`](js_agent_wire::JobStartSpec::vm_outputs)), which the VM
+    /// runtime copies into the start's read-write mount ([`RunSpec::vm_outputs`]); empty for
+    /// a start that is not a VM one.
+    pub(super) vm_outputs: Vec<String>,
 }
 
 /// What a start that waits is waiting for besides its images.
@@ -906,5 +911,6 @@ pub(super) fn run_spec(
             .or_else(|| spec.run.as_ref().map(|_| spec.image.clone())),
         log_sink: given.log_sink.clone(),
         xcode: given.xcode.clone(),
+        vm_outputs: given.vm_outputs.clone(),
     }
 }

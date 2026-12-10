@@ -439,6 +439,7 @@ pub fn provided_mount(reference: &str, target: &str, mode: MountMode) -> JobMoun
 /// A start of `job_id` whose one layer is `k1` of the provider `tier`: its source 0.
 pub fn with_layer(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         layers: vec![Layer::Provider {
             provider: "tier".to_owned(),
             reference: "k1".to_owned(),
@@ -451,6 +452,7 @@ pub fn with_layer(job_id: &str) -> JobStartSpec {
 /// `k2` of it read-only at `/opt/sdk` (source 1).
 pub fn with_layer_and_mount(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![provided_mount("k2", "/opt/sdk", MountMode::ReadOnly)],
         ..with_layer(job_id)
     }
@@ -460,6 +462,7 @@ pub fn with_layer_and_mount(job_id: &str) -> JobStartSpec {
 /// `tier`: its source 0.
 pub fn with_mount(job_id: &str, mode: MountMode) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![provided_mount("k2", "/opt/sdk", mode)],
         ..small(job_id)
     }

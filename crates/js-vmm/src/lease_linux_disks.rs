@@ -6,7 +6,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use js_vm_lease::{VmName, VmSize};
+use js_guest::mounts::drive_id;
+use js_vm_lease::{VmMount, VmMountMode, VmName, VmSize};
 use serde_json::{Value, json};
 
 use crate::lease_linux_host::VmUser;
@@ -20,6 +21,7 @@ pub const OVERLAY_BYTES: u64 = 4 << 30;
 pub const OUTPUTS_BYTES: u64 = 1 << 30;
 
 /// The size of the inputs image: sparse. `mkfs.ext4 -d` fails when the inputs do not fit.
+/// It holds the mount table of the job when the job has mounts, and nothing else of them.
 pub const INPUTS_BYTES: u64 = 256 << 20;
 
 /// The size of the seed disk: one block.
@@ -43,6 +45,12 @@ pub const SEED: &str = "seed.img";
 pub const INPUTS_IMAGE: &str = "inputs.ext4";
 /// The outputs disk.
 pub const OUTPUTS: &str = "outputs.ext4";
+
+/// The image of the `READ_ONLY` mount `index`, in the run's directory and in the jail.
+#[must_use]
+pub fn image_name(index: u32) -> String {
+    format!("{}.ext4", drive_id(index))
+}
 /// The configuration file Firecracker starts from.
 pub const VM_JSON: &str = "vm.json";
 /// The vsock device's Unix socket, as Firecracker is told it.
@@ -167,10 +175,11 @@ pub fn write_seed(path: &Path, token: &[u8]) -> io::Result<()> {
 }
 
 /// `vm.json`: what Firecracker starts from. Five drives in a fixed order (the guest finds
-/// them by their ids), the machine, the vsock device, and neither a network interface nor a
-/// balloon.
+/// them by their ids), then one read-only drive `inputs-<index>` for each `READ_ONLY` mount
+/// of `mounts`, in their order; the machine, the vsock device, and neither a network
+/// interface nor a balloon.
 #[must_use]
-pub fn vm_config(size: VmSize) -> Value {
+pub fn vm_config(size: VmSize, mounts: &[VmMount]) -> Value {
     let drive = |id: &str, file: &str, root: bool, read_only: bool| {
         json!({
             "drive_id": id,
@@ -179,18 +188,25 @@ pub fn vm_config(size: VmSize) -> Value {
             "is_read_only": read_only,
         })
     };
+    let mut drives = vec![
+        drive("rootfs", ROOTFS, true, true),
+        drive("overlay", OVERLAY, false, false),
+        drive("seed", SEED, false, true),
+        drive("inputs", INPUTS_IMAGE, false, true),
+        drive("outputs", OUTPUTS, false, false),
+    ];
+    for mount in mounts {
+        if matches!(mount.mode, VmMountMode::ReadOnly { .. }) {
+            let (id, file) = (drive_id(mount.index), image_name(mount.index));
+            drives.push(drive(&id, &file, false, true));
+        }
+    }
     json!({
         "boot-source": {
             "kernel_image_path": KERNEL,
             "boot_args": BOOT_ARGS,
         },
-        "drives": [
-            drive("rootfs", ROOTFS, true, true),
-            drive("overlay", OVERLAY, false, false),
-            drive("seed", SEED, false, true),
-            drive("inputs", INPUTS_IMAGE, false, true),
-            drive("outputs", OUTPUTS, false, false),
-        ],
+        "drives": drives,
         "machine-config": {
             "vcpu_count": size.cpus,
             "mem_size_mib": size.memory_mib,

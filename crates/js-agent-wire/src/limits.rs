@@ -24,6 +24,7 @@
 //! | capabilities | [`MAX_CAPABILITIES`] entries; key [`MAX_CAPABILITY_KEY_LEN`]; value [`MAX_CAPABILITY_VALUE_LEN`], or [`MAX_BUNDLE_CAPABILITY_VALUE_LEN`] for `bundle` and [`MAX_EGRESS_PORTS_CAPABILITY_VALUE_LEN`] for `egress-ports` |
 //! | a job start's `layers` | [`MAX_LAYERS`] entries; a host path [`MAX_PATH_LEN`] bytes, absolute, in normal form; an image as `image`; a provider's name [`MAX_PROVIDER_NAME_LEN`] bytes of `[a-z0-9-]`, leading letter, and its ref [`MAX_PROVIDER_REF_LEN`] bytes, no control or format character |
 //! | a job start's `mounts` | [`MAX_MOUNTS`] entries; a host-path `source` as a layer's host path, a provider `source` as a layer's provider; a `sub_path` as a target after its `/`, or empty; `target` [`MAX_PATH_LEN`] bytes with its leading `/`, ASCII, outside the runtime's places, no two equal in any case |
+//! | a job start's `vm_outputs` | [`MAX_VM_OUTPUTS`] entries; each as a layer's host path (absolute, in normal form, [`MAX_PATH_LEN`] bytes, no control character), none twice; only on a start of kind `vm` |
 //! | a job start's `host_ports` | [`MAX_PORTS`] entries; `host_port` and a given `container_port` from 1 to 65535; no two of one protocol at one job port, none at a declared port's `container` |
 //! | declared ports (`JobSpec::ports`) | [`MAX_PORTS`] entries, each port from 1 to 65535; the capability `egress-ports` [`MAX_PORTS`] items |
 //! | caps frame | [`MAX_CAPS_BUNDLES`] digests, [`MAX_CAPS_XCODES`] Xcode builds of [`MAX_XCODE_BUILD_LEN`] bytes |
@@ -71,6 +72,8 @@ pub const MAX_MOUNTS: usize = 64;
 pub const MAX_ROOT_NAME_LEN: usize = 64;
 /// Longest path below a mount root, in bytes: `js-types`' bound on a path.
 pub const MAX_REL_LEN: usize = js_types::path::MAX_PATH_LEN;
+/// Most declared outputs of a VM job start ([`crate::JobStartSpec::vm_outputs`]).
+pub const MAX_VM_OUTPUTS: usize = 64;
 /// Most layers of a job start's root ([`crate::JobStartSpec::layers`]).
 pub const MAX_LAYERS: usize = 16;
 /// Longest name of a provider of a layer or a mount, in bytes (`mount-provider.` and the

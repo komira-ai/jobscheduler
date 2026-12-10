@@ -24,7 +24,10 @@
 
 #[cfg(feature = "fake")]
 pub mod fake;
+pub mod mount;
 pub mod protocol;
+
+pub use mount::{OutputCopied, OutputCopy, OwnerIds, VmMount, VmMountMode};
 
 use std::fmt;
 use std::path::Path;
@@ -105,6 +108,11 @@ pub struct ExecRequest {
     pub env: Vec<(String, String)>,
     /// How long the guest lets the command run before it ends it, in milliseconds.
     pub timeout_ms: u64,
+    /// The files the command is to leave, as paths below the outputs disk
+    /// ([`mount::disk_path`]), so that the guest reports on them. Absent on the line when
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
 }
 
 /// How the command ended, as the guest reports it.
@@ -130,6 +138,11 @@ pub struct Collected {
     pub stderr: Vec<u8>,
     /// Whether either stream was longer than what is kept of it.
     pub truncated: bool,
+    /// How the copy of each output [`VmDriver::collect`] was asked for went, in the order
+    /// asked. An output with no entry was not copied (a driver that does not copy outputs
+    /// reports none). Absent on the line when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<OutputCopied>,
 }
 
 /// A step of a VM's life, as a [`VmError`] names it.
@@ -213,12 +226,20 @@ pub trait VmDriver: Send + Sync {
     /// Boots `vm`'s clone with `size`. `cgroup` is the absolute directory of the lease's
     /// `vmm` child cgroup: a driver that has cgroups moves its helper into it before it
     /// starts the VMM, so the VMM's memory is counted there. `None` means no cgroup (the
-    /// Mac has none).
+    /// Mac has none). `mounts` are the job's mounts ([`VmMount`]): a driver that gives them
+    /// makes a read-only disk of each read-only one before the VM starts; empty for a job
+    /// with none (the Mac's driver gives none and ignores them).
     ///
     /// # Errors
     ///
-    /// The VM did not start.
-    fn boot(&self, vm: &VmName, size: VmSize, cgroup: Option<&Path>) -> Result<(), VmError>;
+    /// The VM did not start, or a mount's disk could not be made.
+    fn boot(
+        &self,
+        vm: &VmName,
+        size: VmSize,
+        cgroup: Option<&Path>,
+        mounts: &[VmMount],
+    ) -> Result<(), VmError>;
 
     /// Waits until the guest agent of the booted `vm` answers, within the driver's own
     /// bound.
@@ -243,12 +264,20 @@ pub trait VmDriver: Send + Sync {
     /// that can stop a VM that early keeps its own mark and checks it after the clone.
     fn kill(&self, vm: &VmName);
 
-    /// The end of what the command of `vm` wrote, at most `tail_bytes` of each stream.
+    /// The end of what the command of `vm` wrote, at most `tail_bytes` of each stream, and,
+    /// when `copy` names outputs, each of them copied into the put mount
+    /// ([`OutputCopy`]), with how each copy went ([`Collected::outputs`]). An output that
+    /// cannot be copied is reported there and fails nothing else.
     ///
     /// # Errors
     ///
     /// The output could not be read.
-    fn collect(&self, vm: &VmName, tail_bytes: usize) -> Result<Collected, VmError>;
+    fn collect(
+        &self,
+        vm: &VmName,
+        tail_bytes: usize,
+        copy: Option<&OutputCopy>,
+    ) -> Result<Collected, VmError>;
 
     /// Stops `vm`: asks the guest to shut down and forces it off when it does not. A VM
     /// that is not running (never booted, or stopped) is left as it is.

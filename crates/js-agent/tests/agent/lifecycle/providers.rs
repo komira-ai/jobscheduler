@@ -44,6 +44,7 @@ fn prepare_is_asked_at_assignment_before_the_image_is_ready() {
     let (mut h, providers) = rig("prov-prepare", |_| {});
     h.fake.pull_pending(IMAGE);
     let spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         mounts: vec![provided_mount("k2", "/opt/sdk", MountMode::ReadWrite)],
         ..with_layer("j1")
     };
@@ -447,6 +448,7 @@ fn the_providers_directory_is_the_host_path_the_lookups_open() {
         ..provided_mount("k2", "/opt/rw", MountMode::ReadWrite)
     };
     let spec = JobStartSpec {
+        vm_outputs: Vec::new(),
         layers: vec![
             Layer::Image {
                 image: LAYER.to_owned(),

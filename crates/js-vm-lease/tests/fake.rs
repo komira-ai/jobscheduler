@@ -5,7 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_vm_lease::fake::{Call, FakeDriver, HANG_GUARD};
-use js_vm_lease::{Collected, ExecEnd, ExecRequest, Step, VmDriver, VmError, VmName, VmSize};
+use std::path::PathBuf;
+
+use js_vm_lease::{
+    Collected, ExecEnd, ExecRequest, OutputCopied, OutputCopy, OwnerIds, Step, VmDriver, VmError,
+    VmMount, VmMountMode, VmName, VmSize,
+};
 
 fn vm(name: &str) -> VmName {
     VmName::new(name).unwrap()
@@ -16,6 +21,7 @@ fn request() -> ExecRequest {
         argv: vec!["make".to_owned()],
         env: Vec::new(),
         timeout_ms: 1000,
+        outputs: Vec::new(),
     }
 }
 
@@ -27,10 +33,10 @@ const SIZE: VmSize = VmSize {
 /// Runs a whole life of `name` on `driver`.
 fn whole_life(driver: &FakeDriver, name: &VmName) -> ExecEnd {
     driver.clone_base(name).unwrap();
-    driver.boot(name, SIZE, None).unwrap();
+    driver.boot(name, SIZE, None, &[]).unwrap();
     driver.wait_ready(name).unwrap();
     let end = driver.run_command(name, &request()).unwrap();
-    driver.collect(name, 16).unwrap();
+    driver.collect(name, 16, None).unwrap();
     driver.stop(name).unwrap();
     driver.destroy(name).unwrap();
     end
@@ -52,10 +58,10 @@ fn every_call_is_recorded_in_order() {
         calls,
         [
             Call::Clone(one.clone()),
-            Call::Boot(one.clone(), SIZE, None),
+            Call::Boot(one.clone(), SIZE, None, Vec::new()),
             Call::WaitReady(one.clone()),
             Call::Exec(one.clone(), request()),
-            Call::Collect(one.clone(), 16),
+            Call::Collect(one.clone(), 16, None),
             Call::Stop(one.clone()),
             Call::Destroy(one.clone()),
             Call::Kill(one.clone()),
@@ -113,19 +119,21 @@ fn it_answers_as_scripted() {
         Ok(ExecEnd::Signaled(15))
     );
     assert_eq!(
-        driver.collect(&one, 3),
+        driver.collect(&one, 3, None),
         Ok(Collected {
             stdout: b"def".to_vec(),
             stderr: b"xy".to_vec(),
             truncated: true,
+            outputs: Vec::new(),
         })
     );
     assert_eq!(
-        driver.collect(&one, 6),
+        driver.collect(&one, 6, None),
         Ok(Collected {
             stdout: b"abcdef".to_vec(),
             stderr: b"xy".to_vec(),
             truncated: false,
+            outputs: Vec::new(),
         })
     );
     assert_eq!(driver.clones(), [one]);
@@ -149,10 +157,10 @@ fn a_step_told_to_fail_fails_once() {
         let one = vm("run-1");
         let call = |driver: &FakeDriver| match step {
             Step::Clone => driver.clone_base(&one),
-            Step::Boot => driver.boot(&one, SIZE, None),
+            Step::Boot => driver.boot(&one, SIZE, None, &[]),
             Step::Ready => driver.wait_ready(&one),
             Step::Exec => driver.run_command(&one, &request()).map(|_| ()),
-            Step::Collect => driver.collect(&one, 1).map(|_| ()),
+            Step::Collect => driver.collect(&one, 1, None).map(|_| ()),
             Step::Stop => driver.stop(&one),
             Step::Destroy => driver.destroy(&one),
         };
@@ -246,4 +254,52 @@ fn a_deaf_exec_ignores_the_kill_and_ends_when_the_vm_stops() {
     driver.destroy(&one).unwrap();
     driver.finish(&one);
     assert_eq!(driver.run_command(&one, &request()), Ok(ExecEnd::Exited(0)));
+}
+
+/// Asserts that a boot records the mounts it was given and a collect the outputs it was asked
+/// to copy, and that the collect reports each asked output copied but the one the test made
+/// fail, with the test's words. Catches a fake that loses what a runtime handed the driver,
+/// so a runtime test could not see a mount or an output dropped.
+#[test]
+fn the_mounts_and_the_outputs_are_recorded_and_a_copy_fails_as_scripted() {
+    let driver = FakeDriver::new().failing_copy("b", "no such file");
+    let one = vm("run-1");
+    let mounts = [VmMount {
+        index: 0,
+        target: "/work/src".to_owned(),
+        no_exec: false,
+        mode: VmMountMode::ReadOnly {
+            source: PathBuf::from("/srv/a"),
+        },
+    }];
+    let copy = OutputCopy {
+        index: 1,
+        outputs: vec!["a".to_owned(), "b".to_owned()],
+        put_dir: PathBuf::from("/srv/put"),
+        owner: OwnerIds { uid: 7, gid: 8 },
+    };
+    driver.boot(&one, SIZE, None, &mounts).unwrap();
+    let collected = driver.collect(&one, 4, Some(&copy)).unwrap();
+    assert_eq!(
+        collected.outputs,
+        [
+            OutputCopied {
+                path: "a".to_owned(),
+                error: None
+            },
+            OutputCopied {
+                path: "b".to_owned(),
+                error: Some("no such file".to_owned())
+            },
+        ]
+    );
+    assert_eq!(driver.collect(&one, 4, None).unwrap().outputs, []);
+    assert_eq!(
+        driver.calls(),
+        [
+            Call::Boot(one.clone(), SIZE, None, mounts.to_vec()),
+            Call::Collect(one.clone(), 4, Some(copy)),
+            Call::Collect(one, 4, None),
+        ]
+    );
 }

@@ -18,6 +18,7 @@ const IMAGE: &str = "registry.example/job:1@sha256:0123456789abcdef0123456789abc
 /// A valid job start for `job_id`: one CPU, 1 GiB, a minute, no GPU.
 pub(super) fn start(job_id: &str) -> JobStartSpec {
     JobStartSpec {
+        vm_outputs: Vec::new(),
         egress_class: None,
         principal: None,
         job_id: job_id.to_owned(),
@@ -763,6 +764,7 @@ fn a_jobs_sizing_and_its_throttle_counts_reach_its_start_and_result_lines() {
     use js_agent::lifecycle::{Event, JobBooking};
     use js_agent_wire::{BookedFrom, CpuThrottle, StartSizing};
     let sized = |job_id: &str, class: &str| JobStartSpec {
+        vm_outputs: Vec::new(),
         sizing: Some(StartSizing {
             class: Some(class.to_owned()),
             cpu: BookedFrom::Class,
@@ -849,6 +851,7 @@ fn a_refused_starts_sizing_is_not_kept_for_a_later_start() {
     };
     h.fake.fail("create", 1);
     let refused = h.apply(vec![job_start(JobStartSpec {
+        vm_outputs: Vec::new(),
         sizing: Some(sizing.clone()),
         ..start("j1")
     })]);
@@ -864,6 +867,7 @@ fn a_refused_starts_sizing_is_not_kept_for_a_later_start() {
     }
     assert!(h.life.held_jobs().is_empty(), "the refused job is let go");
     let again = h.apply(vec![job_start(JobStartSpec {
+        vm_outputs: Vec::new(),
         allocation_id: "alloc-j1-again".to_owned(),
         ..start("j1")
     })]);
@@ -887,6 +891,7 @@ fn a_job_stopped_while_its_image_is_pulled_is_logged_with_its_sizing() {
         memory: BookedFrom::OverCap,
     };
     let waiting = h.apply(vec![job_start(JobStartSpec {
+        vm_outputs: Vec::new(),
         image: COLD.to_owned(),
         sizing: Some(sizing.clone()),
         ..start("j1")
@@ -950,6 +955,7 @@ fn a_container_start_naming_its_os_and_arch_runs_as_one_naming_neither() {
     let plain = created("job-platform-plain", false);
     let named = created("job-platform-named", true);
     let named = js_agent::lifecycle::RunSpec {
+        vm_outputs: Vec::new(),
         scratch: plain.scratch.clone(),
         files: plain.files.clone(),
         ..named

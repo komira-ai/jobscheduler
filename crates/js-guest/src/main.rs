@@ -5,14 +5,16 @@
 //!   --inputs <inputs share> --outputs <outputs share>
 //! kbf-guest serve --root-guest --vsock-port <port> --token-file <seed disk> \
 //!   --inputs-disk <device> --inputs <mount point> \
-//!   --outputs-disk <device> --outputs <mount point>
+//!   --outputs-disk <device> --outputs <mount point> --workdir <dir>
 //! kbf-guest session
 //! ```
 //!
 //! The first `serve` is the macOS guest's: it binds a Unix socket. The second is the Linux
 //! guest's (docs/design/vm-leases-linux.md, sections 2.4 and 2.5): it mounts the inputs disk
 //! read-only, formats and mounts the outputs disk, dials the host over virtio sockets,
-//! serves its one command and, once that is reported, unmounts the outputs and reboots.
+//! makes the run's mounts (the table `mounts.json` of the inputs disk) when it gets `Run`,
+//! serves its one command in `--workdir` and, once that is reported, unmounts them and the
+//! outputs and reboots.
 //! `--root-guest` lets `serve` run as root, which only that guest's unit passes; no other
 //! subcommand has it, and without it `serve` refuses root as every subcommand does. With a
 //! Unix socket, or off Linux, `--root-guest` is refused and the exit status is 2.
@@ -93,6 +95,11 @@ enum Cmd {
         /// served (Linux guests).
         #[arg(long)]
         outputs_disk: Option<PathBuf>,
+        /// The directory the command's working directory is inside, apart from `--inputs`: an
+        /// empty `cwd` is this directory, which the guest makes when no mount gives it. Only
+        /// with `--vsock-port` (the Linux guest's unit passes `/work`).
+        #[arg(long)]
+        workdir: Option<PathBuf>,
         /// Run as root. Only the Linux guest's unit passes it: that guest is destroyed
         /// after one run, so root in it is not root on a machine that outlives the run.
         #[arg(long)]
@@ -184,6 +191,16 @@ fn run_with(
         eprintln!("{e}");
         return ExitCode::from(2);
     }
+    if let Cmd::Serve {
+        workdir,
+        vsock_port,
+        ..
+    } = &cli.command
+        && let Err(e) = serve::workdir_allowed(workdir.is_some(), vsock_port.is_some())
+    {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
     if !matches!(
         cli.command,
         Cmd::Serve {
@@ -214,6 +231,7 @@ fn run_with(
             outputs,
             inputs_disk,
             outputs_disk,
+            workdir,
             root_guest: _,
         } => serve::serve_exit(
             serve::Transport::from_flags(unix_socket, vsock_port).and_then(|transport| {
@@ -224,6 +242,7 @@ fn run_with(
                     outputs,
                     inputs_disk,
                     outputs_disk,
+                    workdir,
                 })
             }),
         ),
