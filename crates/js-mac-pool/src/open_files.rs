@@ -1,5 +1,6 @@
 //! The open-file budget of a Mac's native jobs: the `RLIMIT_NOFILE` each process of a job
-//! starts with, from the host's own limits.
+//! starts with, and the share all of a job's processes hold together, from the host's own
+//! limits.
 //!
 //! A Mac has one table of open files for the whole system, `kern.maxfiles` entries, and no
 //! per-user limit on it; once it is full, every `open` on the Mac fails with `ENFILE`, the
