@@ -3,17 +3,26 @@
 //! when a job behind it ends.
 //!
 //! **What a job that waits holds** ([`Engine::reservation`]). Of the hosts it could run on that no
-//! job ahead of it holds, the one where its CPU curve fits first ([`Engine::cpu_start`], the
-//! running jobs' curves as the host's table charges them, ahead of now), the first in the walk's
-//! order on a tie: it holds that host alone, at that start, in slots of 2 s from now, unless a host
-//! it could use is held already for a job ahead of it, when it holds nothing and waits its turn. A
-//! start can be told only on a host that books by curve under `--placement-curves on` and has room
-//! for the job now on every other axis (its memory, disk and GPUs, and no host port it declares
-//! held there): the walk cannot tell when a host's memory frees. A job with no such host but some
-//! curve host it could run on holds the first of those alone, at start 0, which takes no job
-//! behind it, so the host drains for it. A job with no curve host it could run on holds every host
-//! it could run on at start 0, behind another job or not: the walk's order before backfill, which
-//! `--placement-curves off` and `shadow` keep.
+//! job ahead of it holds, the one where it fits first: where its CPU curve fits
+//! ([`Engine::cpu_start`], the running jobs' curves as the host's table charges them, ahead of now)
+//! and, on a host whose memory the walk judges by curve, its memory charge too
+//! ([`Engine::memory_start`], the running jobs' memory charges at each slot ahead), whichever is
+//! later; of the hosts with that start, the one it would fill least by both curves
+//! ([`Engine::fill_of`]), the first in the walk's order on a tie. It holds that host alone, at that
+//! start, in slots of 2 s from now, unless a host it could use is held already for a job ahead of
+//! it, when it holds nothing and waits its turn. A start can be told only on a host that books by
+//! curve under `--placement-curves on` and has room for the job now on every other axis (its disk
+//! and GPUs, its memory on a host whose memory the room judges, and no host port it declares held
+//! there), and whose memory charge, if the walk judges it, frees room for the job within 128 s. A
+//! job with no such host but some curve host it could run on holds the one of those it would fill
+//! least alone, at start 0, which takes no job behind it, so the host drains for it. A job with no
+//! curve host it could run on holds every host it could run on at start 0, behind another job or
+//! not: the walk's order before backfill, which `--placement-curves off` and `shadow` keep.
+//!
+//! A job that waits for memory so holds the host whose memory frees for it first, at that start,
+//! and the jobs behind it that end by then still run there. Held at start 0 on the first curve host
+//! in the walk's order, as it was, each job of much memory that waited drained that same host: its
+//! cores idled while it took the jobs of most memory one after another.
 //!
 //! **When a job ends** ([`Engine::job_end`]). A job ends at the first slot from its start from
 //! which both its CPU charge (its class's curve, weighted by how many of the class's runs lasted
@@ -37,6 +46,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
+use super::curve_room::Fill;
 use super::jobs_walker::Walker;
 use crate::sizes::Curves;
 
@@ -105,25 +115,36 @@ impl Engine {
     /// The hosts of `hosts` that `walker`, which waits, holds, each with the start it expects
     /// there in slots from now; `behind` when a host it could use is held for a job ahead of it
     /// (the module's doc). Its memory is judged as a placement at `now` judges it: by the room,
-    /// or slot by slot on a host whose memory the walk judges ([`Engine::memory_fits`]).
+    /// or slot by slot on a host whose memory the walk judges, from the first slot its charge fits
+    /// there ([`Engine::memory_start`]). Of the hosts with the earliest start, and of the curve
+    /// hosts when none has a start it can tell, it holds the one it would fill least
+    /// ([`Engine::fill_of`]), the first in the walk's order on a tie.
     pub(super) fn reservation<'h>(
         &mut self,
         walker: &Walker,
         (hosts, behind): (impl Iterator<Item = &'h HostId>, bool),
         now: FarmTime,
     ) -> BTreeMap<HostId, usize> {
-        let mut starts: Vec<(&HostId, Option<usize>, bool)> = Vec::new();
+        let hosts: Vec<&HostId> = hosts.collect();
+        let memory = self.memory_booking(walker, &hosts, now);
+        let mut starts: Vec<(&HostId, Option<usize>, bool, Fill)> = Vec::new();
         for host in hosts {
             let cpu = self.cpu_start(walker, host);
-            let room = self.room_fits(host, walker.booked) & self.memory_fits(walker, host, now);
+            let start = cpu.zip(self.memory_start(host, &memory));
+            let start = start.map(|(cpu, memory)| cpu.max(memory));
+            let room = self.room_fits(host, walker.booked);
             let room = room & !self.port_held_on(host, &walker.host_ports);
-            starts.push((host, cpu.filter(|_| room), cpu.is_some()));
+            let fill = self.fill_of(walker, host, &memory);
+            starts.push((host, start.filter(|_| room), cpu.is_some(), fill));
         }
         let known = starts
             .iter()
-            .filter_map(|(host, start, _)| start.zip(Some(*host)));
-        let curved = starts.iter().find(|(_, _, curved)| *curved);
-        let held = known.min().or(curved.map(|(host, _, _)| (0, *host)));
+            .filter_map(|(host, start, _, fill)| start.map(|start| (start, *fill, *host)));
+        let earliest = known.min_by_key(|(start, fill, _)| (*start, *fill));
+        let curved = starts.iter().filter(|(_, _, curved, _)| *curved);
+        let fewest = curved.min_by_key(|(.., fill)| *fill);
+        let earliest = earliest.map(|(start, _, host)| (start, host));
+        let held = earliest.or(fewest.map(|(host, ..)| (0, *host)));
         match held {
             Some(_) if behind => BTreeMap::new(),
             Some((start, host)) => BTreeMap::from([(host.clone(), start)]),

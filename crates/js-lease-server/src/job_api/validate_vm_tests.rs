@@ -1,6 +1,7 @@
 //! The checks of a job that runs in a VM (`spec.runtime`, `spec.vm`): kept apart from
 //! `validate_tests.rs`, which is near its line limit, over the same helpers.
 
+use js_caps::VM_MOUNTS;
 use js_jobs::VmJob;
 use js_types::{MAX_VM_OUTPUTS, VmImage};
 
@@ -144,7 +145,8 @@ fn fault_or_ok(change: impl FnOnce(&mut v1::JobSpec)) -> Option<Fault> {
 
 /// Asserts that a VM job that also names an image, layers, GPUs, an accelerator, the whole
 /// host or `isolation` `host` is refused naming that field, and that its network, a host
-/// port and a file are left to the agent's admission. Catches a VM job that is queued for
+/// port and a file are left to the agent's admission. (Its mounts have rules of their own,
+/// below.) Catches a VM job that is queued for
 /// what no VM gives, and a refusal the design leaves to the host.
 #[test]
 fn a_vm_job_is_refused_what_a_vm_cannot_give() {
@@ -154,14 +156,6 @@ fn a_vm_job_is_refused_what_a_vm_cannot_give() {
     assert_eq!(layers, Fault::Field("spec.layers"));
     let command = vm_fault(|spec| spec.command = String::new());
     assert_eq!(command, Fault::Field("spec.command"));
-    let mounts = vm_fault(|spec| {
-        spec.mounts = vec![v1::Mount {
-            source: Some(v1::mount::Source::HostPath("/src".to_owned())),
-            target: "/data".to_owned(),
-            ..v1::Mount::default()
-        }];
-    });
-    assert_eq!(mounts, Fault::Field("spec.mounts"));
     let gpus = vm_fault(|spec| {
         spec.needs = Some(v1::Needs {
             gpus: 1,
@@ -202,4 +196,228 @@ fn a_vm_job_is_refused_what_a_vm_cannot_give() {
         }];
     });
     assert!(left_to_the_host.spec.vm.is_some());
+}
+
+/// A mount of the host path `/src/<target>` at `target` in `mode`.
+fn mount_in(mode: v1::MountMode, target: &str) -> v1::Mount {
+    v1::Mount {
+        source: Some(v1::mount::Source::HostPath(format!("/src{target}"))),
+        target: target.to_owned(),
+        mode: mode.into(),
+        ..v1::Mount::default()
+    }
+}
+
+/// `count` `READ_ONLY` mounts at `/work/in/<i>`.
+fn read_only(count: usize) -> Vec<v1::Mount> {
+    (0..count)
+        .map(|at| mount_in(v1::MountMode::ReadOnly, &format!("/work/in/{at}")))
+        .collect()
+}
+
+/// Asserts that a VM job may name a provider's tree as a `READ_ONLY` mount and a put directory
+/// as its one `READ_WRITE` mount, with outputs below the put mount: it is valid, keeps the
+/// mounts in the record as given (in explicit form), records `vm-mounts=true` and
+/// `mount-provider.<name>=true` among its capabilities and not `layered-rootfs`, and asks
+/// admission for `vm-mounts` and the provider and not for a layered root. Catches the 3a
+/// refusal of every mount on a VM job left in place, a VM job with mounts sent to a host
+/// that only reports a container runtime's layered root, and a provider whose host is not
+/// asked for.
+#[test]
+fn a_vm_job_with_mounts_asks_for_vm_mounts_and_its_providers_not_a_layered_root() {
+    let checked = valid(|spec| {
+        as_vm(spec, &["/work/.kbf-out/pack"]);
+        spec.mounts = vec![
+            provider_mount("tierstore", "tree-1", "/work/src"),
+            mount_in(v1::MountMode::ReadWrite, "/work/.kbf-out"),
+        ];
+    });
+    let expected = vec![
+        JobMount {
+            source: MountSource::Provider {
+                provider: "tierstore".to_owned(),
+                reference: "tree-1".to_owned(),
+            },
+            target: "/work/src".to_owned(),
+            mode: MountMode::ReadOnly,
+            sub_path: None,
+            no_exec: false,
+            propagation: js_agent_wire::Propagation::Private,
+        },
+        JobMount {
+            source: MountSource::HostPath {
+                path: "/src/work/.kbf-out".to_owned(),
+            },
+            target: "/work/.kbf-out".to_owned(),
+            mode: MountMode::ReadWrite,
+            sub_path: None,
+            no_exec: false,
+            propagation: js_agent_wire::Propagation::Private,
+        },
+    ];
+    assert_eq!(checked.spec.mounts, expected);
+    let capabilities = &checked.spec.constraints.capabilities;
+    assert_eq!(
+        capabilities,
+        &BTreeMap::from([
+            ("mount-provider.tierstore".to_owned(), FLAG_SET.to_owned()),
+            (VM_MOUNTS.to_owned(), FLAG_SET.to_owned()),
+        ])
+    );
+    assert!(checked.wanted.vm_mounts);
+    assert!(!checked.wanted.layered_rootfs);
+    assert_eq!(checked.wanted.mount_providers, ["tierstore"]);
+    assert_eq!(
+        checked.spec.vm.map(|vm| vm.outputs),
+        Some(vec!["/work/.kbf-out/pack".to_owned()])
+    );
+}
+
+/// Asserts that `vm-mounts` is asked for only by a VM job with mounts: not by a VM job without
+/// mounts, not by a container job with mounts (which asks for `layered-rootfs`), and not by a
+/// VM job whose only root field is a host port, which still asks for `layered-rootfs` as step
+/// 3a recorded it. Catches the key asked of every VM job, so that no host without it could run
+/// a plain VM job, and a container job's mounts taken for a guest's.
+#[test]
+fn only_a_vm_job_with_mounts_asks_for_vm_mounts() {
+    let plain_vm = valid(|spec| as_vm(spec, &[]));
+    assert!(plain_vm.spec.constraints.capabilities.is_empty());
+    assert!(!plain_vm.wanted.vm_mounts & !plain_vm.wanted.layered_rootfs);
+    let container = valid(|spec| spec.mounts = one_mount());
+    assert_eq!(
+        container.spec.constraints.capabilities,
+        layered_capabilities()
+    );
+    assert!(!container.wanted.vm_mounts & container.wanted.layered_rootfs);
+    let ported = valid(|spec| {
+        as_vm(spec, &[]);
+        spec.host_ports = one_host_port(8080, None);
+    });
+    assert_eq!(ported.spec.constraints.capabilities, layered_capabilities());
+    assert!(!ported.wanted.vm_mounts & ported.wanted.layered_rootfs);
+    let both = valid(|spec| {
+        as_vm(spec, &[]);
+        spec.mounts = one_mount();
+        spec.host_ports = one_host_port(8080, None);
+    });
+    let mut layered_and_mounted = layered_capabilities();
+    layered_and_mounted.insert(VM_MOUNTS.to_owned(), FLAG_SET.to_owned());
+    assert_eq!(both.spec.constraints.capabilities, layered_and_mounted);
+    assert!(both.wanted.vm_mounts & both.wanted.layered_rootfs);
+}
+
+/// Asserts that a VM job may name eight `READ_ONLY` mounts beside its `READ_WRITE` one, and that
+/// a ninth is refused naming `spec.mounts`, wherever the put mount sits in the list. Catches no
+/// bound on the guest's inputs disks, a bound off by one, and the put mount counted as an
+/// input.
+#[test]
+fn a_vm_job_names_at_most_eight_read_only_mounts() {
+    let eight = valid(|spec| {
+        as_vm(spec, &[]);
+        spec.mounts = read_only(8);
+        spec.mounts
+            .insert(0, mount_in(v1::MountMode::ReadWrite, "/work/out"));
+    });
+    assert_eq!(eight.spec.mounts.len(), 9);
+    let nine = vm_fault(|spec| {
+        spec.mounts = read_only(9);
+        spec.mounts
+            .push(mount_in(v1::MountMode::ReadWrite, "/work/out"));
+    });
+    assert_eq!(nine, Fault::Field("spec.mounts"));
+    let container = valid(|spec| spec.mounts = read_only(9));
+    assert_eq!(container.spec.mounts.len(), 9);
+}
+
+/// Asserts that a VM job names at most one `READ_WRITE` mount: the second is refused naming its
+/// own `mode`, after `READ_ONLY` mounts or not; and that a `COPY_ON_WRITE` mount is refused
+/// naming its `mode`, first in the list or after others, while a container job keeps both.
+/// Catches a second put mount whose outputs the helper would not know where to copy, and an
+/// overlay mode no guest makes queued until the agent refuses it.
+#[test]
+fn a_vm_job_names_one_read_write_mount_and_no_copy_on_write_mount() {
+    let rw = |target: &str| mount_in(v1::MountMode::ReadWrite, target);
+    let cow = |target: &str| mount_in(v1::MountMode::CopyOnWrite, target);
+    let second = vm_fault(|spec| spec.mounts = vec![rw("/work/a"), rw("/work/b")]);
+    assert_eq!(second, Fault::Entry("mounts", 1, "mode"));
+    let later = vm_fault(|spec| {
+        spec.mounts = read_only(2);
+        spec.mounts.extend([rw("/work/a"), rw("/work/b")]);
+    });
+    assert_eq!(later, Fault::Entry("mounts", 3, "mode"));
+    let first = vm_fault(|spec| spec.mounts = vec![cow("/work/c")]);
+    assert_eq!(first, Fault::Entry("mounts", 0, "mode"));
+    let after = vm_fault(|spec| spec.mounts = vec![rw("/work/a"), cow("/work/c")]);
+    assert_eq!(after, Fault::Entry("mounts", 1, "mode"));
+    let container = valid(|spec| spec.mounts = vec![rw("/a"), rw("/b"), cow("/c")]);
+    assert_eq!(container.spec.mounts.len(), 3);
+}
+
+/// Asserts that a VM job's mount target at or below `/inputs` or `/outputs`, the guest's own
+/// mount points, is refused naming that entry's `target`, and that a target that only begins
+/// with the same letters (`/inputsx`, `/outputs-old`), one that names them deeper
+/// (`/work/inputs`), and the same targets on a container job, are accepted. Catches a bind
+/// over the disk the guest reads its mount table from, and a prefix compared as text.
+#[test]
+fn a_vm_mount_at_or_below_a_guest_place_is_refused() {
+    for (at, target) in ["/inputs", "/inputs/a", "/outputs", "/outputs/m/0"]
+        .into_iter()
+        .enumerate()
+    {
+        let refused = vm_fault(|spec| {
+            spec.mounts = read_only(at);
+            spec.mounts.push(mount_in(v1::MountMode::ReadOnly, target));
+        });
+        assert_eq!(refused, Fault::Entry("mounts", at, "target"), "{target}");
+        let container = valid(|spec| spec.mounts = vec![mount_in(v1::MountMode::ReadOnly, target)]);
+        assert_eq!(container.spec.mounts.len(), 1, "{target}");
+    }
+    let near = valid(|spec| {
+        as_vm(spec, &[]);
+        spec.mounts = ["/inputsx", "/outputs-old", "/work/inputs"]
+            .into_iter()
+            .map(|target| mount_in(v1::MountMode::ReadOnly, target))
+            .collect();
+    });
+    assert_eq!(near.spec.mounts.len(), 3);
+}
+
+/// Asserts that each entry is judged in order, its target before its mode: a `COPY_ON_WRITE`
+/// mount at `/inputs` is refused for its target, a bad target after a bad mode is refused for
+/// the mode, and the refusals of a VM job's other fields come before its mounts' (layers with a
+/// `COPY_ON_WRITE` mount: `spec.layers`). Catches an answer that depends on more than the first
+/// fault in the message's order.
+#[test]
+fn a_vm_job_s_mounts_are_judged_in_order_after_its_other_fields() {
+    let both = vm_fault(|spec| spec.mounts = vec![mount_in(v1::MountMode::CopyOnWrite, "/inputs")]);
+    assert_eq!(both, Fault::Entry("mounts", 0, "target"));
+    let mode_first = vm_fault(|spec| {
+        spec.mounts = vec![
+            mount_in(v1::MountMode::CopyOnWrite, "/work/a"),
+            mount_in(v1::MountMode::ReadOnly, "/outputs"),
+        ];
+    });
+    assert_eq!(mode_first, Fault::Entry("mounts", 0, "mode"));
+    let layers = vm_fault(|spec| {
+        spec.layers = host_layers(1);
+        spec.mounts = vec![mount_in(v1::MountMode::CopyOnWrite, "/work/a")];
+    });
+    assert_eq!(layers, Fault::Field("spec.layers"));
+}
+
+/// Asserts that a VM job whose outputs are not below its put mount, or that has outputs and no
+/// put mount at all, is still accepted, as step 3a accepted it: the agent copies no such output
+/// and names it in `outputs-failed`. Catches a job that step 3a took refused after the change.
+#[test]
+fn a_vm_output_outside_the_put_mount_is_still_accepted() {
+    let outside = valid(|spec| {
+        as_vm(spec, &["/elsewhere/pack"]);
+        spec.mounts = vec![mount_in(v1::MountMode::ReadWrite, "/work/out")];
+    });
+    assert_eq!(outside.spec.mounts.len(), 1);
+    let no_put = valid(|spec| {
+        as_vm(spec, &["/work/out/pack"]);
+        spec.mounts = read_only(1);
+    });
+    assert_eq!(no_put.spec.mounts.len(), 1);
 }

@@ -1,6 +1,6 @@
 # VM leases on the Linux hosts
 
-Status: design. Steps 1, 2, 3a and 3b of section 5 (3b in section 9.7) are on `main`; every other part is **Designed**, and section 5 says
+Status: design. Steps 1, 2, 3a, 3b and 3c of section 5 (3b and 3c in section 9.7) are on `main`; every other part is **Designed**, and section 5 says
 which pull request builds each part. What this design reuses is **Built**: the `vm` lease kind, the agent's VM runtime, the
 driver seam `js-vm-lease`, the helper driver and the guest protocol `js-guest-wire`, all of them for macOS today
 ([vm-backend.md](vm-backend.md) section 5.14). Section 9 is an addendum: how a VM job takes its action tree as a
@@ -54,7 +54,7 @@ for both operating systems.
 | Memory | `Needs.memory_bytes` (existing) | The whole booking: guest RAM plus the VMM's overhead (section 3.1). |
 | Lifetime | `JobSpec.wall_limit_seconds` (existing) | The run is stopped at it, counted on the agent's clock (`crates/js-agent-wire/src/per_job.rs`, `wall_ms`). |
 | Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (new) | Copied out of the guest after it stops into the job's put mount (sections 2.5 and 9). The job service records and echoes them; no output is copied yet. |
-| Inputs | the job's existing `mounts`: the action tree as a read-only provider mount, and one read-write put mount (section 9) | The read-only mounts go to the guest on a read-only disk (sections 2.5 and 9). Until steps 3b and 3c the job service refuses `mounts` on a VM job (`spec.mounts`). The agent refuses run files. |
+| Inputs | the job's existing `mounts`: the action tree as a read-only provider mount, and one read-write put mount (section 9) | The read-only mounts go to the guest on a read-only disk (sections 2.5 and 9). The job service takes them with the rules of section 9.2 and sends them only to a host that reports `vm-mounts` (step 3c); until step 3b no agent reports it. The agent refuses run files. |
 
 The command and its arguments are the job's existing `command` and `args`, run in the guest as root. A VM has no
 network device, no GPU and no run body, as on the Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`,
@@ -544,11 +544,11 @@ snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 
 ## 9. Addendum: the action tree as a read-only provider mount, the outputs to the put mount
 
-Status: step 3b (9.7) is **Built**: the agent, the driver seam, the Linux helper and the guest carry a VM job's
-mounts and outputs. Step 3c, the job service, is **Designed**, so no server sends mounts to a VM host yet. It changes
-sections 1.1, 1.2, 2.4, 2.5, 3.3 and 5 (each points here) and adds steps 3b and 3c to section 5. Steps 2
-(komira-ai/jobscheduler#1429) and 3a (komira-ai/jobscheduler#1433) are on `main`. This section names what it adds to
-them.
+Status: **Built**. Step 3b (9.7), the agent, the driver seam, the Linux helper and the guest, carries a VM job's
+mounts and outputs; step 3c, the job service of 9.3, accepts them and sends them only to a host that reports
+`vm-mounts`. It changes sections 1.1, 1.2, 2.4, 2.5, 3.3 and 5 (each points here) and adds steps 3b and 3c to
+section 5. Steps 2 (komira-ai/jobscheduler#1429) and 3a (komira-ai/jobscheduler#1433) are on `main`. This section
+names what it adds to them.
 
 ### 9.1 End state
 

@@ -531,12 +531,18 @@ answer from what the commit returned; neither holds anything of its own outside 
    `docs/design/vm-leases-linux.md`, section 1.1) is unspecified or `container` (the host's own runtime) or `vm`; an unknown
    number is refused naming `spec.runtime`. With `vm`, `spec.vm` must be given (else refused naming `spec.vm`; it is also
    refused with any other runtime), its `image` must be `NAME@sha256:<64 hex>` (else `spec.vm.image`), and its `outputs` at most 64
-   absolute, distinct guest paths (else `spec.vm.outputs`; recorded and echoed, not yet copied out); the job needs a
-   `spec.command` (else refused naming it); `spec.image`, `spec.layers` and `spec.mounts`, a GPU (`spec.needs.gpus`), an
+   absolute, distinct guest paths (else `spec.vm.outputs`; a host that reports `vm-mounts` copies each one below the
+   target of the job's `READ_WRITE` mount into that mount after the guest exits, and names one it does not copy in the
+   finding `outputs-failed`; none is refused for where it is); the job needs a
+   `spec.command` (else refused naming it); `spec.image`, `spec.layers`, a GPU (`spec.needs.gpus`), an
    accelerator (`spec.constraints.accelerator`), the whole host (`spec.needs.wholeHost`) and isolation `host`
-   (`spec.constraints.isolation`) are each refused by their own name, and the empty-image rule does not apply. A refusal
+   (`spec.constraints.isolation`) are each refused by their own name, and the empty-image rule does not apply. Its mounts
+   (`docs/design/vm-leases-linux.md`, section 9.2) are made in the guest: each, in order, has no target at or below
+   `/inputs` or `/outputs` (else `spec.mounts[<i>].target`), no mode `COPY_ON_WRITE` and no second `READ_WRITE` mount
+   (else `spec.mounts[<i>].mode`), and there are at most eight `READ_ONLY` mounts (else `spec.mounts`). A refusal
    never repeats the image or a path. The job is placed only on a host that reports `vm.slots` of at least 1 and the image's
-   digest in `vm.image`, and a read echoes `runtime` and `vm` back; a job of any other runtime echoes neither. The layers,
+   digest in `vm.image`, and, when it names mounts, `vm-mounts=true`, which it records among its capabilities in place of
+   `layered-rootfs=true`; a read echoes `runtime` and `vm` back; a job of any other runtime echoes neither. The layers,
    mounts and host ports (`docs/design/job-rootfs.md`, section 2.5) are at most 16, 64 and
    16; each layer and mount has one source this server knows (else refused naming
    `spec.layers[<i>]` or `spec.mounts[<i>]`, "no source this server knows"); a host path is
@@ -549,7 +555,7 @@ answer from what the commit returned; neither holds anything of its own outside 
    such as `spec.mounts[<i>].target` or `spec.hostPorts[<i>].containerPort`). A job with any
    of them is refused with host isolation (naming `spec.constraints.isolation`), one with a
    host port is refused with the whole host (naming `spec.needs`), and each records
-   `layered-rootfs=true` among its capabilities, and each provider it names
+   `layered-rootfs=true` among its capabilities (a VM job's mounts record `vm-mounts=true` instead, above), and each provider it names
    `mount-provider.<name>=true`, which admission and placement ask a host for; one with
    layers, or a host port at a job port of its own, records the execution mode
    `container` when it gave none, and is refused with `sandbox-exec` (naming

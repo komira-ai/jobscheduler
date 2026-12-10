@@ -62,6 +62,7 @@ fn beat(
         polls_dispatch: false,
         metrics: &NoMetrics,
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: &[],
         xcodes: &[],
         vm_images: &[],

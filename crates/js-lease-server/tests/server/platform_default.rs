@@ -184,6 +184,7 @@ fn wanting(cores: u64, gpus: u64) -> Requirements {
         network: JobNetwork::None,
         host_ports: Vec::new(),
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: Vec::new(),
     }
 }

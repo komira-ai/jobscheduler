@@ -197,7 +197,8 @@ impl JobFiles {
 
 /// What a VM job (`runtime = vm`, `docs/design/vm-leases-linux.md`, section 1.1) asks of its VM
 /// beyond the job's own fields: the guest image it boots, and the guest paths to copy out of the
-/// VM after it stops (recorded; no output is copied yet). Its CPUs are its `cpu_millis` rounded up to whole CPUs, and its memory is
+/// VM after it stops (sent in the start's `vm_outputs`; the agent copies each into the job's
+/// read-write mount). Its CPUs are its `cpu_millis` rounded up to whole CPUs, and its memory is
 /// its `memory_bytes`, the whole booking; its command and arguments are the job's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmJob {
@@ -260,10 +261,19 @@ pub struct JobSpec {
 
 impl JobSpec {
     /// Whether the job names layers, mounts or host ports, so that only a host that reports
-    /// `layered-rootfs` may be sent it.
+    /// `layered-rootfs` may be sent it. The mounts of a VM job do not count: its guest makes
+    /// them, and it asks for `vm-mounts` instead ([`Self::uses_vm_mounts`]).
     #[must_use]
     pub fn uses_layered_rootfs(&self) -> bool {
-        !(self.layers.is_empty() & self.mounts.is_empty() & self.host_ports.is_empty())
+        let mounts = self.mounts.is_empty() | self.vm.is_some();
+        !(self.layers.is_empty() & mounts & self.host_ports.is_empty())
+    }
+
+    /// Whether the job runs in a VM and names mounts, so that only a host that reports
+    /// `vm-mounts` may be sent it (`docs/design/vm-leases-linux.md`, section 9).
+    #[must_use]
+    pub fn uses_vm_mounts(&self) -> bool {
+        self.vm.is_some() & !self.mounts.is_empty()
     }
 
     /// Whether `self`, a stored job, and `submitted` are the same job (design section 5.3,

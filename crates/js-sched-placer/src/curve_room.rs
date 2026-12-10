@@ -888,6 +888,10 @@ impl SchedPlacer {
     }
 }
 
+#[path = "curve_fill.rs"]
+mod fill;
+pub(super) use fill::Fill;
+
 #[path = "curve_shadow.rs"]
 pub(super) mod shadow;
 
@@ -913,6 +917,10 @@ mod pass_tests;
 #[cfg(test)]
 #[path = "curve_canary_tests.rs"]
 mod canary_tests;
+
+#[cfg(test)]
+#[path = "curve_spread_tests.rs"]
+mod spread_tests;
 
 #[cfg(test)]
 #[path = "curve_squeeze_tests.rs"]

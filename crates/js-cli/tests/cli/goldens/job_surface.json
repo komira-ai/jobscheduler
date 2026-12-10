@@ -578,7 +578,7 @@
         "required": false
       },
       {
-        "doc": "The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64. Refused naming spec.vm.outputs otherwise. Empty: none. Recorded and echoed; the copy itself is later work, and no output is copied yet.",
+        "doc": "The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64. Refused naming spec.vm.outputs otherwise. Empty: none. A host that reports vm-mounts copies each output below the target of the job's READ_WRITE mount into that mount after the guest exits, and names one it does not copy (missing, not a regular file, or not below that target) in the finding outputs-failed; the service does not refuse such an output.",
         "field": [
           "spec",
           "vm",

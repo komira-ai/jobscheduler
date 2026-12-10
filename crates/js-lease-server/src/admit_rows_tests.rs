@@ -29,6 +29,7 @@ fn wanted() -> Requirements {
         network: Reach::None,
         host_ports: Vec::new(),
         layered_rootfs: false,
+        vm_mounts: false,
         mount_providers: Vec::new(),
     }
 }

@@ -13,8 +13,7 @@ use js_agent_wire::{
     SILENCE_BOUND_CAPABILITY, START_FENCE_CAPABILITY,
 };
 use js_caps::{
-    DETECTED_KEYS, DISK_GIB, MEMORY_CAP_BYTES, OS_VERSION, REPORT_ONLY_KEYS, VM_MOUNTS,
-    is_mount_provider_key,
+    DETECTED_KEYS, DISK_GIB, MEMORY_CAP_BYTES, OS_VERSION, REPORT_ONLY_KEYS, is_mount_provider_key,
 };
 use js_types::normalise_arch;
 
@@ -73,8 +72,7 @@ fn class(
 /// contract and the network ceiling (`egress`, `egress-ports`) are detected too and cannot be
 /// given, nor can `mount-provider.<name>` (a host reports the providers its `--mount-provider`
 /// flags name), a key under `sim.` (a Mac reports the simulator runtimes its Xcodes list) or
-/// `vm.image` (a Linux host reports the guest image its VM store holds, like `vm.slots`) or
-/// `vm-mounts` (a Linux host reports it when its VM backend is on).
+/// `vm.image` (a Linux host reports the guest image its VM store holds, like `vm.slots`).
 fn capabilities(
     platform: &Platform,
     given: &[(String, String)],
@@ -92,7 +90,6 @@ fn capabilities(
                 | EGRESS_CAPABILITY
                 | EGRESS_PORTS_CAPABILITY
                 | VM_IMAGE_CAPABILITY
-                | VM_MOUNTS
         ) || DETECTED_KEYS.contains(key)
             || key.starts_with(crate::xcode::sim::SIM_PREFIX)
             || is_mount_provider_key(key)

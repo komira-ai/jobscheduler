@@ -539,19 +539,6 @@ impl Engine {
         judged & self.remaining.charges.contains_key(host)
     }
 
-    /// Whether `walker`'s memory fits `host` at `now` as [`Engine::within_memory`] judges it: on a
-    /// host whose memory the walk judges, its charge from age 0 within the host's charge at every
-    /// slot; on any other host, always (the room judges its memory).
-    pub(super) fn memory_fits(&mut self, walker: &Walker, host: &HostId, now: FarmTime) -> bool {
-        if !self.judges_memory(host) {
-            return true;
-        }
-        let key = self.memory_key_of(&walker.job);
-        let booking = self.age0_charge(key.as_ref(), walker.charge.memory_bytes, now);
-        let charge = self.remaining.charges.get(host);
-        charge.is_none_or(|charge| charge.fits(&booking))
-    }
-
     /// The last reading of `host`, when it is at most [`FRESH_MS`] old at `now`: the memory it
     /// showed in use.
     fn fresh_reading(&self, host: &HostId, now: FarmTime) -> Option<u64> {

@@ -27,7 +27,7 @@
 //! | `spec.layers`, `spec.mounts` | the rules of `rootfs` | `field: spec.layers[i].<name>`, `spec.mounts[i].<name>` |
 //! | `spec.retry` | a `maxBackoffSeconds` given below the effective initial wait (`initialBackoffSeconds`, 10 when absent, cut to 3600) is refused, and nothing else is: `maxAttempts` has no ceiling | `field: spec.retry.maxBackoffSeconds` |
 //! | `spec.callback` | the rules of `callback_check` | `field: spec.callback.url: <code>`, `spec.callback.signingKey: bad-length` |
-//! | `spec.runtime`, `spec.vm` | `runtime` unspecified or `container` with no `vm`, or `vm` with `runtime` `vm`; a `vm.image` that is a [`VmImage`] (`NAME@sha256:<64 hex>`); at most [`MAX_VM_OUTPUTS`] `vm.outputs`, each an absolute path in normal form ([`js_types::path::absolute`]), no two equal ([`js_types::path::distinct`]); beside `runtime` `vm`: a `spec.command`, and no `spec.image`, no `spec.layers`, no `spec.mounts`, no GPUs, no accelerator, not `needs.wholeHost`, not `isolation` `host`; such a job needs no image and no layers | `field: spec.runtime`, `spec.vm`, `spec.vm.image`, `spec.vm.outputs`, `spec.command`, `spec.image`, `spec.layers`, `spec.mounts`, `spec.needs.gpus`, `spec.constraints.accelerator`, `spec.needs.wholeHost`, `spec.constraints.isolation` |
+//! | `spec.runtime`, `spec.vm` | `runtime` unspecified or `container` with no `vm`, or `vm` with `runtime` `vm`; a `vm.image` that is a [`VmImage`] (`NAME@sha256:<64 hex>`); at most [`MAX_VM_OUTPUTS`] `vm.outputs`, each an absolute path in normal form ([`js_types::path::absolute`]), no two equal ([`js_types::path::distinct`]); beside `runtime` `vm`: a `spec.command`, and no `spec.image`, no `spec.layers`, no GPUs, no accelerator, not `needs.wholeHost`, not `isolation` `host`; such a job needs no image and no layers; then its mounts, each in order, its target before its mode: no target at or below `/inputs` or `/outputs`, no `COPY_ON_WRITE` mount, at most one `READ_WRITE` mount and at most eight `READ_ONLY` mounts | `field: spec.runtime`, `spec.vm`, `spec.vm.image`, `spec.vm.outputs`, `spec.command`, `spec.image`, `spec.layers`, `spec.needs.gpus`, `spec.constraints.accelerator`, `spec.needs.wholeHost`, `spec.constraints.isolation`, `spec.mounts[i].target`, `spec.mounts[i].mode`, `spec.mounts` |
 //!
 //! The cross-field rules (an empty image, its command, `exec`, `needs.wholeHost` and
 //! `isolation` beside the layers, mounts and host ports) are checked once those fields are, and
@@ -39,7 +39,12 @@
 //! A job with layers, mounts or host ports records `layered-rootfs=true` among its
 //! capabilities and asks admission for it, so it is placed and started only on a host whose
 //! agent reports it; one with layers, or a host port at a job port of its own, records
-//! `exec=container` when it left `exec` unspecified.
+//! `exec=container` when it left `exec` unspecified. The mounts of a VM job are the exception:
+//! its guest makes them, not the agent's container runtime, so a VM job with mounts records
+//! `vm-mounts=true` ([`js_caps::VM_MOUNTS`]) in place of `layered-rootfs=true` and asks
+//! admission for it ([`Requirements::vm_mounts`]), and is placed and started only on a host
+//! whose agent reports it (`docs/design/vm-leases-linux.md`, section 9.3). A VM job with a host
+//! port still records `layered-rootfs=true` for the port.
 //!
 //! A native job that asks for Unix sockets or for mounts records `unix-sockets=true` or
 //! `local-mounts=true` ([`js_caps::UNIX_SOCKETS`], [`js_caps::LOCAL_MOUNTS`]) among its
@@ -69,10 +74,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use js_agent_wire::{Layer, RunFile, check_env, is_xcode_build, validate_files};
+use js_agent_wire::{
+    JobMount, Layer, MountMode, RunFile, check_env, is_xcode_build, validate_files,
+};
 use js_callback::AddressRule;
 use js_caps::{
-    FLAG_SET, FUSE_DEVICE, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, XCODE, mount_provider_key,
+    FLAG_SET, FUSE_DEVICE, LAYERED_ROOTFS, LOCAL_MOUNTS, UNIX_SOCKETS, VM_MOUNTS, XCODE,
+    mount_provider_key,
 };
 use js_jobs::{
     Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy, VmJob,
@@ -167,13 +175,16 @@ pub(crate) fn job(
     let mounts = rootfs::mounts(&spec.mounts)?;
     let retry = retry(spec.retry.as_ref())?;
     let callback = callback_check::callback(spec.callback.as_ref(), callbacks)?;
-    let vm = vm(spec, &layers)?;
+    let vm = vm(spec, &layers, &mounts)?;
     let accelerator = AcceleratorNeed::requested(&capabilities, resources.shape())
         .map_err(|_| Fault::Field("spec.constraints.accelerator"))?;
     if vm.is_none() {
         imageless(image.as_ref(), &spec.command, &layers)?;
     }
-    let layered = !(layers.is_empty() & mounts.is_empty() & host_ports.is_empty());
+    // A VM job's mounts are made by its guest, not by the agent's container runtime: they ask
+    // a host for `vm-mounts`, not for `layered-rootfs`.
+    let vm_mounted = vm.is_some() & !mounts.is_empty();
+    let layered = !(layers.is_empty() & (mounts.is_empty() | vm_mounted) & host_ports.is_empty());
     if rootfs::needs_container(&layers, &host_ports) {
         kept.exec = match kept.exec {
             None | Some(ExecMode::Container) => Some(ExecMode::Container),
@@ -204,6 +215,9 @@ pub(crate) fn job(
             return Err(Fault::Field("spec.needs"));
         }
         capabilities.insert(LAYERED_ROOTFS.to_owned(), FLAG_SET.to_owned());
+    }
+    if vm_mounted {
+        capabilities.insert(VM_MOUNTS.to_owned(), FLAG_SET.to_owned());
     }
     let mount_providers = rootfs::providers(&layers, &mounts);
     for name in &mount_providers {
@@ -237,6 +251,7 @@ pub(crate) fn job(
             .into_iter()
             .collect(),
         layered_rootfs: layered,
+        vm_mounts: vm_mounted,
         mount_providers,
     };
     let command = Some(spec.command.clone()).filter(|command| !command.is_empty());
@@ -276,9 +291,9 @@ pub(crate) fn job(
 
 /// The VM a job runs in: none for a job of the host's own runtime, else its image and the guest
 /// paths to copy out. A VM job names a command, and no `spec.image`, no layers, no GPU, no
-/// accelerator, not the whole host and not `isolation` `host`: a VM gives none of them. It names
-/// no mounts either, until the guest's input disk carries them.
-fn vm(spec: &v1::JobSpec, layers: &[Layer]) -> Result<Option<VmJob>, Fault> {
+/// accelerator, not the whole host and not `isolation` `host`: a VM gives none of them. Its
+/// mounts keep the rules of [`vm_mounts`].
+fn vm(spec: &v1::JobSpec, layers: &[Layer], mounts: &[JobMount]) -> Result<Option<VmJob>, Fault> {
     let wants_vm = match v1::Runtime::try_from(spec.runtime) {
         Ok(v1::Runtime::Unspecified | v1::Runtime::Container) => false,
         Ok(v1::Runtime::Vm) => true,
@@ -304,7 +319,6 @@ fn vm(spec: &v1::JobSpec, layers: &[Layer]) -> Result<Option<VmJob>, Fault> {
         (spec.command.is_empty(), "spec.command"),
         (!spec.image.is_empty(), "spec.image"),
         (!layers.is_empty(), "spec.layers"),
-        (!spec.mounts.is_empty(), "spec.mounts"),
         (needs.gpus > 0, "spec.needs.gpus"),
         (
             constraints.accelerator.is_some(),
@@ -316,14 +330,60 @@ fn vm(spec: &v1::JobSpec, layers: &[Layer]) -> Result<Option<VmJob>, Fault> {
             "spec.constraints.isolation",
         ),
     ];
-    match refused.into_iter().find(|(refused, _)| *refused) {
-        Some((_, field)) => Err(Fault::Field(field)),
-        None => Ok(Some(VmJob {
-            image,
-            outputs: given.outputs.clone(),
-        })),
+    if let Some((_, field)) = refused.into_iter().find(|(refused, _)| *refused) {
+        return Err(Fault::Field(field));
     }
+    vm_mounts(mounts)?;
+    Ok(Some(VmJob {
+        image,
+        outputs: given.outputs.clone(),
+    }))
 }
+
+/// The mounts of a VM job (`docs/design/vm-leases-linux.md`, section 9.2), checked entry by
+/// entry in order, each its target and then its mode: a target at or below the guest's own
+/// mount points [`VM_GUEST_PLACES`] is refused naming `spec.mounts[i].target`; a
+/// `COPY_ON_WRITE` mount, and a `READ_WRITE` mount after the first, naming
+/// `spec.mounts[i].mode`; the `READ_ONLY` mount after the [`MAX_VM_READ_ONLY_MOUNTS`]th naming
+/// `spec.mounts`. Each `READ_ONLY` mount is an inputs disk of its own, and the guest has a fixed
+/// number of block devices; the one `READ_WRITE` mount is the put mount the outputs are copied
+/// to.
+fn vm_mounts(mounts: &[JobMount]) -> Result<(), Fault> {
+    let mut read_only = 0_usize;
+    let mut read_write = 0_usize;
+    for (at, mount) in mounts.iter().enumerate() {
+        let entry = |field| Fault::Entry("mounts", at, field);
+        let guest_place = VM_GUEST_PLACES.iter().any(|place| {
+            mount
+                .target
+                .strip_prefix(place)
+                .is_some_and(|rest| rest.is_empty() | rest.starts_with('/'))
+        });
+        if guest_place {
+            return Err(entry("target"));
+        }
+        match mount.mode {
+            MountMode::ReadOnly => read_only += 1,
+            MountMode::ReadWrite => read_write += 1,
+            MountMode::CopyOnWrite => return Err(entry("mode")),
+        }
+        if read_write > 1 {
+            return Err(entry("mode"));
+        }
+        if read_only > MAX_VM_READ_ONLY_MOUNTS {
+            return Err(Fault::Field("spec.mounts"));
+        }
+    }
+    Ok(())
+}
+
+/// The most `READ_ONLY` mounts a VM job may name: each is an inputs disk of its own
+/// (`docs/design/vm-leases-linux.md`, section 9.2).
+const MAX_VM_READ_ONLY_MOUNTS: usize = 8;
+
+/// The guest's own mount points, where a VM job's mount may not be nor reach below: the inputs
+/// disk and the outputs disk (`docs/design/vm-leases-linux.md`, section 9.2).
+const VM_GUEST_PLACES: [&str; 2] = ["/inputs", "/outputs"];
 
 /// The command of a job without an image: an absolute path, since no image configuration
 /// names a program; and such a job has layers, which are then its whole root.

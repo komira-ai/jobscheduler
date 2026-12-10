@@ -239,6 +239,10 @@ pub struct Requirements {
     /// The job names layers, mounts or host ports (`docs/design/job-rootfs.md`), so its host
     /// must report `layered-rootfs=true`. A lease request names none.
     pub layered_rootfs: bool,
+    /// The job runs in a VM and names mounts (`docs/design/vm-leases-linux.md`, section 9), so
+    /// its host must report `vm-mounts=true`; such a job is not [`Self::layered_rootfs`] for its
+    /// mounts, which its guest makes. A lease request names none.
+    pub vm_mounts: bool,
     /// The names of the node-local mount providers the job's layers and mounts name
     /// (`docs/design/mount-providers.md`), sorted, each once: its host must report
     /// `mount-provider.<name>=true` for each. A lease request names none.
@@ -311,6 +315,7 @@ impl Requirements {
             network: JobNetwork::None,
             host_ports: Vec::new(),
             layered_rootfs: false,
+            vm_mounts: false,
             mount_providers: Vec::new(),
         })
     }
@@ -371,6 +376,7 @@ impl Requirements {
             network: JobNetwork::None,
             host_ports: Vec::new(),
             layered_rootfs: false,
+            vm_mounts: false,
             mount_providers: Vec::new(),
         })
     }
@@ -557,6 +563,7 @@ mod tests {
             network: JobNetwork::None,
             host_ports: Vec::new(),
             layered_rootfs: false,
+            vm_mounts: false,
             mount_providers: Vec::new(),
         };
         assert_eq!(read(&[]), Ok(none.clone()));
@@ -630,6 +637,7 @@ mod tests {
                 network: JobNetwork::None,
                 host_ports: Vec::new(),
                 layered_rootfs: false,
+                vm_mounts: false,
                 mount_providers: Vec::new(),
             };
             assert_eq!(lenient, want, "{refusal}");

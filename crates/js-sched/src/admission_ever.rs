@@ -14,7 +14,7 @@
 //! ([`CatalogView`]) and the pool's limits on it ([`PoolLimits`]). It reads no clock and
 //! calls no provider; the caller reads the catalogs before it asks.
 
-use js_caps::{FLAG_SET, LAYERED_ROOTFS, mount_provider_key};
+use js_caps::{FLAG_SET, LAYERED_ROOTFS, VM_MOUNTS, mount_provider_key};
 use js_elastic::{Offer, ProviderCaps};
 use js_types::{
     Capabilities, DISK_GIB_KEY, EXEC_KEY, HostId, OS_VERSION_KEY, Requirements, Resources, Shape,
@@ -161,13 +161,13 @@ impl ProviderView {
 ///
 /// A host is capable when it is not draining, what the pool books of it holds
 /// `req`'s resources, and its facts satisfy `req`'s `os`, `arch`, `isa_level`,
-/// `os_version`, `disk-gib`, `exec`, `layered-rootfs` and each `mount-provider.<name>` (as [`Shape::satisfies`] compares
+/// `os_version`, `disk-gib`, `exec`, `layered-rootfs`, `vm-mounts` and each `mount-provider.<name>` (as [`Shape::satisfies`] compares
 /// them), and the network ceiling its facts advertise ([`ceiling_of`]) covers `req`'s network
 /// level and host ports ([`within_ceiling`]; a host that advertises none has the level `none`
 /// and no port). Whether it is busy, lost, cordoned or tainted does not matter: each ends
 /// (placement alone skips a tainted host until its taint is cleared). A provider may offer
 /// only if it forwards host ports when `req` declares any; its level is not checked, and it is
-/// not asked for `layered-rootfs` or a `mount-provider.<name>` key. A pool with no provider
+/// not asked for `layered-rootfs`, `vm-mounts` or a `mount-provider.<name>` key. A pool with no provider
 /// that launches admits only through a capable host.
 pub fn can_ever_serve(
     req: &Requirements,
@@ -213,8 +213,9 @@ fn inside(caps: &ProviderCaps, req: &Requirements) -> bool {
 
 /// The capabilities a host must report for `req`, as a lease request names them: `os`,
 /// `arch`, `disk-gib` (rounded up to a whole GiB), `isa_level`, `os_version` and `exec`, each only when
-/// `req` names it, and `layered-rootfs=true` when `req` names layers, mounts or host ports
-/// ([`Requirements::layered_rootfs`]), and `mount-provider.<name>=true` for each provider
+/// `req` names it, `layered-rootfs=true` when `req` names layers, mounts or host ports
+/// ([`Requirements::layered_rootfs`]), `vm-mounts=true` in its place for the mounts of a VM job
+/// ([`Requirements::vm_mounts`]), and `mount-provider.<name>=true` for each provider
 /// `req` names ([`Requirements::mount_providers`]).
 fn required(req: &Requirements) -> Capabilities {
     let named = [
@@ -234,6 +235,7 @@ fn required(req: &Requirements) -> Capabilities {
             LAYERED_ROOTFS,
             req.layered_rootfs.then(|| FLAG_SET.to_owned()),
         ),
+        (VM_MOUNTS, req.vm_mounts.then(|| FLAG_SET.to_owned())),
     ];
     named
         .into_iter()

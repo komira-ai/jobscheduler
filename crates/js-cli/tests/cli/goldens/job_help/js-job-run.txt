@@ -159,7 +159,7 @@ Options:
           The guest image: NAME@sha256:HEX, NAME 1 to 56 bytes of a-z, 0-9, dot, underscore and dash starting with a letter or digit, HEX the 64 lower-case hex digits of the SHA-256 of the image's manifest. Required. The job is placed only on a host that reports an image of that digest (whatever its name) in vm.image; a host that no longer holds it refuses the start image-unavailable. Refused naming spec.vm.image otherwise.
 
       --spec.vm.outputs <TEXT>
-          The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64. Refused naming spec.vm.outputs otherwise. Empty: none. Recorded and echoed; the copy itself is later work, and no output is copied yet. Repeat for more.
+          The guest paths to copy out of the VM after it stops: absolute, distinct, at most 64. Refused naming spec.vm.outputs otherwise. Empty: none. A host that reports vm-mounts copies each output below the target of the job's READ_WRITE mount into that mount after the guest exits, and names one it does not copy (missing, not a regular file, or not below that target) in the finding outputs-failed; the service does not refuse such an output. Repeat for more.
 
       --spec.wall-limit-seconds <DURATION>
           The most seconds the job may run, counted from running. The service refuses a job without one (absent or 0, wall-time-not-positive) and one above its ceiling (wall-time-above-ceiling). A duration: 90, 90s, 15m or 2h.
