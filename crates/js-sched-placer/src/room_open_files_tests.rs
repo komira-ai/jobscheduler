@@ -133,6 +133,23 @@ fn a_job_that_asks_for_more_than_a_share_is_placed_and_charged_its_ask() {
     assert_eq!(rig.charged_on_a(), 12 * DEFAULT + 16_384);
 }
 
+/// Asserts that a job that needs 20640 open files at once (10240 files and 10400 held
+/// connections) and asks for exactly that is placed beside ten small jobs and charged 20640,
+/// more than eight times the default share and under the per-job ceiling of 65536. Catches an
+/// ask held to a power of two, to the default, or to any ceiling below the host's own.
+#[test]
+fn a_job_that_asks_for_twenty_thousand_open_files_is_charged_them() {
+    let rig = Rig::with_cores(16_000);
+    for n in 0..10 {
+        rig.hold(&format!("small-{n}"), "a", charged(DEFAULT));
+    }
+    rig.measure("a", 0);
+    rig.tables.submit_with("check", asking(20_640), 600);
+    assert_eq!(rig.pass_told(&Told::default()).len(), 1);
+    assert_eq!(rig.charge_of("check"), 20_640);
+    assert_eq!(rig.charged_on_a(), 10 * DEFAULT + 20_640);
+}
+
 /// Asserts that when the charges running on the host leave 16383 open files of its budget, a
 /// job that asks for 16384 is not placed: it stays queued and the pass tells the host's
 /// refusal as `booked-open-files`; and that a job that asks for exactly what is left is placed,
