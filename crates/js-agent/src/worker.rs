@@ -446,7 +446,7 @@ enum Order {
     /// Answer on `0` once every order before this one is done and one step more is.
     Settle(SyncSender<()>),
     /// Stop for good if closed and quiet for a handover, answering on `0` (module `park`).
-    Park(SyncSender<bool>),
+    Park(SyncSender<Parked>),
     /// Find out whether the host is quiet for the lease asked about last (the order names
     /// none: see `Shared::asked_prepare`), run the readiness hook if there is one, and
     /// publish the answer.

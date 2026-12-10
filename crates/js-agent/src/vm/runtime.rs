@@ -468,6 +468,12 @@ impl Runtime for VmRuntime {
         }
     }
 
+    /// `false`: a VM does not outlive the agent's process. The next process destroys it at
+    /// its start ([`Runtime::reclaim`]), so a hand-over waits for it to end.
+    fn adopted_by_next(&self, _id: &RunHandle) -> bool {
+        false
+    }
+
     /// None: a VM is never adopted. One an earlier process left is destroyed by
     /// [`Runtime::reclaim`].
     fn list_labelled(&mut self) -> Result<Vec<Found>, RuntimeError> {

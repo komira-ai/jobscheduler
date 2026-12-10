@@ -231,7 +231,9 @@ fn prepare_run(env: &Env<'_>, params: &Params, staged: &Path) -> Result<Done, Do
 /// bound, until the agent has taken the request with the unit active (see `in_place`). A
 /// signal the unit manager refuses while the unit is active, or a request not taken in the
 /// bound, fails the step (`stop_failed`, class environment) with the request left; a rerun
-/// signals again while it is there. A unit that is not active during the wait is brought up as
+/// signals again while it is there. When the agent's flags turn the VM backend on, a request not
+/// taken in the bound defers the step instead (retried after [`CUTOVER_RETRY_SECS`]): the
+/// agent's hand-over waits for its VM jobs to end, which may take longer. A unit that is not active during the wait is brought up as
 /// a start is. Otherwise the unit is stopped, waited for until it is down and started, and the
 /// detail of the success says why it was not handed over in place.
 #[must_use]
@@ -302,7 +304,7 @@ fn cutover_run(env: &Env<'_>, params: &Params) -> Result<Done, Done> {
         .saturating_sub(START_WAIT_SECS + CUTOVER_MARGIN_SECS);
     let mut told = match &root {
         Some(root) => {
-            in_place::resume(env, &params.unit, root, stop_secs)?;
+            in_place::resume(env, params, root, stop_secs)?;
             IN_PLACE.to_owned()
         }
         None => {

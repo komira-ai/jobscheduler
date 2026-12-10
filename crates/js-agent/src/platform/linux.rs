@@ -39,12 +39,15 @@ use limits::{egress_of, supervisor_memory_min};
 /// agents of an update on a host with an egress ceiling: the one it stops leaves the runs'
 /// network wiring in place, and the one it starts adopts it; and `in-place`: SIGHUP to the main
 /// process, with a handover request in the state root, hands the runs over and runs the program
-/// again in the same process, so the unit is not stopped and systemd starts nothing; and
+/// again in the same process, so the unit is not stopped and systemd starts nothing;
 /// `drain-bound`: a drain that finds the update hook's bound in the state root stops the runs
-/// once it has passed (see [`crate::lifecycle::drain_bound`]).
+/// once it has passed (see [`crate::lifecycle::drain_bound`]); and `vm-handover`: a hand-over
+/// waits for every VM run to end instead of leaving it to the next process, which would
+/// destroy it (see [`crate::lifecycle::handover`]), so the config hook hands a host with the
+/// VM backend on over in place.
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound"
+    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound vm-handover"
 );
 
 /// The one warning of an agent that runs its jobs through the container engine.
