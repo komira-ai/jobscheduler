@@ -45,8 +45,14 @@ The members listed below leave out some of these steps. The summary line must re
    (`buck2 build buildrules//cli:buildrules --out <file>`).
 3. `cargo xtask farm-table` checks the generated table with it, and refuses a stale one and hands
    over its fix (below).
-4. komira's buck2-farm action builds `//:ci` and `//images/vm-guest:test`, the test of the Linux VM
-   guest image, which builds the image ([images/vm-guest/README.md](../images/vm-guest/README.md)).
+4. komira's buck2-farm action builds `//:ci`, `//:mojo` and `//images/vm-guest:test`, the test of
+   the Linux VM guest image, which builds the image
+   ([images/vm-guest/README.md](../images/vm-guest/README.md)).
+
+`//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
+(komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
+[design/mojo-jobscheduler.md](design/mojo-jobscheduler.md), section 4): a package is made only once
+each of its tests and its README's examples passed, each run as a build action, like a `:test` above.
 
 Both buck2 commands that reach the build farm run through the buck2-farm action, under its watchdog
 (below, "A dead connection to the build farm"). Its second step fails a run that does not say
@@ -57,8 +63,8 @@ The files of the build, all generated or written once by `buildrules`:
 
 | file | what | written by |
 |---|---|---|
-| `.buckconfig` | the cells, buildrules pinned by commit, the execution platform | `buildrules init`, then by hand (the worker passthrough below) |
-| `toolchains/`, `platforms/` | the pinned Rust toolchain and the remote execution platform | `buildrules init` |
+| `.buckconfig` | the cells, buildrules and komira pinned by commit, the target and execution platforms | `buildrules init`, then by hand (the worker passthrough below, the komira cell) |
+| `toolchains/`, `platforms/` | the pinned Rust toolchain, komira's Mojo and C/C++ toolchains with the Mojo and mopm pins of komira's `tools/build/cells/toolchains/` (`mojo_pins.bzl`, `mopm_pins.bzl`), one linux x86_64 platform in both buildrules' and the prelude's constraints, and the remote execution platform | `buildrules init`, then by hand (the Mojo toolchains and the platform) |
 | `BUCK`, `crates/*/BUCK` | `cargo_workspace` and one `cargo_package` per member | `buildrules init` and `buildrules cargo adopt`, once; then by hand (`extra_srcs`, below) |
 | `buildrules.lock.bzl`, `buildrules.bzl`, `third_party/buildrules/` | Cargo's unit graph of every member; every crates.io crate as a unit pinned by SHA-256 and size; the git dependency (hostkeeper's crates) as GitHub's archive of its pinned commit, by SHA-256 and size (`git_archives.tsv`) | `buildrules sync`; never edited by hand |
 
@@ -178,7 +184,8 @@ neither. Then:
 
 ```sh
 buck2 build //crates/js-sched-placer:test    # one member's tests
-buck2 build //:ci //images/vm-guest:test     # what farm.yml builds
+buck2 build //src/js_types:js_types          # one Mojo package, its tests and README examples
+buck2 build //:ci //:mojo //images/vm-guest:test  # what farm.yml builds
 buck2 log what-failed                        # the failing actions and their commands
 ```
 
@@ -302,6 +309,11 @@ unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either bui
 the toolchain and the root again, which took 76 minutes on the farm in one build of the branch
 that added it (the build's log, from its start to the image action, queueing included), alongside
 `//:ci` and within the step's 120.
+
+The same step builds `//:mojo`, the Mojo packages of `src/`. Their first build on the farm builds
+komira's Mojo and C/C++ toolchains and the komira packages they depend on, unless the farm's cache
+already holds them from a build of komira or tierstore at the same komira commit; it is not measured
+here yet.
 
 A pull request's build and a build of `main` share the build farm's action cache, as every build of
 every repository on the build farm does: a result one writes, the other reads. The cache is keyed

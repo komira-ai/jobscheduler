@@ -1,9 +1,11 @@
-# The farm lane: `buck2 build //:ci //images/vm-guest:test`, the Cargo workspace through
-# buildrules (BUCK, buildrules.bzl, .buckconfig) and the test of the Linux VM guest image
-# (images/vm-guest/README.md, which builds the image), with every action run on the build farm or
-# taken from its cache (docs/farm.md). `//:ci` is every member's `:fmt` (rustfmt), `:lint` (clippy
-# with `-D warnings`) and `:test` (each test target run as a build action), but for the members whose
-# `[package.metadata.buildrules]` keeps their tests in ci.yml; docs/farm.md says which and why.
+# The farm lane: `buck2 build //:ci //:mojo //images/vm-guest:test`, the Cargo workspace through
+# buildrules (BUCK, buildrules.bzl, .buckconfig), the Mojo packages of src/ through komira's rules
+# and the test of the Linux VM guest image (images/vm-guest/README.md, which builds the image), with
+# every action run on the build farm or taken from its cache (docs/farm.md). `//:ci` is every
+# member's `:fmt` (rustfmt), `:lint` (clippy with `-D warnings`) and `:test` (each test target run as
+# a build action), but for the members whose `[package.metadata.buildrules]` keeps their tests in
+# ci.yml; docs/farm.md says which and why. `//:mojo` is every Mojo package, each built only once its
+# tests and its README's examples passed.
 #
 # A pull request that changes a Cargo file without the generated build table (buildrules.lock.bzl,
 # buildrules.bzl, third_party/buildrules/) fails here before the build, and the job hands over the
@@ -24,7 +26,7 @@
 # release) and the js-agent package they run on (`js_agent_url`, `js_agent_sha256` and
 # `js_agent_size`, the release's own .deb), and the last step runs `buck2 test` of that target
 # with `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`
-# instead of `buck2 build //:ci //images/vm-guest:test`, with the same setup, the same farm and
+# instead of `buck2 build //:ci //:mojo //images/vm-guest:test`, with the same setup, the same farm and
 # the same `local: 0`. A `blackbox_test` runs only under `buck2 test` (a build of it runs nothing:
 # a test target has no output), and a test that fails fails the step. Called, it runs under the caller's event (a push
 # to main) and its token names this file in its job_workflow_ref (its workflow claim names
@@ -222,14 +224,15 @@ jobs:
       - name: the generated build table is fresh
         timeout-minutes: 30
         run: cargo xtask farm-table --buck2 "$RUNNER_TEMP/bin/buck2" --buildrules "$RUNNER_TEMP/bin/buildrules" --patch "$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch" --summary "$GITHUB_STEP_SUMMARY" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
-      # `buck2 build //:ci //images/vm-guest:test` (the guest image's test, which builds the image);
+      # `buck2 build //:ci //:mojo //images/vm-guest:test` (the Mojo packages of src/ with their
+      # tests, and the guest image's test, which builds the image);
       # or, when release.yml calls this file, `buck2 test` of the caller's
       # target on the caller's js-agent package.
       - name: buck2 build //:ci, or test the caller's target, on the build farm, local 0
         uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 120
         with:
-          args: ${{ inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //images/vm-guest:test' }}
+          args: ${{ inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //images/vm-guest:test' }}
           assert-remote: ${{ runner.temp }}/bin/assert_remote
           buck2: ${{ runner.temp }}/bin/buck2
       # No daemon outlives the job, however the steps above ended; whether the stop itself

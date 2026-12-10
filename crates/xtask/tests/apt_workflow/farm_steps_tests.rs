@@ -199,6 +199,15 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
+    // The lane's build without the Mojo packages of src/ (`//:mojo`): their tests and README
+    // examples would then run in no pull request.
+    assert_eq!(
+        problems_with(
+            &format!("          args: {CI_ARGS}\n"),
+            &format!("          args: {}\n", CI_ARGS.replace(" //:mojo", "")),
+        ),
+        [ci_with(number(CI_STEP))]
+    );
     // The lane's build that ignores the caller's target: release.yml's gate would build //:ci
     // and never its black-box tests.
     assert_eq!(

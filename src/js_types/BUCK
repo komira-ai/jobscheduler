@@ -1,0 +1,22 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The plain data of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust
+# crate `js-types`. Today it holds what a build's `--version --json` prints and its parser (version.mojo), on
+# komira's `json`.
+#
+# `buck2 build //src/js_types:js_types` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_types",
+    srcs = glob(["js_types/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = ["komira//src/json:json"],
+    test_srcs = [
+        "tests/test_version_check.mojo",
+        "tests/test_version_fields.mojo",
+        "tests/test_version_refusals.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
