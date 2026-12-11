@@ -31,13 +31,15 @@
 //! only for a usage that has it, and read only beside tag 40. A usage without it, as every one
 //! written before it, reads with `None`; a build from before it keeps it as a field it does not
 //! know and writes it back unchanged.
+//!
+//! Tag 85 is the usage's open-file peak (a `u64` of open files), written and read as tag 74 is.
 
 use js_state::StoreTime;
 use js_types::{CpuSeries, MemorySeries};
 
 use self::job_result_tag::{
     RESULT_CPU_PEAK, RESULT_CPU_PRESSURE_SOME, RESULT_CPU_SERIES, RESULT_CPU_THROTTLE,
-    RESULT_MEMORY_SERIES, RESULT_SWAP_PEAK,
+    RESULT_MEMORY_SERIES, RESULT_OPEN_FILES_PEAK, RESULT_SWAP_PEAK,
 };
 use super::rootfs_fields::job_rootfs_tag::RESULT_INPUT_FAILURE as INPUT_FAILURE;
 use super::{
@@ -83,6 +85,10 @@ pub(crate) mod job_result_tag {
     /// The most swap the group held at once, in bytes (u64), written beside
     /// [`RESULT_USAGE`](crate::codec::job_tag::RESULT_USAGE) when the agent reported it. Read only beside [`RESULT_USAGE`](crate::codec::job_tag::RESULT_USAGE).
     pub const RESULT_SWAP_PEAK: u16 = 74;
+    /// The most open files the job's processes held together, written beside
+    /// [`RESULT_USAGE`](crate::codec::job_tag::RESULT_USAGE) when the agent reported it (u64),
+    /// after the open files the job asks for, 84. Read only beside [`RESULT_USAGE`](crate::codec::job_tag::RESULT_USAGE).
+    pub const RESULT_OPEN_FILES_PEAK: u16 = 85;
 }
 
 /// Puts the fields of `result`, when there is one, in `row`.
@@ -117,6 +123,11 @@ pub(super) fn put_result(row: &mut Writer, result: Option<&JobResult>) {
             used.peak_swap_bytes
                 .map(|bytes| bytes.to_be_bytes().to_vec()),
         );
+        row.put_opt(
+            RESULT_OPEN_FILES_PEAK,
+            used.peak_open_files
+                .map(|files| files.to_be_bytes().to_vec()),
+        );
     }
     row.put_opt(t::RESULT_LOGS, result.logs.map(lengths));
     row.put_opt(
@@ -143,6 +154,7 @@ pub(super) fn take_result(fields: &mut Fields) -> Result<Option<JobResult>, Deco
     let cpu_throttle = fields.opt(RESULT_CPU_THROTTLE, throttle_of)?;
     let cpu_peak = fields.opt(RESULT_CPU_PEAK, peak_of)?;
     let peak_swap_bytes = fields.opt(RESULT_SWAP_PEAK, u64_of)?;
+    let peak_open_files = fields.opt(RESULT_OPEN_FILES_PEAK, u64_of)?;
     let cpu_pressure_some = fields
         .opt(RESULT_CPU_PRESSURE_SOME, time_of)?
         .map(StoreTime::as_duration);
@@ -163,6 +175,7 @@ pub(super) fn take_result(fields: &mut Fields) -> Result<Option<JobResult>, Deco
             cpu_pressure_some,
             cpu_peak,
             peak_swap_bytes,
+            peak_open_files,
             ..used
         }),
         logs: fields.opt(t::RESULT_LOGS, lengths_of)?,
@@ -326,6 +339,7 @@ fn usage_of(tag: u16, value: Vec<u8>) -> Result<ResourceUsage, DecodeError> {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     })
 }
 

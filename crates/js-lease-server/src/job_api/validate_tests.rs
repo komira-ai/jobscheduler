@@ -63,6 +63,7 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
             gpus: 2,
             gpu_class: "nvidia-a100".to_owned(),
             whole_host: false,
+            open_files: None,
         });
         spec.constraints = Some(v1::Constraints {
             os: "linux".to_owned(),
@@ -956,6 +957,8 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
 
 #[path = "validate_fuse_tests.rs"]
 mod fuse;
+#[path = "validate_open_files_tests.rs"]
+mod open_files;
 #[path = "validate_vm_tests.rs"]
 mod vm;
 #[path = "validate_whole_tests.rs"]

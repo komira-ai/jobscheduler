@@ -91,16 +91,17 @@ fn an_egress_ceiling_is_handed_over_in_place_when_both_programs_keep_the_wiring(
 /// stopped and started with no request written and no signal sent, the record saying it was
 /// not in place and the detail naming the condition: an agent that cannot be looked at, one on
 /// another state root or none, one that does not run its jobs on crun, a running program that
-/// does not list `handover`, `in-place` or (under an egress ceiling) `egress-handover`, and a
-/// program run again that does not list `in-place` or (under an egress ceiling)
-/// `egress-handover`.
+/// does not list `handover`, `in-place`, (under an egress ceiling) `egress-handover` or (with
+/// the VM backend on) `vm-handover`, and a program run again that does not list `in-place` or
+/// (under an egress ceiling) `egress-handover`.
 ///
 /// Catches a hand-over in place to an agent that would ignore the signal (the cutover would wait
-/// out its bound), drain at it, lose the runs' network wiring, or never find the request.
+/// out its bound), drain at it, lose the runs' network wiring, leave its VM runs to the program
+/// run again (which destroys them), or never find the request.
 #[test]
 fn an_agent_that_cannot_take_the_files_in_place_has_its_unit_stopped_and_started() {
     type Case = fn(&mut RunningAgent, &Rig) -> String;
-    let cases: [(&str, Case); 8] = [
+    let cases: &[(&str, Case)] = &[
         ("other root", |agent, rig| {
             agent.state_root = Some("/elsewhere/state".into());
             other_root(rig)
@@ -125,6 +126,10 @@ fn an_agent_that_cannot_take_the_files_in_place_has_its_unit_stopped_and_started
             agent.egress = true;
             agent.running = words(&["handover", "in-place"]);
             format!("{RUNNING} `egress-handover` on its `stops:` line")
+        }),
+        ("vms, running", |agent, _| {
+            agent.vms = true;
+            format!("{RUNNING} `vm-handover` on its `stops:` line")
         }),
         ("next, in-place", |agent, _| {
             agent.next = words(&["drain", "handover", "egress-handover"]);

@@ -34,12 +34,16 @@
 //! in ([`Session::with_handover`]): the worker takes no new job and the next heartbeat says
 //! `draining` at once, as in a drain; then, after each heartbeat, the worker is asked to park
 //! ([`Worker::park`](crate::Worker::park)), which it does only once no start, no stop and no
-//! finished job's cleanup is under way. Parked, it does nothing more, and the loop ends with
-//! status 0, every run left as it is for the next process to adopt and every result not yet
-//! acknowledged kept in the state root for it to send. Nothing is stopped and no result is
-//! waited for. When [`Drain::wait`] passes before the worker parks, or at a second stop
-//! request, the loop ends all the same and says so: what was under way is then the next
-//! process's, as after a crash. A file that is there but not of its form is not a request:
+//! finished job's cleanup is under way, and no VM run runs. Parked, it does nothing more, and
+//! the loop ends with status 0, every run left as it is for the next process to adopt and
+//! every result not yet acknowledged kept in the state root for it to send. Nothing is stopped
+//! and no result is waited for, except a VM run's: the next process does not adopt a VM but
+//! destroys it at its start, so the hand-over waits for every VM run to end (by itself, or at
+//! its wall-time limit, which the worker still enforces) and heartbeats meanwhile, so the
+//! run's result reaches the server. When [`Drain::wait`] passes before the worker parks with
+//! no VM run left (counted from when the last one ended), or at a second stop request, the
+//! loop ends all the same and says so: what was under way is then the next process's, as
+//! after a crash. A file that is there but not of its form is not a request:
 //! the stop drains, and the log says why. However a handover or a drain of a session with jobs
 //! ended, the session's agent process id is then left in the state root, and the next process
 //! says hello as it, so the server takes that hello at once instead of refusing it `host-live`
@@ -253,7 +257,8 @@ fn leave_to_next(
     );
     let mut waited = Duration::ZERO;
     loop {
-        if session.park_jobs(PARK_WAIT) != Some(Parked::Busy) {
+        let answer = session.park_jobs(PARK_WAIT);
+        if !matches!(answer, Some(Parked::Busy | Parked::Holding)) {
             let _ = writeln!(
                 log,
                 "js-agent: handed over: every run is left as it is to the next process"
@@ -263,12 +268,22 @@ fn leave_to_next(
         waited = waited.saturating_add(PARK_WAIT);
         let stopped = waited < plan.wait && sleeper.sleep(PARK_WAIT) == Wake::Stop;
         if waited >= plan.wait || stopped {
-            let _ = writeln!(
-                log,
-                "js-agent: handing over: a start, a stop or a check is still under way and is \
-                 left to the next process"
-            );
+            let _ = writeln!(log, "js-agent: {}", left_under_way(answer));
             return;
+        }
+    }
+}
+
+/// The line of a hand-over that ends with the worker not parked, its last answer `answer`.
+fn left_under_way(answer: Option<Parked>) -> &'static str {
+    match answer {
+        Some(Parked::Holding) => {
+            "handing over: a VM run still runs; the next process cannot adopt it, and \
+             destroys it at its start"
+        }
+        _ => {
+            "handing over: a start, a stop or a check is still under way and is left to the \
+             next process"
         }
     }
 }
@@ -477,6 +492,7 @@ fn hand_runs_over(
          process once no start, stop or check is under way"
     );
     let mut waited = Duration::ZERO;
+    let mut told_holding = false;
     loop {
         let after = match beat(session, sleeper, log) {
             Ok(after) => after,
@@ -484,21 +500,32 @@ fn hand_runs_over(
         };
         // Asked after the heartbeat, so the worker has the reply's stops and acknowledgements
         // before it looks.
-        if session.park_jobs(PARK_WAIT) != Some(Parked::Busy) {
+        let answer = session.park_jobs(PARK_WAIT);
+        let holding = answer == Some(Parked::Holding);
+        if !holding && answer != Some(Parked::Busy) {
             let _ = writeln!(
                 log,
                 "js-agent: handed over: every run is left as it is to the next process"
             );
             return ends.exit();
         }
-        waited = waited.saturating_add(after);
-        let stopped = waited < plan.wait && sleeper.sleep(after) == Wake::Stop;
-        if waited >= plan.wait || stopped {
+        if holding && !told_holding {
+            told_holding = true;
             let _ = writeln!(
                 log,
-                "js-agent: handing over: a start, a stop or a check is still under way and is \
-                 left to the next process"
+                "js-agent: handing over: a VM run is waited for until it ends, however long \
+                 that takes: the next process cannot adopt it"
             );
+        }
+        // A VM run holds the hand-over past its wait, which counts again from when none runs
+        // (its cleanup is then under way): only a stop request ends it while one runs.
+        waited = match holding {
+            true => Duration::ZERO,
+            false => waited.saturating_add(after),
+        };
+        let stopped = (holding || waited < plan.wait) && sleeper.sleep(after) == Wake::Stop;
+        if (!holding && waited >= plan.wait) || stopped {
+            let _ = writeln!(log, "js-agent: {}", left_under_way(answer));
             return if stopped { Exit::Stopped } else { ends.exit() };
         }
     }

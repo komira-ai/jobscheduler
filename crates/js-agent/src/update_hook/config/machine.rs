@@ -25,7 +25,7 @@ use js_update_hook::{Clock, Outcome, SYSTEMCTL, Step, Units};
 use crate::cli::{Cli, parse_agent_flags};
 use crate::facts::{CommandRunner, SystemCommands};
 use crate::own_host::{Lease, RequestLimit};
-use crate::update_hook::machine::{connect_with, egress_of, platform_units};
+use crate::update_hook::machine::{connect_with, egress_of, platform_units, vms_of};
 use crate::update_hook::step::stops_words;
 use crate::update_hook::{FLAGS_FILE_KEY, Machine, MachineLease, StopRunner, SystemClock};
 
@@ -112,6 +112,7 @@ fn agent_of(
         next: stops(Path::new(&program)),
         crun: crun_of(&cli),
         egress: egress_of(&cli),
+        vms: vms_of(&cli),
         state_root: cli.state_root,
     })
 }

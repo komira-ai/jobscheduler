@@ -41,6 +41,7 @@ fn the_memory_series_of_a_result_is_stored_as_reported_and_none_when_not() {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     });
     assert_eq!(output_of(&reported).memory_series, stored);
     assert!(output_of(&reported).usage.is_some());

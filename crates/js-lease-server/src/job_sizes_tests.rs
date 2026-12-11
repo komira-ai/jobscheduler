@@ -52,6 +52,7 @@ const MEASURED: ResourceUsage = ResourceUsage {
     cpu_pressure_some: None,
     cpu_peak: None,
     peak_swap_bytes: None,
+    peak_open_files: None,
 };
 
 /// Runs the job `name` to its exit with `usage` as what its host reported.
@@ -69,6 +70,7 @@ fn ran(clock: &ManualClock, jobs: &ServerJobs, name: &str, usage: Option<Resourc
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     jobs.place(&id, HostId::new("a").unwrap(), booked).unwrap();
     jobs.transition(&id, JobState::Placed, JobState::Starting)
@@ -235,6 +237,7 @@ fn a_start_after_a_read_stopped_before_its_last_page_books_a_class_with_runs_at_
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     assert_eq!(booked, learned);
 }
@@ -336,6 +339,7 @@ fn a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it() {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     assert_eq!(
         booked(&before),

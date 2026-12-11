@@ -24,6 +24,11 @@ pub enum Parked {
     /// it did not answer within the wait (it is inside a long order or step, and takes the
     /// park when it is out of it): it goes on, and the session asks again later.
     Busy,
+    /// The worker is closed and does not park: a job runs in a run the next process would
+    /// not adopt but destroy (a VM's, see [`Lifecycle::holds_unadopted`]). It goes on, and the
+    /// session asks again later; a hand-over waits for such a run however long it takes,
+    /// where it gives up on [`Parked::Busy`] once its wait has passed.
+    Holding,
     /// The worker's thread is gone: nothing it holds can change any more.
     Ended,
 }
@@ -42,26 +47,34 @@ impl Worker {
             return Parked::Busy;
         }
         match answer.recv_timeout(wait) {
-            Ok(true) => Parked::Parked,
-            Ok(false) | Err(RecvTimeoutError::Timeout) => Parked::Busy,
+            Ok(answer) => answer,
+            Err(RecvTimeoutError::Timeout) => Parked::Busy,
             Err(RecvTimeoutError::Disconnected) => Parked::Ended,
         }
     }
 }
 
 /// Answers a park: parks for good when the worker is closed and `life` is quiet for a
-/// handover, and returns once the queue is gone; `false` (answered as busy) otherwise. A
+/// handover, and returns once the queue is gone; `false` otherwise, answered
+/// [`Parked::Holding`] when the worker is closed and `life` holds a run the next process
+/// would not adopt, and [`Parked::Busy`] else. A
 /// parked worker answers the settles of `queue` taken before the park (the step of the park
 /// is theirs) and the orders it took with the park and had not done yet as it answers those
 /// that come to the queue after them; one that does not park leaves them.
 pub(super) fn park(
     life: &Lifecycle,
     shared: &Shared,
-    done: &SyncSender<bool>,
+    done: &SyncSender<Parked>,
     queue: &mut Queue,
 ) -> bool {
-    let ready = shared.closed.load(Ordering::SeqCst) && life.quiet_for_handover();
-    let _ = done.send(ready);
+    let closed = shared.closed.load(Ordering::SeqCst);
+    let ready = closed && life.quiet_for_handover();
+    let answer = match ready {
+        true => Parked::Parked,
+        false if closed && life.holds_unadopted() => Parked::Holding,
+        false => Parked::Busy,
+    };
+    let _ = done.send(answer);
     if ready {
         // A parked worker is never inside an order or a step: it is not stalled.
         shared.busy_until.store(0, Ordering::SeqCst);
@@ -73,7 +86,7 @@ pub(super) fn park(
                     let _ = done.send(());
                 }
                 Order::Park(done) => {
-                    let _ = done.send(true);
+                    let _ = done.send(Parked::Parked);
                 }
                 _ => {}
             }

@@ -112,7 +112,7 @@ pub use prediction::{
 };
 pub use queue::{JobEventKind, QueueCode, QueueNote};
 pub use request::{Request, RequestError};
-pub use resources::{Dim, Dims, Resources, TypeError};
+pub use resources::{Dim, Dims, MAX_OPEN_FILES, MIN_OPEN_FILES, Resources, TypeError};
 pub use retry::{AttemptEnd, Decision, RetryPolicy, decide};
 pub use shape::{Capabilities, Shape, os_major};
 pub use size_class::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL, SizeClass};

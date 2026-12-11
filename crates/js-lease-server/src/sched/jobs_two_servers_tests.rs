@@ -34,6 +34,7 @@ fn open_with_capacity(names: &[&str]) -> BTreeMap<HostId, OpenHost> {
             memory_bytes: 16 * GIB,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: None,
         }),
         ..OpenHost::default()
     };

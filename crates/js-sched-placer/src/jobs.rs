@@ -404,7 +404,9 @@ impl Engine {
         self.sizes.set_bounds(bounds_of(self.capacities()));
         let day = day_of(now);
         self.begin_curve_walk(nodes.keys(), queued, now);
-        let sized = queued.iter().map(|job| (job, self.sizes.sized(job, day)));
+        let sized = queued
+            .iter()
+            .map(|job| (job, self.sized_job(job, day, open)));
         let walkers: Vec<Walker> = sized
             .filter_map(|(job, sized)| Some(self.shaped(walker(&sized, now)?, job, now)))
             .collect();
@@ -417,8 +419,9 @@ impl Engine {
                     let capacity = self.sched.capacity(&map::worker(host));
                     let ports = &walker.host_ports;
                     let covered = within_ceiling(&offer.ceiling, walker.network, ports);
-                    let allowed =
-                        (!walker.host_isolation | offer.host_jobs) & !walker.barred.contains(*host);
+                    let allowed = (!walker.host_isolation | offer.host_jobs)
+                        & !walker.barred.contains(*host)
+                        & offer.takes_open_files(walker.booked);
                     capacity.is_some_and(|capacity| {
                         let runnable = walker.request.runnable_on(caps, &capacity);
                         runnable & covered.is_ok() & allowed
@@ -500,10 +503,10 @@ impl Engine {
             .iter()
             .copied()
             .partition(|host| self.room_fits(host, walker.booked));
-        // A host the bookings fill by memory is refused here, before the scheduler sees it:
-        // say so, as the scheduler's refusals are said.
+        // A host the bookings fill by memory or open files is refused here, before the
+        // scheduler sees it: say so, as the scheduler's refusals are said.
         for host in full {
-            if let Some(refusal) = self.room.memory_refusal(host, walker.booked) {
+            if let Some(refusal) = self.room.full_refusal(host, walker.booked) {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }

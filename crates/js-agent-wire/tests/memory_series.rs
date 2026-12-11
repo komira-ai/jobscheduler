@@ -66,6 +66,7 @@ fn usage() -> JobUsage {
             window_usec: 2_000_000,
         }),
         peak_swap_bytes: None,
+        peak_open_files: None,
     }
 }
 

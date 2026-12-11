@@ -95,6 +95,7 @@ pub(crate) fn booked_by(held: &Held) -> Booked {
         memory_bytes: resources.memory_bytes(),
         disk_bytes: resources.disk_bytes(),
         accelerators: resources.gpus(),
+        open_files: resources.open_files(),
     }
 }
 

@@ -59,6 +59,7 @@ fn output(stdout: &str) -> Output {
             cpu_pressure_some: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         }),
         logs: Some(LENGTHS),
         cpu_series: Some(series()),
@@ -179,6 +180,7 @@ fn every_end_has_its_state_and_its_result() {
                         cpu_pressure_some: None,
                         cpu_peak: None,
                         peak_swap_bytes: None,
+                        peak_open_files: None,
                     }),
                     logs: Some(LENGTHS),
                     cpu_series: Some(series()),
@@ -392,6 +394,7 @@ fn the_most_memory_held_is_the_larger_of_the_groups_peak_and_the_series_peak() {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let series = |mib| MemorySeries::new(1, vec![1, mib, 2], 3_000_000, false);
     let cases = [

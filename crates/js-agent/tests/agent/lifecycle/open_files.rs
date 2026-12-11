@@ -5,11 +5,12 @@
 //! end, and the other jobs run on.
 
 use js_agent::lifecycle::{Event, Finding, code};
+use js_agent::mac_usage::open_files::OPEN_FILES_LABEL;
 use js_agent_wire::{Outcome, refusal};
 
 use super::deferring::Deferring;
 use super::per_job::{job_start, listing, start};
-use super::{GRACE, names};
+use super::{GRACE, Harness, names};
 
 /// What a native runtime says of a run past its share (`OverShare`'s text).
 const WHY: &str = "its 3 processes held 900 open files together, more than its share of the \
@@ -88,4 +89,23 @@ fn a_job_that_ended_by_itself_first_keeps_its_own_end() {
         (Outcome::Succeeded, Some(0))
     );
     assert_eq!(result.detail, None);
+}
+
+/// Proves that a job start whose booking charges it 16384 open files makes its run labelled
+/// with that charge, which a native runtime sets as each process's `RLIMIT_NOFILE` (soft and
+/// hard) and holds the processes' sum to; and that a start that carries no charge (an older
+/// server's, or one placed on a host that books no open files) makes a run with no such label,
+/// which the runtime holds to its slot's share. Catches a charge the agent drops between the
+/// start and the run, which would hold a job that asked for 16384 to the share of 2457.
+#[test]
+fn a_job_starts_labelled_with_the_open_files_its_booking_charges() {
+    let mut h = Harness::new("open-files-charged");
+    let mut charged = start("j1");
+    charged.booked.open_files = Some(16_384);
+    let started = names(&h.apply(vec![job_start(charged), job_start(start("j2"))]));
+    assert_eq!(started, ["started j1", "started j2"]);
+    let made = h.fake.created();
+    let label = |n: usize| made[n].labels.get(OPEN_FILES_LABEL).cloned();
+    assert_eq!(label(0), Some("16384".to_owned()));
+    assert_eq!(label(1), None);
 }

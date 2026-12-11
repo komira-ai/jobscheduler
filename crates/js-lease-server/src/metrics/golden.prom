@@ -275,7 +275,7 @@ js_callback_deliveries_total{result="delivered"} 1
 js_callback_deliveries_total{result="abandoned"} 2
 js_callback_deliveries_total{result="failed"} 3
 js_callback_deliveries_total{result="refused-address"} 4
-# HELP js_placement_refusals_total Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.
+# HELP js_placement_refusals_total Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.
 # TYPE js_placement_refusals_total counter
 js_placement_refusals_total{host="host-a",reason="cpu"} 3
 js_placement_refusals_total{host="host-a",reason="predicted-memory"} 1

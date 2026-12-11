@@ -35,6 +35,7 @@ pub(super) fn start(job_id: &str) -> JobStartSpec {
             memory_bytes: 1 << 30,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         },
         wall_ms: 60_000,
         network: Default::default(),
@@ -293,6 +294,7 @@ fn a_job_start_uses_the_booked_resources_and_wall_limit() {
         memory_bytes: 2 << 30,
         disk_bytes: Some(1 << 30),
         gpu_indices: vec![1],
+        open_files: None,
     };
     spec.wall_ms = 10_000;
     let received = h.clock.now_ms();
@@ -724,6 +726,7 @@ fn a_jobs_usage_reaches_its_result_and_an_unread_one_is_absent() {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     h.fake.report_usage("j1", counted);
     h.fake.exit("j1", 0);
@@ -811,6 +814,7 @@ fn a_jobs_sizing_and_its_throttle_counts_reach_its_start_and_result_lines() {
         cpu_pressure_some_usec: Some(250_000),
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     h.fake.report_usage("j1", counted);
     for job in ["j1", "j2", "j3", "j4"] {

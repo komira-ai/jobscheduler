@@ -124,6 +124,10 @@ pub struct ResourceUsage {
     /// memory pushed into swap. `None` when the agent did not report it (an agent from before
     /// the field, or a kernel that does not count a group's swap).
     pub peak_swap_bytes: Option<u64>,
+    /// The most open files its processes held together at one sample (a Mac's native job),
+    /// which its class's open-file charge is learned from. `None` when the agent did not report
+    /// it (an agent from before the field, or a host that does not count them).
+    pub peak_open_files: Option<u64>,
 }
 
 /// The length of each output stream of a job and the bytes of each that the host's capture

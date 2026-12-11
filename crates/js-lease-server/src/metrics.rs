@@ -16,7 +16,7 @@
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
 //!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`, `memory-curve`,
-//!   `provider-down`),
+//!   `booked-open-files`, `provider-down`),
 //!   and each job start a host's agent refused, by host and refusal code, each change of a
 //!   host's start streak, by host (`js_host_start_streak_total`, [`streak`]), each try of a job's
 //!   completion callback whose answer was

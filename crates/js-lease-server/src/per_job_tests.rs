@@ -185,6 +185,7 @@ fn an_unsendable_start_is_not_sent_and_starts_stop_at_the_room() {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 2,
+        open_files: 0,
     };
     let (gpu, _) = placed(&jobs, "job-gpu", "host-a", spec(), gpus);
     placed(&jobs, "job-b", "host-a", spec(), BOOKED);
@@ -734,6 +735,7 @@ fn the_usage_of_a_result_is_stored_with_the_jobs_output() {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let stored = ResourceUsage {
         cpu_time: Duration::new(4, 500_001_000),
@@ -742,6 +744,7 @@ fn the_usage_of_a_result_is_stored_with_the_jobs_output() {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let mut measured = ended(Outcome::Succeeded, Some(0));
     measured.usage = Some(counted);
@@ -788,6 +791,7 @@ fn the_cpu_counters_of_a_usage_are_stored_when_reported_and_none_when_not() {
         cpu_pressure_some_usec: Some(1_250_001),
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     });
     let Some(JobEnd::Exited { output, .. }) = end_of(&job, &reported) else {
         panic!("a clean exit ends exited");
@@ -804,6 +808,7 @@ fn the_cpu_counters_of_a_usage_are_stored_when_reported_and_none_when_not() {
             cpu_pressure_some: Some(Duration::new(1, 250_001_000)),
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         })
     );
     let mut older = ended(Outcome::Succeeded, Some(0));
@@ -814,6 +819,7 @@ fn the_cpu_counters_of_a_usage_are_stored_when_reported_and_none_when_not() {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     });
     let Some(JobEnd::Exited { output, .. }) = end_of(&job, &older) else {
         panic!("a clean exit ends exited");
@@ -827,6 +833,7 @@ fn the_cpu_counters_of_a_usage_are_stored_when_reported_and_none_when_not() {
             cpu_pressure_some: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         })
     );
 }
@@ -845,6 +852,7 @@ fn the_cpu_peak_of_a_usage_is_stored_when_reported_and_none_when_not() {
         cpu_pressure_some_usec: None,
         cpu_peak,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let stored = |reported: JobUsage| {
         let mut result = ended(Outcome::Succeeded, Some(0));
@@ -884,6 +892,7 @@ fn the_swap_peak_of_a_usage_is_stored_when_reported_and_none_when_not() {
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes,
+            peak_open_files: None,
         });
         let Some(JobEnd::Exited { output, .. }) = end_of(&job, &result) else {
             panic!("a clean exit ends exited");
@@ -930,6 +939,7 @@ fn the_cpu_series_of_a_result_is_stored_as_reported_and_none_when_not() {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     });
     assert_eq!(output_of(&reported).cpu_series, stored);
     assert!(output_of(&reported).usage.is_some());

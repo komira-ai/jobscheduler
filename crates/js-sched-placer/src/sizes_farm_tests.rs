@@ -109,6 +109,7 @@ fn ended(
             window_usec: 5_000_000,
         }),
         peak_swap_bytes: None,
+        peak_open_files: None,
     })
 }
 
@@ -480,6 +481,7 @@ fn pass_by_load(placer: &SchedPlacer, tables: &Tables) -> Vec<JobId> {
             memory_bytes: HOST.1,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: None,
         }),
         ..OpenHost::default()
     };
@@ -520,6 +522,7 @@ fn a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room
             window_usec: 5_000_000,
         }),
         peak_swap_bytes: None,
+        peak_open_files: None,
     });
     let cold = booked(22_000, 4 * GIB);
     let run = ran_for(

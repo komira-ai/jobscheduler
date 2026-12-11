@@ -10,7 +10,7 @@ use js_types::{CpuSeries, ExecMode, HostId, Labels, MemorySeries};
 use super::result_fields::job_result_tag;
 use super::whole_fields::job_whole_tag;
 use super::*;
-use crate::record::Exclusion;
+use crate::record::{Booked, Exclusion};
 use crate::result::{JobResult, JobTiming, LogLengths, ResourceUsage, ResultReason};
 use crate::suite::{full_spec, whole_host_spec};
 
@@ -39,6 +39,7 @@ pub(super) fn full_result() -> JobResult {
             cpu_pressure_some: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         }),
         logs: Some(LogLengths {
             stdout_bytes: 2_621_440,
@@ -171,6 +172,7 @@ pub(super) fn shape() -> Booked {
         memory_bytes: 2,
         disk_bytes: 3,
         accelerators: 4,
+        open_files: 0,
     }
 }
 
@@ -595,6 +597,7 @@ fn a_field_the_row_lacks_reads_as_its_default() {
             memory_bytes: 0,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: 0,
         })
     );
 }

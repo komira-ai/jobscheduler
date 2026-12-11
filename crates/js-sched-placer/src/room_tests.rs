@@ -24,6 +24,7 @@ fn shape(cpu: u64, memory: u64, disk: u64) -> Booked {
         memory_bytes: memory,
         disk_bytes: disk,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
@@ -34,6 +35,7 @@ fn capacity(cpu: u64, memory: u64, disk: u64) -> Capacity {
         memory_bytes: memory,
         disk_bytes: disk,
         accelerators: 0,
+        open_files: None,
     }
 }
 
@@ -51,10 +53,16 @@ fn offer(capacity: Capacity, load_admission: bool) -> OpenHost {
 /// as they are. Catches a booking that leaves the agent's default disk out.
 #[test]
 fn a_share_that_names_no_disk_books_the_hosts_quota_default() {
-    assert_eq!(on_host(shape(1, 2, 0), Some(3 * GIB)), shape(1, 2, 3 * GIB));
-    assert_eq!(on_host(shape(1, 2, 5), Some(3 * GIB)), shape(1, 2, 5));
-    assert_eq!(on_host(shape(1, 2, 0), None), shape(1, 2, 0));
-    assert_eq!(on_host(Booked::WholeHost, Some(3 * GIB)), Booked::WholeHost);
+    assert_eq!(
+        on_host(shape(1, 2, 0), Some(3 * GIB), None),
+        shape(1, 2, 3 * GIB)
+    );
+    assert_eq!(on_host(shape(1, 2, 5), Some(3 * GIB), None), shape(1, 2, 5));
+    assert_eq!(on_host(shape(1, 2, 0), None, None), shape(1, 2, 0));
+    assert_eq!(
+        on_host(Booked::WholeHost, Some(3 * GIB), None),
+        Booked::WholeHost
+    );
     let quota = OpenHost {
         quota_disk_bytes: Some(GIB),
         ..OpenHost::default()
@@ -69,10 +77,10 @@ fn a_share_that_names_no_disk_books_the_hosts_quota_default() {
 
 /// A placer and job tables over the hosts `a` and `b`, each of 8 cores and 16 GiB, on a clock
 /// the test sets.
-struct Rig {
-    placer: SchedPlacer,
+pub(super) struct Rig {
+    pub(super) placer: SchedPlacer,
     clock: ManualClock,
-    tables: Tables,
+    pub(super) tables: Tables,
 }
 
 /// A pass's metrics, told nothing of.
@@ -91,7 +99,7 @@ impl Rig {
     }
 
     /// A rig whose engine knows both hosts, of `cpu_millis` cores, with both clocks at 5 s.
-    fn with_cores(cpu_millis: u64) -> Self {
+    pub(super) fn with_cores(cpu_millis: u64) -> Self {
         let clock = ManualClock::new(Timestamp::from_millis(0));
         let placer = SchedPlacer::new(Settings::default(), clock.clone());
         let caps = [("arch".to_owned(), "x86_64".to_owned())];
@@ -116,7 +124,7 @@ impl Rig {
     }
 
     /// Records the job `id` as placed on `on`, booking `booked`.
-    fn hold(&self, id: &str, on: &str, booked: Booked) -> AllocationRecord {
+    pub(super) fn hold(&self, id: &str, on: &str, booked: Booked) -> AllocationRecord {
         let id = JobId::parse(id).unwrap();
         let resources = Resources::new(1000, GIB, 0, None).unwrap();
         let new = NewJob {
@@ -132,7 +140,7 @@ impl Rig {
     /// Two load readings of `name` that show `busy` millicores in use, as its agent sends
     /// them, after the engine holds the live allocations of the tables, leaving both clocks at
     /// 10 s.
-    fn measure(&self, name: &str, busy: u64) {
+    pub(super) fn measure(&self, name: &str, busy: u64) {
         let reading = |seq: u64, used: u64| NodeLoad {
             seq,
             mono_usec: seq * 5_000_000,
@@ -148,20 +156,20 @@ impl Rig {
     }
 
     /// A pass over `open`: the jobs it placed.
-    fn pass(&self, open: &BTreeMap<HostId, OpenHost>) -> Vec<JobId> {
+    pub(super) fn pass(&self, open: &BTreeMap<HostId, OpenHost>) -> Vec<JobId> {
         let starts: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &Quiet);
         let placed = self.placer.place_jobs(&self.tables.jobs, open, starts);
         placed.unwrap()
     }
 
     /// The host of the job `id`, if it is placed.
-    fn host_of(&self, id: &str) -> Option<HostId> {
+    pub(super) fn host_of(&self, id: &str) -> Option<HostId> {
         let job = self.tables.jobs.get_job(&JobId::parse(id).unwrap());
         job.unwrap().and_then(|job| job.host)
     }
 
     /// Whether the job `id` is still queued.
-    fn queued(&self, id: &str) -> bool {
+    pub(super) fn queued(&self, id: &str) -> bool {
         let job = self.tables.jobs.get_job(&JobId::parse(id).unwrap());
         job.unwrap()
             .is_some_and(|job| job.state == JobState::Queued)

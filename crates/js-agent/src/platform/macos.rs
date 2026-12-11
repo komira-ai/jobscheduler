@@ -652,8 +652,9 @@ pub(crate) fn complete(
             // refuses jobs by.
             let privacy = std::path::Path::new(native::grant::PRIVACY_DIR);
             let held = native::grant::ask(files.entries(privacy).map(drop));
-            // The host's open-file table, read once at the start's check: each run's processes
-            // are held to their slot's share of it for this agent's life.
+            // The host's open-file table, read once at the start's check: the hello reports it,
+            // the server books each job's charge out of it, and a run whose start carries no
+            // charge is held to its slot's share.
             let host = start.host_files.ok_or_else(|| {
                 "--native-accounts: the host's open-file limits were not read".to_owned()
             })?;
@@ -711,6 +712,10 @@ pub(crate) fn report(
         config.full_disk_access,
         &local.providers,
     );
+    // The open-file table the server books each native job's charge out of.
+    if let Some(table) = native.open_files() {
+        table.insert_into(&mut hello.capabilities);
+    }
     if local.vm.is_some() {
         crate::vm::report(hello, crate::vm::VM_SLOTS);
     }

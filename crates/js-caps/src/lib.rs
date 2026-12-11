@@ -24,6 +24,9 @@
 //!   `js-types`, the lowest layer, and re-exported here unchanged; [`request_need`] converts
 //!   a request's accelerator into the booked GPUs and the `accelerator.*` keys a [`Request`]
 //!   and a [`NodeCaps`] match on.
+//! - [`HostOpenFiles`] is the open-file table a host books its jobs' open files against, as
+//!   its agent reports it ([`OPEN_FILES_BUDGET`], [`OPEN_FILES_PER_JOB`],
+//!   [`OPEN_FILES_DEFAULT`]).
 //! - [`HostContract`] is what a pool requires of the capabilities a host reports about how
 //!   it runs jobs ([`RUNTIME`], [`GPU_TOOLKIT`], [`EXEC`]).
 //!
@@ -41,6 +44,7 @@ mod gpu;
 mod host;
 mod macos;
 mod matching;
+mod open_files;
 mod platform;
 mod report;
 
@@ -68,6 +72,7 @@ pub use matching::{
     Consumable, DEVICE_ATTRIBUTES, NodeCaps, REPORT_ONLY_KEYS, RESERVED_KEYS, Request,
     RequestError, Unmet,
 };
+pub use open_files::{HostOpenFiles, OPEN_FILES_BUDGET, OPEN_FILES_DEFAULT, OPEN_FILES_PER_JOB};
 pub use platform::{DAEMON_OSES, FromPlatformError, REAPI_KEYS, property_name};
 pub use report::ReportError;
 // The architecture and the ISA levels are defined in `js-types`, where a job's

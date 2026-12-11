@@ -78,6 +78,8 @@ mod memory_shadow;
 #[path = "memory_terms.rs"]
 mod memory_terms;
 pub use jobs_seen::TablesFrom;
+#[path = "open_files_learned.rs"]
+mod open_files_learned;
 #[path = "refusals.rs"]
 pub mod refusals;
 #[path = "unread.rs"]
@@ -161,6 +163,8 @@ pub struct Engine {
     window_from: BTreeMap<HostId, FarmTime>,
     /// The history the jobs that book nothing are sized from ([`crate::sizes`]).
     sizes: JobSizes,
+    /// The open files each class's runs held, which a job that asks for none is charged from.
+    open_files: open_files_learned::LearnedOpenFiles,
     /// Why hosts refused the queued jobs the walks offered them, until a pass announces it
     /// ([`refusals`]).
     refused: refusals::Book,
@@ -211,6 +215,7 @@ impl Engine {
             at_reading: BTreeMap::new(),
             window_from: BTreeMap::new(),
             sizes: JobSizes::with_cold(settings.cold).with_curves(settings.curves),
+            open_files: open_files_learned::LearnedOpenFiles::default(),
             refused: refusals::Book::default(),
             whole_seq: 0,
             room: Room::default(),
@@ -720,6 +725,7 @@ mod tests {
                 memory_bytes: memory,
                 disk_bytes: 0,
                 accelerators: 0,
+                open_files: 0,
             };
             engine.take_job(&job, &b, booked, Vec::new(), false);
         }
@@ -827,6 +833,7 @@ mod tests {
                 memory_bytes: 64 * MIB,
                 disk_bytes: 0,
                 accelerators: 0,
+                open_files: 0,
             };
             engine.take_job(&job, &b, booked, Vec::new(), false);
         }

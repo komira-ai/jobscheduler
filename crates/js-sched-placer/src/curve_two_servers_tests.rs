@@ -85,6 +85,7 @@ fn pass(placer: &SchedPlacer, tables: &Tables, starts: &dyn JobStarts) -> Vec<Jo
         memory_bytes: 256 * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),

@@ -304,7 +304,7 @@ pub(super) fn egress_of(_cli: &Cli) -> bool {
 /// Whether the flags turn the VM backend on (`--vm-driver`): the agent never adopts a VM run, so
 /// an update on a Mac drains the host (see `prepare`).
 #[cfg(target_os = "macos")]
-fn vms_of(cli: &Cli) -> bool {
+pub(super) fn vms_of(cli: &Cli) -> bool {
     cli.os.vm_driver.is_some()
 }
 
@@ -313,7 +313,7 @@ fn vms_of(cli: &Cli) -> bool {
 /// A host that fails the backend's start check still counts as on: the flags are the
 /// operator's, and the check may pass when the agent starts again.
 #[cfg(target_os = "linux")]
-fn vms_of(cli: &Cli) -> bool {
+pub(super) fn vms_of(cli: &Cli) -> bool {
     cli.os.vm.vm_driver.is_some()
 }
 

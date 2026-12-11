@@ -410,8 +410,9 @@ memory guard) and `cold-cap`. A host that the walk's own ledger (`Room`: the sum
 the memory its agent offers, `memory_schedulable_percent` applied) finds full by memory is dropped before the scheduler sees it. It
 is booked as a `booked-memory` refusal with the ledger's figures (counted is the memory the host's allocations book, new the job's
 memory, limit the memory it offers), logged at debug and in the per-host info line and counted like the scheduler's refusals. Before,
-such a host was dropped silently, so the log showed only cpu refusals even when memory filled the host. Hosts the ledger refuses for
-CPU, disk or a whole host still say nothing. The placer logs each at debug level and one line per host per pass at info level, and `/metrics`
+such a host was dropped silently, so the log showed only cpu refusals even when memory filled the host. A host the ledger finds full by
+the open files its jobs are charged (a Mac, `mac-runtime.md` section 4a) is booked the same way as a `booked-open-files` refusal. Hosts
+the ledger refuses for CPU, disk or a whole host still say nothing. The placer logs each at debug level and one line per host per pass at info level, and `/metrics`
 counts them as `js_placement_refusals_total{host,reason}`. Before, the only reason a job waited was its queue status
 (`WAITING_FOR_CAPACITY`), and the scheduler's count of blocked requests was not exported.
 

@@ -14,7 +14,7 @@
 //! | `spec.image` | `NAME[:TAG]@sha256:<64 hex>`: a tag alone is refused; empty only beside `spec.layers` | `field: spec.image` |
 //! | `spec.command` | with an empty image, an absolute path in normal form ([`js_types::path::absolute`]) | `field: spec.command` |
 //! | `spec.env` | as a start's environment is (`js_agent_wire::check_env`): at most `js_agent_wire::limits::MAX_ENV` entries; each name non-empty, of `[A-Za-z_][A-Za-z0-9_]*`, at most `MAX_ENV_KEY_LEN` bytes and not one the agent owns or that steers the loader, the agent or a shell ([`js_types::env::env_name_reserved`]: `HOME`, `TMPDIR`, `LD_*`, `JS_*`, `IFS` and the rest); each value without NUL; the values and names within the wire's caps | `field: spec.env: invalid-env` |
-//! | `spec.needs` | `whole_host` with no other need and no host port; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass` |
+//! | `spec.needs` | `whole_host` with no other need and no host port; a GPU count with a class (from `gpu_class`, else `constraints.accelerator.model`) and a class with a count; `openFiles` absent or from [`MIN_OPEN_FILES`] to [`MAX_OPEN_FILES`] | `field: spec.needs`, `spec.needs.gpus`, `spec.needs.gpuClass`, `spec.needs.openFiles` |
 //! | `spec.constraints` | `os` empty, `linux` or `macos`; `arch` any name, `aarch64` stored as `arm64`; `exec` a known mode, and not `sandbox-exec` for a job with layers or a host port at a job port of its own; `isaLevel` empty or a level; `osVersion` empty or a whole major version of one to four digits without a leading zero; `xcode` empty or a build id ([`js_agent_wire::is_xcode_build`]: 1 to 32 bytes of letters, digits, `.`, `_` and `-`, the first a letter or digit); `accelerator` keys valid and not contradicting the booked class; `isolation` a known value (unspecified is contained), and not `host` for a job with layers, mounts or host ports; `fuseDevice` not with `isolation` `host` and not for a job that runs natively (its mode is `sandbox-exec`, or it names none and its `os` is `macos`) | `field: spec.constraints.<name>` |
 //! | `spec.wallLimitSeconds` | present and above 0, and at most the ceiling | the refusals `wall-time-not-positive` and `wall-time-above-ceiling` |
 //! | `spec.network` | a known level | `field: spec.network` |
@@ -89,8 +89,8 @@ use js_proto::v1;
 use js_types::{
     ACCEL_COUNT_KEY, ACCEL_FORM_FACTOR_KEY, ACCEL_INTERCONNECT_KEY, ACCEL_MEMORY_GIB_KEY,
     ACCEL_MODEL_KEY, ACCEL_VENDOR_KEY, AcceleratorNeed, ExecMode, HistoryKey, ImageDigestRef,
-    IsaLevel, JobIdFault, Labels, MAX_VM_OUTPUTS, OS_VERSION_KEY, Os, Requirements, Resources,
-    RetryPolicy, VmImage, normalise_arch,
+    IsaLevel, JobIdFault, Labels, MAX_OPEN_FILES, MAX_VM_OUTPUTS, MIN_OPEN_FILES, OS_VERSION_KEY,
+    Os, Requirements, Resources, RetryPolicy, VmImage, normalise_arch,
 };
 // The network level a job asks a host for, by a name of its own: the type's own name followed
 // by a path separator reads as the server's network module to the source scan of design
@@ -473,8 +473,15 @@ fn resources(needs: Option<&v1::Needs>, constraints: &v1::Constraints) -> Result
             return Err(Fault::Field(field));
         }
     };
+    let open_files = match needs.open_files {
+        None => 0,
+        Some(files @ MIN_OPEN_FILES..=MAX_OPEN_FILES) => files,
+        Some(_) => return Err(Fault::Field("spec.needs.openFiles")),
+    };
     Ok(Asked::Shape(
-        resources.with_disk_bytes(needs.disk_bytes.unwrap_or(0)),
+        resources
+            .with_disk_bytes(needs.disk_bytes.unwrap_or(0))
+            .with_open_files(open_files),
     ))
 }
 

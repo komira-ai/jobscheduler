@@ -103,6 +103,7 @@ fn a_native_run_reports_the_more_of_its_samples_and_its_wait() {
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         })
     );
     let asked = processes.asked();

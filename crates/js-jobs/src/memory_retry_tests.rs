@@ -61,6 +61,7 @@ fn booking(memory: u64) -> Booked {
         memory_bytes: memory,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
