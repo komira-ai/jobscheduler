@@ -1,7 +1,9 @@
 //! `gen-job-surface --out <dir> [--descriptor <path>]`: writes the job commands of `js`, the
-//! methods of `js_client::jobs::JobClient` and the page that says how they are generated
-//! (crate js-job-surface: `client.rs`, `cli.rs` and `job-surface.md`) into `<dir>`, to read
-//! them. The builds of js-client and js-cli write the same files into their own output
+//! methods of `js_client::jobs::JobClient`, the same calls and commands as Mojo tables and the
+//! page that says how they are generated (crate js-job-surface: `client.rs`, `cli.rs`,
+//! `calls.mojo`, `commands.mojo` and `job-surface.md`) into `<dir>`, to read them, or to copy
+//! the Mojo tables into the Mojo package that commits them (`src/js_job_surface`). The builds
+//! of js-client and js-cli write the same files into their own output
 //! directories and compile them from there; nothing here or there writes into the source
 //! tree, and js-job-surface refuses an `<dir>` inside it ([`ROOT`], but for its `target` and
 //! `buck-out`).
