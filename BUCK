@@ -51,3 +51,13 @@ test_suite(
     test_deps = BLACKBOX_TESTS,
     tests = BLACKBOX_TESTS,
 )
+
+# The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
+# `:ci` (.github/workflows/farm.yml). Building a package runs its tests and its README's examples first,
+# and the package exists only when they all pass. One line per package, sorted.
+filegroup(
+    name = "mojo",
+    srcs = [
+        "//src/js_types:js_types",
+    ],
+)

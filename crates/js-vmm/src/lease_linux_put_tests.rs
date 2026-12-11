@@ -274,3 +274,19 @@ fn a_put_directory_that_is_not_a_directory_cannot_be_opened() {
     std::fs::write(r.dir.join("file"), "x").expect("file");
     assert!(open_dir(&r.dir.join("file")).is_err());
 }
+
+/// Asserts a put directory that is itself a link (to a directory beside it) cannot be
+/// opened, the error names it, and nothing is written where the link points. Catches a copy
+/// that follows a link at the put directory out of the mount.
+#[test]
+fn a_put_directory_that_is_a_link_is_refused() {
+    let r = Rig::new();
+    let link = r.dir.join("put-link");
+    std::os::unix::fs::symlink(&r.outside, &link).expect("link");
+    let err = open_dir(&link).unwrap_err();
+    assert!(
+        err.starts_with(&format!("open {}: ", link.display())),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_dir(&r.outside).expect("outside").count(), 1);
+}

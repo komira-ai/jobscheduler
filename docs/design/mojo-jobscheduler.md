@@ -1,7 +1,8 @@
 # jobscheduler in Mojo: the package map, the threads, the build and the switch
 
-Status: **proposal, for review. Nothing on this page is built.** No komira package work and no port work starts before the
-owner approves this page. The Rust services keep running the farm until each host and each server instance switches. Until
+Status: **step J0 of section 6.2 is in this repository; nothing else on this page is built.** J0 is the komira cell and one
+package, `src/js_types`, which reads a build's `--version --json` with komira's `json` (section 4). No other komira package
+work and no other port work starts before the owner approves this page. The Rust services keep running the farm until each host and each server instance switches. Until
 then the Rust tree gets its normal work, and the Mojo port follows main (Decision D10).
 
 This page says where every part of jobscheduler goes when jobscheduler is written in Mojo on top of komira. It uses the rule
@@ -440,6 +441,16 @@ The same answer as tierstore's page, section 4. This page does not design a seco
 4. Step J0 proves it with one package that depends on `komira//src/json:json`. The toolchain points of tierstore's step T0
    (`:rust` declared twice, the target platform) are the same here; whichever repository lands first writes the fix, and the
    other copies it.
+
+**What step J0 settled.** tierstore landed first, and this repository copies its fix: `toolchains/BUCK` calls
+`komira_toolchains(omit = ["proto", "rust"])` beside `rust_toolchains`, `mopm_toolchains` and `mojo_toolchains`, with komira's
+`mojo_pins.bzl` and `mopm_pins.bzl`; every cell is configured for one platform, `jobscheduler//platforms:linux_x86_64`, which
+carries buildrules' constraints and the prelude's and is also the configuration of the one execution platform; `.buckconfig`
+aliases komira's `tests` cell to `komira`. komira is pinned at the commit tierstore pins. buildrules stays at this repository's
+pin, a descendant of the one komira pins that `blackbox_test` needs: the commits between them change no file of buildrules'
+Mojo or mopm rules, so point 3 holds for every rule a Mojo package uses. The package is `src/js_types`, the first piece of
+`js-types` (J1 ports the rest into it): `Version`, what a build's `--version --json` prints, and its parser. The farm lane
+builds it as `//:mojo` beside `//:ci` (`docs/farm.md`).
 
 The Cargo workspace and the Mojo packages build side by side in one Buck2 graph until the last Rust crate is deleted. A
 pull request builds and tests on Linux x86_64 only (rule B9-linux). The macOS packages (`macos_sys`, `js_mac_*`) build and

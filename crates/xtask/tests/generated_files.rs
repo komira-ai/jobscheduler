@@ -90,6 +90,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a build table `buildrules sync` writes: Buck2 reads it to build the vendored crates, so no build can write it",
     ),
     (
+        "toolchains/mojo_pins.bzl",
+        "komira's Mojo toolchain pins, copied from its tools/build/cells/toolchains/ at the pinned commit (`buildrules mojo sync` writes them there): Buck2 reads them to fetch the toolchain, so no build can write them",
+    ),
+    (
+        "toolchains/mopm_pins.bzl",
+        "komira's mopm pins, copied from its tools/build/cells/toolchains/ at the pinned commit (`buildrules mojo sync` writes them there): Buck2 reads them to fetch mopm, so no build can write them",
+    ),
+    (
         "toolchains/rust_pins.bzl",
         "the toolchain pins `buildrules sync` writes: Buck2 reads them to fetch the toolchain, so no build can write them",
     ),

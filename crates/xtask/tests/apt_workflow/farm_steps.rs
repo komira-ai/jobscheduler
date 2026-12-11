@@ -51,13 +51,13 @@ pub const TOOL_ARGS: &str =
     "build buildrules//cli:buildrules --out ${{ runner.temp }}/bin/buildrules";
 /// The check of the generated build table with that command line.
 pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/buck2\" --buildrules \"$RUNNER_TEMP/bin/buildrules\" --patch \"$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch\" --summary \"$GITHUB_STEP_SUMMARY\" --repo \"$GITHUB_REPOSITORY\" --run-id \"$GITHUB_RUN_ID\"";
-/// The `args` of the lane's last buck2 command: `build //:ci //images/vm-guest:test
+/// The `args` of the lane's last buck2 command: `build //:ci //:mojo //images/vm-guest:test
 /// //packaging/js-vm-payload:test` (the guest image's test, which builds the image, and the VM
 /// payload package's, which builds the package); or, when release.yml's `blackbox`
 /// calls the file (the gate before the fleet), `test` of the target it names, with the js-agent
 /// package it names in place of the one each black-box test pins. A build of a test target runs
 /// no test, and the three `-c` values go together (buildrules refuses some of them alone).
-pub const CI_ARGS: &str = "${{ inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //images/vm-guest:test //packaging/js-vm-payload:test' }}";
+pub const CI_ARGS: &str = "${{ inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //images/vm-guest:test //packaging/js-vm-payload:test' }}";
 /// The stop of buck2's daemon, the one `run:` of the repository that runs buck2.
 pub const KILL_RUN: &str = "\"$RUNNER_TEMP/bin/buck2\" kill";
 /// The exact `if:` of [`KILL_RUN`]'s step.

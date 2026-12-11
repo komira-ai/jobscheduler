@@ -159,15 +159,41 @@ pub fn settings(dir: &Scratch) -> Settings {
 /// before it is done beats once more. So a test that lets the last wait of a drain pass, or
 /// stops the agent, expecting it to end at once, waits here first. The guard is against a
 /// hang, not a time the test expects.
+///
+/// Only a heartbeat's reply acknowledges a retired id, so this never returns while the test
+/// holds the agent's heartbeat and the worker owes one: a stop that reaches the worker after
+/// it dropped the job (one the dispatch poll hands out on a thread of its own, such as the
+/// server's stop of a job it requeued or cancelled, or one in the reply to a beat that listed
+/// the acknowledged job during its cleanup) leaves such an id. A test where that can happen
+/// waits with [`cleaned`] and lets each wait of the drain pass (`Agent::drain_out`,
+/// `Agent::stop_draining`).
 #[cfg(target_os = "linux")]
 #[track_caller]
 pub fn freed(worker: &Handle) {
-    let done = |snapshot: &Snapshot| {
-        let left = |job: &HeldJob| job.result.is_some() || !snapshot.blocked.contains(&job.job_id);
-        snapshot.retired_jobs.is_empty() && !snapshot.jobs.iter().any(left)
-    };
+    let done = |snapshot: &Snapshot| snapshot.retired_jobs.is_empty() && !holds(snapshot);
     let ok = worker.wait_until(&done, fake::HANG_GUARD);
     assert!(ok, "the worker still holds a job: {:?}", worker.snapshot());
+}
+
+/// Waits until `worker` holds no job a drain waits for: every job it held has had its result
+/// acknowledged and its cleanup done (or is `Blocked`), as [`freed`] does, with the retired job
+/// ids left out. The worker's own steps bring this about, so it never waits for a heartbeat;
+/// a retired id it may still owe (a stop that reached it after it dropped the job) is
+/// acknowledged by the drain's next heartbeat, which the test lets pass. The guard is against
+/// a hang, not a time the test expects.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn cleaned(worker: &Handle) {
+    let ok = worker.wait_until(&|snapshot: &Snapshot| !holds(snapshot), fake::HANG_GUARD);
+    assert!(ok, "the worker still holds a job: {:?}", worker.snapshot());
+}
+
+/// Whether `snapshot` holds a job a drain waits for: one with its result, or one that is not
+/// `Blocked`.
+#[cfg(target_os = "linux")]
+fn holds(snapshot: &Snapshot) -> bool {
+    let left = |job: &HeldJob| job.result.is_some() || !snapshot.blocked.contains(&job.job_id);
+    snapshot.jobs.iter().any(left)
 }
 
 /// The checked container flags with `--actions-cgroup` set to `actions`.

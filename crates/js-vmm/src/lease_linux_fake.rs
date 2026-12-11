@@ -54,6 +54,9 @@ pub enum Ev {
     Remove(PathBuf),
 }
 
+/// What a `mkfs_ext4` does first ([`Script::before_mkfs`]).
+pub type MkfsHook = Box<dyn FnMut() + Send>;
+
 /// What the fake does, which a test changes before it boots.
 pub struct Script {
     /// Whether the jailer writes the pid file.
@@ -84,6 +87,9 @@ pub struct Script {
     pub chown_fails: Option<&'static str>,
     /// Whether `with_fs_ids` of these ids fails without running the work; `None` for none.
     pub fs_ids_fail: Option<VmUser>,
+    /// What a `mkfs_ext4` of an image whose path ends with the text does first, before it
+    /// looks at the directory: what a job could do while the real tool walks it.
+    pub before_mkfs: Option<(&'static str, MkfsHook)>,
 }
 
 /// The fake host.
@@ -94,8 +100,8 @@ pub struct FakeHost {
     pub script: Mutex<Script>,
     /// The clock: it moves only when something pauses.
     pub clock: Arc<FakeClock>,
-    /// For each `mkfs_ext4` of a directory, the image and the names the directory held at
-    /// that moment, sorted.
+    /// For each `mkfs_ext4` of a directory, the image and what the directory held at that
+    /// moment ([`listing`]).
     pub filled: Mutex<Vec<(PathBuf, Vec<String>)>>,
     killed: Mutex<bool>,
 }
@@ -121,6 +127,7 @@ impl FakeHost {
                 ours_unreadable: false,
                 chown_fails: None,
                 fs_ids_fail: None,
+                before_mkfs: None,
             }),
             clock: Arc::new(FakeClock::default()),
             filled: Mutex::new(Vec::new()),
@@ -226,13 +233,15 @@ impl VmHost for FakeHost {
         }
         // The real tool needs the image to exist.
         std::fs::metadata(image).expect("the image of a mkfs exists");
+        if let Some((end, hook)) = &mut lock(&self.script).before_mkfs
+            && image.ends_with(*end)
+        {
+            hook();
+        }
         if let Some(from) = from {
-            let mut names: Vec<String> = std::fs::read_dir(from)
-                .expect("the directory of a mkfs exists")
-                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            lock(&self.filled).push((image.to_owned(), names));
+            let mut entries = Vec::new();
+            listing(from, "", &mut entries);
+            lock(&self.filled).push((image.to_owned(), entries));
         }
         match lock(&self.script).mkfs_fails {
             Some(end) if image.ends_with(end) => Err("mkfs refused".to_owned()),
@@ -283,5 +292,30 @@ impl VmHost for FakeHost {
 
     fn clock(&self) -> Arc<dyn Clock> {
         self.clock.clone()
+    }
+}
+
+/// Adds what the directory `dir` holds to `out`, as the real tool would read it (by path,
+/// following a link at `dir` itself): each entry's path below the directory first walked,
+/// after `prefix`, sorted by name; a directory's path ends with `/` and its entries follow
+/// it, and a link is `<path> -> <target>`.
+pub fn listing(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .expect("the directory of a mkfs exists")
+        .map(|e| e.expect("entry"))
+        .collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        let kind = entry.file_type().expect("a type");
+        if kind.is_symlink() {
+            let target = std::fs::read_link(entry.path()).expect("a target");
+            out.push(format!("{path} -> {}", target.display()));
+        } else if kind.is_dir() {
+            out.push(format!("{path}/"));
+            listing(&entry.path(), &format!("{path}/"), out);
+        } else {
+            out.push(path);
+        }
     }
 }

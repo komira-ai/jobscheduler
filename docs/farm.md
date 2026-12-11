@@ -13,9 +13,9 @@ of it is required, and a build farm outage turns it red and holds nothing.
 One use of it holds the release back. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
-last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci
-//images/vm-guest:test //packaging/js-vm-payload:test`, with the same setup and `local: 0` (a build of a test target runs no
-test), and the release tells the fleet about itself only when every test passed
+last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo
+//images/vm-guest:test //packaging/js-vm-payload:test`, with the same setup and `local: 0` (a
+build of a test target runs no test), and the release tells the fleet about itself only when every test passed
 ([release.md](release.md), step 8a). So
 while the build farm cannot be reached, a release is published but not deployed; re-run its failed
 jobs once the farm answers.
@@ -45,10 +45,16 @@ The members listed below leave out some of these steps. The summary line must re
    (`buck2 build buildrules//cli:buildrules --out <file>`).
 3. `cargo xtask farm-table` checks the generated table with it, and refuses a stale one and hands
    over its fix (below).
-4. komira's buck2-farm action builds `//:ci`, `//images/vm-guest:test`, the test of the Linux VM
-   guest image, which builds the image ([images/vm-guest/README.md](../images/vm-guest/README.md)),
-   and `//packaging/js-vm-payload:test`, the test of the VM payload package, which builds the
-   package ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)).
+4. komira's buck2-farm action builds `//:ci`, `//:mojo`, `//images/vm-guest:test`, the test of
+   the Linux VM guest image, which builds the image
+   ([images/vm-guest/README.md](../images/vm-guest/README.md)), and
+   `//packaging/js-vm-payload:test`, the test of the VM payload package, which builds the package
+   ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)).
+
+`//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
+(komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
+[design/mojo-jobscheduler.md](design/mojo-jobscheduler.md), section 4): a package is made only once
+each of its tests and its README's examples passed, each run as a build action, like a `:test` above.
 
 Both buck2 commands that reach the build farm run through the buck2-farm action, under its watchdog
 (below, "A dead connection to the build farm"). Its second step fails a run that does not say
@@ -59,8 +65,8 @@ The files of the build, all generated or written once by `buildrules`:
 
 | file | what | written by |
 |---|---|---|
-| `.buckconfig` | the cells, buildrules pinned by commit, the execution platform | `buildrules init`, then by hand (the worker passthrough below) |
-| `toolchains/`, `platforms/` | the pinned Rust toolchain and the remote execution platform | `buildrules init` |
+| `.buckconfig` | the cells, buildrules and komira pinned by commit, the target and execution platforms | `buildrules init`, then by hand (the worker passthrough below, the komira cell) |
+| `toolchains/`, `platforms/` | the pinned Rust toolchain, komira's Mojo and C/C++ toolchains with the Mojo and mopm pins of komira's `tools/build/cells/toolchains/` (`mojo_pins.bzl`, `mopm_pins.bzl`), one linux x86_64 platform in both buildrules' and the prelude's constraints, and the remote execution platform | `buildrules init`, then by hand (the Mojo toolchains and the platform) |
 | `BUCK`, `crates/*/BUCK` | `cargo_workspace` and one `cargo_package` per member | `buildrules init` and `buildrules cargo adopt`, once; then by hand (`extra_srcs`, below) |
 | `buildrules.lock.bzl`, `buildrules.bzl`, `third_party/buildrules/` | Cargo's unit graph of every member; every crates.io crate as a unit pinned by SHA-256 and size; the git dependency (hostkeeper's crates) as GitHub's archive of its pinned commit, by SHA-256 and size (`git_archives.tsv`) | `buildrules sync`; never edited by hand |
 
@@ -180,7 +186,8 @@ neither. Then:
 
 ```sh
 buck2 build //crates/js-sched-placer:test    # one member's tests
-buck2 build //:ci //images/vm-guest:test //packaging/js-vm-payload:test   # what farm.yml builds
+buck2 build //src/js_types:js_types          # one Mojo package, its tests and README examples
+buck2 build //:ci //:mojo //images/vm-guest:test //packaging/js-vm-payload:test   # what farm.yml builds
 buck2 log what-failed                        # the failing actions and their commands
 ```
 
@@ -306,6 +313,11 @@ that added it (the build's log, from its start to the image action, queueing inc
 `//:ci` and within the step's 120. It builds `//packaging/js-vm-payload:test` too, from that image,
 js-vmm and Firecracker's pinned release; it is built again when one of them or `crates/js-vm-image`
 changed.
+
+The same step builds `//:mojo`, the Mojo packages of `src/`. Their first build on the farm builds
+komira's Mojo and C/C++ toolchains and the komira packages they depend on, unless the farm's cache
+already holds them from a build of komira or tierstore at the same komira commit; it is not measured
+here yet.
 
 A pull request's build and a build of `main` share the build farm's action cache, as every build of
 every repository on the build farm does: a result one writes, the other reads. The cache is keyed

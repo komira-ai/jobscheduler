@@ -19,10 +19,10 @@ use js_contain::oci::recorded_supervisor;
 use js_types::{JobNetwork, PortMap};
 use serde_json::json;
 
+use super::cleaned;
 use super::crun_e2e::{NODE_IN_USE, Rig, crun_flags, node, seams};
 use super::crun_machine::CrunMachine;
 use super::dispatch::GUARD;
-use super::freed;
 use crate::beat_note::BeatNote;
 use crate::server::QUICK_INTERVAL;
 use crate::support::code;
@@ -421,10 +421,11 @@ fn an_update_under_an_egress_ceiling_leaves_the_wiring_and_the_next_agent_adopts
         [format!("release {one}")],
         "the adopted wiring is released when its run ends, and nothing else is"
     );
-    // Both jobs' cleanup goes on off the worker after their results were acknowledged: a
-    // stop before it is done would drain with one more wait that nothing opens.
-    freed(&rig.worker);
-    let ran = rig.agent.stop();
+    // Both jobs' cleanup goes on off the worker after their results were acknowledged, and a
+    // beat that listed one meanwhile is answered with a stop of it, which can reach the worker
+    // after it dropped the job: so the test waits for the cleanup and lets each drain wait pass.
+    cleaned(&rig.worker);
+    let (ran, _) = rig.agent.stop_draining();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
 

@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use super::{Announcing, HELD, INTERVAL, Poll, RUNNING, Rig, rig_over};
 use crate::jobs::fake::FakeMachine;
-use crate::jobs::freed;
+use crate::jobs::{cleaned, freed};
 use crate::server::{Agent, Redirect, Server};
 use crate::support::{Scratch, code, linux_host};
 
@@ -103,7 +103,9 @@ fn busy_rig(name: &str, pool: &'static str, extra: &[&str]) -> Rig {
 }
 
 /// Ends every job of `jobs` on the host, has the results acknowledged and stops the agent,
-/// which drains nothing.
+/// letting each wait of its drain pass: the second beat lists the acknowledged jobs while
+/// their cleanup goes on and is answered with a stop of each, which can reach the worker
+/// after it dropped the job, and the drain beats until that retired id is acknowledged.
 fn finish(rig: Rig, jobs: &[&String]) {
     for job in jobs {
         rig.machine.world.exit(job, 0);
@@ -113,8 +115,8 @@ fn finish(rig: Rig, jobs: &[&String]) {
     rig.tick();
     let jobs = rig.worker.snapshot().jobs;
     assert!(jobs.iter().all(|job| job.result.is_none()), "acknowledged");
-    freed(&rig.worker);
-    let ran = rig.agent.stop();
+    cleaned(&rig.worker);
+    let (ran, _) = rig.agent.stop_draining();
     assert_eq!(ran.status(), code(0), "{}", ran.err);
 }
 
