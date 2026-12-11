@@ -51,8 +51,9 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    upload the same artifact and exactly one runs. `vm-payload` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM payload package `js-vm-payload_X.Y.Z_amd64.deb` ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)), which only the farm can build, and uploads it as the artifact `dist-js-vm-payload`; `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the three Debian packages and the two images.
 5. artifacts.yml's `attest` attests every archive and Debian package with build provenance
    (`actions/attest-build-provenance`, from `SHA256SUMS`), after refusing sums other than the ones
-   `sums` made and files that differ from them; it then attests each Debian package (the VM payload package too, in its own step `provenance-deb-vm-payload`) and each image
-   alone and keeps the bundle of that attestation beside it as `<file>.sigstore.json`. Its `verify`
+   `sums` made and files that differ from them; it then attests each Debian package and each image
+   alone and keeps the bundle of that attestation beside it as `<file>.sigstore.json` (the VM
+   payload package in its own step, `provenance-deb-vm-payload`). Its `verify`
    then checks the attestations the way a user does (below), and each Debian package and each image
    from its bundle. The
    signer of every attestation is `.github/workflows/artifacts.yml`, not `release.yml`: the apt jobs

@@ -162,7 +162,10 @@ fn a_first_release_takes_its_origin_label_and_description_from_the_flags() {
     assert!(release.contains("Description: komira packages\n"));
     assert_eq!(
         packages(&dir, "amd64"),
-        [("js-agent".to_owned(), "1.2.3".to_owned())]
+        [
+            ("js-agent".to_owned(), "1.2.3".to_owned()),
+            ("js-vm-payload".to_owned(), "1.2.3".to_owned())
+        ]
     );
 }
 
@@ -184,7 +187,7 @@ fn a_re_run_of_the_same_release_lists_it_once() {
         }
     }
     let said = build(&request(&dir, &debs)).expect("second");
-    assert_eq!(said, ["apt index: added 0, dropped 0, listed 2"]);
+    assert_eq!(said, ["apt index: added 0, dropped 0, listed 3"]);
 }
 
 #[test]
