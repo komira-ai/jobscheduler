@@ -61,22 +61,19 @@ pub(super) fn listing(life: &Lifecycle, job_id: &str) -> HeldJob {
     jobs.into_iter().find(|job| job.job_id == job_id).unwrap()
 }
 
-/// Steps the lifecycle until `job_id` has a result, once its VM's thread has reported the
-/// end (the driver was asked to stop the VM); the cleanup after it takes a bounded number
-/// of steps.
+/// The result of `job_id`, once the driver was asked to stop its VM and one step has run
+/// since: the VM's thread reports the command's end before it asks the driver to stop the VM,
+/// so that step's poll takes the end, if an earlier step has not.
 pub(super) fn result_of(
     life: &mut Lifecycle,
     driver: &FakeDriver,
     job_id: &str,
 ) -> js_agent_wire::JobResult {
     driver.wait_for(&vm(job_id), Step::Stop);
-    for _ in 0..8 {
-        life.step();
-        if let Some(result) = listing(life, job_id).result {
-            return result;
-        }
-    }
-    panic!("{job_id} has no result");
+    life.step();
+    listing(life, job_id)
+        .result
+        .unwrap_or_else(|| panic!("{job_id} has no result in the step after its VM's stop"))
 }
 
 /// The refusal `job_id` was answered with.

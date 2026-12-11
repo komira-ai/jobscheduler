@@ -6,10 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use js_agent::lifecycle::{FsPrepared, JobFs, MountRoots, Runtime};
 use js_agent::vm::{DirFault, HostDirs, VmMounts, VmPlatform};
 use js_agent_wire::{JobMount, MountMode, MountSource, Propagation};
+use js_vm_lease::fake::HANG_GUARD;
 
 use crate::support::Scratch;
 
@@ -152,18 +154,29 @@ pub fn fs_of(mounts: Vec<JobMount>) -> JobFs {
     }
 }
 
-/// How many polls a lookup of the fake directories is waited for: a thread answers at once, so
-/// this is far above what it takes, and only ends a test whose lookup never answers.
-const POLLS: usize = 50_000_000;
+/// What `poll` answers once it answers: it is asked again, the thread yielding between, while
+/// it says `None`. It waits for what a thread of the VM runtime does that nothing signals to a
+/// test: a lookup of a host path, whose thread sends its answer on a channel the runtime reads
+/// at its next poll. The wait gives up after the driver's [`HANG_GUARD`], far above what a
+/// lookup of the fake directories takes (it joins two paths and sends), so a correct run never
+/// reaches it; it only turns a lookup that never answers into a failure naming `what`.
+pub fn answered<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
+    let until = Instant::now() + HANG_GUARD;
+    loop {
+        if let Some(answer) = poll() {
+            return answer;
+        }
+        assert!(Instant::now() < until, "{what} never came");
+        std::thread::yield_now();
+    }
+}
 
 /// The answer of `rt` to the lookups of the run `run_id`'s `fs` once it is not pending, asked at
 /// `now_ms` of the test's own clock.
 pub fn settled(rt: &mut dyn Runtime, run_id: &str, fs: &JobFs, now_ms: u64) -> FsPrepared {
-    for _ in 0..POLLS {
-        match rt.resolve_fs(run_id, "", fs, now_ms) {
-            FsPrepared::Pending => std::thread::yield_now(),
-            answer => return answer,
-        }
-    }
-    panic!("the lookups of {run_id} never answered");
+    let what = format!("the answer to the lookups of {run_id}");
+    answered(&what, || match rt.resolve_fs(run_id, "", fs, now_ms) {
+        FsPrepared::Pending => None,
+        answer => Some(answer),
+    })
 }

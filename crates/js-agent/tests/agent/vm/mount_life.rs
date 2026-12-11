@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use js_agent::lifecycle::{Event, Lifecycle, NoChecks, Runtime};
 use js_agent::vm::{VmRuntime, WithVms};
-use js_agent_wire::{JobResult, Outcome, refusal};
+use js_agent_wire::{Command, JobResult, Outcome, refusal};
 use js_vm_lease::fake::{Call, FakeDriver};
 use js_vm_lease::{OutputCopy, Step, VmMount, VmMountMode};
 use serde_json::{Value, json};
 
 use super::lifecycle::{listing, refused, start_of};
-use super::mount_rig::{FakeDirs, OWNER, platform, roots_in};
+use super::mount_rig::{FakeDirs, OWNER, answered, platform, roots_in};
 use super::vm;
 use crate::lifecycle::fake::{FakeRuntime, Log, ManualClock};
 use crate::lifecycle::{cleanup, config_in, names, reply};
@@ -23,6 +23,10 @@ use crate::support::Scratch;
 /// and `ro` (read-only), beside a fake runtime that gives layers, with what a test looks at.
 struct Rig {
     life: Lifecycle,
+    /// Every event of the lifecycle's applies and steps that went through the rig, in order:
+    /// a VM's thread may end the run during any step, so the helpers look here, not only at
+    /// the events of the steps they take themselves.
+    events: Vec<Event>,
     fake: FakeRuntime,
     log: Log,
     driver: Arc<FakeDriver>,
@@ -43,6 +47,7 @@ fn rig(name: &str, driver: FakeDriver) -> Rig {
     let adopted = Lifecycle::adopt(config, runtime, Box::new(NoChecks), Box::new(clock));
     Rig {
         life: adopted.unwrap().0,
+        events: Vec::new(),
         fake,
         log,
         driver,
@@ -66,37 +71,56 @@ impl Rig {
         })
     }
 
-    /// Applies the start of `job_id` with `extra`, and steps until its VM boots.
-    fn started(&mut self, job_id: &str, extra: &Value) -> Vec<String> {
-        let mut seen = names(&self.life.apply(&reply(vec![start_of(job_id, extra)])));
-        for _ in 0..50_000_000 {
-            if self.driver.steps_of(&vm(job_id)).contains(&Step::Boot) {
-                return seen;
-            }
-            seen.extend(names(&self.life.step()));
-            std::thread::yield_now();
-        }
-        panic!("{job_id} never booted: {seen:?}");
+    /// Applies `commands`: the events, which the rig also keeps.
+    fn apply(&mut self, commands: Vec<Command>) -> Vec<Event> {
+        let events = self.life.apply(&reply(commands));
+        self.events.extend(events.iter().cloned());
+        events
     }
 
-    /// Steps the lifecycle once: the events of the step.
+    /// Steps the lifecycle once: the events of the step, which the rig also keeps.
     fn step(&mut self) -> Vec<Event> {
-        self.life.step()
+        let events = self.life.step();
+        self.events.extend(events.iter().cloned());
+        events
     }
 
-    /// Steps until `job_id` has its result and its cleanup is done: the result and every
-    /// event of the steps.
+    /// Applies the start of `job_id` with `extra`, and steps until the lifecycle says it
+    /// started (`started <job>`): the names of the events since the apply. The steps wait on
+    /// the lookups of the start's host paths, which threads of the VM runtime answer
+    /// ([`answered`]); the VM may run to its end during any of them, which the rig keeps.
+    fn started(&mut self, job_id: &str, extra: &Value) -> Vec<String> {
+        let from = self.events.len();
+        self.apply(vec![start_of(job_id, extra)]);
+        let begun = format!("started {job_id}");
+        answered(&format!("the event `{begun}`"), || {
+            let seen = names(&self.events[from..]).contains(&begun);
+            if !seen {
+                self.step();
+            }
+            seen.then_some(())
+        });
+        names(&self.events[from..])
+    }
+
+    /// The result of `job_id` and every event the rig kept, once the driver was asked to stop
+    /// the job's VM and one step has run since. One step is enough, whatever the threads do:
+    /// the VM's thread reports the command's end before it asks the driver to stop the VM, so
+    /// that step's poll takes the end; the removal in the same step waits for the VM's
+    /// destroy, and the rest of the cleanup has no thread of its own here, so the step frees
+    /// the slot. A VM that ended in an earlier step (while `started` stepped) has its result
+    /// and cleanup among the kept events already.
     fn finished(&mut self, job_id: &str) -> (JobResult, Vec<Event>) {
         self.driver.wait_for(&vm(job_id), Step::Stop);
-        let mut events = Vec::new();
-        for _ in 0..16 {
-            events.extend(self.life.step());
-            let done = names(&events).contains(&format!("freed {job_id}"));
-            if let (true, Some(result)) = (done, listing(&self.life, job_id).result) {
-                return (result, events);
-            }
+        self.step();
+        let freed = names(&self.events).contains(&format!("freed {job_id}"));
+        match (freed, listing(&self.life, job_id).result) {
+            (true, Some(result)) => (result, self.events.clone()),
+            _ => panic!(
+                "{job_id} has no result and no `freed {job_id}` in the step after its VM's stop: {:?}",
+                names(&self.events)
+            ),
         }
-        panic!("{job_id} did not finish: {:?}", names(&events));
     }
 
     /// The lines the fake runtime logged that begin with `what`.
@@ -314,7 +338,7 @@ fn a_vm_start_the_vm_cannot_take_is_refused_with_its_code() {
                 "target": "/work/a",
             }] }),
         };
-        let events = rig.life.apply(&reply(vec![start_of("job-vm", &extra)]));
+        let events = rig.apply(vec![start_of("job-vm", &extra)]);
         assert_eq!(refused(&events, "job-vm").0, code, "{what}");
         assert!(rig.driver.calls().is_empty(), "{what}");
         assert!(rig.dirs.opened().is_empty(), "{what}");
@@ -365,10 +389,9 @@ fn a_container_start_and_a_vm_start_are_prepared_by_their_own_runtimes() {
         "mounts": [rig.mount(("data", "host-tree"), "/work/t", "read_only")],
     });
     rig.started("job-vm", &vm_mounts);
-    rig.life
-        .apply(&reply(vec![start_of("job-host", &host_mounts)]));
+    rig.apply(vec![start_of("job-host", &host_mounts)]);
     for _ in 0..4 {
-        rig.life.step();
+        rig.step();
     }
     assert!(!rig.logged("resolve job-host").is_empty());
     assert_eq!(rig.logged("assemble job-host").len(), 1);
@@ -384,7 +407,7 @@ fn a_container_start_and_a_vm_start_are_prepared_by_their_own_runtimes() {
     assert_eq!(result.outcome, Outcome::Succeeded);
     rig.fake.exit("job-host", 0);
     for _ in 0..8 {
-        rig.life.step();
+        rig.step();
     }
     assert_eq!(rig.logged("discard job-host"), ["discard job-host"]);
     assert_eq!(rig.logged("discard job-vm"), Vec::<String>::new());
